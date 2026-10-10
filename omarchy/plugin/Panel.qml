@@ -20,6 +20,7 @@ Panel {
   property bool cursorActive: false
   // Forget asks once: the first press arms it, the second within a few seconds confirms.
   property string armedForget: ""
+  property real minimumOpenHeight: 0
 
   readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
   readonly property color urgent: bar ? bar.urgent : Commons.Color.urgent
@@ -59,6 +60,7 @@ Panel {
     else if (key === "address") lumina.copy(root.address)
     else if (key === "app") { lumina.openApp(); close() }
     else if (key.indexOf("device:") === 0) {
+      if (lumina.actionBusy) return
       var id = key.substr(7)
       if (root.armedForget === id) { root.armedForget = ""; lumina.forget(id) }
       else { root.armedForget = id; disarm.restart() }
@@ -69,13 +71,14 @@ Panel {
 
   // The pairing code shows itself while sharing, like Omarchy's Wi‑Fi share card.
   function showPairing() {
-    if (root.opened && lumina.active && !lumina.asking && lumina.pairLink === "" && !lumina.pairing) lumina.pair()
+    if (root.opened && lumina.active && !lumina.asking && !lumina.answerPending && lumina.pairLink === "" && !lumina.pairing) lumina.pair()
   }
 
   Connections {
     target: lumina
     function onActiveChanged() { root.showPairing() }
     function onAskingChanged() { root.showPairing() }
+    function onAnswerSent() { root.close() }
   }
 
   function moveCursor(dy) {
@@ -89,12 +92,14 @@ Panel {
 
   onOpenedChanged: {
     if (opened) {
+      minimumOpenHeight = column.implicitHeight
       cursorActive = false
       cursor = 0
       lumina.refresh()
       root.showPairing()
       Qt.callLater(function() { keyCatcher.forceActiveFocus() })
     } else {
+      minimumOpenHeight = 0
       // The pairing link is a credential: it never outlives the panel.
       lumina.clearPairing()
       root.armedForget = ""
@@ -154,7 +159,7 @@ Panel {
     open: root.opened
     focusTarget: keyCatcher
     contentWidth: panel.fittedContentWidth(Style.space(380))
-    contentHeight: panel.fittedContentHeight(column.implicitHeight, Style.space(640))
+    contentHeight: panel.fittedContentHeight(Math.max(column.implicitHeight, root.minimumOpenHeight), Style.space(640))
 
     PanelKeyCatcher {
       id: keyCatcher
@@ -189,6 +194,7 @@ Panel {
           id: column
           width: flick.width
           spacing: Style.space(12)
+          onImplicitHeightChanged: if (root.opened) root.minimumOpenHeight = Math.max(root.minimumOpenHeight, implicitHeight)
 
           Item {
             id: header
@@ -425,15 +431,20 @@ Panel {
             }
 
             Repeater {
-              model: lumina.devices
+              model: lumina.devicesModel
               ActionRow {
-                required property var modelData
-                rowKey: "device:" + modelData.id
+                required property string deviceId
+                required property string deviceName
+                required property real lastUsedMs
+                required property string lastAddress
+                rowKey: "device:" + deviceId
                 glyph: "󰄜"
-                title: modelData.name
-                subtitle: root.armedForget === modelData.id ? "It won’t be able to connect until you pair it again" : lumina.lastUsedLabel(modelData)
-                trailing: root.armedForget === modelData.id ? "Forget it" : "Forget"
+                title: deviceName
+                subtitle: root.armedForget === deviceId ? "It won’t be able to connect until you pair it again" : lumina.lastUsedLabel({ lastUsedMs: lastUsedMs, lastAddress: lastAddress })
+                trailing: lumina.forgettingId === deviceId ? "Forgetting…" : root.armedForget === deviceId ? "Forget it" : "Forget"
+                trailingReserve: "Forgetting…"
                 trailingButton: true
+                enabled: !lumina.actionBusy
               }
             }
           }
@@ -469,6 +480,8 @@ Panel {
     property string rowKey: ""
     property string label: ""
     property bool primary: false
+    enabled: !lumina.actionBusy
+    opacity: enabled ? 1 : 0.6
     readonly property bool focused: root.hasCursor(rowKey) || askMouse.containsMouse
     implicitWidth: askLabel.implicitWidth + Style.space(28)
     implicitHeight: askLabel.implicitHeight + Style.space(14)
@@ -502,6 +515,7 @@ Panel {
     property string title: ""
     property string subtitle: ""
     property string trailing: ""
+    property string trailingReserve: ""
     property bool trailingButton: false
 
     width: parent ? parent.width : 0
@@ -567,11 +581,16 @@ Panel {
       Rectangle {
         visible: actionRow.trailingButton
         Layout.alignment: Qt.AlignVCenter
-        implicitWidth: buttonLabel.implicitWidth + Style.space(20)
+        implicitWidth: Math.max(buttonLabel.implicitWidth, buttonMetrics.advanceWidth(actionRow.trailingReserve)) + Style.space(20)
         implicitHeight: buttonLabel.implicitHeight + Style.space(10)
         color: actionRow.hasCursor ? root.accent : "transparent"
         border.width: 1
         border.color: root.accent
+
+        FontMetrics {
+          id: buttonMetrics
+          font: buttonLabel.font
+        }
 
         Text {
           id: buttonLabel

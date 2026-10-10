@@ -26,13 +26,6 @@ Item {
   implicitHeight: trackHeight + pad * 2
 
   Rectangle {
-    anchors.fill: parent
-    radius: Style.cornerRadius
-    color: root.hot ? Style.hoverFillFor(root.foreground, root.accent) : "transparent"
-    Behavior on color { ColorAnimation { duration: 60 } }
-  }
-
-  Rectangle {
     id: track
     width: root.trackWidth
     height: root.trackHeight
@@ -40,7 +33,7 @@ Item {
     radius: Style.cornerRadius > 0 ? height / 2 : 0
     color: root.checked
       ? Style.selectedFillFor(root.foreground, root.accent)
-      : Style.normalFillFor(root.foreground, root.accent)
+      : root.hot ? Style.hoverFillFor(root.foreground, root.accent) : Style.normalFillFor(root.foreground, root.accent)
     Behavior on color { ColorAnimation { duration: 120 } }
 
     Rectangle {

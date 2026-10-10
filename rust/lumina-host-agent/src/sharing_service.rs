@@ -57,6 +57,9 @@ enum Action {
     Answer {
         #[arg(value_parser = ["allow", "decline"])]
         answer: String,
+        /// Only answer this displayed request, even if another device asks later.
+        #[arg(long)]
+        request_id: Option<String>,
     },
     /// Stop a device from connecting. Its open session ends within seconds.
     Forget {
@@ -470,7 +473,7 @@ pub fn dispatch() -> Result<bool> {
                     let used = device
                         .last_used_ms
                         .map(|ms| format!("last used {}", relative_time(ms)))
-                        .unwrap_or_else(|| "not seen since the update".into());
+                        .unwrap_or_else(|| "last use unavailable".into());
                     let from = device
                         .last_address
                         .as_deref()
@@ -480,9 +483,12 @@ pub fn dispatch() -> Result<bool> {
                 }
             }
         }
-        Action::Answer { answer } => {
+        Action::Answer { answer, request_id } => {
             let question = super::access_request::pending_question(&base)
                 .ok_or_else(|| anyhow::anyhow!("No device is asking to connect right now."))?;
+            if request_id.as_deref().is_some_and(|id| id != question.id) {
+                bail!("That request has ended. Check the new device before answering.");
+            }
             let reply = super::access_request::Answer {
                 id: question.id,
                 allow: answer == "allow",

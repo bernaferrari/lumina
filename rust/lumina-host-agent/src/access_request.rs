@@ -331,7 +331,7 @@ async fn ask_person(name: &str, from: IpAddr, code: &str) -> Option<bool> {
     };
     let _ = std::fs::remove_file(answer_path(&sharing));
     std::fs::write(question_path(&sharing), serde_json::to_vec(&question).ok()?).ok()?;
-    open_panel().await;
+    let panel_opened = open_panel().await;
     let poll = async {
         loop {
             tokio::time::sleep(Duration::from_millis(250)).await;
@@ -345,6 +345,11 @@ async fn ask_person(name: &str, from: IpAddr, code: &str) -> Option<bool> {
         }
     };
     let prompt = async {
+        // The panel already presents Allow/Decline with the verification code.
+        // A second toast would cover it and ask the same question twice.
+        if panel_opened {
+            return std::future::pending().await;
+        }
         match system_prompt(name, code).await {
             Some(answer) => answer,
             // A closed or buttonless notification isn't an answer; the panel may still give one.
@@ -365,7 +370,7 @@ async fn ask_person(name: &str, from: IpAddr, code: &str) -> Option<bool> {
 }
 
 /// Omarchy: open Lumina's bar panel, where the question shows with Allow and Decline.
-async fn open_panel() {
+async fn open_panel() -> bool {
     #[cfg(target_os = "linux")]
     {
         let shell = std::path::Path::new("/usr/share/omarchy/shell");
@@ -375,9 +380,10 @@ async fn open_panel() {
                 .env("OMARCHY_PATH", "/usr/share/omarchy")
                 .env("OMARCHY_SHELL_IPC_TIMEOUT", "1s")
                 .args(["lumina", "ask"]);
-            run_shell_command(command).await;
+            return run_shell_command(command).await;
         }
     }
+    false
 }
 
 /// The supported Omarchy shell persists popups across restarts. Explicitly
@@ -392,21 +398,24 @@ async fn dismiss_prompt(name: &str) {
             .env("OMARCHY_PATH", "/usr/share/omarchy")
             .env("OMARCHY_SHELL_IPC_TIMEOUT", "1s")
             .args(["notifications", "dismiss", &title]);
-        run_shell_command(command).await;
+        let _ = run_shell_command(command).await;
     }
     #[cfg(not(target_os = "linux"))]
     let _ = name;
 }
 
 #[cfg(any(target_os = "linux", test))]
-async fn run_shell_command(mut command: tokio::process::Command) {
+async fn run_shell_command(mut command: tokio::process::Command) -> bool {
     // A missing or wedged desktop shell must not stall the access decision.
     command
         .kill_on_drop(true)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
-    let _ = tokio::time::timeout(Duration::from_secs(2), command.status()).await;
+    matches!(
+        tokio::time::timeout(Duration::from_secs(2), command.status()).await,
+        Ok(Ok(status)) if status.success()
+    )
 }
 
 async fn system_prompt(name: &str, code: &str) -> Option<bool> {
@@ -494,7 +503,7 @@ mod tests {
         let mut command = tokio::process::Command::new("sh");
         command.args(["-c", "sleep 0.05; printf dismissed > \"$1\"", "test"]);
         command.arg(&path);
-        run_shell_command(command).await;
+        assert!(run_shell_command(command).await);
         assert_eq!(std::fs::read(&path).unwrap(), b"dismissed");
         std::fs::remove_file(path).unwrap();
     }
@@ -504,7 +513,7 @@ mod tests {
         let mut command = tokio::process::Command::new("sh");
         command.args(["-c", "exec sleep 30"]);
         let start = tokio::time::Instant::now();
-        run_shell_command(command).await;
+        assert!(!run_shell_command(command).await);
         assert!(start.elapsed() < Duration::from_secs(3));
     }
 

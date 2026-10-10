@@ -30,9 +30,17 @@ Item {
 
   // A device asking to connect right now: {id, name, from, code, expiresMs}, or null.
   property var asking: null
+  property string _answeredQuestionId: ""
+  property var _answerQuestion: null
+  readonly property bool actionBusy: actionProcess.running
+  readonly property bool answerPending: _answerQuestion !== null
+  signal answerSent()
 
   // Devices that can connect: [{id, name, pairedMs, lastUsedMs, lastAddress}], newest use first.
   property var devices: []
+  property string forgettingId: ""
+  readonly property alias devicesModel: pairedDevicesModel
+  ListModel { id: pairedDevicesModel }
   property string _devicesOutput: ""
 
   // Optimistic switch, like Tailscale's: -1 follows the service, 0/1 while a
@@ -108,29 +116,51 @@ Item {
   function parseDevices(text) {
     try {
       var list = JSON.parse(String(text || "").trim() || "[]")
-      devices = Array.isArray(list) ? list : []
+      if (!Array.isArray(list)) throw new Error("Expected devices")
+      if (forgettingId !== "" && !list.some(function(device) { return device.id === forgettingId })) forgettingId = ""
+      if (JSON.stringify(devices) === JSON.stringify(list)) return
+      for (var i = 0; i < list.length; i++) {
+        var device = list[i]
+        var row = { deviceId: String(device.id), deviceName: String(device.name || "A device"),
+          lastUsedMs: Number(device.lastUsedMs || 0), lastAddress: String(device.lastAddress || "") }
+        var existing = -1
+        for (var j = i; j < pairedDevicesModel.count; j++) {
+          if (pairedDevicesModel.get(j).deviceId === row.deviceId) { existing = j; break }
+        }
+        if (existing === -1) pairedDevicesModel.insert(i, row)
+        else {
+          if (existing !== i) pairedDevicesModel.move(existing, i, 1)
+          for (var key in row) {
+            if (pairedDevicesModel.get(i)[key] !== row[key]) pairedDevicesModel.setProperty(i, key, row[key])
+          }
+        }
+      }
+      if (pairedDevicesModel.count > list.length) pairedDevicesModel.remove(list.length, pairedDevicesModel.count - list.length)
+      devices = list
     } catch (e) {
-      devices = []
+      lastError = "Couldn’t refresh paired devices"
     }
   }
 
   // Answers the device asking right now; allowing pairs it for good.
   function answer(allow) {
-    if (!installed || !asking) return
-    var name = asking.name
+    if (!installed || !asking || actionProcess.running) return
+    var question = asking
+    if (!runAction([agent, "share", "answer", allow ? "allow" : "decline", "--request-id", question.id], allow ? "Letting " + question.name + " in…" : "")) return
+    _answerQuestion = question
+    _answeredQuestionId = question.id
     asking = null
-    runAction([agent, "share", "answer", allow ? "allow" : "decline"], allow ? "Letting " + name + " in…" : "")
   }
 
   // Ends its open session too; the host checks trust every few seconds.
   function forget(id) {
     if (!installed || String(id || "") === "") return
-    runAction([agent, "share", "forget", String(id)], "Forgetting…")
+    if (runAction([agent, "share", "forget", String(id)], "")) forgettingId = String(id)
   }
 
   function lastUsedLabel(device) {
     var ms = Number(device && device.lastUsedMs || 0)
-    if (ms <= 0) return "Not seen since the update"
+    if (ms <= 0) return "Last use unavailable"
     var minutes = Math.floor((Date.now() - ms) / 60000)
     var when = minutes < 1 ? "just now"
       : minutes < 60 ? minutes + " min ago"
@@ -149,7 +179,8 @@ Item {
       videoState = String(status.videoState || "")
       if (status.port) port = Number(status.port)
       fingerprint = String(status.fingerprint || "")
-      asking = status.asking && status.asking.id ? status.asking : null
+      var question = status.asking && status.asking.id ? status.asking : null
+      asking = question && question.id !== _answeredQuestionId ? question : null
       lastError = ""
     } catch (e) {
       lastError = "Couldn’t read Lumina’s status"
@@ -172,11 +203,12 @@ Item {
   }
 
   function runAction(args, status) {
-    if (actionProcess.running) return
+    if (actionProcess.running) return false
     _actionError = ""
     actionStatus = status || ""
     actionProcess.command = args
     actionProcess.running = true
+    return true
   }
 
   function start() {
@@ -304,11 +336,22 @@ Item {
     stderr: StdioCollector { id: actionStderr; waitForEnd: true; onStreamFinished: root._actionError = text }
     onExited: function(exitCode) {
       root.actionStatus = ""
+      var answered = root._answerQuestion !== null
+      var forgetting = root.forgettingId !== ""
       if (exitCode !== 0) {
+        root.forgettingId = ""
+        if (root._answerQuestion) {
+          root._answeredQuestionId = ""
+          root.asking = root._answerQuestion
+        }
         root._desired = -1
         var message = String(actionStderr.text || root._actionError || "").trim().split("\n").pop()
         root.lastError = message.replace(/^Error:\s*/, "") || "That didn’t work. Try again."
       }
+      root._answerQuestion = null
+      if (answered && exitCode === 0) root.answerSent()
+      // Discard an older in-flight list so this refresh reads the completed removal.
+      if (forgetting) devicesProcess.running = false
       root.refresh()
     }
   }
