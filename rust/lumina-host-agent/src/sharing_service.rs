@@ -47,6 +47,17 @@ enum Action {
         #[arg(long)]
         plain: bool,
     },
+    /// List the devices that can connect, newest use first.
+    Devices {
+        /// One JSON array, for the desktop app and the Omarchy bar panel.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Stop a device from connecting. Its open session ends within seconds.
+    Forget {
+        /// The device id shown by `share devices`.
+        device: String,
+    },
 }
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
@@ -395,15 +406,17 @@ pub fn dispatch() -> Result<bool> {
             {
                 bail!("Start sharing and wait for its identity to be ready before creating a pairing file.");
             }
+            expire_unscanned_codes(&base);
+            let device_id = format!(
+                "viewer-{}",
+                super::generate_device_credential()?.replace(['/', '+', '='], "")
+            );
             let status = Command::new(std::env::current_exe()?)
                 .args(managed_arguments(&base))
                 .args(pairing_permission_arguments(&config.arguments))
                 .args([
                     "--pairing-device-id",
-                    &format!(
-                        "viewer-{}",
-                        super::generate_device_credential()?.replace(['/', '+', '='], "")
-                    ),
+                    &device_id,
                     "--advertise-address",
                     &address,
                     "--export-pairing",
@@ -414,6 +427,7 @@ pub fn dispatch() -> Result<bool> {
                 std::io::Write::write_all(&mut std::io::stderr(), &status.stderr)?;
                 bail!("Couldn't create a pairing link. Is sharing running? Check with: lumina-host-agent share status");
             }
+            super::device_activity::code_made(&base.join("identity/device-trust.json"), &device_id);
             if printed {
                 // The link is the credential: show it once and keep no copy on disk.
                 let link = fs::read_to_string(&output)?;
@@ -430,8 +444,122 @@ pub fn dispatch() -> Result<bool> {
                 println!("Pairing link written to {}", output.display());
             }
         }
+        Action::Devices { json } => {
+            expire_unscanned_codes(&base);
+            let devices = paired_devices(&base)?;
+            if json {
+                println!("{}", serde_json::to_string(&devices)?);
+            } else if devices.is_empty() {
+                println!("No devices are paired yet. Pair one with: lumina-host-agent share pair");
+            } else {
+                for device in &devices {
+                    let used = device
+                        .last_used_ms
+                        .map(|ms| format!("last used {}", relative_time(ms)))
+                        .unwrap_or_else(|| "never connected".into());
+                    let from = device
+                        .last_address
+                        .as_deref()
+                        .map(|a| format!(" from {a}"))
+                        .unwrap_or_default();
+                    println!("{}  ({used}{from})\n  id: {}", device.name, device.id);
+                }
+            }
+        }
+        Action::Forget { device } => {
+            let status = Command::new(std::env::current_exe()?)
+                .args(managed_arguments(&base))
+                .args(["--revoke-device", &device])
+                .output()?;
+            if !status.status.success() {
+                bail!("No paired device has the id {device}. See them with: lumina-host-agent share devices");
+            }
+            println!("Forgot {device}. It can no longer connect.");
+        }
     }
     Ok(true)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PairedDevice {
+    id: String,
+    name: String,
+    paired_ms: u64,
+    last_used_ms: Option<u64>,
+    last_address: Option<String>,
+}
+
+/// Active devices with what they call themselves and when they last connected.
+fn paired_devices(base: &Path) -> Result<Vec<PairedDevice>> {
+    let identity = base.join("identity");
+    let trust = identity.join("device-trust.json");
+    if !trust.is_file() {
+        return Ok(Vec::new());
+    }
+    let certificate =
+        fs::read(identity.join("host-cert.der")).context("This computer's identity is missing")?;
+    let store = super::trust_store::DeviceTrustStore::load_or_migrate(&trust, &certificate, None)?;
+    let activity = super::device_activity::load(&super::device_activity::activity_path(&trust));
+    let mut devices: Vec<PairedDevice> = store
+        .list()
+        .filter(|device| device.status == super::trust_store::TrustStatus::Active)
+        // A code on screen that nobody has scanned is not a device yet.
+        .filter(|device| !activity.get(&device.device_id).is_some_and(super::device_activity::is_unscanned_code))
+        .map(|device| {
+            let seen = activity.get(&device.device_id).cloned().unwrap_or_default();
+            let generic = device.display_name.is_empty() || device.display_name == "Paired device";
+            PairedDevice {
+                id: device.device_id.clone(),
+                name: seen
+                    .name
+                    .filter(|_| generic)
+                    .unwrap_or_else(|| if generic { "Unnamed device".into() } else { device.display_name.clone() }),
+                paired_ms: device.created_at_ms,
+                last_used_ms: seen.last_used_ms,
+                last_address: seen.last_address,
+            }
+        })
+        .collect();
+    devices.sort_by_key(|device| {
+        std::cmp::Reverse(device.last_used_ms.unwrap_or(0).max(device.paired_ms))
+    });
+    Ok(devices)
+}
+
+/// Pairing codes are credentials: one that was shown and never scanned stops working.
+fn expire_unscanned_codes(base: &Path) {
+    let trust = base.join("identity/device-trust.json");
+    let activity = super::device_activity::load(&super::device_activity::activity_path(&trust));
+    let expired = super::device_activity::expired_codes(&activity, super::now_millis());
+    if expired.is_empty() {
+        return;
+    }
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let mut gone = Vec::new();
+    for id in expired {
+        let deleted = Command::new(&exe)
+            .args(managed_arguments(base))
+            .args(["--delete-device", &id])
+            .output()
+            .is_ok_and(|output| output.status.success());
+        if deleted {
+            gone.push(id);
+        }
+    }
+    super::device_activity::forget_records(&trust, &gone);
+}
+
+fn relative_time(epoch_ms: u64) -> String {
+    let seconds = super::now_millis().saturating_sub(epoch_ms) / 1000;
+    match seconds {
+        0..=59 => "just now".into(),
+        60..=3599 => format!("{} min ago", seconds / 60),
+        3600..=86_399 => format!("{} h ago", seconds / 3600),
+        _ => format!("{} days ago", seconds / 86_400),
+    }
 }
 /// The port sharing listens on: its configured --bind, else the default.
 fn sharing_port(arguments: &[String]) -> u16 {

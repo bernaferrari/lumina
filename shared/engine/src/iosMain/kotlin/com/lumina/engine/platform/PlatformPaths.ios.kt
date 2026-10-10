@@ -134,3 +134,5 @@ private fun canonicalReceivedAppHome(): String {
 }
 
 internal actual fun resolveReceivedCatalogRoot(): String = "${canonicalReceivedAppHome()}/Library/Lumina-received-catalog"
+
+actual fun thisDeviceName(): String = platform.UIKit.UIDevice.currentDevice.name

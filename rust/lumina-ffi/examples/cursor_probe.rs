@@ -83,6 +83,12 @@ fn main() {
             Box::new(Quiet),
         )
         .expect("control pump");
+    if let Ok(name) = std::env::var("PROBE_VIEWER_NAME") {
+        let reply = session.desktop_companion_request(
+            serde_json::json!({"type": "viewer_name", "target": name}).to_string(),
+        );
+        println!("viewer_name reply: {reply}");
+    }
     for second in 0..seconds {
         std::thread::sleep(std::time::Duration::from_secs(1));
         println!(

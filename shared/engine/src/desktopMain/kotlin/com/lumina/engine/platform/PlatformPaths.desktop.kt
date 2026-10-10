@@ -50,3 +50,17 @@ actual fun resolveFolderReceiveCache(): String = privateFolderReceiveCache(Paths
 
 internal actual fun resolveReceivedCatalogRoot(): String =
     Paths.get(checkNotNull(System.getProperty("user.home"))).toRealPath().resolve(".lumina/received-catalog").toString()
+
+actual fun thisDeviceName(): String {
+    val os = System.getProperty("os.name").orEmpty()
+    if (os.contains("mac", ignoreCase = true)) {
+        // The Sharing name ("Bernardo's MacBook Pro"), not the network host name.
+        runCatching {
+            val process = ProcessBuilder("scutil", "--get", "ComputerName").redirectErrorStream(true).start()
+            val name = process.inputStream.bufferedReader().readText().trim()
+            if (process.waitFor() == 0 && name.isNotBlank()) return name
+        }
+    }
+    val host = System.getenv("HOSTNAME") ?: runCatching { java.net.InetAddress.getLocalHost().hostName }.getOrNull()
+    return host?.substringBefore('.')?.takeIf { it.isNotBlank() } ?: "Computer"
+}

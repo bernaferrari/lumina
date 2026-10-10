@@ -11,6 +11,7 @@ mod companion;
 mod companion_replay;
 mod companion_snapshots;
 mod control;
+mod device_activity;
 mod direct_viewers;
 mod doctor;
 mod encoder_runtime;
@@ -1413,6 +1414,7 @@ async fn main() -> anyhow::Result<()> {
             }
         })
     };
+    device_activity::configure(&args.trust_store);
     let live_trust = Arc::new(trust_store::LiveTrustState::new(
         device_trust,
         anonymous_seed,
@@ -1733,6 +1735,7 @@ async fn main() -> anyhow::Result<()> {
             }
         };
         audit::record_viewer_disconnected(&session_id, reason, started.elapsed());
+        device_activity::ended(&session_id);
         if audit::is_enabled() {
             let session_events = audit::get_audit_events(session_start);
             info!(session = %session_id, audit_events = session_events.len(), "session audit summary");
@@ -1902,6 +1905,11 @@ async fn stream_to_client(
         match authenticate_direct_control(&mut control_stream, &live_trust).await {
             Ok((authenticated, admitted_grant)) => {
                 audit::record_auth_attempt(&session_id, true);
+                device_activity::admitted(
+                    &session_id,
+                    &admitted_grant.device_id,
+                    connection.remote_address(),
+                );
                 // Session permissions are ALWAYS the intersection of the
                 // host's own policy (CLI flags), the paired device's scopes,
                 // and current host capabilities: a device grant can never

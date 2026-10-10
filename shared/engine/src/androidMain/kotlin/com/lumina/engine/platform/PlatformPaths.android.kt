@@ -47,3 +47,9 @@ actual fun resolveFolderReceiveCache(): String = privateFolderReceiveCache(requi
 
 internal actual fun resolveReceivedCatalogRoot(): String =
     File(requirePlatformContext().filesDir.canonicalFile, "received-catalog").absolutePath
+
+actual fun thisDeviceName(): String {
+    // The name from Settings > About phone; the model otherwise.
+    val named = appContext?.let { android.provider.Settings.Global.getString(it.contentResolver, "device_name") }
+    return named?.takeIf { it.isNotBlank() } ?: android.os.Build.MODEL.orEmpty().ifBlank { "Android phone" }
+}

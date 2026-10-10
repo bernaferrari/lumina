@@ -18,6 +18,8 @@ Panel {
 
   property int cursor: 0
   property bool cursorActive: false
+  // Forget asks once: the first press arms it, the second within a few seconds confirms.
+  property string armedForget: ""
 
   readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
   readonly property color urgent: bar ? bar.urgent : Commons.Color.urgent
@@ -35,6 +37,7 @@ Panel {
     if (!lumina.installed) return list
     list.push({ key: "toggle" })
     if (lumina.active && root.address !== "") list.push({ key: "address" })
+    for (var i = 0; i < lumina.devices.length; i++) list.push({ key: "device:" + lumina.devices[i].id })
     list.push({ key: "app" })
     return list
   }
@@ -52,7 +55,14 @@ Panel {
     if (key === "toggle") lumina.toggleSharing()
     else if (key === "address") lumina.copy(root.address)
     else if (key === "app") { lumina.openApp(); close() }
+    else if (key.indexOf("device:") === 0) {
+      var id = key.substr(7)
+      if (root.armedForget === id) { root.armedForget = ""; lumina.forget(id) }
+      else { root.armedForget = id; disarm.restart() }
+    }
   }
+
+  Timer { id: disarm; interval: 4000; onTriggered: root.armedForget = "" }
 
   // The pairing code shows itself while sharing, like Omarchy's Wi‑Fi share card.
   function showPairing() {
@@ -83,6 +93,7 @@ Panel {
     } else {
       // The pairing link is a credential: it never outlives the panel.
       lumina.clearPairing()
+      root.armedForget = ""
     }
   }
 
@@ -184,7 +195,7 @@ Panel {
               width: parent.width
               title: "Lumina"
               meta: lumina.summary
-              detail: lumina.active && lumina.shortFingerprint !== "" ? "Security code " + lumina.shortFingerprint : ""
+              detail: lumina.active && lumina.shortFingerprint !== "" ? "Code " + lumina.shortFingerprint : ""
               foreground: root.foreground
               fontFamily: root.fontFamily
               iconOpacity: lumina.active ? 1.0 : 0.5
@@ -329,6 +340,37 @@ Panel {
             font.family: root.fontFamily
             font.pixelSize: Style.font.bodySmall
             wrapMode: Text.WordWrap
+          }
+
+          // Who can connect, and a way to take that back.
+          Column {
+            visible: lumina.installed && lumina.devices.length > 0
+            width: parent.width
+            spacing: Style.space(4)
+
+            PanelSeparator { foreground: root.foreground }
+
+            Text {
+              width: parent.width
+              topPadding: Style.space(4)
+              text: lumina.devices.length === 1 ? "1 device can connect" : lumina.devices.length + " devices can connect"
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+            }
+
+            Repeater {
+              model: lumina.devices
+              ActionRow {
+                required property var modelData
+                rowKey: "device:" + modelData.id
+                glyph: "󰄜"
+                title: modelData.name
+                subtitle: root.armedForget === modelData.id ? "It won’t be able to connect until you pair it again" : lumina.lastUsedLabel(modelData)
+                trailing: root.armedForget === modelData.id ? "Forget it" : "Forget"
+                trailingButton: true
+              }
+            }
           }
 
           PanelSeparator { visible: lumina.installed; foreground: root.foreground }

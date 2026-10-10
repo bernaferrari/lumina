@@ -28,6 +28,10 @@ Item {
   property var pairRows: []
   property bool pairing: false
 
+  // Devices that can connect: [{id, name, pairedMs, lastUsedMs, lastAddress}], newest use first.
+  property var devices: []
+  property string _devicesOutput: ""
+
   // Optimistic switch, like Tailscale's: -1 follows the service, 0/1 while a
   // start or stop is still catching up.
   property int _desired: -1
@@ -91,6 +95,38 @@ Item {
       addressProcess.command = [pluginBin + "/lumina-addresses"]
       addressProcess.running = true
     }
+    if (!devicesProcess.running) {
+      _devicesOutput = ""
+      devicesProcess.command = [agent, "share", "devices", "--json"]
+      devicesProcess.running = true
+    }
+  }
+
+  function parseDevices(text) {
+    try {
+      var list = JSON.parse(String(text || "").trim() || "[]")
+      devices = Array.isArray(list) ? list : []
+    } catch (e) {
+      devices = []
+    }
+  }
+
+  // Ends its open session too; the host checks trust every few seconds.
+  function forget(id) {
+    if (!installed || String(id || "") === "") return
+    runAction([agent, "share", "forget", String(id)], "Forgetting…")
+  }
+
+  function lastUsedLabel(device) {
+    var ms = Number(device && device.lastUsedMs || 0)
+    if (ms <= 0) return "Never connected"
+    var minutes = Math.floor((Date.now() - ms) / 60000)
+    var when = minutes < 1 ? "just now"
+      : minutes < 60 ? minutes + " min ago"
+      : minutes < 1440 ? Math.floor(minutes / 60) + " h ago"
+      : Math.floor(minutes / 1440) + (Math.floor(minutes / 1440) === 1 ? " day ago" : " days ago")
+    var from = device.lastAddress ? " · " + device.lastAddress : ""
+    return "Last used " + when + from
   }
 
   function parseStatus(text) {
@@ -237,6 +273,16 @@ Item {
     command: []
     stdout: StdioCollector { id: addressStdout; waitForEnd: true; onStreamFinished: root._addressOutput = text }
     onExited: root.parseAddresses(String(addressStdout.text || root._addressOutput || ""))
+  }
+
+  Process {
+    id: devicesProcess
+    running: false
+    command: []
+    stdout: StdioCollector { id: devicesStdout; waitForEnd: true; onStreamFinished: root._devicesOutput = text }
+    onExited: function(exitCode) {
+      if (exitCode === 0) root.parseDevices(String(devicesStdout.text || root._devicesOutput || ""))
+    }
   }
 
   Process {

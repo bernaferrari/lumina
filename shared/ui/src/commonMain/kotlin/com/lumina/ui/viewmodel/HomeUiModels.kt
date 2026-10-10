@@ -239,10 +239,35 @@ internal fun homeComputers(state: HomeState): List<RemoteHost> {
         .filter(::luminaShadowsSunshineTwin)
         .mapNotNull { it.address?.lowercase() }
         .toSet()
-    return all.filterNot {
-        it.id.startsWith("sunshine://") &&
-            (it.address ?: it.id.removePrefix("sunshine://")).lowercase() in capableLuminaAddresses
-    }
+    return collapseSameComputer(
+        all.filterNot {
+            it.id.startsWith("sunshine://") &&
+                (it.address ?: it.id.removePrefix("sunshine://")).lowercase() in capableLuminaAddresses
+        },
+    )
+}
+
+/**
+ * One row per computer. Re-pairing, a new address or a Sunshine route leaves older records
+ * of the same computer behind (same name, same kind of computer). When one of them can be
+ * reached now, the others are just stale and step aside; when none can, the most recently
+ * used one stands for the computer. Two computers that are both reachable always both show.
+ */
+internal fun collapseSameComputer(hosts: List<RemoteHost>): List<RemoteHost> {
+    fun available(host: RemoteHost) = host.online ||
+        host.presence.discoverySighting == DiscoverySighting.MDNS ||
+        host.presence.authenticatedReachability == AuthenticatedReachability.REACHABLE
+    val keep = hosts
+        .groupBy { it.displayName.trim().lowercase() to it.platform }
+        .values
+        .flatMap { group ->
+            if (group.size == 1) return@flatMap group
+            val reachable = group.filter(::available)
+            reachable.ifEmpty { listOf(group.maxBy { it.lastSeen.orEmpty() }) }
+        }
+        .map { it.id }
+        .toSet()
+    return hosts.filter { it.id in keep }
 }
 
 /**

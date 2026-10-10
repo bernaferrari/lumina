@@ -7,12 +7,14 @@ import com.lumina.domain.model.TransportType
 import com.lumina.engine.file.configureFileTransfer
 import com.lumina.engine.platform.resolveHostCertPath
 import com.lumina.engine.platform.stageRelayHostCert
+import com.lumina.engine.platform.thisDeviceName
 import com.lumina.engine.quality.QualityLock
 import com.lumina.engine.rust.RustEngineBridge
 import com.lumina.engine.rust.sendTextInput
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -296,6 +298,21 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
                 isConnected = true
                 connectedEndpoint = actualEndpoint
                 if (transport == TransportType.QUIC) connectionLossMonitor.start(generation)
+            }
+            // Tell the computer what this device is called, so its paired-devices list says
+            // "Galaxy S25" rather than "Paired device". Hosts that predate it ignore the action.
+            if (transport == TransportType.QUIC) {
+                kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+                    runCatching {
+                        if (!connectionGeneration.isCurrent(generation)) return@runCatching
+                        bridge.desktopCompanionRequest(
+                            kotlinx.serialization.json.buildJsonObject {
+                                put("type", kotlinx.serialization.json.JsonPrimitive("viewer_name"))
+                                put("target", kotlinx.serialization.json.JsonPrimitive(thisDeviceName().take(64)))
+                            }.toString(),
+                        )
+                    }
+                }
             }
         } catch (cause: Throwable) {
             // A pump failed to register: tear down the half-open session and stay disconnected.

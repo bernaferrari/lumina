@@ -13,3 +13,6 @@ expect fun resolveFolderReceiveCache(): String
 
 /** Fixed durable receipt journal leaf; native anchored creation/validation owns authority. */
 internal expect fun resolveReceivedCatalogRoot(): String
+
+/** What people call this device ("Galaxy S25", "Bernardo's MacBook Pro"), so computers can list it. */
+expect fun thisDeviceName(): String

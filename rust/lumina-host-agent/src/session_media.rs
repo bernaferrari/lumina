@@ -70,6 +70,18 @@ pub(crate) async fn handle_companion(
     if let Err(error) = request.action.validate_wire() {
         return Some(CompanionResponse::rejected(request.request_id, error));
     }
+    // Session metadata, not a desktop action: the paired-devices list learns this device's name.
+    if request.action.action_type == crate::device_activity::VIEWER_NAME_ACTION {
+        let named = crate::device_activity::named(
+            session_id,
+            request.action.target.as_deref().unwrap_or_default(),
+        );
+        return Some(if named {
+            CompanionResponse::applied(request.request_id)
+        } else {
+            CompanionResponse::rejected(request.request_id, "viewer name not recorded")
+        });
+    }
     // The subscription travels on every request (legacy-shaped requests
     // carry none and read as unsubscribed), so the session state can never
     // go stale against the client's current consent.
