@@ -53,12 +53,12 @@ private class CodeScannerController(private val onCode: (String) -> Unit) :
         }
         val preview = AVCaptureVideoPreviewLayer(session = session)
         preview.videoGravity = AVLayerVideoGravityResizeAspectFill
-        preview.frame = view.bounds
+        preview.setFrame(view.bounds)
         view.layer.addSublayer(preview)
         val close = UIButton.buttonWithType(UIButtonTypeSystem)
         close.setTitle("Cancel", forState = UIControlStateNormal)
         close.setTitleColor(UIColor.whiteColor, forState = UIControlStateNormal)
-        close.frame = CGRectMake(20.0, 54.0, 90.0, 44.0)
+        close.setFrame(CGRectMake(20.0, 54.0, 90.0, 44.0))
         close.addTarget(this, NSSelectorFromString("cancel"), UIControlEventTouchUpInside)
         view.addSubview(close)
         dispatch_async(dispatch_get_global_queue(0L, 0uL)) { session.startRunning() }

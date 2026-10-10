@@ -688,6 +688,412 @@ fileprivate struct FfiConverterData: FfiConverterRustBuffer {
 
 
 /**
+ * A question on a computer's screen. Ask with [`ComputerAccessRequest::ask`], show
+ * [`ComputerAccessRequest::fingerprint_hex`] as the security code, then [`wait`](Self::wait).
+ */
+public protocol ComputerAccessRequestProtocol: AnyObject, Sendable {
+
+    /**
+     * Withdraws the question (the person changed their mind on this device).
+     */
+    func cancel()
+
+    /**
+     * The computer's certificate fingerprint: the security code to compare, and the pin.
+     */
+    func fingerprintHex()  -> String
+
+    /**
+     * Blocks until the person answers (about a minute at most). Call off the main thread.
+     */
+    func wait() throws  -> LuminaAccessResult
+
+}
+/**
+ * A question on a computer's screen. Ask with [`ComputerAccessRequest::ask`], show
+ * [`ComputerAccessRequest::fingerprint_hex`] as the security code, then [`wait`](Self::wait).
+ */
+open class ComputerAccessRequest: ComputerAccessRequestProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_lumina_ffi_fn_clone_computeraccessrequest(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_lumina_ffi_fn_free_computeraccessrequest(handle, $0) }
+    }
+
+
+    /**
+     * Connects and puts the question on the computer's screen. Call off the main thread.
+     */
+public static func ask(address: String, deviceName: String)throws  -> ComputerAccessRequest  {
+    return try  FfiConverterTypeComputerAccessRequest_lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_constructor_computeraccessrequest_ask(
+        FfiConverterString.lower(address),
+        FfiConverterString.lower(deviceName),uniffiCallStatus
+    )
+})
+}
+
+
+
+    /**
+     * Withdraws the question (the person changed their mind on this device).
+     */
+open func cancel()  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_method_computeraccessrequest_cancel(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
+}
+
+    /**
+     * The computer's certificate fingerprint: the security code to compare, and the pin.
+     */
+open func fingerprintHex() -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_method_computeraccessrequest_fingerprint_hex(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+
+    /**
+     * Blocks until the person answers (about a minute at most). Call off the main thread.
+     */
+open func wait()throws  -> LuminaAccessResult  {
+    return try  FfiConverterTypeLuminaAccessResult_lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_method_computeraccessrequest_wait(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+
+
+
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeComputerAccessRequest: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = ComputerAccessRequest
+
+    public static func lift(_ handle: UInt64) throws -> ComputerAccessRequest {
+        return ComputerAccessRequest(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: ComputerAccessRequest) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ComputerAccessRequest {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: ComputerAccessRequest, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeComputerAccessRequest_lift(_ handle: UInt64) throws -> ComputerAccessRequest {
+    return try FfiConverterTypeComputerAccessRequest.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeComputerAccessRequest_lower(_ value: ComputerAccessRequest) -> UInt64 {
+    return FfiConverterTypeComputerAccessRequest.lower(value)
+}
+
+
+
+
+
+
+/**
+ * One app-owned local-data lifetime, never one network/session lifetime.
+ * Opening an object creates fresh random capabilities only for authenticated records.
+ */
+public protocol LocalReceivedCatalogProtocol: AnyObject, Sendable {
+
+    /**
+     * Bounded authenticated metadata only. Data hashing is deferred until Save opens a receipt.
+     */
+    func files() throws  -> [LuminaReceivedCatalogFile]
+
+    /**
+     * Explicit user Forget. Original incoming bytes and chosen saved copies stay intact.
+     * Persistence failure keeps the exact token/row and owner available for a durable retry.
+     */
+    func forgetFile(completionToken: String) throws
+
+    /**
+     * Only the fresh capability resolves a verified local source. IDs and paths never do.
+     */
+    func openFile(completionToken: String) throws  -> ReceivedFile
+
+    func pendingCount()  -> UInt32
+
+    func retryPending() throws
+
+    func setCallback(callback: ReceivedCatalogCallback) throws
+
+    /**
+     * Reader-only process shutdown. No journal unlink and no durable Forget.
+     * The production supervisor must first join actual owned publication workers.
+     */
+    func shutdown() throws
+
+    func snapshot() throws  -> LuminaReceivedCatalogSnapshot
+
+}
+/**
+ * One app-owned local-data lifetime, never one network/session lifetime.
+ * Opening an object creates fresh random capabilities only for authenticated records.
+ */
+open class LocalReceivedCatalog: LocalReceivedCatalogProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_lumina_ffi_fn_clone_localreceivedcatalog(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_lumina_ffi_fn_free_localreceivedcatalog(handle, $0) }
+    }
+
+
+
+
+    /**
+     * Bounded authenticated metadata only. Data hashing is deferred until Save opens a receipt.
+     */
+open func files()throws  -> [LuminaReceivedCatalogFile]  {
+    return try  FfiConverterSequenceTypeLuminaReceivedCatalogFile.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_method_localreceivedcatalog_files(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+
+    /**
+     * Explicit user Forget. Original incoming bytes and chosen saved copies stay intact.
+     * Persistence failure keeps the exact token/row and owner available for a durable retry.
+     */
+open func forgetFile(completionToken: String)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_method_localreceivedcatalog_forget_file(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(completionToken),uniffiCallStatus
+    )
+}
+}
+
+    /**
+     * Only the fresh capability resolves a verified local source. IDs and paths never do.
+     */
+open func openFile(completionToken: String)throws  -> ReceivedFile  {
+    return try  FfiConverterTypeReceivedFile_lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_method_localreceivedcatalog_open_file(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(completionToken),uniffiCallStatus
+    )
+})
+}
+
+open func pendingCount() -> UInt32  {
+    return try!  FfiConverterUInt32.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_method_localreceivedcatalog_pending_count(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+
+open func retryPending()throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_method_localreceivedcatalog_retry_pending(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
+}
+
+open func setCallback(callback: ReceivedCatalogCallback)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_method_localreceivedcatalog_set_callback(
+            self.uniffiCloneHandle(),
+        FfiConverterCallbackInterfaceReceivedCatalogCallback_lower(callback),uniffiCallStatus
+    )
+}
+}
+
+    /**
+     * Reader-only process shutdown. No journal unlink and no durable Forget.
+     * The production supervisor must first join actual owned publication workers.
+     */
+open func shutdown()throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_method_localreceivedcatalog_shutdown(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
+}
+
+open func snapshot()throws  -> LuminaReceivedCatalogSnapshot  {
+    return try  FfiConverterTypeLuminaReceivedCatalogSnapshot_lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_method_localreceivedcatalog_snapshot(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+
+
+
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLocalReceivedCatalog: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = LocalReceivedCatalog
+
+    public static func lift(_ handle: UInt64) throws -> LocalReceivedCatalog {
+        return LocalReceivedCatalog(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: LocalReceivedCatalog) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LocalReceivedCatalog {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: LocalReceivedCatalog, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLocalReceivedCatalog_lift(_ handle: UInt64) throws -> LocalReceivedCatalog {
+    return try FfiConverterTypeLocalReceivedCatalog.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLocalReceivedCatalog_lower(_ value: LocalReceivedCatalog) -> UInt64 {
+    return FfiConverterTypeLocalReceivedCatalog.lower(value)
+}
+
+
+
+
+
+
+/**
  * Carries the exact scope and connection beyond the native callback thread.
  * Platforms retain this object through queued UI work and recheck before
  * applying an operating-system action; no active-session lookup is involved.
@@ -1166,6 +1572,8 @@ public protocol NativeViewerSessionProtocol: AnyObject, Sendable {
 
     func requestRemoteFileDownload(path: String) throws  -> String
 
+    func requestRemoteFolderDownload(path: String, cacheDirectory: String) throws  -> String
+
     func requestSwitchSides() throws
 
     /**
@@ -1254,6 +1662,8 @@ public protocol NativeViewerSessionProtocol: AnyObject, Sendable {
     func tcpTunnelList() throws  -> [String]
 
     func tcpTunnelOpen(localPort: UInt16) throws  -> String
+
+    func uploadFolder(path: String, destination: String) throws  -> String
 
     func webrtcConnectHost(signalingUrl: String, sessionId: String, sessionToken: String?, stunUrl: String?) throws
 
@@ -1518,6 +1928,17 @@ open func requestRemoteFileDownload(path: String)throws  -> String  {
     uniffi_lumina_ffi_fn_method_nativeviewersession_request_remote_file_download(
             self.uniffiCloneHandle(),
         FfiConverterString.lower(path),uniffiCallStatus
+    )
+})
+}
+
+open func requestRemoteFolderDownload(path: String, cacheDirectory: String)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_method_nativeviewersession_request_remote_folder_download(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(path),
+        FfiConverterString.lower(cacheDirectory),uniffiCallStatus
     )
 })
 }
@@ -1841,6 +2262,17 @@ open func tcpTunnelOpen(localPort: UInt16)throws  -> String  {
 })
 }
 
+open func uploadFolder(path: String, destination: String)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_method_nativeviewersession_upload_folder(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(path),
+        FfiConverterString.lower(destination),uniffiCallStatus
+    )
+})
+}
+
 open func webrtcConnectHost(signalingUrl: String, sessionId: String, sessionToken: String?, stunUrl: String?)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
         uniffiCallStatus in
     uniffi_lumina_ffi_fn_method_nativeviewersession_webrtc_connect_host(
@@ -2139,6 +2571,377 @@ public func FfiConverterTypeReceivedFile_lift(_ handle: UInt64) throws -> Receiv
 #endif
 public func FfiConverterTypeReceivedFile_lower(_ value: ReceivedFile) -> UInt64 {
     return FfiConverterTypeReceivedFile.lower(value)
+}
+
+
+
+
+
+
+public protocol ReceivedFolderProtocol: AnyObject, Sendable {
+
+    /**
+     * Returns owned path components; callers never receive a private spool path.
+     */
+    func manifestPage(cursor: UInt32) throws  -> LuminaReceivedFolderPage
+
+    func name()  -> String
+
+    /**
+     * Each entry reader owns its offset; closing a folder view leaves acquired readers independent.
+     */
+    func openEntry(entryId: UInt32) throws  -> ReceivedFolderEntry
+
+    /**
+     * Requests cancellation at the pending save's next admission check and releases this view.
+     */
+    func releaseReader()
+
+    /**
+     * Saves under the user's chosen existing parent with an atomic no-overwrite commit.
+     * Network ownership is no longer required for app-owned completed local data.
+     */
+    func saveTo(parentPath: String, folderName: String) throws  -> LuminaReceivedFolderSave
+
+    func totalBytes()  -> UInt64
+
+    func validate() throws
+
+}
+open class ReceivedFolder: ReceivedFolderProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_lumina_ffi_fn_clone_receivedfolder(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_lumina_ffi_fn_free_receivedfolder(handle, $0) }
+    }
+
+
+
+
+    /**
+     * Returns owned path components; callers never receive a private spool path.
+     */
+open func manifestPage(cursor: UInt32)throws  -> LuminaReceivedFolderPage  {
+    return try  FfiConverterTypeLuminaReceivedFolderPage_lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_method_receivedfolder_manifest_page(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt32.lower(cursor),uniffiCallStatus
+    )
+})
+}
+
+open func name() -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_method_receivedfolder_name(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+
+    /**
+     * Each entry reader owns its offset; closing a folder view leaves acquired readers independent.
+     */
+open func openEntry(entryId: UInt32)throws  -> ReceivedFolderEntry  {
+    return try  FfiConverterTypeReceivedFolderEntry_lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_method_receivedfolder_open_entry(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt32.lower(entryId),uniffiCallStatus
+    )
+})
+}
+
+    /**
+     * Requests cancellation at the pending save's next admission check and releases this view.
+     */
+open func releaseReader()  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_method_receivedfolder_release_reader(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
+}
+
+    /**
+     * Saves under the user's chosen existing parent with an atomic no-overwrite commit.
+     * Network ownership is no longer required for app-owned completed local data.
+     */
+open func saveTo(parentPath: String, folderName: String)throws  -> LuminaReceivedFolderSave  {
+    return try  FfiConverterTypeLuminaReceivedFolderSave_lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_method_receivedfolder_save_to(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(parentPath),
+        FfiConverterString.lower(folderName),uniffiCallStatus
+    )
+})
+}
+
+open func totalBytes() -> UInt64  {
+    return try!  FfiConverterUInt64.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_method_receivedfolder_total_bytes(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+
+open func validate()throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_method_receivedfolder_validate(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
+}
+
+
+
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeReceivedFolder: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = ReceivedFolder
+
+    public static func lift(_ handle: UInt64) throws -> ReceivedFolder {
+        return ReceivedFolder(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: ReceivedFolder) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ReceivedFolder {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: ReceivedFolder, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeReceivedFolder_lift(_ handle: UInt64) throws -> ReceivedFolder {
+    return try FfiConverterTypeReceivedFolder.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeReceivedFolder_lower(_ value: ReceivedFolder) -> UInt64 {
+    return FfiConverterTypeReceivedFolder.lower(value)
+}
+
+
+
+
+
+
+public protocol ReceivedFolderEntryProtocol: AnyObject, Sendable {
+
+    func components()  -> [String]
+
+    func readChunk(maxBytes: UInt32) throws  -> Data
+
+    func releaseReader()
+
+    func size()  -> UInt64
+
+    func validate() throws
+
+}
+open class ReceivedFolderEntry: ReceivedFolderEntryProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_lumina_ffi_fn_clone_receivedfolderentry(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_lumina_ffi_fn_free_receivedfolderentry(handle, $0) }
+    }
+
+
+
+
+open func components() -> [String]  {
+    return try!  FfiConverterSequenceString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_method_receivedfolderentry_components(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+
+open func readChunk(maxBytes: UInt32)throws  -> Data  {
+    return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_method_receivedfolderentry_read_chunk(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt32.lower(maxBytes),uniffiCallStatus
+    )
+})
+}
+
+open func releaseReader()  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_method_receivedfolderentry_release_reader(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
+}
+
+open func size() -> UInt64  {
+    return try!  FfiConverterUInt64.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_method_receivedfolderentry_size(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+
+open func validate()throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_method_receivedfolderentry_validate(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
+}
+
+
+
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeReceivedFolderEntry: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = ReceivedFolderEntry
+
+    public static func lift(_ handle: UInt64) throws -> ReceivedFolderEntry {
+        return ReceivedFolderEntry(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: ReceivedFolderEntry) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ReceivedFolderEntry {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: ReceivedFolderEntry, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeReceivedFolderEntry_lift(_ handle: UInt64) throws -> ReceivedFolderEntry {
+    return try FfiConverterTypeReceivedFolderEntry.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeReceivedFolderEntry_lower(_ value: ReceivedFolderEntry) -> UInt64 {
+    return FfiConverterTypeReceivedFolderEntry.lower(value)
 }
 
 
@@ -2564,6 +3367,106 @@ public func FfiConverterTypeHostStreamConfig_lower(_ value: HostStreamConfig) ->
 }
 
 
+/**
+ * The answer from the person at the computer. When granted, these fields make a pairing
+ * exactly like a pairing link's (`lumina://pair?n=&a=&f=&c=&d=&p=`).
+ */
+public struct LuminaAccessResult: Equatable, Hashable {
+    public var granted: Bool
+    /**
+     * Why not, in words for people.
+     */
+    public var message: String?
+    public var hostName: String
+    /**
+     * host:port that answered.
+     */
+    public var address: String
+    /**
+     * SHA-256 of the computer's certificate, hex: its security code and its pin.
+     */
+    public var fingerprintHex: String
+    public var credential: String?
+    public var deviceId: String?
+    public var scopes: [String]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(granted: Bool,
+        /**
+         * Why not, in words for people.
+         */message: String?, hostName: String,
+        /**
+         * host:port that answered.
+         */address: String,
+        /**
+         * SHA-256 of the computer's certificate, hex: its security code and its pin.
+         */fingerprintHex: String, credential: String?, deviceId: String?, scopes: [String]) {
+        self.granted = granted
+        self.message = message
+        self.hostName = hostName
+        self.address = address
+        self.fingerprintHex = fingerprintHex
+        self.credential = credential
+        self.deviceId = deviceId
+        self.scopes = scopes
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension LuminaAccessResult: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLuminaAccessResult: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LuminaAccessResult {
+        return
+            try LuminaAccessResult(
+                granted: FfiConverterBool.read(from: &buf),
+                message: FfiConverterOptionString.read(from: &buf),
+                hostName: FfiConverterString.read(from: &buf),
+                address: FfiConverterString.read(from: &buf),
+                fingerprintHex: FfiConverterString.read(from: &buf),
+                credential: FfiConverterOptionString.read(from: &buf),
+                deviceId: FfiConverterOptionString.read(from: &buf),
+                scopes: FfiConverterSequenceString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: LuminaAccessResult, into buf: inout [UInt8]) {
+        FfiConverterBool.write(value.granted, into: &buf)
+        FfiConverterOptionString.write(value.message, into: &buf)
+        FfiConverterString.write(value.hostName, into: &buf)
+        FfiConverterString.write(value.address, into: &buf)
+        FfiConverterString.write(value.fingerprintHex, into: &buf)
+        FfiConverterOptionString.write(value.credential, into: &buf)
+        FfiConverterOptionString.write(value.deviceId, into: &buf)
+        FfiConverterSequenceString.write(value.scopes, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLuminaAccessResult_lift(_ buf: RustBuffer) throws -> LuminaAccessResult {
+    return try FfiConverterTypeLuminaAccessResult.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLuminaAccessResult_lower(_ value: LuminaAccessResult) -> RustBuffer {
+    return FfiConverterTypeLuminaAccessResult.lower(value)
+}
+
+
 public struct LuminaDiscoveredHost: Equatable, Hashable {
     public var id: String
     public var name: String
@@ -2763,6 +3666,9 @@ public func FfiConverterTypeLuminaEncodedPacket_lower(_ value: LuminaEncodedPack
 
 
 public struct LuminaFileTransfer: Equatable, Hashable {
+    public var itemKind: LuminaTransferItemKind
+    public var folderConfirmation: LuminaFolderConfirmation?
+    public var receivedFolderToken: String?
     public var transferId: String
     public var bytesTransferred: UInt64
     public var totalBytes: UInt64
@@ -2778,10 +3684,13 @@ public struct LuminaFileTransfer: Equatable, Hashable {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(transferId: String, bytesTransferred: UInt64, totalBytes: UInt64, state: LuminaFileTransferState, error: LuminaFileTransferFailure?, fileName: String, direction: LuminaFileTransferDirection, canCancel: Bool,
+    public init(itemKind: LuminaTransferItemKind, folderConfirmation: LuminaFolderConfirmation?, receivedFolderToken: String?, transferId: String, bytesTransferred: UInt64, totalBytes: UInt64, state: LuminaFileTransferState, error: LuminaFileTransferFailure?, fileName: String, direction: LuminaFileTransferDirection, canCancel: Bool,
         /**
          * An opaque app-owned completion token; never received from the wire or tied to a live session.
          */receivedFileToken: String?) {
+        self.itemKind = itemKind
+        self.folderConfirmation = folderConfirmation
+        self.receivedFolderToken = receivedFolderToken
         self.transferId = transferId
         self.bytesTransferred = bytesTransferred
         self.totalBytes = totalBytes
@@ -2809,6 +3718,9 @@ public struct FfiConverterTypeLuminaFileTransfer: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LuminaFileTransfer {
         return
             try LuminaFileTransfer(
+                itemKind: FfiConverterTypeLuminaTransferItemKind.read(from: &buf),
+                folderConfirmation: FfiConverterOptionTypeLuminaFolderConfirmation.read(from: &buf),
+                receivedFolderToken: FfiConverterOptionString.read(from: &buf),
                 transferId: FfiConverterString.read(from: &buf),
                 bytesTransferred: FfiConverterUInt64.read(from: &buf),
                 totalBytes: FfiConverterUInt64.read(from: &buf),
@@ -2822,6 +3734,9 @@ public struct FfiConverterTypeLuminaFileTransfer: FfiConverterRustBuffer {
     }
 
     public static func write(_ value: LuminaFileTransfer, into buf: inout [UInt8]) {
+        FfiConverterTypeLuminaTransferItemKind.write(value.itemKind, into: &buf)
+        FfiConverterOptionTypeLuminaFolderConfirmation.write(value.folderConfirmation, into: &buf)
+        FfiConverterOptionString.write(value.receivedFolderToken, into: &buf)
         FfiConverterString.write(value.transferId, into: &buf)
         FfiConverterUInt64.write(value.bytesTransferred, into: &buf)
         FfiConverterUInt64.write(value.totalBytes, into: &buf)
@@ -2847,6 +3762,64 @@ public func FfiConverterTypeLuminaFileTransfer_lift(_ buf: RustBuffer) throws ->
 #endif
 public func FfiConverterTypeLuminaFileTransfer_lower(_ value: LuminaFileTransfer) -> RustBuffer {
     return FfiConverterTypeLuminaFileTransfer.lower(value)
+}
+
+
+public struct LuminaFolderTransferCapability: Equatable, Hashable {
+    public var version: UInt32
+    public var download: Bool
+    public var upload: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(version: UInt32, download: Bool, upload: Bool) {
+        self.version = version
+        self.download = download
+        self.upload = upload
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension LuminaFolderTransferCapability: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLuminaFolderTransferCapability: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LuminaFolderTransferCapability {
+        return
+            try LuminaFolderTransferCapability(
+                version: FfiConverterUInt32.read(from: &buf),
+                download: FfiConverterBool.read(from: &buf),
+                upload: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: LuminaFolderTransferCapability, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.version, into: &buf)
+        FfiConverterBool.write(value.download, into: &buf)
+        FfiConverterBool.write(value.upload, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLuminaFolderTransferCapability_lift(_ buf: RustBuffer) throws -> LuminaFolderTransferCapability {
+    return try FfiConverterTypeLuminaFolderTransferCapability.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLuminaFolderTransferCapability_lower(_ value: LuminaFolderTransferCapability) -> RustBuffer {
+    return FfiConverterTypeLuminaFolderTransferCapability.lower(value)
 }
 
 
@@ -3172,6 +4145,328 @@ public func FfiConverterTypeLuminaRdpShareListing_lower(_ value: LuminaRdpShareL
 }
 
 
+/**
+ * Display metadata and a fresh process capability; catalog_id alone cannot open data.
+ */
+public struct LuminaReceivedCatalogFile: Equatable, Hashable {
+    public var completionToken: String
+    public var catalogId: String
+    public var name: String
+    public var size: UInt64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(completionToken: String, catalogId: String, name: String, size: UInt64) {
+        self.completionToken = completionToken
+        self.catalogId = catalogId
+        self.name = name
+        self.size = size
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension LuminaReceivedCatalogFile: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLuminaReceivedCatalogFile: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LuminaReceivedCatalogFile {
+        return
+            try LuminaReceivedCatalogFile(
+                completionToken: FfiConverterString.read(from: &buf),
+                catalogId: FfiConverterString.read(from: &buf),
+                name: FfiConverterString.read(from: &buf),
+                size: FfiConverterUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: LuminaReceivedCatalogFile, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.completionToken, into: &buf)
+        FfiConverterString.write(value.catalogId, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterUInt64.write(value.size, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLuminaReceivedCatalogFile_lift(_ buf: RustBuffer) throws -> LuminaReceivedCatalogFile {
+    return try FfiConverterTypeLuminaReceivedCatalogFile.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLuminaReceivedCatalogFile_lower(_ value: LuminaReceivedCatalogFile) -> RustBuffer {
+    return FfiConverterTypeLuminaReceivedCatalogFile.lower(value)
+}
+
+
+/**
+ * App-owned finishing status; no network/session owner or storage locator is exposed.
+ */
+public struct LuminaReceivedCatalogSnapshot: Equatable, Hashable {
+    public var revision: UInt64
+    public var files: [LuminaReceivedCatalogFile]
+    public var pendingCount: UInt32
+    public var retryableCount: UInt32
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(revision: UInt64, files: [LuminaReceivedCatalogFile], pendingCount: UInt32, retryableCount: UInt32) {
+        self.revision = revision
+        self.files = files
+        self.pendingCount = pendingCount
+        self.retryableCount = retryableCount
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension LuminaReceivedCatalogSnapshot: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLuminaReceivedCatalogSnapshot: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LuminaReceivedCatalogSnapshot {
+        return
+            try LuminaReceivedCatalogSnapshot(
+                revision: FfiConverterUInt64.read(from: &buf),
+                files: FfiConverterSequenceTypeLuminaReceivedCatalogFile.read(from: &buf),
+                pendingCount: FfiConverterUInt32.read(from: &buf),
+                retryableCount: FfiConverterUInt32.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: LuminaReceivedCatalogSnapshot, into buf: inout [UInt8]) {
+        FfiConverterUInt64.write(value.revision, into: &buf)
+        FfiConverterSequenceTypeLuminaReceivedCatalogFile.write(value.files, into: &buf)
+        FfiConverterUInt32.write(value.pendingCount, into: &buf)
+        FfiConverterUInt32.write(value.retryableCount, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLuminaReceivedCatalogSnapshot_lift(_ buf: RustBuffer) throws -> LuminaReceivedCatalogSnapshot {
+    return try FfiConverterTypeLuminaReceivedCatalogSnapshot.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLuminaReceivedCatalogSnapshot_lower(_ value: LuminaReceivedCatalogSnapshot) -> RustBuffer {
+    return FfiConverterTypeLuminaReceivedCatalogSnapshot.lower(value)
+}
+
+
+public struct LuminaReceivedFolderManifestEntry: Equatable, Hashable {
+    public var entryId: UInt32
+    public var components: [String]
+    public var kind: LuminaReceivedFolderEntryKind
+    public var size: UInt64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(entryId: UInt32, components: [String], kind: LuminaReceivedFolderEntryKind, size: UInt64) {
+        self.entryId = entryId
+        self.components = components
+        self.kind = kind
+        self.size = size
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension LuminaReceivedFolderManifestEntry: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLuminaReceivedFolderManifestEntry: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LuminaReceivedFolderManifestEntry {
+        return
+            try LuminaReceivedFolderManifestEntry(
+                entryId: FfiConverterUInt32.read(from: &buf),
+                components: FfiConverterSequenceString.read(from: &buf),
+                kind: FfiConverterTypeLuminaReceivedFolderEntryKind.read(from: &buf),
+                size: FfiConverterUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: LuminaReceivedFolderManifestEntry, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.entryId, into: &buf)
+        FfiConverterSequenceString.write(value.components, into: &buf)
+        FfiConverterTypeLuminaReceivedFolderEntryKind.write(value.kind, into: &buf)
+        FfiConverterUInt64.write(value.size, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLuminaReceivedFolderManifestEntry_lift(_ buf: RustBuffer) throws -> LuminaReceivedFolderManifestEntry {
+    return try FfiConverterTypeLuminaReceivedFolderManifestEntry.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLuminaReceivedFolderManifestEntry_lower(_ value: LuminaReceivedFolderManifestEntry) -> RustBuffer {
+    return FfiConverterTypeLuminaReceivedFolderManifestEntry.lower(value)
+}
+
+
+/**
+ * Entries use the same bounded manifest paging as the authenticated core plan.
+ */
+public struct LuminaReceivedFolderPage: Equatable, Hashable {
+    public var version: UInt32
+    public var rootName: String
+    public var totalEntries: UInt32
+    public var totalBytes: UInt64
+    public var entries: [LuminaReceivedFolderManifestEntry]
+    public var nextCursor: UInt32?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(version: UInt32, rootName: String, totalEntries: UInt32, totalBytes: UInt64, entries: [LuminaReceivedFolderManifestEntry], nextCursor: UInt32?) {
+        self.version = version
+        self.rootName = rootName
+        self.totalEntries = totalEntries
+        self.totalBytes = totalBytes
+        self.entries = entries
+        self.nextCursor = nextCursor
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension LuminaReceivedFolderPage: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLuminaReceivedFolderPage: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LuminaReceivedFolderPage {
+        return
+            try LuminaReceivedFolderPage(
+                version: FfiConverterUInt32.read(from: &buf),
+                rootName: FfiConverterString.read(from: &buf),
+                totalEntries: FfiConverterUInt32.read(from: &buf),
+                totalBytes: FfiConverterUInt64.read(from: &buf),
+                entries: FfiConverterSequenceTypeLuminaReceivedFolderManifestEntry.read(from: &buf),
+                nextCursor: FfiConverterOptionUInt32.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: LuminaReceivedFolderPage, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.version, into: &buf)
+        FfiConverterString.write(value.rootName, into: &buf)
+        FfiConverterUInt32.write(value.totalEntries, into: &buf)
+        FfiConverterUInt64.write(value.totalBytes, into: &buf)
+        FfiConverterSequenceTypeLuminaReceivedFolderManifestEntry.write(value.entries, into: &buf)
+        FfiConverterOptionUInt32.write(value.nextCursor, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLuminaReceivedFolderPage_lift(_ buf: RustBuffer) throws -> LuminaReceivedFolderPage {
+    return try FfiConverterTypeLuminaReceivedFolderPage.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLuminaReceivedFolderPage_lower(_ value: LuminaReceivedFolderPage) -> RustBuffer {
+    return FfiConverterTypeLuminaReceivedFolderPage.lower(value)
+}
+
+
+/**
+ * Atomic publication is independent of the final directory durability check.
+ */
+public struct LuminaReceivedFolderSave: Equatable, Hashable {
+    public var savedPath: String
+    public var confirmation: LuminaFolderConfirmation
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(savedPath: String, confirmation: LuminaFolderConfirmation) {
+        self.savedPath = savedPath
+        self.confirmation = confirmation
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension LuminaReceivedFolderSave: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLuminaReceivedFolderSave: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LuminaReceivedFolderSave {
+        return
+            try LuminaReceivedFolderSave(
+                savedPath: FfiConverterString.read(from: &buf),
+                confirmation: FfiConverterTypeLuminaFolderConfirmation.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: LuminaReceivedFolderSave, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.savedPath, into: &buf)
+        FfiConverterTypeLuminaFolderConfirmation.write(value.confirmation, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLuminaReceivedFolderSave_lift(_ buf: RustBuffer) throws -> LuminaReceivedFolderSave {
+    return try FfiConverterTypeLuminaReceivedFolderSave.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLuminaReceivedFolderSave_lower(_ value: LuminaReceivedFolderSave) -> RustBuffer {
+    return FfiConverterTypeLuminaReceivedFolderSave.lower(value)
+}
+
+
 public struct LuminaRemoteCursor: Equatable, Hashable {
     public var displayIndex: UInt32
     public var visible: Bool
@@ -3321,6 +4616,7 @@ public func FfiConverterTypeLuminaRemoteDirEntry_lower(_ value: LuminaRemoteDirE
 
 
 public struct LuminaRemoteDirListing: Equatable, Hashable {
+    public var folderTransfer: LuminaFolderTransferCapability?
     public var currentPath: String
     public var parentPath: String?
     public var entries: [LuminaRemoteDirEntry]
@@ -3329,7 +4625,8 @@ public struct LuminaRemoteDirListing: Equatable, Hashable {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(currentPath: String, parentPath: String?, entries: [LuminaRemoteDirEntry], shortcuts: [LuminaRemoteDirShortcut], error: String?) {
+    public init(folderTransfer: LuminaFolderTransferCapability?, currentPath: String, parentPath: String?, entries: [LuminaRemoteDirEntry], shortcuts: [LuminaRemoteDirShortcut], error: String?) {
+        self.folderTransfer = folderTransfer
         self.currentPath = currentPath
         self.parentPath = parentPath
         self.entries = entries
@@ -3353,6 +4650,7 @@ public struct FfiConverterTypeLuminaRemoteDirListing: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LuminaRemoteDirListing {
         return
             try LuminaRemoteDirListing(
+                folderTransfer: FfiConverterOptionTypeLuminaFolderTransferCapability.read(from: &buf),
                 currentPath: FfiConverterString.read(from: &buf),
                 parentPath: FfiConverterOptionString.read(from: &buf),
                 entries: FfiConverterSequenceTypeLuminaRemoteDirEntry.read(from: &buf),
@@ -3362,6 +4660,7 @@ public struct FfiConverterTypeLuminaRemoteDirListing: FfiConverterRustBuffer {
     }
 
     public static func write(_ value: LuminaRemoteDirListing, into buf: inout [UInt8]) {
+        FfiConverterOptionTypeLuminaFolderTransferCapability.write(value.folderTransfer, into: &buf)
         FfiConverterString.write(value.currentPath, into: &buf)
         FfiConverterOptionString.write(value.parentPath, into: &buf)
         FfiConverterSequenceTypeLuminaRemoteDirEntry.write(value.entries, into: &buf)
@@ -4840,6 +6139,10 @@ public enum LuminaFileTransferState: Equatable, Hashable {
     case pending
     case transferring
     case waitingForReceiver
+    /**
+     * Genuine EOF accepted by app-owned receipt finishing; never cancellable remotely.
+     */
+    case savingReceivedFile
     case cancelling
     case completed
     case cancelled
@@ -4872,15 +6175,17 @@ public struct FfiConverterTypeLuminaFileTransferState: FfiConverterRustBuffer {
 
         case 3: return .waitingForReceiver
 
-        case 4: return .cancelling
+        case 4: return .savingReceivedFile
 
-        case 5: return .completed
+        case 5: return .cancelling
 
-        case 6: return .cancelled
+        case 6: return .completed
 
-        case 7: return .failed
+        case 7: return .cancelled
 
-        case 8: return .interrupted
+        case 8: return .failed
+
+        case 9: return .interrupted
 
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -4902,24 +6207,28 @@ public struct FfiConverterTypeLuminaFileTransferState: FfiConverterRustBuffer {
             writeInt(&buf, Int32(3))
 
 
-        case .cancelling:
+        case .savingReceivedFile:
             writeInt(&buf, Int32(4))
 
 
-        case .completed:
+        case .cancelling:
             writeInt(&buf, Int32(5))
 
 
-        case .cancelled:
+        case .completed:
             writeInt(&buf, Int32(6))
 
 
-        case .failed:
+        case .cancelled:
             writeInt(&buf, Int32(7))
 
 
-        case .interrupted:
+        case .failed:
             writeInt(&buf, Int32(8))
+
+
+        case .interrupted:
+            writeInt(&buf, Int32(9))
 
         }
     }
@@ -4938,6 +6247,204 @@ public func FfiConverterTypeLuminaFileTransferState_lift(_ buf: RustBuffer) thro
 #endif
 public func FfiConverterTypeLuminaFileTransferState_lower(_ value: LuminaFileTransferState) -> RustBuffer {
     return FfiConverterTypeLuminaFileTransferState.lower(value)
+}
+
+
+
+
+public enum LuminaFolderConfirmation: Equatable, Hashable {
+
+    case confirmed
+    case publishedUnconfirmed
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension LuminaFolderConfirmation: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLuminaFolderConfirmation: FfiConverterRustBuffer {
+    typealias SwiftType = LuminaFolderConfirmation
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LuminaFolderConfirmation {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .confirmed
+
+        case 2: return .publishedUnconfirmed
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: LuminaFolderConfirmation, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .confirmed:
+            writeInt(&buf, Int32(1))
+
+
+        case .publishedUnconfirmed:
+            writeInt(&buf, Int32(2))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLuminaFolderConfirmation_lift(_ buf: RustBuffer) throws -> LuminaFolderConfirmation {
+    return try FfiConverterTypeLuminaFolderConfirmation.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLuminaFolderConfirmation_lower(_ value: LuminaFolderConfirmation) -> RustBuffer {
+    return FfiConverterTypeLuminaFolderConfirmation.lower(value)
+}
+
+
+
+
+public enum LuminaReceivedFolderEntryKind: Equatable, Hashable {
+
+    case directory
+    case file
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension LuminaReceivedFolderEntryKind: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLuminaReceivedFolderEntryKind: FfiConverterRustBuffer {
+    typealias SwiftType = LuminaReceivedFolderEntryKind
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LuminaReceivedFolderEntryKind {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .directory
+
+        case 2: return .file
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: LuminaReceivedFolderEntryKind, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .directory:
+            writeInt(&buf, Int32(1))
+
+
+        case .file:
+            writeInt(&buf, Int32(2))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLuminaReceivedFolderEntryKind_lift(_ buf: RustBuffer) throws -> LuminaReceivedFolderEntryKind {
+    return try FfiConverterTypeLuminaReceivedFolderEntryKind.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLuminaReceivedFolderEntryKind_lower(_ value: LuminaReceivedFolderEntryKind) -> RustBuffer {
+    return FfiConverterTypeLuminaReceivedFolderEntryKind.lower(value)
+}
+
+
+
+
+public enum LuminaTransferItemKind: Equatable, Hashable {
+
+    case file
+    case folder
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension LuminaTransferItemKind: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLuminaTransferItemKind: FfiConverterRustBuffer {
+    typealias SwiftType = LuminaTransferItemKind
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LuminaTransferItemKind {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .file
+
+        case 2: return .folder
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: LuminaTransferItemKind, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .file:
+            writeInt(&buf, Int32(1))
+
+
+        case .folder:
+            writeInt(&buf, Int32(2))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLuminaTransferItemKind_lift(_ buf: RustBuffer) throws -> LuminaTransferItemKind {
+    return try FfiConverterTypeLuminaTransferItemKind.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLuminaTransferItemKind_lower(_ value: LuminaTransferItemKind) -> RustBuffer {
+    return FfiConverterTypeLuminaTransferItemKind.lower(value)
 }
 
 
@@ -6810,6 +8317,141 @@ public func FfiConverterCallbackInterfaceMetricsCallback_lower(_ v: MetricsCallb
     return FfiConverterCallbackInterfaceMetricsCallback.lower(v)
 }
 
+
+
+
+public protocol ReceivedCatalogCallback: AnyObject, Sendable {
+
+    func onReceivedFiles(snapshot: LuminaReceivedCatalogSnapshot)
+
+}
+
+
+// Put the implementation in a struct so we don't pollute the top-level namespace
+fileprivate struct UniffiCallbackInterfaceReceivedCatalogCallback {
+
+    // Create the VTable using a series of closures.
+    // Swift automatically converts these into C callback functions.
+    //
+    // Store the vtable directly.
+    static let vtable: UniffiVTableCallbackInterfaceReceivedCatalogCallback = UniffiVTableCallbackInterfaceReceivedCatalogCallback(
+        uniffiFree: { (uniffiHandle: UInt64) -> () in
+            do {
+                try FfiConverterCallbackInterfaceReceivedCatalogCallback.handleMap.remove(handle: uniffiHandle)
+            } catch {
+                print("Uniffi callback interface ReceivedCatalogCallback: handle missing in uniffiFree")
+            }
+        },
+        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
+            do {
+                return try FfiConverterCallbackInterfaceReceivedCatalogCallback.handleMap.clone(handle: uniffiHandle)
+            } catch {
+                fatalError("Uniffi callback interface ReceivedCatalogCallback: handle missing in uniffiClone")
+            }
+        },
+        onReceivedFiles: { (
+            uniffiHandle: UInt64,
+            snapshot: RustBuffer,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            let makeCall = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterCallbackInterfaceReceivedCatalogCallback.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.onReceivedFiles(
+                     snapshot: try FfiConverterTypeLuminaReceivedCatalogSnapshot_lift(snapshot)
+                )
+            }
+
+
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        }
+    )
+
+    // Rust stores this pointer for future callback invocations, so it must live
+    // for the process lifetime (not just for the init function call).
+    //
+    // `nonisolated(unsafe)` is needed under Swift 6 strict concurrency.
+    // This is safe because the pointee is initialized once during static init
+    // and never mutated by either side of the FFI.  Its fields are C function pointers.
+    nonisolated(unsafe) static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfaceReceivedCatalogCallback> = {
+        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfaceReceivedCatalogCallback>.allocate(capacity: 1)
+        ptr.initialize(to: vtable)
+        return UnsafePointer(ptr)
+    }()
+}
+
+private func uniffiCallbackInitReceivedCatalogCallback() {
+    uniffi_lumina_ffi_fn_init_callback_vtable_receivedcatalogcallback(UniffiCallbackInterfaceReceivedCatalogCallback.vtablePtr)
+}
+
+// FfiConverter protocol for callback interfaces
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterCallbackInterfaceReceivedCatalogCallback {
+    fileprivate static let handleMap = UniffiHandleMap<ReceivedCatalogCallback>()
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+extension FfiConverterCallbackInterfaceReceivedCatalogCallback : FfiConverter {
+    typealias SwiftType = ReceivedCatalogCallback
+    typealias FfiType = UInt64
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public static func lift(_ handle: UInt64) throws -> SwiftType {
+        try handleMap.get(handle: handle)
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public static func lower(_ v: SwiftType) -> UInt64 {
+        return handleMap.insert(obj: v)
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public static func write(_ v: SwiftType, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(v))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterCallbackInterfaceReceivedCatalogCallback_lift(_ handle: UInt64) throws -> ReceivedCatalogCallback {
+    return try FfiConverterCallbackInterfaceReceivedCatalogCallback.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterCallbackInterfaceReceivedCatalogCallback_lower(_ v: ReceivedCatalogCallback) -> UInt64 {
+    return FfiConverterCallbackInterfaceReceivedCatalogCallback.lower(v)
+}
+
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
@@ -6829,6 +8471,30 @@ fileprivate struct FfiConverterOptionUInt16: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterUInt16.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionUInt32: FfiConverterRustBuffer {
+    typealias SwiftType = UInt32?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterUInt32.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterUInt32.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -6925,6 +8591,30 @@ fileprivate struct FfiConverterOptionTypeLuminaEncodedPacket: FfiConverterRustBu
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeLuminaEncodedPacket.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeLuminaFolderTransferCapability: FfiConverterRustBuffer {
+    typealias SwiftType = LuminaFolderTransferCapability?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeLuminaFolderTransferCapability.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeLuminaFolderTransferCapability.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -7069,6 +8759,30 @@ fileprivate struct FfiConverterOptionTypeLuminaFileTransferFailure: FfiConverter
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeLuminaFileTransferFailure.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeLuminaFolderConfirmation: FfiConverterRustBuffer {
+    typealias SwiftType = LuminaFolderConfirmation?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeLuminaFolderConfirmation.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeLuminaFolderConfirmation.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -7244,6 +8958,56 @@ fileprivate struct FfiConverterSequenceTypeLuminaRdpShareEntry: FfiConverterRust
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeLuminaRdpShareEntry.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeLuminaReceivedCatalogFile: FfiConverterRustBuffer {
+    typealias SwiftType = [LuminaReceivedCatalogFile]
+
+    public static func write(_ value: [LuminaReceivedCatalogFile], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeLuminaReceivedCatalogFile.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [LuminaReceivedCatalogFile] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [LuminaReceivedCatalogFile]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeLuminaReceivedCatalogFile.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeLuminaReceivedFolderManifestEntry: FfiConverterRustBuffer {
+    typealias SwiftType = [LuminaReceivedFolderManifestEntry]
+
+    public static func write(_ value: [LuminaReceivedFolderManifestEntry], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeLuminaReceivedFolderManifestEntry.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [LuminaReceivedFolderManifestEntry] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [LuminaReceivedFolderManifestEntry]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeLuminaReceivedFolderManifestEntry.read(from: &buf))
         }
         return seq
     }
@@ -8008,6 +9772,31 @@ public func rdpSshExec(command: String)throws  -> LuminaSshExecResult  {
 })
 }
 /**
+ * Exactly one app-owned catalog is attached to ordinary local download admission.
+ * This installs only a memory owner; opening/authenticating its disk state happened earlier.
+ */
+public func activateLocalReceivedCatalog(owner: LocalReceivedCatalog)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_func_activate_local_received_catalog(
+        FfiConverterTypeLocalReceivedCatalog_lower(owner),uniffiCallStatus
+    )
+}
+}
+/**
+ * Must be called after RuntimeIdentityGate, independently of any remote initialize/connect.
+ * Roots are the platform's existing anchored app directories; never peer/display paths.
+ */
+public func openLocalReceivedCatalog(catalogRoot: String, incomingRoot: String, deviceKey: Data)throws  -> LocalReceivedCatalog  {
+    return try  FfiConverterTypeLocalReceivedCatalog_lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_func_open_local_received_catalog(
+        FfiConverterString.lower(catalogRoot),
+        FfiConverterString.lower(incomingRoot),
+        FfiConverterData.lower(deviceKey),uniffiCallStatus
+    )
+})
+}
+/**
  * Dismisses this local capability and invalidates acquired readers, without deleting the file.
  */
 public func forgetLocalReceivedFile(completionToken: String)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
@@ -8024,6 +9813,24 @@ public func openLocalReceivedFile(completionToken: String)throws  -> ReceivedFil
     return try  FfiConverterTypeReceivedFile_lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
         uniffiCallStatus in
     uniffi_lumina_ffi_fn_func_open_local_received_file(
+        FfiConverterString.lower(completionToken),uniffiCallStatus
+    )
+})
+}
+/**
+ * Revokes readers and retires only the group's own app-private spool, preserving saved exports.
+ */
+public func forgetLocalReceivedFolder(completionToken: String)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_func_forget_local_received_folder(
+        FfiConverterString.lower(completionToken),uniffiCallStatus
+    )
+}
+}
+public func openLocalReceivedFolder(completionToken: String)throws  -> ReceivedFolder  {
+    return try  FfiConverterTypeReceivedFolder_lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_func_open_local_received_folder(
         FfiConverterString.lower(completionToken),uniffiCallStatus
     )
 })
@@ -8790,10 +10597,22 @@ private let initializationResult: InitializationResult = {
     if (uniffi_lumina_ffi_checksum_func_rdp_ssh_exec() != 18241) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_lumina_ffi_checksum_func_activate_local_received_catalog() != 19954) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_open_local_received_catalog() != 55077) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_lumina_ffi_checksum_func_forget_local_received_file() != 23086) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_open_local_received_file() != 49191) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_forget_local_received_folder() != 30847) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_open_local_received_folder() != 48984) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_runtime_identity() != 41188) {
@@ -8970,7 +10789,40 @@ private let initializationResult: InitializationResult = {
     if (uniffi_lumina_ffi_checksum_func_stop_vpn_tunnel() != 20523) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_lumina_ffi_checksum_method_computeraccessrequest_cancel() != 40884) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_computeraccessrequest_fingerprint_hex() != 31516) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_computeraccessrequest_wait() != 39770) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_lumina_ffi_checksum_method_nativehostinputadmission_is_current() != 31344) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_localreceivedcatalog_files() != 35744) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_localreceivedcatalog_forget_file() != 36961) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_localreceivedcatalog_open_file() != 37766) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_localreceivedcatalog_pending_count() != 14460) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_localreceivedcatalog_retry_pending() != 9237) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_localreceivedcatalog_set_callback() != 54195) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_localreceivedcatalog_shutdown() != 36309) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_localreceivedcatalog_snapshot() != 41444) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_method_receivedfile_name() != 14481) {
@@ -8986,6 +10838,42 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_method_receivedfile_validate() != 17930) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_receivedfolder_manifest_page() != 3475) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_receivedfolder_name() != 49545) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_receivedfolder_open_entry() != 7211) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_receivedfolder_release_reader() != 14240) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_receivedfolder_save_to() != 9767) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_receivedfolder_total_bytes() != 1700) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_receivedfolder_validate() != 4617) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_receivedfolderentry_components() != 3498) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_receivedfolderentry_read_chunk() != 59261) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_receivedfolderentry_release_reader() != 55252) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_receivedfolderentry_size() != 8994) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_receivedfolderentry_validate() != 62627) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_method_nativeviewersession_activate() != 14935) {
@@ -9037,6 +10925,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_method_nativeviewersession_request_remote_file_download() != 23965) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_nativeviewersession_request_remote_folder_download() != 46007) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_method_nativeviewersession_request_switch_sides() != 43003) {
@@ -9129,6 +11020,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_lumina_ffi_checksum_method_nativeviewersession_tcp_tunnel_open() != 6290) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_lumina_ffi_checksum_method_nativeviewersession_upload_folder() != 38556) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_lumina_ffi_checksum_method_nativeviewersession_webrtc_connect_host() != 47179) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -9216,6 +11110,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_lumina_ffi_checksum_method_nativemobilevideoframe_rgba_frame() != 41548) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_lumina_ffi_checksum_constructor_computeraccessrequest_ask() != 18332) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_lumina_ffi_checksum_constructor_nativeviewersession_open() != 4189) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -9223,6 +11120,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_method_hostinputcallback_on_input_json() != 18085) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_receivedcatalogcallback_on_received_files() != 25154) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_method_audiocallback_on_audio_frame() != 60565) {
@@ -9276,6 +11176,7 @@ private let initializationResult: InitializationResult = {
     uniffiCallbackInitHostInputCallback()
     uniffiCallbackInitLuminaVncClipboardCallback()
     uniffiCallbackInitMetricsCallback()
+    uniffiCallbackInitReceivedCatalogCallback()
     return InitializationResult.ok
 }()
 

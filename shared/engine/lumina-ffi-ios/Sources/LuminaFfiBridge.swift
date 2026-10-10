@@ -2087,3 +2087,57 @@ private final class BridgeReceivedCatalogCallback: ReceivedCatalogCallback {
         catch let failure { error?.pointee = failure as NSError; return false }
     }
 }
+
+/// "Ask to connect": puts the question on a computer's screen, then waits for the answer.
+@objc public final class LuminaComputerAccess: NSObject {
+    private let request: ComputerAccessRequest
+    /// The computer's certificate fingerprint: the security code to compare, and the pin.
+    @objc public let fingerprintHex: String
+
+    private init(_ request: ComputerAccessRequest) {
+        self.request = request
+        self.fingerprintHex = request.fingerprintHex()
+        super.init()
+    }
+
+    /// Blocks while connecting (a few seconds at most). Call off the main thread.
+    @objc public static func askWithAddress(_ address: String, deviceName: String, error: NSErrorPointer) -> LuminaComputerAccess? {
+        do { return LuminaComputerAccess(try ComputerAccessRequest.ask(address: address, deviceName: deviceName)) }
+        catch let failure { error?.pointee = computerAccessError(failure); return nil }
+    }
+
+    /// Blocks until the person answers (about a minute at most). Call off the main thread.
+    @objc public func waitAndReturnError(_ error: NSErrorPointer) -> NSDictionary? {
+        do {
+            let answer = try request.wait()
+            let fields: [String: Any] = [
+                "granted": answer.granted,
+                "message": answer.message ?? "",
+                "hostName": answer.hostName,
+                "address": answer.address,
+                "fingerprintHex": answer.fingerprintHex,
+                "credential": answer.credential ?? "",
+                "deviceId": answer.deviceId ?? "",
+                "scopes": answer.scopes,
+            ]
+            return fields as NSDictionary
+        } catch let failure {
+            error?.pointee = computerAccessError(failure)
+            return nil
+        }
+    }
+
+    /// Withdraws the question; the computer's prompt goes away.
+    @objc public func cancel() { request.cancel() }
+}
+
+private func computerAccessError(_ failure: Error) -> NSError {
+    var message = "Couldn't reach that computer. Check that it's on and sharing."
+    if let failure = failure as? LuminaFfiError {
+        switch failure {
+        case .Timeout(let text), .InvalidInput(let text): message = text
+        default: break
+        }
+    }
+    return NSError(domain: "LuminaComputerAccess", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
+}

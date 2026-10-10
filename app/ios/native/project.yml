@@ -26,6 +26,8 @@ targets:
       properties:
         CFBundleDisplayName: Lumina
         UILaunchScreen: {}
+        # ProMotion: Compose needs it, and refuses to start without it.
+        CADisableMinimumFrameDurationOnPhone: true
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         NSLocalNetworkUsageDescription: Lumina connects to the computers you choose on your local network.
