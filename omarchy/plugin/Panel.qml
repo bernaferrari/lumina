@@ -265,11 +265,23 @@ Panel {
               Text {
                 textFormat: Text.PlainText
                 width: parent.width
-                text: lumina.asking ? "From " + lumina.asking.from + ". It should show the code " + lumina.asking.code + ". Allow it only if you’re expecting it." : ""
+                text: "Match this code on your device"
                 color: root.dim
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.bodySmall
                 wrapMode: Text.WordWrap
+              }
+
+              Text {
+                textFormat: Text.PlainText
+                width: parent.width
+                text: lumina.asking ? lumina.asking.code : ""
+                color: root.foreground
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.heading
+                font.bold: true
+                wrapMode: Text.NoWrap
+                maximumLineCount: 1
               }
 
               Row {

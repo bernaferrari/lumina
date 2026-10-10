@@ -58,12 +58,13 @@ pub fn configure(
     });
 }
 
-/// The nine-digit code people compare, the same as the apps and the Omarchy panel show.
+/// Six verification digits, matching the apps and Omarchy panel. TLS still pins
+/// the complete certificate fingerprint; this code is only the visual check.
 pub fn security_code(certificate: &[u8]) -> String {
     let hex = lumina_crypto::cert_fingerprint_hex(certificate);
-    let value = u64::from_str_radix(&hex[..10], 16).unwrap_or(0) % 1_000_000_000;
-    let digits = format!("{value:09}");
-    format!("{} {} {}", &digits[..3], &digits[3..6], &digits[6..])
+    let value = u64::from_str_radix(&hex[..10], 16).unwrap_or(0) % 1_000_000;
+    let digits = format!("{value:06}");
+    format!("{} {}", &digits[..3], &digits[3..])
 }
 
 /// Replays the message read to tell an access request from a handshake.
@@ -172,18 +173,27 @@ pub async fn handle(
     info!("{name} at {} asks to connect", remote.ip());
     let code = security_code(&settings.certificate);
     // The device can withdraw the question (or vanish); then it leaves the screen at once.
+    let mut withdrew = false;
     let answer = tokio::select! {
         answer = ask_person(&name, remote.ip(), &code) => answer,
         _ = control.recv_message() => {
-            if let Some(sharing) = sharing_dir() {
-                let _ = std::fs::remove_file(question_path(&sharing));
-            }
-            finished(remote.ip(), false);
-            info!("{name} withdrew its request");
-            return Ok(());
+            withdrew = true;
+            None
         }
     };
+    // Killing notify-send only ends its waiter: it does not dismiss the toast.
+    // Keep admission closed until the old prompt has gone, so cleanup cannot
+    // accidentally dismiss a subsequent request from a device with the same name.
+    dismiss_prompt(&name).await;
+    if let Some(sharing) = sharing_dir() {
+        let _ = std::fs::remove_file(question_path(&sharing));
+        let _ = std::fs::remove_file(answer_path(&sharing));
+    }
     finished(remote.ip(), answer == Some(false));
+    if withdrew {
+        info!("{name} withdrew its request");
+        return Ok(());
+    }
     let decision = match answer {
         Some(true) => match enroll(settings, &name) {
             Ok((device_id, credential)) => AccessDecisionPayload {
@@ -321,7 +331,7 @@ async fn ask_person(name: &str, from: IpAddr, code: &str) -> Option<bool> {
     };
     let _ = std::fs::remove_file(answer_path(&sharing));
     std::fs::write(question_path(&sharing), serde_json::to_vec(&question).ok()?).ok()?;
-    open_panel();
+    open_panel().await;
     let poll = async {
         loop {
             tokio::time::sleep(Duration::from_millis(250)).await;
@@ -335,7 +345,7 @@ async fn ask_person(name: &str, from: IpAddr, code: &str) -> Option<bool> {
         }
     };
     let prompt = async {
-        match system_prompt(name, from, code).await {
+        match system_prompt(name, code).await {
             Some(answer) => answer,
             // A closed or buttonless notification isn't an answer; the panel may still give one.
             None => std::future::pending().await,
@@ -355,39 +365,63 @@ async fn ask_person(name: &str, from: IpAddr, code: &str) -> Option<bool> {
 }
 
 /// Omarchy: open Lumina's bar panel, where the question shows with Allow and Decline.
-fn open_panel() {
+async fn open_panel() {
     #[cfg(target_os = "linux")]
     {
         let shell = std::path::Path::new("/usr/share/omarchy/shell");
         if shell.is_dir() {
-            let _ = std::process::Command::new("qs")
-                .args([
-                    "-p",
-                    "/usr/share/omarchy/shell",
-                    "ipc",
-                    "call",
-                    "lumina",
-                    "ask",
-                ])
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .spawn();
+            let mut command = tokio::process::Command::new("/usr/share/omarchy/bin/omarchy-shell");
+            command
+                .env("OMARCHY_PATH", "/usr/share/omarchy")
+                .env("OMARCHY_SHELL_IPC_TIMEOUT", "1s")
+                .args(["lumina", "ask"]);
+            run_shell_command(command).await;
         }
     }
 }
 
-async fn system_prompt(name: &str, from: IpAddr, code: &str) -> Option<bool> {
+/// The supported Omarchy shell persists popups across restarts. Explicitly
+/// dismiss this request on answer, withdrawal and expiry, using its public IPC.
+/// The shell helper also recovers WAYLAND_DISPLAY for systemd-launched hosts.
+async fn dismiss_prompt(name: &str) {
+    #[cfg(target_os = "linux")]
+    {
+        let title = format!("{name} wants to connect");
+        let mut command = tokio::process::Command::new("/usr/share/omarchy/bin/omarchy-shell");
+        command
+            .env("OMARCHY_PATH", "/usr/share/omarchy")
+            .env("OMARCHY_SHELL_IPC_TIMEOUT", "1s")
+            .args(["notifications", "dismiss", &title]);
+        run_shell_command(command).await;
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = name;
+}
+
+#[cfg(any(target_os = "linux", test))]
+async fn run_shell_command(mut command: tokio::process::Command) {
+    // A missing or wedged desktop shell must not stall the access decision.
+    command
+        .kill_on_drop(true)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    let _ = tokio::time::timeout(Duration::from_secs(2), command.status()).await;
+}
+
+async fn system_prompt(name: &str, code: &str) -> Option<bool> {
     let title = format!("{name} wants to connect");
-    let body = format!(
-        "From {from}. It should show the code {code}. Allow it only if you're expecting it."
-    );
+    let body = format!("Code: {code}\nAllow only if it matches your device.");
     #[cfg(target_os = "linux")]
     let command = {
         let mut command = tokio::process::Command::new("notify-send");
         command.args([
             "--app-name=Lumina",
-            "--urgency=critical",
+            // Critical notifications never expire in Omarchy and are restored
+            // indefinitely on shell restart. The panel owns the full answer
+            // window; its toast is a normal, bounded reminder.
+            "--urgency=normal",
+            "--transient",
             &format!("--expire-time={}", ANSWER_WINDOW.as_millis()),
             "--wait",
             "--action=allow=Allow",
@@ -439,7 +473,8 @@ mod tests {
     fn code_matches_the_apps() {
         // Same rule as Kotlin formatFingerprint and the Omarchy panel: first ten hex digits.
         let code = security_code(b"certificate");
-        assert_eq!(code.len(), 11);
+        assert_eq!(code, "422 920");
+        assert_eq!(code.len(), 7);
         assert!(code.chars().all(|c| c.is_ascii_digit() || c == ' '));
     }
 
@@ -450,6 +485,27 @@ mod tests {
             Some("Phone  do shell script x".into())
         );
         assert_eq!(clean("\n"), None);
+    }
+
+    #[tokio::test]
+    async fn dismissal_finishes_before_the_next_request_can_be_admitted() {
+        let path =
+            std::env::temp_dir().join(format!("lumina-prompt-dismiss-{}", std::process::id()));
+        let mut command = tokio::process::Command::new("sh");
+        command.args(["-c", "sleep 0.05; printf dismissed > \"$1\"", "test"]);
+        command.arg(&path);
+        run_shell_command(command).await;
+        assert_eq!(std::fs::read(&path).unwrap(), b"dismissed");
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_unresponsive_shell_cannot_hold_up_the_access_decision() {
+        let mut command = tokio::process::Command::new("sh");
+        command.args(["-c", "exec sleep 30"]);
+        let start = tokio::time::Instant::now();
+        run_shell_command(command).await;
+        assert!(start.elapsed() < Duration::from_secs(3));
     }
 
     #[test]

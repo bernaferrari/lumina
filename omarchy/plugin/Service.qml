@@ -47,12 +47,12 @@ Item {
   readonly property string tailscaleAddress: tailscaleIp !== "" ? tailscaleIp + ":" + port : ""
   readonly property string lanAddress: lanIp !== "" ? lanIp + ":" + port : ""
   readonly property string shortFingerprint: {
-    // Nine digits, grouped like a Lumina ID; the app derives the same code (formatFingerprint).
+    // Six verification digits; the app derives the same code (formatFingerprint).
     var hex = String(fingerprint || "").replace(/[^0-9a-fA-F]/g, "")
     if (hex.length < 10) return ""
-    var digits = String(parseInt(hex.substr(0, 10), 16) % 1000000000)
-    while (digits.length < 9) digits = "0" + digits
-    return digits.substr(0, 3) + " " + digits.substr(3, 3) + " " + digits.substr(6, 3)
+    var digits = String(parseInt(hex.substr(0, 10), 16) % 1000000)
+    while (digits.length < 6) digits = "0" + digits
+    return digits.substr(0, 3) + " " + digits.substr(3, 3)
   }
   readonly property string summary: {
     if (!installed) return "Not installed"

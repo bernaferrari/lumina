@@ -252,7 +252,7 @@ private fun AskToConnectDialog(
                 when {
                     refused -> access?.error.orEmpty()
                     waiting && access?.code == null -> "Reaching $name."
-                    waiting -> "Someone at $name needs to allow this device. Its screen should show this code:"
+                    waiting -> "Match this code on $name, then choose Allow."
                     else -> "This device isn’t paired with $name yet. Ask, and someone there can let you in. " +
                         "Or scan the code in Lumina on that computer."
                 },
@@ -264,6 +264,8 @@ private fun AskToConnectDialog(
             if (waiting && code != null) {
                 Text(
                     code,
+                    softWrap = false,
+                    maxLines = 1,
                     style = MaterialTheme.typography.headlineSmall.copy(
                         fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
                         letterSpacing = 1.sp,
