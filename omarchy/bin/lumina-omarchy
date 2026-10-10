@@ -10,6 +10,8 @@
 #   lumina-omarchy pair        show a pairing QR and link in this terminal
 #   lumina-omarchy toggle      start or stop sharing
 #   lumina-omarchy sharing     exit 0 while sharing (menu guard)
+#   lumina-omarchy check       check capture/input prerequisites, changes nothing
+#   lumina-omarchy setup-input explicitly allow virtual input (asks for sudo)
 #   lumina-omarchy nearby [on|off|toggle]   with no argument, exit 0 while visible
 
 set -o pipefail
@@ -24,6 +26,12 @@ PRIVATE_CIDRS=(10.0.0.0/8 172.16.0.0/12 192.168.0.0/16)
 SELF="$HOME/.local/bin/lumina-omarchy"
 SOURCE_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 AGENT="${LUMINA_AGENT:-lumina-host-agent}"
+if [[ -z ${LUMINA_AGENT:-} && -x $HOME/.local/bin/lumina-host-agent ]]; then
+  AGENT="$HOME/.local/bin/lumina-host-agent"
+fi
+if [[ ! -f $SOURCE_DIR/plugin/manifest.json && -f $HOME/.local/share/lumina-omarchy/plugin/manifest.json ]]; then
+  SOURCE_DIR="$HOME/.local/share/lumina-omarchy"
+fi
 
 say() { printf '%s\n' "$*"; }
 fail() { printf 'lumina-omarchy: %s\n' "$*" >&2; exit 1; }
@@ -45,33 +53,42 @@ menu_block() {
 JSONC
 }
 
+menu_editor() {
+  if [[ -f $SOURCE_DIR/edit-menu.py ]]; then
+    printf '%s\n' "$SOURCE_DIR/edit-menu.py"
+  else
+    printf '%s\n' "$HOME/.local/share/lumina-omarchy/edit-menu.py"
+  fi
+}
+
+edit_menu() {
+  command -v python3 >/dev/null 2>&1 || fail "python3 is required to safely edit the Omarchy menu"
+  local operation="$1" block="${2:-}" transaction editor
+  editor="$(menu_editor)"
+  transaction="$(python3 "$editor" "$operation" "$MENU_FILE" ${block:+"$block"})" || return 1
+  if omarchy menu refresh; then
+    python3 "$editor" finish "$MENU_FILE" "$transaction"
+  else
+    python3 "$editor" rollback "$MENU_FILE" "$transaction" || return 1
+    omarchy menu refresh >/dev/null 2>&1 || true
+    say "Menu refresh failed; your previous menu was restored." >&2
+    return 1
+  fi
+}
+
 strip_menu_block() {
   [[ -f $MENU_FILE ]] || return 0
-  sed -i.lumina-bak '/\/\/ lumina:begin/,/\/\/ lumina:end/d' "$MENU_FILE" && rm -f "$MENU_FILE.lumina-bak"
+  edit_menu remove
 }
 
 install_menu() {
-  mkdir -p "$(dirname "$MENU_FILE")"
-  [[ -f $MENU_FILE ]] || printf '{\n}\n' >"$MENU_FILE"
-  strip_menu_block
-  # The extension is a JSONC object: the block goes right before its last brace.
-  # Whole-line comments only, since the shell's parser strips nothing else.
-  local block tmp
-  block="$(mktemp)"
-  tmp="$(mktemp)"
-  { printf '%s\n' "$MENU_BEGIN"; menu_block; printf '%s\n' "$MENU_END"; } >"$block"
-  awk -v blockfile="$block" '
-    { lines[NR] = $0 }
-    END {
-      last = 0
-      for (i = NR; i > 0; i--) if (lines[i] ~ /^[[:space:]]*}[[:space:]]*$/) { last = i; break }
-      for (i = 1; i <= NR; i++) {
-        if (i == last) while ((getline row < blockfile) > 0) print row
-        print lines[i]
-      }
-    }' "$MENU_FILE" >"$tmp" && mv -f "$tmp" "$MENU_FILE"
+  local block result
+  block="$(mktemp)" || return 1
+  menu_block >"$block"
+  edit_menu install "$block"
+  result=$?
   rm -f "$block"
-  omarchy menu refresh >/dev/null 2>&1 || true
+  return "$result"
 }
 
 open_firewall() {
@@ -114,14 +131,27 @@ cmd_install() {
   command -v omarchy >/dev/null 2>&1 || fail "this is for Omarchy (omarchy.org); the omarchy command wasn't found"
   command -v "$AGENT" >/dev/null 2>&1 || fail "$AGENT isn't on PATH. Install Lumina's host first (see docs/omarchy-host.md)."
   mkdir -p "$(dirname "$SELF")"
-  install -m 0755 "${BASH_SOURCE[0]}" "$SELF"
+  if [[ ! "${BASH_SOURCE[0]}" -ef "$SELF" ]]; then
+    install -m 0755 "${BASH_SOURCE[0]}" "$SELF" || fail "could not install the bar command"
+  fi
   mkdir -p "$HOME/.local/share/lumina-omarchy"
-  rsync -a --delete "$SOURCE_DIR/plugin/" "$HOME/.local/share/lumina-omarchy/plugin/" 2>/dev/null || true
+  local editor
+  editor="$(menu_editor)"
+  if [[ ! "$editor" -ef "$HOME/.local/share/lumina-omarchy/edit-menu.py" ]]; then
+    install -m 0644 "$editor" "$HOME/.local/share/lumina-omarchy/edit-menu.py" || fail "could not install the menu editor"
+  fi
+  if [[ ! "$SOURCE_DIR/check-readiness.py" -ef "$HOME/.local/share/lumina-omarchy/check-readiness.py" ]]; then
+    install -m 0644 "$SOURCE_DIR/check-readiness.py" "$HOME/.local/share/lumina-omarchy/check-readiness.py" || fail "could not install prerequisite checker"
+  fi
+  if [[ "$SOURCE_DIR" != "$HOME/.local/share/lumina-omarchy" ]]; then
+    rsync -a --delete "$SOURCE_DIR/plugin/" "$HOME/.local/share/lumina-omarchy/plugin/" 2>/dev/null ||
+      cp -rf "$SOURCE_DIR/plugin/." "$HOME/.local/share/lumina-omarchy/plugin/" || fail "could not retain plugin files"
+  fi
 
   say "Adding Lumina to the bar…"
   install_plugin
   say "Adding Lumina to the Omarchy menu…"
-  install_menu
+  install_menu || fail "menu installation failed; your customized menu was kept"
   open_firewall
   say ""
   say "Lumina is in your bar. Click it to share this computer; right-click turns sharing on or off."
@@ -133,19 +163,49 @@ cmd_remove() {
     say "Stopping sharing…"
     "$AGENT" share stop || true
   fi
+  say "Removing menu entries…"
+  strip_menu_block || fail "menu removal failed; your customized menu was kept"
   say "Removing the bar widget…"
   omarchy plugin disable "$PLUGIN_ID" >/dev/null 2>&1 || true
   rm -rf "$PLUGIN_DIR" "$HOME/.local/share/lumina-omarchy"
   omarchy-shell -q shell rescanPlugins || true
-  say "Removing menu entries…"
-  strip_menu_block
-  omarchy menu refresh >/dev/null 2>&1 || true
   say "Closing firewall rules…"
   close_firewall
   rm -f "$SELF"
   say ""
   say "Lumina is gone from Omarchy. This computer's identity and paired devices are kept"
   say "in ~/.local/share/lumina; delete that folder to forget them too."
+}
+
+cmd_check() {
+  command -v python3 >/dev/null 2>&1 || fail "python3 is required to check prerequisites"
+  python3 "$SOURCE_DIR/check-readiness.py" "$AGENT"
+}
+
+cmd_setup_input() {
+  [[ $(uname -s) == Linux ]] || fail "virtual input setup is for Linux"
+  [[ $EUID != 0 ]] || fail "run this as your desktop user, not root"
+  local rule='KERNEL=="uinput", SUBSYSTEM=="misc", GROUP="lumina-input", MODE="0660", OPTIONS+="static_node=uinput"'
+  # Do not replace a customized rule or module list without the user choosing it.
+  if [[ -f /etc/udev/rules.d/70-lumina-uinput.rules ]] && [[ $(cat /etc/udev/rules.d/70-lumina-uinput.rules) != "$rule" ]]; then
+    fail "70-lumina-uinput.rules already contains custom settings; see docs/omarchy-host.md"
+  fi
+  if [[ -f /etc/modules-load.d/lumina-uinput.conf ]] && [[ $(cat /etc/modules-load.d/lumina-uinput.conf) != uinput ]]; then
+    fail "lumina-uinput.conf already contains custom settings; see docs/omarchy-host.md"
+  fi
+  say "Allowing $(id -un) to create virtual keyboard and mouse devices."
+  say "This uses the dedicated lumina-input group and /dev/uinput only."
+  say "Administrator approval is required. Log out and back in afterwards."
+  sudo -v || fail "administrator approval was not granted"
+  sudo groupadd --system --force lumina-input &&
+    sudo usermod -aG lumina-input "$(id -un)" &&
+    printf '%s\n' 'uinput' | sudo tee /etc/modules-load.d/lumina-uinput.conf >/dev/null &&
+    printf '%s\n' "$rule" | sudo tee /etc/udev/rules.d/70-lumina-uinput.rules >/dev/null &&
+    sudo modprobe uinput &&
+    sudo udevadm control --reload-rules &&
+    sudo udevadm trigger --subsystem-match=misc --sysname-match=uinput ||
+      fail "input permission setup did not finish; run lumina-omarchy check"
+  say "Input permission configured. Log out and back in, then run lumina-omarchy check."
 }
 
 cmd_pair() {
@@ -174,6 +234,8 @@ case "${1:-}" in
   install) cmd_install ;;
   remove) cmd_remove ;;
   pair) cmd_pair ;;
+  check) cmd_check ;;
+  setup-input) cmd_setup_input ;;
   toggle) if is_sharing; then "$AGENT" share stop; else "$AGENT" share start; fi ;;
   sharing) is_sharing ;;
   nearby)

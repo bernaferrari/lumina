@@ -40,6 +40,12 @@ jobs:
       - name: Reject compiled artifacts in source control
         run: bash scripts/check-source-artifacts.sh --history
 
+      - name: Validate Omarchy menu and setup workflows
+        run: |
+          python3 scripts/test-omarchy-menu.py
+          python3 scripts/test-omarchy-readiness.py
+          bash -n omarchy/install.sh omarchy/bin/lumina-omarchy
+
       - name: Install system dependencies (xcap/scrap screen capture libs)
         run: |
           sudo apt-get update -qq

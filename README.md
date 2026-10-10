@@ -62,14 +62,16 @@ workspaces, windows, keybinds, the Omarchy menu, your theme and your notificatio
   <img src="website/public/shots/phone-deck-keyboard.webp" width="230" alt="The keyboard with Super, Ctrl and Alt">
 </p>
 
-### One command, then it's in your bar.
+### Developer installation from source
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/bernaferrari/luminaflex/main/omarchy/install.sh | bash
 ```
 
 It builds Lumina from source (there are no binary releases yet), checks the machine, and
-sets up the bar. Run it again to update. [Read the script](omarchy/install.sh).
+sets up the bar. This developer route tracks `main`; a versioned alpha package is not yet published.
+Run it again to update. If input permission is missing, it reports what remains and asks
+you to run `lumina-omarchy setup-input`, then log out and back in. [Read the script](omarchy/install.sh).
 
 - A Lumina widget in Omarchy's bar, beside Tailscale: sharing on or off, who is
   watching, a QR code to scan with your phone, and the address to type instead.
@@ -130,7 +132,8 @@ Linux capture and codec packages are listed in the
 curl -fsSL https://raw.githubusercontent.com/bernaferrari/luminaflex/main/omarchy/install.sh | bash
 ```
 
-Then click Lumina in the bar, turn sharing on, and scan the code with your phone. The
+After the prerequisite checks pass, click Lumina in the bar, turn sharing on, and scan the code with your phone.
+If setup needs attention, follow the installer’s instructions and run `lumina-omarchy check` again. The
 [Omarchy host guide](docs/omarchy-host.md) covers diagnostics, virtual input and
 current limits.
 

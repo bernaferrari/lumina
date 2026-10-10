@@ -233,7 +233,17 @@ remains outstanding.
 
 The Wayland input backend uses `/dev/uinput`. Give the host user access through a
 dedicated group instead of running the host as root or granting access to all
-physical input devices. These commands install a rule for the uinput device only:
+physical input devices. The source installer reports this as an unfinished setup
+step; it does not silently change permissions. With the Omarchy integration installed:
+
+```bash
+lumina-omarchy setup-input
+# Log out and back in, then check from your desktop session:
+lumina-omarchy check
+```
+
+This asks for administrator approval. For manual setup, these commands install a
+rule for the uinput device only:
 
 ```bash
 sudo groupadd --system --force lumina-input

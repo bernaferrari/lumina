@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Lumina for Omarchy, in one command:
+# Developer source installation of Lumina for Omarchy:
 #
 #   curl -fsSL https://raw.githubusercontent.com/bernaferrari/luminaflex/main/omarchy/install.sh | bash
 #
@@ -24,9 +24,9 @@ command -v pacman >/dev/null 2>&1 || fail "pacman wasn't found; this installer e
 rust=()
 command -v cargo >/dev/null 2>&1 || rust=(rust)
 say "Installing build packages (asks for your password once)"
-sudo pacman -S --needed --noconfirm "${rust[@]}" \
+sudo pacman -S --needed --noconfirm ${rust[@]+"${rust[@]}"} \
   git base-devel clang pkgconf nasm yasm wayland libxcb libxrandr dbus pipewire \
-  libvpx opus dav1d openssl mesa libglvnd alsa-lib qrencode
+  libvpx opus dav1d openssl mesa libglvnd alsa-lib qrencode wl-clipboard python
 
 if [[ -d "$SRC/.git" ]]; then
   say "Updating Lumina in $SRC"
@@ -39,24 +39,31 @@ else
 fi
 
 say "Building the host (a few minutes the first time)"
-cargo build --release --locked \
+cargo build --release --locked --jobs 2 \
   --manifest-path "$SRC/rust/Cargo.toml" \
   -p lumina-host-agent --features linux-software-h264
 
-install -Dm755 "$SRC/rust/target/release/lumina-host-agent" "$BIN/lumina-host-agent"
+mkdir -p "$BIN"
+install -m 0755 "$SRC/rust/target/release/lumina-host-agent" "$BIN/lumina-host-agent"
 ln -sf "$SRC/omarchy/bin/lumina-omarchy" "$BIN/lumina-omarchy"
 case ":$PATH:" in
   *":$BIN:"*) ;;
   *) export PATH="$BIN:$PATH" ;;
 esac
 
-say "Checking capture, input and network"
-lumina-host-agent doctor || say "doctor found something to fix; Lumina's bar panel will show it too"
-
 if command -v omarchy >/dev/null 2>&1; then
   say "Adding Lumina to Omarchy's bar and menu"
   lumina-omarchy install
-  say "Done. Click Lumina in the bar, turn sharing on, and scan the code with your phone."
+fi
+
+say "Checking capture, input and network"
+if python3 "$SRC/omarchy/check-readiness.py" "$BIN/lumina-host-agent"; then
+  if command -v omarchy >/dev/null 2>&1; then
+    say "Installed. Click Lumina in the bar to share and pair your phone."
+  else
+    say "Installed. Start sharing with: lumina-host-agent share start"
+  fi
 else
-  say "Done. Start sharing with: lumina-host-agent share start"
+  say "Lumina is installed; finish the setup above before using remote control."
+  exit 2
 fi

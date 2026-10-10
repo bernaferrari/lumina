@@ -8,8 +8,31 @@ curl -fsSL https://raw.githubusercontent.com/bernaferrari/luminaflex/main/omarch
 ```
 
 [`install.sh`](install.sh) installs the build packages, builds `lumina-host-agent` into
-`~/.local/bin`, runs `doctor`, and then runs `lumina-omarchy install`. Run it again to
+`~/.local/bin`, adds the bar with `lumina-omarchy install`, and checks prerequisites with `doctor --json`. Run it again to
 update. From a checkout, `omarchy/bin/lumina-omarchy install` does only the Omarchy part.
+
+This is a developer source build tracking `main`, not a versioned alpha package.
+The installer exits with status 2 when installation completed but prerequisites still
+need attention. It does not call that a working remote session.
+
+If keyboard and mouse permission is missing:
+
+```bash
+lumina-omarchy setup-input
+# Log out and back in to refresh your group membership, then:
+lumina-omarchy check
+```
+
+`setup-input` asks for administrator approval and gives your desktop user access to
+`/dev/uinput` through the dedicated `lumina-input` group. It does not grant access
+to physical input devices. The ordinary installer does not change those permissions.
+The bar displays sharing status; it does not run the prerequisite inspector.
+
+Menu edits are validated before replacement. Customized entries and comments are
+preserved across installation, update and removal. A failed refresh restores the
+previous file; if the file changed in the meantime, the backup is retained and its
+path is reported. Malformed originals or conflicting unmanaged Lumina IDs are
+left intact with an error.
 
 That adds:
 
@@ -63,6 +86,7 @@ lumina-omarchy pair                  # pairing QR and link right in the terminal
 
 - Omarchy with the Quickshell shell (`omarchy-shell`), and `lumina-host-agent` on
   `PATH`. See [docs/omarchy-host.md](../docs/omarchy-host.md).
+- Python 3 for validated menu edits and prerequisite reporting.
 - `qrencode` and `wl-copy`, both part of Omarchy's base install.
 
 ## Files

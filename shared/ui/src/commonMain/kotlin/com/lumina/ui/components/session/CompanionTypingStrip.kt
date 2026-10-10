@@ -35,20 +35,20 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lumina.engine.sunshine.SunshineInputEvent
 import com.lumina.ui.components.home.OmarchyHomeIcons
+import com.lumina.ui.platform.sunshineVirtualKeyFor
 
 private const val KEY_BACKSPACE = 8
 private const val KEY_TAB = 9
@@ -59,15 +59,9 @@ private const val KEY_ALT = 18
 private const val KEY_SUPER = 91
 
 /**
- * The text the hidden field always holds, so a backspace on an "empty" field still arrives
- * as a deletion we can forward.
- */
-private const val SENTINEL = "\u200B\u200B"
-
-/**
  * Typing on a phone, the way Chrome Remote Desktop does it: the phone's own keyboard, with
- * one strip above it for the keys a phone keyboard lacks. Every character and backspace is
- * sent the moment it's typed. Ctrl, Alt and Super are one-shot: they apply to the next key.
+ * one strip above it for the keys a phone keyboard lacks. Committed text and explicit backspaces are
+ * forwarded; composing text stays on the phone until the IME commits it. Ctrl, Alt and Super are one-shot: they apply to the next key.
  */
 @Composable
 internal fun CompanionTypingStrip(
@@ -80,13 +74,16 @@ internal fun CompanionTypingStrip(
     val colors = MaterialTheme.colorScheme
     val send by rememberUpdatedState(onInput)
     var held by remember { mutableStateOf(emptySet<Int>()) }
-    var field by remember { mutableStateOf(TextFieldValue(SENTINEL, TextRange(SENTINEL.length))) }
+    var field by remember { mutableStateOf(emptyTypingField()) }
     val focus = remember { FocusRequester() }
+    val interceptedKeys = remember { mutableSetOf<Key>() }
     val keyboard = LocalSoftwareKeyboardController.current
     // Lumina's own keys instead of the phone's keyboard; remembered for the session.
     var luminaKeys by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
 
-    LaunchedEffect(luminaKeys) {
+    LaunchedEffect(luminaKeys, enabled) {
+        field = emptyTypingField()
+        held = emptySet()
         if (luminaKeys) {
             keyboard?.hide()
         } else {
@@ -101,14 +98,9 @@ internal fun CompanionTypingStrip(
     }
 
     fun typed(text: String) {
-        text.forEach { char ->
-            when {
-                char == '\n' -> key(KEY_ENTER)
-                // With a modifier held, a letter or digit is a shortcut (Ctrl+C, Super+1), not text.
-                held.isNotEmpty() && (char.isLetterOrDigit() && char.code < 128) -> key(char.uppercaseChar().code)
-                else -> send(listOf(SunshineInputEvent.Text(char.toString())))
-            }
-        }
+        val emission = typingCommit(text, held)
+        emission.events.chunked(32).forEach(send)
+        held = emission.modifiers
     }
 
     androidx.compose.foundation.layout.Column(modifier.fillMaxWidth()) {
@@ -118,15 +110,34 @@ internal fun CompanionTypingStrip(
                 value = field,
                 onValueChange = { next ->
                     if (!enabled) return@BasicTextField
-                    val text = next.text
-                    when {
-                        text.length < SENTINEL.length -> repeat(SENTINEL.length - text.length) { key(KEY_BACKSPACE) }
-                        text.startsWith(SENTINEL) -> typed(text.removePrefix(SENTINEL))
-                        else -> typed(text.replace("\u200B", ""))
-                    }
-                    field = TextFieldValue(SENTINEL, TextRange(SENTINEL.length))
+                    val edit = typingFieldEdit(field, next, held)
+                    field = edit.field
+                    held = edit.emission.modifiers
+                    edit.emission.events.chunked(32).forEach(send)
                 },
                 modifier = Modifier.size(1.dp).alpha(0f).focusRequester(focus)
+                    .onPreviewKeyEvent { event ->
+                        if (event.type == KeyEventType.KeyUp) return@onPreviewKeyEvent interceptedKeys.remove(event.key)
+                        if (!enabled || field.composition != null || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        val code = sunshineVirtualKeyFor(event.key)
+                        val physicalModifiers = buildSet {
+                            if (event.isCtrlPressed) add(KEY_CTRL)
+                            if (event.isAltPressed) add(KEY_ALT)
+                            if (event.isMetaPressed) add(KEY_SUPER)
+                            if (event.isShiftPressed) add(TYPING_SHIFT)
+                        }
+                        val explicitKey = code in listOf(KEY_BACKSPACE, KEY_TAB, KEY_ENTER, KEY_ESCAPE, 37, 38, 39, 40, 46, 36, 35, 33, 34)
+                        if (code == 0 ||
+                            code in listOf(0xA0, 0xA2, 0xA4, KEY_SUPER) ||
+                            (!explicitKey && ((physicalModifiers + held) - TYPING_SHIFT).isEmpty())
+                        ) {
+                            return@onPreviewKeyEvent false
+                        }
+                        send(streamKeyChord(code, physicalModifiers + held))
+                        held = emptySet()
+                        interceptedKeys.add(event.key)
+                        true
+                    }
                     .semantics { contentDescription = "Type on the computer" },
                 // A password field, as Chrome Remote Desktop does: keyboards then drop their
                 // suggestion and toolbar rows and stop autocorrecting what goes to the computer.
@@ -169,7 +180,12 @@ internal fun CompanionTypingStrip(
                     StripKey("Tab", enabled) { key(KEY_TAB) }
                     // Lumina's keyboard has Ctrl, Super and Alt on its bottom row; the phone's doesn't.
                     if (!luminaKeys) {
-                        listOf("Ctrl" to KEY_CTRL, "Alt" to KEY_ALT, "Super" to KEY_SUPER).forEach { (label, code) ->
+                        listOf(
+                            "Ctrl" to KEY_CTRL,
+                            "Shift" to TYPING_SHIFT,
+                            "Alt" to KEY_ALT,
+                            "Super" to KEY_SUPER,
+                        ).forEach { (label, code) ->
                             StripKey(label, enabled, latched = code in held) {
                                 held = if (code in held) held - code else held + code
                             }
@@ -209,8 +225,6 @@ internal fun CompanionTypingStrip(
     }
 }
 
-private const val KEY_SPACE = 32
-
 /**
  * Lumina's own keyboard, in Omarchy's square, monospaced style: letters and digits, Shift,
  * Backspace and Enter, and Ctrl, Super and Alt beside the space bar. The strip above keeps
@@ -219,14 +233,13 @@ private const val KEY_SPACE = 32
 @Composable
 private fun LuminaKeys(enabled: Boolean, held: Set<Int>, onHeld: (Set<Int>) -> Unit, onType: (String) -> Unit, onKey: (Int) -> Unit) {
     val colors = MaterialTheme.colorScheme
-    var shift by remember { mutableStateOf(false) }
+    val shift = TYPING_SHIFT in held
     val digits = "1234567890"
     val shifted = "!@#$%^&*()"
     val rows = listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")
     fun letter(char: Char) {
         val text = if (shift) char.uppercaseChar() else char
         onType(text.toString())
-        shift = false
     }
     androidx.compose.foundation.layout.Column(
         Modifier.fillMaxWidth().background(colors.surfaceContainer).padding(horizontal = 4.dp, vertical = 6.dp),
@@ -236,7 +249,6 @@ private fun LuminaKeys(enabled: Boolean, held: Set<Int>, onHeld: (Set<Int>) -> U
             digits.forEachIndexed { index, char ->
                 VirtualKey(if (shift) shifted[index].toString() else char.toString(), enabled) {
                     onType(if (shift) shifted[index].toString() else char.toString())
-                    shift = false
                 }
             }
         }
@@ -245,7 +257,7 @@ private fun LuminaKeys(enabled: Boolean, held: Set<Int>, onHeld: (Set<Int>) -> U
             rows[1].forEach { char -> VirtualKey(if (shift) char.uppercase() else char.toString(), enabled) { letter(char) } }
         }
         KeyRow {
-            VirtualKey("⇧", enabled, weight = 1.5f, latched = shift) { shift = !shift }
+            VirtualKey("⇧", enabled, weight = 1.5f, latched = shift) { onHeld(if (shift) held - TYPING_SHIFT else held + TYPING_SHIFT) }
             rows[2].forEach { char -> VirtualKey(if (shift) char.uppercase() else char.toString(), enabled) { letter(char) } }
             VirtualKey("⌫", enabled, weight = 1.5f) { onKey(KEY_BACKSPACE) }
         }
@@ -255,7 +267,7 @@ private fun LuminaKeys(enabled: Boolean, held: Set<Int>, onHeld: (Set<Int>) -> U
                     onHeld(if (code in held) held - code else held + code)
                 }
             }
-            VirtualKey(" ", enabled, weight = 4f) { if (held.isEmpty()) onType(" ") else onKey(KEY_SPACE) }
+            VirtualKey(" ", enabled, weight = 4f) { onType(" ") }
             VirtualKey(",", enabled) { onType(",") }
             VirtualKey(".", enabled) { onType(".") }
             VirtualKey("↵", enabled, weight = 1.5f) { onKey(KEY_ENTER) }
