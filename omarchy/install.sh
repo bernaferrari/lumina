@@ -38,10 +38,17 @@ else
   git clone --depth 1 --branch "$BRANCH" "$REPO" "$SRC"
 fi
 
+# The graphics card encodes the screen when VA-API is there (AMD and Intel on Omarchy):
+# sharper text in motion, less delay, almost no CPU. Software H.264 stays as the fallback.
+FEATURES=linux-software-h264
+if pkg-config --exists libva libva-drm 2>/dev/null; then
+  FEATURES="$FEATURES,linux-vaapi"
+fi
+
 say "Building the host (a few minutes the first time)"
 cargo build --release --locked --jobs 2 \
   --manifest-path "$SRC/rust/Cargo.toml" \
-  -p lumina-host-agent --features linux-software-h264
+  -p lumina-host-agent --features "$FEATURES"
 
 mkdir -p "$BIN"
 install -m 0755 "$SRC/rust/target/release/lumina-host-agent" "$BIN/lumina-host-agent"

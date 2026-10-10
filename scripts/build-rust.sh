@@ -20,8 +20,13 @@ elif [[ "$(uname -s)" =~ ^(MINGW|MSYS|CYGWIN) ]] || [[ "${OS:-}" == "Windows_NT"
   HOST_FEATURES=(--features windows-hw -p lumina-host-agent)
   echo "==> Windows: enabling Media Foundation H264 hardware encoder for host agent"
 elif [[ "$(uname -s)" == "Linux" ]]; then
-  HOST_FEATURES=(--features linux-software-h264 -p lumina-host-agent)
-  echo "==> Linux: enabling CPU H264 for the native host"
+  if pkg-config --exists libva libva-drm 2>/dev/null; then
+    HOST_FEATURES=(--features linux-software-h264,linux-vaapi -p lumina-host-agent)
+    echo "==> Linux: enabling VA-API hardware H264, with CPU H264 as the fallback"
+  else
+    HOST_FEATURES=(--features linux-software-h264 -p lumina-host-agent)
+    echo "==> Linux: enabling CPU H264 for the native host (install libva for hardware encoding)"
+  fi
 fi
 
 echo "==> Building Rust workspace ($TARGET)..."
