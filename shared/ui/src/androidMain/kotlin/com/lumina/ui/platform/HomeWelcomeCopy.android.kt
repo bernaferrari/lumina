@@ -1,5 +1,7 @@
 package com.lumina.ui.platform
 
-actual fun homeViewerSubtitle(): String = ""
+actual fun shareThisDeviceLabel(): String = "Share this device"
 
-actual fun homeShareLinkLabel(): String = ""
+actual val hostSharingAvailable: Boolean = true
+
+actual val floatingAddOnCompact: Boolean = true

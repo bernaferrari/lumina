@@ -57,7 +57,12 @@ import com.lumina.ui.platform.SessionRecording
 import com.lumina.ui.platform.TrackInteractionSurface
 import com.lumina.ui.platform.canRevealReceivedFiles
 import com.lumina.ui.platform.listSessionRecordings
+import com.lumina.ui.components.home.FloatingAddComputerButton
+import com.lumina.ui.components.home.HomeAddPlacement
+import com.lumina.ui.platform.floatingAddOnCompact
+import com.lumina.ui.platform.hostSharingAvailable
 import com.lumina.ui.platform.requestHostOnboarding
+import com.lumina.ui.platform.shareThisDeviceLabel
 import com.lumina.ui.platform.showReceivedFiles
 import com.lumina.ui.platform.writeClipboardText
 import com.lumina.ui.res.*
@@ -464,7 +469,7 @@ fun HomeScreen(
             )
         } + homeLauncherActions(
             onAdd = { openAddComputer() },
-            onShare = shareThisComputer,
+            onShare = shareThisComputer.takeIf { hostSharingAvailable },
             onSettings = onOpenSettings,
         ) + homeLauncherThemes(state.settings.accent, state.settings.theme) { accent, mode ->
             viewModel.updateSetting { it.copy(app = it.app.copy(accent = accent, theme = mode)) }
@@ -492,6 +497,9 @@ fun HomeScreen(
         LuminaOmarchyBackdrop {
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val desktopLayout = maxWidth >= 840.dp
+                // Android phones: Add floats at the bottom, in reach of the thumb. With no
+                // computers yet the empty state's own Add button stays the one action instead.
+                val floatingAdd = floatingAddOnCompact && maxWidth < 600.dp && hasSearchableComputers
                 // iOS 26: the system toolbar holds Share and Settings (and the occasional
                 // buttons below), wearing Liquid Glass; its taps arrive as commands.
                 val native = com.lumina.ui.navigation.LocalNativeNavigation.current
@@ -505,6 +513,7 @@ fun HomeScreen(
                         native.homeCommands.collect { command ->
                             when (command) {
                                 com.lumina.ui.navigation.HomeToolbarCommand.SHARE -> shareThisComputer()
+                                com.lumina.ui.navigation.HomeToolbarCommand.ADD -> openAddComputer()
                                 com.lumina.ui.navigation.HomeToolbarCommand.SETTINGS -> onOpenSettings()
                                 com.lumina.ui.navigation.HomeToolbarCommand.RECEIVED_FILES -> receivedFilesOpen = true
                                 com.lumina.ui.navigation.HomeToolbarCommand.INVITATION -> viewModel.openInvitationDialog()
@@ -514,10 +523,13 @@ fun HomeScreen(
                 }
                 Scaffold(
                     containerColor = MaterialTheme.colorScheme.background.copy(alpha = 0f),
+                    floatingActionButton = {
+                        if (floatingAdd) FloatingAddComputerButton(onAdd = { openAddComputer() })
+                    },
                     topBar = {
                         if (native != null) return@Scaffold
                         LuminaHomeBar(
-                            onShare = shareThisComputer,
+                            onShare = shareThisComputer.takeIf { hostSharingAvailable },
                             onOpenSettings = onOpenSettings,
                             compact = maxWidth < 600.dp,
                             // Invitation links ride the connection server; without one there is
@@ -554,6 +566,12 @@ fun HomeScreen(
                             transportOverrides = state.transportOverrides,
                             defaultTransport = state.settings.transportPreference,
                             onAdd = { openAddComputer() },
+                            // iOS 26 keeps Add in the system toolbar; Android phones float it.
+                            addPlacement = when {
+                                native != null -> HomeAddPlacement.Toolbar
+                                floatingAdd -> HomeAddPlacement.Floating
+                                else -> HomeAddPlacement.Heading
+                            },
                             onSearch = if (hasSearchableComputers) ({ showComputerSearch = true }) else null,
                             onConnect = { host -> connectFromHome(host) },
                             onOpenCompanion = { host -> connectFromHome(host, companionMode = true) },
@@ -679,7 +697,7 @@ fun HomeScreen(
 }
 
 /** What the launcher can do besides connecting: the home screen's own actions. */
-private fun homeLauncherActions(onAdd: () -> Unit, onShare: () -> Unit, onSettings: () -> Unit): List<ComputerSearchEntry> = listOf(
+private fun homeLauncherActions(onAdd: () -> Unit, onShare: (() -> Unit)?, onSettings: () -> Unit): List<ComputerSearchEntry> = listOfNotNull(
     ComputerSearchEntry(
         "action:add",
         "Add computer",
@@ -688,14 +706,16 @@ private fun homeLauncherActions(onAdd: () -> Unit, onShare: () -> Unit, onSettin
         OmarchyHomeIcons.Add,
         onConnect = onAdd,
     ),
-    ComputerSearchEntry(
-        "action:share",
-        "Share this computer",
-        "Let another device connect here",
-        LauncherKind.Action,
-        OmarchyHomeIcons.Upload,
-        onConnect = onShare,
-    ),
+    onShare?.let { share ->
+        ComputerSearchEntry(
+            "action:share",
+            shareThisDeviceLabel(),
+            "Let another device connect here",
+            LauncherKind.Action,
+            OmarchyHomeIcons.Upload,
+            onConnect = share,
+        )
+    },
     ComputerSearchEntry(
         "action:settings",
         "Settings",

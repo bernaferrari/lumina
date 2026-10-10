@@ -12,6 +12,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -193,6 +194,8 @@ internal fun OmarchyHome(
     onEnterId: (() -> Unit)? = null,
     /** True while the first look for computers on this network is running. */
     discovering: Boolean = false,
+    /** Where the list's Add lives once there are computers; the empty state always has its own. */
+    addPlacement: HomeAddPlacement = HomeAddPlacement.Heading,
 ) {
     val isEmpty = hosts.isEmpty() && otherComputerCount == 0
     val gutter = if (desktopLayout) 40.dp else 16.dp
@@ -202,7 +205,12 @@ internal fun OmarchyHome(
             start = gutter,
             end = gutter,
             top = if (desktopLayout) 48.dp else 20.dp,
-            bottom = if (desktopLayout) 40.dp else 32.dp,
+            // A floating Add sits over the list's end; leave room so the last row clears it.
+            bottom = when {
+                desktopLayout -> 40.dp
+                addPlacement == HomeAddPlacement.Floating -> 104.dp
+                else -> 32.dp
+            },
         ),
         verticalArrangement = if (isEmpty) Arrangement.Center else Arrangement.Top,
         horizontalAlignment = if (isEmpty) Alignment.CenterHorizontally else Alignment.Start,
@@ -243,7 +251,9 @@ internal fun OmarchyHome(
                     }
                     Spacer(Modifier.width(6.dp))
                 }
-                AddComputerButton(onAdd, label = stringResource(if (desktopLayout) Res.string.ux_add_computer else Res.string.ux_add))
+                if (addPlacement == HomeAddPlacement.Heading) {
+                    AddComputerButton(onAdd, label = stringResource(if (desktopLayout) Res.string.ux_add_computer else Res.string.ux_add))
+                }
             }
         }
         // One computer group; every row is its own keyed item inside it (see
@@ -334,6 +344,32 @@ private fun LuminaHostRow(
             }
         },
     )
+}
+
+/** Where Home's Add button goes once there are computers to list. */
+internal enum class HomeAddPlacement { Heading, Floating, Toolbar }
+
+/**
+ * Add on Android phones: the same Omarchy button, larger and floating at the bottom end,
+ * where the thumb already is. A hard shadow keeps it readable over the rows it covers.
+ */
+@Composable
+internal fun FloatingAddComputerButton(onAdd: () -> Unit) {
+    OmarchyButton(
+        onClick = onAdd,
+        shape = HomeGroupShape,
+        modifier = Modifier
+            .heightIn(min = 56.dp)
+            .shadow(6.dp, HomeGroupShape),
+        contentPadding = PaddingValues(start = 18.dp, end = 22.dp, top = 14.dp, bottom = 14.dp),
+    ) {
+        Icon(OmarchyHomeIcons.Add, null, Modifier.size(20.dp))
+        Spacer(Modifier.width(10.dp))
+        Text(
+            stringResource(Res.string.ux_add_computer),
+            style = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp),
+        )
+    }
 }
 
 @Composable

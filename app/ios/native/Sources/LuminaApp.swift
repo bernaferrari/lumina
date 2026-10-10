@@ -75,7 +75,7 @@ struct NativeNavigationRoot: View {
                         if navigator.showsInvitation {
                             Button("Invite a device", systemImage: "person.badge.plus") { send("invitation") }
                         }
-                        Button("Share this computer", systemImage: "rectangle.on.rectangle") { send("share") }
+                        Button("Add computer", systemImage: "plus") { send("add") }
                         Button("Settings", systemImage: "gearshape") { send("settings") }
                     }
                 }

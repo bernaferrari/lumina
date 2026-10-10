@@ -1,5 +1,7 @@
 package com.lumina.ui.platform
 
-actual fun homeViewerSubtitle(): String = "Control Macs and PCs from your iPhone. Share this screen from Settings or the link below."
+actual fun shareThisDeviceLabel(): String = "Share this screen"
 
-actual fun homeShareLinkLabel(): String = "Share this iPhone…"
+actual val hostSharingAvailable: Boolean = false
+
+actual val floatingAddOnCompact: Boolean = false

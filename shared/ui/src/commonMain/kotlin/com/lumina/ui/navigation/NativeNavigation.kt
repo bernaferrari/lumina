@@ -33,6 +33,7 @@ class NativeNavigation(
 /** What the system toolbar on Home asks Compose to do. */
 object HomeToolbarCommand {
     const val SHARE = "share"
+    const val ADD = "add"
     const val SETTINGS = "settings"
     const val RECEIVED_FILES = "receivedFiles"
     const val INVITATION = "invitation"

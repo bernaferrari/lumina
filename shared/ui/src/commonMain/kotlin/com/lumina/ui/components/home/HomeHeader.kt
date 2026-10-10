@@ -61,7 +61,7 @@ internal fun LuminaHomeBar(
                     IconButton(onClick = onShare, modifier = Modifier.size(48.dp)) {
                         Icon(
                             OmarchyHomeIcons.ScreenShare,
-                            stringResource(Res.string.home_share_this_computer),
+                            com.lumina.ui.platform.shareThisDeviceLabel(),
                             Modifier.size(20.dp),
                             tint = muted,
                         )
@@ -75,7 +75,7 @@ internal fun LuminaHomeBar(
                         Icon(OmarchyHomeIcons.ScreenShare, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            stringResource(Res.string.home_share_this_computer),
+                            com.lumina.ui.platform.shareThisDeviceLabel(),
                             style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, letterSpacing = 0.sp),
                         )
                     }
