@@ -8,8 +8,11 @@ curl -fsSL https://raw.githubusercontent.com/bernaferrari/luminaflex/main/omarch
 ```
 
 [`install.sh`](install.sh) installs the build packages, builds `lumina-host-agent` into
-`~/.local/bin`, adds the bar with `lumina-omarchy install`, and checks prerequisites with `doctor --json`. Run it again to
-update. From a checkout, `omarchy/bin/lumina-omarchy install` does only the Omarchy part.
+`~/.local/bin`, adds the bar with `lumina-omarchy install`, and checks prerequisites with `doctor --json`.
+It also installs signed GitHub release updates in the bar. Automatic installation
+is opt-in and waits for connections to end; pairing is retained. See
+[release updates](../docs/updates.md). Source reinstalls require sharing to be off.
+From a checkout, `omarchy/bin/lumina-omarchy install` does only the Omarchy part.
 
 This is a developer source build tracking `main`, not a versioned alpha package.
 The installer exits with status 2 when installation completed but prerequisites still

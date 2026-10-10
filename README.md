@@ -224,6 +224,10 @@ public claim with its source.
 
 ## Status
 
+[Release updates](docs/updates.md) use signed GitHub Releases: the Linux sharing
+host waits for sessions to end and preserves pairing; macOS packages embed
+Sparkle. macOS publishing requires Developer ID signing and notarization credentials.
+
 Native clients, host and viewer flows, the connection server, the browser app and the
 Omarchy integration all exist in source and are under active development. The supported
 path today is building from source, plus local unsigned packaging. Still to do: signing
