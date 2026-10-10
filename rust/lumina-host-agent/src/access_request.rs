@@ -183,7 +183,7 @@ pub async fn handle(
             return Ok(());
         }
     };
-    finished(remote.ip(), answer != Some(true));
+    finished(remote.ip(), answer == Some(false));
     let decision = match answer {
         Some(true) => match enroll(settings, &name) {
             Ok((device_id, credential)) => AccessDecisionPayload {
