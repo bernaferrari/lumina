@@ -19,9 +19,18 @@ internal actual fun rememberCodeScanner(onScanned: (String) -> Unit): (() -> Uni
             GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build(),
         )
         val open: () -> Unit = {
-            scanner.startScan().addOnSuccessListener { code ->
-                code.rawValue?.takeIf { it.isNotBlank() }?.let { deliver.value(it.trim()) }
-            }
+            scanner.startScan()
+                .addOnSuccessListener { code ->
+                    code.rawValue?.takeIf { it.isNotBlank() }?.let { deliver.value(it.trim()) }
+                }
+                .addOnFailureListener {
+                    // Usually the scanner is still downloading on a fresh install. Never a silent tap.
+                    android.widget.Toast.makeText(
+                        context,
+                        "The scanner isn’t ready yet. Point your camera app at the code, or try again in a moment.",
+                        android.widget.Toast.LENGTH_LONG,
+                    ).show()
+                }
         }
         open
     }

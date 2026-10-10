@@ -205,6 +205,8 @@ private fun AskToConnectDialog(
 ) {
     val waiting = access != null && access.error == null
     val refused = access?.error != null
+    // A typed address isn't a name; say "the computer" rather than "Waiting for 192.168.0.169:4435".
+    val name = if (title.any(Char::isDigit) && (':' in title || title.count { it == '.' } >= 3)) "the computer" else title
     com.lumina.ui.components.LuminaConnectionDialog(
         title = title,
         onDismiss = { if (waiting) onCancelAsk() else onBack() },
@@ -238,8 +240,8 @@ private fun AskToConnectDialog(
             Text(
                 when {
                     refused -> "Not allowed"
-                    waiting && access?.code == null -> "Asking $title…"
-                    waiting -> "Waiting for $title"
+                    waiting && access?.code == null -> "Asking $name…"
+                    waiting -> "Waiting for $name"
                     else -> "Ask to connect?"
                 },
                 style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp, letterSpacing = 0.sp),
@@ -248,9 +250,9 @@ private fun AskToConnectDialog(
             Text(
                 when {
                     refused -> access?.error.orEmpty()
-                    waiting && access?.code == null -> "Reaching $title."
-                    waiting -> "Someone at $title needs to allow this device. Its screen should show this code:"
-                    else -> "This device isn’t paired with $title yet. Ask, and someone there can let you in. " +
+                    waiting && access?.code == null -> "Reaching $name."
+                    waiting -> "Someone at $name needs to allow this device. Its screen should show this code:"
+                    else -> "This device isn’t paired with $name yet. Ask, and someone there can let you in. " +
                         "Or scan the code in Lumina on that computer."
                 },
                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, letterSpacing = 0.sp),

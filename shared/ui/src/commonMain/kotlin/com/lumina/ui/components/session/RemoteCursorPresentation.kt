@@ -22,8 +22,6 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import com.lumina.engine.protocol.RemoteCursor
 import com.lumina.engine.protocol.RemoteCursorShape
-import com.lumina.engine.protocol.VideoFrame
-import com.lumina.ui.render.VideoFrameRenderer
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.min
@@ -33,6 +31,9 @@ internal val EmptyRemoteCursorFlow = MutableStateFlow<RemoteCursor?>(null)
 
 /** A system cursor is instant; only its image follows the authenticated host. */
 internal expect fun remoteSystemCursor(shape: RemoteCursorShape): PointerIcon?
+
+/** The host pointer as an image with its transparency intact. */
+internal expect fun remoteCursorBitmap(shape: RemoteCursorShape): androidx.compose.ui.graphics.ImageBitmap?
 
 internal fun Modifier.remoteCursorPresentation(
     flow: StateFlow<RemoteCursor?>,
@@ -55,8 +56,7 @@ internal fun Modifier.remoteCursorPresentation(
     val focused = LocalWindowInfo.current.isWindowFocused
     val local = inputEnabled && focused && inside && icon != null
     val enabled by rememberUpdatedState(inputEnabled && focused)
-    val renderer = remember { VideoFrameRenderer() }
-    val cache = remember { DrawPhaseCursorCache { renderer.render(it)?.bitmap } }
+    val cache = remember { DrawPhaseCursorCache(::remoteCursorBitmap) }
     this.pointerHoverIcon(if (local) icon else PointerIcon.Default)
         .pointerInput(frameWidth, frameHeight) {
             try {
@@ -124,21 +124,13 @@ internal fun cursorInsideImage(x: Float, y: Float, width: Int, height: Int, fram
     return x >= left && x < width - left && y >= top && y < height - top
 }
 
-private class DrawPhaseCursorCache(private val render: (VideoFrame) -> androidx.compose.ui.graphics.ImageBitmap?) {
+private class DrawPhaseCursorCache(private val render: (RemoteCursorShape) -> androidx.compose.ui.graphics.ImageBitmap?) {
     private var shape: RemoteCursorShape? = null
     private var bitmap: androidx.compose.ui.graphics.ImageBitmap? = null
     fun bitmapFor(next: RemoteCursorShape): androidx.compose.ui.graphics.ImageBitmap? {
         if (next !== shape) {
             shape = next
-            bitmap = render(
-                VideoFrame(
-                    width = next.width,
-                    height = next.height,
-                    timestampUs = 0,
-                    data = next.rgba,
-                    stride = next.width * 4,
-                ),
-            )
+            bitmap = render(next)
         }
         return bitmap
     }
