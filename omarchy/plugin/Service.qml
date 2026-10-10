@@ -130,7 +130,7 @@ Item {
 
   function lastUsedLabel(device) {
     var ms = Number(device && device.lastUsedMs || 0)
-    if (ms <= 0) return "Never connected"
+    if (ms <= 0) return "Not seen since the update"
     var minutes = Math.floor((Date.now() - ms) / 60000)
     var when = minutes < 1 ? "just now"
       : minutes < 60 ? minutes + " min ago"

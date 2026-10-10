@@ -470,7 +470,7 @@ pub fn dispatch() -> Result<bool> {
                     let used = device
                         .last_used_ms
                         .map(|ms| format!("last used {}", relative_time(ms)))
-                        .unwrap_or_else(|| "never connected".into());
+                        .unwrap_or_else(|| "not seen since the update".into());
                     let from = device
                         .last_address
                         .as_deref()
