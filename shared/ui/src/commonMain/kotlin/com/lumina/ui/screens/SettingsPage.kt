@@ -46,6 +46,12 @@ internal enum class SettingsPage(val route: String, val title: String, val summa
         summary = "Diagnostics, logs, TURN server, and experiments.",
         icon = OmarchyHomeIcons.Sliders,
     ),
+    Updates(
+        route = "updates",
+        title = "Updates",
+        summary = "New releases and automatic update checks.",
+        icon = OmarchyHomeIcons.Refresh,
+    ),
     ;
 
     companion object {

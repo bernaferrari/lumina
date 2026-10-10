@@ -51,7 +51,7 @@ cargo build --release --locked --jobs 2 \
   -p lumina-host-agent --features "$FEATURES"
 
 mkdir -p "$BIN"
-install -m 0755 "$SRC/rust/target/release/lumina-host-agent" "$BIN/lumina-host-agent"
+python3 "$SRC/omarchy/install-updater.py" --install-binary "$SRC/rust/target/release/lumina-host-agent"
 ln -sf "$SRC/omarchy/bin/lumina-omarchy" "$BIN/lumina-omarchy"
 case ":$PATH:" in
   *":$BIN:"*) ;;
@@ -64,6 +64,8 @@ if command -v omarchy >/dev/null 2>&1; then
 fi
 
 say "Checking capture, input and network"
+say "Setting up signed release updates"
+python3 "$SRC/omarchy/install-updater.py" --source "$SRC/omarchy"
 if python3 "$SRC/omarchy/check-readiness.py" "$BIN/lumina-host-agent"; then
   if command -v omarchy >/dev/null 2>&1; then
     say "Installed. Click Lumina in the bar to share and pair your phone."

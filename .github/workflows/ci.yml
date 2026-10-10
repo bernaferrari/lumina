@@ -42,6 +42,7 @@ jobs:
 
       - name: Validate Omarchy menu and setup workflows
         run: |
+          python3 scripts/test-host-updates.py
           python3 scripts/test-omarchy-menu.py
           python3 scripts/test-omarchy-readiness.py
           node scripts/test-omarchy-service.mjs

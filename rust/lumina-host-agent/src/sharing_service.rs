@@ -302,6 +302,16 @@ pub fn dispatch() -> Result<bool> {
         bail!("Background sharing services are supported on Linux. Use the desktop app on this platform.");
     }
     let base = base()?;
+    // Serialize service mutations with updates. Read-only status stays available
+    // while the installer holds its exclusive gate and checks the new process.
+    let _update_guard = if matches!(
+        cli.action,
+        Action::Start { .. } | Action::Stop | Action::Nearby { .. }
+    ) {
+        Some(crate::update_guard::UpdateGuard::connection()?)
+    } else {
+        None
+    };
     let mut config = match fs::read(base.join("config.json")) {
         Ok(bytes) => serde_json::from_slice(&bytes)?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Config::default(),
@@ -332,6 +342,9 @@ pub fn dispatch() -> Result<bool> {
                 "{}",
                 serde_json::json!({
                     "running": running,
+                    "serviceActive": process_active,
+                    "updateGuard": state.as_ref().filter(|_| running).and_then(|v| v["updateGuard"].as_bool()).unwrap_or(false),
+                    "version": state.as_ref().filter(|_| running).and_then(|v| v["version"].as_str()),
                     "nearbyEnabled": config.nearby,
                     "nearbyReady": ready,
                     "port": state.as_ref().and_then(|v| v["port"].as_u64()),

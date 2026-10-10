@@ -187,6 +187,26 @@ val luminaInvitationPackager = luminaProjectRoot.resolve("scripts/package-deskto
 val luminaInvitationResources = layout.projectDirectory.dir("distribution")
 val luminaDesktopAppImage = layout.buildDirectory.dir("compose/binaries/main/app/Lumina")
 
+// Insert and seal Sparkle after jpackage prepares the app, before any DMG is built.
+val prepareLuminaMacUpdater = tasks.register<Exec>("prepareLuminaMacUpdater") {
+    dependsOn("createDistributableImpl")
+    val supported = luminaOsName.contains("mac")
+    onlyIf { supported }
+    val script = luminaProjectRoot.resolve("scripts/prepare-macos-updater.py")
+    inputs.file(script)
+    inputs.file(luminaProjectRoot.resolve("app/desktop/native/LuminaUpdater.m"))
+    inputs.file(luminaProjectRoot.resolve("distribution/updates/update-public.pem"))
+    commandLine("python3", script.absolutePath, "--app", layout.buildDirectory.file("compose/binaries/main/app/Lumina.app").get().asFile.absolutePath)
+    if (luminaMacSigningEnabled.get()) args("--identity", luminaMacSigningIdentity.get())
+    luminaMacSigningKeychain.orNull?.let { args("--keychain", it) }
+}
+tasks.matching { it.name == "createDistributable" }.configureEach {
+    finalizedBy(prepareLuminaMacUpdater)
+}
+tasks.matching { it.name == "packageDmg" }.configureEach {
+    dependsOn(prepareLuminaMacUpdater)
+}
+
 fun registerInvitationPackage(taskName: String, platform: String, extension: String) = tasks.register<Exec>(taskName) {
     group = "distribution"
     description = "Package the Lumina app image with $platform invitation URL registration"

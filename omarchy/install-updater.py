@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""Install Lumina's per-user updater and timer without changing sharing or trust."""
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+
+def install_binary(binary, home=None):
+    # Developer/source reinstalls have the same admission gate as release updates.
+    # Their build need not stop sharing; the final replacement requires it off.
+    import update
+    updater = update.Updater(home=home)
+    try:
+        with updater.lock('update-action.lock'), updater.lock('update.lock'):
+            for unit in (update.UNIT, 'lumina-host-agent.service', 'lumina-native-cpu.service'):
+                if update.run(['systemctl', '--user', 'is-active', '--quiet', unit]).returncode == 0:
+                    raise ValueError('Turn sharing off before reinstalling. The running host was kept.')
+            if updater.binary.is_symlink():
+                raise ValueError('Use your package manager to replace this installation.')
+            updater.binary.parent.mkdir(parents=True, exist_ok=True)
+            updater.replace_binary(binary)
+    except BlockingIOError as error:
+        raise ValueError('End your Lumina sessions before reinstalling. Nothing was replaced.') from error
+
+
+def activate(source, home=None, start_timer=True):
+    source = Path(source).resolve()
+    home = Path(home or Path.home())
+    key = source / 'update-public.pem'
+    if not key.is_file():
+        key = source.parent / 'distribution/updates/update-public.pem'
+    if not key.is_file():
+        raise ValueError('The update public key is missing.')
+    root = home / '.local/share/lumina-updater'
+    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fingerprint = hashlib.sha256()
+    for entry in sorted(source.rglob('*')):
+        if entry.is_file() and '__pycache__' not in entry.parts:
+            fingerprint.update(entry.relative_to(source).as_posix().encode())
+            fingerprint.update(entry.read_bytes())
+    fingerprint.update(key.read_bytes())
+    release = root / 'releases' / fingerprint.hexdigest()
+    if not release.exists():
+        release.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=release.parent) as temporary:
+            prepared = Path(temporary) / 'omarchy'
+            shutil.copytree(source, prepared, ignore=shutil.ignore_patterns('__pycache__'))
+            shutil.copy2(key, prepared / 'update-public.pem')
+            os.replace(prepared, release)
+    current = root / 'current'
+    temporary = root / '.current-next'
+    temporary.unlink(missing_ok=True)
+    temporary.symlink_to(release)
+    os.replace(temporary, current)
+    bin_dir = home / '.local/bin'
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    cli = bin_dir / 'lumina-update'
+    cli.write_text('#!/usr/bin/env bash\nset -euo pipefail\nexec python3 "$HOME/.local/share/lumina-updater/current/update.py" "$@"\n')
+    cli.chmod(0o755)
+    manager = bin_dir / 'lumina-omarchy'
+    manager_next = bin_dir / '.lumina-omarchy-next'
+    manager_next.unlink(missing_ok=True)
+    manager_next.symlink_to(current / 'bin/lumina-omarchy')
+    os.replace(manager_next, manager)
+    config = Path(os.environ.get('XDG_CONFIG_HOME', home / '.config'))
+    plugins = config / 'omarchy/plugins'
+    plugin = plugins / 'lumina'
+    if plugins.is_dir():
+        if plugin.is_dir() and not plugin.is_symlink():
+            backup = root / 'previous-plugin'
+            if backup.exists():
+                shutil.rmtree(backup)
+            os.replace(plugin, backup)
+        next_plugin = plugins / '.lumina-next'
+        next_plugin.unlink(missing_ok=True)
+        next_plugin.symlink_to(current / 'plugin')
+        os.replace(next_plugin, plugin)
+    if start_timer:
+        units = config / 'systemd/user'
+        units.mkdir(parents=True, exist_ok=True)
+        executable = str(cli).replace('\\', '\\\\').replace('"', '\\"').replace('%', '%%').replace('$', '$$')
+        if '\n' in executable or '\r' in executable:
+            raise ValueError('Invalid installation path.')
+        (units / 'lumina-update.service').write_text('[Unit]\nDescription=Check Lumina release updates\n\n[Service]\nType=oneshot\nExecStart="' + executable + '" tick\nTimeoutStartSec=5min\n')
+        (units / 'lumina-update.timer').write_text('[Unit]\nDescription=Keep Lumina updates available\n\n[Timer]\nOnBootSec=5min\nOnUnitActiveSec=2min\nRandomizedDelaySec=30s\n\n[Install]\nWantedBy=timers.target\n')
+        subprocess.run(['systemctl', '--user', 'daemon-reload'], check=True, capture_output=True)
+        subprocess.run(['systemctl', '--user', 'enable', '--now', 'lumina-update.timer'], check=True, capture_output=True)
+    return release
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--source', type=Path, default=Path(__file__).parent)
+    parser.add_argument('--install-binary', type=Path, help='Replace a developer-built host only while sharing is off')
+    args = parser.parse_args()
+    if args.install_binary:
+        install_binary(args.install_binary)
+    else:
+        activate(args.source)

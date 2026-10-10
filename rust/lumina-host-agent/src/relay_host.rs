@@ -477,6 +477,10 @@ async fn run_viewer_session(
     permissions: HostPermissions,
     signals: tokio::sync::mpsc::UnboundedSender<(String, ViewerSignal)>,
 ) -> ViewerOutcome {
+    let _update_guard = match crate::update_guard::UpdateGuard::connection() {
+        Ok(guard) => guard,
+        Err(_) => return ViewerOutcome::ConnectFailed,
+    };
     let session_id = pending.session_id.clone();
     let stun_url = ice_servers_json(&pending.ice_servers);
     let admission_deadline = tokio::time::Instant::now() + PRE_AUTH_TIMEOUT;

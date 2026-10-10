@@ -124,6 +124,7 @@ class SettingsPagesLayoutTest {
     @Composable
     private fun settingsPage(page: SettingsPage, settings: HomeSettingsState) {
         when (page) {
+            SettingsPage.Updates -> com.lumina.ui.platform.PlatformUpdateSettings()
             SettingsPage.Overview -> SettingsOverviewPage(
                 settings = settings,
                 onPageChanged = {},

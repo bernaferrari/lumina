@@ -30,6 +30,7 @@ mod session_limits;
 mod session_media;
 mod stream_runtime;
 mod trust_store;
+mod update_guard;
 mod vpn_tunnel;
 
 mod webrtc_control;
@@ -1497,6 +1498,8 @@ async fn main() -> anyhow::Result<()> {
             "pid": std::process::id(),
             "port": quic_server.local_addr()?.port(),
             "fingerprint": fingerprint,
+            "updateGuard": cfg!(target_os = "linux"),
+            "version": env!("CARGO_PKG_VERSION"),
         }),
     );
 
@@ -1668,6 +1671,13 @@ async fn main() -> anyhow::Result<()> {
             audit::record_connection_rejected(&remote.to_string(), "viewer_limit");
             continue;
         };
+        let update_guard = match update_guard::UpdateGuard::connection() {
+            Ok(guard) => guard,
+            Err(_) => {
+                connection.close(0, b"update in progress; retry shortly");
+                continue;
+            }
+        };
         let display_index = display_index.clone();
         let stream_config = stream_config.clone();
         // Pairing/revocation is managed by a separate CLI process. Refresh
@@ -1706,6 +1716,7 @@ async fn main() -> anyhow::Result<()> {
         let configured_video_codec = VideoCodec::from(args.codec);
         direct_sessions.spawn(async move {
         let _slot = slot;
+        let _update_guard = update_guard;
         let session_id = next_session_id();
         let started = Instant::now();
         let session_start = chrono::Utc::now();

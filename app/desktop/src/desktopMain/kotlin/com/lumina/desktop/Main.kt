@@ -12,6 +12,7 @@ import com.lumina.ui.di.startLuminaKoin
 import com.lumina.ui.platform.DesktopHostLauncher
 import com.lumina.ui.platform.DesktopWindowController
 import com.lumina.ui.platform.LuminaDesktopShell
+import com.lumina.ui.platform.startDesktopUpdates
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import java.awt.Desktop
@@ -46,6 +47,7 @@ fun main(args: Array<String>) {
         startLuminaKoin()
         // The sharing host agent lives in :host-agent, which only this app can see.
         DesktopHostLauncher.install(DesktopHostAgentLauncher)
+        startDesktopUpdates()
         application {
             val link by links.collectAsState()
             val windowState = rememberWindowState(width = 1280.dp, height = 800.dp)

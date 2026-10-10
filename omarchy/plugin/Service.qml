@@ -22,6 +22,8 @@ Item {
   property string lanIp: ""
   property string lastError: ""
   property string actionStatus: ""
+  property var updateState: ({ state: "unchecked", message: "Check for updates", automatic: false })
+  readonly property bool updateBusy: updateProcess.running
 
   // Pairing is on demand and forgotten on close: the link is a credential.
   property string pairLink: ""
@@ -111,6 +113,24 @@ Item {
       devicesProcess.command = [agent, "share", "devices", "--json"]
       devicesProcess.running = true
     }
+    if (!updateProcess.running) runUpdate("status")
+  }
+
+  function runUpdate(command, value) {
+    if (updateProcess.running) return
+    var arguments = ["lumina-update", command]
+    if (value) arguments.push(value)
+    updateProcess.command = arguments
+    updateProcess.running = true
+  }
+
+  function update() {
+    var state = String(updateState.state || "")
+    runUpdate(state === "available" || state === "downloaded" ? "apply" : state === "waiting" ? "cancel" : "check")
+  }
+
+  function toggleAutomaticUpdates() {
+    runUpdate("automatic", updateState.automatic ? "off" : "on")
   }
 
   function parseDevices(text) {
@@ -287,6 +307,21 @@ Item {
     running: true
     repeat: true
     onTriggered: root.refresh()
+  }
+
+  Process {
+    id: updateProcess
+    running: false
+    command: []
+    stdout: StdioCollector { id: updateStdout; waitForEnd: true }
+    onExited: function(exitCode) {
+      try {
+        var state = JSON.parse(String(updateStdout.text || "").trim())
+        if (state && state.state) root.updateState = state
+      } catch (e) {
+        root.updateState = { state: "error", message: "Couldn’t check updates. Try again.", automatic: root.updateState.automatic }
+      }
+    }
   }
 
   Process {

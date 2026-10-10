@@ -218,10 +218,22 @@ object DesktopHostAgentLauncher : DesktopHostLauncher, KoinComponent {
                         sharingState = File(runtime, "state.json").path,
                         certOut = resolveHostCertPath("host-cert.der"),
                     )
-                val process = HostAgentLauncher.start(config).start()
+                val updateLease = com.lumina.ui.platform.desktopUpdateActivity.acquire()
+                    ?: error("Finish the update in Lumina before sharing.")
+                val process = try {
+                    HostAgentLauncher.start(config).start()
+                } catch (failure: Throwable) {
+                    updateLease.close()
+                    throw failure
+                }
                 hostProcess = process
+                // A failed log reader must not release update protection while
+                // the sharing process is still alive.
+                process.onExit().thenRun { updateLease.close() }
                 scope.launch {
-                    process.inputStream.bufferedReader().forEachLine { /* Drain without exposing credentials or user paths. */ }
+                    runCatching {
+                        process.inputStream.bufferedReader().forEachLine { /* Drain without exposing credentials or user paths. */ }
+                    }
                     process.waitFor()
                     refreshStatus()
                 }

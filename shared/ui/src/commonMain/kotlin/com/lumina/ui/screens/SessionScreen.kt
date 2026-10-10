@@ -301,8 +301,19 @@ fun SessionScreen(
     )
 
     LaunchedEffect(hostId) {
-        viewModel.connect(hostId = hostId, companionMode = companionMode, launchCredential = launchCredential)
-        onLaunchCredentialConsumed()
+        val updateLease = com.lumina.ui.platform.acquireUpdateSession()
+        if (updateLease == null) {
+            snackbarHostState.showSnackbar("Finish the update in Lumina before connecting.")
+            onDisconnect()
+            return@LaunchedEffect
+        }
+        try {
+            viewModel.connect(hostId = hostId, companionMode = companionMode, launchCredential = launchCredential)
+            onLaunchCredentialConsumed()
+            kotlinx.coroutines.awaitCancellation()
+        } finally {
+            updateLease.close()
+        }
     }
 
     LaunchedEffect(viewModel) {

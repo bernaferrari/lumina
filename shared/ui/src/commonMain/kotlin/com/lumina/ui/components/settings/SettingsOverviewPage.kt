@@ -100,6 +100,7 @@ private fun SettingsDirectory(onOpenPage: (SettingsPage) -> Unit, onOpenSavedCom
         SettingsPage.Streaming,
         SettingsPage.Security,
         SettingsPage.TrustedDevices,
+        SettingsPage.Updates.takeIf { com.lumina.ui.platform.supportsAppUpdates },
         SettingsPage.Advanced.takeIf { developerMode },
     )
     Column(

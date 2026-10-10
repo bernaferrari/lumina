@@ -1,0 +1,208 @@
+name: Publish signed Lumina release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Stable version already committed in the release metadata (major.minor.patch)
+        required: true
+        type: string
+      include_macos:
+        description: Include a Developer ID signed and notarized Apple silicon macOS app (requires signing secrets)
+        type: boolean
+        default: false
+
+concurrency:
+  group: lumina-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  host:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    timeout-minutes: 60
+    steps:
+      - name: Install build dependencies
+        run: pacman -Syu --noconfirm --needed git curl python openssl clang pkgconf nasm yasm wayland libxcb libxrandr dbus pipewire libvpx opus dav1d alsa-lib mesa libglvnd libva libdrm
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Validate the requested release
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          python3 - <<'PY'
+          import os, subprocess, re
+          version = os.environ['RELEASE_VERSION']
+          assert re.fullmatch(r'(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)', version)
+          actual = subprocess.check_output(['bash', 'scripts/release-metadata.sh', '--version-only'], text=True).strip()
+          assert actual == version, 'Commit matching version metadata before publishing'
+          PY
+      - uses: dtolnay/rust-toolchain@70dec6087f2cb6bab9fbac4da23160afbe848e91 # 1.99.0
+      - name: Verify update safety
+        run: |
+          python3 scripts/test-host-updates.py
+          cargo test --locked --manifest-path rust/Cargo.toml -p lumina-host-agent -j2 update_guard::
+      - name: Build the Omarchy host
+        run: cargo build --manifest-path rust/Cargo.toml --release --locked -j2 -p lumina-host-agent --features linux-software-h264,linux-vaapi
+      - name: Package the host
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: python3 scripts/publish-update.py package-host --binary rust/target/release/lumina-host-agent --output release-assets --version "$RELEASE_VERSION" --architecture x86_64
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-host
+          path: release-assets/*.tar.gz
+          if-no-files-found: error
+
+  macos:
+    if: github.ref == 'refs/heads/main' && inputs.include_macos
+    runs-on: macos-26
+    timeout-minutes: 120
+    environment: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Require distribution credentials and matching release metadata
+        env:
+          CERTIFICATE: ${{ secrets.LUMINA_MACOS_CERTIFICATE_BASE64 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.LUMINA_MACOS_CERTIFICATE_PASSWORD }}
+          CODESIGN_IDENTITY: ${{ secrets.LUMINA_MACOS_SIGNING_IDENTITY }}
+          TEAM_ID: ${{ secrets.LUMINA_MACOS_TEAM_ID }}
+          NOTARY_KEY: ${{ secrets.LUMINA_NOTARY_PRIVATE_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.LUMINA_NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.LUMINA_NOTARY_ISSUER_ID }}
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          python3 - <<'PY'
+          import base64, os, pathlib, secrets, subprocess
+          required = ['CERTIFICATE', 'CERTIFICATE_PASSWORD', 'CODESIGN_IDENTITY', 'TEAM_ID',
+                      'NOTARY_KEY', 'NOTARY_KEY_ID', 'NOTARY_ISSUER_ID']
+          if any(not os.environ.get(name) for name in required):
+              raise SystemExit('macOS publishing is gated: configure Developer ID and notarization secrets first')
+          if not os.environ['CODESIGN_IDENTITY'].startswith('Developer ID Application: '):
+              raise SystemExit('An Apple Development certificate is not a distribution identity')
+          actual = subprocess.check_output(['bash', 'scripts/release-metadata.sh', '--version-only'], text=True).strip()
+          assert actual == os.environ['RELEASE_VERSION'], 'Release version must match committed metadata'
+          temporary = pathlib.Path(os.environ['RUNNER_TEMP'])
+          keychain = temporary / 'lumina-release.keychain-db'
+          certificate = temporary / 'lumina-certificate.p12'
+          notary = temporary / 'lumina-notary.p8'
+          password = secrets.token_urlsafe(32)
+          print('::add-mask::' + password)
+          def run(*args):
+              subprocess.run(args, check=True, capture_output=True)
+          try:
+              certificate.write_bytes(base64.b64decode(os.environ['CERTIFICATE'], validate=True)); certificate.chmod(0o600)
+              notary.write_text(os.environ['NOTARY_KEY']); notary.chmod(0o600)
+              run('security', 'create-keychain', '-p', password, str(keychain))
+              run('security', 'set-keychain-settings', '-lut', '7200', str(keychain))
+              run('security', 'unlock-keychain', '-p', password, str(keychain))
+              run('security', 'import', str(certificate), '-P', os.environ['CERTIFICATE_PASSWORD'],
+                  '-k', str(keychain), '-T', '/usr/bin/codesign')
+              run('security', 'set-key-partition-list', '-S', 'apple-tool:,apple:,codesign:', '-s', '-k', password, str(keychain))
+              run('security', 'list-keychains', '-d', 'user', '-s', str(keychain), os.path.expanduser('~/Library/Keychains/login.keychain-db'))
+              run('xcrun', 'notarytool', 'store-credentials', 'lumina-release', '--key', str(notary),
+                  '--key-id', os.environ['NOTARY_KEY_ID'], '--issuer', os.environ['NOTARY_ISSUER_ID'], '--keychain', str(keychain))
+              with open(os.environ['GITHUB_ENV'], 'a') as env:
+                  env.write('CODESIGN_KEYCHAIN=' + str(keychain) + '\n')
+                  env.write('CODESIGN_IDENTITY=' + os.environ['CODESIGN_IDENTITY'] + '\n')
+          finally:
+              certificate.unlink(missing_ok=True); notary.unlink(missing_ok=True)
+          PY
+      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+        with:
+          java-version: 21
+          distribution: temurin
+      - uses: dtolnay/rust-toolchain@70dec6087f2cb6bab9fbac4da23160afbe848e91 # 1.99.0
+      - name: Install native codec dependencies
+        run: HOMEBREW_NO_AUTO_UPDATE=1 brew install dav1d libvpx opus pkg-config cmake nasm autoconf automake libtool
+      - name: Build the signed macOS package
+        env:
+          LUMINA_MAC_PACKAGE_TEMP_DIR: ${{ runner.temp }}/lumina-package
+        run: |
+          mkdir -p "$LUMINA_MAC_PACKAGE_TEMP_DIR"
+          ./scripts/package-desktop.sh
+      - name: Notarize and verify the exact published package
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+          TEAM_ID: ${{ secrets.LUMINA_MACOS_TEAM_ID }}
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, subprocess
+          apps = list((pathlib.Path(os.environ['RUNNER_TEMP']) / 'lumina-package/images').glob('image-*/Lumina.app'))
+          assert len(apps) == 1, 'Expected exactly one final packaged app'
+          dmg = pathlib.Path('dist') / ('Lumina-' + os.environ['RELEASE_VERSION'] + '.dmg')
+          packages = list(pathlib.Path('dist').glob('*.dmg'))
+          assert len(packages) == 1, 'Expected exactly one new disk image'
+          if packages[0] != dmg:
+              packages[0].rename(dmg)
+          subprocess.run(['python3', 'scripts/macos-release.py', 'notarize', '--app', str(apps[0]),
+              '--dmg', str(dmg), '--team-id', os.environ['TEAM_ID'], '--keychain-profile', 'lumina-release'], check=True)
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-app
+          path: dist/Lumina-*.dmg
+          if-no-files-found: error
+      - name: Remove the temporary signing keychain
+        if: always()
+        run: security delete-keychain "$RUNNER_TEMP/lumina-release.keychain-db" || true
+
+  publish:
+    needs: [host, macos]
+    if: always() && needs.host.result == 'success' && (needs.macos.result == 'skipped' || needs.macos.result == 'success')
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-host
+          path: release-assets
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.include_macos
+        with:
+          name: macos-app
+          path: release-assets
+      - name: Preserve the previous macOS feed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p previous-feed
+          gh release download --pattern 'appcast.xml*' --dir previous-feed || true
+      - name: Sign release metadata
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+          UPDATE_SIGNING_KEY: ${{ secrets.LUMINA_UPDATE_PRIVATE_KEY }}
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, subprocess, tempfile
+          key = os.environ.pop('UPDATE_SIGNING_KEY')
+          if not key:
+              raise SystemExit('Configure LUMINA_UPDATE_PRIVATE_KEY before publishing')
+          with tempfile.TemporaryDirectory() as temporary:
+              private = pathlib.Path(temporary) / 'key.pem'
+              private.write_text(key)
+              private.chmod(0o600)
+              args = ['python3', 'scripts/publish-update.py', 'metadata', '--output', 'release-assets',
+                      '--version', os.environ['RELEASE_VERSION'], '--private-key', str(private)]
+              for archive in pathlib.Path('release-assets').glob('*.tar.gz'):
+                  args += ['--host', str(archive)]
+              mac = pathlib.Path('release-assets') / ('Lumina-' + os.environ['RELEASE_VERSION'] + '.dmg')
+              if mac.exists():
+                  args += ['--mac-archive', str(mac)]
+              previous = pathlib.Path('previous-feed/appcast.xml')
+              if previous.exists():
+                  args += ['--previous-appcast', str(previous)]
+              subprocess.run(args, check=True)
+          PY
+      - name: Publish immutable release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          gh release create "v$RELEASE_VERSION" release-assets/* --target "$GITHUB_SHA" --title "Lumina $RELEASE_VERSION" --generate-notes --latest

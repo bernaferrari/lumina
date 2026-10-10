@@ -170,6 +170,7 @@ internal fun SettingsBody(
     ) {
         val settings = state.settings.copy(relayUrl = relayUrlDraft, allowCidrList = allowCidrDraft)
         when (page) {
+            SettingsPage.Updates -> com.lumina.ui.platform.PlatformUpdateSettings()
             SettingsPage.Overview -> SettingsOverviewPage(
                 settings = settings,
                 onPageChanged = onPageChanged,
