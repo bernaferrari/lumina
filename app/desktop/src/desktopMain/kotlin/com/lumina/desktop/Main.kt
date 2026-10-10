@@ -64,6 +64,10 @@ fun main(args: Array<String>) {
 }
 
 internal fun configureDesktopRendering() {
+    // Set before AWT creates its tray peer: macOS owns template tinting, including dark mode.
+    if (System.getProperty("os.name").orEmpty().contains("mac", ignoreCase = true)) {
+        System.setProperty("apple.awt.enableTemplateImages", "true")
+    }
     // Blend protocol adapter surfaces with Compose controls. Component layers avoid the preview
     // window-layer geometry bug when dialogs and menus measure their content.
     System.setProperty("compose.interop.blending", "true")
