@@ -6,13 +6,15 @@ import kotlin.test.*
 class CompanionActionFeedbackTest {
     @Test fun aLeafDenialOrUnsupportedAppDoesNotMarkTheCompanionUnavailable() {
         val action = DesktopCompanionAction("menu_action", "launch.chatgpt")
-        for (error in listOf(
-            DeniedProtocolOperation("This app is not allowed to access the network."),
-            UnsupportedProtocolOperation("This app was not found on the computer."),
+        for ((error, expectedMessage) in listOf(
+            DeniedProtocolOperation("This app is not allowed to access the network.") to
+                "This device isn’t allowed to do that. You can change what it may do on the computer.",
+            UnsupportedProtocolOperation("This app was not found on the computer.") to
+                "That didn’t work on your computer. Try again.",
         )) {
             val failure = companionActionFailure(action, error, connectionAvailable = true)
             assertNull(failure.availabilityError, "Typed operation failures take precedence over transport keyword matching")
-            assertEquals(error.message, failure.feedback.message)
+            assertEquals(expectedMessage, failure.feedback.message)
             assertTrue(failure.feedback.failed)
         }
     }

@@ -21,7 +21,7 @@ software-h264 = ["dep:openh264"]
 xdamage = ["lumina-capture/xdamage"]
 
 [build-dependencies]
-cc = "1.5"
+cc = "1.7"
 pkg-config = "0.3"
 
 [dependencies]

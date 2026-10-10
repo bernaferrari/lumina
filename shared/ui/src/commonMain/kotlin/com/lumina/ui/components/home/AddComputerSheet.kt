@@ -1,6 +1,5 @@
 package com.lumina.ui.components.home
 
-import com.lumina.ui.platform.rememberCodeScanner
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -39,6 +38,7 @@ import com.lumina.ui.components.OmarchyOutlinedButton
 import com.lumina.ui.platform.LuminaBackHandler
 import com.lumina.ui.platform.prefersOnScreenKeyboard
 import com.lumina.ui.platform.readClipboardText
+import com.lumina.ui.platform.rememberCodeScanner
 import com.lumina.ui.platform.supportsMdnsDiscovery
 import com.lumina.ui.platform.writeClipboardText
 import com.lumina.ui.res.*

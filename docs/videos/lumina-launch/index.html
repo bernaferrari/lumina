@@ -45,7 +45,7 @@
   .kc { position: absolute; text-shadow: 0 2px 28px rgba(0,0,0,.55); font-family: "Geist", sans-serif; font-weight: 700;
     letter-spacing: -0.035em; line-height: 1.04; color: var(--fg); z-index: 45; }
   .kc .ln { display: block; overflow: hidden; padding-bottom: .08em; }
-  .kc .ln > span { display: inline-block; }
+  .kc .ln > span { display: inline-block; visibility: hidden; }
   .acc { color: var(--accent); }
   .mut { color: var(--muted); }
   .scrim { position: absolute; left: 0; right: 0; bottom: 0; height: 320px; background: linear-gradient(to bottom, transparent, rgba(26,27,38,.92) 62%); z-index: 30; opacity: 0; pointer-events: none; }
@@ -162,10 +162,18 @@
   const tl = gsap.timeline({ paused: true });
   const soft = "power2.inOut";
   const P = 2000;
-  const capIn = (sel, at, stagger = 0.09) =>
-    tl.fromTo(sel + " .ln > span", { yPercent: 115 }, { yPercent: 0, duration: 0.8, ease: "power4.out", stagger }, at);
-  const capOut = (sel, at) =>
-    tl.fromTo(sel + " .ln > span", { yPercent: 0 }, { yPercent: -115, duration: 0.5, ease: "power3.in", stagger: 0.05, immediateRender: false }, at);
+  const capIn = (sel, at, stagger = 0.09) => {
+    const lines = sel + " .ln > span";
+    tl.set(lines, { autoAlpha: 1 }, at);
+    tl.fromTo(lines, { yPercent: 115 }, { yPercent: 0, duration: 0.8, ease: "power4.out", stagger }, at);
+  };
+  const capOut = (sel, at) => {
+    const lines = sel + " .ln > span";
+    tl.fromTo(lines, { yPercent: 0 }, { yPercent: -115, duration: 0.5, ease: "power3.in", stagger: 0.05, immediateRender: false }, at);
+    // Once every line has left its mask, end its visibility explicitly. This
+    // also keeps inactive captions out of layout audits under arbitrary seeks.
+    tl.set(lines, { autoAlpha: 0 }, at + 0.5 + 0.05 * (gsap.utils.toArray(lines).length - 1));
+  };
 
   // ── 1 · Today, on Omarchy (unhurried: each line gets its beat) ─────────
   capIn("#k0", 0.2);
@@ -185,7 +193,7 @@
   tl.fromTo("#phone", { opacity: 0, rotationY: -22, z: -500, x: -120 }, { opacity: 1, rotationY: -6, z: 0, x: 0, duration: 1.0, ease: "power3.out" }, 10.05);
   // The pair settles toward camera while it's used: alive, never static.
   tl.to("#comp", { rotationY: 2, duration: 19, ease: "sine.inOut" }, 11.0);
-  tl.to("#phone", { rotationY: -2, duration: 19, ease: "sine.inOut" }, 11.0);
+  tl.to("#phone", { rotationY: -2, duration: 18.95, ease: "sine.inOut" }, 11.05);
   capIn("#c1", TAKE_DUO + duo.workspace - 0.6);
   capOut("#c1", TAKE_DUO + duo.focus - 1.2);
   capIn("#c2", TAKE_DUO + duo.focus - 0.5);

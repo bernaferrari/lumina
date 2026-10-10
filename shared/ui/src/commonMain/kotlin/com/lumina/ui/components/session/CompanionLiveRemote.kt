@@ -1,6 +1,5 @@
 package com.lumina.ui.components.session
 
-import kotlinx.coroutines.launch
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -56,6 +55,7 @@ import com.lumina.ui.platform.sunshineHardwareInput
 import com.lumina.ui.render.SunshineVideoSurface
 import com.lumina.ui.res.*
 import com.lumina.ui.viewmodel.session.DESKTOP_COMPOSER_TARGET
+import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
 /** One persistent video surface. Tools open above it without detaching the decoder. */
@@ -902,6 +902,9 @@ private fun FineControlDockButton(
  */
 @Composable
 private fun BoxScope.LiftHint(visible: Boolean, lifting: Boolean) {
+    // Desktop and controller-only surfaces never offer this phone gesture.
+    // Keep its persisted preference outside those compositions altogether.
+    if (!visible) return
     val config: com.lumina.domain.repository.ConfigRepository = org.koin.compose.koinInject()
     var seen by remember { mutableStateOf<Boolean?>(null) }
     LaunchedEffect(Unit) { seen = config.getConfig().viewer.liftHintSeen }

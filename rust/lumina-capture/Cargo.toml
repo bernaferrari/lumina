@@ -45,4 +45,4 @@ serde = { workspace = true }
 zbus = "5.19"
 
 [build-dependencies]
-cc = "1.5"
+cc = "1.7"

@@ -11,7 +11,7 @@ export const MSG_AUDIO_FRAME = 10;
 export const MSG_INPUT = 13;
 
 const CONTROL_MAGIC = "LMNC";
-const OPUS_IMPORT_URL = "https://esm.sh/opus-decoder@0.7.11";
+const OPUS_IMPORT_URL = "https://esm.sh/opus-decoder@0.7.12";
 
 /** @type {import("opus-decoder").OpusDecoder | null} */
 let opusDecoder = null;

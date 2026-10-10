@@ -1,6 +1,5 @@
 package com.lumina.ui.viewmodel
 
-import com.lumina.engine.access.pairingLink
 import com.lumina.connectivity.ConnectivityManager
 import com.lumina.connectivity.rdp.isRdpSession
 import com.lumina.connectivity.resolver.RouteResolutionException
@@ -29,6 +28,7 @@ import com.lumina.domain.repository.ConfigRepository
 import com.lumina.domain.security.CredentialVault
 import com.lumina.domain.security.SessionPermissions
 import com.lumina.domain.security.allowsInput
+import com.lumina.engine.access.pairingLink
 import com.lumina.engine.platform.resolveHostCertPath
 import com.lumina.engine.platform.stageRelayHostCert
 import com.lumina.engine.protocol.ClipboardPayload
@@ -2176,7 +2176,11 @@ class SessionViewModel(
             return@intent
         }
         pendingAccess = pending
-        reduce { state.copy(accessAsk = state.accessAsk?.copy(code = com.lumina.ui.components.home.formatFingerprint(pending.fingerprintHex))) }
+        reduce {
+            state.copy(
+                accessAsk = state.accessAsk?.copy(code = com.lumina.ui.components.home.formatFingerprint(pending.fingerprintHex)),
+            )
+        }
         val answer = try {
             pending.answer()
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -2205,7 +2209,11 @@ class SessionViewModel(
                 connect(host.id)
             },
             onFailure = { error ->
-                reduce { state.copy(accessAsk = state.accessAsk?.copy(error = error.message ?: "Allowed, but this device couldn’t save the pairing.")) }
+                reduce {
+                    state.copy(
+                        accessAsk = state.accessAsk?.copy(error = error.message ?: "Allowed, but this device couldn’t save the pairing."),
+                    )
+                }
             },
         )
     }
@@ -3946,4 +3954,3 @@ internal fun nextSunshineVideoEnabled(
 internal const val NOT_PAIRED_MESSAGE =
     "This computer hasn’t paired with this device yet. On it, click Lumina in the bar, turn sharing on, " +
         "and scan the code with your phone’s camera. You only do this once."
-

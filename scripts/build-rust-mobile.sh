@@ -31,7 +31,7 @@ ANDROID_BASE=(-p lumina-ffi --no-default-features --features webrtc,mobile-vpx-d
 IOS_FLAGS=(-p lumina-ffi --no-default-features --features webrtc,mobile-vpx-decode,mobile-openssl,vnc-sftp,audio-encode)
 IOS_DIR="$ROOT/shared/engine/lumina-ffi-ios"
 BINDINGS_DIR="$IOS_DIR/Sources"
-VPX_VERSION="${VPX_VERSION:-1.16.0}"
+VPX_VERSION="${VPX_VERSION:-1.17.0}"
 OPUS_VERSION="${OPUS_VERSION:-1.6.1}"
 export VPX_VERSION OPUS_VERSION
 JNI_OUT="../shared/engine/src/androidMain/jniLibs"

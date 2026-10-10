@@ -1,8 +1,8 @@
 # MoQT relay for LAN smoke (cloudflare/moq-rs moq-relay-ietf).
-FROM rust:1.84-bookworm AS builder
-RUN cargo install moq-relay-ietf --locked --version 0.7.19
+FROM rust:1.99-trixie AS builder
+RUN cargo install moq-relay-ietf --locked --version 0.7.28
 
-FROM debian:bookworm-slim
+FROM debian:trixie-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=builder /usr/local/cargo/bin/moq-relay-ietf /usr/local/bin/moq-relay-ietf

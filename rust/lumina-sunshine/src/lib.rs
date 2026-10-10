@@ -1141,6 +1141,7 @@ impl Session {
                 is_keyframe,
                 host_latency_tenths_ms,
                 data,
+                meta: _,
             }) = self.depacketizer.push(&decrypted)
             {
                 self.video_assembled_frames = self.video_assembled_frames.saturating_add(1);

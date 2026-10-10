@@ -219,6 +219,8 @@ impl Reassembler {
             is_keyframe,
             host_latency_tenths_ms,
             data,
+            // Lumina records ingress timing and recovery counters separately.
+            meta: Default::default(),
         })
     }
 }
@@ -379,7 +381,12 @@ mod tests {
                 }
             }
         }
-        assert!(!expected.as_ref().unwrap().data.is_empty());
+        let expected_frame = expected.as_mut().unwrap();
+        assert!(!expected_frame.data.is_empty());
+        // Upstream now includes observation timestamps and FEC counters. Our
+        // transport records these separately; compare the complete wire frame
+        // without comparing non-deterministic local observation metadata.
+        expected_frame.meta = Default::default();
         assert_eq!(actual, expected);
         assert_eq!(recovered, expected);
     }

@@ -4,7 +4,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/scripts/native-build-jobs.sh"
-VPX_VERSION="${VPX_VERSION:-1.16.0}"
+VPX_VERSION="${VPX_VERSION:-1.17.0}"
 SRC_DIR="$ROOT/rust/vendor/libvpx-${VPX_VERSION}"
 INSTALL_ROOT="$ROOT/rust/vendor/libvpx/$VPX_VERSION"
 ARCHIVE="$ROOT/rust/vendor/libvpx-${VPX_VERSION}.tar.gz"

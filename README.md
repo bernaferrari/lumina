@@ -244,5 +244,6 @@ crypto, credential and connection-server changes should begin with
 Lumina is licensed under the [MIT License](LICENSE).
 
 Third-party code keeps its original license. The Sunshine adapter includes
-[Apache-licensed Starfire code](rust/lumina-sunshine/NOTICE-STARFIRE).
+[Apache-licensed Starfire code](rust/lumina-sunshine/NOTICE-STARFIRE), and the
+browser VNC viewer uses [MPL-licensed noVNC](app/web/src/vendor/novnc-LICENSE.txt).
 Contributions are accepted under the same terms.

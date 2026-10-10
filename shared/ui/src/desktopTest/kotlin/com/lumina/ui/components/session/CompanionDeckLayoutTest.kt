@@ -36,6 +36,8 @@ class CompanionDeckLayoutTest {
         schema = 1,
         supported = true,
         videoEnabled = false,
+        workspaces = listOf(DesktopCompanionWorkspace(1, "1", true, 1)),
+        menu = listOf(DesktopCompanionMenuItem("apps", label = "Apps")),
         shortcuts = listOf(
             "workspace_previous" to "Previous workspace",
             "workspace_next" to "Next workspace",
@@ -49,7 +51,8 @@ class CompanionDeckLayoutTest {
 
     private fun nodes(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::nodes)
     private fun ImageComposeScene.nodes() = semanticsOwners.flatMap { nodes(it.rootSemanticsNode) }
-    private fun SemanticsNode.hasText(text: String) = config.getOrNull(SemanticsProperties.Text)?.any { it.text == text } == true
+    private fun SemanticsNode.hasLabel(label: String) = config.getOrNull(SemanticsProperties.Text)?.any { it.text == label } == true ||
+        config.getOrNull(SemanticsProperties.ContentDescription)?.contains(label) == true
     private fun ImageComposeScene.draw(name: String) {
         Snapshot.sendApplyNotifications()
         val image = render()
@@ -71,7 +74,7 @@ class CompanionDeckLayoutTest {
             scene.render()
             seven.shortcuts.forEach { shortcut ->
                 val pad = scene.nodes().single {
-                    it.hasText(shortcut.label) && it.config.getOrNull(SemanticsActions.OnClick) != null
+                    it.hasLabel(shortcut.label) && it.config.getOrNull(SemanticsActions.OnClick) != null
                 }
                 assertEquals(Role.Button, pad.config.getOrNull(SemanticsProperties.Role), "${shortcut.label} must be announced as a button")
                 assertTrue(pad.boundsInRoot.width >= 48f && pad.boundsInRoot.height >= 48f)
@@ -101,7 +104,7 @@ class CompanionDeckLayoutTest {
             scene.render()
             snapshot.shortcuts.forEach { shortcut ->
                 val pad = scene.nodes().single {
-                    it.hasText(shortcut.label) && it.config.getOrNull(SemanticsActions.OnClick) != null
+                    it.hasLabel(shortcut.label) && it.config.getOrNull(SemanticsActions.OnClick) != null
                 }
                 assertNotNull(pad.config.getOrNull(SemanticsProperties.Disabled))
                 assertTrue(
@@ -142,7 +145,7 @@ class CompanionDeckLayoutTest {
             scene.render()
         }
         fun pad(shortcut: DesktopCompanionShortcut) = scene.nodes().single {
-            it.hasText(shortcut.label) && it.config.getOrNull(SemanticsActions.OnClick) != null
+            it.hasLabel(shortcut.label) && it.config.getOrNull(SemanticsActions.OnClick) != null
         }
         fun click(shortcut: DesktopCompanionShortcut) {
             val center = pad(shortcut).boundsInRoot.center
@@ -193,11 +196,11 @@ class CompanionDeckLayoutTest {
             }
             try {
                 scene.draw("initial-$width")
-                scene.nodes().single { it.hasText("Tools") && it.config.getOrNull(SemanticsActions.OnClick) != null }
+                scene.nodes().single { it.hasLabel("Omarchy menu") && it.config.getOrNull(SemanticsActions.OnClick) != null }
                     .config[SemanticsActions.OnClick].action!!.invoke()
                 scene.draw("menu-$width")
                 val tab = scene.nodes().single {
-                    it.hasText("Computer controls") &&
+                    it.hasLabel("Pinned") &&
                         it.config.getOrNull(SemanticsActions.OnClick) != null
                 }
                 assertTrue(tab.config[SemanticsActions.OnClick].action!!.invoke())
@@ -208,7 +211,7 @@ class CompanionDeckLayoutTest {
                 }
                 scene.draw("deck-$width-$height")
                 val pads = snapshot.shortcuts.map { shortcut ->
-                    scene.nodes().single { it.hasText(shortcut.label) && it.config.getOrNull(SemanticsActions.OnClick) != null }
+                    scene.nodes().single { it.hasLabel(shortcut.label) && it.config.getOrNull(SemanticsActions.OnClick) != null }
                 }
                 pads.forEach {
                     assertTrue(it.boundsInRoot.width >= 48f && it.boundsInRoot.height >= 48f, "$width: clipped pad ${it.boundsInRoot}")
@@ -243,13 +246,13 @@ class CompanionDeckLayoutTest {
             }
         }
         fun button(label: String) = scene.nodes().single {
-            it.hasText(label) && it.config.getOrNull(SemanticsActions.OnClick) != null
+            it.hasLabel(label) && it.config.getOrNull(SemanticsActions.OnClick) != null
         }
         try {
             settle()
-            button("Tools").config[SemanticsActions.OnClick].action!!.invoke()
+            button("Omarchy menu").config[SemanticsActions.OnClick].action!!.invoke()
             settle()
-            button("Computer controls").config[SemanticsActions.OnClick].action!!.invoke()
+            button("Pinned").config[SemanticsActions.OnClick].action!!.invoke()
             settle()
             val scroller = scene.nodes().single {
                 it.config.getOrNull(SemanticsProperties.VerticalScrollAxisRange) != null &&
@@ -299,16 +302,16 @@ class CompanionDeckLayoutTest {
                 }
             }
             fun button(label: String) = scene.nodes().single {
-                it.hasText(label) && it.config.getOrNull(SemanticsActions.OnClick) != null
+                it.hasLabel(label) && it.config.getOrNull(SemanticsActions.OnClick) != null
             }
             try {
                 settle()
-                button("Tools").config[SemanticsActions.OnClick].action!!.invoke()
+                button("Omarchy menu").config[SemanticsActions.OnClick].action!!.invoke()
                 settle()
-                button("Computer controls").config[SemanticsActions.OnClick].action!!.invoke()
+                button("Pinned").config[SemanticsActions.OnClick].action!!.invoke()
                 settle()
-                val title = scene.nodes().single { it.hasText("Pinned buttons") }.boundsInRoot
-                val tabs = button("Computer controls").boundsInRoot
+                val title = scene.nodes().single { it.hasLabel("Run on the computer in one tap.") }.boundsInRoot
+                val tabs = button("Pinned").boundsInRoot
                 assertTrue(title.top - tabs.bottom in 0f..32f, "The deck header must follow its tab without an empty feedback gap")
                 val scroller = scene.nodes().single {
                     it.config.getOrNull(SemanticsProperties.VerticalScrollAxisRange) != null &&
@@ -363,7 +366,7 @@ class CompanionDeckLayoutTest {
         try {
             scene.constraints = Constraints.fixed(390, 844)
             scene.draw("editor-portrait")
-            val row = scene.nodes().single { it.hasText("Previous workspace") && it.config.getOrNull(SemanticsActions.OnClick) != null }
+            val row = scene.nodes().single { it.hasLabel("Previous workspace") && it.config.getOrNull(SemanticsActions.OnClick) != null }
             assertTrue(row.config[SemanticsActions.OnClick].action!!.invoke())
             val threeColumnChoice = scene.nodes().single {
                 it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Deck layout 3 columns") == true
@@ -378,7 +381,7 @@ class CompanionDeckLayoutTest {
             assertEquals(
                 ToggleableState.On,
                 scene.nodes().single {
-                    it.hasText("Previous workspace")
+                    it.hasLabel("Previous workspace")
                 }.config[SemanticsProperties.ToggleableState],
             )
             scene.constraints = Constraints.fixed(640, 180)

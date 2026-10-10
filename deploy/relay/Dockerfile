@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # ── Builder ──────────────────────────────────────────────────────────────────
-FROM rust:1.99-bookworm AS builder
+FROM rust:1.99-trixie AS builder
 WORKDIR /app
 
 # Build only the deployable binaries (host agent + relay).
@@ -8,7 +8,7 @@ COPY rust/ ./rust/
 RUN cargo build --release -p lumina-host-agent -p lumina-relay --manifest-path rust/Cargo.toml
 
 # ── Runtime ──────────────────────────────────────────────────────────────────
-FROM debian:bookworm-slim
+FROM debian:trixie-slim
 
 # OCI image labels — consumed by registries and tooling.
 ARG LUMINA_VERSION=0.1.0

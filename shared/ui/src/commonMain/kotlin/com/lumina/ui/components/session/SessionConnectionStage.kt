@@ -232,7 +232,11 @@ private fun AskToConnectDialog(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Icon(
-                if (refused) com.lumina.ui.components.home.OmarchyHomeIcons.Warning else com.lumina.ui.components.home.OmarchyHomeIcons.Computer,
+                if (refused) {
+                    com.lumina.ui.components.home.OmarchyHomeIcons.Warning
+                } else {
+                    com.lumina.ui.components.home.OmarchyHomeIcons.Computer
+                },
                 null,
                 Modifier.size(24.dp),
                 tint = if (refused) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
@@ -253,8 +257,9 @@ private fun AskToConnectDialog(
                     refused -> access?.error.orEmpty()
                     waiting && access?.code == null -> "Reaching $name."
                     waiting -> "Match this code on $name, then choose Allow."
-                    else -> "This device isn’t paired with $name yet. Ask, and someone there can let you in. " +
-                        "Or scan the code in Lumina on that computer."
+                    else ->
+                        "This device isn’t paired with $name yet. Ask, and someone there can let you in. " +
+                            "Or scan the code in Lumina on that computer."
                 },
                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, letterSpacing = 0.sp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
