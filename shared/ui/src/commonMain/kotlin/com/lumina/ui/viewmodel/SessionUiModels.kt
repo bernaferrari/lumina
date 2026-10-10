@@ -180,4 +180,6 @@ data class AccessAskUi(
     val code: String? = null,
     /** Set when the answer was no, or the computer couldn't be reached. */
     val error: String? = null,
+    /** The person said no (rather than the computer being unreachable or saving failing). */
+    val declined: Boolean = false,
 )

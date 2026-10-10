@@ -1258,7 +1258,6 @@ class SessionViewModel(
                     rustBridge.certFingerprint(certPath)
                 }.getOrElse {
                     // No pinned certificate: Lumina on that computer hasn't been paired with this device.
-                    println("LUMINADEBUG not paired hostId=$hostId addr=${negotiated.hostAddress} cert=${negotiated.certPath} b64=${negotiated.hostCertB64 != null} err=$it")
                     accessAddress = negotiated.hostAddress
                     val message = NOT_PAIRED_MESSAGE
                     reduce {
@@ -2191,24 +2190,21 @@ class SessionViewModel(
         } finally {
             if (pendingAccess === pending) pendingAccess = null
         }
-        println("LUMINADEBUG ask answer granted=${answer.granted} accessAsk=${state.accessAsk != null} host=${answer.hostName} addr=${answer.address}")
         if (state.accessAsk == null) return@intent
         val link = answer.pairingLink()
         if (!answer.granted || link == null) {
-            reduce { state.copy(accessAsk = state.accessAsk?.copy(error = answer.message ?: "Not allowed on $hostName.")) }
+            reduce { state.copy(accessAsk = state.accessAsk?.copy(error = answer.message ?: "Not allowed on $hostName.", declined = true)) }
             return@intent
         }
         val pairing = org.koin.mp.KoinPlatform.getKoin().get<com.lumina.connectivity.pairing.PairingImportCoordinator>()
         pairing.importPairing(link).fold(
             onSuccess = { host ->
-                println("LUMINADEBUG ask imported host=${host.id} state.hostId=${state.hostId}")
                 accessAddress = null
                 reduce { state.copy(accessAsk = null, errorMessage = null) }
                 postSideEffect(SessionSideEffect.ShowToast("$hostName let you in"))
                 connect(host.id)
             },
             onFailure = { error ->
-                println("LUMINADEBUG ask import failed $error")
                 reduce { state.copy(accessAsk = state.accessAsk?.copy(error = error.message ?: "Allowed, but this device couldn’t save the pairing.")) }
             },
         )
@@ -3950,3 +3946,4 @@ internal fun nextSunshineVideoEnabled(
 internal const val NOT_PAIRED_MESSAGE =
     "This computer hasn’t paired with this device yet. On it, click Lumina in the bar, turn sharing on, " +
         "and scan the code with your phone’s camera. You only do this once."
+

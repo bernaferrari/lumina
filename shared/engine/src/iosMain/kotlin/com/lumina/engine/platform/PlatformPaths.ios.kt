@@ -13,6 +13,11 @@ import platform.posix.realpath
 
 @OptIn(ExperimentalForeignApi::class)
 actual fun resolveHostCertPath(configPath: String): String {
+    // Pairing pins are staged in the app's caches: keep that exact file, like Android does.
+    // Looking it up by name in Documents found nothing, so every paired Mac or PC read as unpaired.
+    if (configPath.startsWith("/") && NSFileManager.defaultManager.fileExistsAtPath(configPath)) {
+        return configPath
+    }
     val fileName = configPath.substringAfterLast('/')
     val targetPath = "${NSHomeDirectory()}/Documents/$fileName"
     if (NSFileManager.defaultManager.fileExistsAtPath(targetPath)) {

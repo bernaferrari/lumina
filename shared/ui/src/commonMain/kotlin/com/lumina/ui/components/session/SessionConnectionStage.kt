@@ -239,7 +239,8 @@ private fun AskToConnectDialog(
             )
             Text(
                 when {
-                    refused -> "Not allowed"
+                    refused && access?.declined == true -> "Not allowed"
+                    refused -> "Couldn’t connect"
                     waiting && access?.code == null -> "Asking $name…"
                     waiting -> "Waiting for $name"
                     else -> "Ask to connect?"
