@@ -1,5 +1,6 @@
 package com.lumina.ui.components.session
 
+import kotlinx.coroutines.launch
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -328,6 +329,7 @@ internal fun CompanionLiveRemote(
                 videoSurface?.invoke()
                 nativeVideo?.surface?.invoke(::hideKeyboardForPhysicalTyping)
                 WindowLiftOverlay(liftState, snapshot, liftFrame, liftZones)
+                LiftHint(visible = liftAvailable && phoneBar, lifting = liftState.lifting)
                 // Trackpad and keyboard float in the thumb's corner rather than taking a bar of their own.
                 if (phoneBar && !keyboard && !trackpad && !modalToolsOpen && !liftState.lifting && !pictureOnly) {
                     Row(
@@ -893,6 +895,54 @@ private fun FineControlDockButton(
 }
 
 /** A floating control in the thumb's corner: big enough to hit without looking. */
+/**
+ * Picking windows up is the best thing a touch screen does here, and nothing else would
+ * tell you it exists. Said once, at the top where it doesn't cover the thumb's corner;
+ * gone after the first lift, a tap, or a few seconds.
+ */
+@Composable
+private fun BoxScope.LiftHint(visible: Boolean, lifting: Boolean) {
+    val config: com.lumina.domain.repository.ConfigRepository = org.koin.compose.koinInject()
+    var seen by remember { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(Unit) { seen = config.getConfig().viewer.liftHintSeen }
+    val scope = rememberCoroutineScope()
+    fun dismiss() {
+        if (seen == false) {
+            seen = true
+            scope.launch { config.updateConfig { c -> c.copy(viewer = c.viewer.copy(liftHintSeen = true)) } }
+        }
+    }
+    LaunchedEffect(lifting) { if (lifting) dismiss() }
+    LaunchedEffect(visible, seen) {
+        if (visible && seen == false) {
+            kotlinx.coroutines.delay(9_000)
+            dismiss()
+        }
+    }
+    androidx.compose.animation.AnimatedVisibility(
+        visible = visible && seen == false,
+        enter = androidx.compose.animation.fadeIn(),
+        exit = androidx.compose.animation.fadeOut(),
+        modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp, start = 16.dp, end = 16.dp),
+    ) {
+        Surface(
+            onClick = ::dismiss,
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.92f),
+            contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+        ) {
+            Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Drag, null, Modifier.size(18.dp))
+                Text(
+                    "Touch and hold a window to pick it up. Drop it on an edge to send it to another workspace.",
+                    Modifier.padding(start = 10.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun ThumbButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, enabled: Boolean, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme

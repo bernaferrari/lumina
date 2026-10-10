@@ -70,6 +70,8 @@ data class ViewerSettings(
      * Off uses nearest-neighbor for a crisp, pixel-aligned look.
      */
     val smoothScaling: Boolean = true,
+    /** The one-time tip about picking windows up on a touch screen has been seen. */
+    val liftHintSeen: Boolean = false,
 )
 
 @Serializable
