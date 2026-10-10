@@ -118,7 +118,29 @@ internal class SessionLiteralInputMapper(
         return true
     }
 
-    fun apply(event: SunshineInputEvent): InputEvent? = when (event) {
+    /** When this device last moved the pointer; the computer's own moves wait until it's idle. */
+    private var lastMoveMs = 0L
+
+    /**
+     * The computer's real pointer moved (its own mouse, or another viewer). Trackpad strokes
+     * then start from where the pointer really is, not from where this device last left it.
+     * Ignored mid-stroke: the echo of an earlier move would pull the pointer back.
+     */
+    fun followRealPointer(normX: Float, normY: Float, nowMs: Long) {
+        if (nowMs - lastMoveMs < 400 || normX !in 0f..1f || normY !in 0f..1f) return
+        cursorX = normX * (referenceWidth - 1)
+        cursorY = normY * (referenceHeight - 1)
+    }
+
+    fun apply(event: SunshineInputEvent, nowMs: Long = kotlin.time.Clock.System.now().toEpochMilliseconds()): InputEvent? = when (event) {
+        is SunshineInputEvent.MoveAbsolute, is SunshineInputEvent.MoveRelative -> {
+            lastMoveMs = nowMs
+            move(event)
+        }
+        else -> applyOther(event)
+    }
+
+    private fun move(event: SunshineInputEvent): InputEvent? = when (event) {
         is SunshineInputEvent.MoveAbsolute -> {
             cursorX = (event.x * referenceWidth).coerceIn(0f, (referenceWidth - 1).toFloat())
             cursorY = (event.y * referenceHeight).coerceIn(0f, (referenceHeight - 1).toFloat())
@@ -129,6 +151,11 @@ internal class SessionLiteralInputMapper(
             cursorY = (cursorY + event.dy).coerceIn(0f, (referenceHeight - 1).toFloat())
             InputEvent.MouseMove(cursorX.toInt(), cursorY.toInt(), referenceWidth, referenceHeight)
         }
+        else -> null
+    }
+
+    private fun applyOther(event: SunshineInputEvent): InputEvent? = when (event) {
+        is SunshineInputEvent.MoveAbsolute, is SunshineInputEvent.MoveRelative -> move(event)
         is SunshineInputEvent.Button -> InputEvent.MouseButton(event.button, event.pressed)
         is SunshineInputEvent.Scroll -> {
             scrollRemainderX += event.dx
@@ -144,7 +171,7 @@ internal class SessionLiteralInputMapper(
         is SunshineInputEvent.Text -> InputEvent.Text(event.text)
     }
 
-    fun applyAll(events: List<SunshineInputEvent>): List<InputEvent> = events.mapNotNull(::apply)
+    fun applyAll(events: List<SunshineInputEvent>): List<InputEvent> = events.mapNotNull { apply(it) }
 }
 
 /** Reference frame dimensions the video-free literal input route maps into. */
@@ -289,6 +316,10 @@ internal class SessionLiteralInputDispatcher(
 ) {
     private val mapper = SessionLiteralInputMapper()
     private val ledger = HeldKeyLedger()
+
+    /** See [SessionLiteralInputMapper.followRealPointer]. */
+    fun followRealPointer(normX: Float, normY: Float) =
+        mapper.followRealPointer(normX, normY, kotlin.time.Clock.System.now().toEpochMilliseconds())
 
     /** The exclusive input transaction: one dispatch's whole body at a time. */
     private val transaction = Mutex()

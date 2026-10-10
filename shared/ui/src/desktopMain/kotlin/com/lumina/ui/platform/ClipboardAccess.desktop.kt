@@ -36,3 +36,5 @@ actual fun writeClipboardContent(content: ClipboardContent) {
         }
     }
 }
+
+internal actual val systemConfirmsCopies: Boolean = false

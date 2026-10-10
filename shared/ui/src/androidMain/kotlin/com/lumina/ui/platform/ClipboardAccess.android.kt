@@ -59,3 +59,5 @@ actual fun writeClipboardContent(content: ClipboardContent) {
         }
     }
 }
+
+internal actual val systemConfirmsCopies: Boolean = android.os.Build.VERSION.SDK_INT >= 33

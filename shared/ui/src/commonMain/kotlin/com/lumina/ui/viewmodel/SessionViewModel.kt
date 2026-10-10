@@ -838,7 +838,8 @@ class SessionViewModel(
             onClipboardPreview = { preview, showToast ->
                 intent {
                     reduce { state.copy(clipboardPreview = preview) }
-                    if (showToast) {
+                    // Android 13+ shows its own copy confirmation; a second notice would double it.
+                    if (showToast && !com.lumina.ui.platform.systemConfirmsCopies) {
                         // Short, like Chrome Remote Desktop: the text is already on this device.
                         postSideEffect(SessionSideEffect.ShowToast("Copied from your computer"))
                     }
@@ -3536,6 +3537,8 @@ class SessionViewModel(
      */
     private fun followRealPointer(cursor: com.lumina.engine.protocol.RemoteCursor) = intent {
         if (!cursor.visible || cursor.x !in 0f..1f || cursor.y !in 0f..1f) return@intent
+        // The docked trackpad sends through the literal route; it starts from the real pointer too.
+        literalInputDispatcher.followRealPointer(cursor.x, cursor.y)
         if (kotlin.time.Clock.System.now().toEpochMilliseconds() - lastTrackpadMoveMs < 400) return@intent
         if (kotlin.math.abs(cursor.x - state.trackpadCursorX) < 0.002f && kotlin.math.abs(cursor.y - state.trackpadCursorY) < 0.002f) {
             return@intent
