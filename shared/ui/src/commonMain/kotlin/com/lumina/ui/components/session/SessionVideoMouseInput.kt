@@ -105,7 +105,9 @@ internal fun Modifier.sessionVideoMouseInput(
                         pointer.consume()
                     } else if (held.isEmpty() &&
                         position != null &&
-                        (event.type == PointerEventType.Move || event.type == PointerEventType.Enter) &&
+                        // Closing a local dialog synthesizes Enter beneath the
+                        // stationary pointer. Only physical motion steers the host.
+                        event.type == PointerEventType.Move &&
                         !pointer.pressed &&
                         position != lastPosition
                     ) {

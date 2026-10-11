@@ -43,6 +43,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.ui.components.LuminaTooltip
+import com.lumina.ui.res.*
+import org.jetbrains.compose.resources.stringResource
 
 /**
  * The host's workspaces as Omarchy's bar shows them: numbered squares, the active one filled
@@ -129,12 +131,14 @@ private fun WorkspaceCell(
 
 @Composable
 private fun MenuCell(enabled: Boolean, touch: Boolean, onClick: () -> Unit) {
+    val localizedOmarchyMenu = stringResource(Res.string.ui_omarchy_menu_794f83)
+
     val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(3.dp)
     Box(
         Modifier.heightIn(min = if (touch) 44.dp else 30.dp).widthIn(min = if (touch) 44.dp else 30.dp).clip(shape)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .testTag("session-menu").semantics { contentDescription = "Omarchy menu" },
+            .testTag("session-menu").semantics { contentDescription = localizedOmarchyMenu },
         contentAlignment = Alignment.Center,
     ) {
         Icon(

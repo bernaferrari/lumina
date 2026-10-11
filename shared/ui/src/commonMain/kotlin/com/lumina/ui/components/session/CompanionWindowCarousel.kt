@@ -16,6 +16,8 @@ import com.lumina.engine.protocol.DesktopCompanionAction
 import com.lumina.engine.protocol.DesktopCompanionRevision
 import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.engine.protocol.DesktopCompanionWindow
+import com.lumina.ui.res.*
+import org.jetbrains.compose.resources.stringResource
 import kotlin.math.abs
 
 internal fun carouselWindows(snapshot: DesktopCompanionSnapshot): List<DesktopCompanionWindow> {
@@ -113,6 +115,10 @@ internal fun CompanionWindowCarousel(
     unavailableReason: String? = null,
     onOverview: () -> Unit = {},
 ) {
+    val localizedChooseAWindow = stringResource(Res.string.ui_choose_a_window_b69776)
+    val localizedPreviousWindowInThisWorkspace = stringResource(Res.string.ui_previous_window_in_this_workspace_95f59f)
+    val localizedNextWindowInThisWorkspace = stringResource(Res.string.ui_next_window_in_this_workspace_ba7330)
+
     var order by remember(snapshot.generation) { mutableStateOf(emptyList<String>()) }
     val currentOrder = stableWindowOrder(order, snapshot.windows)
     SideEffect { if (order != currentOrder) order = currentOrder }
@@ -129,7 +135,7 @@ internal fun CompanionWindowCarousel(
             onClick = { adjacentWindowAction(latestSnapshot, latestOrder, -1, latestEnabled)?.let(latestInvoke) },
             enabled = adjacentWindowAction(snapshot, currentOrder, -1, enabled) != null,
         ) {
-            Icon(com.lumina.ui.components.home.OmarchyHomeIcons.ChevronLeft, "Previous window in this workspace")
+            Icon(com.lumina.ui.components.home.OmarchyHomeIcons.ChevronLeft, localizedPreviousWindowInThisWorkspace)
         }
         Surface(
             onClick = onOverview,
@@ -169,7 +175,7 @@ internal fun CompanionWindowCarousel(
                         }
                     }
                 }.semantics {
-                    contentDescription = "Choose a window"
+                    contentDescription = localizedChooseAWindow
                     if (!enabled && unavailableReason != null) stateDescription = unavailableReason
                 },
         ) {
@@ -200,7 +206,7 @@ internal fun CompanionWindowCarousel(
             onClick = { adjacentWindowAction(latestSnapshot, latestOrder, 1, latestEnabled)?.let(latestInvoke) },
             enabled = adjacentWindowAction(snapshot, currentOrder, 1, enabled) != null,
         ) {
-            Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Forward, "Next window in this workspace")
+            Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Forward, localizedNextWindowInThisWorkspace)
         }
     }
 }

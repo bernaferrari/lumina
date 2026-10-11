@@ -588,11 +588,12 @@ internal fun SessionFileTransfers(
 }
 
 /** Human-readable label for a [PowerAction], shown in menus and dialogs. */
+@Composable
 private fun powerActionLabel(action: PowerAction): String = when (action) {
-    PowerAction.REBOOT -> "Reboot"
-    PowerAction.SHUTDOWN -> "Shut down"
-    PowerAction.LOCK -> "Lock screen"
-    PowerAction.LOGOFF -> "Log off"
+    PowerAction.REBOOT -> stringResource(Res.string.power_reboot)
+    PowerAction.SHUTDOWN -> stringResource(Res.string.power_shutdown)
+    PowerAction.LOCK -> stringResource(Res.string.power_lock)
+    PowerAction.LOGOFF -> stringResource(Res.string.power_logoff)
 }
 
 /** First step of the remote-power flow: pick which action to perform. */
@@ -627,14 +628,14 @@ private fun SessionPowerActionPicker(onDismiss: () -> Unit, onPick: (PowerAction
 private fun SessionPowerActionConfirm(action: PowerAction, onDismiss: () -> Unit, onConfirm: () -> Unit) {
     OmarchyAlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("${powerActionLabel(action)} the remote host?") },
+        title = { Text(stringResource(Res.string.power_confirm, powerActionLabel(action))) },
         text = {
             Text(
                 when (action) {
-                    PowerAction.REBOOT -> "The remote host will restart and this session will end."
-                    PowerAction.SHUTDOWN -> "The remote host will power off and this session will end."
-                    PowerAction.LOCK -> "The remote screen will be locked."
-                    PowerAction.LOGOFF -> "The remote user will be logged off and this session will end."
+                    PowerAction.REBOOT -> stringResource(Res.string.power_reboot_description)
+                    PowerAction.SHUTDOWN -> stringResource(Res.string.power_shutdown_description)
+                    PowerAction.LOCK -> stringResource(Res.string.power_lock_description)
+                    PowerAction.LOGOFF -> stringResource(Res.string.power_logoff_description)
                 },
             )
         },

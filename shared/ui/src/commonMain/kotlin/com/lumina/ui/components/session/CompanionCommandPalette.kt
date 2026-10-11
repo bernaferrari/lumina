@@ -30,6 +30,8 @@ import com.lumina.engine.protocol.DesktopCompanionAction
 import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.ui.components.LuminaSearchField
 import com.lumina.ui.components.home.OmarchyHomeIcons
+import com.lumina.ui.res.*
+import org.jetbrains.compose.resources.stringResource
 
 /** One thing the palette can do on the remote desktop. */
 internal data class PaletteEntry(
@@ -221,6 +223,9 @@ internal fun CompanionCommandPalette(
     /** Presses key bindings on the remote; null while there's no live input to send them through. */
     onChord: ((List<com.lumina.engine.sunshine.SunshineInputEvent>) -> Unit)? = null,
 ) {
+    val localizedGoTo = stringResource(Res.string.ui_go_to_b7d991)
+    val localizedSearchWindowsWorkspacesAndActions = stringResource(Res.string.ui_search_windows_workspaces_and_actions_3c42f3)
+
     var query by remember { mutableStateOf("") }
     val displayTarget = LocalClientDisplayTarget.current
     val virtualDisplayLab = LocalVirtualDisplayLab.current
@@ -267,8 +272,8 @@ internal fun CompanionCommandPalette(
         LuminaSearchField(
             query = query,
             onQueryChange = { query = it },
-            label = "Search windows, workspaces and actions",
-            placeholder = "Go to…",
+            label = localizedSearchWindowsWorkspacesAndActions,
+            placeholder = localizedGoTo,
             modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
             colors = com.lumina.ui.components.bareSearchFieldColors(),
             autoFocus = true,

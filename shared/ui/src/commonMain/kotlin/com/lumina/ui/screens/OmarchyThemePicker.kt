@@ -73,6 +73,8 @@ internal fun OmarchyThemePicker(
  */
 @Composable
 private fun AutomaticThemePreview(localTheme: OmarchyWebsiteTheme?, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val localizedCompanionDeckLayoutSelected = stringResource(Res.string.companion_deck_layout_selected)
+
     // On Omarchy this card is the computer's own theme; elsewhere it is the light and
     // dark pair the system's mode chooses between, shown side by side.
     val faces = localTheme?.let(::listOf) ?: listOf(defaultOmarchyWebsiteTheme(dark = true), defaultOmarchyWebsiteTheme(dark = false))
@@ -92,7 +94,7 @@ private fun AutomaticThemePreview(localTheme: OmarchyWebsiteTheme?, selected: Bo
                     if (selected) {
                         Icon(
                             com.lumina.ui.components.home.OmarchyHomeIcons.Check,
-                            contentDescription = "Selected",
+                            contentDescription = localizedCompanionDeckLayoutSelected,
                             tint = ground.accent,
                             modifier = Modifier.size(18.dp),
                         )
@@ -124,6 +126,8 @@ private fun MiniWindow(theme: OmarchyWebsiteTheme, modifier: Modifier) {
 
 @Composable
 private fun ThemePreview(theme: OmarchyWebsiteTheme, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val localizedCompanionDeckLayoutSelected = stringResource(Res.string.companion_deck_layout_selected)
+
     Surface(
         modifier = modifier.selectable(selected, role = Role.RadioButton, onClick = onClick),
         shape = MaterialTheme.shapes.large,
@@ -143,7 +147,7 @@ private fun ThemePreview(theme: OmarchyWebsiteTheme, selected: Boolean, modifier
                     if (selected) {
                         Icon(
                             com.lumina.ui.components.home.OmarchyHomeIcons.Check,
-                            contentDescription = "Selected",
+                            contentDescription = localizedCompanionDeckLayoutSelected,
                             tint = theme.accent,
                             modifier = Modifier.size(18.dp),
                         )

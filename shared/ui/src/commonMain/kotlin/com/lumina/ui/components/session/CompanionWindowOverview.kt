@@ -49,6 +49,14 @@ import org.jetbrains.compose.resources.stringResource
 /** A geometry preview and discrete gestures; no screenshot or continuous input stream is implied. */
 @Composable
 internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled: Boolean, invoke: (DesktopCompanionAction) -> Unit) {
+    val localizedWorkspaceLayoutTapAWindowToFocusInArrange =
+        stringResource(Res.string.ui_workspace_layout_tap_a_window_to_focus_in_arrange__c06100)
+    val localizedMoveFocusedWindowHoldAndDragToAWorkspaceO =
+        stringResource(Res.string.ui_move_focused_window_hold_and_drag_to_a_workspace_o_2d80b8)
+    val localizedDoneArranging = stringResource(Res.string.ui_done_arranging_a1016e)
+    val localizedFocusPreviousWindow = stringResource(Res.string.ui_focus_previous_window_0c907d)
+    val localizedFocusNextWindow = stringResource(Res.string.ui_focus_next_window_2f84cf)
+
     val active = snapshot.workspaces.firstOrNull { it.active } ?: return
     val windows = snapshot.windows.filter { it.workspaceId == active.id }.distinctBy { it.address }.sortedBy { it.address }
     if (windows.isEmpty()) {
@@ -260,7 +268,7 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                         }
                     }.semantics {
                         contentDescription =
-                            "Workspace layout. Tap a window to focus. In arrange mode, hold a tile and release on a measured target to commit; release outside to cancel."
+                            localizedWorkspaceLayoutTapAWindowToFocusInArrange
                     },
             ) {
                 val inset = 8.dp.toPx()
@@ -407,7 +415,7 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                         arrangement.draggingAddress = null
                         arrangement.draggingMode = null
                     }) {
-                        Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Close, "Done arranging")
+                        Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Close, localizedDoneArranging)
                     }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -674,7 +682,7 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     IconButton(onClick = { focusStep(-1) }, enabled = enabled && windows.size > 1) {
-                        Icon(com.lumina.ui.components.home.OmarchyHomeIcons.ChevronLeft, "Focus previous window")
+                        Icon(com.lumina.ui.components.home.OmarchyHomeIcons.ChevronLeft, localizedFocusPreviousWindow)
                     }
                     Column(Modifier.weight(1f).padding(vertical = 12.dp)) {
                         Text(focused.app.ifBlank { "Application" }, style = MaterialTheme.typography.labelSmall, color = scheme.primary)
@@ -693,7 +701,7 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                         )
                     }
                     IconButton(onClick = { focusStep(1) }, enabled = enabled && windows.size > 1) {
-                        Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Forward, "Focus next window")
+                        Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Forward, localizedFocusNextWindow)
                     }
                 }
                 if (arrangement.arranging && COMPANION_MOVE_WINDOW_CAPABILITY in snapshot.capabilities) {
@@ -747,7 +755,7 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                                         arrangement.draggingAddress = null
                                     }
                                 }.padding(horizontal = 12.dp).semantics {
-                                    contentDescription = "Move focused window. Hold and drag to a workspace, or choose Move from the menu."
+                                    contentDescription = localizedMoveFocusedWindowHoldAndDragToAWorkspaceO
                                 },
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),

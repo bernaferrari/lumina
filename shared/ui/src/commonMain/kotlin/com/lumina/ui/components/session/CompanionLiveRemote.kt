@@ -129,6 +129,11 @@ internal fun CompanionLiveRemote(
     /** True when recovery requires a full session reconnect — the label must say so. */
     retryVideoReconnectsSession: Boolean = false,
 ) {
+    val localizedRemoteDesktopVideo = stringResource(Res.string.ui_remote_desktop_video_3d41ec)
+    val localizedWindows = stringResource(Res.string.ux_windows)
+    val localizedHideWindowControls = stringResource(Res.string.ui_hide_window_controls_4a7782)
+    val localizedKeyboard = stringResource(Res.string.ui_keyboard_6662c4)
+
     var controlsExpanded by rememberSaveable { mutableStateOf(true) }
     var transform by remember(controller) { mutableStateOf(SunshineViewportTransform()) }
     var viewport by remember { mutableStateOf(Size.Zero) }
@@ -282,7 +287,7 @@ internal fun CompanionLiveRemote(
                     ).background(if (live) colors.background else colors.surfaceContainerLow)
                     .onSizeChanged { viewport = Size(it.width.toFloat(), it.height.toFloat()) }
                     .semantics {
-                        contentDescription = "Remote desktop video"
+                        contentDescription = localizedRemoteDesktopVideo
                         if (!inputEnabled) {
                             stateDescription = unavailableReason ?: when {
                                 !videoWanted -> "Video is turned off."
@@ -489,7 +494,7 @@ internal fun CompanionLiveRemote(
                         },
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Keyboard, "Keyboard", Modifier.size(22.dp))
+                            Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Keyboard, localizedKeyboard, Modifier.size(22.dp))
                         }
                     }
                     // Controls open OVER the picture (RVW-T): immersive survives them,
@@ -580,7 +585,7 @@ internal fun CompanionLiveRemote(
                                 "Windows",
                                 com.lumina.ui.components.home.OmarchyHomeIcons.Grid,
                                 onOverview,
-                                Modifier.weight(1f).semantics { contentDescription = "Windows" },
+                                Modifier.weight(1f).semantics { contentDescription = localizedWindows },
                                 compact = compactDock,
                             )
                         }
@@ -602,7 +607,7 @@ internal fun CompanionLiveRemote(
                                 "Hide",
                                 com.lumina.ui.components.home.OmarchyHomeIcons.ChevronDown,
                                 { controlsExpanded = false },
-                                Modifier.weight(1f).semantics { contentDescription = "Hide window controls" },
+                                Modifier.weight(1f).semantics { contentDescription = localizedHideWindowControls },
                                 compact = compactDock,
                             )
                         }
@@ -803,6 +808,8 @@ private fun LiteralInputInterruptionLine(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val localizedDismissInputInterruptionNotice = stringResource(Res.string.ui_dismiss_input_interruption_notice_928648)
+
     val colors = MaterialTheme.colorScheme
     // Not keyed on the notice: each new failed batch UPDATES the line, and a
     // reader must not have Details snapped shut by the update. Dismiss removes
@@ -826,7 +833,7 @@ private fun LiteralInputInterruptionLine(
                     Text(if (detailsOpen) "Hide details" else "Details")
                 }
                 IconButton(onClick = onDismiss) {
-                    Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Close, "Dismiss input interruption notice")
+                    Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Close, localizedDismissInputInterruptionNotice)
                 }
             }
             AnimatedVisibility(detailsOpen) {

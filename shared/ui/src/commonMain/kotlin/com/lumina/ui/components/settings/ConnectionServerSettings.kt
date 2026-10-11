@@ -15,6 +15,8 @@ internal fun ConnectionServerSettings(
     onRemove: () -> Unit,
     relayError: String? = null,
 ) {
+    val localizedSettingsRelayPlaceholder = stringResource(Res.string.settings_relay_placeholder)
+
     val hasSavedRelay = savedAddress.isNotBlank()
     val normalizedRelay = HomeConnectValidation.normalizeRelayUrl(address)
     val relayChanged = normalizedRelay != null && normalizedRelay != savedAddress.trimEnd('/')
@@ -23,7 +25,7 @@ internal fun ConnectionServerSettings(
         description = if (hasSavedRelay && !relayChanged) "Lumina IDs use this server." else "Needed for Lumina IDs.",
         value = address,
         onValueChange = onAddressChanged,
-        placeholder = "e.g. https://lumina.example.com",
+        placeholder = localizedSettingsRelayPlaceholder,
         error = when {
             address.isNotBlank() && normalizedRelay == null -> "Enter an http:// or https:// address."
             hasSavedRelay && !relayChanged && relayError != null -> "Couldn’t reach this server: $relayError"

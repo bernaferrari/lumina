@@ -50,6 +50,10 @@ internal fun CompanionTrackpadPanel(
     modifier: Modifier = Modifier,
     onKeyboard: (() -> Unit)? = null,
 ) {
+    val localizedCompanionPointerTrackpad = stringResource(Res.string.companion_pointer_trackpad)
+    val localizedKeyboard = stringResource(Res.string.ui_keyboard_6662c4)
+    val localizedHideTrackpad = stringResource(Res.string.ui_hide_trackpad_478c72)
+
     val colors = MaterialTheme.colorScheme
     var padSize by remember { mutableStateOf(Size.Zero) }
     val send by rememberUpdatedState(onInput)
@@ -67,9 +71,9 @@ internal fun CompanionTrackpadPanel(
                 color = colors.onSurfaceVariant,
             )
             if (onKeyboard != null) {
-                IconButton(onClick = onKeyboard) { Icon(OmarchyHomeIcons.Keyboard, "Keyboard", Modifier.size(20.dp)) }
+                IconButton(onClick = onKeyboard) { Icon(OmarchyHomeIcons.Keyboard, localizedKeyboard, Modifier.size(20.dp)) }
             }
-            IconButton(onClick = onDismiss) { Icon(OmarchyHomeIcons.ChevronDown, "Hide trackpad", Modifier.size(20.dp)) }
+            IconButton(onClick = onDismiss) { Icon(OmarchyHomeIcons.ChevronDown, localizedHideTrackpad, Modifier.size(20.dp)) }
         }
         Box(
             Modifier
@@ -79,7 +83,7 @@ internal fun CompanionTrackpadPanel(
                 .background(colors.onSurface.copy(alpha = 0.04f), RoundedCornerShape(12.dp))
                 .border(1.dp, colors.outlineVariant, RoundedCornerShape(12.dp))
                 .onSizeChanged { padSize = Size(it.width.toFloat(), it.height.toFloat()) }
-                .semantics { contentDescription = "Trackpad" }
+                .semantics { contentDescription = localizedCompanionPointerTrackpad }
                 .then(
                     if (!enabled) {
                         Modifier

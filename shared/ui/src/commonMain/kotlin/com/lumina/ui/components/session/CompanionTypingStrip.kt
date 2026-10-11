@@ -49,6 +49,8 @@ import androidx.compose.ui.unit.sp
 import com.lumina.engine.sunshine.SunshineInputEvent
 import com.lumina.ui.components.home.OmarchyHomeIcons
 import com.lumina.ui.platform.sunshineVirtualKeyFor
+import com.lumina.ui.res.*
+import org.jetbrains.compose.resources.stringResource
 
 private const val KEY_BACKSPACE = 8
 private const val KEY_TAB = 9
@@ -71,6 +73,10 @@ internal fun CompanionTypingStrip(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val localizedTypeOnTheComputer = stringResource(Res.string.ui_type_on_the_computer_1ebff1)
+    val localizedCompanionPointerTrackpad = stringResource(Res.string.companion_pointer_trackpad)
+    val localizedHideKeyboard = stringResource(Res.string.ui_hide_keyboard_a4f903)
+
     val colors = MaterialTheme.colorScheme
     val send by rememberUpdatedState(onInput)
     var held by remember { mutableStateOf(emptySet<Int>()) }
@@ -138,7 +144,7 @@ internal fun CompanionTypingStrip(
                         interceptedKeys.add(event.key)
                         true
                     }
-                    .semantics { contentDescription = "Type on the computer" },
+                    .semantics { contentDescription = localizedTypeOnTheComputer },
                 // A password field, as Chrome Remote Desktop does: keyboards then drop their
                 // suggestion and toolbar rows and stop autocorrecting what goes to the computer.
                 keyboardOptions = KeyboardOptions(
@@ -202,14 +208,14 @@ internal fun CompanionTypingStrip(
                 }
                 if (onTrackpad != null) {
                     IconButton(onClick = onTrackpad) {
-                        Icon(OmarchyHomeIcons.Trackpad, "Trackpad", Modifier.size(20.dp))
+                        Icon(OmarchyHomeIcons.Trackpad, localizedCompanionPointerTrackpad, Modifier.size(20.dp))
                     }
                 }
                 IconButton(onClick = {
                     keyboard?.hide()
                     onClose()
                 }) {
-                    Icon(OmarchyHomeIcons.ChevronDown, "Hide keyboard", Modifier.size(20.dp))
+                    Icon(OmarchyHomeIcons.ChevronDown, localizedHideKeyboard, Modifier.size(20.dp))
                 }
             }
         }

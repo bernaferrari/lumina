@@ -72,6 +72,7 @@ import com.lumina.ui.platform.usesGpuVideoSurface
 import com.lumina.ui.render.GpuVideoSurface
 import com.lumina.ui.render.RenderedVideoFrame
 import com.lumina.ui.render.VideoFrameRenderer
+import com.lumina.ui.res.*
 import com.lumina.ui.screens.connectingMessage
 import com.lumina.ui.screens.luminaSpringViewportGestures
 import com.lumina.ui.theme.LocalLuminaExpressiveTokens
@@ -80,6 +81,7 @@ import com.lumina.ui.viewmodel.SessionViewModel
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.withTimeoutOrNull
+import org.jetbrains.compose.resources.stringResource
 import kotlin.math.roundToInt
 
 /**
@@ -127,6 +129,8 @@ internal fun RemoteDesktopCanvas(
     onPhysicalKeyDown: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    val localizedRemoteDesktopVideo = stringResource(Res.string.ui_remote_desktop_video_3d41ec)
+
     val physicalTypingObserver = if (onPhysicalKeyDown != null) {
         val windowFocused = LocalWindowInfo.current.isWindowFocused
         Modifier.onPreviewKeyEvent { event ->
@@ -186,7 +190,7 @@ internal fun RemoteDesktopCanvas(
             .then(physicalTypingObserver)
             .then(hardwareInput)
             .semantics {
-                contentDescription = "Remote desktop video"
+                contentDescription = localizedRemoteDesktopVideo
                 stateDescription = sessionVideoStateDescription(
                     connectionStatus = connectionStatus,
                     remoteInputEnabled = remoteInputEnabled,

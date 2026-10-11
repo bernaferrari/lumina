@@ -100,10 +100,10 @@ kotlin {
         name = "LuminaEngine"
         summary = "Lumina Rust engine bindings"
         homepage = "https://github.com/bernaferrari/lumina"
-        version = "0.1.0"
+        version = providers.gradleProperty("lumina.version").get().removeSuffix("-SNAPSHOT")
         ios.deploymentTarget = iosDeploymentTarget
         pod("LuminaFfi") {
-            version = "0.1.0"
+            version = providers.gradleProperty("lumina.version").get().removeSuffix("-SNAPSHOT")
             source = path(project.file("lumina-ffi-ios"))
             linkOnly = true
         }

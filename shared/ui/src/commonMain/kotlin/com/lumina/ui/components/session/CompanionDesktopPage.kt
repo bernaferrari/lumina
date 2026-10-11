@@ -40,6 +40,8 @@ internal fun CompanionDesktopPage(
     onPreview: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val localizedWindowCarouselSwipeToSwitchWindows = stringResource(Res.string.ui_window_carousel_swipe_to_switch_windows_23373d)
+
     val active = snapshot.workspaces.firstOrNull { it.active }
     val windows = snapshot.windows.filter {
         active == null || it.workspaceId == active.id
@@ -115,7 +117,7 @@ internal fun CompanionDesktopPage(
                             key = { windows[it].address },
                             modifier = Modifier.fillMaxWidth().height(100.dp).semantics {
                                 contentDescription =
-                                    "Window carousel. Swipe to switch windows."
+                                    localizedWindowCarouselSwipeToSwitchWindows
                             },
                         ) { page ->
                             val window = windows[page]
@@ -314,9 +316,11 @@ private fun WindowStoryActions(
     invoke: (DesktopCompanionAction) -> Unit,
     onPreview: () -> Unit,
 ) {
+    val localizedWindowActions = stringResource(Res.string.ui_window_actions_fe0e3a)
+
     var expanded by remember(window.address) { mutableStateOf(false) }
     Box {
-        IconButton(onClick = { expanded = true }) { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.More, "Window actions") }
+        IconButton(onClick = { expanded = true }) { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.More, localizedWindowActions) }
         OmarchyDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             OmarchyDropdownMenuItem(text = {
                 Text(stringResource(Res.string.ui_refresh_preview_5b529a))

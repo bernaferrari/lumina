@@ -181,9 +181,14 @@ class SessionScreenFileTransferIntegrationTest {
                 assertTrue(fixture.texts().any { it == "notes.txt · Cancelled" })
                 fixture.tap(fixture.buttonNamed("Dismiss transfer"))
                 fixture.await { fixture.vm.container.stateFlow.value.fileTransfers.isEmpty() }
+                // StateFlow publication and the screen's next rendered frame are separate.
+                fixture.await { fixture.buttonsNamed("File transfers").isEmpty() }
                 assertTrue(fixture.buttonsNamed("File transfers").isEmpty())
                 before?.let { assertEquals(it, fixture.videoBounds()) }
-                assertTrue(fixture.engine.inputs.isEmpty(), "Local transfer interactions must not leak into remote input")
+                assertTrue(
+                    fixture.engine.inputs.isEmpty(),
+                    "Local transfer interactions must not leak into remote input: ${fixture.engine.inputs}",
+                )
             }
         }
     }

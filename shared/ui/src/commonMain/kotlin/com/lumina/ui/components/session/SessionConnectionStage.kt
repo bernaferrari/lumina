@@ -164,7 +164,7 @@ internal fun SessionConnectDialog(
                 when {
                     pictureUnavailable -> "Screen sharing unavailable"
                     unpaired -> "Pair with this computer first"
-                    failed -> "Couldn’t connect"
+                    failed -> stringResource(Res.string.access_could_not_connect)
                     waitingForPicture -> "Starting screen sharing…"
                     status == ConnectionStatus.NEGOTIATING -> "Securing the connection…"
                     status == ConnectionStatus.RECONNECTING -> "Reconnecting…"
@@ -208,7 +208,13 @@ private fun AskToConnectDialog(
     val waiting = access != null && access.error == null
     val refused = access?.error != null
     // A typed address isn't a name; say "the computer" rather than "Waiting for 192.168.0.169:4435".
-    val name = if (title.any(Char::isDigit) && (':' in title || title.count { it == '.' } >= 3)) "the computer" else title
+    val name = if (title.any(Char::isDigit) &&
+        (':' in title || title.count { it == '.' } >= 3)
+    ) {
+        stringResource(Res.string.access_computer)
+    } else {
+        title
+    }
     com.lumina.ui.components.LuminaConnectionDialog(
         title = title,
         onDismiss = { if (waiting) onCancelAsk() else onBack() },
@@ -245,11 +251,11 @@ private fun AskToConnectDialog(
             )
             Text(
                 when {
-                    refused && access?.declined == true -> "Not allowed"
-                    refused -> "Couldn’t connect"
-                    waiting && access?.code == null -> "Asking $name…"
-                    waiting -> "Waiting for $name"
-                    else -> "Ask to connect?"
+                    refused && access?.declined == true -> stringResource(Res.string.access_not_allowed)
+                    refused -> stringResource(Res.string.access_could_not_connect)
+                    waiting && access?.code == null -> stringResource(Res.string.access_asking, name)
+                    waiting -> stringResource(Res.string.access_waiting, name)
+                    else -> stringResource(Res.string.access_ask)
                 },
                 style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp, letterSpacing = 0.sp),
                 textAlign = TextAlign.Center,
@@ -257,11 +263,10 @@ private fun AskToConnectDialog(
             Text(
                 when {
                     refused -> access?.error.orEmpty()
-                    waiting && access?.code == null -> "Reaching $name."
-                    waiting -> "Match this code on $name, then choose Allow."
+                    waiting && access?.code == null -> stringResource(Res.string.access_reaching, name)
+                    waiting -> stringResource(Res.string.access_compare, name)
                     else ->
-                        "This device isn’t paired with $name yet. Ask, and someone there can let you in. " +
-                            "Or scan the code in Lumina on that computer."
+                        stringResource(Res.string.access_not_paired, name)
                 },
                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, letterSpacing = 0.sp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -269,6 +274,7 @@ private fun AskToConnectDialog(
             )
             val code = access?.code
             if (waiting && code != null) {
+                val securityCodeDescription = stringResource(Res.string.access_security_code, code.replace(" ", ""))
                 Text(
                     code,
                     softWrap = false,
@@ -278,7 +284,7 @@ private fun AskToConnectDialog(
                         letterSpacing = 1.sp,
                     ),
                     color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.semantics { contentDescription = "Security code ${code.replace(" ", "")}" },
+                    modifier = Modifier.semantics { contentDescription = securityCodeDescription },
                 )
             }
             if (waiting) {

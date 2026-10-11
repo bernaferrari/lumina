@@ -44,6 +44,8 @@ internal fun SessionFileTransferTray(
     folderSaveSupported: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
+    val localizedFileTransfers = stringResource(Res.string.ui_file_transfers_f8257d)
+
     if (state.fileTransfers.isEmpty()) {
         LaunchedEffect(expanded) { if (expanded) onExpandedChange(false) }
         return
@@ -54,7 +56,7 @@ internal fun SessionFileTransferTray(
         onClick = { onExpandedChange(true) },
         modifier = modifier.widthIn(max = 320.dp).fillMaxWidth().heightIn(min = 56.dp)
             .semantics {
-                contentDescription = "File transfers"
+                contentDescription = localizedFileTransfers
                 stateDescription = status
             },
         colors = ButtonDefaults.outlinedButtonColors(

@@ -48,6 +48,9 @@ fun LuminaRemoteFinderSheet(
     onDownloadFolder: (RemoteFileEntry) -> Unit = {},
     onUploadFolder: () -> Unit = {},
 ) {
+    val localizedLoadingRemoteFolder = stringResource(Res.string.ui_loading_remote_folder_5006f5)
+    val localizedUploadFolderHere = stringResource(Res.string.ui_upload_folder_here_482b95)
+
     if (!visible) return
 
     LuminaToolSheet(title = stringResource(Res.string.ui_remote_files_86ff18), onDismiss = onDismiss) {
@@ -89,7 +92,7 @@ fun LuminaRemoteFinderSheet(
                     enabled = !loading && listing.error == null && listing.currentPath.isNotBlank(),
                     modifier = Modifier.size(48.dp),
                 ) {
-                    Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Folder, "Upload folder here", Modifier.size(18.dp))
+                    Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Folder, localizedUploadFolderHere, Modifier.size(18.dp))
                 }
             }
         }
@@ -202,7 +205,7 @@ fun LuminaRemoteFinderSheet(
             if (loading && listing != null) {
                 LinearProgressIndicator(
                     Modifier.align(Alignment.TopCenter).fillMaxWidth().height(2.dp).semantics {
-                        contentDescription = "Loading remote folder"
+                        contentDescription = localizedLoadingRemoteFolder
                     },
                 )
             }

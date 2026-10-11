@@ -68,6 +68,8 @@ internal fun CompanionMenu(
     onLoadIcons: CompanionIconLoader? = null,
     onDismiss: () -> Unit,
 ) {
+    val localizedSearchMenu = stringResource(Res.string.ui_search_menu_13a91d)
+
     var folderId by rememberSaveable { mutableStateOf<String?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
     var confirmation by remember { mutableStateOf<DesktopCompanionMenuItem?>(null) }
@@ -145,7 +147,7 @@ internal fun CompanionMenu(
                 autoFocus = true,
                 query = query,
                 onQueryChange = { query = it },
-                label = "Search menu",
+                label = localizedSearchMenu,
                 placeholder = if (folder == null) "Search the Omarchy menu…" else "Search ${folder.label.lowercase()}…",
                 onSubmit = { visible.firstOrNull { it.id == highlighted }?.let(::activate) ?: visible.firstOrNull()?.let(::activate) },
                 fieldModifier = Modifier.onPreviewKeyEvent { event ->
@@ -271,7 +273,7 @@ internal fun CompanionMenu(
                         if (isFolder) {
                             Icon(
                                 com.lumina.ui.components.home.OmarchyHomeIcons.Forward,
-                                contentDescription = "Open ${item.label}",
+                                contentDescription = stringResource(Res.string.menu_open_item, item.label),
                                 tint = accent,
                             )
                         }
@@ -288,13 +290,13 @@ internal fun CompanionMenu(
         }
         OmarchyAlertDialog(
             onDismissRequest = { confirmation = null },
-            title = { Text("Confirm ${item.label}") },
+            title = { Text(stringResource(Res.string.menu_confirm_item, item.label)) },
             text = {
                 Text(
                     if (confirmedAction == null) {
-                        "This action is no longer available. Close this confirmation and try again."
+                        stringResource(Res.string.menu_action_unavailable)
                     } else {
-                        "This action will run on your computer and may close sessions or change system files."
+                        stringResource(Res.string.menu_action_confirmation)
                     },
                 )
             },

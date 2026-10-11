@@ -3979,7 +3979,7 @@ checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
 
 [[package]]
 name = "lumina-capture"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "cc",
@@ -4006,7 +4006,7 @@ dependencies = [
 
 [[package]]
 name = "lumina-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -4025,7 +4025,7 @@ dependencies = [
 
 [[package]]
 name = "lumina-crypto"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64 0.23.1",
  "chacha20poly1305 0.11.0",
@@ -4040,7 +4040,7 @@ dependencies = [
 
 [[package]]
 name = "lumina-decode"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cc",
  "dav1d",
@@ -4054,7 +4054,7 @@ dependencies = [
 
 [[package]]
 name = "lumina-discovery"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "if-addrs",
  "libc",
@@ -4068,7 +4068,7 @@ dependencies = [
 
 [[package]]
 name = "lumina-encode"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cc",
  "env-libvpx-sys",
@@ -4089,7 +4089,7 @@ dependencies = [
 
 [[package]]
 name = "lumina-ffi"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64 0.23.1",
  "chacha20poly1305 0.11.0",
@@ -4116,7 +4116,7 @@ dependencies = [
 
 [[package]]
 name = "lumina-host-agent"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "arboard",
@@ -4153,7 +4153,7 @@ dependencies = [
 
 [[package]]
 name = "lumina-moq"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -4172,7 +4172,7 @@ dependencies = [
 
 [[package]]
 name = "lumina-rdp"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "image",
@@ -4201,7 +4201,7 @@ dependencies = [
 
 [[package]]
 name = "lumina-relay"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -4230,7 +4230,7 @@ dependencies = [
 
 [[package]]
 name = "lumina-sunshine"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aes 0.9.3",
  "aes-gcm 0.11.0-rc.4",
@@ -4248,7 +4248,7 @@ dependencies = [
 
 [[package]]
 name = "lumina-transport"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "bytes",
@@ -4278,7 +4278,7 @@ dependencies = [
 
 [[package]]
 name = "lumina-viewer"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -4293,7 +4293,7 @@ dependencies = [
 
 [[package]]
 name = "lumina-vnc"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "des",
  "flate2",
@@ -4311,7 +4311,7 @@ dependencies = [
 
 [[package]]
 name = "lumina-vnc-gateway"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -4326,7 +4326,7 @@ dependencies = [
 
 [[package]]
 name = "lumina-web-gateway"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "base64 0.23.1",

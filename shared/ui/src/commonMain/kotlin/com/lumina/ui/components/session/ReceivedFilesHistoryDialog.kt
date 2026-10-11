@@ -57,6 +57,12 @@ internal fun ReceivedFilesHistoryDialog(
     onRetryFinishing: (() -> Unit)? = null,
     onClose: () -> Unit,
 ) {
+    val localizedSomeDownloadsDidnTFinish = stringResource(Res.string.ui_some_downloads_didn_t_finish_8084f8)
+    val localizedTryAgainToFinishThem = stringResource(Res.string.ui_try_again_to_finish_them_47bf96)
+    val localizedNoReceivedFiles = stringResource(Res.string.ui_no_received_files_260dc5)
+    val localizedFilesAndFoldersYouTakeFromAnotherComputerS =
+        stringResource(Res.string.ui_files_and_folders_you_take_from_another_computer_s_9505b1)
+
     val recoveryError = recovery.error
     val colors = MaterialTheme.colorScheme
     LuminaDialogFrame(
@@ -83,7 +89,13 @@ internal fun ReceivedFilesHistoryDialog(
                 when {
                     recovery.loading || recovery.pendingCount > 0 -> CenteredState(
                         icon = OmarchyHomeIcons.Download,
-                        title = if (recovery.loading) "Loading received files…" else "Finishing ${recovery.pendingCount} downloads…",
+                        title = if (recovery.loading) {
+                            stringResource(
+                                Res.string.received_files_loading,
+                            )
+                        } else {
+                            stringResource(Res.string.received_files_finishing, recovery.pendingCount)
+                        },
                         body = null,
                         progress = true,
                     )
@@ -91,20 +103,20 @@ internal fun ReceivedFilesHistoryDialog(
                     // read, with nothing in it, isn't: it reads as empty, and the folder is one tap away.
                     recovery.retryableCount > 0 -> CenteredState(
                         icon = OmarchyHomeIcons.Warning,
-                        title = "Some downloads didn’t finish",
-                        body = "Try again to finish them.",
+                        title = localizedSomeDownloadsDidnTFinish,
+                        body = localizedTryAgainToFinishThem,
                         action = retry?.let { "Try again" to it },
                     )
                     else -> CenteredState(
                         icon = OmarchyHomeIcons.Download,
-                        title = "No received files",
-                        body = "Files and folders you take from another computer show up here.",
+                        title = localizedNoReceivedFiles,
+                        body = localizedFilesAndFoldersYouTakeFromAnotherComputerS,
                     )
                 }
             } else {
                 val retryNotice = retry?.let { "Try again" to it }
                 when {
-                    recovery.loading -> Notice("Loading received files…", progress = true)
+                    recovery.loading -> Notice(stringResource(Res.string.received_files_loading), progress = true)
                     recoveryError != null -> Notice(
                         "Some files couldn’t be listed. They’re safe in the received folder.",
                         action = retryNotice,
@@ -113,7 +125,10 @@ internal fun ReceivedFilesHistoryDialog(
                         "${recovery.retryableCount} downloads didn’t finish. Try again, or remove files below to make room.",
                         action = retryNotice,
                     )
-                    recovery.pendingCount > 0 -> Notice("Finishing ${recovery.pendingCount} downloads…", progress = true)
+                    recovery.pendingCount > 0 -> Notice(
+                        stringResource(Res.string.received_files_finishing, recovery.pendingCount),
+                        progress = true,
+                    )
                 }
                 val newestFirst = entries.asReversed()
                 LazyColumn(
@@ -197,6 +212,8 @@ private fun ReceivedFileRow(
     onCancelSave: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val localizedRemoveFromHistory = stringResource(Res.string.ui_remove_from_history_5c3f6c)
+
     val colors = MaterialTheme.colorScheme
     val folder = entry.itemKind == TransferItemKind.Folder
     val details: @Composable (Modifier) -> Unit = { modifier ->
@@ -234,7 +251,7 @@ private fun ReceivedFileRow(
             }
         }
         IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
-            Icon(OmarchyHomeIcons.Close, "Remove from history", Modifier.size(16.dp), tint = colors.onSurfaceVariant)
+            Icon(OmarchyHomeIcons.Close, localizedRemoveFromHistory, Modifier.size(16.dp), tint = colors.onSurfaceVariant)
         }
     }
     BoxWithConstraints(Modifier.fillMaxWidth()) {

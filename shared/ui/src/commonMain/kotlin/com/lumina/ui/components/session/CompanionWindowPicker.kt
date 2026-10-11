@@ -594,6 +594,8 @@ private fun PickerWindowRow(
     onWindowState: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val localizedCurrentWindow = stringResource(Res.string.ui_current_window_eaa1ee)
+
     val colors = MaterialTheme.colorScheme
     var options by remember(window.address, snapshot.generation) { mutableStateOf(false) }
     val title = window.title.ifBlank { window.app.ifBlank { "Untitled window" } }
@@ -733,7 +735,12 @@ private fun PickerWindowRow(
             } else if (grabbed) {
                 Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Drag, null, Modifier.size(16.dp), tint = colors.primary)
             } else if (window.focused && !compact) {
-                Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Check, "Current window", Modifier.size(16.dp), tint = colors.primary)
+                Icon(
+                    com.lumina.ui.components.home.OmarchyHomeIcons.Check,
+                    localizedCurrentWindow,
+                    Modifier.size(16.dp),
+                    tint = colors.primary,
+                )
             }
         }
         Box {

@@ -125,6 +125,10 @@ fun LuminaSessionFloatingToolbar(
     placement: SessionToolbarPlacement = SessionToolbarPlacement.Dock,
     modifier: Modifier = Modifier,
 ) {
+    val localizedKeyboard = stringResource(Res.string.ui_keyboard_6662c4)
+    val localizedFiles = stringResource(Res.string.ui_files_6ce6c5)
+    val localizedMore = stringResource(Res.string.ux_more)
+
     var overflowOpen by remember { mutableStateOf(false) }
 
     val icons = com.lumina.ui.components.home.OmarchyHomeIcons
@@ -354,7 +358,7 @@ fun LuminaSessionFloatingToolbar(
                 divider()
                 if (keyboardSupported) {
                     SessionDockAction(
-                        label = "Keyboard",
+                        label = localizedKeyboard,
                         icon = icons.Keyboard,
                         selected = keyboardVisible,
                         onClick = onToggleKeyboard ?: {},
@@ -365,7 +369,7 @@ fun LuminaSessionFloatingToolbar(
                     )
                 } else {
                     SessionDockAction(
-                        label = "Files",
+                        label = localizedFiles,
                         icon = icons.Upload,
                         onClick = onFileTransfer,
                         enabled = fileTransferEnabled,
@@ -387,7 +391,7 @@ fun LuminaSessionFloatingToolbar(
                 divider()
             }
             SessionDockAction(
-                label = "More",
+                label = localizedMore,
                 icon = icons.More,
                 selected = overflowOpen,
                 onClick = { overflowOpen = true },

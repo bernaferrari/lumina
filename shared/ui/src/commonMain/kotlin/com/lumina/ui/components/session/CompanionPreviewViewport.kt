@@ -63,6 +63,8 @@ internal fun CompanionPreviewViewport(
     onLiveTransform: (SunshineViewportTransform) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val localizedPreviewOptions = stringResource(Res.string.ui_preview_options_25285f)
+
     val colors = MaterialTheme.colorScheme
     val current = focused != null && preview?.windowAddress == focused.address
     val image = remember(preview) { preview?.asset?.let(::decodeCompanionPreview) }
@@ -237,7 +239,7 @@ internal fun CompanionPreviewViewport(
                 Box {
                     IconButton(onClick = {
                         previewOptions = true
-                    }) { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.More, "Preview options", Modifier.size(20.dp)) }
+                    }) { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.More, localizedPreviewOptions, Modifier.size(20.dp)) }
                     OmarchyDropdownMenu(expanded = previewOptions, onDismissRequest = { previewOptions = false }) {
                         if (!live) {
                             OmarchyDropdownMenuItem(

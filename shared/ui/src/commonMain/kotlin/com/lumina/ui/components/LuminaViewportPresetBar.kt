@@ -23,7 +23,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.lumina.domain.model.ViewportPreset
+import com.lumina.ui.res.*
 import com.lumina.ui.theme.LuminaExpressiveMotion
+import org.jetbrains.compose.resources.stringResource
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -35,6 +37,8 @@ fun LuminaViewportPresetBar(
     onCycle: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val localizedCycleViewport = stringResource(Res.string.ui_cycle_viewport_8e81de)
+
     val spatialSpec = LuminaExpressiveMotion.defaultSpatialSpec<IntOffset>()
     val effectsSpec = LuminaExpressiveMotion.defaultEffectsSpec<Float>()
 
@@ -66,7 +70,7 @@ fun LuminaViewportPresetBar(
                 IconButton(onClick = onCycle) {
                     Icon(
                         imageVector = com.lumina.ui.components.home.OmarchyHomeIcons.Swap,
-                        contentDescription = "Cycle viewport",
+                        contentDescription = localizedCycleViewport,
                         tint = MaterialTheme.colorScheme.primary,
                     )
                 }

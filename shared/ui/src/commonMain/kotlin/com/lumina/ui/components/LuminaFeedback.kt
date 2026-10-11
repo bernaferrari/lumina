@@ -109,6 +109,7 @@ fun LuminaConnectionStatusPill(status: ConnectionStatus, modifier: Modifier = Mo
             ConnectionStatus.DISCONNECTED -> LuminaFeedbackTone.Neutral
         }
     val label = detail ?: sessionStatusCopy(status)
+    val statusDescription = stringResource(Res.string.connection_status_description, label)
     val (container, onContainer, _) = feedbackColors(tone)
     val pulse =
         status == ConnectionStatus.CONNECTING ||
@@ -119,7 +120,7 @@ fun LuminaConnectionStatusPill(status: ConnectionStatus, modifier: Modifier = Mo
     Surface(
         modifier =
         modifier.semantics {
-            contentDescription = "Connection: $label"
+            contentDescription = statusDescription
             liveRegion = LiveRegionMode.Polite
         },
         shape = MaterialTheme.shapes.large,

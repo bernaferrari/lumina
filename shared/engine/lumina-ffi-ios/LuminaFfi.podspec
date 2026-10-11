@@ -1,6 +1,6 @@
 Pod::Spec.new do |s|
   s.name             = 'LuminaFfi'
-  s.version          = '0.1.0'
+  s.version          = '0.1.1'
   s.summary          = 'Lumina Rust FFI bindings'
   s.homepage         = 'https://github.com/bernaferrari/lumina'
   s.license          = { :type => 'MIT' }

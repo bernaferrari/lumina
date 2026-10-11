@@ -93,6 +93,14 @@ class SessionVideoMouseHoverTest {
         assertTrue(moves.isEmpty())
     }
 
+    @Test fun returningFromALocalDialogDoesNotMoveTheRemotePointerUntilActualMotion() = withScene { scene, moves ->
+        scene.sendPointerEvent(PointerEventType.Enter, Offset(100f, 150f), type = PointerType.Mouse, buttons = PointerButtons())
+        scene.render()
+        assertTrue(moves.isEmpty(), "A stationary pointer returning from a local overlay must not steer the host")
+        scene.move(Offset(100f, 150f))
+        assertEquals(listOf(Offset(.25f, .25f)), moves)
+    }
+
     @Test fun clickingLocalToolsDoesNotPressTheRemoteMouse() = withScene(toolsOpen = true) { scene, moves ->
         scene.sendPointerEvent(
             PointerEventType.Press,

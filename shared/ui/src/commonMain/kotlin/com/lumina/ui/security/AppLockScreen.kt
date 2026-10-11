@@ -61,6 +61,9 @@ fun AppLockScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var biometricInProgress by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val incorrectPin = stringResource(Res.string.app_lock_incorrect_pin)
+    val biometricCanceled = stringResource(Res.string.app_lock_biometric_canceled)
+    val pinDescription = stringResource(Res.string.app_lock_digits_entered, pin.length)
     val focusRequester = remember { FocusRequester() }
 
     fun submitPin() {
@@ -68,7 +71,7 @@ fun AppLockScreen(
         if (onUnlock(pin)) {
             onUnlocked()
         } else {
-            error = "Incorrect PIN"
+            error = incorrectPin
             pin = ""
         }
     }
@@ -83,7 +86,7 @@ fun AppLockScreen(
             if (succeeded) {
                 onUnlocked()
             } else if (showFailure) {
-                error = "Biometric unlock was canceled"
+                error = biometricCanceled
             }
         }
     }
@@ -152,7 +155,7 @@ fun AppLockScreen(
             Spacer(modifier = Modifier.height(24.dp))
             Text(
                 text = "•".repeat(pin.length).ifEmpty { "— — — —" },
-                modifier = Modifier.semantics { contentDescription = "${pin.length} digits entered" },
+                modifier = Modifier.semantics { contentDescription = pinDescription },
                 style = MaterialTheme.typography.headlineMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )

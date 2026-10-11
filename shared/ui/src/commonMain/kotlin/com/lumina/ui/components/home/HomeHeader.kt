@@ -40,6 +40,9 @@ internal fun LuminaHomeBar(
     onInvitation: (() -> Unit)? = null,
     onReceivedFiles: (() -> Unit)? = null,
 ) {
+    val localizedReceivedFiles = stringResource(Res.string.ui_received_files_0d5314)
+    val localizedHomeShareInvitation = stringResource(Res.string.home_share_invitation)
+
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Column(modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface.copy(alpha = 0.42f)).statusBarsPadding()) {
         Row(
@@ -53,7 +56,7 @@ internal fun LuminaHomeBar(
             Spacer(Modifier.weight(1f))
             if (onReceivedFiles != null) {
                 IconButton(onClick = onReceivedFiles, modifier = Modifier.size(48.dp)) {
-                    Icon(OmarchyHomeIcons.Download, "Received files", Modifier.size(20.dp), tint = muted)
+                    Icon(OmarchyHomeIcons.Download, localizedReceivedFiles, Modifier.size(20.dp), tint = muted)
                 }
             }
             if (onShare != null) {
@@ -83,7 +86,7 @@ internal fun LuminaHomeBar(
             }
             if (onInvitation != null) {
                 IconButton(onClick = onInvitation, modifier = Modifier.size(48.dp)) {
-                    Icon(OmarchyHomeIcons.Link, "Share invitation link", Modifier.size(20.dp), tint = muted)
+                    Icon(OmarchyHomeIcons.Link, localizedHomeShareInvitation, Modifier.size(20.dp), tint = muted)
                 }
             }
             IconButton(onClick = onOpenSettings, modifier = Modifier.size(48.dp)) {

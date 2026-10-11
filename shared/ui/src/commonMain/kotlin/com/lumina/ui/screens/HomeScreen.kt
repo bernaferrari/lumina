@@ -80,10 +80,12 @@ import org.koin.compose.koinInject
 
 @Composable
 private fun AndroidShareOnboarding(onDismiss: () -> Unit) {
+    val localizedShareThisDevice = stringResource(Res.string.ui_share_this_device_c0377b)
+
     LuminaExpressiveDialog(
         visible = true,
         onDismiss = onDismiss,
-        title = "Share this device",
+        title = localizedShareThisDevice,
         confirmLabel = "Done",
         onConfirm = onDismiss,
     ) {

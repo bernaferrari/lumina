@@ -54,7 +54,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.ui.components.home.OmarchyHomeIcons
+import com.lumina.ui.res.*
 import kotlinx.coroutines.delay
+import org.jetbrains.compose.resources.stringResource
 
 /**
  * The phone's Waybar: one row that holds the whole Hyprland session, the way Omarchy's
@@ -74,6 +76,8 @@ internal fun CompanionPhoneBar(
     onCycleWindow: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val localizedOmarchyMenu = stringResource(Res.string.ui_omarchy_menu_794f83)
+
     val workspaces = snapshot.workspaces.filter { it.id > 0 }.distinctBy { it.id }.sortedBy { it.id }
     val active = workspaces.firstOrNull { it.active }
     val focused = snapshot.windows.firstOrNull { it.focused }
@@ -91,7 +95,7 @@ internal fun CompanionPhoneBar(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(onClick = onMenu, enabled = enabled, modifier = Modifier.testTag("session-menu")) {
-            Icon(OmarchyHomeIcons.Apps, "Omarchy menu", Modifier.size(20.dp), tint = accent)
+            Icon(OmarchyHomeIcons.Apps, localizedOmarchyMenu, Modifier.size(20.dp), tint = accent)
         }
         Box(Modifier.animateContentSize()) {
             if (spread) {

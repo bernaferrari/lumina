@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — 0.1.0 candidate
+## Unreleased — 0.1.1 candidate
 
 ### Security
 
@@ -28,7 +28,8 @@
 - Default Cargo builds select production crates; optional demos remain available explicitly.
 - Architecture documentation describes the implemented transport and ownership boundaries.
 - Installer, updater and packaging regression scripts run in CI. Android CI includes lint and release assembly.
-- Shared UI strings are being moved into Compose resources, including settings labels and descriptions.
+- Shared UI strings are being moved into Compose resources, including settings, permission prompts, transfer states and accessibility descriptions.
+- The default Omarchy installer verifies a signed stable package; building from source is an explicit option. Reinstalling refuses active hosts and preserves pairing.
 
 ### Release gates
 

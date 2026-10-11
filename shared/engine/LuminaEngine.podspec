@@ -1,6 +1,6 @@
 Pod::Spec.new do |spec|
     spec.name                     = 'LuminaEngine'
-    spec.version                  = '0.1.0'
+    spec.version                  = '0.1.1'
     spec.homepage                 = 'https://github.com/bernaferrari/lumina'
     spec.source                   = { :http=> ''}
     spec.authors                  = ''
@@ -9,7 +9,7 @@ Pod::Spec.new do |spec|
     spec.vendored_frameworks      = 'build/cocoapods/framework/engine.framework'
     spec.libraries                = 'c++'
     spec.ios.deployment_target    = '15.0'
-    spec.dependency 'LuminaFfi', '0.1.0'
+    spec.dependency 'LuminaFfi', '0.1.1'
     if !Dir.exist?('build/cocoapods/framework/engine.framework') || Dir.empty?('build/cocoapods/framework/engine.framework')
         raise "
         Kotlin framework 'engine' doesn't exist yet, so a proper Xcode project can't be generated.
