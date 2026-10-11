@@ -19,6 +19,8 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.lumina.domain.model.RemotePointerMode
 import com.lumina.ui.theme.LuminaTheme
+import java.awt.Canvas
+import java.awt.event.MouseEvent
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -73,7 +75,17 @@ class SessionVideoMouseHoverTest {
     }
 
     private fun ImageComposeScene.move(point: Offset, type: PointerType = PointerType.Mouse) {
-        sendPointerEvent(PointerEventType.Move, point, type = type, buttons = PointerButtons())
+        sendPointerEvent(
+            PointerEventType.Move,
+            point,
+            type = type,
+            buttons = PointerButtons(),
+            nativeEvent = if (type == PointerType.Mouse) {
+                MouseEvent(Canvas(), MouseEvent.MOUSE_MOVED, 0L, 0, point.x.toInt(), point.y.toInt(), 0, false)
+            } else {
+                null
+            },
+        )
         render()
     }
 
@@ -97,8 +109,8 @@ class SessionVideoMouseHoverTest {
         scene.sendPointerEvent(PointerEventType.Enter, Offset(100f, 150f), type = PointerType.Mouse, buttons = PointerButtons())
         scene.render()
         assertTrue(moves.isEmpty(), "A stationary pointer returning from a local overlay must not steer the host")
-        scene.move(Offset(100f, 150f))
-        assertEquals(listOf(Offset(.25f, .25f)), moves)
+        scene.move(Offset(200f, 200f))
+        assertEquals(listOf(Offset(.5f, .5f)), moves)
     }
 
     @Test fun clickingLocalToolsDoesNotPressTheRemoteMouse() = withScene(toolsOpen = true) { scene, moves ->

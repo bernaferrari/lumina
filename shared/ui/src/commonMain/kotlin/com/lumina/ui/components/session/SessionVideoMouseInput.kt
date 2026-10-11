@@ -14,6 +14,7 @@ import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalWindowInfo
+import com.lumina.ui.platform.isPhysicalMouseEnter
 import kotlin.math.min
 
 /** Physical mouse buttons and motion use image coordinates, independent of touch gestures. */
@@ -107,7 +108,11 @@ internal fun Modifier.sessionVideoMouseInput(
                         position != null &&
                         // Closing a local dialog synthesizes Enter beneath the
                         // stationary pointer. Only physical motion steers the host.
-                        event.type == PointerEventType.Move &&
+                        (
+                            event.type == PointerEventType.Move ||
+                                event.type == PointerEventType.Enter &&
+                                isPhysicalMouseEnter(event)
+                            ) &&
                         !pointer.pressed &&
                         position != lastPosition
                     ) {

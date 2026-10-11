@@ -18,6 +18,8 @@ import androidx.compose.ui.unit.Density
 import com.lumina.domain.model.RemotePointerMode
 import com.lumina.ui.platform.NoOpLuminaHaptics
 import com.lumina.ui.screens.luminaSpringViewportGestures
+import java.awt.Canvas
+import java.awt.event.MouseEvent
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -113,6 +115,26 @@ class SessionVideoCanvasGestureTest {
             type = PointerType.Mouse,
             buttons = PointerButtons(isPrimaryPressed = pressed, isSecondaryPressed = secondary),
             timeMillis = time,
+            nativeEvent = if (type == PointerEventType.Move) {
+                MouseEvent(
+                    Canvas(),
+                    if (pressed ||
+                        secondary
+                    ) {
+                        MouseEvent.MOUSE_DRAGGED
+                    } else {
+                        MouseEvent.MOUSE_MOVED
+                    },
+                    time,
+                    0,
+                    point.x.toInt(),
+                    point.y.toInt(),
+                    0,
+                    false,
+                )
+            } else {
+                null
+            },
         )
         render(time * 1_000_000)
     }
