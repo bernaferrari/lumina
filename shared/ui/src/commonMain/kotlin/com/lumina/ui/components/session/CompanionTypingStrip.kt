@@ -15,8 +15,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -30,25 +28,18 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lumina.engine.sunshine.SunshineInputEvent
 import com.lumina.ui.components.home.OmarchyHomeIcons
-import com.lumina.ui.platform.sunshineVirtualKeyFor
 import com.lumina.ui.res.*
 import org.jetbrains.compose.resources.stringResource
 
@@ -73,34 +64,25 @@ internal fun CompanionTypingStrip(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val localizedTypeOnTheComputer = stringResource(Res.string.ui_type_on_the_computer_1ebff1)
     val localizedCompanionPointerTrackpad = stringResource(Res.string.companion_pointer_trackpad)
     val localizedHideKeyboard = stringResource(Res.string.ui_hide_keyboard_a4f903)
 
     val colors = MaterialTheme.colorScheme
     val send by rememberUpdatedState(onInput)
     var held by remember { mutableStateOf(emptySet<Int>()) }
-    var field by remember { mutableStateOf(emptyTypingField()) }
     val focus = remember { FocusRequester() }
-    val interceptedKeys = remember { mutableSetOf<Key>() }
     val keyboard = LocalSoftwareKeyboardController.current
     // Lumina's own keys instead of the phone's keyboard; remembered for the session.
     var luminaKeys by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
 
-    LaunchedEffect(luminaKeys, enabled) {
-        field = emptyTypingField()
+    LaunchedEffect(luminaKeys, enabled, androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused) {
         held = emptySet()
-        if (luminaKeys) {
-            keyboard?.hide()
-        } else {
-            focus.requestFocus()
-            keyboard?.show()
-        }
     }
 
     fun key(code: Int) {
         send(streamKeyChord(code, held))
         held = emptySet()
+        focus.requestFocus()
     }
 
     fun typed(text: String) {
@@ -110,48 +92,15 @@ internal fun CompanionTypingStrip(
     }
 
     androidx.compose.foundation.layout.Column(modifier.fillMaxWidth()) {
-        Box(Modifier.fillMaxWidth()) {
-            // Off-screen in all but name: it only exists to bring up and listen to the phone's keyboard.
-            BasicTextField(
-                value = field,
-                onValueChange = { next ->
-                    if (!enabled) return@BasicTextField
-                    val edit = typingFieldEdit(field, next, held)
-                    field = edit.field
-                    held = edit.emission.modifiers
-                    edit.emission.events.chunked(32).forEach(send)
-                },
-                modifier = Modifier.size(1.dp).alpha(0f).focusRequester(focus)
-                    .onPreviewKeyEvent { event ->
-                        if (event.type == KeyEventType.KeyUp) return@onPreviewKeyEvent interceptedKeys.remove(event.key)
-                        if (!enabled || field.composition != null || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                        val code = sunshineVirtualKeyFor(event.key)
-                        val physicalModifiers = buildSet {
-                            if (event.isCtrlPressed) add(KEY_CTRL)
-                            if (event.isAltPressed) add(KEY_ALT)
-                            if (event.isMetaPressed) add(KEY_SUPER)
-                            if (event.isShiftPressed) add(TYPING_SHIFT)
-                        }
-                        val explicitKey = code in listOf(KEY_BACKSPACE, KEY_TAB, KEY_ENTER, KEY_ESCAPE, 37, 38, 39, 40, 46, 36, 35, 33, 34)
-                        if (code == 0 ||
-                            code in listOf(0xA0, 0xA2, 0xA4, KEY_SUPER) ||
-                            (!explicitKey && ((physicalModifiers + held) - TYPING_SHIFT).isEmpty())
-                        ) {
-                            return@onPreviewKeyEvent false
-                        }
-                        send(streamKeyChord(code, physicalModifiers + held))
-                        held = emptySet()
-                        interceptedKeys.add(event.key)
-                        true
-                    }
-                    .semantics { contentDescription = localizedTypeOnTheComputer },
-                // A password field, as Chrome Remote Desktop does: keyboards then drop their
-                // suggestion and toolbar rows and stop autocorrecting what goes to the computer.
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Password,
-                    imeAction = ImeAction.None,
-                    autoCorrectEnabled = false,
-                ),
+        androidx.compose.foundation.layout.Column(Modifier.fillMaxWidth()) {
+            LiveTypingField(
+                enabled = enabled,
+                held = held,
+                onHeld = { held = it },
+                onInput = send,
+                focus = focus,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                showSoftwareKeyboard = !luminaKeys,
             )
             Row(
                 Modifier.fillMaxWidth().height(48.dp).background(colors.surfaceContainerHigh)
@@ -194,6 +143,7 @@ internal fun CompanionTypingStrip(
                         ).forEach { (label, code) ->
                             StripKey(label, enabled, latched = code in held) {
                                 held = if (code in held) held - code else held + code
+                                focus.requestFocus()
                             }
                         }
                     }
@@ -215,7 +165,7 @@ internal fun CompanionTypingStrip(
                     keyboard?.hide()
                     onClose()
                 }) {
-                    Icon(OmarchyHomeIcons.ChevronDown, localizedHideKeyboard, Modifier.size(20.dp))
+                    Icon(OmarchyHomeIcons.Close, localizedHideKeyboard, Modifier.size(20.dp))
                 }
             }
         }

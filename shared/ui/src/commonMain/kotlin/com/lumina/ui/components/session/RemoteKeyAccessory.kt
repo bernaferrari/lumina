@@ -37,6 +37,20 @@ internal data class RemoteKeySelection(val modifiers: Set<RemoteModifier> = empt
     fun chord(code: Int) = streamKeyChord(code, RemoteModifier.entries.filter { it in modifiers }.map { it.code }.toSet())
 }
 
+@Stable
+internal class RemoteKeyAccessoryState {
+    var selection by mutableStateOf(RemoteKeySelection())
+}
+
+internal fun RemoteKeySelection.typingModifiers(): Set<Int> = modifiers.map {
+    when (it) {
+        RemoteModifier.Ctrl -> 17
+        RemoteModifier.Alt -> 18
+        RemoteModifier.Super -> 91
+        RemoteModifier.Shift -> TYPING_SHIFT
+    }
+}.toSet()
+
 /** Literal keys, not compositor navigation. The platform IME still owns text entry. */
 @Composable
 internal fun RemoteKeyAccessory(
@@ -44,11 +58,13 @@ internal fun RemoteKeyAccessory(
     enabled: Boolean,
     onChord: (List<SunshineInputEvent>) -> Unit,
     modifier: Modifier = Modifier,
+    state: RemoteKeyAccessoryState = remember(resetKey) { RemoteKeyAccessoryState() },
+    onTypingFocus: () -> Unit = {},
 ) {
     val fineModifierOptions = stringResource(Res.string.fine_modifier_options)
     val fineKeepModifiers = stringResource(Res.string.fine_keep_modifiers)
     val fineModifierHint = stringResource(Res.string.fine_modifier_hint)
-    var selection by remember(resetKey) { mutableStateOf(RemoteKeySelection()) }
+    var selection by state::selection
     var functions by remember { mutableStateOf(false) }
     var options by remember { mutableStateOf(false) }
     val windowFocused = LocalWindowInfo.current.isWindowFocused
@@ -84,6 +100,7 @@ internal fun RemoteKeyAccessory(
                                 RemoteAccessoryKey(key.label, key.label, enabled, key in selection.modifiers, Modifier.weight(1f)) {
                                     selection =
                                         selection.toggle(key)
+                                    onTypingFocus()
                                 }
                             }
                         }
@@ -100,6 +117,7 @@ internal fun RemoteKeyAccessory(
                             RemoteAccessoryKey(key.label, key.label, enabled, key in selection.modifiers) {
                                 selection =
                                     selection.toggle(key)
+                                onTypingFocus()
                             }
                         }
                         RemoteAccessoryKey("Esc", "Escape", enabled) { send(0x1B) }

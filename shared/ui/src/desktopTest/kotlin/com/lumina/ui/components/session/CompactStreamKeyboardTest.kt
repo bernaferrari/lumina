@@ -202,7 +202,13 @@ class CompactStreamKeyboardTest {
             scene.remoteKey(Key.B, KeyEventType.KeyUp, 'b')
             assertTrue(batches.isEmpty(), "Local composed text must never leak into remote hardware input")
             focusVideo()
-            assertFalse(scene.nodes().any { it.config.getOrNull(SemanticsProperties.EditableText) != null })
+            assertFalse(
+                scene.nodes().any {
+                    it.config.getOrNull(SemanticsProperties.EditableText) != null &&
+                        it.config.getOrNull(SemanticsProperties.Focused) == true
+                },
+                "Returning to the picture must not steal focus for live typing",
+            )
             batches.clear()
             scene.remoteKey(Key.A, KeyEventType.KeyDown, 'a')
             scene.remoteKey(Key.A, KeyEventType.KeyUp, 'a')
@@ -305,7 +311,13 @@ class CompactStreamKeyboardTest {
             assertTrue(batches.isEmpty(), "Local composer typing must not reach native hardware input")
             assertTrue(scene.nodes().any { it.named("Remote keyboard") }, "Local composer typing must keep its panel open")
             focusVideo()
-            assertFalse(scene.nodes().any { it.config.getOrNull(SemanticsProperties.EditableText) != null })
+            assertFalse(
+                scene.nodes().any {
+                    it.config.getOrNull(SemanticsProperties.EditableText) != null &&
+                        it.config.getOrNull(SemanticsProperties.Focused) == true
+                },
+                "Returning to the picture must not steal focus for live typing",
+            )
             batches.clear()
             scene.remoteKey(Key.DirectionLeft, KeyEventType.KeyDown)
             scene.remoteKey(Key.DirectionLeft, KeyEventType.KeyUp)

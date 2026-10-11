@@ -12,6 +12,12 @@
 - Relay support-code redemption is atomic. Enrollment requires operator authorization or the existing device token. Request concurrency, deadlines, aggregate rates and IPv6 subnet budgets are bounded.
 - Credential envelopes identify their cipher; cryptographic errors cannot silently select another implementation.
 
+### Interaction
+
+- Phone and desktop keyboards expose a visible live typing field. Committed text goes to the remote computer immediately; unfinished IME composition stays local.
+- Live typing disables autocorrection and automatic capitalization and requests a keyboard without suggestions. Desktop modifier buttons also apply to the live field.
+- Explicit text submission and its delivery receipts remain available separately. The live field retains no typed history.
+
 ### Reliability
 
 - Android excludes device-bound credentials from cloud backup and device transfer. An unreadable restored key is retained for diagnosis and replaced once; transient storage errors preserve it.

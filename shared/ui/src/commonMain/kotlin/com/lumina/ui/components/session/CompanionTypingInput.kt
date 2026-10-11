@@ -54,7 +54,7 @@ private fun shiftedTypingCharacter(char: Char): Char {
 }
 
 /** Virtual keys describe physical ASCII shortcuts; ordinary text never uses this mapping. */
-private fun typingShortcutKey(char: Char): Pair<Int, Set<Int>>? {
+internal fun typingShortcutKey(char: Char): Pair<Int, Set<Int>>? {
     if (char in 'a'..'z' || char in '0'..'9') return char.uppercaseChar().code to emptySet()
     if (char in 'A'..'Z') return char.code to emptySet()
     val plain = " ;=,-./`[\\]'"

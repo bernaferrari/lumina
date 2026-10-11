@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -209,6 +208,8 @@ internal fun CompanionStreamKeyboard(
     var submitError by remember(targetKey) { mutableStateOf<String?>(null) }
     var submitting by remember(targetKey) { mutableStateOf(false) }
     var composerHasFocus by remember { mutableStateOf(false) }
+    val liveFocus = remember { FocusRequester() }
+    val liveKeys = remember(targetKey, visible) { RemoteKeyAccessoryState() }
 
     /**
      * The pending submit decision, applied INSIDE the composition (main
@@ -314,7 +315,23 @@ internal fun CompanionStreamKeyboard(
                     Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()),
                 ) {
                     key(targetKey, visible, composing) {
-                        RemoteKeyAccessory(targetKey, true, onChord)
+                        if (!composing) {
+                            LiveTypingField(
+                                enabled = true,
+                                held = liveKeys.selection.typingModifiers(),
+                                onHeld = { remaining ->
+                                    if (remaining.isEmpty()) liveKeys.selection = liveKeys.selection.afterKey()
+                                },
+                                onInput = onChord,
+                                focus = liveFocus,
+                                autoFocus = false,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                            )
+                        }
+                        RemoteKeyAccessory(targetKey, true, { events ->
+                            onChord(events)
+                            if (!composing) liveFocus.requestFocus()
+                        }, state = liveKeys, onTypingFocus = { if (!composing) liveFocus.requestFocus() })
                     }
                     if (composing) {
                         ConnectionFormField(
@@ -331,7 +348,7 @@ internal fun CompanionStreamKeyboard(
                             fieldModifier = Modifier.onFocusChanged { composerHasFocus = it.hasFocus },
                             focusRequester = focus,
                             singleLine = false, maxLines = 3,
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                            keyboardOptions = liveTypingKeyboardOptions.copy(imeAction = ImeAction.Send),
                             keyboardActions = KeyboardActions(onSend = { submit() }),
                         )
                         submitError?.let { error ->

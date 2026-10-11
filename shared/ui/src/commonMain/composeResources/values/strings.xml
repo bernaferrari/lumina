@@ -826,4 +826,5 @@ lumina-host-agent share pair</string>
     <string name="power_shutdown_description">The remote host will power off and this session will end.</string>
     <string name="power_lock_description">The remote screen will be locked.</string>
     <string name="power_logoff_description">The remote user will be logged off and this session will end.</string>
+    <string name="keyboard_live_hint">Type here · sent immediately</string>
 </resources>
