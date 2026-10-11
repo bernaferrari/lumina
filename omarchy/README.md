@@ -7,14 +7,20 @@ Omarchy menu, and firewall rules that open only to your own networks.
 curl -fsSL https://raw.githubusercontent.com/bernaferrari/lumina/main/omarchy/install.sh | bash
 ```
 
-[`install.sh`](install.sh) installs the build packages, builds `lumina-host-agent` into
+[`install.sh`](install.sh) verifies the signed stable release and installs `lumina-host-agent` into
 `~/.local/bin`, adds the bar with `lumina-omarchy install`, and checks prerequisites with `doctor --json`.
 It also installs signed GitHub release updates in the bar. Automatic installation
 is opt-in and waits for connections to end; pairing is retained. See
-[release updates](../docs/updates.md). Source reinstalls require sharing to be off.
+[release updates](../docs/updates.md). Reinstalls require sharing to be off.
 From a checkout, `omarchy/bin/lumina-omarchy install` does only the Omarchy part.
 
-This is a developer source build tracking `main`, not a versioned alpha package.
+The installer requires a published stable Linux release; it never silently falls back
+to an unverified download or a source build. Developers can explicitly build `main`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/bernaferrari/lumina/main/omarchy/install.sh | LUMINA_INSTALL_FROM_SOURCE=1 bash
+```
+
 The installer exits with status 2 when installation completed but prerequisites still
 need attention. It does not call that a working remote session.
 

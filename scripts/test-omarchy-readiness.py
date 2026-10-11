@@ -42,7 +42,7 @@ if sys.argv[1:3] == ['doctor', '--json']:
 print('{"running":false,"port":4435}')
 ''')
     binary.chmod(0o755)
-    env = dict(os.environ, HOME=str(home), LUMINA_SRC=str(source), TEST_LOG=str(log), PATH=f'{commands}:{os.environ["PATH"]}', PYTHONDONTWRITEBYTECODE='1')
+    env = dict(os.environ, HOME=str(home), LUMINA_SRC=str(source), LUMINA_INSTALL_FROM_SOURCE="1", TEST_LOG=str(log), PATH=f'{commands}:{os.environ["PATH"]}', PYTHONDONTWRITEBYTECODE='1')
     for name, (exit_code, report) in reports.items():
         current = dict(env, DOCTOR_REPORT=json.dumps(report), DOCTOR_EXIT=str(exit_code))
         result = subprocess.run(['bash', str(REPO / 'omarchy/install.sh')], env=current, capture_output=True, text=True)

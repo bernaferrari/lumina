@@ -109,6 +109,16 @@ macOS DMG and appcast. Only use a macOS package that passed the release gates.
 
 ## Verification
 
+The one-command Omarchy installer uses the same pinned key, stable manifest,
+bounded download and safe archive checks as updates. It installs a versioned
+package, with no automatic source-build fallback. `LUMINA_INSTALL_FROM_SOURCE=1`
+selects the developer route explicitly. Reinstallation requires sharing to be off
+and keeps the existing pairing files.
+
+`python3 scripts/test-release-installer.py` checks a signed bootstrap, tampering,
+unsafe archives, missing installers, unsupported architectures and actual
+installation into disposable homes with active-host and permission failures.
+
 `python3 scripts/test-host-updates.py` exercises actual Ed25519 verification,
 download tampering, session deferral, downgrade rejection, rollback, crash
 recovery, pairing retention, source reinstall safety and macOS feed continuity.

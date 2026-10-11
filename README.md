@@ -57,7 +57,7 @@ Run this on the computer you want to control:
 curl -fsSL https://raw.githubusercontent.com/bernaferrari/lumina/main/omarchy/install.sh | bash
 ```
 
-The installer builds the host, checks capture and input permissions, and adds
+The installer verifies and installs the latest stable Linux package, checks capture and input permissions, and adds
 Lumina to your Omarchy bar and menu. Click the bar icon to turn sharing on and
 show your pairing code. If setup needs attention, it explains the remaining step;
 `lumina-omarchy check` checks readiness again.

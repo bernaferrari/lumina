@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Install Lumina's per-user updater and timer without changing sharing or trust."""
 import argparse
+import contextlib
 import hashlib
 import os
 from pathlib import Path
@@ -9,9 +10,9 @@ import subprocess
 import tempfile
 
 
-def install_binary(binary, home=None):
-    # Developer/source reinstalls have the same admission gate as release updates.
-    # Their build need not stop sharing; the final replacement requires it off.
+@contextlib.contextmanager
+def idle_install(home=None):
+    """Hold update/session admission while preparing and replacing an installation."""
     import update
     updater = update.Updater(home=home)
     try:
@@ -21,10 +22,15 @@ def install_binary(binary, home=None):
                     raise ValueError('Turn sharing off before reinstalling. The running host was kept.')
             if updater.binary.is_symlink():
                 raise ValueError('Use your package manager to replace this installation.')
-            updater.binary.parent.mkdir(parents=True, exist_ok=True)
-            updater.replace_binary(binary)
+            yield updater
     except BlockingIOError as error:
         raise ValueError('End your Lumina sessions before reinstalling. Nothing was replaced.') from error
+
+
+def install_binary(binary, home=None):
+    with idle_install(home) as updater:
+        updater.binary.parent.mkdir(parents=True, exist_ok=True)
+        updater.replace_binary(binary)
 
 
 def activate(source, home=None, start_timer=True):
