@@ -384,16 +384,20 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                 style = MaterialTheme.typography.bodySmall,
                 color = scheme.onSurfaceVariant,
             )
-            Text("Focused window", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+            Text(
+                stringResource(Res.string.ui_focused_window_9dfc03),
+                style = MaterialTheme.typography.labelSmall,
+                color = scheme.onSurfaceVariant,
+            )
         }
         if (arrangement.arranging) {
             HorizontalDivider(color = scheme.outlineVariant)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("Arrange focused window", style = MaterialTheme.typography.labelLarge)
+                        Text(stringResource(Res.string.ui_arrange_focused_window_dfe2a7), style = MaterialTheme.typography.labelLarge)
                         Text(
-                            "Drag is optional; buttons below perform the same committed operation.",
+                            stringResource(Res.string.ui_drag_is_optional_buttons_below_perform_the_sa_d975e2),
                             style = MaterialTheme.typography.labelSmall,
                             color = scheme.onSurfaceVariant,
                         )
@@ -414,7 +418,7 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                         },
                         enabled = destinations.isNotEmpty(),
                         modifier = Modifier.heightIn(min = 48.dp),
-                    ) { Text("Workspace") }
+                    ) { Text(stringResource(Res.string.ui_workspace_87bb59)) }
                     OmarchyTextButton(
                         onClick = {
                             arrangement.arrangementMode = COMPANION_ARRANGEMENT_MODE_REORDER
@@ -424,7 +428,7 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                         modifier = Modifier.heightIn(min = 48.dp).semantics {
                             if (!canReorder) stateDescription = "Unavailable: host tile reorder dispatch is not advertised."
                         },
-                    ) { Text("Reorder tiles") }
+                    ) { Text(stringResource(Res.string.ui_reorder_tiles_61a380)) }
                     OmarchyTextButton(
                         onClick = {
                             arrangement.arrangementMode = COMPANION_ARRANGEMENT_MODE_RESIZE
@@ -434,7 +438,7 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                         modifier = Modifier.heightIn(min = 48.dp).semantics {
                             if (!canResize) stateDescription = "Unavailable: host tile resize dispatch is not advertised."
                         },
-                    ) { Text("Resize tile") }
+                    ) { Text(stringResource(Res.string.ui_resize_tile_d42cf5)) }
                     OmarchyTextButton(
                         onClick = {
                             arrangement.arrangementMode = COMPANION_ARRANGEMENT_MODE_FULLSCREEN
@@ -444,7 +448,7 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                         modifier = Modifier.heightIn(min = 48.dp).semantics {
                             if (!canWindowState) stateDescription = "Unavailable: host window state dispatch is not advertised."
                         },
-                    ) { Text("Fullscreen drop") }
+                    ) { Text(stringResource(Res.string.ui_fullscreen_drop_a2db9e)) }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     OmarchyTextButton(
@@ -459,7 +463,7 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics {
                             if (!canWindowState) stateDescription = "Unavailable: host window state dispatch is not advertised."
                         },
-                    ) { Text("Fullscreen") }
+                    ) { Text(stringResource(Res.string.companion_remote_pad_fullscreen)) }
                     OmarchyTextButton(
                         onClick = {
                             companionWindowStateAction(latestSnapshot, latestEnabled, "floating_window", focused.address)
@@ -472,7 +476,7 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics {
                             if (!canWindowState) stateDescription = "Unavailable: host window state dispatch is not advertised."
                         },
-                    ) { Text("Float / tile") }
+                    ) { Text(stringResource(Res.string.ui_float_tile_7e132b)) }
                 }
                 when (arrangement.arrangementMode) {
                     COMPANION_ARRANGEMENT_MODE_REORDER -> {
@@ -511,7 +515,7 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                                     },
                                     enabled = canReorder,
                                     modifier = Modifier.heightIn(min = 48.dp),
-                                ) { Text("Before") }
+                                ) { Text(stringResource(Res.string.ui_before_9bb725)) }
                                 OmarchyTextButton(
                                     onClick = {
                                         applyGestureResult(
@@ -526,7 +530,7 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                                     },
                                     enabled = canReorder,
                                     modifier = Modifier.heightIn(min = 48.dp),
-                                ) { Text("After") }
+                                ) { Text(stringResource(Res.string.ui_after_7b68fe)) }
                             }
                         }
                     }
@@ -763,7 +767,9 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                         Box {
                             OmarchyTextButton(onClick = {
                                 arrangement.moveMenu = true
-                            }, enabled = canMove && destinations.isNotEmpty(), shape = RectangleShape) { Text("Move…") }
+                            }, enabled = canMove && destinations.isNotEmpty(), shape = RectangleShape) {
+                                Text(stringResource(Res.string.ui_move_cd799d))
+                            }
                             OmarchyDropdownMenu(
                                 expanded = arrangement.moveMenu && canMove,
                                 onDismissRequest = { arrangement.moveMenu = false },
@@ -785,7 +791,7 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                 arrangement.arranging = true
                 arrangement.gestureStatus = null
             }, enabled = true, shape = RoundedCornerShape(4.dp)) {
-                Text("Edit layout")
+                Text(stringResource(Res.string.ui_edit_layout_e73b0a))
             }
         }
     }

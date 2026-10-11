@@ -103,7 +103,7 @@ impl FolderPeer {
         let scratch = home_directory()
             .expect("real host source policy requires HOME")
             .join(format!(
-                ".lumina-folder-owner-{}-{}",
+                "Lumina-folder-owner-{}-{}",
                 std::process::id(),
                 owner.generation()
             ));
@@ -275,7 +275,7 @@ impl FolderPeer {
         let path = self.scratch.join(name);
         mkdir(&path);
         mkdir(&path.join("empty ü"));
-        mkdir(&path.join(".hidden"));
+        mkdir(&path.join("nested"));
         for index in 0..files {
             std::fs::write(
                 path.join(format!("item {index} 👋.txt")),
@@ -283,7 +283,7 @@ impl FolderPeer {
             )
             .unwrap();
         }
-        std::fs::write(path.join(".hidden/zero.txt"), []).unwrap();
+        std::fs::write(path.join("nested/zero.txt"), []).unwrap();
         path
     }
     fn terminal_with_wait(
@@ -858,7 +858,7 @@ fn owned_upload_finish_timeout_preserves_actual_correlated_cancel_publication() 
         .map(|index| std::fs::read(source.join(format!("item {index} 👋.txt"))))
         .collect();
     let saved_empty = destination.join("timeout published ü/empty ü").is_dir();
-    let saved_zero = std::fs::read(destination.join("timeout published ü/.hidden/zero.txt"));
+    let saved_zero = std::fs::read(destination.join("timeout published ü/nested/zero.txt"));
     let original_bytes = std::fs::read(&source_original);
     let host_cache_empty =
         std::fs::read_dir(peer.scratch.join("host-cache")).map(|entries| entries.count() == 0);
@@ -1179,7 +1179,7 @@ fn owned_public_folder_reopen_validation_failure_keeps_same_receipt_for_offline_
             )
             .map_err(|_| "actual offline Save after original storage restoration")?;
         let saved_bytes = std::fs::read(Path::new(&saved.saved_path).join("item 0 👋.txt"));
-        let saved_zero = std::fs::read(Path::new(&saved.saved_path).join(".hidden/zero.txt"));
+        let saved_zero = std::fs::read(Path::new(&saved.saved_path).join("nested/zero.txt"));
         let saved_empty = Path::new(&saved.saved_path).join("empty ü").is_dir();
         crate::received_folder::forget_local_received_folder(token.clone())
             .map_err(|_| "authentic explicit Forget")?;

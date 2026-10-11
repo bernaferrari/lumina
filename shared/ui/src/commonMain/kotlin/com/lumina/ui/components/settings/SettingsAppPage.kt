@@ -73,8 +73,8 @@ internal fun SettingsAppPage(
     )
     SettingsGroup {
         SettingsToggle(
-            title = "Match the computer’s theme",
-            description = "In a session with an Omarchy computer, Lumina takes on its theme.",
+            title = stringResource(Res.string.ui_match_the_computer_s_theme_049a72),
+            description = stringResource(Res.string.ui_in_a_session_with_an_omarchy_computer_lu_60e8ea),
             checked = settings.matchHostTheme,
             onCheckedChange = { enabled ->
                 updateSetting { it.copy(app = it.app.copy(matchHostTheme = enabled)) }
@@ -85,7 +85,7 @@ internal fun SettingsAppPage(
     if (supportsMenuBarIconSetting) {
         SettingsSectionHeader(
             title = stringResource(Res.string.settings_background),
-            subtitle = "Keep Lumina available without cluttering your desktop.",
+            subtitle = stringResource(Res.string.ui_keep_lumina_available_without_cluttering_119f77),
         )
         SettingsGroup {
             SettingsToggle(
@@ -99,7 +99,7 @@ internal fun SettingsAppPage(
             )
             if (supportsHideDockWhenBackgrounded) {
                 SettingsToggle(
-                    title = "Hide Dock icon in background",
+                    title = stringResource(Res.string.ui_hide_dock_icon_in_background_de48c4),
                     description = hideDockWhenBackgroundedDescription(),
                     checked = settings.hideDockWhenBackgrounded,
                     enabled = settings.menuBarIconEnabled,
@@ -114,14 +114,14 @@ internal fun SettingsAppPage(
 
     if (supportsPhoneViewportSetting || showHostNotificationToggle) {
         SettingsSectionHeader(
-            title = "App behavior",
+            title = stringResource(Res.string.ui_app_behavior_9301d2),
             subtitle = null,
         )
         SettingsGroup {
             if (supportsPhoneViewportSetting) {
                 SettingsToggle(
                     title = stringResource(Res.string.settings_phone_viewport),
-                    description = "Open sessions in a compact, phone-sized window.",
+                    description = stringResource(Res.string.ui_open_sessions_in_a_compact_phone_sized_w_23770c),
                     checked = settings.phoneViewportDefault,
                     onCheckedChange = { enabled ->
                         val presetId = if (enabled) ViewportPreset.IPhone15Pro.id else ViewportPreset.Full.id
@@ -174,7 +174,7 @@ private fun ThemePicker(selected: String, selectedAccent: String, onSelected: (S
     SettingsSectionHeader("Custom appearance", "Choose a display mode and accent instead of a theme.")
     SettingsGroup {
         SettingsSegmentedRow(
-            title = "Display mode",
+            title = stringResource(Res.string.ui_display_mode_8e84f0),
             description = null,
             options = modes.map { (value, label, _) -> value to label },
             // A named Omarchy theme owns its mode, so no mode is selected while one is active.
@@ -182,7 +182,7 @@ private fun ThemePicker(selected: String, selectedAccent: String, onSelected: (S
             onSelected = ::selectMode,
         )
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            SettingsRowText("Accent", null)
+            SettingsRowText(stringResource(Res.string.ui_accent_233064), null)
             FlowRow(
                 modifier = Modifier.fillMaxWidth().selectableGroup(),
                 horizontalArrangement = Arrangement.spacedBy(0.dp),

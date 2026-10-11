@@ -97,7 +97,7 @@ class ComputerSearchDialogTest {
         Search().use { search ->
             val descriptions = search.nodes().flatMap { it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }
             assertFalse("Back" in descriptions)
-            assertEquals(1, descriptions.count { it == "Cancel" })
+            assertEquals(1, descriptions.count { it == "Close" })
         }
         var opened = false
         val scene = ImageComposeScene(800, 400, Density(1f)) {
@@ -165,7 +165,7 @@ class ComputerSearchDialogTest {
 
     @Test fun keyboardSelectionAndEscapeNeverConnectTheWrongComputer() {
         Search().use { search ->
-            assertFalse(search.selected("Studio"), "Opening search must not imply a selection")
+            assertTrue(search.selected("Studio"), "The first result previews the destination Enter will open")
             search.key(Key.DirectionDown)
             assertTrue(search.selected("Studio"), "The first Down selects the first result")
             search.key(Key.Enter)

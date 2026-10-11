@@ -322,7 +322,7 @@ internal fun OmarchySetupSheet(
                             value = idPassword,
                             onValueChange = { idPassword = it.take(32) },
                             label = "Password",
-                            placeholder = { Text("Shown under the ID") },
+                            placeholder = { Text(stringResource(Res.string.ui_shown_under_the_id_f36f75)) },
                             modifier = Modifier.fillMaxWidth(),
                             enabled = !busy,
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go, autoCorrectEnabled = false),
@@ -561,7 +561,7 @@ private fun ConfirmComputer(preview: PairingPreview) {
         }
     }
     if (preview.authority == com.lumina.domain.model.PairingAuthorityKind.BROWSER_SCREEN) {
-        LuminaDialogText("View this browser’s shared screen. Keyboard, mouse, clipboard, sound and files are unavailable.")
+        LuminaDialogText(stringResource(Res.string.ui_view_this_browser_s_shared_screen_keyboard_mouse_d941d3))
         LuminaDialogText("Opens in: ${preview.applicationOrigin}\nConnection server: ${preview.relayOrigin}")
         return
     }
@@ -575,16 +575,9 @@ private fun ConfirmComputer(preview: PairingPreview) {
     }
 }
 
-/**
- * The security code people compare: six digits from the certificate's fingerprint,
- * grouped as "482 913". The Omarchy bar panel (Service.qml) and the
- * sharing panel derive it the same way, so the two screens match at a glance; the full
- * fingerprint still does the pinning.
- */
-internal fun formatFingerprint(hex: String): String {
-    val digits = hex.filter { it.isLetterOrDigit() }.take(10).toLongOrNull(16) ?: return hex.uppercase()
-    return (digits % 1_000_000).toString().padStart(6, '0').chunked(3).joinToString(" ")
-}
+/** A 64-bit comparison, grouped for reading. Full fingerprints remain the TLS pins. */
+internal fun formatFingerprint(hex: String): String =
+    hex.filter { it in "0123456789abcdefABCDEF" }.take(16).uppercase().chunked(4).joinToString(" ")
 
 /** Monospace text in a recessed box: commands, fingerprints, and other exact strings. */
 @Composable

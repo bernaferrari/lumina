@@ -1,6 +1,7 @@
 package com.lumina.engine.security
 
 import com.lumina.domain.security.SecretCipherBackend
+import com.lumina.engine.rust.FfiException
 
 /**
  * Registers the Rust credential AEAD (`secret_seal` / `secret_open`) as the
@@ -24,6 +25,14 @@ internal fun bindSecretCipherBackend(
         seal(keyProvider(), plaintext)
     }
     SecretCipherBackend.open = { ciphertext ->
-        runCatching { open(keyProvider(), ciphertext) }.getOrNull()
+        // Storage/key-custody failures and native linkage errors remain retryable.
+        val key = keyProvider()
+        try {
+            open(key, ciphertext)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: FfiException) {
+            if (error.code == "Crypto") null else throw error
+        }
     }
 }

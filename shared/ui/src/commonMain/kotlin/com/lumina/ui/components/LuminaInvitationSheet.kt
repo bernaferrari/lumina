@@ -31,6 +31,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lumina.ui.res.*
+import org.jetbrains.compose.resources.stringResource
 
 /** "482913076" → "482 913 076", the way the ID is read aloud. */
 internal fun groupedLuminaId(id: String): String = id.filter(Char::isDigit).chunked(3).joinToString(" ")
@@ -62,7 +64,7 @@ fun LuminaInvitationSheet(
     var showLink by rememberSaveable { mutableStateOf(!hasId) }
     val idText = deviceId?.let(::groupedLuminaId)
     LuminaConnectionDialog(
-        title = "Invite a device",
+        title = stringResource(Res.string.ui_invite_a_device_f5b385),
         onDismiss = onDismiss,
         footer = {
             Row(
@@ -81,13 +83,13 @@ fun LuminaInvitationSheet(
                         onClick = { onCopy(link) },
                         modifier = Modifier.heightIn(min = 48.dp),
                         shape = RoundedCornerShape(4.dp),
-                    ) { Text("Copy link") }
+                    ) { Text(stringResource(Res.string.ui_copy_link_dbf362)) }
                     else -> OmarchyButton(
                         onClick = onDismiss,
                         modifier = Modifier.heightIn(min = 48.dp),
                         shape = RoundedCornerShape(4.dp),
                     ) {
-                        Text("Done")
+                        Text(stringResource(Res.string.settings_done))
                     }
                 }
             }
@@ -101,14 +103,14 @@ fun LuminaInvitationSheet(
         }
         if (!showLink && idText != null) {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                InviteValue(label = "Lumina ID", value = idText, large = true)
+                InviteValue(label = stringResource(Res.string.ui_lumina_id_473445), value = idText, large = true)
                 if (!password.isNullOrBlank()) {
-                    InviteValue(label = "Password", value = password, large = false)
+                    InviteValue(label = stringResource(Res.string.ui_password_8be3c9), value = password, large = false)
                 } else {
-                    LuminaDialogText("The password is the one you saved when this computer was first registered.")
+                    LuminaDialogText(stringResource(Res.string.ui_the_password_is_the_one_you_saved_when_this_comp_3a3de8))
                 }
                 LuminaDialogText(
-                    "On the other device, choose Add computer and type this ID. Share it only with people you trust.",
+                    stringResource(Res.string.ui_on_the_other_device_choose_add_computer_and_type_a400c8),
                 )
             }
         } else {
@@ -116,10 +118,10 @@ fun LuminaInvitationSheet(
                 isLoading && link == null -> Row(verticalAlignment = Alignment.CenterVertically) {
                     LuminaLoadingIndicator(size = 20.dp)
                     Spacer(Modifier.width(12.dp))
-                    Text("Making an invitation…", style = MaterialTheme.typography.bodyMedium)
+                    Text(stringResource(Res.string.ui_making_an_invitation_adaa33), style = MaterialTheme.typography.bodyMedium)
                 }
                 link != null -> {
-                    LuminaDialogText("Scan it with the other device’s camera, or send it the link privately.")
+                    LuminaDialogText(stringResource(Res.string.ui_scan_it_with_the_other_device_s_camera_or_send_i_eeefb6))
                     LuminaQrCode(content = link, modifier = Modifier.align(Alignment.CenterHorizontally))
                     Text(
                         text = link,
@@ -134,7 +136,7 @@ fun LuminaInvitationSheet(
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                     )
                 }
-                else -> LuminaDialogText("Invitations need a connection server. Add one in Settings › Connections.")
+                else -> LuminaDialogText(stringResource(Res.string.ui_invitations_need_a_connection_server_add_one_in__98cc54))
             }
         }
     }

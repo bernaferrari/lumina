@@ -1,13 +1,16 @@
 package com.lumina.ui.navigation
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.navigation3.runtime.NavKey
 import com.lumina.ui.screens.AddressBookScreen
 import com.lumina.ui.screens.SettingsPage
 import com.lumina.ui.screens.SettingsScreen
+import com.lumina.ui.viewmodel.HomeViewModel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import org.koin.compose.koinInject
 
 /**
  * On iOS 26 the system owns the navigation bar and back stack, so they wear Liquid Glass
@@ -32,7 +35,6 @@ class NativeNavigation(
 
 /** What the system toolbar on Home asks Compose to do. */
 object HomeToolbarCommand {
-    const val SHARE = "share"
     const val ADD = "add"
     const val SETTINGS = "settings"
     const val RECEIVED_FILES = "receivedFiles"
@@ -56,18 +58,22 @@ fun luminaPageTitle(route: Any): String = when (route) {
 /** One page on its own, hosted by the system's navigation stack. */
 @Composable
 internal fun LuminaNativePage(route: NavKey, native: NativeNavigation) {
+    val viewModel: HomeViewModel = koinInject()
+    DisposableEffect(viewModel) { onDispose(viewModel::close) }
     when (route) {
         is LuminaSettingsRoute -> SettingsScreen(
+            viewModel = viewModel,
             onBack = native.pop,
             onOpenSavedComputers = { native.push(LuminaAddressBookRoute) },
             onOpenSection = { native.push(LuminaSettingsDetailRoute(it)) },
         )
         is LuminaSettingsDetailRoute -> SettingsScreen(
+            viewModel = viewModel,
             onBack = native.pop,
             section = route.section,
             onOpenSection = { section -> if (section != route.section) native.push(LuminaSettingsDetailRoute(section)) },
         )
-        is LuminaAddressBookRoute -> AddressBookScreen(onBack = native.pop)
+        is LuminaAddressBookRoute -> AddressBookScreen(onBack = native.pop, viewModel = viewModel)
         else -> Unit
     }
 }

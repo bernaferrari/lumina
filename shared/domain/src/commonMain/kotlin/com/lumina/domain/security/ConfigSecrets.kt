@@ -30,6 +30,7 @@ internal fun LuminaConfig.sealedForStorage(): LuminaConfig = copy(
     connectivity.copy(
         relayDevicePassword = ConfigSecretFields.seal(connectivity.relayDevicePassword),
         relayDeviceToken = ConfigSecretFields.seal(connectivity.relayDeviceToken),
+        relayEnrollmentToken = ConfigSecretFields.seal(connectivity.relayEnrollmentToken),
         turnCredential = ConfigSecretFields.seal(connectivity.turnCredential),
         iceServers =
         connectivity.iceServers.map { server ->
@@ -51,6 +52,7 @@ internal fun LuminaConfig.unsealedForRuntime(): LuminaConfig = copy(
     connectivity.copy(
         relayDevicePassword = ConfigSecretFields.unseal(connectivity.relayDevicePassword),
         relayDeviceToken = ConfigSecretFields.unseal(connectivity.relayDeviceToken),
+        relayEnrollmentToken = ConfigSecretFields.unseal(connectivity.relayEnrollmentToken),
         turnCredential = ConfigSecretFields.unseal(connectivity.turnCredential),
         iceServers =
         connectivity.iceServers.map { server ->

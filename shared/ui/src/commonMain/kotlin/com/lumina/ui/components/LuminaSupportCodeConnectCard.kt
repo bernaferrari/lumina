@@ -17,6 +17,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.lumina.ui.res.*
+import org.jetbrains.compose.resources.stringResource
 
 /** One-time 6-digit code from the person sharing their screen (CRD-style remote support). */
 @Composable
@@ -25,12 +27,12 @@ fun LuminaSupportCodeConnectCard(onConnect: (String) -> Unit, modifier: Modifier
     val content: @Composable () -> Unit = {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(
-                text = "Connect with a support code",
+                text = stringResource(Res.string.ui_connect_with_a_support_code_4a8861),
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
-                text = "Enter the 6-digit code they see while sharing. No password needed.",
+                text = stringResource(Res.string.ui_enter_the_6_digit_code_they_see_while_sharing_no_81c968),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -40,8 +42,8 @@ fun LuminaSupportCodeConnectCard(onConnect: (String) -> Unit, modifier: Modifier
                 onValueChange = { code = it.filter { character -> character in '0'..'9' }.take(6) },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
-                label = "Support code",
-                placeholder = { Text("6-digit code") },
+                label = stringResource(Res.string.ui_support_code_4a97ee),
+                placeholder = { Text(stringResource(Res.string.ui_6_digit_code_0d1fa0)) },
                 keyboardOptions =
                 KeyboardOptions(
                     keyboardType = KeyboardType.Number,
@@ -55,7 +57,7 @@ fun LuminaSupportCodeConnectCard(onConnect: (String) -> Unit, modifier: Modifier
                 shape = RoundedCornerShape(4.dp),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
             ) {
-                Text("Connect")
+                Text(stringResource(Res.string.connect))
             }
         }
     }

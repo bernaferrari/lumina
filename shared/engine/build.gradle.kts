@@ -157,6 +157,9 @@ kotlin.sourceSets {
     named("commonMain") {
         kotlin.srcDir(generateRuntimeIdentity)
     }
+    named("desktopTest") {
+        resources.srcDir(rootProject.file("docs/protocol/fixtures"))
+    }
     named("jvmShared") {
         kotlin.srcDir("generated/uniffi/uniffi/lumina_ffi")
     }

@@ -2,7 +2,6 @@ package com.lumina.ui.viewmodel
 
 import com.lumina.connectivity.ConnectivityManager
 import com.lumina.connectivity.rdp.isRdpSession
-import com.lumina.connectivity.resolver.RouteResolutionException
 import com.lumina.connectivity.vnc.isMacOsVncTarget
 import com.lumina.connectivity.vnc.isVncSession
 import com.lumina.domain.model.Capability
@@ -21,9 +20,6 @@ import com.lumina.domain.model.TransportType
 import com.lumina.domain.model.ViewportPreset
 import com.lumina.domain.model.VncAuthMode
 import com.lumina.domain.model.companionDeckLayout
-import com.lumina.domain.model.moveCompanionFavorite
-import com.lumina.domain.model.setCompanionDeckLayout
-import com.lumina.domain.model.toggleCompanionFavorite
 import com.lumina.domain.repository.ConfigRepository
 import com.lumina.domain.security.CredentialVault
 import com.lumina.domain.security.SessionPermissions
@@ -36,7 +32,6 @@ import com.lumina.engine.protocol.CollaboratorCursor
 import com.lumina.engine.protocol.ConnectionEvent
 import com.lumina.engine.protocol.DesktopCompanionAction
 import com.lumina.engine.protocol.DesktopCompanionSnapshot
-import com.lumina.engine.protocol.DesktopCompanionStaleDestinationException
 import com.lumina.engine.protocol.FileTransferProgress
 import com.lumina.engine.protocol.FileTransferState
 import com.lumina.engine.protocol.InputEvent
@@ -58,16 +53,13 @@ import com.lumina.eventlog.InteractionLogger
 import com.lumina.plugins.SessionPluginCoordinator
 import com.lumina.ui.components.RemoteSpecialKey
 import com.lumina.ui.components.RemoteTextDeliveryMode
-import com.lumina.ui.components.session.streamTextSubmission
 import com.lumina.ui.platform.isSessionRecordingExportSupported
 import com.lumina.ui.platform.prefersOnScreenKeyboard
 import com.lumina.ui.preview.HostPreviewStore
 import com.lumina.ui.viewmodel.session.AutoReconnectDecision
-import com.lumina.ui.viewmodel.session.COMPANION_RETRY_ROUTE_UNAVAILABLE_REASON
 import com.lumina.ui.viewmodel.session.CertTrustDecision
 import com.lumina.ui.viewmodel.session.CompanionActionFeedback
 import com.lumina.ui.viewmodel.session.CompanionRequestGate
-import com.lumina.ui.viewmodel.session.DESKTOP_COMPOSER_TARGET
 import com.lumina.ui.viewmodel.session.LiteralInputDispatch
 import com.lumina.ui.viewmodel.session.LiteralInputReferenceSize
 import com.lumina.ui.viewmodel.session.SessionChatController
@@ -83,32 +75,19 @@ import com.lumina.ui.viewmodel.session.SessionMediaServices
 import com.lumina.ui.viewmodel.session.SessionRemoteIo
 import com.lumina.ui.viewmodel.session.SessionStreamConfig
 import com.lumina.ui.viewmodel.session.SessionStreamConfigDelivery
-import com.lumina.ui.viewmodel.session.SessionTextDeliveryState
-import com.lumina.ui.viewmodel.session.SessionTextRoute
-import com.lumina.ui.viewmodel.session.SessionTextSubmission
 import com.lumina.ui.viewmodel.session.SessionTunnelController
 import com.lumina.ui.viewmodel.session.SessionViewportController
 import com.lumina.ui.viewmodel.session.SunshineLiteralRoute
 import com.lumina.ui.viewmodel.session.SunshineSessionOrchestrator
-import com.lumina.ui.viewmodel.session.TextSubmissionReservation
 import com.lumina.ui.viewmodel.session.VIDEO_HEALTH_WATCH_TICK_MS
 import com.lumina.ui.viewmodel.session.VideoHealth
-import com.lumina.ui.viewmodel.session.acknowledgeTextSubmission
 import com.lumina.ui.viewmodel.session.companionActionFailure
 import com.lumina.ui.viewmodel.session.companionActionFeedback
-import com.lumina.ui.viewmodel.session.companionTextLimitReason
-import com.lumina.ui.viewmodel.session.dismissTextSubmission
-import com.lumina.ui.viewmodel.session.failTextSubmission
 import com.lumina.ui.viewmodel.session.isStaleDesktop
 import com.lumina.ui.viewmodel.session.isTransientPointerSample
 import com.lumina.ui.viewmodel.session.literalInputReferenceSize
-import com.lumina.ui.viewmodel.session.literalTextLimitReason
-import com.lumina.ui.viewmodel.session.markTextSentUnacknowledged
 import com.lumina.ui.viewmodel.session.mergedVideoHealth
 import com.lumina.ui.viewmodel.session.recordInterruption
-import com.lumina.ui.viewmodel.session.reserveTextSubmission
-import com.lumina.ui.viewmodel.session.settleReservedTextSubmission
-import com.lumina.ui.viewmodel.session.staleDestinationReason
 import com.lumina.ui.viewmodel.session.sunshineAddressOf
 import com.lumina.ui.viewmodel.session.sunshineHostId
 import com.lumina.ui.viewmodel.session.sunshineVideoHealth
@@ -139,12 +118,6 @@ import org.orbitmvi.orbit.orbitContainer
 import kotlin.concurrent.Volatile
 import kotlin.math.roundToInt
 import kotlin.time.TimeSource
-
-/** A reserved text record settled because the session changed under it: keep the text, name the uncertainty. */
-private const val SESSION_CHANGED_BEFORE_SEND_REASON =
-    "The connection changed while this text was sending - check the computer and send it again if needed."
-private const val SESSION_CHANGED_DURING_SEND_REASON =
-    "The connection changed while this text was being delivered - it may have applied. Check the computer before sending it again."
 
 @Factory
 class SessionViewModel(
@@ -183,6 +156,8 @@ class SessionViewModel(
      * also stops frame decoding from contending with input intents, which are
      * serialized through that queue.
      */
+    private val pointerController = com.lumina.ui.viewmodel.session.SessionPointerController()
+    val trackpadCursorFlow = pointerController.position
     private val frameSink = MutableStateFlow<VideoFrame?>(null)
     private val framePublication = SessionFramePublication()
     private val remoteCursorSink = MutableStateFlow<com.lumina.engine.protocol.RemoteCursor?>(null)
@@ -411,6 +386,7 @@ class SessionViewModel(
     // threads to gate stale-generation stamps.
     @Volatile
     private var engine: ProtocolEngine? = null
+    private var retiringEngine: Pair<ProtocolEngine, Job>? = null
 
     internal val performanceComparison = com.lumina.ui.viewmodel.session.StreamPerformanceComparison(
         scope,
@@ -919,12 +895,14 @@ class SessionViewModel(
             configRepository = configRepository,
             interactionLogger = interactionLogger,
             frameProvider = { frameSink.value },
+            resetPointer = pointerController::reset,
         )
     private val featureController =
         SessionFeatureController(
             host = this,
             scope = scope,
             sessionMedia = sessionMedia,
+            pointerPosition = { trackpadCursorFlow.value },
             interactionLogger = interactionLogger,
             rustBridge = rustBridge,
             engineProvider = { engine },
@@ -1037,6 +1015,7 @@ class SessionViewModel(
             return@intent
         }
         val attemptOwner = retireConnectionAttempt()
+        if (state.hostId != hostId) pointerController.reset()
         if (state.connectionStatus != ConnectionStatus.RECONNECTING) companionSession = companionMode
         // Video defaults on only for a genuinely new session; a reconnect attempt
         // or retry of the same session keeps the person's explicit choice (RVW-D).
@@ -1091,8 +1070,6 @@ class SessionViewModel(
                 pendingRdpAuth = null,
                 viewportPreset = ViewportPreset.byId(savedPresetId),
                 pointerMode = pointerMode,
-                trackpadCursorX = 0.5f,
-                trackpadCursorY = 0.5f,
                 smoothScaling = viewerConfig.smoothScaling,
                 notificationContentEnabled = viewerConfig.notificationContentHosts.contains(hostId),
                 companionMode = companionSession,
@@ -1570,6 +1547,10 @@ class SessionViewModel(
                     transport = negotiated.agreed.transport,
                     capabilities = negotiated.agreed,
                 )
+            // Some protocol factories reuse their engine. Its old disconnect
+            // must finish before connect can publish a new live session.
+            retiringEngine?.takeIf { it.first === protocolEngine }?.second?.join()
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
             engine = protocolEngine
             protocolEngine.setAppForeground(!sessionBackgrounded)
             kotlinx.coroutines.currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
@@ -2138,7 +2119,7 @@ class SessionViewModel(
         if (previousEngine != null) {
             // Native teardown off the intent loop; the engine field is nulled
             // above, so no later intent can act on the old engine.
-            teardownScope.launch { runCatching { disposeProtocolEngine(previousEngine) } }
+            retiringEngine = previousEngine to teardownScope.launch { runCatching { disposeProtocolEngine(previousEngine) } }
         }
         val owner = AutomaticReconnectOwner(generation, attempt)
         automaticConnectOwner = owner
@@ -2265,7 +2246,7 @@ class SessionViewModel(
             if (previousEngine != null) {
                 // Native teardown off the intent loop; the engine field is nulled
                 // above, so no later intent can act on the old engine.
-                teardownScope.launch { runCatching { disposeProtocolEngine(previousEngine) } }
+                retiringEngine = previousEngine to teardownScope.launch { runCatching { disposeProtocolEngine(previousEngine) } }
             }
             trackConnectJob(connectInternal(hostId, profile, companionMode = companionSession, allowFromDisconnected = true))
         }
@@ -2534,47 +2515,13 @@ class SessionViewModel(
         refreshDesktopCompanion()
     }
 
-    fun toggleCompanionFavorite(favorite: CompanionFavorite) = intent {
-        val hostId = state.hostId
-        if (hostId.isBlank()) return@intent
-        try {
-            configRepository.updateConfig { config ->
-                config.copy(viewer = config.viewer.toggleCompanionFavorite(hostId, favorite))
-            }
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            postSideEffect(SessionSideEffect.ShowToast("Couldn’t save favorites. Try again."))
-        }
-    }
+    private val deckPreferences = com.lumina.ui.viewmodel.session.SessionDeckPreferences(this, configRepository)
 
-    fun moveCompanionFavorite(favoriteKey: String, delta: Int) = intent {
-        val hostId = state.hostId
-        if (hostId.isBlank()) return@intent
-        try {
-            configRepository.updateConfig { config ->
-                config.copy(viewer = config.viewer.moveCompanionFavorite(hostId, favoriteKey, delta))
-            }
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            postSideEffect(SessionSideEffect.ShowToast("Couldn’t reorder the deck. Try again."))
-        }
-    }
+    fun toggleCompanionFavorite(favorite: CompanionFavorite) = deckPreferences.toggleFavorite(favorite)
 
-    fun setCompanionDeckLayout(layout: CompanionDeckLayout) = intent {
-        val hostId = state.hostId
-        if (hostId.isBlank()) return@intent
-        try {
-            configRepository.updateConfig { config ->
-                config.copy(viewer = config.viewer.setCompanionDeckLayout(hostId, layout))
-            }
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            postSideEffect(SessionSideEffect.ShowToast("Couldn’t save the deck layout. Try again."))
-        }
-    }
+    fun moveCompanionFavorite(favoriteKey: String, delta: Int) = deckPreferences.moveFavorite(favoriteKey, delta)
+
+    fun setCompanionDeckLayout(layout: CompanionDeckLayout) = deckPreferences.setLayout(layout)
 
     fun closeCompanionDeck() = intent {
         reduce { state.copy(companionDeckVisible = false) }
@@ -2777,391 +2724,23 @@ class SessionViewModel(
         }
     }
 
-    private var companionTextSequence = 0L
+    private val textController = com.lumina.ui.viewmodel.session.SessionTextController(
+        this,
+        { engine },
+        companionRequests,
+        ::dispatchLiteralInput,
+    )
 
-    /**
-     * Submit composed remote text through the session-owned pending bookkeeping
-     * (N03): the recovery record is RESERVED before the send — one atomic
-     * check-and-reserve step inside a single serialized intent — and the
-     * delivery result then transitions it. The companion route (`paste_text`)
-     * is acknowledged by the host's operation-id echo; the literal route has
-     * no application-level acknowledgment and stays sent-quiet — never shown
-     * as a failure.
-     *
-     * The submission contract is reject-first and asynchronous: [onDecided]
-     * receives null exactly once the record is RESERVED (the caller may clear
-     * its draft then, and not before), or the actionable reason when NOTHING
-     * was sent or recorded and the draft must survive. Every state-dependent
-     * check — input permission, route limits (companion wire limit, literal
-     * batch limit), destination binding, delivery-history capacity — runs
-     * inside that one intent, so two racing submissions can never both pass
-     * the capacity check and steal each other's slot, and a rejection never
-     * clears the draft.
-     */
-    fun submitSessionText(target: String, text: String, onDecided: (String?) -> Unit) {
-        if (text.isEmpty()) {
-            onDecided(null)
-            return
-        }
-        if (target.isBlank()) {
-            onDecided("No destination window is focused.")
-            return
-        }
-        intent {
-            if (!state.permissions.allowsInput()) {
-                onDecided("Typing is not allowed in this session right now.")
-                return@intent
-            }
-            val companionRoute = companionTextRouteAvailableIn(state)
-            val limitReason = if (companionRoute) companionTextLimitReason(text) else literalTextLimitReason(text)
-            if (limitReason != null) {
-                onDecided(limitReason)
-                return@intent
-            }
-            // Bind the paste to the focused-window identity the composer keyed
-            // this draft by, so the host can refuse a stale destination instead
-            // of delivering into whatever gained focus meanwhile. When the
-            // composer target names a companion window that is NOT the focused
-            // one anymore, REFUSE before accepting — never silently downgrade
-            // a bound draft to an unbound paste. (The "desktop" target was
-            // never bound to a window; it keeps the unbound behavior.)
-            val snapshot = state.companionSnapshot
-            val focusedAddress = snapshot?.windows?.firstOrNull { it.focused }?.address
-            val expectedTarget = focusedAddress?.takeIf { it == target }
-            val expectedGeneration = expectedTarget?.let { snapshot.generation.takeIf { generation -> generation > 0 } }
-            if (companionRoute && expectedTarget == null && target != DESKTOP_COMPOSER_TARGET) {
-                onDecided(staleDestinationReason(focusedAddress))
-                return@intent
-            }
-            // One atomic check-and-reserve inside this serialized intent: the
-            // recovery slot exists BEFORE anything is sent and before the
-            // composer is told it may clear the draft.
-            val opId = "text-${++companionTextSequence}"
-            val reservation = SessionTextSubmission(
-                opId,
-                text,
-                if (companionRoute) SessionTextRoute.COMPANION else SessionTextRoute.LITERAL,
-                SessionTextDeliveryState.Sending,
-                expectedTarget,
-                expectedGeneration,
-            )
-            when (val reserved = reserveTextSubmission(state.companionTextSubmissions, target, reservation)) {
-                is TextSubmissionReservation.Refused -> onDecided(reserved.reason)
-                is TextSubmissionReservation.Reserved -> {
-                    reduce { state.copy(companionTextSubmissions = reserved.records) }
-                    onDecided(null)
-                    if (companionRoute) {
-                        deliverCompanionText(target, text, opId, expectedTarget, expectedGeneration)
-                    } else {
-                        deliverLiteralText(target, text, opId)
-                    }
-                }
-            }
-        }
-    }
+    fun submitSessionText(target: String, text: String, onDecided: (String?) -> Unit) =
+        textController.submitSessionText(target, text, onDecided)
 
-    /**
-     * Retry/Send-again re-submits the recorded text with a NEW operation id,
-     * bound to the record's CAPTURED destination identity — never silently
-     * retargeted to the current focus. A record that was companion-target-
-     * bound REFUSES when the companion route is unavailable (the destination
-     * cannot be verified over the literal path, which would type into
-     * whatever is focused NOW); "send to the focused window" is a separate
-     * explicit action. Every refusal reports its reason through [onDecided]
-     * and keeps the record untouched; a capacity refusal keeps it too, since
-     * the replacement is reserved in the same serialized step that dismisses
-     * the old record.
-     */
-    fun retrySessionText(target: String, opId: String, onDecided: (String?) -> Unit) {
-        intent {
-            val record = state.companionTextSubmissions[target]?.firstOrNull { it.opId == opId }
-            if (record == null) {
-                onDecided("That message is no longer in the delivery history.")
-                return@intent
-            }
-            if (!state.permissions.allowsInput()) {
-                onDecided("Typing is not allowed in this session right now.")
-                return@intent
-            }
-            val companionRoute = companionTextRouteAvailableIn(state)
-            val overCompanion = record.route == SessionTextRoute.COMPANION && companionRoute
-            val rejection = when {
-                record.route == SessionTextRoute.COMPANION && record.expectedTarget != null && !companionRoute ->
-                    COMPANION_RETRY_ROUTE_UNAVAILABLE_REASON
+    fun retrySessionText(target: String, opId: String, onDecided: (String?) -> Unit) =
+        textController.retrySessionText(target, opId, onDecided)
 
-                overCompanion -> companionTextLimitReason(record.text)
-                else -> literalTextLimitReason(record.text)
-            }
-            if (rejection != null) {
-                onDecided(rejection)
-                return@intent
-            }
-            // The retry replaces its own record: dismissal, strict capacity
-            // check and reservation happen inside this one serialized intent.
-            val newOpId = "text-${++companionTextSequence}"
-            val replacement = if (overCompanion) {
-                record.copy(opId = newOpId, state = SessionTextDeliveryState.Sending)
-            } else {
-                SessionTextSubmission(newOpId, record.text, SessionTextRoute.LITERAL, SessionTextDeliveryState.Sending)
-            }
-            val afterRemoval = dismissTextSubmission(state.companionTextSubmissions, target, opId)
-            when (val reserved = reserveTextSubmission(afterRemoval, target, replacement)) {
-                is TextSubmissionReservation.Refused -> onDecided(reserved.reason)
-                is TextSubmissionReservation.Reserved -> {
-                    reduce { state.copy(companionTextSubmissions = reserved.records) }
-                    onDecided(null)
-                    if (overCompanion) {
-                        deliverCompanionText(target, record.text, newOpId, record.expectedTarget, record.expectedGeneration)
-                    } else {
-                        deliverLiteralText(target, record.text, newOpId)
-                    }
-                }
-            }
-        }
-    }
+    fun sendSessionTextToCurrentFocus(target: String, opId: String, onDecided: (String?) -> Unit) =
+        textController.sendSessionTextToCurrentFocus(target, opId, onDecided)
 
-    /**
-     * The EXPLICIT unbound opt-in: send one record's text into whatever is
-     * focused NOW, as a NEW unbound literal submission that replaces the
-     * record it was launched from. Retry never takes this path implicitly —
-     * a companion-bound record keeps its destination guarantee and refuses
-     * instead — so this is the only way a captured destination is traded for
-     * the current one, and the UI labels the action with that destination.
-     */
-    fun sendSessionTextToCurrentFocus(target: String, opId: String, onDecided: (String?) -> Unit) {
-        intent {
-            val record = state.companionTextSubmissions[target]?.firstOrNull { it.opId == opId }
-            if (record == null) {
-                onDecided("That message is no longer in the delivery history.")
-                return@intent
-            }
-            val rejection = when {
-                !state.permissions.allowsInput() -> "Typing is not allowed in this session right now."
-                else -> literalTextLimitReason(record.text)
-            }
-            if (rejection != null) {
-                onDecided(rejection)
-                return@intent
-            }
-            val newOpId = "text-${++companionTextSequence}"
-            val replacement = SessionTextSubmission(
-                newOpId,
-                record.text,
-                SessionTextRoute.LITERAL,
-                SessionTextDeliveryState.Sending,
-            )
-            val afterRemoval = dismissTextSubmission(state.companionTextSubmissions, target, opId)
-            when (val reserved = reserveTextSubmission(afterRemoval, target, replacement)) {
-                is TextSubmissionReservation.Refused -> onDecided(reserved.reason)
-                is TextSubmissionReservation.Reserved -> {
-                    reduce { state.copy(companionTextSubmissions = reserved.records) }
-                    onDecided(null)
-                    deliverLiteralText(target, record.text, newOpId)
-                }
-            }
-        }
-    }
-
-    /** Removes one submission record — Edit pulls its text back into the draft first. */
-    fun dismissSessionText(target: String, opId: String) = intent {
-        reduce {
-            state.copy(
-                companionTextSubmissions = dismissTextSubmission(state.companionTextSubmissions, target, opId),
-                // Remembered (bounded) so a settle racing this dismissal can
-                // never resurrect what the user deliberately removed.
-                dismissedTextOpIds = (state.dismissedTextOpIds + opId).toList().takeLast(32).toSet(),
-            )
-        }
-    }
-
-    private fun companionTextRouteAvailableIn(state: SessionUiState): Boolean = state.connectionStatus == ConnectionStatus.CONNECTED &&
-        !state.watchOnlyMode &&
-        state.companionErrorMessage == null &&
-        state.companionSnapshot?.supported == true &&
-        "paste_text" in state.companionSnapshot.capabilities
-
-    private suspend fun org.orbitmvi.orbit.syntax.Syntax<SessionUiState, SessionSideEffect>.deliverCompanionText(
-        target: String,
-        text: String,
-        opId: String,
-        expectedTarget: String?,
-        expectedGeneration: Long?,
-    ) {
-        val activeEngine = engine ?: run {
-            // The slot is already reserved: settle it honestly as failed.
-            failTextDelivery(target, opId, "The session is not connected.")
-            return
-        }
-        fun isCurrent() = engine === activeEngine && state.connectionStatus == ConnectionStatus.CONNECTED
-        // In-flight (reserved by the caller) before the send: the correlated
-        // host response settles it as Delivered (op-id echo), quiet-sent, or Failed.
-        companionRequests.action {
-            if (!isCurrent()) {
-                // The session changed under the reserved record: settle it
-                // instead of leaving a non-trimmable Sending row forever.
-                settleReservedText(
-                    target,
-                    opId,
-                    text,
-                    SessionTextRoute.COMPANION,
-                    SessionTextDeliveryState.Failed(SESSION_CHANGED_BEFORE_SEND_REASON),
-                )
-                return@action
-            }
-            val result = activeEngine.invokeDesktopActionCorrelated(
-                DesktopCompanionAction("paste_text", text).copy(
-                    actionId = opId,
-                    expectedTarget = expectedTarget,
-                    expectedTargetGeneration = expectedGeneration,
-                ),
-            )
-            if (!isCurrent()) {
-                // The result cannot be trusted against a replaced session —
-                // and the paste may have applied on the host.
-                settleReservedText(
-                    target,
-                    opId,
-                    text,
-                    SessionTextRoute.COMPANION,
-                    SessionTextDeliveryState.Failed(SESSION_CHANGED_DURING_SEND_REASON),
-                )
-                return@action
-            }
-            result
-                .onSuccess { correlated ->
-                    // Op-id matching: an acknowledgment settles exactly the
-                    // record it echoes; a late ack for one submission never
-                    // settles another.
-                    if (correlated.operationId == null || correlated.operationId == opId) {
-                        reduce {
-                            state.copy(
-                                companionSnapshot = correlated.snapshot.withNotificationContentConsent(state.notificationContentEnabled),
-                                companionTextSubmissions = acknowledgeTextSubmission(state.companionTextSubmissions, target, opId),
-                            )
-                        }
-                    } else {
-                        quietTextDelivery(target, opId)
-                    }
-                }.onFailure { error ->
-                    if (error is kotlinx.coroutines.CancellationException) throw error
-                    // A stale destination names the current target so the user
-                    // can re-target explicitly; a retry stays bound to the
-                    // record's captured target and never lands elsewhere silently.
-                    failTextDelivery(
-                        target,
-                        opId,
-                        if (error is DesktopCompanionStaleDestinationException) {
-                            staleDestinationReason(error.currentTarget)
-                        } else {
-                            error.message ?: "The text could not be delivered."
-                        },
-                    )
-                }
-        }
-    }
-
-    /**
-     * Deliver one reserved literal submission: the fire-and-forget transport
-     * has no application-level ack, so a drained batch settles sent-quiet; a
-     * dispatch that found no live route — or stopped mid-batch, leaving an
-     * UNCERTAIN outcome — settles FAILED, never a quiet success and never an
-     * automatic retry.
-     */
-    private suspend fun org.orbitmvi.orbit.syntax.Syntax<SessionUiState, SessionSideEffect>.deliverLiteralText(
-        target: String,
-        text: String,
-        opId: String,
-    ) {
-        val events = streamTextSubmission(text)
-        if (events.isEmpty()) {
-            // Unreachable through the reject-first gate (the literal limit is
-            // checked before anything is reserved); settle honestly regardless.
-            failTextDelivery(target, opId, literalTextLimitReason(text) ?: "The text could not be encoded for this transport.")
-            return
-        }
-        when (val dispatch = dispatchLiteralInput(events)) {
-            is LiteralInputDispatch.Sent -> settleReservedText(
-                target,
-                opId,
-                text,
-                SessionTextRoute.LITERAL,
-                SessionTextDeliveryState.SentUnacknowledged,
-            )
-
-            is LiteralInputDispatch.PartialSend -> settleReservedText(
-                target,
-                opId,
-                text,
-                SessionTextRoute.LITERAL,
-                SessionTextDeliveryState.Failed(
-                    "The text may have partially applied (${dispatch.delivered} of ${events.size} events: ${dispatch.reason}). " +
-                        "Sending again may duplicate it.",
-                ),
-            )
-
-            is LiteralInputDispatch.Failed -> settleReservedText(
-                target,
-                opId,
-                text,
-                SessionTextRoute.LITERAL,
-                SessionTextDeliveryState.Failed(dispatch.reason),
-            )
-        }
-    }
-
-    /**
-     * Settle one reserved literal record with its honest outcome. If the
-     * history was wiped mid-delivery (auto-reconnect resets it while the
-     * dispatch was suspended), the cleared draft left this record as the ONLY
-     * copy of the text: re-insert it with the outcome instead of losing it.
-     */
-    private suspend fun org.orbitmvi.orbit.syntax.Syntax<SessionUiState, SessionSideEffect>.settleReservedText(
-        target: String,
-        opId: String,
-        text: String,
-        route: SessionTextRoute,
-        delivery: SessionTextDeliveryState,
-    ) {
-        // One pure step against live state: transition the tracked record, or
-        // restore it after a history wipe (the cleared draft left this record
-        // as the only copy of the text), or respect an explicit user discard.
-        reduce {
-            state.copy(
-                companionTextSubmissions = settleReservedTextSubmission(
-                    state.companionTextSubmissions,
-                    state.dismissedTextOpIds,
-                    target,
-                    SessionTextSubmission(opId, text, route, delivery),
-                    delivery is SessionTextDeliveryState.SentUnacknowledged,
-                ),
-            )
-        }
-    }
-
-    /** Settle one reserved in-flight record as sent-quiet (no application-level ack exists). */
-    private suspend fun org.orbitmvi.orbit.syntax.Syntax<SessionUiState, SessionSideEffect>.quietTextDelivery(
-        target: String,
-        opId: String,
-    ) {
-        reduce {
-            state.copy(
-                companionTextSubmissions = markTextSentUnacknowledged(state.companionTextSubmissions, target, opId),
-            )
-        }
-    }
-
-    /** Settle one reserved record as FAILED with [reason] — the text stays user-owned in the record. */
-    private suspend fun org.orbitmvi.orbit.syntax.Syntax<SessionUiState, SessionSideEffect>.failTextDelivery(
-        target: String,
-        opId: String,
-        reason: String,
-    ) {
-        reduce {
-            state.copy(
-                companionTextSubmissions = failTextSubmission(state.companionTextSubmissions, target, opId, reason),
-            )
-        }
-    }
+    fun dismissSessionText(target: String, opId: String) = textController.dismissSessionText(target, opId)
 
     private var companionPreviewSequence = 0L
 
@@ -3504,39 +3083,26 @@ class SessionViewModel(
 
     fun sendTrackpadTap() = intent {
         sendVideoPointerBatch(
-            state.trackpadCursorX,
-            state.trackpadCursorY,
+            trackpadCursorFlow.value.x,
+            trackpadCursorFlow.value.y,
             listOf(SunshineInputEvent.Button(0, true), SunshineInputEvent.Button(0, false)),
         )
     }
 
     fun sendTrackpadDrag(deltaX: Float, deltaY: Float, canvasWidth: Float, canvasHeight: Float) = intent {
-        if (sessionBackgrounded || state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
-        val frame = frameSink.value ?: return@intent
-        val drag =
-            sessionInput.trackpadDragResult(
-                cursorX = state.trackpadCursorX,
-                cursorY = state.trackpadCursorY,
-                deltaX = deltaX,
-                deltaY = deltaY,
-                canvasWidth = canvasWidth,
-                canvasHeight = canvasHeight,
-                frame = frame,
-            ) ?: return@intent
-        val (point, norm) = drag
-        lastTrackpadMoveMs = kotlin.time.Clock.System.now().toEpochMilliseconds()
-        reduce {
-            state.copy(
-                trackpadCursorX = norm.first,
-                trackpadCursorY = norm.second,
-            )
+        if (sessionBackgrounded ||
+            state.connectionStatus != ConnectionStatus.CONNECTED ||
+            state.watchOnlyMode ||
+            !state.permissions.allowsInput()
+        ) {
+            return@intent
         }
-        sessionInput.sendEvent(engine, InputEvent.MouseMove(point.x, point.y, frame.width, frame.height), state.permissions)
+        val frame = frameSink.value ?: return@intent
+        val event = pointerController.drag(deltaX, deltaY, canvasWidth, canvasHeight, frame) ?: return@intent
+        sessionInput.sendEvent(engine, event, state.permissions)
     }
 
     fun togglePointerMode() = viewportController.togglePointerMode()
-
-    private var lastTrackpadMoveMs = 0L
 
     /**
      * One pointer, whoever moves it (as in Chrome Remote Desktop): when the computer's own
@@ -3547,11 +3113,7 @@ class SessionViewModel(
         if (!cursor.visible || cursor.x !in 0f..1f || cursor.y !in 0f..1f) return@intent
         // The docked trackpad sends through the literal route; it starts from the real pointer too.
         literalInputDispatcher.followRealPointer(cursor.x, cursor.y)
-        if (kotlin.time.Clock.System.now().toEpochMilliseconds() - lastTrackpadMoveMs < 400) return@intent
-        if (kotlin.math.abs(cursor.x - state.trackpadCursorX) < 0.002f && kotlin.math.abs(cursor.y - state.trackpadCursorY) < 0.002f) {
-            return@intent
-        }
-        reduce { state.copy(trackpadCursorX = cursor.x, trackpadCursorY = cursor.y) }
+        pointerController.followRemote(cursor.x, cursor.y)
     }
 
     fun toggleKeyboardSheet() = intent {
@@ -3849,108 +3411,3 @@ class SessionViewModel(
         }
     }
 }
-
-/**
- * User-friendly connection-failure copy. Classification itself lives in the engine's
- * single sniffer ([RustBridgeErrorMapping.classify]); this only maps the resulting
- * [ConnectionFailureKind] to the actionable messages surfaced via
- * [SessionUiState.errorMessage].
- */
-internal fun classifyConnectionError(error: Throwable): String {
-    if (error is com.lumina.engine.runtime.RuntimeIdentityGateException) return ConnectionErrorMessages.APP_UPDATE_REQUIRED
-    (error as? RouteResolutionException)?.detail?.let { return it }
-    return when (RustBridgeErrorMapping.classify(error)) {
-        ConnectionFailureKind.Auth -> ConnectionErrorMessages.AUTH_FAILED
-        ConnectionFailureKind.Relay -> ConnectionErrorMessages.RELAY_ERROR
-        ConnectionFailureKind.Timeout -> ConnectionErrorMessages.NETWORK_TIMEOUT
-        ConnectionFailureKind.Refused -> ConnectionErrorMessages.CONNECTION_REFUSED
-        ConnectionFailureKind.HostNotFound -> ConnectionErrorMessages.HOST_NOT_FOUND
-        is ConnectionFailureKind.Negotiation -> (error as? com.lumina.engine.rust.FfiException)?.message
-            ?.takeIf(String::isNotBlank) ?: "Video settings are incompatible. Update the host and try again."
-        // Unsupported certificates, unreachable routes and generic transport blips
-        // have no dedicated copy — they read as a plain "couldn't connect".
-        ConnectionFailureKind.Unsupported,
-        ConnectionFailureKind.Unreachable,
-        ConnectionFailureKind.Transient,
-        is ConnectionFailureKind.Unknown,
-        -> ConnectionErrorMessages.GENERIC
-    }
-}
-
-internal fun sunshinePreferredCodec(serverFlags: UInt, decoderCodecs: Set<String>): String? {
-    val advertised = buildSet {
-        if ((serverFlags and 0x0001_0000u) != 0u) add("av1")
-        if ((serverFlags and 0x0000_0100u) != 0u) add("hevc")
-        if ((serverFlags and 0x0000_0001u) != 0u) add("h264")
-    }
-    return listOf("av1", "hevc", "h264").firstOrNull { it in advertised && it in decoderCodecs }
-}
-
-internal object ConnectionErrorMessages {
-    const val APP_UPDATE_REQUIRED = "Update or reinstall Lumina, then try again."
-    const val HOST_NOT_FOUND = "Host not found — check the address and try again"
-    const val CONNECTION_REFUSED = "Connection refused — is Lumina running on the remote computer?"
-    const val AUTH_FAILED = "Authentication failed — check your password"
-    const val NETWORK_TIMEOUT = "Network timeout — check your internet connection"
-    const val RELAY_ERROR = "Couldn’t reach the connection server. It may be down; try again in a moment."
-    const val GENERIC = "Couldn’t connect. Check that the other device is online."
-}
-
-/**
- * A typed address worth asking Sunshine about: a bare host name or IP, or one on Sunshine's
- * own port. Paired computers, VNC/RDP endpoints and other ports are left alone.
- */
-internal fun plainSunshineCandidate(hostId: String): String? {
-    val value = hostId.trim()
-    if (value.isEmpty() || "://" in value || value.startsWith("cert_") || value.any { it.isWhitespace() || it == '/' }) return null
-    if (value.startsWith('[')) return value.takeIf { it.endsWith(']') }
-    return when (value.count { it == ':' }) {
-        0 -> value
-        // Sunshine's ports, including its web page (47990) that people often copy.
-        1 -> value.substringBefore(':').takeIf { value.substringAfter(':') in setOf("47984", "47989", "47990", "48010") }
-        else -> null
-    }
-}
-
-/**
- * The N06 consent gate, applied where companion snapshots cross into UI state:
- * without per-computer consent, every notification's summary and body are
- * replaced with empty strings BEFORE any reducer-surfaced UI can see them.
- * Ids and app names stay (so the indicator's count and the inbox's app rows
- * keep working), and a snapshot with nothing to strip is returned as-is.
- */
-internal fun DesktopCompanionSnapshot.withoutNotificationContent(): DesktopCompanionSnapshot =
-    if (notifications.none { it.summary.isNotBlank() || it.body.isNotBlank() }) {
-        this
-    } else {
-        copy(notifications = notifications.map { it.copy(summary = "", body = "") })
-    }
-
-/** [withoutNotificationContent] unless consent was given; the snapshot boundary every reduce applies. */
-internal fun DesktopCompanionSnapshot.withNotificationContentConsent(contentEnabled: Boolean): DesktopCompanionSnapshot =
-    if (contentEnabled) this else withoutNotificationContent()
-
-/**
- * Video starts ON only for a genuinely new session — a different host, or the
- * session kind flipping between companion and full (RVW-D). Reconnect attempts
- * and retries of the same session keep the person's explicit choice, so video
- * turned off stays off across a reconnect until they turn it back on (the
- * stream start path no-ops while sunshineVideoEnabled is false).
- */
-internal fun nextSunshineVideoEnabled(
-    previousValue: Boolean,
-    previousHostId: String,
-    nextHostId: String,
-    previousCompanionMode: Boolean,
-    nextCompanionMode: Boolean,
-    reconnecting: Boolean,
-): Boolean = if (reconnecting || (previousHostId == nextHostId && previousCompanionMode == nextCompanionMode)) {
-    previousValue
-} else {
-    true
-}
-
-/** A Lumina host that hasn't paired with this device; the connect dialog explains how. */
-internal const val NOT_PAIRED_MESSAGE =
-    "This computer hasn’t paired with this device yet. On it, click Lumina in the bar, turn sharing on, " +
-        "and scan the code with your phone’s camera. You only do this once."

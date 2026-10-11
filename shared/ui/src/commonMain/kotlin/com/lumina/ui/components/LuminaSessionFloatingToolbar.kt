@@ -37,6 +37,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lumina.domain.model.RemotePointerMode
+import com.lumina.ui.res.*
+import org.jetbrains.compose.resources.stringResource
 
 private enum class SessionToolGroup(val title: String) {
     Input("Input"),
@@ -405,7 +407,11 @@ private fun SessionToolsPanel(actions: List<SessionOverflowAction>, onDismiss: (
     val groups = actions.groupBy { it.group }.entries.sortedBy { it.key }.map { it.key to it.value }
     DialogHostConstraints { hostWidth, _ ->
         val twoColumns = hostWidth >= 760.dp
-        LuminaConnectionDialog(title = "Session", onDismiss = onDismiss, maxPanelWidth = if (twoColumns) 720.dp else 440.dp) {
+        LuminaConnectionDialog(
+            title = stringResource(Res.string.ui_session_f7f199),
+            onDismiss = onDismiss,
+            maxPanelWidth = if (twoColumns) 720.dp else 440.dp,
+        ) {
             if (twoColumns) {
                 // Each group goes to the shorter column so the panel fits without scrolling.
                 val left = mutableListOf<Pair<SessionToolGroup, List<SessionOverflowAction>>>()
@@ -491,7 +497,7 @@ private fun SessionToolGroupSection(group: SessionToolGroup, items: List<Session
                     }
                     if (action.selected) {
                         Text(
-                            "On",
+                            stringResource(Res.string.ui_on_130011),
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                             color = MaterialTheme.colorScheme.primary,
                         )

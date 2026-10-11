@@ -14,16 +14,15 @@
 //! every transport channel derives a fresh unique key.
 
 use crate::errors::LuminaFfiError;
-use chacha20poly1305::{
-    aead::{Aead, Generate, KeyInit},
-    ChaCha20Poly1305, Key, Nonce,
-};
 
 /// Required key length: a raw 256-bit device-bound key (see Kotlin `DeviceKey`).
+#[cfg(test)]
 const KEY_LEN: usize = 32;
 /// XChaCha/ChaCha20-Poly1305 nonce length.
+#[cfg(test)]
 const NONCE_LEN: usize = 12;
 /// Poly1305 authentication tag length.
+#[cfg(test)]
 const TAG_LEN: usize = 16;
 
 /// Seal `plaintext` under the 32-byte `key`, returning
@@ -33,36 +32,18 @@ const TAG_LEN: usize = 16;
 /// yields distinct ciphertexts and never reuses a (key, nonce) pair.
 #[uniffi::export]
 pub fn secret_seal(key: Vec<u8>, plaintext: Vec<u8>) -> Result<Vec<u8>, LuminaFfiError> {
-    if key.len() != KEY_LEN {
-        return Err(LuminaFfiError::Crypto);
-    }
-    let cipher = ChaCha20Poly1305::new(&Key::try_from(&key).expect("key length checked"));
-    // Nonce::generate samples the ambient OS RNG — a unique 96-bit nonce per record.
-    let nonce = Nonce::generate();
-    let sealed = cipher
-        .encrypt(&nonce, plaintext.as_ref())
-        .map_err(|_| LuminaFfiError::Crypto)?;
-    let mut out = Vec::with_capacity(NONCE_LEN + sealed.len());
-    out.extend_from_slice(&nonce);
-    out.extend_from_slice(&sealed);
-    Ok(out)
+    lumina_crypto::vault::seal(&key, &plaintext).map_err(|_| LuminaFfiError::Crypto)
 }
 
 /// Open a blob produced by [`secret_seal`]: `nonce(12) || ciphertext + tag(16)`.
 ///
 /// Returns [`LuminaFfiError::Crypto`] on a bad key, a truncated blob, or any
 /// authentication-tag mismatch (tampering / wrong key). The Kotlin wrapper turns
-/// that into `null` so callers can fall back to a migration / plaintext path.
+/// only this authentication failure into `null`; operational failures remain
+/// retryable and new tagged records never select another cipher.
 #[uniffi::export]
 pub fn secret_open(key: Vec<u8>, ciphertext: Vec<u8>) -> Result<Vec<u8>, LuminaFfiError> {
-    if key.len() != KEY_LEN || ciphertext.len() < NONCE_LEN + TAG_LEN {
-        return Err(LuminaFfiError::Crypto);
-    }
-    let cipher = ChaCha20Poly1305::new(&Key::try_from(&key).expect("key length checked"));
-    let nonce = Nonce::try_from(&ciphertext[..NONCE_LEN]).expect("nonce length checked");
-    cipher
-        .decrypt(&nonce, &ciphertext[NONCE_LEN..])
-        .map_err(|_| LuminaFfiError::Crypto)
+    lumina_crypto::vault::open(&key, &ciphertext).map_err(|_| LuminaFfiError::Crypto)
 }
 
 #[cfg(test)]

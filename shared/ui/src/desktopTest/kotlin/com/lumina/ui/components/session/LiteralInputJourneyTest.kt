@@ -1,5 +1,7 @@
 package com.lumina.ui.components.session
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
@@ -38,6 +40,7 @@ class LiteralInputJourneyTest {
     @Test fun companionVideoOffClickAndKeypressReachTheSessionConnectionWithoutStartingVideo() {
         val sessionBatches = mutableListOf<List<SunshineInputEvent>>()
         var videoStartAttempts = 0
+        var keyboardRequest by androidx.compose.runtime.mutableIntStateOf(0)
         val scene = ImageComposeScene(390, 844, Density(1f)) {
             LuminaTheme(darkTheme = true) {
                 CompanionLiveRemote(
@@ -51,7 +54,7 @@ class LiteralInputJourneyTest {
                     host = "computer.local", error = null,
                     onRetry = { videoStartAttempts++ }, onPair = { videoStartAttempts++ }, onCancelPair = {},
                     onEnableVideo = { videoStartAttempts++ },
-                    mode = SunshinePointerMode.Touch, fitRequest = 0,
+                    mode = SunshinePointerMode.Touch, fitRequest = 0, keyboardRequest = keyboardRequest,
                 )
             }
         }
@@ -87,10 +90,16 @@ class LiteralInputJourneyTest {
             )
 
             // The keypress: open the keyboard, press the Enter accessory.
-            scene.nodes().single { it.hasText("Keyboard") && it.config.getOrNull(SemanticsActions.OnClick) != null }
-                .config[SemanticsActions.OnClick].action!!.invoke()
+            keyboardRequest++
             scene.draw()
-            scene.nodes().single { it.hasText("↵") && it.config.getOrNull(SemanticsActions.OnClick) != null }
+            scene.nodes().single {
+                descendants(it).any { child ->
+                    child.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Enter") ==
+                        true ||
+                        child.hasText("↵")
+                } &&
+                    it.config.getOrNull(SemanticsActions.OnClick) != null
+            }
                 .config[SemanticsActions.OnClick].action!!.invoke()
             scene.draw()
             assertEquals(

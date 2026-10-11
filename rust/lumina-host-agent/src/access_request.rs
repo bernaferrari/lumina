@@ -58,15 +58,6 @@ pub fn configure(
     });
 }
 
-/// Six verification digits, matching the apps and Omarchy panel. TLS still pins
-/// the complete certificate fingerprint; this code is only the visual check.
-pub fn security_code(certificate: &[u8]) -> String {
-    let hex = lumina_crypto::cert_fingerprint_hex(certificate);
-    let value = u64::from_str_radix(&hex[..10], 16).unwrap_or(0) % 1_000_000;
-    let digits = format!("{value:06}");
-    format!("{} {}", &digits[..3], &digits[3..])
-}
-
 /// Replays the message read to tell an access request from a handshake.
 pub struct Peeked<'a> {
     pub first: Option<ControlMessage>,
@@ -137,6 +128,7 @@ pub async fn handle(
     control: &mut ControlStream,
     message: ControlMessage,
     remote: SocketAddr,
+    verification_hex: &str,
 ) -> Result<()> {
     let refuse = |host_name: String, message: &str| AccessDecisionPayload {
         granted: false,
@@ -171,7 +163,13 @@ pub async fn handle(
         return reply(control, &refuse(settings.host_name.clone(), why)).await;
     }
     info!("{name} at {} asks to connect", remote.ip());
-    let code = security_code(&settings.certificate);
+    let code = verification_hex[..16]
+        .to_uppercase()
+        .as_bytes()
+        .chunks(4)
+        .map(|chunk| std::str::from_utf8(chunk).unwrap())
+        .collect::<Vec<_>>()
+        .join(" ");
     // The device can withdraw the question (or vanish); then it leaves the screen at once.
     let mut withdrew = false;
     let answer = tokio::select! {
@@ -189,30 +187,32 @@ pub async fn handle(
         let _ = std::fs::remove_file(question_path(&sharing));
         let _ = std::fs::remove_file(answer_path(&sharing));
     }
-    finished(remote.ip(), answer == Some(false));
+    finished(remote.ip(), answer.as_ref().is_some_and(Vec::is_empty));
     if withdrew {
         info!("{name} withdrew its request");
         return Ok(());
     }
     let decision = match answer {
-        Some(true) => match enroll(settings, &name) {
-            Ok((device_id, credential)) => AccessDecisionPayload {
-                granted: true,
-                credential: Some(credential),
-                device_id: Some(device_id),
-                scopes: settings.scopes.clone(),
-                host_name: settings.host_name.clone(),
-                message: None,
-            },
-            Err(error) => {
-                warn!("couldn't pair {name}: {error}");
-                refuse(
-                    settings.host_name.clone(),
-                    "Allowed, but this computer couldn't save the pairing.",
-                )
+        Some(ref approved_scopes) if !approved_scopes.is_empty() => {
+            match enroll(settings, &name, approved_scopes) {
+                Ok((device_id, credential, scopes)) => AccessDecisionPayload {
+                    granted: true,
+                    credential: Some(credential),
+                    device_id: Some(device_id),
+                    scopes,
+                    host_name: settings.host_name.clone(),
+                    message: None,
+                },
+                Err(error) => {
+                    warn!("couldn't pair {name}: {error}");
+                    refuse(
+                        settings.host_name.clone(),
+                        "Allowed, but this computer couldn't save the pairing.",
+                    )
+                }
             }
-        },
-        Some(false) => refuse(
+        }
+        Some(_) => refuse(
             settings.host_name.clone(),
             &format!("Declined on {}.", settings.host_name),
         ),
@@ -241,7 +241,11 @@ async fn reply(control: &mut ControlStream, decision: &AccessDecisionPayload) ->
     Ok(())
 }
 
-fn enroll(settings: &Settings, name: &str) -> anyhow::Result<(String, String)> {
+fn enroll(
+    settings: &Settings,
+    name: &str,
+    approved: &[String],
+) -> anyhow::Result<(String, String, Vec<String>)> {
     let credential = crate::generate_device_credential()?;
     let device_id = format!(
         "viewer-{}",
@@ -252,9 +256,15 @@ fn enroll(settings: &Settings, name: &str) -> anyhow::Result<(String, String)> {
         &settings.certificate,
         None,
     )?;
-    store.enroll(&device_id, name, &credential, &settings.scopes)?;
+    let scopes: Vec<_> = settings
+        .scopes
+        .iter()
+        .filter(|scope| approved.contains(scope))
+        .cloned()
+        .collect();
+    store.enroll(&device_id, name, &credential, &scopes)?;
     crate::device_activity::name_device(&settings.trust_store, &device_id, name);
-    Ok((device_id, credential))
+    Ok((device_id, credential, scopes))
 }
 
 /// Printable, single line, bounded, and safe inside a notification or an AppleScript string.
@@ -284,6 +294,8 @@ pub struct PendingQuestion {
 pub struct Answer {
     pub id: String,
     pub allow: bool,
+    #[serde(default)]
+    pub view_only: bool,
 }
 
 /// Next to the trust store's folder: `<sharing>/access-question.json` and `access-answer.json`.
@@ -314,7 +326,20 @@ fn sharing_dir() -> Option<PathBuf> {
 
 /// Some(true) allowed, Some(false) declined, None when nobody answered in time.
 /// Every way to answer races: the Lumina panel (and `share answer`), and the system prompt.
-async fn ask_person(name: &str, from: IpAddr, code: &str) -> Option<bool> {
+fn approval_scopes(allow: bool, view_only: bool) -> Vec<String> {
+    if !allow {
+        return Vec::new();
+    }
+    if view_only {
+        return vec!["view".into()];
+    }
+    ["view", "input", "clipboard"]
+        .into_iter()
+        .map(String::from)
+        .collect()
+}
+
+async fn ask_person(name: &str, from: IpAddr, code: &str) -> Option<Vec<String>> {
     let sharing = sharing_dir()?;
     let id = crate::generate_device_credential()
         .ok()?
@@ -340,7 +365,7 @@ async fn ask_person(name: &str, from: IpAddr, code: &str) -> Option<bool> {
                 .and_then(|bytes| serde_json::from_slice::<Answer>(&bytes).ok())
                 .filter(|answer| answer.id == id)
             {
-                return answer.allow;
+                return approval_scopes(answer.allow, answer.view_only);
             }
         }
     };
@@ -418,7 +443,7 @@ async fn run_shell_command(mut command: tokio::process::Command) -> bool {
     )
 }
 
-async fn system_prompt(name: &str, code: &str) -> Option<bool> {
+async fn system_prompt(name: &str, code: &str) -> Option<Vec<String>> {
     let title = format!("{name} wants to connect");
     let body = format!("Code: {code}\nAllow only if it matches your device.");
     #[cfg(target_os = "linux")]
@@ -433,7 +458,8 @@ async fn system_prompt(name: &str, code: &str) -> Option<bool> {
             "--transient",
             &format!("--expire-time={}", ANSWER_WINDOW.as_millis()),
             "--wait",
-            "--action=allow=Allow",
+            "--action=view=View only",
+            "--action=allow=Allow control",
             "--action=deny=Decline",
             &title,
             &body,
@@ -443,7 +469,7 @@ async fn system_prompt(name: &str, code: &str) -> Option<bool> {
     #[cfg(target_os = "macos")]
     let command = {
         let script = format!(
-            "display dialog \"{body}\" with title \"{title}\" buttons {{\"Decline\", \"Allow\"}} default button \"Allow\" giving up after {}",
+            "display dialog \"{body}\" with title \"{title}\" buttons {{\"Decline\", \"View only\", \"Allow control\"}} default button \"Decline\" giving up after {}",
             ANSWER_WINDOW.as_secs()
         );
         let mut command = tokio::process::Command::new("osascript");
@@ -464,10 +490,13 @@ async fn system_prompt(name: &str, code: &str) -> Option<bool> {
             .stderr(std::process::Stdio::null());
         let output = command.output().await.ok()?;
         let said = String::from_utf8_lossy(&output.stdout);
+        if said.contains("view") || said.contains("button returned:View only") {
+            return Some(approval_scopes(true, true));
+        }
         if said.contains("allow") || said.contains("button returned:Allow") {
-            Some(true)
+            Some(approval_scopes(true, false))
         } else if said.contains("deny") || said.contains("button returned:Decline") {
-            Some(false)
+            Some(Vec::new())
         } else {
             None
         }
@@ -479,12 +508,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn code_matches_the_apps() {
-        // Same rule as Kotlin formatFingerprint and the Omarchy panel: first ten hex digits.
-        let code = security_code(b"certificate");
-        assert_eq!(code, "422 920");
-        assert_eq!(code.len(), 7);
-        assert!(code.chars().all(|c| c.is_ascii_digit() || c == ' '));
+    fn approval_grants_only_the_selected_control_permissions() {
+        assert!(approval_scopes(false, false).is_empty());
+        assert_eq!(approval_scopes(true, true), vec!["view"]);
+        assert_eq!(
+            approval_scopes(true, false),
+            vec!["view", "input", "clipboard"]
+        );
     }
 
     #[test]

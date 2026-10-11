@@ -36,6 +36,8 @@ import com.lumina.ui.components.LuminaOmarchyBackdrop
 import com.lumina.ui.components.LuminaRenameHostDialog
 import com.lumina.ui.components.home.ComputerSearchDialog
 import com.lumina.ui.components.home.ComputerSearchEntry
+import com.lumina.ui.components.home.FloatingAddComputerButton
+import com.lumina.ui.components.home.HomeAddPlacement
 import com.lumina.ui.components.home.LauncherKind
 import com.lumina.ui.components.home.LuminaHomeBar
 import com.lumina.ui.components.home.OmarchyHome
@@ -56,11 +58,9 @@ import com.lumina.ui.platform.ReceivedFilesHistory
 import com.lumina.ui.platform.SessionRecording
 import com.lumina.ui.platform.TrackInteractionSurface
 import com.lumina.ui.platform.canRevealReceivedFiles
-import com.lumina.ui.platform.listSessionRecordings
-import com.lumina.ui.components.home.FloatingAddComputerButton
-import com.lumina.ui.components.home.HomeAddPlacement
 import com.lumina.ui.platform.floatingAddOnCompact
 import com.lumina.ui.platform.hostSharingAvailable
+import com.lumina.ui.platform.listSessionRecordings
 import com.lumina.ui.platform.requestHostOnboarding
 import com.lumina.ui.platform.shareThisDeviceLabel
 import com.lumina.ui.platform.showReceivedFiles
@@ -75,6 +75,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
 
 @Composable
@@ -87,7 +88,7 @@ private fun AndroidShareOnboarding(onDismiss: () -> Unit) {
         onConfirm = onDismiss,
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Grant screen capture and remote-control access, then start sharing.")
+            Text(stringResource(Res.string.ui_grant_screen_capture_and_remote_control_acces_96fa00))
             HostModeButton(modifier = Modifier.fillMaxWidth())
         }
     }
@@ -301,7 +302,7 @@ fun HomeScreen(
                 pendingDeleteVncId = null
             },
         ) {
-            Text("This removes the saved VNC connection and its stored credentials.")
+            Text(stringResource(Res.string.ui_this_removes_the_saved_vnc_connection_and_its_0486e3))
         }
     }
 
@@ -317,7 +318,7 @@ fun HomeScreen(
                 pendingDeleteRdpId = null
             },
         ) {
-            Text("This removes the saved RDP connection and its stored credentials.")
+            Text(stringResource(Res.string.ui_this_removes_the_saved_rdp_connection_and_its_cab35c))
         }
     }
 
@@ -333,7 +334,7 @@ fun HomeScreen(
                 pendingDeleteHostId = null
             },
         ) {
-            Text("This removes the computer and its stored credentials from this device.")
+            Text(stringResource(Res.string.ui_this_removes_the_computer_and_its_stored_cred_5946b7))
         }
     }
 
@@ -346,7 +347,7 @@ fun HomeScreen(
             onDismiss = { viewModel.clearPendingInvitation() },
         ) {
             Text("Connection server: ${invitation.relayUrl ?: state.relayUrl ?: "none"}")
-            Text("Only connect if you recognize this invitation. Access codes may expire.")
+            Text(stringResource(Res.string.ui_only_connect_if_you_recognize_this_invitation_668bae))
         }
     }
 
@@ -504,7 +505,11 @@ fun HomeScreen(
                 // buttons below), wearing Liquid Glass; its taps arrive as commands.
                 val native = com.lumina.ui.navigation.LocalNativeNavigation.current
                 val invitationAvailable = !state.relayUrl.isNullOrBlank() && !state.relayDeviceId.isNullOrBlank()
-                val receivedAvailable = !(receivedFiles.isEmpty() && receivedRecovery.pendingCount == 0 && receivedRecovery.retryableCount == 0)
+                val receivedAvailable = !(
+                    receivedFiles.isEmpty() &&
+                        receivedRecovery.pendingCount == 0 &&
+                        receivedRecovery.retryableCount == 0
+                    )
                 if (native != null) {
                     LaunchedEffect(native, receivedAvailable, invitationAvailable) {
                         native.onHomeExtras(receivedAvailable, invitationAvailable)
@@ -512,7 +517,6 @@ fun HomeScreen(
                     LaunchedEffect(native) {
                         native.homeCommands.collect { command ->
                             when (command) {
-                                com.lumina.ui.navigation.HomeToolbarCommand.SHARE -> shareThisComputer()
                                 com.lumina.ui.navigation.HomeToolbarCommand.ADD -> openAddComputer()
                                 com.lumina.ui.navigation.HomeToolbarCommand.SETTINGS -> onOpenSettings()
                                 com.lumina.ui.navigation.HomeToolbarCommand.RECEIVED_FILES -> receivedFilesOpen = true
@@ -697,34 +701,35 @@ fun HomeScreen(
 }
 
 /** What the launcher can do besides connecting: the home screen's own actions. */
-private fun homeLauncherActions(onAdd: () -> Unit, onShare: (() -> Unit)?, onSettings: () -> Unit): List<ComputerSearchEntry> = listOfNotNull(
-    ComputerSearchEntry(
-        "action:add",
-        "Add computer",
-        "Nearby, by address, or set one up",
-        LauncherKind.Action,
-        OmarchyHomeIcons.Add,
-        onConnect = onAdd,
-    ),
-    onShare?.let { share ->
+private fun homeLauncherActions(onAdd: () -> Unit, onShare: (() -> Unit)?, onSettings: () -> Unit): List<ComputerSearchEntry> =
+    listOfNotNull(
         ComputerSearchEntry(
-            "action:share",
-            shareThisDeviceLabel(),
-            "Let another device connect here",
+            "action:add",
+            "Add computer",
+            "Nearby, by address, or set one up",
             LauncherKind.Action,
-            OmarchyHomeIcons.Upload,
-            onConnect = share,
-        )
-    },
-    ComputerSearchEntry(
-        "action:settings",
-        "Settings",
-        "Appearance, connections, picture and privacy",
-        LauncherKind.Action,
-        OmarchyHomeIcons.Settings,
-        onConnect = onSettings,
-    ),
-)
+            OmarchyHomeIcons.Add,
+            onConnect = onAdd,
+        ),
+        onShare?.let { share ->
+            ComputerSearchEntry(
+                "action:share",
+                shareThisDeviceLabel(),
+                "Let another device connect here",
+                LauncherKind.Action,
+                OmarchyHomeIcons.Upload,
+                onConnect = share,
+            )
+        },
+        ComputerSearchEntry(
+            "action:settings",
+            "Settings",
+            "Appearance, connections, picture and privacy",
+            LauncherKind.Action,
+            OmarchyHomeIcons.Settings,
+            onConnect = onSettings,
+        ),
+    )
 
 /** Every Omarchy theme, plus Automatic; choosing one applies it at once, like `omarchy-theme-set`. */
 private fun homeLauncherThemes(accent: String, mode: String, apply: (accent: String, mode: String) -> Unit): List<ComputerSearchEntry> =

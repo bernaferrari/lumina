@@ -381,7 +381,11 @@ class ReceivedFilesHistoryTest {
                 val admitted = history.entries.value.single()
                 reopenFailure = FfiException("Retained receipt temporarily unavailable", code = code)
                 history.save("a").join()
-                assertEquals(listOf(admitted), history.entries.value, "Unavailable $code must preserve the exact admitted receipt")
+                assertEquals(
+                    listOf(admitted.copy(receiptUnavailable = true)),
+                    history.entries.value,
+                    "Unavailable $code must preserve receipt identity and metadata while allowing retry",
+                )
                 assertTrue(receipts.forgotten.isEmpty(), "Unavailable $code cannot trigger Forget")
                 assertEquals(0, exports.get(), "A failed reopen cannot authorize an export")
                 assertTrue(history.exportingTokens.value.isEmpty())

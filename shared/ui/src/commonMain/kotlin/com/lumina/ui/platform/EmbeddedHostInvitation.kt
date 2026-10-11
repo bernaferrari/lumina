@@ -28,6 +28,7 @@ import com.lumina.ui.components.LuminaDialogText
 import com.lumina.ui.components.OmarchyButton
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.relay.RelayHostSessionWatcher
+import com.lumina.ui.res.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -38,6 +39,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
 import kotlin.io.encoding.Base64
 import kotlin.time.Clock
@@ -62,12 +64,12 @@ internal fun EmbeddedHostInvitationButton(viewOnly: Boolean = false) {
         OmarchyButton(onClick = {
             visible = true
             error = null
-        }, modifier = Modifier.fillMaxWidth()) { Text("Invite a viewer") }
+        }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(Res.string.ui_invite_a_viewer_b1f2a8)) }
         relayError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
     }
     if (!visible) return
     LuminaConnectionDialog(
-        title = "Invite a viewer",
+        title = stringResource(Res.string.ui_invite_a_viewer_b1f2a8),
         onDismiss = { visible = false },
         busy = busy,
         footer = {
@@ -119,15 +121,19 @@ internal fun EmbeddedHostInvitationButton(viewOnly: Boolean = false) {
             ) { Text(if (busy) "Preparing…" else "Copy invitation") }
         },
     ) {
-        LuminaDialogText("On the other device, choose Add computer → Address or invitation, then paste the invitation.")
+        LuminaDialogText(stringResource(Res.string.ui_on_the_other_device_choose_add_computer_address__584132))
         if (!viewOnly) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 RadioButton(selected = !allowControl, onClick = { allowControl = false }, enabled = !busy)
-                OmarchyTextButton(onClick = { allowControl = false }, enabled = !busy) { Text("View only") }
+                OmarchyTextButton(onClick = {
+                    allowControl = false
+                }, enabled = !busy) { Text(stringResource(Res.string.ui_view_only_9b4c6c)) }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 RadioButton(selected = allowControl, onClick = { allowControl = true }, enabled = !busy)
-                OmarchyTextButton(onClick = { allowControl = true }, enabled = !busy) { Text("Control, clipboard and files") }
+                OmarchyTextButton(onClick = {
+                    allowControl = true
+                }, enabled = !busy) { Text(stringResource(Res.string.ui_control_clipboard_and_files_77541f)) }
             }
         }
         if (relayId == null) {
@@ -136,7 +142,7 @@ internal fun EmbeddedHostInvitationButton(viewOnly: Boolean = false) {
                 copied = false
             }, "This device’s address", enabled = !busy)
         }
-        LuminaDialogText("Anyone with this private invitation can connect for 5 minutes. Creating another invitation ends previous access.")
+        LuminaDialogText(stringResource(Res.string.ui_anyone_with_this_private_invitation_can_connect__14943b))
         OmarchyTextButton(onClick = {
             scope.launch {
                 runCatching { withContext(Dispatchers.Default) { bridge.revokeHostInvitation() } }.fold(
@@ -147,8 +153,13 @@ internal fun EmbeddedHostInvitationButton(viewOnly: Boolean = false) {
                     onFailure = { error = "Couldn’t revoke access. Stop sharing to disconnect everyone." },
                 )
             }
-        }, enabled = !busy) { Text("Revoke access") }
-        if (copied) Text("Invitation copied. Send it privately.", color = MaterialTheme.colorScheme.primary)
+        }, enabled = !busy) { Text(stringResource(Res.string.ui_revoke_access_ab292d)) }
+        if (copied) {
+            Text(
+                stringResource(Res.string.ui_invitation_copied_send_it_privately_a80c0c),
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     }
 }

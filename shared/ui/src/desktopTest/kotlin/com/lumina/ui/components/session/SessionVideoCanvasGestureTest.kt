@@ -118,6 +118,22 @@ class SessionVideoCanvasGestureTest {
     }
 
     @Test
+    fun touchUsesCurrentCanvasDimensionsAfterResizeWithoutRecreatingContent() {
+        withScene(RemotePointerMode.ABSOLUTE) { scene, events ->
+            scene.send(PointerEventType.Press, Offset(100f, 200f), 10)
+            scene.send(PointerEventType.Release, Offset(100f, 200f), 20)
+            scene.constraints = androidx.compose.ui.unit.Constraints.fixed(800, 400)
+            scene.render(30_000_000)
+            events.clear()
+            scene.send(PointerEventType.Press, Offset(600f, 200f), 40)
+            scene.send(PointerEventType.Release, Offset(600f, 200f), 50)
+            val tap = events.filterIsInstance<Event.AbsoluteTap>().single()
+            assertEquals(0.75f, tap.x, 0.001f)
+            assertEquals(0.5f, tap.y, 0.001f)
+        }
+    }
+
+    @Test
     fun physicalMouseButtonsReachVideoBeforeTheAncestorConsumesMain() {
         val events = mutableListOf<Event>()
         val scene = ImageComposeScene(400, 400, Density(1f)) {

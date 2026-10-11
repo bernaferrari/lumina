@@ -918,7 +918,7 @@ mod tests {
         fn new() -> Self {
             let path = PathBuf::from(std::env::var_os("HOME").expect("real home directory")).join(
                 format!(
-                    ".lumina-file-session-test-{}-{}",
+                    "Lumina-file-session-test-{}-{}",
                     std::process::id(),
                     NEXT.fetch_add(1, Ordering::Relaxed)
                 ),

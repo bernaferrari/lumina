@@ -1,24 +1,20 @@
 package com.lumina.ui.security
 
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import com.lumina.domain.model.LuminaConfig
 import com.lumina.domain.security.PinHasher
+import org.koin.compose.koinInject
 
 @Composable
-fun AppLockGate(config: LuminaConfig, content: @Composable () -> Unit) {
-    var unlocked by rememberSaveable { mutableStateOf(false) }
+fun AppLockGate(config: LuminaConfig, session: AppLockSession = koinInject(), content: @Composable () -> Unit) {
     val pinHash = config.security.pinHash
     val lockRequired = config.security.requirePin && !pinHash.isNullOrBlank()
 
     ObserveAppBackground(onBackground = {
-        if (lockRequired) unlocked = false
+        if (lockRequired) session.lock()
     })
 
-    if (!lockRequired || unlocked) {
+    if (!lockRequired || session.isUnlocked(pinHash)) {
         content()
         return
     }
@@ -33,6 +29,6 @@ fun AppLockGate(config: LuminaConfig, content: @Composable () -> Unit) {
         } else {
             null
         },
-        onUnlocked = { unlocked = true },
+        onUnlocked = { session.unlock(pinHash) },
     )
 }

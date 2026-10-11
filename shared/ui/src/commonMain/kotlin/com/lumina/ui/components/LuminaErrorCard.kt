@@ -22,7 +22,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.lumina.ui.res.*
 import com.lumina.ui.theme.LuminaExpressiveMotion
+import org.jetbrains.compose.resources.stringResource
 
 @Composable
 fun LuminaErrorCard(
@@ -84,11 +86,11 @@ fun LuminaErrorCard(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     OmarchyTextButton(onClick = onDismiss, shape = RoundedCornerShape(4.dp)) {
-                        Text("Dismiss")
+                        Text(stringResource(Res.string.ui_dismiss_48845b))
                     }
                     OmarchyButton(onClick = onRetry, enabled = retryEnabled, shape = RoundedCornerShape(4.dp)) {
                         Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Refresh, contentDescription = null)
-                        Text("Try again", modifier = Modifier.padding(start = 6.dp))
+                        Text(stringResource(Res.string.ux_try_again), modifier = Modifier.padding(start = 6.dp))
                     }
                 }
             }

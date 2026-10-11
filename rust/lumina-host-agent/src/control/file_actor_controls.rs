@@ -15,7 +15,7 @@ async fn pending_cancel_flips_real_prepare_admission_and_shutdown_joins_source_o
     );
     let home = dirs::home_dir().unwrap();
     let name = lumina_core::folder_transfer::new_folder_id().unwrap();
-    let source = home.join(format!(".lumina-folder-actor-cancel-{name}"));
+    let source = home.join(format!("Lumina-folder-actor-cancel-{name}"));
     std::fs::create_dir(&source).unwrap();
     std::fs::set_permissions(&source, std::fs::Permissions::from_mode(0o700)).unwrap();
     std::fs::write(source.join("owned.txt"), b"actual owned source").unwrap();
@@ -138,7 +138,7 @@ async fn retired_prepare_history_is_bounded_without_blocking_65th_fresh_group() 
     );
     let home = dirs::home_dir().unwrap();
     let nonce = lumina_core::folder_transfer::new_folder_id().unwrap();
-    let source = home.join(format!(".lumina-folder-history-{nonce}"));
+    let source = home.join(format!("Lumina-folder-history-{nonce}"));
     std::fs::create_dir(&source).unwrap();
     std::fs::set_permissions(&source, std::fs::Permissions::from_mode(0o700)).unwrap();
     std::fs::write(source.join("owned.txt"), b"retained actual source").unwrap();
@@ -259,7 +259,7 @@ async fn failed_seal_retires_exact_lost_draft_and_keeps_recent_cancel_truthful()
     let (_server, _endpoint, connection, mut peer, _host_connection, mut host_control) =
         connected_peer_with_file_status(true).await;
     let source = dirs::home_dir().unwrap().join(format!(
-        ".lumina-failed-seal-{}",
+        "Lumina-failed-seal-{}",
         lumina_core::folder_transfer::new_folder_id().unwrap()
     ));
     std::fs::create_dir(&source).unwrap();
@@ -370,7 +370,7 @@ fn queued_prepare_then_pending_cancel_preserves_joined_response_order() {
     runtime.block_on(async {
         let _serial = LIVE_TEST_LOCK.lock().await;
         let (_server, _endpoint, connection, mut peer, _host_connection, mut host_control) = connected_peer_with_file_status(true).await;
-        let source = dirs::home_dir().unwrap().join(format!(".lumina-queued-prepare-{}", lumina_core::folder_transfer::new_folder_id().unwrap()));
+        let source = dirs::home_dir().unwrap().join(format!("Lumina-queued-prepare-{}", lumina_core::folder_transfer::new_folder_id().unwrap()));
         std::fs::create_dir(&source).unwrap();
         std::fs::set_permissions(&source, std::fs::Permissions::from_mode(0o700)).unwrap();
         std::fs::write(source.join("owned.txt"), b"real source before preparation").unwrap();

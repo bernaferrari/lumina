@@ -15,7 +15,7 @@ impl Directory {
     fn new() -> Self {
         let path =
             PathBuf::from(std::env::var_os("HOME").expect("owned home fixture")).join(format!(
-                ".lumina-download-read-{}-{}",
+                "Lumina-download-read-{}-{}",
                 std::process::id(),
                 NEXT_READ_FIXTURE.fetch_add(1, Ordering::Relaxed)
             ));

@@ -22,9 +22,11 @@ import com.lumina.engine.protocol.*
 import com.lumina.ui.components.OmarchyDropdownMenu
 import com.lumina.ui.components.OmarchyDropdownMenuItem
 import com.lumina.ui.components.OmarchyTextButton
+import com.lumina.ui.res.*
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.stringResource
 import kotlin.math.abs
 
 /** The filmstrip is the selection model: browse locally, focus once after snapping. */
@@ -64,7 +66,7 @@ internal fun CompanionDesktopPage(
     }
     if (windows.isEmpty()) {
         Box(modifier.fillMaxWidth().heightIn(min = 200.dp), contentAlignment = Alignment.Center) {
-            Text("No open windows in this workspace.")
+            Text(stringResource(Res.string.ui_no_open_windows_in_this_workspace_6f4412))
         }
         WorkspacePicker(snapshot, enabled, invoke)
         return
@@ -317,7 +319,7 @@ private fun WindowStoryActions(
         IconButton(onClick = { expanded = true }) { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.More, "Window actions") }
         OmarchyDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             OmarchyDropdownMenuItem(text = {
-                Text("Refresh preview")
+                Text(stringResource(Res.string.ui_refresh_preview_5b529a))
             }, enabled = window.focused && "focused_preview" in snapshot.capabilities, onClick = {
                 expanded =
                     false

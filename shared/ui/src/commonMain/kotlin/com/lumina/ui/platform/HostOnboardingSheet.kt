@@ -118,7 +118,7 @@ fun HostOnboardingSheet(
 
     val locked = relayApplyBusy || startBusy
     LuminaConnectionDialog(
-        title = "Share this computer",
+        title = stringResource(Res.string.ui_share_this_computer_9c11f3),
         onDismiss = { if (!locked) onDismiss() },
         onBack = if (stepIndex > 0 && !locked && !isRegisteringRelay) {
             { currentStep = HostOnboardingPolicy.previousBefore(step, steps) }
@@ -230,8 +230,8 @@ fun HostOnboardingSheet(
                         autoFocus = true,
                         value = relayUrlDraft,
                         onValueChange = onRelayUrlDraftChange,
-                        label = "Connection server",
-                        placeholder = { Text("e.g. https://lumina.example.com") },
+                        label = stringResource(Res.string.ui_connection_server_d15504),
+                        placeholder = { Text(stringResource(Res.string.settings_relay_placeholder)) },
                         isError = fieldError != null,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
                         onSubmit = {
@@ -267,7 +267,7 @@ fun HostOnboardingSheet(
                 Text(stringResource(Res.string.onb_ready_title), style = MaterialTheme.typography.titleMedium)
                 Text(
                     text =
-                    "Start sharing, then copy a private invitation for the other device. " +
+                    stringResource(Res.string.ui_start_sharing_then_copy_a_private_invitation_for_86bb10) +
                         "You can revoke access or stop sharing anytime from the home screen.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -318,7 +318,7 @@ private fun StepMeter(index: Int, count: Int) {
 private fun RelayStepContent(relayDeviceId: String?, relayDevicePassword: String?, isRegisteringRelay: Boolean) {
     Text(stringResource(Res.string.settings_anywhere), style = MaterialTheme.typography.titleMedium)
     Text(
-        text = "The connection server helps your devices find each other. It can’t see your screen; only people you invite get in.",
+        text = stringResource(Res.string.ui_the_connection_server_helps_your_devices_find_ea_16a730),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -342,7 +342,7 @@ private fun RelayStepContent(relayDeviceId: String?, relayDevicePassword: String
         }
         else -> {
             Text(
-                text = "Connecting to the server…",
+                text = stringResource(Res.string.ui_connecting_to_the_server_674f18),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

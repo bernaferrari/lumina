@@ -8,17 +8,17 @@ import kotlin.io.encoding.ExperimentalEncodingApi
 internal actual object SecretCipher {
     actual fun encrypt(plaintext: String): String {
         val seal = checkNotNull(SecretCipherBackend.seal) { "Credential cipher backend is unavailable" }
-        return SECRET_CIPHER_PREFIX + Base64.encode(seal(plaintext.encodeToByteArray()))
+        return SECRET_CIPHER_RUST_PREFIX + Base64.encode(seal(plaintext.encodeToByteArray()))
     }
 
     actual fun decrypt(ciphertext: String): String? {
         if (!isSealed(ciphertext)) return null
-        val open = SecretCipherBackend.open ?: return null
+        val open = SecretCipherBackend.open ?: throw CredentialCipherUnavailable()
         val blob =
-            runCatching { Base64.decode(ciphertext.removePrefix(SECRET_CIPHER_PREFIX)) }
+            runCatching { Base64.decode(ciphertext.removePrefix(SECRET_CIPHER_RUST_PREFIX).removePrefix(SECRET_CIPHER_PREFIX)) }
                 .getOrNull() ?: return null
-        return runCatching { open(blob)?.decodeToString() }.getOrNull()
+        return open(blob)?.decodeToString()
     }
 
-    actual fun isSealed(value: String): Boolean = value.startsWith(SECRET_CIPHER_PREFIX)
+    actual fun isSealed(value: String): Boolean = value.startsWith(SECRET_CIPHER_PREFIX) || value.startsWith(SECRET_CIPHER_RUST_PREFIX)
 }

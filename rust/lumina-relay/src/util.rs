@@ -215,7 +215,31 @@ pub fn device_token_matches(stored: &str, supplied: &str) -> bool {
 pub fn rate_limited(state: &AppState, ip: &str, max_requests: usize) -> bool {
     let now = Instant::now();
     let mut e = state.ephemeral.write();
-    let entry = e.rate_hits.entry(ip.to_string()).or_default();
+    let subnet = match ip.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V6(ip)) => match ip.to_ipv4_mapped() {
+            Some(ip) => ip.to_string(),
+            None => format!("{:032x}/64", u128::from(ip) & (!0u128 << 64)),
+        },
+        Ok(ip) => ip.to_string(),
+        Err(_) => "unknown".into(),
+    };
+    let bucket = format!("{max_requests}/{subnet}");
+    if !e.rate_hits.contains_key(&bucket) && e.rate_hits.len() >= 4096 {
+        e.rate_hits.retain(|_, hits| {
+            hits.retain(|stamp| now.duration_since(*stamp) < RATE_WINDOW);
+            !hits.is_empty()
+        });
+        if e.rate_hits.len() >= 4096 {
+            return true;
+        }
+    }
+    let global = e.rate_hits.entry("global".into()).or_default();
+    global.retain(|stamp| now.duration_since(*stamp) < RATE_WINDOW);
+    if global.len() >= 12000 {
+        return true;
+    }
+    global.push(now);
+    let entry = e.rate_hits.entry(bucket).or_default();
     entry.retain(|stamp| now.duration_since(*stamp) < RATE_WINDOW);
     if entry.len() >= max_requests {
         return true;
@@ -685,5 +709,34 @@ mod tests {
         std::env::remove_var("TURN_SECRET");
         std::env::remove_var("TURN_URLS");
         std::env::remove_var("STUN_URLS");
+    }
+}
+
+#[cfg(test)]
+mod rate_admission_tests {
+    use super::*;
+    #[test]
+    fn rotating_ipv6_interface_addresses_share_the_subnet_budget() {
+        let state = crate::routes::test_state();
+        assert!(!rate_limited(&state, "2001:db8:1234:5678::1", 2));
+        assert!(!rate_limited(&state, "2001:db8:1234:5678::2", 2));
+        assert!(rate_limited(&state, "2001:db8:1234:5678::ffff", 2));
+        assert!(!rate_limited(&state, "2001:db8:1234:5679::1", 2));
+    }
+    #[test]
+    fn ipv4_mapped_ipv6_cannot_bypass_ipv4_budget() {
+        let state = crate::routes::test_state();
+        assert!(!rate_limited(&state, "192.0.2.1", 1));
+        assert!(rate_limited(&state, "::ffff:192.0.2.1", 1));
+    }
+    #[test]
+    fn the_global_request_budget_cannot_be_bypassed_with_new_addresses() {
+        let state = crate::routes::test_state();
+        state
+            .ephemeral
+            .write()
+            .rate_hits
+            .insert("global".into(), vec![Instant::now(); 12000]);
+        assert!(rate_limited(&state, "192.0.2.200", 60));
     }
 }

@@ -54,7 +54,7 @@ echo "==> Starting relay at $RELAY_URL"
 env -u RELAY_STATE_KEY RELAY_STATE_KEY_FILE="$LUMINA_DEMO_DIR/relay.key" \
   RELAY_DB_FILE="$LUMINA_DEMO_DIR/relay.db" \
   RELAY_DEVICES_FILE="$LUMINA_DEMO_DIR/unused-devices.json" \
-  LUMINA_WEB_ROOT="$ROOT/app/web" RELAY_PORT="$RELAY_PORT" RELAY_BIND_IP="$RELAY_BIND_IP" \
+  RELAY_ALLOW_OPEN_REGISTRATION=1 LUMINA_WEB_ROOT="$ROOT/app/web" RELAY_PORT="$RELAY_PORT" RELAY_BIND_IP="$RELAY_BIND_IP" \
   "$RELAY_BIN" >"$LUMINA_DEMO_DIR/relay.log" 2>&1 &
 PIDS+=("$!")
 RELAY_PID=${PIDS[0]}
@@ -90,6 +90,10 @@ if [[ ! -s "$LUMINA_DEMO_DIR/pairing.lumina" ]]; then
   fi
 fi
 state pairing
+if ! "${HOST_COMMAND[@]}" "${HOST_AUTH[@]}" --check-pairing "$LUMINA_DEMO_DIR/pairing.lumina" >"$LUMINA_DEMO_DIR/pairing-check.log" 2>&1; then
+  echo "The retained invitation is no longer authorized. See $LUMINA_DEMO_DIR/pairing-check.log" >&2
+  exit 1
+fi
 
 (
   child=""

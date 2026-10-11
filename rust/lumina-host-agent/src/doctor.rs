@@ -198,7 +198,11 @@ fn linux_report(facts: LinuxFacts) -> Report {
     checks.push(Check {
         id: "hardware_encode",
         status: Status::Unverified,
-        detail: "Linux hardware encoding is not implemented. Default AV1 uses software encoding; a GPU device node does not establish encoding support.",
+        detail: if cfg!(feature = "linux-vaapi") {
+            "VA-API encoding is included in this build. GPU availability, driver stability and encoding performance remain unverified until a live test. Software encoding remains available."
+        } else {
+            "This build uses software encoding. VA-API requires a host built with linux-vaapi; a GPU device node alone does not establish encoding support."
+        },
     });
     Report {
         schema_version: 1,

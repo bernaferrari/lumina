@@ -29,6 +29,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lumina.engine.protocol.RemoteDirectoryListing
 import com.lumina.engine.protocol.RemoteFileEntry
+import com.lumina.ui.res.*
+import org.jetbrains.compose.resources.stringResource
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -48,11 +50,15 @@ fun LuminaRemoteFinderSheet(
 ) {
     if (!visible) return
 
-    LuminaToolSheet(title = "Remote files", onDismiss = onDismiss) {
+    LuminaToolSheet(title = stringResource(Res.string.ui_remote_files_86ff18), onDismiss = onDismiss) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             if (!listing?.parentPath.isNullOrBlank()) {
                 IconButton(onClick = onNavigateUp, enabled = !loading) {
-                    Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Back, contentDescription = "Go up", Modifier.size(18.dp))
+                    Icon(
+                        com.lumina.ui.components.home.OmarchyHomeIcons.Back,
+                        contentDescription = stringResource(Res.string.ui_go_up_25874e),
+                        Modifier.size(18.dp),
+                    )
                 }
             }
             Text(
@@ -64,10 +70,18 @@ fun LuminaRemoteFinderSheet(
                 overflow = TextOverflow.StartEllipsis,
             )
             IconButton(onClick = onRefresh, enabled = !loading) {
-                Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Refresh, contentDescription = "Refresh", Modifier.size(18.dp))
+                Icon(
+                    com.lumina.ui.components.home.OmarchyHomeIcons.Refresh,
+                    contentDescription = stringResource(Res.string.ui_refresh_56e3ba),
+                    Modifier.size(18.dp),
+                )
             }
             IconButton(onClick = onUploadHere, enabled = !loading && listing != null && listing.error == null) {
-                Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Upload, contentDescription = "Upload here", Modifier.size(18.dp))
+                Icon(
+                    com.lumina.ui.components.home.OmarchyHomeIcons.Upload,
+                    contentDescription = stringResource(Res.string.ui_upload_here_d075c2),
+                    Modifier.size(18.dp),
+                )
             }
             if (folderTransferSupported && listing?.folderTransfer?.let { it.version == 1 && it.upload } == true) {
                 IconButton(
@@ -107,7 +121,7 @@ fun LuminaRemoteFinderSheet(
                     ) {
                         LuminaLoadingIndicator()
                         Text(
-                            text = "Loading remote folder…",
+                            text = stringResource(Res.string.ui_loading_remote_folder_afcf62),
                             style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.padding(start = 12.dp),
                         )
@@ -116,7 +130,7 @@ fun LuminaRemoteFinderSheet(
                 listing?.error != null -> {
                     LuminaErrorCard(
                         message = listing.error ?: "Couldn’t open folder",
-                        title = "Couldn’t open folder",
+                        title = stringResource(Res.string.ui_couldn_t_open_folder_b9332a),
                         supportingText = null,
                         retryEnabled = !loading,
                         onRetry = onRefresh,
@@ -126,7 +140,7 @@ fun LuminaRemoteFinderSheet(
                 }
                 listing?.entries.isNullOrEmpty() -> {
                     LuminaDialogText(
-                        "This folder is empty. Upload a file or open another location.",
+                        stringResource(Res.string.ui_this_folder_is_empty_upload_a_file_or_open_anoth_6a24ca),
                         Modifier.padding(vertical = 12.dp),
                     )
                 }

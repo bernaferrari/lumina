@@ -75,6 +75,10 @@ async fn main() -> anyhow::Result<()> {
         public_scheme,
         tls_enabled,
         max_queue_size,
+        registration_token: std::env::var("RELAY_REGISTRATION_TOKEN")
+            .ok()
+            .filter(|v| !v.trim().is_empty()),
+        open_registration: std::env::var("RELAY_ALLOW_OPEN_REGISTRATION").as_deref() == Ok("1"),
         oidc: oidc_config.map(|c| Arc::new(OidcProvider::new(c))),
         sso_store,
         sso_required_groups,

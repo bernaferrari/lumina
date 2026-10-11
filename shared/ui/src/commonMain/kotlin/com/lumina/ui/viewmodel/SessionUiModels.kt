@@ -58,8 +58,6 @@ data class SessionUiState(
     val finderLoading: Boolean = false,
     val finderListing: RemoteDirectoryListing? = null,
     val pointerMode: RemotePointerMode = RemotePointerMode.TRACKPAD,
-    val trackpadCursorX: Float = 0.5f,
-    val trackpadCursorY: Float = 0.5f,
     /** When true, the stream is view-only — no mouse, tap, or keyboard input is sent to the host. */
     val watchOnlyMode: Boolean = false,
     /** An owner browser invitation cannot be elevated to remote computer control. */

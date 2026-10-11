@@ -19,6 +19,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lumina.domain.model.ConnectionStatus
 import com.lumina.ui.components.OmarchyTextButton
+import com.lumina.ui.res.*
+import org.jetbrains.compose.resources.stringResource
 
 /** A connection has no desktop controls until there is a session to control. */
 @Composable
@@ -123,17 +125,17 @@ internal fun SessionConnectDialog(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (unpaired) {
                     com.lumina.ui.components.OmarchyButton(onClick = onCancel, modifier = Modifier.heightIn(min = 40.dp)) {
-                        Text("Got it")
+                        Text(stringResource(Res.string.companion_got_it))
                     }
                 } else if (failed) {
-                    OmarchyTextButton(onClick = onCancel) { Text("Back") }
+                    OmarchyTextButton(onClick = onCancel) { Text(stringResource(Res.string.ab_back_cd)) }
                     com.lumina.ui.components.OmarchyButton(onClick = onRetry, modifier = Modifier.heightIn(min = 40.dp)) {
                         Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Refresh, null, Modifier.size(16.dp))
-                        Text("Try again", Modifier.padding(start = 8.dp))
+                        Text(stringResource(Res.string.ux_try_again), Modifier.padding(start = 8.dp))
                     }
                 } else {
                     com.lumina.ui.components.OmarchyOutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 40.dp)) {
-                        Text("Cancel")
+                        Text(stringResource(Res.string.cancel))
                     }
                 }
             }
@@ -215,10 +217,10 @@ private fun AskToConnectDialog(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (waiting) {
                     com.lumina.ui.components.OmarchyOutlinedButton(onClick = onCancelAsk, modifier = Modifier.heightIn(min = 40.dp)) {
-                        Text("Cancel")
+                        Text(stringResource(Res.string.cancel))
                     }
                 } else {
-                    OmarchyTextButton(onClick = onBack) { Text("Back") }
+                    OmarchyTextButton(onClick = onBack) { Text(stringResource(Res.string.ab_back_cd)) }
                     com.lumina.ui.components.OmarchyButton(onClick = onAsk, modifier = Modifier.heightIn(min = 40.dp)) {
                         Text(if (refused) "Ask again" else "Ask to connect")
                     }

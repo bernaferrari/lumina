@@ -198,6 +198,7 @@ pub fn list_directory(requested_path: &str) -> DirListPayload {
                 if name.starts_with('.') {
                     return None;
                 }
+                resolve_safe_path(path.to_str()?, &home).ok()?;
                 let metadata = entry.metadata().ok()?;
                 let is_dir = metadata.is_dir();
                 let size_bytes = if is_dir { 0 } else { metadata.len() };
@@ -257,7 +258,41 @@ pub fn resolve_safe_path(requested_path: &str, home: &Path) -> Result<PathBuf> {
     if !canonical.starts_with(home) {
         return Err(LuminaError::Transport("path outside home directory".into()));
     }
+    validate_remote_file_path(&canonical, home)?;
     Ok(canonical)
+}
+
+/// Remote transfer is for user documents, not credentials or system/app configuration.
+pub fn validate_remote_file_path(path: &Path, home: &Path) -> Result<()> {
+    let relative = path
+        .strip_prefix(home)
+        .map_err(|_| LuminaError::Transport("path outside home directory".into()))?;
+    if relative.components().any(|component| match component {
+        Component::Normal(name) => {
+            let name = name.to_string_lossy();
+            name.starts_with('.')
+                || matches!(
+                    name.to_ascii_lowercase().as_str(),
+                    "library" | "appdata" | "applications" | "startup"
+                )
+        }
+        _ => false,
+    }) {
+        return Err(LuminaError::Transport(
+            "Private files and application configuration cannot be transferred".into(),
+        ));
+    }
+    // A custom sharing directory can be located outside the usual hidden ~/.lumina root.
+    if let Some(sharing) = std::env::var_os("LUMINA_SHARING_DIR")
+        .and_then(|path| PathBuf::from(path).canonicalize().ok())
+    {
+        if path.starts_with(sharing) {
+            return Err(LuminaError::Transport(
+                "Lumina's private sharing files cannot be transferred".into(),
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Resolve a download target and open it in one step.
@@ -290,6 +325,11 @@ pub fn resolve_upload_directory(requested_path: Option<&str>) -> Result<PathBuf>
         Some(path) if !path.trim().is_empty() => resolve_safe_path(path, &home)?,
         _ => home.join("Downloads"),
     };
+    let dest = resolve_safe_path(
+        dest.to_str()
+            .ok_or_else(|| LuminaError::Transport("Invalid upload directory".into()))?,
+        &home,
+    )?;
     if !dest.is_dir() {
         return Err(LuminaError::Transport(
             "upload destination is not a directory".into(),
@@ -335,6 +375,31 @@ mod tests {
             ),
             other => panic!("expected transport error {needle:?}, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn remote_files_cannot_read_secrets_or_write_startup_locations() {
+        let root = scratch_dir("protected");
+        let _guard = RemoveOnDrop(root.clone());
+        let home = root.canonicalize().unwrap();
+        for relative in [
+            ".lumina/identity/host-key.der",
+            ".ssh/id_ed25519",
+            ".config/autostart/start.desktop",
+            "Library/LaunchAgents/start.plist",
+            "AppData/Roaming/startup/run.exe",
+        ] {
+            let path = home.join(relative);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, b"private").unwrap();
+            assert!(
+                resolve_safe_path(path.to_str().unwrap(), &home).is_err(),
+                "{relative} must be protected"
+            );
+        }
+        fs::create_dir_all(home.join("Downloads")).unwrap();
+        fs::write(home.join("Downloads/photo.txt"), b"share").unwrap();
+        assert!(resolve_safe_path("Downloads/photo.txt", &home).is_ok());
     }
 
     #[test]
@@ -447,7 +512,7 @@ mod tests {
     fn home_scratch(label: &str) -> Option<(PathBuf, RemoveOnDrop)> {
         home_directory().map(|home| {
             let dir = home.join(format!(
-                ".lumina-file-browser-test-{label}-{}",
+                "Lumina-file-browser-test-{label}-{}",
                 std::process::id()
             ));
             fs::create_dir_all(&dir).expect("create home scratch dir");

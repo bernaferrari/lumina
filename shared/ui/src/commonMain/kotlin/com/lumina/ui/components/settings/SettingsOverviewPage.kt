@@ -29,6 +29,8 @@ import com.lumina.ui.components.home.OmarchyHomeIcons
 import com.lumina.ui.platform.supportsMdnsDiscovery
 import com.lumina.ui.res.*
 import com.lumina.ui.screens.SettingsPage
+import com.lumina.ui.screens.localizedSummary
+import com.lumina.ui.screens.localizedTitle
 import com.lumina.ui.viewmodel.HomeSettingsState
 import org.jetbrains.compose.resources.stringResource
 
@@ -47,7 +49,7 @@ internal fun SettingsOverviewPage(
         developerMode = settings.developerMode,
     )
     SettingsSectionHeader(
-        title = "When Lumina opens",
+        title = stringResource(Res.string.ui_when_lumina_opens_01d5e0),
         subtitle = null,
     )
     SettingsGroup {
@@ -76,7 +78,7 @@ internal fun SettingsOverviewPage(
         )
     }
     // Developer tools stay out of the directory until someone asks for them.
-    SettingsSectionHeader(title = "Troubleshooting", subtitle = null)
+    SettingsSectionHeader(title = stringResource(Res.string.ui_troubleshooting_c3af07), subtitle = null)
     SettingsToggle(
         title = stringResource(Res.string.settings_dev_mode),
         description = if (settings.developerMode) {
@@ -112,7 +114,7 @@ private fun SettingsDirectory(onOpenPage: (SettingsPage) -> Unit, onOpenSavedCom
         if (onOpenSavedComputers != null) {
             SettingsDestinationRow(
                 icon = OmarchyHomeIcons.Computer,
-                title = "Saved computers",
+                title = stringResource(Res.string.ui_saved_computers_206ac1),
                 summary = "Addresses, names, and colors.",
                 onClick = onOpenSavedComputers,
             )
@@ -122,8 +124,8 @@ private fun SettingsDirectory(onOpenPage: (SettingsPage) -> Unit, onOpenSavedCom
             if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
             SettingsDestinationRow(
                 icon = destination.icon,
-                title = destination.title,
-                summary = destination.summary,
+                title = destination.localizedTitle(),
+                summary = destination.localizedSummary(),
                 onClick = { onOpenPage(destination) },
             )
         }

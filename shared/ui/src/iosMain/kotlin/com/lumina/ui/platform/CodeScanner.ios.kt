@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.ObjCAction
 import platform.AVFoundation.AVCaptureConnection
 import platform.AVFoundation.AVCaptureDevice
 import platform.AVFoundation.AVCaptureDeviceInput
@@ -16,6 +17,8 @@ import platform.AVFoundation.AVLayerVideoGravityResizeAspectFill
 import platform.AVFoundation.AVMediaTypeVideo
 import platform.AVFoundation.AVMetadataMachineReadableCodeObject
 import platform.AVFoundation.AVMetadataObjectTypeQRCode
+import platform.CoreGraphics.CGRectMake
+import platform.Foundation.NSSelectorFromString
 import platform.UIKit.UIApplication
 import platform.UIKit.UIButton
 import platform.UIKit.UIButtonTypeSystem
@@ -23,13 +26,9 @@ import platform.UIKit.UIColor
 import platform.UIKit.UIControlEventTouchUpInside
 import platform.UIKit.UIControlStateNormal
 import platform.UIKit.UIViewController
-import platform.darwin.NSObject
 import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_global_queue
 import platform.darwin.dispatch_get_main_queue
-import platform.Foundation.NSSelectorFromString
-import platform.CoreGraphics.CGRectMake
-import kotlinx.cinterop.ObjCAction
 
 /** A full-screen camera that closes on the first QR code it reads. */
 @OptIn(ExperimentalForeignApi::class)
@@ -70,11 +69,7 @@ private class CodeScannerController(private val onCode: (String) -> Unit) :
         dismissViewControllerAnimated(true, null)
     }
 
-    override fun captureOutput(
-        output: AVCaptureOutput,
-        didOutputMetadataObjects: List<*>,
-        fromConnection: AVCaptureConnection,
-    ) {
+    override fun captureOutput(output: AVCaptureOutput, didOutputMetadataObjects: List<*>, fromConnection: AVCaptureConnection) {
         if (delivered) return
         val code = didOutputMetadataObjects.filterIsInstance<AVMetadataMachineReadableCodeObject>()
             .firstNotNullOfOrNull { it.stringValue?.trim()?.takeIf(String::isNotEmpty) } ?: return

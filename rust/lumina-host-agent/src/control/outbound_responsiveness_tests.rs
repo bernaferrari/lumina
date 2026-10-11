@@ -1014,7 +1014,7 @@ async fn authenticated_control_release_is_processed_while_real_folder_prepare_is
     );
     let home = dirs::home_dir().expect("actual HOME source authority");
     let name = lumina_core::folder_transfer::new_folder_id().unwrap();
-    let source = home.join(format!(".lumina-folder-actor-test-{name}"));
+    let source = home.join(format!("Lumina-folder-actor-test-{name}"));
     std::fs::create_dir(&source).unwrap();
     std::fs::set_permissions(&source, std::fs::Permissions::from_mode(0o700)).unwrap();
     std::fs::write(source.join("owned.txt"), b"actual source").unwrap();

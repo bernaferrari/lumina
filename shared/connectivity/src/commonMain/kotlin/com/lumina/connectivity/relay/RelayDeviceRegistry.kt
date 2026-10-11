@@ -147,14 +147,21 @@ class KtorRelayDeviceRegistry(
         deviceId: String?,
         hostCertB64: String?,
     ): RelayDeviceRegistration = relayServiceCall("device registration") {
+        val config = configRepository.getConfig().connectivity
+        val sameRelay = config.relayUrl?.trimEnd('/') == relayUrl.trimEnd('/')
+        val ownerToken = config.relayDeviceToken?.takeIf { sameRelay && deviceId == config.relayDeviceId }
         client
             .post("$relayUrl/v1/devices/register") {
                 contentType(ContentType.Application.Json)
+                config.relayEnrollmentToken?.takeIf {
+                    sameRelay && it.isNotBlank()
+                }?.let { header(HttpHeaders.Authorization, "Bearer $it") }
                 setBody(
                     buildMap {
                         put("name", name)
                         put("platform", platform)
                         deviceId?.let { put("deviceId", it) }
+                        ownerToken?.let { put("token", it) }
                         hostCertB64?.let { put("hostCertB64", it) }
                     },
                 )

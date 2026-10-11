@@ -191,8 +191,8 @@ class LockAndNotificationsTest {
             scene.render()
             scene.nodes().first { it.config.getOrNull(SemanticsActions.OnClick) != null }
                 .config[SemanticsActions.OnClick].action!!.invoke()
-            repeat(4) { scene.render(16_000_000L + it * 64_000_000L) }
-            assertTrue("Notification content is off for this computer." in scene.texts(), "Content off is distinct from empty")
+            repeat(4) { scene.render(System.nanoTime() + it * 64_000_000L) }
+            assertTrue("Message text is hidden for this computer." in scene.texts(), "Content off is distinct from empty")
             assertFalse("No notifications" in scene.texts(), "Content off must not read as an empty inbox")
             assertTrue("Show message text" in scene.texts(), "The consent switch sits next to the banner switch")
             assertTrue("Pop up new ones" in scene.texts())

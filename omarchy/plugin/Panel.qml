@@ -36,7 +36,7 @@ Panel {
   readonly property var rows: {
     var list = []
     if (!lumina.installed) return list
-    if (lumina.asking) { list.push({ key: "allow" }); list.push({ key: "decline" }) }
+    if (lumina.asking) { list.push({ key: "view" }); list.push({ key: "allow" }); list.push({ key: "decline" }) }
     list.push({ key: "toggle" })
     if (lumina.active && !lumina.asking && root.address !== "") list.push({ key: "address" })
     for (var i = 0; i < lumina.devices.length; i++) list.push({ key: "device:" + lumina.devices[i].id })
@@ -56,7 +56,8 @@ Panel {
   }
 
   function activate(key) {
-    if (key === "allow") lumina.answer(true)
+    if (key === "view") lumina.answer(true, true)
+    else if (key === "allow") lumina.answer(true, false)
     else if (key === "decline") lumina.answer(false)
     else if (key === "toggle") lumina.toggleSharing()
     else if (key === "address") lumina.copy(root.address)
@@ -297,7 +298,8 @@ Panel {
               Row {
                 spacing: Style.space(8)
                 topPadding: Style.space(4)
-                AskButton { rowKey: "allow"; label: "Allow"; primary: true }
+                AskButton { rowKey: "view"; label: "View only"; primary: false }
+                AskButton { rowKey: "allow"; label: "Control"; primary: true }
                 AskButton { rowKey: "decline"; label: "Decline"; primary: false }
               }
             }

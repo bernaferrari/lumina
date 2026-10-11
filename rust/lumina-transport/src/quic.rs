@@ -70,6 +70,7 @@ pub struct QuicServer {
     endpoint: Endpoint,
     identity: SelfSigned,
     video_datagrams: bool,
+    handshakes: tokio::sync::Mutex<tokio::task::JoinSet<Result<QuicConnection>>>,
     diagnostics: Option<Arc<crate::quic_diagnostics::EndpointProbe>>,
 }
 
@@ -89,6 +90,7 @@ impl QuicServer {
             endpoint,
             identity,
             video_datagrams: config.experimental_video_datagrams,
+            handshakes: tokio::sync::Mutex::new(tokio::task::JoinSet::new()),
             diagnostics,
         })
     }
@@ -111,29 +113,34 @@ impl QuicServer {
     }
 
     pub async fn accept(&self) -> Result<QuicConnection> {
-        let incoming = self
-            .endpoint
-            .accept()
-            .await
-            .ok_or_else(|| LuminaError::Transport("server endpoint closed".into()))?;
-        let (connecting, pending) = match &self.diagnostics {
-            Some(probe) => {
-                let (connecting, pending) = probe.bind(|| incoming.accept());
-                (connecting, Some(pending))
+        // Keep TLS handshakes independent. One peer that never finishes cannot
+        // park the listener, while this bounded set prevents unbounded spawning.
+        let mut pending = self.handshakes.lock().await;
+        loop {
+            tokio::select! {
+                incoming = self.endpoint.accept(), if pending.len() < 64 => {
+                    let incoming = incoming.ok_or_else(|| LuminaError::Transport("server endpoint closed".into()))?;
+                    let diagnostics = self.diagnostics.clone();
+                    let video_datagrams = self.video_datagrams;
+                    pending.spawn(async move {
+                        let (connecting, probe) = match diagnostics {
+                            Some(probe) => { let (connecting, pending) = probe.bind(|| incoming.accept()); (connecting, Some(pending)) }
+                            None => (incoming.accept(), None),
+                        };
+                        let connection = tokio::time::timeout(Duration::from_secs(5), connecting.map_err(|error| LuminaError::Transport(error.to_string()))?)
+                            .await.map_err(|_| LuminaError::Transport("TLS handshake timed out".into()))?
+                            .map_err(|error| LuminaError::Transport(error.to_string()))?;
+                        let diagnostics = probe.and_then(|pending| pending.connected(&connection));
+                        Ok(QuicConnection::new(connection, None, video_datagrams, diagnostics))
+                    });
+                }
+                completed = pending.join_next(), if !pending.is_empty() => {
+                    if let Some(completed) = completed {
+                        return completed.map_err(|error| LuminaError::Transport(error.to_string()))?;
+                    }
+                }
             }
-            None => (incoming.accept(), None),
-        };
-        let connection = connecting
-            .map_err(|error| LuminaError::Transport(error.to_string()))?
-            .await
-            .map_err(|error| LuminaError::Transport(error.to_string()))?;
-        let diagnostics = pending.and_then(|pending| pending.connected(&connection));
-        Ok(QuicConnection::new(
-            connection,
-            None,
-            self.video_datagrams,
-            diagnostics,
-        ))
+        }
     }
 }
 
@@ -161,9 +168,7 @@ impl QuicClient {
     }
 
     /// For asking a computer that isn't paired yet: accepts its certificate and keeps it.
-    pub fn first_contact(
-        config: QuicConfig,
-    ) -> Result<(Self, Arc<std::sync::Mutex<Option<Vec<u8>>>>)> {
+    pub fn first_contact(config: QuicConfig) -> Result<(Self, tls::ObservedCertificate)> {
         let transport = tls::transport_config(config.enable_bbr, config.max_idle_timeout_ms);
         let (client_config, seen) = tls::first_contact_client_config(transport)?;
         let (mut endpoint, diagnostics) = crate::quic_diagnostics::client(config.bind_addr)
@@ -238,6 +243,15 @@ impl QuicConnection {
             allow_video_datagrams,
             diagnostics,
         }
+    }
+
+    /// Fresh channel-binding value for human verification, covering this TLS transcript.
+    pub fn access_verification_hex(&self) -> Result<String> {
+        let mut binding = [0u8; 32];
+        self.connection
+            .export_keying_material(&mut binding, b"EXPORTER-Lumina-access-v2", b"host-approval")
+            .map_err(|_| LuminaError::Auth("Could not verify this connection".into()))?;
+        Ok(binding.iter().map(|byte| format!("{byte:02x}")).collect())
     }
 
     pub fn remote_address(&self) -> SocketAddr {

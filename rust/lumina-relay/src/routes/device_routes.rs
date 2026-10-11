@@ -97,6 +97,29 @@ pub(in crate::routes) async fn register_device(
         }
         (None, _) => None,
     };
+    // Existing owners can refresh their own registration. Minting new devices
+    // requires an administrator token or a verified identity, unless development
+    // enrollment was deliberately enabled by the operator.
+    let enrollment_allowed = state.open_registration
+        || verified_claims.is_some()
+        || state.registration_token.as_deref().is_some_and(|expected| {
+            bearer_token(&headers).is_some_and(|supplied| {
+                crate::util::constant_time_eq(expected.as_bytes(), supplied.as_bytes())
+            })
+        });
+    let existing_owner = body
+        .device_id
+        .as_deref()
+        .zip(body.token.as_deref())
+        .is_some_and(|(id, token)| {
+            state
+                .store
+                .get_device(id)
+                .is_some_and(|device| device_token_matches(&device.token, token))
+        });
+    if !enrollment_allowed && !existing_owner {
+        return (StatusCode::FORBIDDEN, Json(json!({"error": "Device enrollment requires relay administrator approval", "code": "enrollment_required"}))).into_response();
+    }
     // Re-registering an EXISTING device_id requires owner proof (the device
     // token), compared in constant time. `reregister_device` performs the token
     // check and the profile update under a single connection hold so a
@@ -112,6 +135,13 @@ pub(in crate::routes) async fn register_device(
             body.token.as_deref().unwrap_or(""),
             now_epoch(),
         ) {
+            ReregisterResult::Unavailable => {
+                return (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    Json(json!({ "error": "relay database unavailable; retry shortly" })),
+                )
+                    .into_response();
+            }
             ReregisterResult::InvalidToken => {
                 return (
                     StatusCode::UNAUTHORIZED,
@@ -120,7 +150,16 @@ pub(in crate::routes) async fn register_device(
                     .into_response();
             }
             ReregisterResult::Ok => Some((rid.to_string(), None)),
-            ReregisterResult::NotFound => create_new_device(&state, &body).await,
+            ReregisterResult::NotFound if enrollment_allowed => {
+                create_new_device(&state, &body).await
+            }
+            ReregisterResult::NotFound => {
+                return (
+                    StatusCode::UNAUTHORIZED,
+                    Json(json!({"error": "Device registration no longer exists"})),
+                )
+                    .into_response()
+            }
         }
     } else {
         create_new_device(&state, &body).await

@@ -813,7 +813,7 @@ mod tests {
         assert!(!relay_grant_current(&live, &rotated));
         assert!(relay_credentials(&live).unwrap().is_empty());
         std::fs::remove_file(&path).unwrap();
-        std::fs::remove_dir(path.parent().unwrap()).unwrap();
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
     /// Admission state fixture mirroring the poll loop's bookkeeping maps.
@@ -1382,6 +1382,6 @@ mod tests {
         let auth = log.pending_auth.lock().clone();
         assert!(auth.iter().all(|value| value == "Bearer test-token"));
         std::fs::remove_file(&trust_path).unwrap();
-        std::fs::remove_dir(trust_path.parent().unwrap()).unwrap();
+        std::fs::remove_dir_all(trust_path.parent().unwrap()).unwrap();
     }
 }

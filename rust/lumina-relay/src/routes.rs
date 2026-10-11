@@ -20,9 +20,9 @@ use std::sync::Arc;
 
 use axum::extract::{ConnectInfo, FromRequestParts, Request, State};
 use axum::http::request::Parts;
-use axum::http::{header, HeaderValue, Method};
+use axum::http::{header, HeaderValue, Method, StatusCode};
 use axum::middleware::{from_fn_with_state, Next};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::Router;
 use parking_lot::RwLock;
@@ -89,7 +89,47 @@ pub fn build_router(state: AppState, serve_web: bool) -> Router {
     };
     // Security headers sit OUTERMOST so they wrap API responses and the
     // static-file fallback alike.
-    router.layer(from_fn_with_state(state.clone(), security_headers))
+    router
+        .layer(from_fn_with_state(
+            Arc::new(tokio::sync::Semaphore::new(64)),
+            bounded_dispatch,
+        ))
+        .layer(from_fn_with_state(state.clone(), security_headers))
+}
+
+/// Handlers contain synchronous SQLite calls. Run them in a bounded blocking
+/// executor; slow request bodies and outbound requests are cancelled after 15s.
+async fn bounded_dispatch(
+    State(slots): State<Arc<tokio::sync::Semaphore>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let Ok(slot) = slots.try_acquire_owned() else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Relay is busy. Try again shortly.",
+        )
+            .into_response();
+    };
+    let runtime = tokio::runtime::Handle::current();
+    tokio::task::spawn_blocking(move || {
+        let _slot = slot;
+        runtime.block_on(async {
+            tokio::time::timeout(std::time::Duration::from_secs(15), next.run(request))
+                .await
+                .unwrap_or_else(|_| {
+                    (StatusCode::REQUEST_TIMEOUT, "Request timed out. Try again.").into_response()
+                })
+        })
+    })
+    .await
+    .unwrap_or_else(|_| {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Relay request failed. Try again shortly.",
+        )
+            .into_response()
+    })
 }
 
 /// Append the standard browser-hardening headers to every response:
@@ -206,6 +246,8 @@ pub fn test_state() -> AppState {
         public_scheme: "http".into(),
         tls_enabled: false,
         max_queue_size: MAX_QUEUE_SIZE_DEFAULT,
+        registration_token: None,
+        open_registration: true,
         // SSO disabled in tests (no RELAY_OIDC_* env); in-memory ownership store.
         oidc: None,
         sso_store: Arc::new(SsoStore::in_memory().expect("in-memory SSO store")),
@@ -249,5 +291,59 @@ mod cors_tests {
             .get(header::ACCESS_CONTROL_ALLOW_METHODS)
             .and_then(|value| value.to_str().ok())
             .is_some_and(|methods| methods.split(',').any(|method| method.trim() == "PUT")));
+    }
+}
+
+#[cfg(test)]
+mod enrollment_tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::Request;
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn new_enrollment_requires_admin_proof_and_existing_owners_can_refresh() {
+        let mut state = test_state();
+        state.open_registration = false;
+        state.registration_token = Some("enrollment-admin".into());
+        let app = build_router(state, false);
+        let request = |token: Option<&str>, body: String| {
+            let mut request = Request::builder()
+                .uri("/v1/devices/register")
+                .method("POST")
+                .header("Content-Type", "application/json");
+            if let Some(token) = token {
+                request = request.header("Authorization", format!("Bearer {token}"));
+            }
+            request.body(Body::from(body)).unwrap()
+        };
+        let fresh = r#"{"name":"host","platform":"linux"}"#;
+        let response = app
+            .clone()
+            .oneshot(request(None, fresh.into()))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        let response = app
+            .clone()
+            .oneshot(request(Some("wrong"), fresh.into()))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        let response = app
+            .clone()
+            .oneshot(request(Some("enrollment-admin"), fresh.into()))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), 16384)
+            .await
+            .unwrap();
+        let created: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let refresh = serde_json::json!({"name":"renamed", "platform":"linux", "deviceId":created["deviceId"], "token":created["token"]}).to_string();
+        assert_eq!(
+            app.oneshot(request(None, refresh)).await.unwrap().status(),
+            StatusCode::OK
+        );
     }
 }

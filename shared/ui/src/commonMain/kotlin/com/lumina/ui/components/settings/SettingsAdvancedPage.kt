@@ -27,7 +27,7 @@ internal fun SettingsAdvancedPage(
         // Reached by a link while developer mode is off: offer the switch rather than an empty page.
         SettingsToggle(
             title = stringResource(Res.string.settings_dev_mode),
-            description = "Show diagnostics, logs, and experimental features.",
+            description = stringResource(Res.string.ui_show_diagnostics_logs_and_experimental_f_5a5157),
             checked = false,
             onCheckedChange = { enabled ->
                 updateSetting { it.copy(features = it.features.copy(developerMode = enabled)) }
@@ -37,13 +37,13 @@ internal fun SettingsAdvancedPage(
     }
     if (settings.developerMode) {
         SettingsSectionHeader(
-            title = "Diagnostics",
-            subtitle = "Local troubleshooting data and configuration.",
+            title = stringResource(Res.string.ui_diagnostics_268f14),
+            subtitle = stringResource(Res.string.ui_local_troubleshooting_data_and_configura_2373ed),
         )
         SettingsGroup {
             SettingsToggle(
                 title = stringResource(Res.string.settings_save_history),
-                description = "Save a local history of connection events.",
+                description = stringResource(Res.string.ui_save_a_local_history_of_connection_event_7cc1b0),
                 checked = settings.auditLogging,
                 onCheckedChange = { enabled ->
                     updateSetting { it.copy(security = it.security.copy(auditLogging = enabled)) }
@@ -51,8 +51,8 @@ internal fun SettingsAdvancedPage(
                 shape = settingsGroupShape(index = 0, count = 2),
             )
             SettingsActionRow(
-                title = "Copy configuration",
-                description = "Copy a YAML snapshot for troubleshooting.",
+                title = stringResource(Res.string.ui_copy_configuration_6bb07d),
+                description = stringResource(Res.string.ui_copy_a_yaml_snapshot_for_troubleshooting_a1f6bc),
                 onClick = onExportConfigYaml,
                 shape = settingsGroupShape(index = 1, count = 2),
                 actionLabel = "Copy",
@@ -63,13 +63,13 @@ internal fun SettingsAdvancedPage(
         }
         SettingsSectionHeader(
             title = stringResource(Res.string.settings_turn_server),
-            subtitle = "Optional server credentials, for networks that block direct connections.",
+            subtitle = stringResource(Res.string.ui_optional_server_credentials_for_networks_c1839c),
         )
         SettingsGroup {
             SettingsTextField(
                 value = settings.turnUrl,
                 label = stringResource(Res.string.settings_turn_url),
-                placeholder = "e.g. turn:turn.example.com:3478",
+                placeholder = stringResource(Res.string.ui_e_g_turn_turn_example_com_3478_a9a8dd),
                 shape = settingsGroupShape(index = 0, count = 3),
                 onValueChange = { value ->
                     updateSetting { it.copy(connectivity = it.connectivity.copy(turnUrl = value.trim().ifBlank { null })) }
@@ -94,7 +94,7 @@ internal fun SettingsAdvancedPage(
         }
         SettingsSectionHeader(
             title = stringResource(Res.string.settings_experimental),
-            subtitle = "Early features that may change.",
+            subtitle = stringResource(Res.string.ui_early_features_that_may_change_5dc4cf),
         )
         SettingsGroup {
             SettingsToggle(

@@ -57,12 +57,10 @@ Item {
   readonly property string tailscaleAddress: tailscaleIp !== "" ? tailscaleIp + ":" + port : ""
   readonly property string lanAddress: lanIp !== "" ? lanIp + ":" + port : ""
   readonly property string shortFingerprint: {
-    // Six verification digits; the app derives the same code (formatFingerprint).
-    var hex = String(fingerprint || "").replace(/[^0-9a-fA-F]/g, "")
-    if (hex.length < 10) return ""
-    var digits = String(parseInt(hex.substr(0, 10), 16) % 1000000)
-    while (digits.length < 6) digits = "0" + digits
-    return digits.substr(0, 3) + " " + digits.substr(3, 3)
+    // Same 64-bit human comparison as the app; TLS pins the complete fingerprint.
+    var hex = String(fingerprint || "").replace(/[^0-9a-fA-F]/g, "").toUpperCase()
+    if (hex.length < 16) return ""
+    return hex.substr(0, 16).match(/.{4}/g).join(" ")
   }
   readonly property string summary: {
     if (!installed) return "Not installed"
@@ -163,10 +161,10 @@ Item {
   }
 
   // Answers the device asking right now; allowing pairs it for good.
-  function answer(allow) {
+  function answer(allow, viewOnly) {
     if (!installed || !asking || actionProcess.running) return
     var question = asking
-    if (!runAction([agent, "share", "answer", allow ? "allow" : "decline", "--request-id", question.id], allow ? "Letting " + question.name + " in…" : "")) return
+    if (!runAction([agent, "share", "answer", allow ? (viewOnly ? "view" : "allow") : "decline", "--request-id", question.id], allow ? "Letting " + question.name + " in…" : "")) return
     _answerQuestion = question
     _answeredQuestionId = question.id
     asking = null

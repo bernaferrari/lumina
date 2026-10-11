@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::oneshot;
 
-const PAYLOAD_BYTES: usize = 2 * 1024 * 1024;
+const PAYLOAD_BYTES: usize = 1536 * 1024;
 const MAX_RECORD_BYTES: usize = lumina_core::control::MAX_CONTROL_PAYLOAD_BYTES + MIN_RECORD_LEN;
 const ADMISSION_WAIT: Duration = Duration::from_millis(2400);
 
@@ -179,8 +179,12 @@ impl Fixture {
                 .await
                 .unwrap();
             // Default peer credit is1.25MiB in the pinned Quinn0.11.19. The
-            // 2MiB record exceeds it, while this send buffer also stays bounded.
-            connection.set_send_buffer_limit(32 * 1024);
+            // 1.5MiB record exceeds it, while this send buffer also stays bounded.
+            // Keep wire backpressure while leaving enough drain capacity for
+            // the first record to finish after its peer is released. A 32 KiB
+            // buffer makes that setup race the product's 3-second inner send
+            // deadline on busy CI machines, before the deadline under test.
+            connection.set_send_buffer_limit(128 * 1024);
             let (writer, _) = stream.into_split();
             (connection, Arc::new(tokio::sync::Mutex::new(writer)))
         });
@@ -286,6 +290,10 @@ fn control_deadline_after_real_admission_resets_actual_partial_record() {
     let first_result = first_send
         .recv_timeout(Duration::from_secs(2))
         .expect("setup: first actual bulk send completion");
+    assert!(
+        first_result.is_ok(),
+        "First wire record failed before second admission: {first_result:?}"
+    );
     let second_length = second_prefix_rx
         .recv_timeout(Duration::from_secs(2))
         .expect("setup: second actual encrypted record prefix after admission");

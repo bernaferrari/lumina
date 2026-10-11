@@ -16,11 +16,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.lumina.ui.res.*
 import com.lumina.ui.theme.OmarchyWebsiteTheme
 import com.lumina.ui.theme.defaultOmarchyWebsiteTheme
 import com.lumina.ui.theme.isAutomaticAppearance
 import com.lumina.ui.theme.omarchyWebsiteThemes
 import com.lumina.ui.theme.rememberLocalOmarchyTheme
+import org.jetbrains.compose.resources.stringResource
 
 @Composable
 internal fun OmarchyThemePicker(
@@ -98,7 +100,7 @@ private fun AutomaticThemePreview(localTheme: OmarchyWebsiteTheme?, selected: Bo
                 }
             }
             // The previews say what it follows; the name stays short enough for any grid.
-            Text("Automatic", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+            Text(stringResource(Res.string.companion_deck_layout_auto), style = MaterialTheme.typography.labelLarge, maxLines = 1)
         }
     }
 }

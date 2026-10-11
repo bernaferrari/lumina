@@ -20,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -696,9 +697,6 @@ internal fun Modifier.sessionVideoCanvasGestures(
     ) {
         if (!remoteInputEnabled && !collaborationPointerEnabled) return@pointerInput
 
-        val canvasSize = Size(size.width.toFloat(), size.height.toFloat())
-        val canvasWidth = size.width.toFloat()
-        val canvasHeight = size.height.toFloat()
         val touchMode =
             when {
                 remoteInputEnabled && pointerMode == RemotePointerMode.ABSOLUTE -> SessionCanvasGestureMode.ABSOLUTE
@@ -711,7 +709,8 @@ internal fun Modifier.sessionVideoCanvasGestures(
         var absoluteDragActive = false
         var collaborationPointerActive = false
 
-        fun map(position: Offset): Pair<Float, Float> = mapToFrame(position.x, position.y, canvasSize, frameWidth, frameHeight)
+        fun map(position: Offset): Pair<Float, Float> =
+            mapToFrame(position.x, position.y, Size(size.width.toFloat(), size.height.toFloat()), frameWidth, frameHeight)
 
         fun releaseActiveInput() {
             if (absoluteDragActive) {
@@ -761,7 +760,7 @@ internal fun Modifier.sessionVideoCanvasGestures(
                         val (scrollX, scrollY) = computeTrackpadScroll(delta.x, delta.y)
                         if (scrollX != 0 || scrollY != 0) currentOnMouseScroll(scrollX, scrollY)
                     } else {
-                        currentOnTrackpadDrag(delta.x, delta.y, canvasWidth, canvasHeight)
+                        currentOnTrackpadDrag(delta.x, delta.y, size.width.toFloat(), size.height.toFloat())
                     }
                     if (collaborationPointerEnabled) currentOnPointerMove(x, y, true)
                 }
@@ -920,6 +919,7 @@ internal fun SessionVideoRegion(
     modifier: Modifier = Modifier,
     onPhysicalKeyDown: (() -> Unit)? = null,
 ) {
+    val trackpadCursor by viewModel.trackpadCursorFlow.collectAsState()
     val remoteInputEnabled =
         state.connectionStatus == ConnectionStatus.CONNECTED &&
             !state.watchOnlyMode &&
@@ -937,8 +937,8 @@ internal fun SessionVideoRegion(
         connectionStatus = state.connectionStatus,
         remoteInputEnabled = remoteInputEnabled,
         pointerMode = state.pointerMode,
-        trackpadCursorX = state.trackpadCursorX,
-        trackpadCursorY = state.trackpadCursorY,
+        trackpadCursorX = trackpadCursor.x,
+        trackpadCursorY = trackpadCursor.y,
         collaborationPointerEnabled =
         state.collaborationEnabled &&
             state.connectionStatus == ConnectionStatus.CONNECTED,

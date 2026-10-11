@@ -31,6 +31,8 @@ import com.lumina.ui.components.OmarchyDropdownMenu
 import com.lumina.ui.components.OmarchyDropdownMenuItem
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.render.SunshineVideoSurface
+import com.lumina.ui.res.*
+import org.jetbrains.compose.resources.stringResource
 
 /** A persistent desktop viewport. Enlarging never removes the remote below it. */
 @Composable
@@ -197,7 +199,7 @@ internal fun CompanionPreviewViewport(
                 }
             } else {
                 Text(
-                    "Preview",
+                    stringResource(Res.string.ui_preview_324b13),
                     modifier = Modifier.weight(1f),
                     style = MaterialTheme.typography.labelMedium,
                     maxLines = 1,
@@ -228,7 +230,7 @@ internal fun CompanionPreviewViewport(
                     pairingDialog = true
                     onProbeSunshine()
                 }, enabled = !sunshinePairing, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text("Set up video", style = MaterialTheme.typography.labelMedium)
+                    Text(stringResource(Res.string.ui_set_up_video_e8f995), style = MaterialTheme.typography.labelMedium)
                 }
             }
             if (!inputEnabled) {
@@ -239,7 +241,7 @@ internal fun CompanionPreviewViewport(
                     OmarchyDropdownMenu(expanded = previewOptions, onDismissRequest = { previewOptions = false }) {
                         if (!live) {
                             OmarchyDropdownMenuItem(
-                                text = { Text("Refresh preview") },
+                                text = { Text(stringResource(Res.string.ui_refresh_preview_5b529a)) },
                                 enabled = available && focused != null && !loading,
                                 onClick = {
                                     previewOptions = false
@@ -257,12 +259,16 @@ internal fun CompanionPreviewViewport(
                             )
                         }
                         if (!live && expanded && image != null) {
-                            OmarchyDropdownMenuItem(text = { Text("Zoom in") }, enabled = zoom < 4f, onClick = {
+                            OmarchyDropdownMenuItem(text = {
+                                Text(stringResource(Res.string.ui_zoom_in_0e47f0))
+                            }, enabled = zoom < 4f, onClick = {
                                 zoom = (zoom + .5f).coerceAtMost(4f)
                                 previewOptions =
                                     false
                             })
-                            OmarchyDropdownMenuItem(text = { Text("Fit preview") }, enabled = zoom > 1f, onClick = {
+                            OmarchyDropdownMenuItem(text = {
+                                Text(stringResource(Res.string.ui_fit_preview_52f001))
+                            }, enabled = zoom > 1f, onClick = {
                                 zoom = 1f
                                 pan = Offset.Zero
                                 previewOptions =
@@ -271,7 +277,7 @@ internal fun CompanionPreviewViewport(
                         }
                         if (live && inputEnabled) {
                             OmarchyDropdownMenuItem(
-                                text = { Text("Fit desktop") },
+                                text = { Text(stringResource(Res.string.companion_fit_desktop)) },
                                 enabled = liveTransform.zoom > 1f,
                                 onClick = {
                                     onLiveTransform(SunshineViewportTransform())
@@ -289,22 +295,24 @@ internal fun CompanionPreviewViewport(
             OmarchyTextButton(onClick = { showStreamError = true }, modifier = Modifier.heightIn(min = 48.dp)) {
                 Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Info, null, Modifier.size(16.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Screen sharing unavailable", style = MaterialTheme.typography.labelMedium)
+                Text(stringResource(Res.string.ui_screen_sharing_unavailable_f4f7a9), style = MaterialTheme.typography.labelMedium)
             }
         }
         if (showStreamError && streamErrors.isNotEmpty()) {
             OmarchyAlertDialog(
                 onDismissRequest = { showStreamError = false },
-                title = { Text("Screen sharing") },
+                title = { Text(stringResource(Res.string.ui_screen_sharing_74dc20)) },
                 text = { Text(streamErrors.joinToString("\n\n")) },
-                confirmButton = { OmarchyTextButton(onClick = { showStreamError = false }) { Text("Done") } },
+                confirmButton = {
+                    OmarchyTextButton(onClick = { showStreamError = false }) { Text(stringResource(Res.string.settings_done)) }
+                },
             )
         }
     }
     if (pairingDialog) {
         OmarchyAlertDialog(
             onDismissRequest = { if (!sunshinePairing) pairingDialog = false },
-            title = { Text("Pair Sunshine") },
+            title = { Text(stringResource(Res.string.ui_pair_sunshine_4ee945)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
@@ -329,7 +337,7 @@ internal fun CompanionPreviewViewport(
                 OmarchyTextButton(onClick = {
                     onCancelSunshinePairing()
                     pairingDialog = false
-                }) { Text("Cancel") }
+                }) { Text(stringResource(Res.string.cancel)) }
             },
         )
     }

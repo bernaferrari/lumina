@@ -21,15 +21,16 @@ with tempfile.TemporaryDirectory(prefix='lumina-readiness-test-') as directory:
     commands = home / 'commands'
     commands.mkdir()
     log = home / 'commands.log'
-    for command in ('omarchy', 'omarchy-shell', 'cargo', 'git', 'ufw', 'pacman'):
+    for command in ('omarchy', 'omarchy-shell', 'cargo', 'git', 'ufw', 'pacman', 'systemctl'):
         stub = commands / command
-        stub.write_text('#!/bin/bash\nprintf "%s\\n" "' + command + ' $*" >> "$TEST_LOG"\nexit 0\n')
+        stub.write_text('#!/bin/bash\nprintf "%s\\n" "' + command + ' $*" >> "$TEST_LOG"\n[[ "$*" != *is-active* ]]\n')
         stub.chmod(0o755)
     sudo = commands / 'sudo'
     sudo.write_text('#!/bin/bash\nprintf "%s\\n" "sudo $*" >> "$TEST_LOG"\n[[ "${DENY_SUDO:-0}" == 0 ]]\n')
     sudo.chmod(0o755)
     source = home / 'source'
     shutil.copytree(REPO / 'omarchy', source / 'omarchy', ignore=shutil.ignore_patterns('__pycache__'))
+    shutil.copytree(REPO / 'distribution', source / 'distribution')
     (source / '.git').mkdir()
     binary = source / 'rust/target/release/lumina-host-agent'
     binary.parent.mkdir(parents=True)

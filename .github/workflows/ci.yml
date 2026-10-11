@@ -13,6 +13,23 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  workflow-regressions:
+    name: Installer and packaging regressions (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Run isolated workflow and platform resource checks
+        run: python3 scripts/test-workflows.py
+      - name: Check Omarchy service state transitions
+        run: node scripts/test-omarchy-service.mjs
+
   miri:
     name: Rust state and memory safety
     runs-on: ubuntu-latest
@@ -357,7 +374,7 @@ jobs:
       - name: Assemble and test Android
         run: |
           ./scripts/check-android-jni.sh
-          ./gradlew :app:android:assembleDebug \
+          ./gradlew :app:android:assembleDebug :app:android:assembleRelease :app:android:lintDebug \
             :app:android:testDebugUnitTest \
             :host-agent:test \
             :shared:domain:testAndroidHostTest \
@@ -366,7 +383,7 @@ jobs:
             :shared:network:testAndroidHostTest \
             :shared:ui:testAndroidHostTest \
             :shared:plugins:testAndroidHostTest \
-            --no-daemon
+            --max-workers=2 --no-daemon
           ./scripts/check-android-apk.sh
 
   relay:

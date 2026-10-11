@@ -22,6 +22,7 @@ class ConfigSecretsTest {
                 LuminaConfig().connectivity.copy(
                     relayDevicePassword = "relay-pw",
                     relayDeviceToken = "relay-tok",
+                    relayEnrollmentToken = "relay-enrollment",
                     turnCredential = "turn-cred",
                 ),
                 viewer = LuminaConfig().viewer.copy(relayConnectPassword = "viewer-pw"),
@@ -31,6 +32,7 @@ class ConfigSecretsTest {
         // Persisted form must be sealed ciphertext, never the plaintext.
         assertTrue(SecretCipher.isSealed(sealed.connectivity.relayDevicePassword!!))
         assertTrue(SecretCipher.isSealed(sealed.connectivity.relayDeviceToken!!))
+        assertTrue(SecretCipher.isSealed(sealed.connectivity.relayEnrollmentToken!!))
         assertTrue(SecretCipher.isSealed(sealed.connectivity.turnCredential!!))
         assertTrue(SecretCipher.isSealed(sealed.viewer.relayConnectPassword!!))
         assertFalse(sealed.connectivity.turnCredential.contains("turn-cred"))
@@ -39,8 +41,33 @@ class ConfigSecretsTest {
         val restored = sealed.unsealedForRuntime()
         assertEquals(original.connectivity.relayDevicePassword, restored.connectivity.relayDevicePassword)
         assertEquals(original.connectivity.relayDeviceToken, restored.connectivity.relayDeviceToken)
+        assertEquals(original.connectivity.relayEnrollmentToken, restored.connectivity.relayEnrollmentToken)
         assertEquals(original.connectivity.turnCredential, restored.connectivity.turnCredential)
         assertEquals(original.viewer.relayConnectPassword, restored.viewer.relayConnectPassword)
+    }
+
+    @Test
+    fun unavailableCipherPreservesStoredConfigUntilBackendReturns() = runBlocking {
+        val previousSeal = SecretCipherBackend.seal
+        val previousOpen = SecretCipherBackend.open
+        val path = Files.createTempFile("lumina-config-retry", ".json")
+        try {
+            SecretCipherBackend.seal = { it.reversedArray() }
+            SecretCipherBackend.open = { it.reversedArray() }
+            val writer = PersistentConfigRepository(FileConfigStorage(path.toString()))
+            writer.updateConfig { it.copy(connectivity = it.connectivity.copy(relayEnrollmentToken = "operator-token")) }
+            val stored = Files.readString(path)
+            SecretCipherBackend.open = null
+            val reader = PersistentConfigRepository(FileConfigStorage(path.toString()))
+            kotlin.test.assertFailsWith<CredentialCipherUnavailable> { reader.getConfig() }
+            assertEquals(stored, Files.readString(path), "A valid config must not be quarantined or overwritten")
+            SecretCipherBackend.open = { it.reversedArray() }
+            assertEquals("operator-token", reader.getConfig().connectivity.relayEnrollmentToken)
+        } finally {
+            SecretCipherBackend.seal = previousSeal
+            SecretCipherBackend.open = previousOpen
+            Files.deleteIfExists(path)
+        }
     }
 
     @Test

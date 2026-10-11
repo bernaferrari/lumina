@@ -133,6 +133,9 @@ val signLuminaMacNativeResources = tasks.register<Exec>("signLuminaMacNativeReso
 compose.desktop {
     application {
         mainClass = "com.lumina.desktop.MainKt"
+        // CTrayIcon caches this flag when AWT loads, before main() in some launchers.
+        // Set it in the packaged JVM as well as the application bootstrap.
+        jvmArgs += listOf("-Dapple.awt.enableTemplateImages=true")
 
         nativeDistributions {
             // Full runtime classpath, verified by :app:desktop:suggestModules.
@@ -196,7 +199,12 @@ val prepareLuminaMacUpdater = tasks.register<Exec>("prepareLuminaMacUpdater") {
     inputs.file(script)
     inputs.file(luminaProjectRoot.resolve("app/desktop/native/LuminaUpdater.m"))
     inputs.file(luminaProjectRoot.resolve("distribution/updates/update-public.pem"))
-    commandLine("python3", script.absolutePath, "--app", layout.buildDirectory.file("compose/binaries/main/app/Lumina.app").get().asFile.absolutePath)
+    commandLine(
+        "python3",
+        script.absolutePath,
+        "--app",
+        layout.buildDirectory.file("compose/binaries/main/app/Lumina.app").get().asFile.absolutePath,
+    )
     if (luminaMacSigningEnabled.get()) args("--identity", luminaMacSigningIdentity.get())
     luminaMacSigningKeychain.orNull?.let { args("--keychain", it) }
 }
@@ -280,4 +288,5 @@ tasks.withType<ComposeHotRun>().configureEach {
     environment("LUMINA_NATIVE_PROFILE", "debug")
     workingDir(luminaProjectRoot)
     mainClass.set("com.lumina.desktop.MainKt")
+    jvmArgs("-Dapple.awt.enableTemplateImages=true")
 }

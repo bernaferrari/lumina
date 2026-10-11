@@ -23,8 +23,10 @@ import com.lumina.ui.components.OmarchyAlertDialog
 import com.lumina.ui.components.OmarchyButton
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.components.settings.ConnectedChoiceRow
+import com.lumina.ui.res.*
 import com.lumina.ui.viewmodel.session.StreamPerformancePhase
 import com.lumina.ui.viewmodel.session.StreamPerformanceState
+import org.jetbrains.compose.resources.stringResource
 import kotlin.math.roundToLong
 
 @Composable
@@ -41,7 +43,7 @@ internal fun StreamPerformanceComparisonDialog(
     val restoring = state.phase == StreamPerformancePhase.Restoring
     OmarchyAlertDialog(
         onDismissRequest = { if (state.busy) onCancel() else onDismiss() },
-        title = { Text("Compare streaming modes") },
+        title = { Text(stringResource(Res.string.ui_compare_streaming_modes_57d909)) },
         dismissButton = {
             OmarchyTextButton(
                 onClick = { if (state.busy) onCancel() else onDismiss() },
@@ -53,11 +55,15 @@ internal fun StreamPerformanceComparisonDialog(
                 StreamPerformancePhase.Ready -> OmarchyButton(
                     onClick = { selected?.let(onApply) },
                     enabled = selected != null,
-                ) { Text("Use selected mode") }
+                ) { Text(stringResource(Res.string.ui_use_selected_mode_61fe1f)) }
                 StreamPerformancePhase.Idle, StreamPerformancePhase.Cancelled, StreamPerformancePhase.Failed ->
-                    OmarchyButton(onClick = onStart, enabled = advertisedModes.isNotEmpty()) { Text("Start comparison") }
+                    OmarchyButton(onClick = onStart, enabled = advertisedModes.isNotEmpty()) {
+                        Text(stringResource(Res.string.ui_start_comparison_44772e))
+                    }
                 StreamPerformancePhase.Applied ->
-                    OmarchyButton(onClick = onStart, enabled = advertisedModes.isNotEmpty()) { Text("Run again") }
+                    OmarchyButton(onClick = onStart, enabled = advertisedModes.isNotEmpty()) {
+                        Text(stringResource(Res.string.ui_run_again_3e310b))
+                    }
                 else -> Unit
             }
         },
@@ -75,7 +81,10 @@ internal fun StreamPerformanceComparisonDialog(
                     style = MaterialTheme.typography.bodySmall,
                 )
                 if ("gpu" !in advertisedModes) {
-                    Text("GPU encoding is unavailable on this host.", style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        stringResource(Res.string.ui_gpu_encoding_is_unavailable_on_this_host_9c0ec7),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                 }
                 val status = when (state.phase) {
                     StreamPerformancePhase.Running -> state.currentMode?.let {
@@ -98,10 +107,22 @@ internal fun StreamPerformanceComparisonDialog(
                 state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 if (state.results.isNotEmpty()) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Mode", Modifier.weight(.65f), style = MaterialTheme.typography.labelSmall)
-                        Text("Encode / frame", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall)
-                        Text("Frames", Modifier.weight(.95f), style = MaterialTheme.typography.labelSmall)
-                        Text("Video encoded", Modifier.weight(1.4f), style = MaterialTheme.typography.labelSmall)
+                        Text(stringResource(Res.string.ui_mode_5e23ec), Modifier.weight(.65f), style = MaterialTheme.typography.labelSmall)
+                        Text(
+                            stringResource(Res.string.ui_encode_frame_b86831),
+                            Modifier.weight(1f),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                        Text(
+                            stringResource(Res.string.ui_frames_2c447e),
+                            Modifier.weight(.95f),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                        Text(
+                            stringResource(Res.string.ui_video_encoded_93b8fe),
+                            Modifier.weight(1.4f),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
                     }
                     HorizontalDivider()
                     state.results.forEach { result ->
@@ -144,15 +165,15 @@ internal fun StreamPerformanceComparisonDialog(
                 if (detailsShown) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            "Uses a small test animation. Each mode warms up, then runs for 5 seconds at the same picture settings.",
+                            stringResource(Res.string.ui_uses_a_small_test_animation_each_mode_warms_u_e89610),
                             style = MaterialTheme.typography.bodySmall,
                         )
                         Text(
-                            "Encode time is per frame. Results measure encoding, not click-to-screen delay. Real workloads vary.",
+                            stringResource(Res.string.ui_encode_time_is_per_frame_results_measure_enco_f6c4b0),
                             style = MaterialTheme.typography.bodySmall,
                         )
                         Text(
-                            "Video encoded excludes audio, network overhead and retransmissions.",
+                            stringResource(Res.string.ui_video_encoded_excludes_audio_network_overhead_43305b),
                             style = MaterialTheme.typography.bodySmall,
                         )
                         state.errorDetails?.let { Text(it, style = MaterialTheme.typography.bodySmall) }

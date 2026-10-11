@@ -281,10 +281,13 @@ class SessionScreenFileTransferIntegrationTest {
             val videoBefore = fixture.videoBounds()
             val collapsedSummary = fixture.buttonNamed("File transfers").boundsInRoot
             val indicator = fixture.buttonNamed("Notifications")
-            assertTrue(collapsedSummary.top >= indicator.boundsInRoot.bottom, "Both status targets need distinct hit areas")
+            assertFalse(
+                collapsedSummary.overlaps(indicator.boundsInRoot),
+                "The notification header and transfer status need distinct hit areas",
+            )
             fixture.tap(indicator)
             repeat(6) { fixture.draw() }
-            assertTrue("Notification content is off for this computer." in fixture.texts())
+            assertTrue("Message text is hidden for this computer." in fixture.texts())
             val bannerRowBottom = fixture.textBounds("Pop up new ones").maxOf { it.bottom }
             assertTrue(fixture.buttonNamed("File transfers").boundsInRoot.top >= bannerRowBottom)
             fixture.tap(fixture.buttonNamed("File transfers"))

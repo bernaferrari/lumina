@@ -53,4 +53,15 @@ report = {
     "dynamic_font_scale_verification": "unknown",
 }
 print(json.dumps(report, indent=2, sort_keys=True))
+assert 'android:allowBackup="false"' in manifest, "Pairings must not transfer without their Keystore key"
+assert 'android:dataExtractionRules="@xml/lumina_data_extraction_rules"' in manifest
+assert 'android:fullBackupContent="@xml/lumina_backup_rules"' in manifest
+for filename in ("lumina_backup_rules.xml", "lumina_data_extraction_rules.xml"):
+    rules = ET.parse(android / "res/xml" / filename)
+    sections = [rules.getroot()] if filename == "lumina_backup_rules.xml" else list(rules.getroot())
+    for section in sections:
+        exclusions = {(e.attrib.get("domain"), e.attrib.get("path")) for e in section.iter("exclude")}
+        assert {(domain, ".") for domain in ("root", "file", "database", "sharedpref", "external")} <= exclusions
+project = (root / "app/ios/native/project.yml").read_text()
+assert "NSFaceIDUsageDescription:" in project, "Face ID usage must be declared"
 print("platform resource checks passed")

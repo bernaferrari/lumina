@@ -1,7 +1,9 @@
 package com.lumina.ui.components.settings
 
 import androidx.compose.runtime.Composable
+import com.lumina.ui.res.*
 import com.lumina.ui.viewmodel.home.HomeConnectValidation
+import org.jetbrains.compose.resources.stringResource
 
 /** The relay address as one inline row. Save appears only for a valid change; Remove only when saved. */
 @Composable
@@ -17,7 +19,7 @@ internal fun ConnectionServerSettings(
     val normalizedRelay = HomeConnectValidation.normalizeRelayUrl(address)
     val relayChanged = normalizedRelay != null && normalizedRelay != savedAddress.trimEnd('/')
     SettingsInputRow(
-        label = "Connection server",
+        label = stringResource(Res.string.ui_connection_server_d15504),
         description = if (hasSavedRelay && !relayChanged) "Lumina IDs use this server." else "Needed for Lumina IDs.",
         value = address,
         onValueChange = onAddressChanged,

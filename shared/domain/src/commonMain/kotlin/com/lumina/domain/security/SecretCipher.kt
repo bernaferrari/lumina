@@ -1,34 +1,25 @@
 package com.lumina.domain.security
 
-/**
- * Marker prepended to every value sealed by [SecretCipher]. The colon is outside
- * the Base64 alphabet, so malformed or unsealed values are rejected immediately.
- */
+/** Read-only marker for records created before cipher-tagged envelopes. */
 internal const val SECRET_CIPHER_PREFIX = "lfc1:"
+internal const val SECRET_CIPHER_RUST_PREFIX = "lfc2:chacha20:"
+internal const val SECRET_CIPHER_PLATFORM_PREFIX = "lfc2:aesgcm:"
 
-/**
- * Authenticated encryption (encrypt-then-MAC) for credential blobs persisted at
- * rest (SQLDelight rows and the JSON config file). Wrapping secrets here means a
- * raw disk read can no longer recover VNC/RDP/relay/TURN passwords — only code
- * running on this device, with access to the platform-backed key, can unseal them.
- *
- * Platform actuals back the key with a platform secret store; the on-disk value is
- * always ciphertext carrying [SECRET_CIPHER_PREFIX].
- *
- * Sealed values are per-device and never synced across platforms, so each actual
- * uses authenticated encryption; the [SECRET_CIPHER_PREFIX] contract is the only
- * thing shared.
- */
+/** Initialization failure is distinct from a ciphertext that fails authentication. */
+internal class CredentialCipherUnavailable : IllegalStateException("Credential cipher backend is unavailable")
+
+/** Device-bound storage. New records identify their cipher; faults never choose another algorithm. */
 internal expect object SecretCipher {
-    /** Seals [plaintext], producing a [SECRET_CIPHER_PREFIX]-prefixed ciphertext. */
+    /** Seals [plaintext] in an authenticated envelope tagged with its cipher. */
     fun encrypt(plaintext: String): String
 
     /**
      * Unseals a value previously produced by [encrypt]. Returns `null` for
-     * unprefixed values, tampered ciphertext, or any other failure.
+     * unprefixed values or tampered ciphertext. An unavailable backend throws
+     * [CredentialCipherUnavailable] so storage can preserve the record and retry.
      */
     fun decrypt(ciphertext: String): String?
 
-    /** `true` when [value] carries the [SECRET_CIPHER_PREFIX] (already sealed). */
+    /** `true` for a tagged envelope or a supported old sealed record. */
     fun isSealed(value: String): Boolean
 }

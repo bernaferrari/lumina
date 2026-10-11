@@ -19,6 +19,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.lumina.ui.res.*
+import org.jetbrains.compose.resources.stringResource
 
 /** How multi-line text is delivered to the remote host. */
 enum class RemoteTextDeliveryMode {
@@ -55,7 +57,7 @@ fun LuminaRemoteKeyboardSheet(
         }
     }
     LuminaToolSheet(
-        title = "Keyboard",
+        title = stringResource(Res.string.ui_keyboard_6662c4),
         onDismiss = onDismiss,
         modifier = modifier,
         footer = {
@@ -64,7 +66,7 @@ fun LuminaRemoteKeyboardSheet(
                     onReadClipboard()?.let { clip -> draft = if (draft.isEmpty()) clip else "$draft\n$clip" }
                 }) {
                     Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Paste, null, Modifier.size(16.dp))
-                    Text("From clipboard", Modifier.padding(start = 6.dp))
+                    Text(stringResource(Res.string.ui_from_clipboard_03d901), Modifier.padding(start = 6.dp))
                 }
                 OmarchyButton(onClick = ::send, enabled = draft.isNotEmpty(), modifier = Modifier.heightIn(min = 44.dp)) {
                     Text(if (deliveryMode == RemoteTextDeliveryMode.PASTE) "Paste text" else "Type text")
@@ -82,7 +84,7 @@ fun LuminaRemoteKeyboardSheet(
             autoFocus = true,
             value = draft,
             onValueChange = { draft = it },
-            label = "Text to send",
+            label = stringResource(Res.string.ui_text_to_send_352710),
             singleLine = false,
             minLines = 3,
             maxLines = 6,

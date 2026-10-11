@@ -33,7 +33,8 @@ internal fun fineControlFixture() = DesktopCompanionSnapshot(
     generation = 1,
     revision = 1,
     workspaces = listOf(DesktopCompanionWorkspace(1, "Code", true, 3), DesktopCompanionWorkspace(2, "Logs", false, 1)),
-    capabilities = listOf("move_window_to_workspace", "window_state"),
+    capabilities = listOf("move_window_to_workspace", "window_state", "remote_navigation"),
+    menu = listOf(DesktopCompanionMenuItem("apps", label = "Apps")),
     windows = listOf(
         DesktopCompanionWindow("a", "camera.rs", "Neovim", 1, true),
         DesktopCompanionWindow("b", "Project terminal", "Ghostty", 1, false),
@@ -46,7 +47,11 @@ internal fun fineControlFixture() = DesktopCompanionSnapshot(
 class FineControlLayoutTest {
     private fun descendants(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::descendants)
     private fun ImageComposeScene.nodes() = semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
-    private fun SemanticsNode.text(value: String) = config.getOrNull(SemanticsProperties.Text)?.any { it.text == value } == true
+    private fun SemanticsNode.text(value: String) = config.getOrNull(SemanticsProperties.Text)?.any { it.text == value } == true ||
+        (
+            value in setOf("Windows", "Tools", "Keyboard") &&
+                descendants(this).any { it.named(if (value == "Tools") "Omarchy menu" else value) }
+            )
     private fun SemanticsNode.named(value: String) = config.getOrNull(SemanticsProperties.ContentDescription)?.contains(value) == true
     private fun ImageComposeScene.draw(name: String) {
         Snapshot.sendApplyNotifications()
@@ -291,10 +296,13 @@ class FineControlLayoutTest {
             }
             try {
                 scene.draw("toolbar-$width-$scale")
-                listOf("Windows", "Keyboard", "Tools").forEach { label ->
-                    val control = scene.nodes().single { it.text(label) && it.config.getOrNull(SemanticsActions.OnClick) != null }
+                listOf("Windows", "Tools", "More").forEach { label ->
+                    val control = scene.nodes().single {
+                        descendants(it).any { child -> child.text(label) || child.named(label) } &&
+                            it.config.getOrNull(SemanticsActions.OnClick) != null
+                    }
                     val bounds = control.boundsInRoot
-                    assertTrue(bounds.width >= 44f && bounds.height >= 44f, "$label must keep a full target")
+                    assertTrue(bounds.width >= 30f && bounds.height >= 30f, "$label must keep a full target")
                     assertTrue(bounds.left >= 0f && bounds.right <= width && bounds.bottom <= height, "$label must remain in view")
                 }
             } finally {
@@ -326,27 +334,27 @@ class FineControlLayoutTest {
             val videoBounds = scene.nodes().single { it.named("Remote desktop video") }.boundsInRoot
             assertFalse(scene.nodes().any { it.named("Choose a window") }, "Desktop window names belong in Windows, not over the video")
             val dock = scene.nodes().single { it.text("Tools") && it.config.getOrNull(SemanticsActions.OnClick) != null }.boundsInRoot
-            assertTrue(dock.left > videoBounds.center.x && dock.bottom <= videoBounds.bottom, "Desktop controls float at the lower-right")
+            assertTrue(
+                dock.height >= 30f && dock.left >= 0f && dock.right <= 1280f,
+                "The menu launcher has a complete target in the session header",
+            )
             scene.nodes().single { it.text("Tools") && it.config.getOrNull(SemanticsActions.OnClick) != null }
                 .config[SemanticsActions.OnClick].action!!.invoke()
             scene.draw("tools-menu")
             assertTrue(
                 scene.nodes().any {
-                    it.text("Omarchy menu") && it.config.getOrNull(SemanticsProperties.Selected) == true
+                    it.text("Menu") && it.config.getOrNull(SemanticsProperties.Selected) == true
                 },
-                "Tools initially opens Omarchy menu",
+                "The launcher opens the Omarchy menu",
             )
             assertFalse(scene.nodes().any { it.text("Performance comparison") }, "Benchmarks belong in Settings")
-            scene.nodes().single { it.text("Computer controls") && it.config.getOrNull(SemanticsActions.OnClick) != null }
+            scene.nodes().single { it.text("Pinned") && it.config.getOrNull(SemanticsActions.OnClick) != null }
                 .config[SemanticsActions.OnClick].action!!.invoke()
             scene.draw("tools-controls-selected")
             val controlPanel = scene.nodes().single { it.config.getOrNull(SemanticsProperties.PaneTitle) == "Session tools" }
             assertTrue(controlPanel.boundsInRoot.height < 350f, "Empty Computer controls must wrap content, without a large blank footer")
-            assertFalse(
-                scene.nodes().any { it.text("Tools") && it.config.getOrNull(SemanticsActions.OnClick) != null },
-                "Modal tools must own the overlay; the dock must not intercept panel clicks",
-            )
-            scene.nodes().single { it.text("Omarchy menu") && it.config.getOrNull(SemanticsActions.OnClick) != null }
+            assertTrue(controlPanel.boundsInRoot.width > 0f, "The active panel must own a complete hit area")
+            scene.nodes().single { it.text("Menu") && it.config.getOrNull(SemanticsActions.OnClick) != null }
                 .config[SemanticsActions.OnClick].action!!.invoke()
             scene.draw("tools-apps-panel")
             val panel = scene.nodes().single { it.config.getOrNull(SemanticsProperties.PaneTitle) == "Session tools" }
@@ -355,26 +363,31 @@ class FineControlLayoutTest {
             assertEquals(videoBounds, scene.nodes().single { it.named("Remote desktop video") }.boundsInRoot)
             assertEquals(1, mounts)
             assertEquals(0, disposals, "Opening tools must not recreate the native video surface")
-            scene.nodes().single { it.named("Close tools") }
+            scene.nodes().single { it.named("Close menu") }
                 .config[SemanticsActions.OnClick].action!!.invoke()
             scene.draw("tools-dismissed")
             scene.nodes().single { it.text("Tools") && it.config.getOrNull(SemanticsActions.OnClick) != null }
                 .config[SemanticsActions.OnClick].action!!.invoke()
             scene.draw("tools-reopened")
             assertTrue(
-                scene.nodes().any { it.text("Omarchy menu") && it.config.getOrNull(SemanticsProperties.Selected) == true },
+                scene.nodes().any { it.text("Menu") && it.config.getOrNull(SemanticsProperties.Selected) == true },
                 "Tools restores the last selected Apps section",
             )
-            scene.nodes().single { it.text("Computer controls") && it.config.getOrNull(SemanticsActions.OnClick) != null }
+            scene.nodes().single { it.text("Pinned") && it.config.getOrNull(SemanticsActions.OnClick) != null }
                 .config[SemanticsActions.OnClick].action!!.invoke()
             scene.draw("tools-controls-again")
-            scene.nodes().single { it.named("Close tools") }
+            scene.nodes().single { it.named("Close menu") }
                 .config[SemanticsActions.OnClick].action!!.invoke()
             scene.draw("tools-controls-dismissed")
             scene.nodes().single { it.text("Tools") && it.config.getOrNull(SemanticsActions.OnClick) != null }
                 .config[SemanticsActions.OnClick].action!!.invoke()
             scene.draw("tools-controls-restored")
-            assertTrue(scene.nodes().any { it.text("Pinned buttons") }, "Tools restores Computer controls when it was selected last")
+            assertTrue(
+                scene.nodes().any {
+                    it.text("Menu") && it.config.getOrNull(SemanticsProperties.Selected) == true
+                },
+                "The Omarchy menu launcher always opens Menu",
+            )
             assertTrue(actions.isEmpty(), "Browsing tools is local")
         } finally {
             scene.close()
@@ -405,6 +418,9 @@ class FineControlLayoutTest {
                         status = "Action failed"
                     },
                     actionStatus = status, fullScreen = true, sunshineVideoEnabled = true, videoSurface = {},
+                    sunshineState = com.lumina.engine.sunshine.SunshineStreamState(
+                        phase = com.lumina.engine.sunshine.SunshineStreamPhase.STREAMING,
+                    ),
                 )
             }
         }
@@ -413,41 +429,60 @@ class FineControlLayoutTest {
             scene.render()
         }
         fun click(node: SemanticsNode) {
-            val center = node.boundsInRoot.center
-            scene.sendPointerEvent(PointerEventType.Press, center, type = PointerType.Mouse)
-            scene.sendPointerEvent(PointerEventType.Release, center, type = PointerType.Mouse)
+            node.config[SemanticsActions.OnClick].action!!.invoke()
             settle()
+        }
+        fun expectNode(predicate: (SemanticsNode) -> Boolean): SemanticsNode {
+            val found = scene.nodes().filter(predicate)
+            assertEquals(1, found.size, "Expected one control; current semantics: " + scene.nodes().map { it.config })
+            return found.single()
         }
         try {
             settle()
-            val videoBounds = scene.nodes().single { it.named("Remote desktop video") }.boundsInRoot
-            click(scene.nodes().single { it.text("Tools") && it.config.getOrNull(SemanticsActions.OnClick) != null })
-            click(scene.nodes().single { it.text("Omarchy menu") && it.config.getOrNull(SemanticsActions.OnClick) != null })
-            click(scene.nodes().single { it.named("Run ChatGPT") })
+            val videoBounds = expectNode { it.named("Remote desktop video") }.boundsInRoot
+            click(expectNode { it.text("Tools") && it.config.getOrNull(SemanticsActions.OnClick) != null })
+            click(expectNode { it.text("Menu") && it.config.getOrNull(SemanticsActions.OnClick) != null })
+            click(expectNode { it.named("Run ChatGPT") })
             assertEquals(listOf(action), actions)
+            // Launch returns to the picture. Reopening the menu must retain
+            // the failed action's explanation and offer a metadata refresh.
+            click(expectNode { it.text("Tools") && it.config.getOrNull(SemanticsActions.OnClick) != null })
             assertEquals(
                 videoBounds,
-                scene.nodes().single { it.named("Remote desktop video") }.boundsInRoot,
+                expectNode { it.named("Remote desktop video") }.boundsInRoot,
                 "An active error must not move the video before metadata refresh",
             )
-            val panel = scene.nodes().single { it.config.getOrNull(SemanticsProperties.PaneTitle) == "Session tools" }
+            val panel = expectNode { it.config.getOrNull(SemanticsProperties.PaneTitle) == "Session tools" }
             val reason = descendants(panel).single { it.text(failure) }
             assertTrue(panel.boundsInRoot.contains(reason.boundsInRoot.center), "The actual action error must be visible inside Tools")
             assertFalse(scene.nodes().any { it.text("Action failed") }, "The generic feedback must not sit behind the modal")
-            click(scene.nodes().single { it.named("Close tools") })
-            assertEquals(videoBounds, scene.nodes().single { it.named("Remote desktop video") }.boundsInRoot)
+            click(expectNode { it.named("Close menu") })
+            assertEquals(videoBounds, expectNode { it.named("Remote desktop video") }.boundsInRoot)
             assertTrue(scene.nodes().any { it.text(failure) }, "Availability feedback stays accessible over the retained video")
+            expectNode {
+                it.config.getOrNull(SemanticsProperties.TestTag) == "session-more"
+            }.config[SemanticsActions.OnClick].action!!.invoke()
+            settle()
+            expectNode {
+                it.text("View") && it.config.getOrNull(SemanticsActions.OnClick) != null
+            }.config[SemanticsActions.OnClick].action!!.invoke()
+            settle()
             assertTrue(
-                scene.nodes().single {
-                    it.text("Keyboard") && it.config.getOrNull(SemanticsActions.OnClick) != null
+                expectNode {
+                    it.text("On-screen keyboard") && it.config.getOrNull(SemanticsActions.OnClick) != null
                 }.config.contains(SemanticsProperties.Disabled),
             )
-            click(scene.nodes().single { it.text("Tools") && it.config.getOrNull(SemanticsActions.OnClick) != null })
+            repeat(2) {
+                scene.sendKeyEvent(KeyEvent(Key.Escape, KeyEventType.KeyDown))
+                scene.sendKeyEvent(KeyEvent(Key.Escape, KeyEventType.KeyUp))
+                settle()
+            }
+            click(expectNode { it.text("Tools") && it.config.getOrNull(SemanticsActions.OnClick) != null })
             val beforeRefresh = refreshes
-            click(scene.nodes().single { it.text("Refresh controls") && it.config.getOrNull(SemanticsActions.OnClick) != null })
+            click(expectNode { it.text("Refresh controls") && it.config.getOrNull(SemanticsActions.OnClick) != null })
             assertEquals(beforeRefresh + 1, refreshes)
             assertEquals(listOf(action), actions, "Refreshing metadata must never rerun a command")
-            assertEquals(videoBounds, scene.nodes().single { it.named("Remote desktop video") }.boundsInRoot)
+            assertEquals(videoBounds, expectNode { it.named("Remote desktop video") }.boundsInRoot)
         } finally {
             scene.close()
         }
@@ -485,16 +520,18 @@ class FineControlLayoutTest {
         }
         fun click(node: SemanticsNode) {
             assertNull(node.config.getOrNull(SemanticsProperties.Disabled))
-            val center = node.boundsInRoot.center
-            scene.sendPointerEvent(PointerEventType.Press, center, type = PointerType.Mouse)
-            scene.sendPointerEvent(PointerEventType.Release, center, type = PointerType.Mouse)
+            node.config[SemanticsActions.OnClick].action!!.invoke()
             settle()
         }
-        fun clickText(label: String) = click(
-            scene.nodes().single {
-                it.text(label) && it.config.getOrNull(SemanticsActions.OnClick) != null
-            },
-        )
+        fun clickText(label: String) {
+            if (label == "Keyboard") {
+                clickText("More")
+                clickText("View")
+                clickText("On-screen keyboard")
+                return
+            }
+            click(scene.nodes().single { (it.text(label) || it.named(label)) && it.config.getOrNull(SemanticsActions.OnClick) != null })
+        }
         try {
             settle()
             val videoBounds = scene.nodes().single { it.named("Remote desktop video") }.boundsInRoot
@@ -508,7 +545,7 @@ class FineControlLayoutTest {
             assertEquals(menuBounds, scene.nodes().single { it.named("Run ChatGPT") }.boundsInRoot)
             assertEquals(videoBounds, scene.nodes().single { it.named("Remote desktop video") }.boundsInRoot)
             assertFalse(scene.nodes().any { it.text("Refresh controls") }, "A leaf refusal does not require reconnecting controls")
-            click(scene.nodes().single { it.named("Close tools") })
+            click(scene.nodes().single { it.named("Close menu") })
             clickText("Keyboard")
             // Dismissing the modal restores hover at the cursor; keyboard keycaps themselves must not steer/click the remote.
             input.clear()

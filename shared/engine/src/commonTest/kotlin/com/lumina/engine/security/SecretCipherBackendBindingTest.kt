@@ -1,10 +1,12 @@
 package com.lumina.engine.security
 
 import com.lumina.domain.security.SecretCipherBackend
+import com.lumina.engine.rust.FfiException
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
@@ -62,13 +64,23 @@ class SecretCipherBackendBindingTest {
 
     @Test
     fun bindingConvertsOpenFailureToNull() {
-        val open: (ByteArray, ByteArray) -> ByteArray = { _, _ -> error("authentication failed") }
+        val open: (ByteArray, ByteArray) -> ByteArray = { _, _ -> throw FfiException("authentication failed", "Crypto") }
         bindSecretCipherBackend({ _, pt -> pt }, open) { deviceKey.copyOf() }
 
         val registeredOpen = SecretCipherBackend.open
         assertNotNull(registeredOpen)
         // A throwing AEAD must surface as null, never propagate the exception.
         assertNull(registeredOpen(byteArrayOf(1, 2, 3)))
+    }
+
+    @Test
+    fun operationalFailuresRemainRetryable() {
+        bindSecretCipherBackend({ _, pt -> pt }, { _, _ -> throw FfiException("Runtime unavailable", "NotInitialized") }) {
+            deviceKey.copyOf()
+        }
+        assertFailsWith<FfiException> { SecretCipherBackend.open!!.invoke(byteArrayOf(1)) }
+        bindSecretCipherBackend({ _, pt -> pt }, { _, ct -> ct }) { error("Key provider temporarily unavailable") }
+        assertFailsWith<IllegalStateException> { SecretCipherBackend.open!!.invoke(byteArrayOf(1)) }
     }
 
     @Test

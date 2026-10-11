@@ -1598,6 +1598,10 @@ import Security
     @objc public func secretOpenKey(_ key: Data, ciphertext: Data, error: NSErrorPointer) -> Data? {
         do {
             return try LuminaFfi.secretOpen(key: key, ciphertext: ciphertext)
+        } catch LuminaFfiError.Crypto {
+            error?.pointee = NSError(domain: "Crypto", code: 1,
+                                     userInfo: [NSLocalizedDescriptionKey: "Credential authentication failed"])
+            return nil
         } catch let failure {
             error?.pointee = failure as NSError
             return nil

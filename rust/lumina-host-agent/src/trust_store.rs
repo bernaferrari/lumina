@@ -648,7 +648,20 @@ fn read_json(path: &Path) -> Result<Option<TrustState>> {
     }
     let mut bytes = Vec::new();
     File::open(path)?.read_to_end(&mut bytes)?;
-    Ok(serde_json::from_slice(&bytes).ok())
+    if let Some(record) = bytes.strip_prefix(b"lumina-trust:v2:") {
+        let ciphertext = base64::engine::general_purpose::STANDARD.decode(record)?;
+        let key = trust_key(path, false)?;
+        let plaintext = lumina_crypto::vault::open(&key, &ciphertext)?;
+        Ok(serde_json::from_slice(&plaintext).ok())
+    } else {
+        // Import legacy records once without changing device credentials or identity.
+        let state: Option<TrustState> = serde_json::from_slice(&bytes).ok();
+        if let Some(state) = &state {
+            validate_state(state)?;
+            write_state_atomic(path, state)?;
+        }
+        Ok(state)
+    }
 }
 
 fn write_state_atomic(path: &Path, state: &TrustState) -> Result<()> {
@@ -657,7 +670,13 @@ fn write_state_atomic(path: &Path, state: &TrustState) -> Result<()> {
         set_private_dir(parent)?;
     }
     let recovery = recovery_path(path);
-    let bytes = serde_json::to_vec_pretty(state)?;
+    let key = trust_key(path, true)?;
+    let sealed = lumina_crypto::vault::seal(&key, &serde_json::to_vec(state)?)?;
+    let bytes = format!(
+        "lumina-trust:v2:{}",
+        base64::engine::general_purpose::STANDARD.encode(sealed)
+    )
+    .into_bytes();
     let _ = fs::remove_file(&recovery);
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
@@ -673,6 +692,39 @@ fn write_state_atomic(path: &Path, state: &TrustState) -> Result<()> {
     fs::rename(&recovery, path)?;
     set_private_file(path)?;
     Ok(())
+}
+
+fn trust_key(path: &Path, create: bool) -> Result<Vec<u8>> {
+    let primary = if path.extension().is_some_and(|extension| extension == "tmp") {
+        path.with_extension("")
+    } else {
+        path.to_owned()
+    };
+    let key_path = primary.with_extension("key");
+    if !key_path.exists() && create {
+        let key = base64::engine::general_purpose::STANDARD
+            .decode(crate::generate_device_credential()?)?;
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        match options.open(&key_path) {
+            Ok(mut file) => {
+                file.write_all(&key)?;
+                file.sync_all()?;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    let key = fs::read(&key_path)?;
+    if key.len() != 32 {
+        bail!("device trust encryption key is unavailable or corrupt")
+    }
+    Ok(key)
 }
 
 fn recovery_path(path: &Path) -> PathBuf {
@@ -714,6 +766,35 @@ mod tests {
 
     fn scopes() -> Vec<String> {
         vec!["view".into(), "input".into()]
+    }
+
+    #[test]
+    fn durable_trust_seals_credentials_and_migrates_without_repairing() {
+        let root = std::env::temp_dir().join(format!("lumina-trust-sealed-{}", std::process::id()));
+        let path = root.join("device-trust.json");
+        let _ = fs::remove_dir_all(&root);
+        let mut store = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+        store
+            .enroll("phone", "Phone", "must-not-appear-on-disk", &scopes())
+            .unwrap();
+        let raw = fs::read(&path).unwrap();
+        assert!(!String::from_utf8_lossy(&raw).contains("must-not-appear-on-disk"));
+        let recovered = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+        assert_eq!(
+            recovered.active_credentials()[0].credential,
+            b"must-not-appear-on-disk"
+        );
+        // An old unsealed store is migrated before it is admitted again.
+        fs::write(&path, serde_json::to_vec(&store.state).unwrap()).unwrap();
+        let migrated = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+        assert_eq!(
+            migrated.active_credentials()[0].credential,
+            b"must-not-appear-on-disk"
+        );
+        assert!(fs::read(&path).unwrap().starts_with(b"lumina-trust:v2:"));
+        fs::remove_file(path.with_extension("key")).unwrap();
+        assert!(DeviceTrustStore::load_or_migrate(&path, &identity(), None).is_err());
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]

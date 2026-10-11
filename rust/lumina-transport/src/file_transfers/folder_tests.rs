@@ -24,7 +24,7 @@ mod folder_flows {
     }
     fn source_tree(dir: &Directory) {
         std::fs::create_dir(dir.0.join("source 📁")).unwrap();
-        std::fs::create_dir(dir.0.join("source 📁/.empty")).unwrap();
+        std::fs::create_dir(dir.0.join("source 📁/empty")).unwrap();
         std::fs::create_dir(dir.0.join("source 📁/日本語")).unwrap();
         std::fs::write(dir.0.join("source 📁/日本語/ Résumé 🦀.txt"), b"authentic nested bytes").unwrap();
         std::fs::write(dir.0.join("source 📁/zero"), []).unwrap();
@@ -92,7 +92,7 @@ mod folder_flows {
         assert_eq!(operation(&mut pair, &mut files, FolderOperation::Finish { group_id: group_id.clone() }, "finish").await,
             FolderOutcome::Completed { group_id: group_id.clone(), total_bytes: manifest.total_bytes, confirmation: FolderConfirmation::Confirmed });
         assert_eq!(std::fs::read(dir.0.join("destination/source 📁/日本語/ Résumé 🦀.txt")).unwrap(), b"authentic nested bytes");
-        assert!(dir.0.join("destination/source 📁/.empty").is_dir());
+        assert!(dir.0.join("destination/source 📁/empty").is_dir());
         assert_eq!(std::fs::read(dir.0.join("destination/source 📁/zero")).unwrap(), b"");
         // A late cancellation joins actual Finished and reports the real commit.
         assert_eq!(operation(&mut pair, &mut files, FolderOperation::Cancel { group_id: group_id.clone() }, "late-cancel").await,

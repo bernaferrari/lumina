@@ -40,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -89,7 +90,7 @@ internal fun CompanionPhoneBar(
         modifier.heightIn(min = 52.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(onClick = onMenu, enabled = enabled) {
+        IconButton(onClick = onMenu, enabled = enabled, modifier = Modifier.testTag("session-menu")) {
             Icon(OmarchyHomeIcons.Apps, "Omarchy menu", Modifier.size(20.dp), tint = accent)
         }
         Box(Modifier.animateContentSize()) {
@@ -155,6 +156,7 @@ internal fun CompanionPhoneBar(
         Column(
             Modifier
                 .weight(1f)
+                .testTag("session-windows")
                 .heightIn(min = 48.dp)
                 .padding(start = 8.dp)
                 .clickable(enabled = enabled, role = Role.Button, onClick = onWindows)
@@ -269,8 +271,11 @@ private fun WorkspaceCell(
 ) {
     Box(
         modifier
-            .size(40.dp)
-            .semantics { selected = active }
+            .size(44.dp)
+            .semantics {
+                selected = active
+                contentDescription = "Workspace $label"
+            }
             .background(if (active) accent else Color.Transparent, RoundedCornerShape(4.dp))
             .border(1.dp, if (active) accent else fg.copy(alpha = 0.25f), RoundedCornerShape(4.dp))
             .clickable(enabled = enabled, role = Role.Tab, onClick = onClick),

@@ -34,6 +34,8 @@ import com.lumina.ui.components.OmarchyOutlinedButton
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.components.home.OmarchyHomeIcons
 import com.lumina.ui.platform.ReceivedFileHistoryEntry
+import com.lumina.ui.res.*
+import org.jetbrains.compose.resources.stringResource
 
 /**
  * Files and folders received from other computers. Local receipt actions remain useful
@@ -58,7 +60,7 @@ internal fun ReceivedFilesHistoryDialog(
     val recoveryError = recovery.error
     val colors = MaterialTheme.colorScheme
     LuminaDialogFrame(
-        title = { Text("Received files", style = MaterialTheme.typography.titleMedium) },
+        title = { Text(stringResource(Res.string.ui_received_files_0d5314), style = MaterialTheme.typography.titleMedium) },
         onDismiss = onClose,
         maxPanelWidth = 600.dp,
         scrollContent = false,
@@ -68,7 +70,7 @@ internal fun ReceivedFilesHistoryDialog(
                     OmarchyOutlinedButton(onClick = open, modifier = Modifier.heightIn(min = 48.dp)) {
                         Icon(OmarchyHomeIcons.Folder, null, Modifier.size(16.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Open received folder")
+                        Text(stringResource(Res.string.ui_open_received_folder_f23ca5))
                     }
                 }
             }
@@ -215,7 +217,9 @@ private fun ReceivedFileRow(
     }
     val actions: @Composable () -> Unit = {
         if (saving) {
-            OmarchyTextButton(onClick = onCancelSave, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel save") }
+            OmarchyTextButton(onClick = onCancelSave, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(stringResource(Res.string.ui_cancel_save_766fb0))
+            }
         }
         if (onSave != null) {
             OmarchyTextButton(onClick = onSave, enabled = !saving, modifier = Modifier.heightIn(min = 48.dp)) {

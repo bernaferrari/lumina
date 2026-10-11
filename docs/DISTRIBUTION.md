@@ -1,18 +1,23 @@
-# Distribution (Chrome Remote Desktop parity — P6)
+# Distribution
 
-This page describes engineering artifacts and operator paths, not a published
-release. The repository currently supports source builds and local unsigned
-desktop packaging. No row below should be read as evidence of CI, physical,
-off-site, packaged-iOS, signing, notarization, or store validation.
+Lumina's supported first release targets an Omarchy sharing host and native
+viewers. Release assets are versioned on GitHub; host manifests are signed with
+the project's update key. Source builds and local packages remain available for
+platforms whose distribution credentials are not configured.
 
-| Channel | Deliverable | Status |
-|---------|-------------|--------|
-| **macOS** | Signed `.dmg` or Mac App Store; notarized host + viewer | Local unsigned packaging path; signing/notarization unknown |
-| **Windows** | Signed MSI/MSIX; auto-update channel | Planned |
-| **Android** | Play Store listing; MediaProjection disclosures | Planned |
-| **iOS** | Signed app shell with embedded current native framework | Framework/source integration only; packaged app and signing unknown |
-| **Chrome** | [Chrome Web Store](https://chrome.google.com/webstore) extension (not “Load unpacked”) | Planned |
-| **Relay** | Hosted HTTPS relay with TURN (`GET /v1/bootstrap`) | Self-host configuration exists; hosted/off-site acceptance unknown |
+| Channel | Deliverable | Release gate |
+| --- | --- | --- |
+| **Omarchy host** | Versioned Linux archive and signed update manifest | Successful release build, public repository, clean-machine install check |
+| **macOS** | Developer ID signed and notarized `.dmg` | Distribution certificate and notarization credentials; publishing stays disabled until configured |
+| **Android** | APK, lint and release assembly in CI | Physical candidate acceptance and distribution signing |
+| **iOS** | SwiftUI shell with embedded shared native framework | Signed app packaging and device acceptance |
+| **Windows** | Desktop source build | Signed installer and qualified host/viewer support |
+| **Browser** | Optional viewer and native bridge | Separate interoperability qualification; not required for native Omarchy use |
+| **Relay** | Self-hosted HTTPS signaling and TURN | Operator enrollment secret, TLS, durable state key and off-site acceptance |
+
+A passing source test is not evidence that a signed package or an off-site
+connection has been validated. The [changelog](CHANGELOG.md) distinguishes
+implemented changes from completed release gates.
 
 ## Self-host relay (operators)
 

@@ -41,7 +41,7 @@ impl SqlitePool {
         let manager = SqliteConnectionManager::file(path).with_init(configure_connection);
         let pool = Pool::builder()
             .max_size(8)
-            .connection_timeout(std::time::Duration::from_secs(5))
+            .connection_timeout(std::time::Duration::from_millis(250))
             .build(manager)?;
         Ok(Self(pool))
     }
@@ -53,10 +53,10 @@ impl SqlitePool {
         Ok(Self(Pool::builder().max_size(1).build(manager)?))
     }
 
-    fn lock(&self) -> PooledConnection<SqliteConnectionManager> {
+    fn lock(&self) -> Result<PooledConnection<SqliteConnectionManager>> {
         self.0
             .get()
-            .expect("relay SQLite pool exhausted or unavailable")
+            .context("relay database is busy or unavailable")
     }
 }
 
@@ -64,7 +64,7 @@ fn configure_connection(connection: &mut Connection) -> rusqlite::Result<()> {
     connection.execute_batch(
         "PRAGMA journal_mode = WAL;
          PRAGMA synchronous = NORMAL;
-         PRAGMA busy_timeout = 5000;",
+         PRAGMA busy_timeout = 250;",
     )
 }
 
@@ -193,6 +193,8 @@ pub enum ReregisterResult {
     NotFound,
     /// Device exists but the supplied owner token did not match.
     InvalidToken,
+    /// Database unavailable; never treat this as a missing device.
+    Unavailable,
 }
 
 /// Live metadata for a session row (status reporting + post-restart hydrate).
@@ -228,7 +230,7 @@ impl RelayStore {
         let secrets = SecretCipher::for_store(path)?;
         let conn = SqlitePool::file(path)
             .with_context(|| format!("opening relay store at {}", path.display()))?;
-        let initial = conn.lock();
+        let initial = conn.lock()?;
         Self::init(&initial)?;
         drop(initial);
         let store = Self { conn, secrets };
@@ -240,7 +242,7 @@ impl RelayStore {
     /// `tests/relay_unit.rs`, so it is not gated to `cfg(test)`).
     pub fn in_memory() -> Result<Self> {
         let conn = SqlitePool::memory()?;
-        let initial = conn.lock();
+        let initial = conn.lock()?;
         Self::init(&initial)?;
         drop(initial);
         Ok(Self {
@@ -253,7 +255,7 @@ impl RelayStore {
     /// store. The transaction is idempotent and runs before the store is made
     /// available to request handlers.
     fn migrate_plaintext_secrets(&self) -> Result<()> {
-        let mut conn = self.conn.lock();
+        let mut conn = self.conn.lock()?;
         let transaction = conn.transaction()?;
 
         {
@@ -427,7 +429,13 @@ impl RelayStore {
             Ok(secret) => secret,
             Err(_) => return false,
         };
-        let conn = self.conn.lock();
+        let conn = match self.conn.lock() {
+            Ok(conn) => conn,
+            Err(error) => {
+                tracing::warn!("{error}");
+                return Default::default();
+            }
+        };
         conn.execute(
             "INSERT OR REPLACE INTO devices
                 (id, name, platform, public_key, password_hash, token,
@@ -451,7 +459,13 @@ impl RelayStore {
     }
 
     pub fn get_device(&self, id: &str) -> Option<DeviceRecord> {
-        let conn = self.conn.lock();
+        let conn = match self.conn.lock() {
+            Ok(conn) => conn,
+            Err(error) => {
+                tracing::warn!("{error}");
+                return Default::default();
+            }
+        };
         conn.query_row(
             "SELECT id, name, platform, public_key, password_hash, token,
                     agreed_transport, host_cert_b64, totp_secret, pinned, last_seen
@@ -465,7 +479,13 @@ impl RelayStore {
     }
 
     pub fn device_exists(&self, id: &str) -> bool {
-        let conn = self.conn.lock();
+        let conn = match self.conn.lock() {
+            Ok(conn) => conn,
+            Err(error) => {
+                tracing::warn!("{error}");
+                return Default::default();
+            }
+        };
         conn.query_row("SELECT 1 FROM devices WHERE id = ?1", params![id], |_| {
             Ok(())
         })
@@ -474,7 +494,13 @@ impl RelayStore {
     }
 
     pub fn list_devices(&self) -> Vec<DeviceRecord> {
-        let conn = self.conn.lock();
+        let conn = match self.conn.lock() {
+            Ok(conn) => conn,
+            Err(error) => {
+                tracing::warn!("{error}");
+                return Default::default();
+            }
+        };
         let Ok(mut stmt) = conn.prepare(
             "SELECT id, name, platform, public_key, password_hash, token,
                     agreed_transport, host_cert_b64, totp_secret, pinned, last_seen
@@ -488,7 +514,13 @@ impl RelayStore {
     }
 
     pub fn device_last_seen(&self, id: &str) -> Option<f64> {
-        let conn = self.conn.lock();
+        let conn = match self.conn.lock() {
+            Ok(conn) => conn,
+            Err(error) => {
+                tracing::warn!("{error}");
+                return Default::default();
+            }
+        };
         conn.query_row(
             "SELECT last_seen FROM devices WHERE id = ?1",
             params![id],
@@ -501,7 +533,13 @@ impl RelayStore {
 
     /// Returns `true` if a row was updated.
     pub fn set_device_last_seen(&self, id: &str, last_seen: f64) -> bool {
-        let conn = self.conn.lock();
+        let conn = match self.conn.lock() {
+            Ok(conn) => conn,
+            Err(error) => {
+                tracing::warn!("{error}");
+                return Default::default();
+            }
+        };
         conn.execute(
             "UPDATE devices SET last_seen = ?2 WHERE id = ?1",
             params![id, last_seen],
@@ -510,7 +548,13 @@ impl RelayStore {
     }
 
     pub fn set_device_pinned(&self, id: &str, pinned: bool) -> bool {
-        let conn = self.conn.lock();
+        let conn = match self.conn.lock() {
+            Ok(conn) => conn,
+            Err(error) => {
+                tracing::warn!("{error}");
+                return Default::default();
+            }
+        };
         conn.execute(
             "UPDATE devices SET pinned = ?2 WHERE id = ?1",
             params![id, pinned as i64],
@@ -524,7 +568,13 @@ impl RelayStore {
             Ok(value) => value,
             Err(_) => return false,
         };
-        let conn = self.conn.lock();
+        let conn = match self.conn.lock() {
+            Ok(conn) => conn,
+            Err(error) => {
+                tracing::warn!("{error}");
+                return Default::default();
+            }
+        };
         conn.execute(
             "UPDATE devices SET totp_secret = ?2 WHERE id = ?1",
             params![id, sealed],
@@ -536,7 +586,13 @@ impl RelayStore {
     /// rotation). The previous password is invalidated immediately. Returns
     /// `true` if a row was updated.
     pub fn set_device_password_hash(&self, id: &str, password_hash: &str) -> bool {
-        let conn = self.conn.lock();
+        let conn = match self.conn.lock() {
+            Ok(conn) => conn,
+            Err(error) => {
+                tracing::warn!("{error}");
+                return Default::default();
+            }
+        };
         conn.execute(
             "UPDATE devices SET password_hash = ?2 WHERE id = ?1",
             params![id, password_hash],
@@ -557,7 +613,13 @@ impl RelayStore {
         expected_token: &str,
         last_seen: f64,
     ) -> ReregisterResult {
-        let conn = self.conn.lock();
+        let conn = match self.conn.lock() {
+            Ok(conn) => conn,
+            Err(error) => {
+                tracing::warn!("{error}");
+                return ReregisterResult::Unavailable;
+            }
+        };
         let stored: Option<String> = conn
             .query_row(
                 "SELECT token FROM devices WHERE id = ?1",
@@ -570,21 +632,28 @@ impl RelayStore {
         let Some(stored) = stored else {
             return ReregisterResult::NotFound;
         };
-        let Ok(stored) = self.secrets.open(&stored) else {
+        let Ok(opened) = self.secrets.open(&stored) else {
             return ReregisterResult::InvalidToken;
         };
         let supplied = expected_token.trim();
-        if supplied.is_empty() || !constant_time_eq(stored.as_bytes(), supplied.as_bytes()) {
+        if supplied.is_empty() || !constant_time_eq(opened.as_bytes(), supplied.as_bytes()) {
             return ReregisterResult::InvalidToken;
         }
-        let _ = conn.execute(
+        let updated = conn.execute(
             "UPDATE devices
                 SET name = ?2, platform = ?3, last_seen = ?4,
                     host_cert_b64 = COALESCE(?5, host_cert_b64)
-             WHERE id = ?1",
-            params![id, name, platform, last_seen, host_cert_b64],
+             WHERE id = ?1 AND token = ?6",
+            params![id, name, platform, last_seen, host_cert_b64, stored],
         );
-        ReregisterResult::Ok
+        match updated {
+            Ok(1) => ReregisterResult::Ok,
+            Ok(_) => ReregisterResult::InvalidToken,
+            Err(error) => {
+                tracing::warn!("Device refresh failed: {error}");
+                ReregisterResult::Unavailable
+            }
+        }
     }
 
     // --- sessions (durable ledger) -----------------------------------------
@@ -603,7 +672,13 @@ impl RelayStore {
             tracing::error!(session_id, "failed to seal durable session token");
             return;
         };
-        let conn = self.conn.lock();
+        let conn = match self.conn.lock() {
+            Ok(conn) => conn,
+            Err(error) => {
+                tracing::warn!("{error}");
+                return Default::default();
+            }
+        };
         let _ = conn.execute(
             "INSERT INTO sessions (session_id, device_id, token, transport, started_at, ended_at)
              VALUES (?1, ?2, ?3, ?4, ?5, NULL)
@@ -615,7 +690,13 @@ impl RelayStore {
     }
 
     pub fn get_session(&self, session_id: &str) -> Option<SessionRecord> {
-        let conn = self.conn.lock();
+        let conn = match self.conn.lock() {
+            Ok(conn) => conn,
+            Err(error) => {
+                tracing::warn!("{error}");
+                return Default::default();
+            }
+        };
         conn.query_row(
             "SELECT session_id, device_id, token, transport, started_at, ended_at
              FROM sessions WHERE session_id = ?1",
@@ -639,7 +720,13 @@ impl RelayStore {
     /// All sessions that have not been stamped `ended_at` — used to rehydrate
     /// the in-memory auth cache after a relay process restart.
     pub fn list_open_sessions(&self) -> Vec<SessionRecord> {
-        let conn = self.conn.lock();
+        let conn = match self.conn.lock() {
+            Ok(conn) => conn,
+            Err(error) => {
+                tracing::warn!("{error}");
+                return Default::default();
+            }
+        };
         let mut stmt = match conn.prepare(
             "SELECT session_id, device_id, token, transport, started_at, ended_at
              FROM sessions WHERE ended_at IS NULL",
@@ -664,7 +751,13 @@ impl RelayStore {
 
     /// Stamp `ended_at` on a still-open session row (idempotent).
     pub fn end_session(&self, session_id: &str, ended_at: f64) {
-        let conn = self.conn.lock();
+        let conn = match self.conn.lock() {
+            Ok(conn) => conn,
+            Err(error) => {
+                tracing::warn!("{error}");
+                return Default::default();
+            }
+        };
         let _ = conn.execute(
             "UPDATE sessions SET ended_at = ?2
              WHERE session_id = ?1 AND ended_at IS NULL",
@@ -681,7 +774,13 @@ impl RelayStore {
         password_hash: &str,
         expires: f64,
     ) {
-        let conn = self.conn.lock();
+        let conn = match self.conn.lock() {
+            Ok(conn) => conn,
+            Err(error) => {
+                tracing::warn!("{error}");
+                return Default::default();
+            }
+        };
         let _ = conn.execute(
             "INSERT OR REPLACE INTO support_codes (code, device_id, password_hash, expires)
              VALUES (?1, ?2, ?3, ?4)",
@@ -690,7 +789,13 @@ impl RelayStore {
     }
 
     pub fn support_code_exists(&self, code: &str) -> bool {
-        let conn = self.conn.lock();
+        let conn = match self.conn.lock() {
+            Ok(conn) => conn,
+            Err(error) => {
+                tracing::warn!("{error}");
+                return Default::default();
+            }
+        };
         conn.query_row(
             "SELECT 1 FROM support_codes WHERE code = ?1",
             params![code],
@@ -702,30 +807,37 @@ impl RelayStore {
 
     /// Atomically consume a support code: return its payload and delete it.
     pub fn take_support_code(&self, code: &str) -> Option<(String, String, f64)> {
-        let conn = self.conn.lock();
-        let row = conn
-            .query_row(
-                "SELECT device_id, password_hash, expires FROM support_codes WHERE code = ?1",
-                params![code],
-                |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, f64>(2)?,
-                    ))
-                },
-            )
-            .optional()
-            .ok()
-            .flatten();
-        if row.is_some() {
-            let _ = conn.execute("DELETE FROM support_codes WHERE code = ?1", params![code]);
-        }
-        row
+        let conn = match self.conn.lock() {
+            Ok(conn) => conn,
+            Err(error) => {
+                tracing::warn!("{error}");
+                return Default::default();
+            }
+        };
+        conn.query_row(
+            "DELETE FROM support_codes WHERE code = ?1 RETURNING device_id, password_hash, expires",
+            params![code],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, f64>(2)?,
+                ))
+            },
+        )
+        .optional()
+        .ok()
+        .flatten()
     }
 
     pub fn prune_expired_support_codes(&self, now: f64) {
-        let conn = self.conn.lock();
+        let conn = match self.conn.lock() {
+            Ok(conn) => conn,
+            Err(error) => {
+                tracing::warn!("{error}");
+                return Default::default();
+            }
+        };
         let _ = conn.execute(
             "DELETE FROM support_codes WHERE expires <= ?1",
             params![now],
@@ -735,7 +847,13 @@ impl RelayStore {
     // --- session history ---------------------------------------------------
 
     pub fn insert_session_log(&self, entry: &SessionLogEntry) {
-        let conn = self.conn.lock();
+        let conn = match self.conn.lock() {
+            Ok(conn) => conn,
+            Err(error) => {
+                tracing::warn!("{error}");
+                return Default::default();
+            }
+        };
         let inserted = conn
             .execute(
                 "INSERT INTO session_history
@@ -768,7 +886,13 @@ impl RelayStore {
 
     /// Newest-first history rows (capped at `limit`).
     pub fn recent_session_logs(&self, limit: usize) -> Vec<SessionLogEntry> {
-        let conn = self.conn.lock();
+        let conn = match self.conn.lock() {
+            Ok(conn) => conn,
+            Err(error) => {
+                tracing::warn!("{error}");
+                return Default::default();
+            }
+        };
         let Ok(mut stmt) = conn.prepare(
             "SELECT timestamp, device_id, viewer_ip_hash, session_id, transport, started_at, ended_at, notes, tags
              FROM session_history ORDER BY id DESC LIMIT ?1",
@@ -786,7 +910,13 @@ impl RelayStore {
         device_id: &str,
         limit: usize,
     ) -> Vec<SessionLogEntry> {
-        let conn = self.conn.lock();
+        let conn = match self.conn.lock() {
+            Ok(conn) => conn,
+            Err(error) => {
+                tracing::warn!("{error}");
+                return Default::default();
+            }
+        };
         let Ok(mut stmt) = conn.prepare(
             "SELECT timestamp, device_id, viewer_ip_hash, session_id, transport, started_at, ended_at, notes, tags
              FROM session_history WHERE device_id = ?1 ORDER BY id DESC LIMIT ?2",
@@ -800,7 +930,13 @@ impl RelayStore {
 
     /// Newest matching row for a session id.
     pub fn find_session_log(&self, session_id: &str) -> Option<SessionLogEntry> {
-        let conn = self.conn.lock();
+        let conn = match self.conn.lock() {
+            Ok(conn) => conn,
+            Err(error) => {
+                tracing::warn!("{error}");
+                return Default::default();
+            }
+        };
         conn.query_row(
             "SELECT timestamp, device_id, viewer_ip_hash, session_id, transport, started_at, ended_at, notes, tags
              FROM session_history WHERE session_id = ?1 ORDER BY id DESC LIMIT 1",
@@ -817,7 +953,13 @@ impl RelayStore {
         if session_ids.is_empty() {
             return;
         }
-        let conn = self.conn.lock();
+        let conn = match self.conn.lock() {
+            Ok(conn) => conn,
+            Err(error) => {
+                tracing::warn!("{error}");
+                return Default::default();
+            }
+        };
         for id in session_ids {
             let _ = conn.execute(
                 "UPDATE session_history SET ended_at = ?2
@@ -835,7 +977,13 @@ impl RelayStore {
         notes: Option<&str>,
         tags: Option<&[String]>,
     ) -> bool {
-        let conn = self.conn.lock();
+        let conn = match self.conn.lock() {
+            Ok(conn) => conn,
+            Err(error) => {
+                tracing::warn!("{error}");
+                return Default::default();
+            }
+        };
         let tags_json =
             tags.map(|list| serde_json::to_string(list).unwrap_or_else(|_| "[]".into()));
         let newest = "id = (SELECT id FROM session_history
@@ -875,7 +1023,13 @@ impl RelayStore {
             );
             return;
         };
-        let conn = self.conn.lock();
+        let conn = match self.conn.lock() {
+            Ok(conn) => conn,
+            Err(error) => {
+                tracing::warn!("{error}");
+                return Default::default();
+            }
+        };
         let _ = conn.execute(
             "INSERT OR REPLACE INTO session_transfers
                 (transfer_id, session_id, from_device, to_device, message, status, created_at,
@@ -897,7 +1051,13 @@ impl RelayStore {
 
     /// Fetch a transfer by id.
     pub fn get_transfer(&self, transfer_id: &str) -> Option<TransferRecord> {
-        let conn = self.conn.lock();
+        let conn = match self.conn.lock() {
+            Ok(conn) => conn,
+            Err(error) => {
+                tracing::warn!("{error}");
+                return Default::default();
+            }
+        };
         conn.query_row(
             "SELECT transfer_id, session_id, from_device, to_device, message, status, created_at,
                     new_session_id, new_session_token
@@ -913,7 +1073,13 @@ impl RelayStore {
     /// Every pending transfer targeting `to_device` (newest-first), so a viewer
     /// can poll for incoming handoffs.
     pub fn pending_transfers_for(&self, to_device: &str) -> Vec<TransferRecord> {
-        let conn = self.conn.lock();
+        let conn = match self.conn.lock() {
+            Ok(conn) => conn,
+            Err(error) => {
+                tracing::warn!("{error}");
+                return Default::default();
+            }
+        };
         let Ok(mut stmt) = conn.prepare(
             "SELECT transfer_id, session_id, from_device, to_device, message, status, created_at,
                     new_session_id, new_session_token
@@ -933,7 +1099,13 @@ impl RelayStore {
     /// still be `pending`), preventing a double-accept/double-decline. Returns
     /// `true` when a row was updated.
     pub fn update_transfer_status(&self, transfer_id: &str, status: &str) -> bool {
-        let conn = self.conn.lock();
+        let conn = match self.conn.lock() {
+            Ok(conn) => conn,
+            Err(error) => {
+                tracing::warn!("{error}");
+                return Default::default();
+            }
+        };
         conn.execute(
             "UPDATE session_transfers SET status = ?2
              WHERE transfer_id = ?1 AND status = 'pending'",
@@ -945,7 +1117,13 @@ impl RelayStore {
     /// Mark every still-pending transfer for a session as superseded (e.g. when
     /// the session ends). Returns the count of rows updated.
     pub fn supersede_transfers_for_session(&self, session_id: &str) -> usize {
-        let conn = self.conn.lock();
+        let conn = match self.conn.lock() {
+            Ok(conn) => conn,
+            Err(error) => {
+                tracing::warn!("{error}");
+                return Default::default();
+            }
+        };
         conn.execute(
             "UPDATE session_transfers SET status = 'superseded'
              WHERE session_id = ?1 AND status = 'pending'",
@@ -957,7 +1135,13 @@ impl RelayStore {
     /// Recent transfers for a session (newest-first), used to surface handoffs
     /// alongside the session-history log.
     pub fn transfers_for_session(&self, session_id: &str) -> Vec<TransferRecord> {
-        let conn = self.conn.lock();
+        let conn = match self.conn.lock() {
+            Ok(conn) => conn,
+            Err(error) => {
+                tracing::warn!("{error}");
+                return Default::default();
+            }
+        };
         let Ok(mut stmt) = conn.prepare(
             "SELECT transfer_id, session_id, from_device, to_device, message, status, created_at,
                     new_session_id, new_session_token
@@ -1110,7 +1294,7 @@ mod tests {
         assert!(store.upsert_device(&device));
         store.insert_session("session-1", &device.id, "session-token", "quic", 1.0);
 
-        let conn = store.conn.lock();
+        let conn = store.conn.lock().unwrap();
         let (raw_token, raw_totp): (String, String) = conn
             .query_row(
                 "SELECT token, totp_secret FROM devices WHERE id = ?1",
@@ -1219,6 +1403,48 @@ mod tests {
             store.reregister_device("000000000", "x", "y", None, "tok", 0.0),
             ReregisterResult::NotFound
         );
+    }
+
+    #[test]
+    fn failed_delete_does_not_redeem_a_support_code() {
+        let store = RelayStore::in_memory().unwrap();
+        store.insert_support_code("ONE", "dev", "hash", 10.0);
+        store.conn.lock().unwrap().execute_batch("CREATE TRIGGER prevent_delete BEFORE DELETE ON support_codes BEGIN SELECT RAISE(ABORT, 'unavailable'); END;").unwrap();
+        assert!(store.take_support_code("ONE").is_none());
+        assert!(store.support_code_exists("ONE"));
+    }
+
+    #[test]
+    fn pooled_concurrent_redeemers_have_exactly_one_winner() {
+        let path =
+            std::env::temp_dir().join(format!("lumina-support-race-{}.sqlite", std::process::id()));
+        let store = std::sync::Arc::new(RelayStore::open(&path).unwrap());
+        for round in 0..16 {
+            let code = format!("ONCE-{round}");
+            store.insert_support_code(&code, "dev", "hash", 10.0);
+            let barrier = std::sync::Arc::new(std::sync::Barrier::new(8));
+            let winners = std::thread::scope(|scope| {
+                let handles: Vec<_> = (0..8)
+                    .map(|_| {
+                        let store = store.clone();
+                        let code = code.clone();
+                        let barrier = barrier.clone();
+                        scope.spawn(move || {
+                            barrier.wait();
+                            store.take_support_code(&code).is_some()
+                        })
+                    })
+                    .collect();
+                handles
+                    .into_iter()
+                    .map(|handle| handle.join().unwrap())
+                    .filter(|won| *won)
+                    .count()
+            });
+            assert_eq!(winners, 1, "support code redeemed more than once");
+        }
+        drop(store);
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]

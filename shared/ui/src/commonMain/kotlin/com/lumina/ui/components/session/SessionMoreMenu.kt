@@ -23,6 +23,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -30,16 +31,19 @@ import androidx.compose.ui.unit.dp
 import com.lumina.ui.components.OmarchyDropdownMenu
 import com.lumina.ui.components.OmarchyDropdownMenuItem
 import com.lumina.ui.components.home.OmarchyHomeIcons
+import com.lumina.ui.res.*
+import org.jetbrains.compose.resources.stringResource
 
 internal data class SessionMenuAction(
     val label: String,
     val enabled: Boolean = true,
     val unavailableReason: String? = null,
     val selected: Boolean? = null,
+    val id: String? = null,
     val onClick: () -> Unit,
 )
 
-internal data class SessionMenuGroup(val title: String, val icon: ImageVector, val actions: List<SessionMenuAction>)
+internal data class SessionMenuGroup(val title: String, val icon: ImageVector, val actions: List<SessionMenuAction>, val id: String? = null)
 
 /** One anchored menu, one level of sections. Browsing never invokes a remote action. */
 @Composable
@@ -97,14 +101,23 @@ internal fun SessionMoreMenu(
                     // A chevron opens a section, as folders do in Tools and Settings.
                     trailingIcon = { Icon(OmarchyHomeIcons.Forward, null, Modifier.size(16.dp)) },
                     onClick = { section = item.title },
+                    modifier = item.id?.let { Modifier.testTag(it) } ?: Modifier,
                 )
             }
             undo?.let { SessionMenuActionRow(it, ::dismiss, OmarchyHomeIcons.Replay) }
-            SessionMenuActionRow(SessionMenuAction("Settings", onClick = onSettings), ::dismiss, OmarchyHomeIcons.Settings)
-            HorizontalDivider()
-            SessionMenuActionRow(SessionMenuAction("Reconnect", onClick = onReconnect), ::dismiss, OmarchyHomeIcons.Refresh)
             SessionMenuActionRow(
-                SessionMenuAction("Disconnect", onClick = onDisconnect),
+                SessionMenuAction(stringResource(Res.string.ui_settings_c7f73b), onClick = onSettings),
+                ::dismiss,
+                OmarchyHomeIcons.Settings,
+            )
+            HorizontalDivider()
+            SessionMenuActionRow(
+                SessionMenuAction(stringResource(Res.string.ui_reconnect_6988b1), onClick = onReconnect),
+                ::dismiss,
+                OmarchyHomeIcons.Refresh,
+            )
+            SessionMenuActionRow(
+                SessionMenuAction(stringResource(Res.string.ui_disconnect_ed28e0), onClick = onDisconnect),
                 ::dismiss,
                 OmarchyHomeIcons.Power,
                 destructive = true,
@@ -145,7 +158,7 @@ private fun SessionMenuActionRow(
         enabled = action.enabled,
         leadingIcon = icon?.let { { Icon(it, null, Modifier.size(20.dp), tint = if (destructive) tint else LocalContentColor.current) } }
             ?: if (indent) ({ androidx.compose.foundation.layout.Spacer(Modifier.size(20.dp)) }) else null,
-        modifier = Modifier.semantics {
+        modifier = (action.id?.let { Modifier.testTag(it) } ?: Modifier).semantics {
             action.selected?.let { selected = it }
             action.unavailableReason?.let { stateDescription = "Unavailable: $it" }
         },

@@ -45,7 +45,24 @@ class CompactStreamKeyboardTest {
         }
     }
     private fun ImageComposeScene.activate(label: String) {
-        nodes().single { (it.named(label) || it.text(label)) && it.config.getOrNull(SemanticsActions.OnClick) != null }
+        if (label == "Keyboard" &&
+            nodes().none {
+                descendants(it).any { child -> child.named(label) || child.text(label) } &&
+                    it.config.getOrNull(SemanticsActions.OnClick) != null
+            }
+        ) {
+            activate("More")
+            activate("View")
+            activate("On-screen keyboard")
+            return
+        }
+        (
+            nodes().singleOrNull {
+                descendants(it).any { child -> child.named(label) || child.text(label) } &&
+                    it.config.getOrNull(SemanticsActions.OnClick) != null
+            }
+                ?: error("Missing $label among " + nodes().map { it.config.toString() })
+            )
             .config[SemanticsActions.OnClick].action!!.invoke()
         draw()
     }
@@ -133,6 +150,7 @@ class CompactStreamKeyboardTest {
 
     @Test fun physicalTypingHidesFloatingPanelAndStillSendsMatchingRelease() {
         val batches = mutableListOf<List<SunshineInputEvent>>()
+        var keyboardRequest by androidx.compose.runtime.mutableIntStateOf(0)
         val scene = ImageComposeScene(960, 600, Density(1f)) {
             LuminaTheme(darkTheme = true) {
                 CompanionLiveRemote(
@@ -141,6 +159,7 @@ class CompactStreamKeyboardTest {
                     sessionInputAvailable = true, onSessionInput = batches::add,
                     paired = true, pairing = false, pairingPin = null, host = "192.168.18.205", error = null,
                     onRetry = {}, onPair = {}, onCancelPair = {}, mode = SunshinePointerMode.Touch, fitRequest = 0,
+                    keyboardRequest = keyboardRequest,
                     videoSurface = { Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) },
                 )
             }
@@ -155,7 +174,8 @@ class CompactStreamKeyboardTest {
         try {
             scene.draw()
             focusVideo()
-            scene.activate("Keyboard")
+            keyboardRequest++
+            scene.draw()
             val expanded = scene.nodes().single { it.named("Remote keyboard") }.boundsInRoot
             assertTrue(expanded.width <= 440f && expanded.right > 930f && expanded.bottom > 570f)
             val videoBounds = scene.nodes().single { it.named("Remote desktop video") }.boundsInRoot
@@ -167,7 +187,8 @@ class CompactStreamKeyboardTest {
             assertEquals(videoBounds, scene.nodes().single { it.named("Remote desktop video") }.boundsInRoot)
             assertFalse(scene.nodes().any { it.named("Remote keyboard") })
             scene.draw("compact-keyboard-floating-closed")
-            scene.activate("Keyboard")
+            keyboardRequest++
+            scene.draw()
             scene.activate("Send text…")
             assertTrue(
                 scene.nodes().any {
@@ -203,6 +224,7 @@ class CompactStreamKeyboardTest {
 
     @Test fun nativePhysicalTypingHidesFloatingPanelWithoutHidingForLocalKeycapsOrComposer() {
         val batches = mutableListOf<List<SunshineInputEvent>>()
+        var keyboardRequest by androidx.compose.runtime.mutableIntStateOf(0)
         val frames = MutableStateFlow<VideoFrame?>(null)
         val cursors = MutableStateFlow<List<CollaboratorCursor>>(emptyList())
         val keys = SessionDesktopKeys(
@@ -217,6 +239,7 @@ class CompactStreamKeyboardTest {
                     sessionInputAvailable = true, onSessionInput = batches::add,
                     paired = true, pairing = false, pairingPin = null, host = "native-host", error = null,
                     onRetry = {}, onPair = {}, onCancelPair = {}, mode = SunshinePointerMode.Touch, fitRequest = 0,
+                    keyboardRequest = keyboardRequest,
                     nativeVideo = NativeDeckVideo(
                         enabled = true, changing = false, live = true, connected = true, error = null,
                         width = 1280, height = 720, touchMode = true, audioSupported = false, audioEnabled = false,
@@ -257,7 +280,8 @@ class CompactStreamKeyboardTest {
         try {
             scene.draw()
             focusVideo()
-            scene.activate("Keyboard")
+            keyboardRequest++
+            scene.draw()
             val video = videoBounds()
             val keycap = scene.nodes().single { it.named("Arrow right") }.boundsInRoot.center
             scene.sendPointerEvent(PointerEventType.Press, keycap, type = PointerType.Mouse)
@@ -272,7 +296,8 @@ class CompactStreamKeyboardTest {
             assertEquals(listOf(SunshineInputEvent.Key(0x27, true), SunshineInputEvent.Key(0x27, false)), batches.flatten())
             assertFalse(scene.nodes().any { it.named("Remote keyboard") }, "Physical native typing must hide the floating panel")
             assertEquals(video, videoBounds(), "Hiding keyboard must not change video bounds")
-            scene.activate("Keyboard")
+            keyboardRequest++
+            scene.draw()
             scene.activate("Send text…")
             batches.clear()
             scene.remoteKey(Key.B, KeyEventType.KeyDown, 'b')

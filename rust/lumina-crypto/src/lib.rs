@@ -8,6 +8,7 @@ pub mod cipher;
 pub mod handshake;
 pub mod keys;
 pub mod session;
+pub mod vault;
 
 #[cfg(test)]
 mod web_vectors;

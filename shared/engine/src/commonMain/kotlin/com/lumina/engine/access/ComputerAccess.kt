@@ -47,6 +47,13 @@ fun AccessAnswer.pairingLink(): String? {
 private fun encode(value: String): String = buildString {
     for (byte in value.encodeToByteArray()) {
         val c = byte.toInt() and 0xFF
-        if (c.toChar().isLetterOrDigit() && c < 128 || c.toChar() in "-._~") append(c.toChar()) else append('%').append(c.toString(16).uppercase().padStart(2, '0'))
+        if (c.toChar().isLetterOrDigit() &&
+            c < 128 ||
+            c.toChar() in "-._~"
+        ) {
+            append(c.toChar())
+        } else {
+            append('%').append(c.toString(16).uppercase().padStart(2, '0'))
+        }
     }
 }

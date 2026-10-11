@@ -58,8 +58,10 @@ import com.lumina.ui.platform.SessionRecording
 import com.lumina.ui.platform.SessionRecordingLrecReader
 import com.lumina.ui.platform.rememberLuminaSafePadding
 import com.lumina.ui.render.VideoFrameRenderer
+import com.lumina.ui.res.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.jetbrains.compose.resources.stringResource
 import kotlin.math.roundToInt
 
 private val PLAYBACK_SPEEDS = listOf(0.5f, 1f, 2f, 4f)
@@ -106,7 +108,10 @@ fun SessionRecordingPlayer(recordingDir: String, onDismiss: () -> Unit, title: S
                     title = { Text(title, maxLines = 1) },
                     navigationIcon = {
                         IconButton(onClick = onDismiss) {
-                            Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Close, contentDescription = "Close")
+                            Icon(
+                                com.lumina.ui.components.home.OmarchyHomeIcons.Close,
+                                contentDescription = stringResource(Res.string.close),
+                            )
                         }
                     },
                 )
@@ -121,8 +126,8 @@ fun SessionRecordingPlayer(recordingDir: String, onDismiss: () -> Unit, title: S
             ) {
                 when {
                     !framesLoaded -> LoadingState()
-                    frames == null -> ErrorState(message = "This recording could not be read.")
-                    frames.isNullOrEmpty() -> ErrorState(message = "This recording has no video frames.")
+                    frames == null -> ErrorState(message = stringResource(Res.string.ui_this_recording_could_not_be_read_d2a483))
+                    frames.isNullOrEmpty() -> ErrorState(message = stringResource(Res.string.ui_this_recording_has_no_video_frames_ec161d))
                     else -> PlayerBody(frames = frames!!, modifier = Modifier.fillMaxSize())
                 }
             }
@@ -204,7 +209,7 @@ private fun PlayerBody(frames: List<LrecTimedVideoFrame>, modifier: Modifier = M
                 }
             } else {
                 Text(
-                    text = "No frame",
+                    text = stringResource(Res.string.ui_no_frame_dcac07),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -329,7 +334,7 @@ private fun LoadingState() {
         CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
         Spacer(modifier = Modifier.height(12.dp))
         Text(
-            text = "Loading recording…",
+            text = stringResource(Res.string.ui_loading_recording_3d4d87),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -359,9 +364,9 @@ fun SessionRecordingsSheet(
     onDismiss: () -> Unit,
 ) {
     if (!visible) return
-    LuminaToolSheet(title = "Recordings", onDismiss = onDismiss, maxPanelWidth = 480.dp) {
+    LuminaToolSheet(title = stringResource(Res.string.ui_recordings_38adb0), onDismiss = onDismiss, maxPanelWidth = 480.dp) {
         if (recordings.isEmpty()) {
-            LuminaDialogText("No saved recordings yet. Record a session to see it here.")
+            LuminaDialogText(stringResource(Res.string.ui_no_saved_recordings_yet_record_a_session_to_see__661c27))
         } else {
             LuminaChoiceGroup {
                 recordings.forEachIndexed { index, recording ->

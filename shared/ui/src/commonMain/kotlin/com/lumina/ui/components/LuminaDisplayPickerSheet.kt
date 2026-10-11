@@ -10,6 +10,8 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.lumina.domain.model.RemoteDisplay
+import com.lumina.ui.res.*
+import org.jetbrains.compose.resources.stringResource
 
 @Composable
 fun LuminaDisplayPickerSheet(
@@ -20,7 +22,7 @@ fun LuminaDisplayPickerSheet(
     onSelect: (Int) -> Unit,
 ) {
     if (!visible || displays.isEmpty()) return
-    LuminaToolSheet(title = "Displays", onDismiss = onDismiss, maxPanelWidth = 440.dp) {
+    LuminaToolSheet(title = stringResource(Res.string.ui_displays_98d152), onDismiss = onDismiss, maxPanelWidth = 440.dp) {
         LuminaChoiceGroup(Modifier.selectableGroup()) {
             displays.forEachIndexed { position, display ->
                 if (position > 0) LuminaChoiceDivider()

@@ -392,7 +392,11 @@ class SessionLiteralDispatchTest {
             harness.awaitFinalState { it.companionSnapshot?.supported == true }
             harness.engine.desktopActionResult = Result.failure(error)
             harness.vm.invokeDesktopAction(DesktopCompanionAction("menu_action", "launch.chatgpt"))
-            val failed = harness.awaitFinalState { harness.engine.desktopActions.size == 1 && !it.companionLoading }
+            val failed = harness.awaitFinalState {
+                harness.engine.desktopActions.size == 1 &&
+                    !it.companionLoading &&
+                    it.companionFeedback?.failed == true
+            }
             assertNull(failed.companionErrorMessage, "A rejected app launch is not a disconnected companion")
             // People see the friendly wording, never the raw protocol text.
             assertEquals(com.lumina.ui.viewmodel.session.friendlyCompanionError(error.message), failed.companionFeedback?.message)
@@ -444,6 +448,22 @@ class SessionLiteralDispatchTest {
             harness.engine.desktopActionResult = null
             harness.vm.refreshDesktopCompanion()
             harness.awaitFinalState { it.companionErrorMessage == null }
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test fun trackpadMovesNeverRepublishTheWholeSessionState() = runTest {
+        val harness = newHarness()
+        try {
+            harness.connectAndAwait()
+            harness.engine.frames.value = VideoFrame(800, 400, 1L, byteArrayOf(), 3200)
+            harness.awaitFinalState { harness.vm.frameFlow.value != null }
+            val session = harness.vm.container.stateFlow.value
+            repeat(100) { harness.vm.sendTrackpadDrag(1f, 0f, 800f, 400f).join() }
+            kotlin.test.assertSame(session, harness.vm.container.stateFlow.value)
+            assertTrue(harness.vm.trackpadCursorFlow.value.x > 0.5f)
+            assertTrue(harness.engine.sent.filterIsInstance<InputEvent.MouseMove>().isNotEmpty())
         } finally {
             harness.close()
         }

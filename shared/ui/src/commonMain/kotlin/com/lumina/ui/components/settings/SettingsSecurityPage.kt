@@ -44,14 +44,14 @@ internal fun SettingsSecurityPage(
             }
         }
         SettingsSectionHeader(
-            title = "Access limits",
-            subtitle = "Where viewers may connect from and how long they stay. Takes effect the next time sharing starts.",
+            title = stringResource(Res.string.ui_access_limits_779899),
+            subtitle = stringResource(Res.string.ui_where_viewers_may_connect_from_and_how_l_2aaa8f),
         )
         SettingsGroup {
             SettingsTextField(
                 value = settings.allowCidrList,
-                label = "Allowed IP ranges",
-                placeholder = "Any · e.g. 192.168.1.0/24",
+                label = stringResource(Res.string.ui_allowed_ip_ranges_6f00b8),
+                placeholder = stringResource(Res.string.ui_any_e_g_192_168_1_0_24_3bad97),
                 isError = cidrError != null,
                 errorText = cidrError.orEmpty(),
                 reserveSupportingSpace = true,
@@ -59,7 +59,7 @@ internal fun SettingsSecurityPage(
                 onValueChange = onAllowCidrListChanged,
             )
             SettingsDropdown(
-                label = "Session duration",
+                label = stringResource(Res.string.ui_session_duration_f2e552),
                 selected = settings.maxSessionMinutes,
                 options = sessionDurationOptions(),
                 shape = settingsGroupShape(index = 1, count = 3),
@@ -68,7 +68,7 @@ internal fun SettingsSecurityPage(
                 },
             )
             SettingsDropdown(
-                label = "Idle timeout",
+                label = stringResource(Res.string.ui_idle_timeout_89a062),
                 selected = settings.idleTimeoutMinutes,
                 options = idleTimeoutOptions(),
                 shape = settingsGroupShape(index = 2, count = 3),
@@ -80,34 +80,34 @@ internal fun SettingsSecurityPage(
     }
 
     SettingsSectionHeader(
-        title = "App lock",
-        subtitle = "Protect settings and saved connection details.",
+        title = stringResource(Res.string.ui_app_lock_b0d015),
+        subtitle = stringResource(Res.string.ui_protect_settings_and_saved_connection_de_de9114),
     )
     if (!settings.hasPinSet) {
         SettingsActionRow(
-            title = "Set up app lock",
-            description = "Create a PIN to protect Lumina on this device.",
+            title = stringResource(Res.string.ui_set_up_app_lock_9e06c1),
+            description = stringResource(Res.string.ui_create_a_pin_to_protect_lumina_on_this_d_f4a2cc),
             onClick = onSetPinRequested,
             shape = settingsGroupShape(index = 0, count = 1),
         )
     } else {
         SettingsGroup {
             SettingsToggle(
-                title = "Require PIN",
-                description = "Ask for your PIN when Lumina opens.",
+                title = stringResource(Res.string.ui_require_pin_0af311),
+                description = stringResource(Res.string.ui_ask_for_your_pin_when_lumina_opens_1c4835),
                 checked = settings.requirePin,
                 onCheckedChange = onRequirePinChanged,
                 shape = settingsGroupShape(index = 0, count = 3),
             )
             SettingsActionRow(
-                title = "Change PIN",
-                description = "Replace the PIN used to unlock Lumina.",
+                title = stringResource(Res.string.settings_change_pin),
+                description = stringResource(Res.string.ui_replace_the_pin_used_to_unlock_lumina_63550c),
                 onClick = onSetPinRequested,
                 shape = settingsGroupShape(index = 1, count = 3),
             )
             SettingsToggle(
                 title = stringResource(Res.string.settings_biometric),
-                description = "Unlock with this device’s biometric check.",
+                description = stringResource(Res.string.ui_unlock_with_this_device_s_biometric_chec_92d1b4),
                 checked = settings.biometricUnlock,
                 enabled = settings.requirePin,
                 onCheckedChange = { enabled ->
@@ -119,8 +119,8 @@ internal fun SettingsSecurityPage(
     }
 
     SettingsSectionHeader(
-        title = "Session privacy",
-        subtitle = "Screen, input, and clipboard data are encrypted end to end.",
+        title = stringResource(Res.string.ui_session_privacy_58bca2),
+        subtitle = stringResource(Res.string.ui_screen_input_and_clipboard_data_are_encr_fb2c96),
     )
     SettingsGroupItem {
         Row(
@@ -135,9 +135,9 @@ internal fun SettingsSecurityPage(
                 tint = MaterialTheme.colorScheme.primary,
             )
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("Encrypted by default", style = MaterialTheme.typography.titleSmall)
+                Text(stringResource(Res.string.ui_encrypted_by_default_e19c61), style = MaterialTheme.typography.titleSmall)
                 Text(
-                    "Connection servers can route a session, but they can’t read it.",
+                    stringResource(Res.string.ui_connection_servers_can_route_a_session_but_th_1fbde8),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -146,13 +146,13 @@ internal fun SettingsSecurityPage(
     }
 
     SettingsSectionHeader(
-        title = "Host protection",
-        subtitle = "Controls available while this computer is being shared.",
+        title = stringResource(Res.string.ui_host_protection_762128),
+        subtitle = stringResource(Res.string.ui_controls_available_while_this_computer_i_4a4261),
     )
     SettingsGroup {
         SettingsToggle(
             title = stringResource(Res.string.settings_quick_corners),
-            description = "Tap a screen corner for session controls.",
+            description = stringResource(Res.string.ui_tap_a_screen_corner_for_session_controls_ec0fc2),
             checked = settings.hotCorners,
             onCheckedChange = { enabled ->
                 updateSetting { it.copy(features = it.features.copy(hotCorners = enabled)) }
@@ -160,7 +160,7 @@ internal fun SettingsSecurityPage(
             shape = settingsGroupShape(index = 0, count = 2),
         )
         SettingsSegmentedRow(
-            title = "After a viewer disconnects",
+            title = stringResource(Res.string.ui_after_a_viewer_disconnects_b92e29),
             description = null,
             options = HostPowerAction.entries.map { action ->
                 action to when (action) {

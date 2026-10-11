@@ -31,6 +31,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lumina.engine.sunshine.SunshineInputEvent
 import com.lumina.ui.components.home.OmarchyHomeIcons
+import com.lumina.ui.res.*
+import org.jetbrains.compose.resources.stringResource
 
 /**
  * A laptop trackpad under the picture: drag to move, tap to click, two fingers to scroll or
@@ -59,7 +61,7 @@ internal fun CompanionTrackpadPanel(
         Row(Modifier.fillMaxWidth().height(44.dp).padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(OmarchyHomeIcons.Trackpad, null, Modifier.size(16.dp), tint = colors.onSurfaceVariant)
             Text(
-                "Trackpad",
+                stringResource(Res.string.companion_pointer_trackpad),
                 Modifier.padding(start = 8.dp).weight(1f),
                 style = MaterialTheme.typography.labelLarge,
                 color = colors.onSurfaceVariant,
@@ -99,7 +101,7 @@ internal fun CompanionTrackpadPanel(
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                "Drag to move · tap to click\nTwo fingers to scroll · three to switch workspace",
+                stringResource(Res.string.ui_drag_to_move_tap_to_click_two_fingers_to_scro_1c36f2),
                 Modifier.padding(horizontal = 24.dp),
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp, lineHeight = 16.sp),
                 color = colors.onSurfaceVariant.copy(alpha = 0.6f),

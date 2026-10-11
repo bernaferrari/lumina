@@ -382,7 +382,7 @@ internal fun CompanionWindowPicker(
                                 OmarchyTextButton(onClick = {
                                     query = ""
                                     highlighted = null
-                                }) { Text("Show all windows") }
+                                }) { Text(stringResource(Res.string.ui_show_all_windows_b21204)) }
                             }
                         }
                     }
@@ -741,14 +741,14 @@ private fun PickerWindowRow(
                 options = true
             }, enabled = enabled) { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.More, "Options for $title") }
             OmarchyDropdownMenu(options, { options = false }) {
-                OmarchyDropdownMenuItem(text = { Text("Open window") }, onClick = {
+                OmarchyDropdownMenuItem(text = { Text(stringResource(Res.string.ui_open_window_14fc93)) }, onClick = {
                     options = false
                     onSelect()
                 })
                 val displayTarget = LocalClientDisplayTarget.current
                 // The client-sized output is experimental (features.virtualDisplayLab, default off).
                 if (enabled && snapshot.supported && LocalVirtualDisplayLab.current) {
-                    OmarchyDropdownMenuItem(text = { Text("Open on this device") }, onClick = {
+                    OmarchyDropdownMenuItem(text = { Text(stringResource(Res.string.ui_open_on_this_device_6229d5)) }, onClick = {
                         options = false
                         invoke(appModeAction(snapshot, window.address, displayTarget).scopedTo(snapshot))
                     })
@@ -777,7 +777,7 @@ private fun PickerWindowRow(
                 }
                 if (abilities.windowState && window.workspaceId == activeWorkspace) {
                     OmarchyDropdownMenuItem(
-                        text = { Text("Toggle fullscreen") },
+                        text = { Text(stringResource(Res.string.ui_toggle_fullscreen_c13ff7)) },
                         trailingIcon = { Text("F", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant) },
                         onClick = {
                             options = false

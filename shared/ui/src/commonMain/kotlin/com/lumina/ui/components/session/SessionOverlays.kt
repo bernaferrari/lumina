@@ -256,7 +256,7 @@ internal fun SessionTopOverlay(
         }
     }
     if (detailsVisible) {
-        LuminaConnectionDialog(title = "Connection", onDismiss = { detailsVisible = false }) {
+        LuminaConnectionDialog(title = stringResource(Res.string.ui_connection_6512ee), onDismiss = { detailsVisible = false }) {
             Text(sessionTitle, style = MaterialTheme.typography.titleSmall)
             Text(
                 pathLabel ?: sessionStatusHint(state.connectionStatus),
@@ -267,7 +267,7 @@ internal fun SessionTopOverlay(
                 OmarchyTextButton(onClick = {
                     detailsVisible = false
                     accessVisible = true
-                }) { Text("Session access") }
+                }) { Text(stringResource(Res.string.ui_session_access_bc9424)) }
             }
             diagnosticReport?.let { report ->
                 SessionDiagnosticsPanel(
@@ -283,7 +283,7 @@ internal fun SessionTopOverlay(
         }
     }
     if (accessVisible) {
-        LuminaConnectionDialog(title = "Session access", onDismiss = { accessVisible = false }) {
+        LuminaConnectionDialog(title = stringResource(Res.string.ui_session_access_bc9424), onDismiss = { accessVisible = false }) {
             SessionPermissionControls(
                 permissions = state.permissions,
                 annotationMode = state.annotationMode,

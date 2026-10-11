@@ -48,7 +48,9 @@ import com.lumina.ui.components.LuminaSearchField
 import com.lumina.ui.components.OmarchyAlertDialog
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.platform.LuminaBackHandler
+import com.lumina.ui.res.*
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.stringResource
 
 /** Local navigation over host metadata; only a leaf selection crosses the network. */
 @OptIn(ExperimentalFoundationApi::class)
@@ -303,10 +305,10 @@ internal fun CompanionMenu(
                         confirmation = null
                         confirmedAction?.let(onInvokeAction)
                     },
-                ) { Text("Continue") }
+                ) { Text(stringResource(Res.string.continue_label)) }
             },
             dismissButton = {
-                OmarchyTextButton(onClick = { confirmation = null }) { Text("Cancel") }
+                OmarchyTextButton(onClick = { confirmation = null }) { Text(stringResource(Res.string.cancel)) }
             },
         )
     }

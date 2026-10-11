@@ -39,17 +39,19 @@ class PersistentConfigRepository(private val storage: ConfigStorage) : ConfigRep
         ensureLoaded()
         updateMutex.withLock {
             val updated = transform(config.value)
-            config.value = updated
             storage.write(json.encodeToString(updated.sealedForStorage()))
+            config.value = updated
         }
     }
 
     override suspend fun loadFromYaml(yaml: String): LuminaConfig {
         ensureLoaded()
-        val merged = LuminaConfigDefaults.apply(LuminaYamlDefaults.mergeFromYamlText(config.value, yaml))
-        config.value = merged
-        storage.write(json.encodeToString(merged.sealedForStorage()))
-        return merged
+        return updateMutex.withLock {
+            val merged = LuminaConfigDefaults.apply(LuminaYamlDefaults.mergeFromYamlText(config.value, yaml))
+            storage.write(json.encodeToString(merged.sealedForStorage()))
+            config.value = merged
+            merged
+        }
     }
 
     override suspend fun exportToYaml(): String {
@@ -60,21 +62,20 @@ class PersistentConfigRepository(private val storage: ConfigStorage) : ConfigRep
     private suspend fun ensureLoaded() {
         loadMutex.withLock {
             if (loaded) return
-            val hadPersisted = storage.read()?.isNotBlank() == true
-            storage
-                .read()
-                ?.let { raw ->
-                    runCatching { json.decodeFromString<LuminaConfig>(raw) }
-                        .onSuccess { decoded ->
-                            config.value = LuminaConfigDefaults.apply(decoded.unsealedForRuntime())
-                        }.onFailure { error ->
-                            println(
-                                "WARN [PersistentConfigRepository] Failed to decode persisted " +
-                                    "config (length=${raw.length}); keeping defaults. ${error::class.simpleName}: ${error.message}",
-                            )
-                            (storage as? CorruptConfigQuarantine)?.quarantineCorrupt()
-                        }
-                }
+            val stored = storage.read()
+            val hadPersisted = !stored.isNullOrBlank()
+            stored?.let { raw ->
+                val decoded = runCatching { json.decodeFromString<LuminaConfig>(raw) }
+                    .onFailure { error ->
+                        println(
+                            "WARN [PersistentConfigRepository] Failed to decode persisted " +
+                                "config (length=${raw.length}); keeping defaults. ${error::class.simpleName}",
+                        )
+                        (storage as? CorruptConfigQuarantine)?.quarantineCorrupt()
+                    }.getOrNull()
+                // Unavailable crypto is retryable; it must not quarantine a valid config.
+                decoded?.let { config.value = LuminaConfigDefaults.apply(it.unsealedForRuntime()) }
+            }
             if (!hadPersisted) {
                 LuminaBundledConfig.loadDefaultYaml()?.let { yaml ->
                     config.value = LuminaYamlDefaults.mergeFromYamlText(config.value, yaml)

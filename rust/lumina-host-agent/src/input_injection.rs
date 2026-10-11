@@ -1186,6 +1186,57 @@ mod platform {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn shared_kotlin_wire_fixtures_reach_the_native_input_owner() {
+        let fixtures: Vec<Value> = serde_json::from_str(include_str!(
+            "../../../docs/protocol/fixtures/input-events.json"
+        ))
+        .unwrap();
+        let (events, observed) = std::sync::mpsc::channel();
+        let owner = NativeOwner::start_with(16, move || events, |events, command| {
+            let event = match command {
+                InputCommand::Move(x,y,width,height) => serde_json::json!({"type":"mouse_move", "x":x,"y":y,"ref_width":width,"ref_height":height}),
+                InputCommand::Button(button,pressed) => serde_json::json!({"type":"mouse_button", "button":button,"pressed":pressed}),
+                InputCommand::Scroll(dx,dy) => serde_json::json!({"type":"mouse_scroll", "dx":dx,"dy":dy}),
+                InputCommand::Key(code,pressed) => serde_json::json!({"type":"key", "code":code,"pressed":pressed}),
+                InputCommand::Text { text, reply } => {
+                    if let Some(reply) = reply { reply.send(Ok(())).unwrap(); }
+                    serde_json::json!({"type":"text", "text":text})
+                },
+                InputCommand::Paste { text, reply } => {
+                    if let Some(reply) = reply { reply.send(Ok(())).unwrap(); }
+                    serde_json::json!({"type":"paste_text", "text":text})
+                },
+                _ => panic!("Unexpected fixture command"),
+            };
+            events.send(event).unwrap();
+        }).unwrap();
+        let mut injector = InputInjector {
+            owner: Some(owner),
+            session_id: None,
+            reverse_scroll: false,
+            pending_status: None,
+            failure: None,
+            failure_reported: false,
+            operation_failure: None,
+        };
+        for fixture in fixtures {
+            let wire = &fixture["wire"];
+            assert_eq!(
+                injector.inject_input(&wire.to_string(), 1920, 1080, 1920, 1080),
+                InputStatus::Accepted,
+                "{}",
+                fixture["name"]
+            );
+            let actual = observed.recv_timeout(Duration::from_secs(2)).unwrap();
+            let mut expected = wire.clone();
+            // Physical modifiers arrive as balanced key-down/up events; the
+            // redundant client modifier bitmap is not an injected native key.
+            expected.as_object_mut().unwrap().remove("mods");
+            assert_eq!(actual, expected, "{}", fixture["name"]);
+        }
+    }
+
     use super::*;
 
     #[test]

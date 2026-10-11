@@ -55,7 +55,7 @@ enum Action {
     },
     /// Answer the device asking to connect right now.
     Answer {
-        #[arg(value_parser = ["allow", "decline"])]
+        #[arg(value_parser = ["allow", "view", "decline"])]
         answer: String,
         /// Only answer this displayed request, even if another device asks later.
         #[arg(long)]
@@ -270,6 +270,7 @@ fn validate_arguments(arguments: &[String]) -> Result<()> {
         "--allow-theme",
         "--allow-system",
         "--require-pairing",
+        "--ask-to-connect",
     ];
     let mut iter = arguments.iter();
     while let Some(flag) = iter.next() {
@@ -504,7 +505,8 @@ pub fn dispatch() -> Result<bool> {
             }
             let reply = super::access_request::Answer {
                 id: question.id,
-                allow: answer == "allow",
+                allow: answer != "decline",
+                view_only: answer == "view",
             };
             fs::write(
                 super::access_request::answer_path(&base),
@@ -704,6 +706,7 @@ mod tests {
     #[test]
     fn companion_permission_flags_are_valid_sharing_options() {
         assert!(validate_arguments(&["--allow-app-launch".into()]).is_ok());
+        assert!(validate_arguments(&["--ask-to-connect".into()]).is_ok());
         assert!(validate_arguments(&["--allow-theme".into()]).is_ok());
         assert!(validate_arguments(&["--allow-system".into()]).is_ok());
         assert!(validate_arguments(&[

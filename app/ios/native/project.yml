@@ -31,6 +31,7 @@ targets:
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         NSLocalNetworkUsageDescription: Lumina connects to the computers you choose on your local network.
+        NSFaceIDUsageDescription: Lumina uses Face ID to unlock your saved computers and settings.
         NSCameraUsageDescription: Lumina uses the camera to scan the pairing code your computer shows.
         NSBonjourServices: ['_lumina._tcp', '_rfb._tcp', '_nvstream._tcp']
         CFBundleURLTypes:

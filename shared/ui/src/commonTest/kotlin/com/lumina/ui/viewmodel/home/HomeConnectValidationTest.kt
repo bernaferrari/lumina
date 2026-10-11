@@ -27,6 +27,7 @@ class HomeConnectValidationTest {
                     relayDeviceId = "123456789",
                     relayDevicePassword = "password",
                     relayDeviceToken = "token",
+                    relayEnrollmentToken = "enrollment-secret",
                     relayDeviceName = "My computer",
                 ),
             )
@@ -37,6 +38,7 @@ class HomeConnectValidationTest {
         assertNull(updated.connectivity.relayDeviceId)
         assertNull(updated.connectivity.relayDevicePassword)
         assertNull(updated.connectivity.relayDeviceToken)
+        assertNull(updated.connectivity.relayEnrollmentToken)
         assertEquals("My computer", updated.connectivity.relayDeviceName)
     }
 
@@ -63,6 +65,7 @@ class HomeConnectValidationTest {
                     relayDeviceId = "123456789",
                     relayDevicePassword = "secret",
                     relayDeviceToken = "token",
+                    relayEnrollmentToken = "enrollment-secret",
                 ),
             )
 
@@ -72,6 +75,7 @@ class HomeConnectValidationTest {
         assertNull(updated.connectivity.relayDeviceId)
         assertNull(updated.connectivity.relayDevicePassword)
         assertNull(updated.connectivity.relayDeviceToken)
+        assertNull(updated.connectivity.relayEnrollmentToken)
     }
 
     @Test
@@ -84,6 +88,7 @@ class HomeConnectValidationTest {
                     relayDeviceId = "123456789",
                     relayDevicePassword = "secret",
                     relayDeviceToken = "token",
+                    relayEnrollmentToken = "enrollment-secret",
                 ),
             )
 
@@ -92,6 +97,7 @@ class HomeConnectValidationTest {
         assertEquals("123456789", updated.connectivity.relayDeviceId)
         assertEquals("secret", updated.connectivity.relayDevicePassword)
         assertEquals("token", updated.connectivity.relayDeviceToken)
+        assertEquals("enrollment-secret", updated.connectivity.relayEnrollmentToken)
     }
 
     @Test

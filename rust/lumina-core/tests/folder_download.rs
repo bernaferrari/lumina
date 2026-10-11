@@ -1242,3 +1242,19 @@ fn private_namespace_descriptor_exhaustion_removes_only_its_exclusive_empty_root
         "A failed real constructor must remove its own exclusive empty namespace"
     );
 }
+
+#[test]
+fn remote_folder_plans_reject_protected_descendants_without_affecting_local_exports() {
+    let scratch = Scratch::new();
+    scratch.mkdir("Documents");
+    scratch.mkdir("Documents/.ssh");
+    fs::write(
+        scratch.path.join("Documents/.ssh/id_ed25519"),
+        b"must never leave the host",
+    )
+    .unwrap();
+    assert!(
+        FolderDownloadPlan::prepare_remote(&scratch.path, Path::new("Documents"), allow()).is_err()
+    );
+    assert!(FolderDownloadPlan::prepare(&scratch.path, Path::new("Documents"), allow()).is_ok());
+}

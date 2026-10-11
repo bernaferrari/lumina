@@ -45,10 +45,11 @@ import com.lumina.ui.components.settings.SettingsSecurityPage
 import com.lumina.ui.components.settings.SettingsStreamingPage
 import com.lumina.ui.components.settings.SettingsTrustedDevicesPage
 import com.lumina.ui.platform.TrackInteractionSurface
+import com.lumina.ui.res.*
 import com.lumina.ui.security.SetPinDialog
 import com.lumina.ui.viewmodel.HomeViewModel
 import com.lumina.ui.viewmodel.home.HomeConnectValidation
-import org.koin.compose.koinInject
+import org.jetbrains.compose.resources.stringResource
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -57,7 +58,7 @@ fun SettingsScreen(
     section: String? = null,
     onOpenSection: (String) -> Unit = {},
     onOpenSavedComputers: (() -> Unit)? = null,
-    viewModel: HomeViewModel = koinInject(),
+    viewModel: HomeViewModel,
 ) {
     val page = SettingsPage.fromRoute(section)
 
@@ -87,7 +88,7 @@ fun SettingsScreen(
                             )
                         }
                         Text(
-                            text = page.title,
+                            text = page.localizedTitle(),
                             style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp, letterSpacing = (-0.3).sp),
                             fontWeight = FontWeight.Medium,
                             modifier = Modifier.semantics { heading() },
@@ -147,7 +148,7 @@ internal fun SettingsBody(
     LuminaExpressiveDialog(
         visible = confirmRelayRemoval,
         onDismiss = { confirmRelayRemoval = false },
-        title = "Remove connection server?",
+        title = stringResource(Res.string.ui_remove_connection_server_13ba81),
         confirmLabel = "Remove",
         destructive = true,
         onConfirm = {
@@ -156,7 +157,7 @@ internal fun SettingsBody(
             confirmRelayRemoval = false
         },
     ) {
-        Text("Lumina IDs on this server will stop working. Nearby and Tailscale connections remain available.")
+        Text(stringResource(Res.string.ui_lumina_ids_on_this_server_will_stop_working_n_dffa95))
     }
 
     val pageScrollState = remember(page) { ScrollState(0) }

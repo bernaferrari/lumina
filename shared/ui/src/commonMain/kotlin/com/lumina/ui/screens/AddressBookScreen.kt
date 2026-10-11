@@ -1,6 +1,5 @@
 package com.lumina.ui.screens
 
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -10,6 +9,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -62,7 +62,6 @@ import com.lumina.ui.res.*
 import com.lumina.ui.viewmodel.HomeViewModel
 import com.lumina.ui.viewmodel.friendlyPlatformLabel
 import org.jetbrains.compose.resources.stringResource
-import org.koin.compose.koinInject
 
 private data class AddressBookColor(val name: String, val hex: String)
 
@@ -79,7 +78,7 @@ private val ADDRESS_BOOK_COLORS =
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun AddressBookScreen(onBack: () -> Unit, viewModel: HomeViewModel = koinInject()) {
+fun AddressBookScreen(onBack: () -> Unit, viewModel: HomeViewModel) {
     val state by viewModel.container.stateFlow.collectAsState()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
@@ -100,11 +99,13 @@ fun AddressBookScreen(onBack: () -> Unit, viewModel: HomeViewModel = koinInject(
                 title = { if (!native) Text(stringResource(Res.string.ux_manage_computers)) },
                 windowInsets = if (native) WindowInsets(0) else TopAppBarDefaults.windowInsets,
                 navigationIcon = {
-                    if (!native) IconButton(onClick = onBack) {
-                        Icon(
-                            com.lumina.ui.components.home.OmarchyHomeIcons.Back,
-                            contentDescription = stringResource(Res.string.ab_back_cd),
-                        )
+                    if (!native) {
+                        IconButton(onClick = onBack) {
+                            Icon(
+                                com.lumina.ui.components.home.OmarchyHomeIcons.Back,
+                                contentDescription = stringResource(Res.string.ab_back_cd),
+                            )
+                        }
                     }
                 },
                 actions = {
@@ -160,7 +161,7 @@ fun AddressBookScreen(onBack: () -> Unit, viewModel: HomeViewModel = koinInject(
                         LuminaSearchField(
                             query = query,
                             onQueryChange = { query = it },
-                            label = "Find a computer",
+                            label = stringResource(Res.string.ui_find_a_computer_8d3410),
                             modifier = Modifier.padding(bottom = 8.dp),
                         )
                     }
@@ -170,7 +171,7 @@ fun AddressBookScreen(onBack: () -> Unit, viewModel: HomeViewModel = koinInject(
                     if (matchingHosts.isEmpty()) {
                         item {
                             Text(
-                                "No computers match your search.",
+                                stringResource(Res.string.ui_no_computers_match_your_search_103c5f),
                                 modifier = Modifier.padding(16.dp),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -287,11 +288,11 @@ private fun SavedHostRow(host: SavedHost, onConnect: () -> Unit, onEdit: () -> U
                     menuOpen = true
                 }) { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.More, "Options for ${host.displayName}") }
                 OmarchyDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    OmarchyDropdownMenuItem(text = { Text("Edit computer") }, onClick = {
+                    OmarchyDropdownMenuItem(text = { Text(stringResource(Res.string.ab_edit_title)) }, onClick = {
                         menuOpen = false
                         onEdit()
                     })
-                    OmarchyDropdownMenuItem(text = { Text("Remove from library") }, onClick = {
+                    OmarchyDropdownMenuItem(text = { Text(stringResource(Res.string.ui_remove_from_library_8e7161)) }, onClick = {
                         menuOpen = false
                         onDelete()
                     })

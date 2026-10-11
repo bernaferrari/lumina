@@ -186,3 +186,5 @@ Report vulnerabilities through the
 [MIT](LICENSE). Third-party components retain their own licenses, including
 [Starfire](rust/lumina-sunshine/NOTICE-STARFIRE),
 [noVNC](app/web/src/vendor/novnc-LICENSE.txt) and the packaged Sparkle framework.
+
+Release changes are recorded in the [changelog](docs/CHANGELOG.md).

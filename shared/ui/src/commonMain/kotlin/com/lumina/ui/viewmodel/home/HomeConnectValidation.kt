@@ -37,6 +37,7 @@ object HomeConnectValidation {
                 relayDeviceId = config.connectivity.relayDeviceId.takeUnless { relayChanged },
                 relayDevicePassword = config.connectivity.relayDevicePassword.takeUnless { relayChanged },
                 relayDeviceToken = config.connectivity.relayDeviceToken.takeUnless { relayChanged },
+                relayEnrollmentToken = config.connectivity.relayEnrollmentToken.takeUnless { relayChanged },
             ),
         )
     }
@@ -49,6 +50,7 @@ object HomeConnectValidation {
             relayDeviceId = null,
             relayDevicePassword = null,
             relayDeviceToken = null,
+            relayEnrollmentToken = null,
         ),
     )
 

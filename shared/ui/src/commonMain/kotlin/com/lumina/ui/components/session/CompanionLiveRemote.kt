@@ -366,12 +366,17 @@ internal fun CompanionLiveRemote(
                                 style = MaterialTheme.typography.titleMedium,
                             )
                             if (nativeVideo.connected && !nativeVideo.enabled) {
-                                Text("Keyboard and desktop controls remain available.", textAlign = TextAlign.Center)
+                                Text(
+                                    stringResource(Res.string.ui_keyboard_and_desktop_controls_remain_availabl_6968f5),
+                                    textAlign = TextAlign.Center,
+                                )
                                 OmarchyButton(onClick = onEnableVideo, enabled = !nativeVideo.changing) {
                                     Text(if (nativeVideo.changing) "Updating video…" else "Turn video on")
                                 }
                             } else {
-                                OmarchyButton(onClick = onRetryVideo ?: onRetry) { Text("Reconnect") }
+                                OmarchyButton(onClick = onRetryVideo ?: onRetry) {
+                                    Text(stringResource(Res.string.session_diagnostic_reconnect))
+                                }
                             }
                         }
                     }
@@ -387,7 +392,11 @@ internal fun CompanionLiveRemote(
                             when {
                                 videoStalled -> {
                                     Icon(com.lumina.ui.components.home.OmarchyHomeIcons.WifiOff, null, Modifier.size(28.dp))
-                                    Text("Video interrupted", style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+                                    Text(
+                                        stringResource(Res.string.ui_video_interrupted_7a669f),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        textAlign = TextAlign.Center,
+                                    )
                                     Text(
                                         if (retryVideoReconnectsSession) {
                                             "The picture stopped updating. Controls still work; this reconnects the whole session."
@@ -407,17 +416,17 @@ internal fun CompanionLiveRemote(
                                 }
                                 !videoWanted -> {
                                     Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Monitor, null, Modifier.size(28.dp))
-                                    Text("Video is off", style = MaterialTheme.typography.titleMedium)
+                                    Text(stringResource(Res.string.ui_video_is_off_78d58e), style = MaterialTheme.typography.titleMedium)
                                     Text(
                                         videoOffEmptyStateBody(snapshot.supported),
                                         style = MaterialTheme.typography.bodySmall,
                                         textAlign = TextAlign.Center,
                                     )
-                                    OmarchyTextButton(onClick = onEnableVideo) { Text("Turn on video") }
+                                    OmarchyTextButton(onClick = onEnableVideo) { Text(stringResource(Res.string.ui_turn_on_video_ccdbfc)) }
                                 }
                                 pairing -> {
                                     CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
-                                    Text("Waiting for pairing…")
+                                    Text(stringResource(Res.string.ui_waiting_for_pairing_ddef1c))
                                 }
                                 failure != null || stream.phase == SunshineStreamPhase.FAILED -> {
                                     Icon(com.lumina.ui.components.home.OmarchyHomeIcons.WifiOff, null, Modifier.size(28.dp))
@@ -433,7 +442,7 @@ internal fun CompanionLiveRemote(
                                         textAlign = TextAlign.Center,
                                         color = colors.onSurfaceVariant,
                                     )
-                                    OmarchyTextButton(onClick = onRetry) { Text("Retry connection") }
+                                    OmarchyTextButton(onClick = onRetry) { Text(stringResource(Res.string.ui_retry_connection_eccee4)) }
                                     if (!paired && failure?.contains("pair", ignoreCase = true) == true) {
                                         OmarchyButton(onClick = {
                                             pairingDialog = true
@@ -462,7 +471,7 @@ internal fun CompanionLiveRemote(
                                 }
                                 else -> {
                                     CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
-                                    Text("Connecting video…", style = MaterialTheme.typography.bodyMedium)
+                                    Text(stringResource(Res.string.ui_connecting_video_96cddc), style = MaterialTheme.typography.bodyMedium)
                                 }
                             }
                         }
@@ -759,7 +768,10 @@ internal fun CompanionLiveRemote(
                         Text("On ${host ?: "that computer"}, open Sunshine’s page and enter this PIN under PIN:")
                         Text(pairingPin, style = MaterialTheme.typography.displaySmall.copy(letterSpacing = 6.sp))
                         com.lumina.ui.components.home.MonoBlock("https://localhost:47990/pin")
-                        Text("Lumina continues by itself once the PIN is accepted.", style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            stringResource(Res.string.ui_lumina_continues_by_itself_once_the_pin_is_ac_19d67b),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
                     }
                     error?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                 }
@@ -773,7 +785,7 @@ internal fun CompanionLiveRemote(
                 OmarchyTextButton(onClick = {
                     onCancelPair()
                     pairingDialog = false
-                }) { Text("Cancel") }
+                }) { Text(stringResource(Res.string.cancel)) }
             },
         )
     }
@@ -805,7 +817,7 @@ private fun LiteralInputInterruptionLine(
         Column(Modifier.padding(start = 12.dp, top = 2.dp, end = 2.dp, bottom = 2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "Remote input was interrupted",
+                    stringResource(Res.string.ui_remote_input_was_interrupted_c105bc),
                     Modifier.weight(1f),
                     style = MaterialTheme.typography.labelMedium,
                     color = colors.error,
@@ -937,7 +949,7 @@ private fun BoxScope.LiftHint(visible: Boolean, lifting: Boolean) {
             Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Drag, null, Modifier.size(18.dp))
                 Text(
-                    "Touch and hold a window to pick it up. Drop it on an edge to send it to another workspace.",
+                    stringResource(Res.string.ui_touch_and_hold_a_window_to_pick_it_up_drop_it_2e89d4),
                     Modifier.padding(start = 10.dp),
                     style = MaterialTheme.typography.bodySmall,
                 )

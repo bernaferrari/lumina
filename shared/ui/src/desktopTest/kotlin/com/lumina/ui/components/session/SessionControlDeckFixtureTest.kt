@@ -91,7 +91,13 @@ class SessionControlDeckFixtureTest {
             }
             fun invoke(label: String) {
                 scene.nodes().single {
-                    it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == label } == true &&
+                    (
+                        it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == label } == true ||
+                            (
+                                label == "Tools" &&
+                                    "Omarchy menu" in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+                                )
+                        ) &&
                         it.config.getOrNull(SemanticsActions.OnClick) != null
                 }.config[SemanticsActions.OnClick].action!!.invoke()
                 settle()
@@ -101,7 +107,7 @@ class SessionControlDeckFixtureTest {
             }
             fun dockButton() = assertNotNull(
                 scene.nodes().singleOrNull {
-                    it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == "Tools" } == true &&
+                    it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Omarchy menu") == true &&
                         it.config.getOrNull(SemanticsActions.OnClick) != null
                 },
                 "The Tools dock action must be measurable before and after the modal",
@@ -145,7 +151,7 @@ class SessionControlDeckFixtureTest {
                 assertEquals(listOf(launch), actions, "Feedback updates must not invoke or retry the remote action")
                 assertTrue(pictureMounted, "The modal keeps the native picture mounted throughout feedback")
                 assertEquals(1, pictureMounts, "Opening tools and action feedback must not remount the native presenter")
-                scene.nodes().single { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Close tools") == true }
+                scene.nodes().single { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Close menu") == true }
                     .config[SemanticsActions.OnClick].action!!.invoke()
                 settle()
                 assertEquals(originalDock, dockButton().boundsInRoot, "Closing the modal restores the dock at its original anchor")
@@ -180,11 +186,23 @@ class SessionControlDeckFixtureTest {
                 scene.draw()
                 assertTrue(probes == 0, "Native sessions never probe Sunshine")
                 assertTrue("Native picture" in scene.texts(), "Pause retains the native presenter")
-                assertTrue("Notifications" in scene.descriptions(), "Host tools are shared across sizes")
-                if (width < 500) assertTrue("Code" in scene.texts(), "The phone header names the active workspace")
                 assertFalse(scene.texts().any { it.contains("Pair Sunshine") }, "Native credentials need no Sunshine pairing")
                 scene.nodes().single { node ->
-                    node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == "Turn video on" } == true &&
+                    node.config.getOrNull(SemanticsProperties.TestTag) == "session-more"
+                }.config[SemanticsActions.OnClick].action!!.invoke()
+                scene.draw()
+                assertTrue(
+                    scene.descriptions().any { it.startsWith("Notifications") } ||
+                        scene.texts().any { it.startsWith("Notifications") },
+                    "Notifications stay accessible from the header or its menu",
+                )
+                scene.nodes().single { node ->
+                    node.config.getOrNull(SemanticsProperties.TestTag) == "session-view" &&
+                        node.config.getOrNull(SemanticsActions.OnClick) != null
+                }.config[SemanticsActions.OnClick].action!!.invoke()
+                scene.draw()
+                scene.nodes().single { node ->
+                    node.config.getOrNull(SemanticsProperties.TestTag) == "session-video-toggle" &&
                         node.config.getOrNull(SemanticsActions.OnClick) != null
                 }.config[SemanticsActions.OnClick].action!!.invoke()
                 assertTrue(enabledRequests == 1, "Pause resumes through the native media owner")
@@ -301,7 +319,7 @@ class SessionControlDeckFixtureTest {
             val texts = scene.texts()
             assertFalse("Code" in texts, "No workspace chip on a Sunshine-only placeholder")
             assertFalse("Workspaces" in texts, "No workspace affordance at all without the companion API")
-            assertFalse("Notifications" in scene.descriptions(), "No notification bell on a Sunshine-only placeholder")
+            assertFalse(scene.descriptions().any { it.startsWith("Notifications") }, "No notification bell on a Sunshine-only placeholder")
         } finally {
             scene.close()
         }
@@ -329,7 +347,7 @@ class SessionControlDeckFixtureTest {
         try {
             scene.draw()
             assertTrue("Code" in scene.texts(), "The narrow header’s workspace chip names the active workspace")
-            assertTrue("Notifications" in scene.descriptions(), "The bell renders for a companion host")
+            assertTrue(scene.descriptions().any { it.startsWith("Notifications") }, "The bell renders for a companion host")
         } finally {
             scene.close()
         }
@@ -407,7 +425,13 @@ class SessionControlDeckFixtureTest {
         try {
             scene.draw()
             // Open the inbox: the quiet indicator alone never lists anything.
-            scene.nodes().first { it.config.getOrNull(SemanticsActions.OnClick) != null }
+            scene.nodes().first {
+                it.config.getOrNull(SemanticsProperties.ContentDescription)?.any { description ->
+                    description.startsWith("Notifications")
+                } ==
+                    true &&
+                    it.config.getOrNull(SemanticsActions.OnClick) != null
+            }
                 .config[SemanticsActions.OnClick].action!!.invoke()
             scene.draw()
             val texts = scene.texts()

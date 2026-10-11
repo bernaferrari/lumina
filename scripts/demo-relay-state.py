@@ -70,7 +70,13 @@ def check_pairing(root, relay, bind, device_id):
             or profile.get("certificate") != base64.b64encode(certificate).decode()
             or profile.get("permissions") != ["view", "input", "clipboard", "file_transfer"]):
         raise DemoStateError("The retained invitation does not match this demo; existing identity and trust were retained")
-    trust = json.loads(text(root / "device-trust.json"))
+    stored = text(root / "device-trust.json")
+    if stored.startswith("lumina-trust:v2:"):
+        # The shell invokes --check-pairing after this structural check. Python
+        # must not duplicate vault encryption or read the private wrapping key.
+        private_path(root / "device-trust.key")
+        return
+    trust = json.loads(stored)
     device = trust.get("devices", {}).get("demo-viewer", {})
     if (type(trust.get("schema")) is not int or trust.get("schema") != 1
             or trust.get("host_certificate_b64") != profile["certificate"]
@@ -79,6 +85,7 @@ def check_pairing(root, relay, bind, device_id):
             or type(device.get("credential_version")) is not int or device["credential_version"] < 1
             or device.get("revoked_at_ms") is not None):
         raise DemoStateError("The invitation no longer has its active device permission; existing identity and trust were retained")
+
 
 
 def run(action, root, relay, bind, platform):

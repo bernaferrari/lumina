@@ -1,15 +1,18 @@
 package com.lumina.ui
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.toArgb
-import com.lumina.domain.model.LuminaConfig
+import androidx.compose.ui.unit.dp
 import com.lumina.domain.repository.ConfigRepository
 import com.lumina.eventlog.InteractionLogger
 import com.lumina.eventlog.RuntimeHealthRecorder
@@ -20,12 +23,17 @@ import com.lumina.ui.platform.NoOpSessionWindowHost
 import com.lumina.ui.platform.PlatformChrome
 import com.lumina.ui.platform.SessionWindowHost
 import com.lumina.ui.platform.interactionLogPlatformId
+import com.lumina.ui.res.session_try_again
+import com.lumina.ui.res.settings_load_failed
 import com.lumina.ui.security.AppLockGate
+import com.lumina.ui.security.loadedConfiguration
 import com.lumina.ui.theme.LuminaTheme
 import com.lumina.ui.theme.isAutomaticAppearance
 import com.lumina.ui.theme.omarchyWebsiteTheme
 import com.lumina.ui.theme.rememberLocalOmarchyTheme
 import com.lumina.ui.theme.rememberLuminaDynamicColorScheme
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.map
 import org.koin.compose.koinInject
 
 @Composable
@@ -41,14 +49,44 @@ fun LuminaApp(
     /** The theme's accent and darkness, so native bars can match it. */
     onAppearance: ((accentArgb: Long, dark: Boolean) -> Unit)? = null,
 ) {
+    // Register the native credential backend before loading persisted secrets.
+    koinInject<com.lumina.engine.rust.RustEngineBridge>()
     val configRepository: ConfigRepository = koinInject()
     val interactionLogger: InteractionLogger = koinInject()
     val runtimeHealthRecorder: RuntimeHealthRecorder = koinInject()
-    val config by configRepository.observeConfig().collectAsState(initial = LuminaConfig())
+    var reload by remember { mutableIntStateOf(0) }
+    val configuration = remember(configRepository, reload) {
+        configRepository.loadedConfiguration().map { Result.success(it) }.catch { emit(Result.failure(it)) }
+    }
+    val loadedConfig by configuration.collectAsState(initial = null)
+    if (loadedConfig?.isFailure == true) {
+        LuminaTheme {
+            androidx.compose.foundation.layout.Box(
+                androidx.compose.ui.Modifier.fillMaxSize(),
+                contentAlignment = androidx.compose.ui.Alignment.Center,
+            ) {
+                androidx.compose.foundation.layout.Column(
+                    horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(16.dp),
+                ) {
+                    androidx.compose.material3.Text(
+                        org.jetbrains.compose.resources.stringResource(com.lumina.ui.res.Res.string.settings_load_failed),
+                    )
+                    com.lumina.ui.components.OmarchyButton(onClick = { reload++ }) {
+                        androidx.compose.material3.Text(
+                            org.jetbrains.compose.resources.stringResource(com.lumina.ui.res.Res.string.session_try_again),
+                        )
+                    }
+                }
+            }
+        }
+        return
+    }
+    val config = loadedConfig?.getOrNull() ?: return
 
     DisposableEffect(runtimeHealthRecorder) {
-        runtimeHealthRecorder.install(interactionLogPlatformId)
-        onDispose(runtimeHealthRecorder::recordCleanShutdown)
+        if (page == null) runtimeHealthRecorder.install(interactionLogPlatformId)
+        onDispose { if (page == null) runtimeHealthRecorder.recordCleanShutdown() }
     }
 
     LaunchedEffect(config.features.developerMode) {
@@ -92,13 +130,13 @@ fun LuminaApp(
     ) {
         LuminaTheme(darkTheme = darkTheme, colorSchemeOverride = dynamicScheme) {
             val pageRoute = page as? androidx.navigation3.runtime.NavKey
-            if (pageRoute != null && nativeNavigation != null) {
-                // A page pushed by the system stack: the root already unlocked and bootstrapped.
-                PlatformChrome()
-                com.lumina.ui.navigation.LuminaNativePage(pageRoute, nativeNavigation)
-            } else {
-                RelayBootstrapOnLaunch()
-                AppLockGate(config = config) {
+            AppLockGate(config = config) {
+                if (pageRoute != null && nativeNavigation != null) {
+                    // Native pages share the same unlock state and background lock as Home.
+                    PlatformChrome()
+                    com.lumina.ui.navigation.LuminaNativePage(pageRoute, nativeNavigation)
+                } else {
+                    RelayBootstrapOnLaunch()
                     PlatformChrome()
                     LuminaNavHost(initialDeepLink = initialDeepLink, deepLinkRevision = deepLinkRevision)
                 }

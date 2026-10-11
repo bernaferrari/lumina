@@ -25,8 +25,8 @@ internal fun SettingsNetworkPage(
     updateSetting: ((LuminaConfig) -> LuminaConfig) -> Unit,
 ) {
     SettingsSectionHeader(
-        title = "Remote access",
-        subtitle = "Reach your computers beyond the local network.",
+        title = stringResource(Res.string.ui_remote_access_66354a),
+        subtitle = stringResource(Res.string.ui_reach_your_computers_beyond_the_local_ne_298ad0),
     )
     SettingsGroup {
         ConnectionServerSettings(
@@ -39,18 +39,18 @@ internal fun SettingsNetworkPage(
         )
         SettingsToggle(
             title = stringResource(Res.string.settings_tailscale),
-            description = "Reach your computers through your private tailnet.",
+            description = stringResource(Res.string.ui_reach_your_computers_through_your_privat_32d264),
             checked = settings.tailscaleEnabled,
             onCheckedChange = onTailscaleChanged,
         )
     }
     SettingsSectionHeader(
-        title = "Reliability",
+        title = stringResource(Res.string.ui_reliability_71d0ac),
         subtitle = null,
     )
     SettingsToggle(
         title = stringResource(Res.string.settings_reconnect),
-        description = "Reconnect automatically after a brief network interruption.",
+        description = stringResource(Res.string.ui_reconnect_automatically_after_a_brief_ne_112a8b),
         checked = settings.autoReconnectSessions,
         onCheckedChange = { enabled ->
             updateSetting { it.copy(app = it.app.copy(autoReconnectSessions = enabled)) }
@@ -63,6 +63,15 @@ internal fun SettingsNetworkPage(
             !showAdvancedTransport
     }
     if (showAdvancedTransport) {
+        SettingsInputRow(
+            label = stringResource(Res.string.relay_enrollment_token),
+            description = stringResource(Res.string.relay_enrollment_token_help),
+            value = settings.relayEnrollmentToken,
+            password = true,
+            onValueChange = { value ->
+                updateSetting { it.copy(connectivity = it.connectivity.copy(relayEnrollmentToken = value.trim().ifBlank { null })) }
+            },
+        )
         SettingsSegmentedRow(
             title = stringResource(Res.string.settings_transport),
             description = transportSummary(settings.transportPreference),

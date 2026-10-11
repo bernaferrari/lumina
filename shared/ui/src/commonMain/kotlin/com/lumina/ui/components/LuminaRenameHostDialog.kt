@@ -7,6 +7,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import com.lumina.ui.res.*
+import org.jetbrains.compose.resources.stringResource
 
 @Composable
 fun LuminaRenameHostDialog(visible: Boolean, currentName: String, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
@@ -24,7 +26,7 @@ fun LuminaRenameHostDialog(visible: Boolean, currentName: String, onDismiss: () 
     LuminaExpressiveDialog(
         visible = true,
         onDismiss = onDismiss,
-        title = "Rename computer",
+        title = stringResource(Res.string.ui_rename_computer_aac9ae),
         confirmLabel = "Save",
         confirmEnabled = name.text.isNotBlank() && !submitted,
         onConfirm = ::save,
@@ -32,7 +34,7 @@ fun LuminaRenameHostDialog(visible: Boolean, currentName: String, onDismiss: () 
         ConnectionFormField(
             value = name,
             onValueChange = { name = it },
-            label = "Computer name",
+            label = stringResource(Res.string.ui_computer_name_e751a0),
             enabled = !submitted,
             onSubmit = ::save,
             focusRequester = focus,

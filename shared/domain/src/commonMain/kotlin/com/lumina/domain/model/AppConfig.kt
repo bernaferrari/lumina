@@ -153,6 +153,8 @@ data class ConnectivitySettings(
     val relayDeviceId: String? = null,
     val relayDevicePassword: String? = null,
     val relayDeviceToken: String? = null,
+    /** Self-hosted relay enrollment credential. Never included in a viewer invitation. */
+    val relayEnrollmentToken: String? = null,
     val relayDeviceName: String? = null,
     /** Host: ask relay to show this device in everyone's “My computers” list. */
     val pinMyComputerOnRelay: Boolean = true,

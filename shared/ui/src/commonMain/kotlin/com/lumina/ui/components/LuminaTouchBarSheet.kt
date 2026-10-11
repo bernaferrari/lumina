@@ -8,6 +8,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.lumina.ui.res.*
+import org.jetbrains.compose.resources.stringResource
 
 /**
  * Mac Touch Bar controls for VNC sessions targeting macOS Screen Sharing.
@@ -23,8 +25,8 @@ fun LuminaTouchBarSheet(
 ) {
     if (!visible) return
 
-    LuminaToolSheet(title = "Touch Bar", onDismiss = onDismiss, modifier = modifier) {
-        LuminaDialogText("Brightness, volume, media, and function keys for the remote Mac.")
+    LuminaToolSheet(title = stringResource(Res.string.ui_touch_bar_32a915), onDismiss = onDismiss, modifier = modifier) {
+        LuminaDialogText(stringResource(Res.string.ui_brightness_volume_media_and_function_keys_for_th_2db3ba))
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             LuminaSectionLabel("System")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

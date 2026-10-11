@@ -47,11 +47,11 @@ class SecretCipherTest {
 
         // A single flipped bit must fail authenticated decryption.
         val sealed = SecretCipher.encrypt("real-secret")
-        val payload = sealed.removePrefix(SECRET_CIPHER_PREFIX)
+        val payload = sealed.removePrefix(SECRET_CIPHER_PLATFORM_PREFIX)
         val bytes = Base64.decode(payload)
         val mid = bytes.size / 2
         bytes[mid] = (bytes[mid].toInt() xor 0x01).toByte()
-        val tampered = SECRET_CIPHER_PREFIX + Base64.encode(bytes)
+        val tampered = SECRET_CIPHER_PLATFORM_PREFIX + Base64.encode(bytes)
         assertNull(SecretCipher.decrypt(tampered))
     }
 
@@ -63,7 +63,7 @@ class SecretCipherTest {
         val b = SecretCipher.encrypt("another-secret")
         assertEquals("stable-secret", SecretCipher.decrypt(a))
         assertEquals("another-secret", SecretCipher.decrypt(b))
-        assertTrue(a.startsWith(SECRET_CIPHER_PREFIX))
-        assertTrue(b.startsWith(SECRET_CIPHER_PREFIX))
+        assertTrue(a.startsWith(SECRET_CIPHER_PLATFORM_PREFIX))
+        assertTrue(b.startsWith(SECRET_CIPHER_PLATFORM_PREFIX))
     }
 }

@@ -5,6 +5,7 @@ import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
@@ -87,12 +88,41 @@ class SecretCipherBackendTest {
     }
 
     @Test
-    fun encryptFallsBackToPlatformWhenBackendFaults() {
+    fun encryptFailsClosedWhenBackendFaults() {
         SecretCipherBackend.seal = { error("engine not ready") }
-        val sealed = SecretCipher.encrypt("fallback-seal")
-        // Platform AEAD produced the seal, so it round-trips with the backend cleared.
-        SecretCipherBackend.seal = null
-        assertEquals("fallback-seal", SecretCipher.decrypt(sealed))
+        assertFailsWith<IllegalStateException> { SecretCipher.encrypt("fallback-seal") }
+    }
+
+    @Test
+    fun taggedRustRecordsNeverRouteToAnotherCipher() {
+        SecretCipherBackend.seal = { it.reversedArray() }
+        val sealed = SecretCipher.encrypt("secret")
+        assertTrue(sealed.startsWith(SECRET_CIPHER_RUST_PREFIX))
+        SecretCipherBackend.open = { error("backend unavailable") }
+        assertFailsWith<IllegalStateException> { SecretCipher.decrypt(sealed) }
+        SecretCipherBackend.open = null
+        assertFailsWith<CredentialCipherUnavailable> { SecretCipher.decrypt(sealed) }
+    }
+
+    @Test
+    fun legacyRustRecordsPreserveOperationalFailures() {
+        val legacy = SECRET_CIPHER_PREFIX + Base64.encode("legacy-rust-password".encodeToByteArray().reversedArray())
+        SecretCipherBackend.open = { error("backend temporarily unavailable") }
+        assertFailsWith<IllegalStateException> { SecretCipher.decrypt(legacy) }
+        SecretCipherBackend.open = null
+        assertFailsWith<CredentialCipherUnavailable> { SecretCipher.decrypt(legacy) }
+        SecretCipherBackend.open = { it.reversedArray() }
+        assertEquals("legacy-rust-password", SecretCipher.decrypt(legacy))
+    }
+
+    @Test
+    fun taggedPlatformRecordsDoNotCallRustBackend() {
+        val sealed = SecretCipher.encrypt("platform")
+        assertTrue(sealed.startsWith(SECRET_CIPHER_PLATFORM_PREFIX))
+        SecretCipherBackend.open = { error("must not be called") }
+        assertEquals("platform", SecretCipher.decrypt(sealed))
+        val legacy = SECRET_CIPHER_PREFIX + sealed.removePrefix(SECRET_CIPHER_PLATFORM_PREFIX)
+        assertEquals("platform", SecretCipher.decrypt(legacy))
     }
 
     @Test

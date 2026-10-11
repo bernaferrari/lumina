@@ -35,6 +35,7 @@ import androidx.compose.ui.input.key.*
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
@@ -186,9 +187,7 @@ internal fun SessionControlDeck(
     } ?: pointerMode
     var fitRequest by remember { mutableIntStateOf(0) }
     var toolPage by rememberSaveable { mutableStateOf<String?>(null) }
-    var lastToolPage by rememberSaveable(hostId) { mutableStateOf("menu") }
     fun openToolSection(page: String) {
-        lastToolPage = page
         toolPage = page
     }
     var sidebarShown by rememberSaveable { mutableStateOf(false) }
@@ -242,6 +241,8 @@ internal fun SessionControlDeck(
         controllerAvailable = sunshineController != null,
         streamLive = sunshineState.phase == com.lumina.engine.sunshine.SunshineStreamPhase.STREAMING,
     )
+    val keyboardLabel = stringResource(Res.string.on_screen_keyboard)
+    val keyboardUnavailableReason = if (literalGate.enabled) null else streamKeyboardStateDescription(literalGate)
     // One dispatcher for every literal sender here: palette chords and the
     // lock-screen password — each batch whole, straight to the session entry.
     val sendLiteral: (List<SunshineInputEvent>) -> Unit = onSessionInput
@@ -432,7 +433,11 @@ internal fun SessionControlDeck(
                                         Modifier.size(13.dp),
                                         tint = scheme.onPrimary,
                                     )
-                                    Text("Super", style = MaterialTheme.typography.labelMedium, color = scheme.onPrimary)
+                                    Text(
+                                        stringResource(Res.string.ui_super_f6889f),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = scheme.onPrimary,
+                                    )
                                 }
                             }
                             Column(Modifier.fillMaxSize()) {
@@ -498,7 +503,9 @@ internal fun SessionControlDeck(
                                                                 tint = accent,
                                                             )
                                                         }
-                                                        com.lumina.ui.components.LuminaTooltip("Open windows overview") {
+                                                        com.lumina.ui.components.LuminaTooltip(
+                                                            stringResource(Res.string.ui_open_windows_overview_a64fcc),
+                                                        ) {
                                                             OmarchyTextButton(
                                                                 onClick = { toolPage = "overview" },
                                                                 modifier = Modifier.heightIn(min = 48.dp),
@@ -571,7 +578,9 @@ internal fun SessionControlDeck(
                                             )
                                         }
                                         if (!phoneBar && snapshot?.supported == true) {
-                                            com.lumina.ui.components.LuminaTooltip("Search · Ctrl+Alt+Space") {
+                                            com.lumina.ui.components.LuminaTooltip(
+                                                stringResource(Res.string.ui_search_ctrl_alt_space_dc94c7),
+                                            ) {
                                                 IconButton(onClick = { paletteOpen = true }) {
                                                     Icon(
                                                         com.lumina.ui.components.home.OmarchyHomeIcons.Search,
@@ -582,8 +591,10 @@ internal fun SessionControlDeck(
                                                 }
                                             }
                                             // Windows sits in the header beside search, so nothing floats over the desktop.
-                                            com.lumina.ui.components.LuminaTooltip("Windows · Ctrl+Alt+W") {
-                                                IconButton(onClick = ::openWindows) {
+                                            com.lumina.ui.components.LuminaTooltip(
+                                                stringResource(Res.string.ui_windows_ctrl_alt_w_3b468b),
+                                            ) {
+                                                IconButton(onClick = ::openWindows, modifier = Modifier.testTag("session-windows")) {
                                                     Icon(
                                                         com.lumina.ui.components.home.OmarchyHomeIcons.Grid,
                                                         "Windows",
@@ -610,7 +621,7 @@ internal fun SessionControlDeck(
                                             OmarchyTextButton(onClick = {
                                                 onDisconnect()
                                                 onDismiss()
-                                            }) { Text("Cancel") }
+                                            }) { Text(stringResource(Res.string.cancel)) }
                                         } else {
                                             // Narrow headers keep the row short: full screen lives in the menu (RVW-R).
                                             if (!compactHeader) {
@@ -625,19 +636,35 @@ internal fun SessionControlDeck(
                                             }
                                             Box {
                                                 val viewActions = buildList {
-                                                    if (compactHeader) add(SessionMenuAction("Full screen") { immersive = true })
+                                                    if (compactHeader) {
+                                                        add(
+                                                            SessionMenuAction(stringResource(Res.string.ui_full_screen_d15f88)) {
+                                                                immersive =
+                                                                    true
+                                                            },
+                                                        )
+                                                    }
                                                     // A physical keyboard is at hand on a desktop; this is for Super and friends.
                                                     if (!phoneBar && !prefersOnScreenKeyboard) {
-                                                        add(SessionMenuAction("On-screen keyboard") { keyboardRequest++ })
+                                                        add(
+                                                            SessionMenuAction(
+                                                                keyboardLabel,
+                                                                literalGate.enabled,
+                                                                keyboardUnavailableReason,
+                                                            ) {
+                                                                keyboardRequest++
+                                                            },
+                                                        )
                                                     }
                                                     add(
-                                                        SessionMenuAction("Fit desktop") {
+                                                        SessionMenuAction(stringResource(Res.string.ui_fit_desktop_264c45)) {
                                                             if (nativeVideo != null) nativeVideo.onFit() else fitRequest++
                                                         },
                                                     )
                                                     add(
                                                         SessionMenuAction(
                                                             label = if (videoEnabled) "Turn video off" else "Turn video on",
+                                                            id = "session-video-toggle",
                                                             enabled = nativeVideo?.let {
                                                                 it.connected && !it.changing
                                                             } ?: true,
@@ -685,19 +712,19 @@ internal fun SessionControlDeck(
                                                 }
                                                 val captureActions = listOf(
                                                     SessionMenuAction(
-                                                        "Save screenshot",
+                                                        stringResource(Res.string.ui_save_screenshot_e56ce5),
                                                         screenshotUnavailableReason == null,
                                                         screenshotUnavailableReason,
                                                         onClick = { onScreenshot(false) },
                                                     ),
                                                     SessionMenuAction(
-                                                        "Copy screenshot",
+                                                        stringResource(Res.string.ui_copy_screenshot_b4de2a),
                                                         screenshotUnavailableReason == null,
                                                         screenshotUnavailableReason,
                                                         onClick = { onScreenshot(true) },
                                                     ),
                                                     SessionMenuAction(
-                                                        "Send image…",
+                                                        stringResource(Res.string.ui_send_image_b6efd3),
                                                         sendImageReason == null,
                                                         sendImageReason,
                                                         onClick = onSendImage,
@@ -711,7 +738,7 @@ internal fun SessionControlDeck(
                                                     onSendFile?.let { send ->
                                                         add(
                                                             SessionMenuAction(
-                                                                "Send file…",
+                                                                stringResource(Res.string.ui_send_file_b6c178),
                                                                 remoteFileReason == null,
                                                                 remoteFileReason,
                                                                 onClick = send,
@@ -721,7 +748,7 @@ internal fun SessionControlDeck(
                                                     onBrowseRemoteFiles?.let { browse ->
                                                         add(
                                                             SessionMenuAction(
-                                                                "Browse remote files",
+                                                                stringResource(Res.string.ui_browse_remote_files_91539c),
                                                                 remoteFileReason == null,
                                                                 remoteFileReason,
                                                                 onClick = browse,
@@ -730,7 +757,12 @@ internal fun SessionControlDeck(
                                                     }
                                                     if (fileTransferCount > 0) {
                                                         onShowFileTransfers?.let { show ->
-                                                            add(SessionMenuAction("File transfers", onClick = show))
+                                                            add(
+                                                                SessionMenuAction(
+                                                                    stringResource(Res.string.ui_file_transfers_f8257d),
+                                                                    onClick = show,
+                                                                ),
+                                                            )
                                                         }
                                                     }
                                                 }
@@ -738,14 +770,15 @@ internal fun SessionControlDeck(
                                                     groups = buildList {
                                                         add(
                                                             SessionMenuGroup(
-                                                                "View",
+                                                                stringResource(Res.string.ui_view_69bd4e),
                                                                 com.lumina.ui.components.home.OmarchyHomeIcons.Computer,
                                                                 viewActions,
+                                                                id = "session-view",
                                                             ),
                                                         )
                                                         add(
                                                             SessionMenuGroup(
-                                                                "Capture & share",
+                                                                stringResource(Res.string.ui_capture_share_3da814),
                                                                 com.lumina.ui.components.home.OmarchyHomeIcons.Camera,
                                                                 captureActions,
                                                             ),
@@ -753,7 +786,7 @@ internal fun SessionControlDeck(
                                                         if (literalInputEnabled) {
                                                             add(
                                                                 SessionMenuGroup(
-                                                                    "Pointer",
+                                                                    stringResource(Res.string.ui_pointer_bc5de0),
                                                                     com.lumina.ui.components.home.OmarchyHomeIcons.Pointer,
                                                                     SunshinePointerMode.entries.map { mode ->
                                                                         SessionMenuAction(
@@ -774,13 +807,16 @@ internal fun SessionControlDeck(
                                                     // On the phone bar, search and notifications ride the ⋯ menu.
                                                     leading = if (phoneBar) {
                                                         listOfNotNull(
-                                                            SessionMenuAction("Search") { paletteOpen = true } to
+                                                            SessionMenuAction(stringResource(Res.string.ui_search_bce064)) {
+                                                                paletteOpen = true
+                                                            } to
                                                                 com.lumina.ui.components.home.OmarchyHomeIcons.Search,
                                                             snapshot?.notifications?.takeIf {
                                                                 snapshot.notificationsAvailable
                                                             }?.let { notes ->
                                                                 SessionMenuAction(
-                                                                    "Notifications" + if (notes.isEmpty()) "" else " · ${notes.size}",
+                                                                    stringResource(Res.string.ui_notifications_753a22) +
+                                                                        if (notes.isEmpty()) "" else " · ${notes.size}",
                                                                 ) { notificationsOpen = true } to
                                                                     com.lumina.ui.components.home.OmarchyHomeIcons.Bell
                                                             },
@@ -788,7 +824,13 @@ internal fun SessionControlDeck(
                                                     } else {
                                                         emptyList()
                                                     },
-                                                    undo = if (canUndo && enabled) SessionMenuAction("Undo", onClick = onUndo) else null,
+                                                    undo = if (canUndo &&
+                                                        enabled
+                                                    ) {
+                                                        SessionMenuAction(stringResource(Res.string.ui_undo_39fc72), onClick = onUndo)
+                                                    } else {
+                                                        null
+                                                    },
                                                     onSettings = onOpenSettings,
                                                     onReconnect = onReconnect,
                                                     onDisconnect = {
@@ -796,7 +838,7 @@ internal fun SessionControlDeck(
                                                         onDismiss()
                                                     },
                                                 ) { open ->
-                                                    IconButton(onClick = open) {
+                                                    IconButton(onClick = open, modifier = Modifier.testTag("session-more")) {
                                                         Box {
                                                             Icon(
                                                                 com.lumina.ui.components.home.OmarchyHomeIcons.More,
@@ -919,7 +961,11 @@ internal fun SessionControlDeck(
                                                 errorMessage ?: snapshot?.message ?: "Connecting to your computer…",
                                                 style = MaterialTheme.typography.bodyMedium,
                                             )
-                                            if (!loading) OmarchyTextButton(onClick = onReconnect) { Text("Reconnect") }
+                                            if (!loading) {
+                                                OmarchyTextButton(onClick = onReconnect) {
+                                                    Text(stringResource(Res.string.session_diagnostic_reconnect))
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -945,7 +991,13 @@ internal fun SessionControlDeck(
                                             maxLines = 3,
                                             overflow = TextOverflow.Ellipsis,
                                         )
-                                        if (errorMessage != null) OmarchyTextButton(onClick = onReconnect) { Text("Reconnect") }
+                                        if (errorMessage !=
+                                            null
+                                        ) {
+                                            OmarchyTextButton(onClick = onReconnect) {
+                                                Text(stringResource(Res.string.session_diagnostic_reconnect))
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1044,10 +1096,22 @@ internal fun SessionControlDeck(
                                             Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
-                                            ToolTab("Menu", toolPage == "menu", accent, fg, Modifier.weight(1f)) {
+                                            ToolTab(
+                                                stringResource(Res.string.ui_menu_57f5f5),
+                                                toolPage == "menu",
+                                                accent,
+                                                fg,
+                                                Modifier.weight(1f),
+                                            ) {
                                                 openToolSection("menu")
                                             }
-                                            ToolTab("Pinned", toolPage == "deck", accent, fg, Modifier.weight(1f)) {
+                                            ToolTab(
+                                                stringResource(Res.string.ui_pinned_f93121),
+                                                toolPage == "deck",
+                                                accent,
+                                                fg,
+                                                Modifier.weight(1f),
+                                            ) {
                                                 openToolSection("deck")
                                             }
                                             IconButton(onClick = { toolPage = null }, Modifier.size(40.dp)) {
@@ -1071,7 +1135,10 @@ internal fun SessionControlDeck(
                                                     style = MaterialTheme.typography.bodyMedium,
                                                 )
                                                 OmarchyTextButton(onClick = onRefresh, enabled = !loading) {
-                                                    Text("Refresh controls", color = scheme.onErrorContainer)
+                                                    Text(
+                                                        stringResource(Res.string.ui_refresh_controls_24873c),
+                                                        color = scheme.onErrorContainer,
+                                                    )
                                                 }
                                             }
                                         }
@@ -1163,7 +1230,11 @@ internal fun SessionControlDeck(
                                                     tint = fg,
                                                 )
                                             }
-                                            Text("Arrange windows", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                                            Text(
+                                                stringResource(Res.string.ui_arrange_windows_6f0c20),
+                                                Modifier.weight(1f),
+                                                style = MaterialTheme.typography.titleMedium,
+                                            )
                                             IconButton(onClick = { toolPage = null }) {
                                                 Icon(
                                                     com.lumina.ui.components.home.OmarchyHomeIcons.Close,

@@ -57,7 +57,11 @@ elif name.startswith('lumina-cpu-launch'):
  os.execv(args[0],args)
 elif name.startswith('lumina-host-agent'):
  def value(flag): return args[args.index(flag)+1]
- if '--export-pairing' in args:
+ if '--check-pairing' in args:
+  profile=json.loads(base64.urlsafe_b64decode(pathlib.Path(value('--check-pairing')).read_text().strip().split('data=')[1]+'==='))
+  trust=json.loads(pathlib.Path(value('--trust-store')).read_text()); device=trust['devices'][profile['deviceId']]
+  assert device['credential']==profile['credential'] and device['status']=='active'
+ elif '--export-pairing' in args:
   identity=pathlib.Path(value('--identity-dir')); identity.mkdir()
   certificate=pathlib.Path(os.environ['DEMO_SPEC_CERT']).read_bytes()
   (identity/'host-cert.der').write_bytes(certificate)
@@ -152,7 +156,8 @@ class RelayDemoTests(unittest.TestCase):
 
     def calls(self, name=None):
         rows = [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
-        return [row for row in rows if name is None or row["program"] == name]
+        return [row for row in rows if (name is None or row["program"] == name)
+                and "--check-pairing" not in row["arguments"]]
 
     def test_fresh_private_independent_pairing_and_locked_two_job_builds(self):
         code, output, error = self.run_demo()

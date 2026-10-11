@@ -20,6 +20,14 @@ members = [
     "lumina-relay",
 ]
 
+# Standalone demos remain explicitly runnable without entering default product builds.
+# CI still uses --workspace to check their compatibility.
+default-members = [
+    "lumina-core", "lumina-capture", "lumina-encode", "lumina-decode",
+    "lumina-transport", "lumina-crypto", "lumina-discovery", "lumina-vnc",
+    "lumina-ffi", "lumina-host-agent", "lumina-rdp", "lumina-sunshine", "lumina-relay",
+]
+
 [workspace.package]
 version = "0.1.0"
 edition = "2021"

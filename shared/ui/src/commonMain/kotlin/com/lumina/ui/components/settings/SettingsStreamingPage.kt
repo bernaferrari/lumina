@@ -53,8 +53,8 @@ internal fun SettingsStreamingPage(
     SettingsDisclosure(stringResource(Res.string.ux_advanced_video), showAdvancedVideo) { showAdvancedVideo = !showAdvancedVideo }
     if (showAdvancedVideo) {
         SettingsSectionHeader(
-            title = "Codec",
-            subtitle = "Applied to your next connection.",
+            title = stringResource(Res.string.session_diagnostic_label_codec),
+            subtitle = stringResource(Res.string.ui_applied_to_your_next_connection_47620e),
         )
         SettingsGroupItem(
             shape = settingsGroupShape(index = 0, count = 1),
@@ -79,8 +79,8 @@ internal fun SettingsStreamingPage(
             )
         }
         SettingsSectionHeader(
-            title = "Resolution limit",
-            subtitle = "Optional ceiling for slower connections. Applies to your next connection.",
+            title = stringResource(Res.string.ui_resolution_limit_f7417c),
+            subtitle = stringResource(Res.string.ui_optional_ceiling_for_slower_connections__3d618d),
         )
         SettingsGroup {
             SettingsSegmentedRow(
@@ -100,24 +100,27 @@ internal fun SettingsStreamingPage(
     )
     SettingsToggle(
         title = stringResource(Res.string.settings_smooth),
-        description = "Soften a resized picture. Turn off for pixel-sharp text.",
+        description = stringResource(Res.string.ui_soften_a_resized_picture_turn_off_for_pi_fe9b3c),
         checked = settings.smoothScaling,
         onCheckedChange = onSmoothScalingChanged,
         shape = settingsGroupShape(index = 0, count = 1),
     )
-    SettingsSectionHeader(title = "Sound", subtitle = null)
+    SettingsSectionHeader(title = stringResource(Res.string.ui_sound_46124e), subtitle = null)
     SettingsToggle(
-        title = "Computer sound",
-        description = "Play the other computer's sound on this device. When you share this computer, its sound goes too.",
+        title = stringResource(Res.string.ui_computer_sound_973abb),
+        description = stringResource(Res.string.ui_play_the_other_computer_s_sound_on_this__b2eedd),
         checked = settings.computerSound,
         onCheckedChange = { on -> updateSetting { it.copy(features = it.features.copy(sessionAudio = on)) } },
         shape = settingsGroupShape(index = 0, count = 1),
     )
     // Comparing modes needs a live session, so it only appears during one.
     if (onComparePerformance != null) {
-        SettingsSectionHeader(title = "Performance", subtitle = "Try each encoder on this connection.")
+        SettingsSectionHeader(
+            title = stringResource(Res.string.ui_performance_442ade),
+            subtitle = stringResource(Res.string.ui_try_each_encoder_on_this_connection_eca022),
+        )
         SettingsActionRow(
-            title = "Compare modes",
+            title = stringResource(Res.string.ui_compare_modes_195e36),
             description = performanceUnavailableReason ?: "Try each mode for a few seconds, then keep your favorite.",
             enabled = performanceUnavailableReason == null,
             onClick = onComparePerformance,
@@ -138,8 +141,8 @@ private fun PictureQualitySettingsGroup(
     )
     SettingsGroup {
         SettingsSegmentedRow(
-            title = "Resolution",
-            description = "Auto follows the connection.",
+            title = stringResource(Res.string.session_diagnostic_label_resolution),
+            description = stringResource(Res.string.ui_auto_follows_the_connection_5c8af6),
             options = listOf(
                 StreamQualityPreset.AUTO to "Auto",
                 StreamQualityPreset.BALANCED_1080P to "1080p",
@@ -156,15 +159,15 @@ private fun PictureQualitySettingsGroup(
             onSelected = onStreamQualityChanged,
         )
         SettingsSegmentedRow(
-            title = "Frame rate",
-            description = "Frames per second. Auto adjusts up to 60.",
+            title = stringResource(Res.string.ui_frame_rate_68e19e),
+            description = stringResource(Res.string.ui_frames_per_second_auto_adjusts_up_to_60_2fc13b),
             options = listOf(null to "Auto", 15 to "15", 30 to "30", 60 to "60", 120 to "120"),
             selected = if (settings.frameRateLock) minOf(settings.targetFps, settings.frameRateCap.fps) else null,
             onSelected = onFrameRateSelected,
         )
         SettingsToggle(
             title = stringResource(Res.string.settings_high_color),
-            description = "Wide color on supported displays. Uses more bandwidth.",
+            description = stringResource(Res.string.ui_wide_color_on_supported_displays_uses_mo_ab552d),
             checked = settings.highQualityColor,
             onCheckedChange = onHighQualityColorChanged,
         )

@@ -120,8 +120,8 @@ internal fun SettingsTrustedDevicesPage(
     } else if (lastHost == null && !restricted) {
         SettingsGroupItem {
             SettingsRowText(
-                title = "Nothing to allow yet",
-                description = "Connect to a computer once, then come back to allow it.",
+                title = stringResource(Res.string.ui_nothing_to_allow_yet_b4ec74),
+                description = stringResource(Res.string.ui_connect_to_a_computer_once_then_come_bac_37eb34),
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
             )
         }

@@ -6,6 +6,7 @@ import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermission
 import java.security.SecureRandom
+import javax.crypto.BadPaddingException
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
@@ -21,7 +22,7 @@ import kotlin.io.encoding.ExperimentalEncodingApi
  * insufficient without that key file.
  *
  * When the engine registers a Rust AEAD via [SecretCipherBackend], that path is
- * preferred for seal/open (same `lfc1:` prefix contract).
+ * preferred for seal/open (explicitly tagged `lfc2:chacha20:` envelopes).
  */
 @OptIn(ExperimentalEncodingApi::class)
 internal actual object SecretCipher {
@@ -36,22 +37,32 @@ internal actual object SecretCipher {
     actual fun encrypt(plaintext: String): String {
         val backend = SecretCipherBackend.seal
         if (backend != null) {
-            val sealed = runCatching { backend(plaintext.encodeToByteArray()) }.getOrNull()
-            if (sealed != null) return SECRET_CIPHER_PREFIX + Base64.encode(sealed)
+            // A registered backend fault must be visible; never change cipher/key silently.
+            return SECRET_CIPHER_RUST_PREFIX + Base64.encode(backend(plaintext.encodeToByteArray()))
         }
         return sealWithKey(key, plaintext)
     }
 
     actual fun decrypt(ciphertext: String): String? {
         if (!isSealed(ciphertext)) return null
-        val blob =
-            runCatching { Base64.decode(ciphertext.removePrefix(SECRET_CIPHER_PREFIX)) }
-                .getOrNull() ?: return null
-        val backend = SecretCipherBackend.open
-        if (backend != null) {
-            runCatching { backend(blob) }.getOrNull()?.let { return it.decodeToString() }
+        val prefix = when {
+            ciphertext.startsWith(SECRET_CIPHER_RUST_PREFIX) -> SECRET_CIPHER_RUST_PREFIX
+            ciphertext.startsWith(SECRET_CIPHER_PLATFORM_PREFIX) -> SECRET_CIPHER_PLATFORM_PREFIX
+            else -> SECRET_CIPHER_PREFIX
         }
-        return platformDecrypt(blob, key)
+        val blob = runCatching { Base64.decode(ciphertext.removePrefix(prefix)) }.getOrNull() ?: return null
+        return when (prefix) {
+            SECRET_CIPHER_RUST_PREFIX -> {
+                val open = SecretCipherBackend.open ?: throw CredentialCipherUnavailable()
+                open(blob)?.decodeToString()
+            }
+            SECRET_CIPHER_PLATFORM_PREFIX -> platformDecrypt(blob, key)
+            // Read-only compatibility for old untagged records; authentication decides.
+            else -> platformDecrypt(blob, key) ?: run {
+                val open = SecretCipherBackend.open ?: throw CredentialCipherUnavailable()
+                open(blob)?.decodeToString()
+            }
+        }
     }
 
     private fun sealWithKey(secret: SecretKeySpec, plaintext: String): String {
@@ -59,19 +70,27 @@ internal actual object SecretCipher {
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, secret, GCMParameterSpec(TAG_BITS, iv))
         val sealed = cipher.doFinal(plaintext.encodeToByteArray())
-        return SECRET_CIPHER_PREFIX + Base64.encode(iv + sealed)
+        return SECRET_CIPHER_PLATFORM_PREFIX + Base64.encode(iv + sealed)
     }
 
-    private fun platformDecrypt(blob: ByteArray, secret: SecretKeySpec): String? = runCatching {
-        if (blob.size <= IV_BYTES) return null
+    private fun platformDecrypt(blob: ByteArray, secret: SecretKeySpec): String? {
+        if (blob.size < IV_BYTES + TAG_BITS / 8) return null
         val iv = blob.copyOfRange(0, IV_BYTES)
         val sealed = blob.copyOfRange(IV_BYTES, blob.size)
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.DECRYPT_MODE, secret, GCMParameterSpec(TAG_BITS, iv))
-        cipher.doFinal(sealed).decodeToString()
-    }.getOrNull()
+        return try {
+            cipher.doFinal(sealed).decodeToString()
+        } catch (_: BadPaddingException) {
+            // A bad authentication tag is a corrupt credential; unavailable providers,
+            // invalid keys and storage failures must propagate and preserve the config.
+            null
+        }
+    }
 
-    actual fun isSealed(value: String): Boolean = value.startsWith(SECRET_CIPHER_PREFIX)
+    actual fun isSealed(value: String): Boolean = value.startsWith(SECRET_CIPHER_PREFIX) ||
+        value.startsWith(SECRET_CIPHER_RUST_PREFIX) ||
+        value.startsWith(SECRET_CIPHER_PLATFORM_PREFIX)
 
     private fun loadOrCreateKey(): SecretKeySpec {
         val path = credentialKeyPath()

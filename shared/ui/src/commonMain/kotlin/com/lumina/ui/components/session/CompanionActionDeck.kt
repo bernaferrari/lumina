@@ -130,7 +130,7 @@ internal fun CompanionActionDeck(
             Column(Modifier.weight(1f)) {
                 // The tab already says "Pinned"; the header just explains the pads.
                 Text(
-                    "Run on the computer in one tap.",
+                    stringResource(Res.string.ui_run_on_the_computer_in_one_tap_9bb48c),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

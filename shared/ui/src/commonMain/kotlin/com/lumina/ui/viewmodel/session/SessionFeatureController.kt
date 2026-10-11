@@ -36,6 +36,7 @@ class SessionFeatureController(
     private val interactionLogger: InteractionLogger,
     private val rustBridge: RustEngineBridge,
     private val engineProvider: () -> ProtocolEngine?,
+    private val pointerPosition: () -> SessionPointerController.Position = { SessionPointerController.Position() },
     private val sendWhiteboardToHost: (String) -> Unit = rustBridge::sendWhiteboard,
     private val requestSwitchSidesOnHost: () -> Unit = rustBridge::requestSwitchSides,
     private val setReverseScrollOnHost: suspend (Boolean) -> Unit = { enabled ->
@@ -87,7 +88,7 @@ class SessionFeatureController(
         val enabled = !state.collaborationEnabled
         interactionLogger.action("screen.session", "collaboration.toggle", mapOf("enabled" to enabled.toString()))
         if (enabled) {
-            sessionMedia.sendCollabCursor(engineProvider(), state.trackpadCursorX, state.trackpadCursorY, active = true)
+            sessionMedia.sendCollabCursor(engineProvider(), pointerPosition().x, pointerPosition().y, active = true)
         } else {
             sessionMedia.sendCollabCursor(engineProvider(), 0f, 0f, active = false)
             reduce { state.copy(collaboratorCursors = emptyMap()) }

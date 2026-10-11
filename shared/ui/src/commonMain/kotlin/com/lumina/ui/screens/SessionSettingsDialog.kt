@@ -19,10 +19,11 @@ internal fun SessionSettingsDialog(
     performanceUnavailableReason: String?,
     viewModel: HomeViewModel = koinInject(),
 ) {
+    androidx.compose.runtime.DisposableEffect(viewModel) { onDispose(viewModel::close) }
     var section by rememberSaveable { mutableStateOf(SettingsPage.Streaming.route) }
     val page = SettingsPage.fromRoute(section)
     LuminaDialogFrame(
-        title = { Text(page.title) },
+        title = { Text(page.localizedTitle()) },
         onDismiss = onDismiss,
         onBack = if (page == SettingsPage.Overview) {
             null

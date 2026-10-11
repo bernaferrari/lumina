@@ -454,3 +454,11 @@ paired before a capability was enabled does not gain it when the flag turns on;
 pair it again to extend its grant. Turning a flag off removes the capability
 for every device, including those whose grant includes it, at the next
 permission check.
+
+## Connection requests and file access
+
+Pairing invitations are the default. Requests from devices that have not paired are disabled unless the owner explicitly adds `--ask-to-connect` to the managed sharing configuration or host command.
+
+When requests are enabled, both devices compare the same four groups of hexadecimal characters. This comparison comes from the current TLS session, not a reusable six-digit certificate label. Decline is the default. **View only** grants viewing; **Allow control** grants viewing, keyboard, mouse and clipboard. Neither choice grants files, administration or LAN tunnels.
+
+File access must be granted separately. Even with file permission, browsing and folder transfers exclude hidden configuration, credentials, application state, startup directories and Lumina's sharing directory. Host pairing records are stored in an authenticated encrypted envelope; legacy records migrate on first load. Keep the accompanying `device-trust.key` with the sharing state when making a private host backup. Copying only the encrypted records cannot restore pairings.

@@ -19,12 +19,12 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** On a phone, workspaces are a row of thumb-sized buttons in the bottom controls. */
+/** On a phone, workspaces are a row of thumb-sized buttons in the session header. */
 @OptIn(ExperimentalComposeUiApi::class)
 class PhoneWorkspaceStripTest {
     private fun descendants(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::descendants)
 
-    @Test fun phoneControlsSwitchWorkspacesInOneTap() {
+    @Test fun phoneWorkspaceSwitcherExpandsAndSelectsWithoutRemoteMouseInput() {
         val snapshot = DesktopCompanionSnapshot(
             schema = 1,
             supported = true,
@@ -50,13 +50,22 @@ class PhoneWorkspaceStripTest {
                 Snapshot.sendApplyNotifications()
                 scene.render(it * 50_000_000L)
             }
+            val folded = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }.single {
+                it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Workspace 1 of 4") == true &&
+                    it.config.getOrNull(SemanticsActions.OnClick) != null
+            }
+            folded.config[SemanticsActions.OnClick].action!!.invoke()
+            repeat(10) {
+                Snapshot.sendApplyNotifications()
+                scene.render((10 + it) * 50_000_000L)
+            }
             val nodes = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
             val cell = nodes.single {
                 it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Workspace 3") == true &&
                     it.config.getOrNull(SemanticsActions.OnClick) != null
             }
             assertTrue(cell.boundsInRoot.height >= 44f && cell.boundsInRoot.width >= 44f, "A thumb-sized target")
-            assertTrue(cell.boundsInRoot.top > 844 / 2, "Within thumb reach, in the bottom controls")
+            assertTrue(cell.boundsInRoot.top < 844 / 2, "Workspace controls belong to the shared session header")
             cell.config[SemanticsActions.OnClick].action!!.invoke()
             assertEquals("3", actions.single().target)
 
@@ -69,7 +78,7 @@ class PhoneWorkspaceStripTest {
                 scene.render((20 + it) * 50_000_000L)
             }
             val tab = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }.single {
-                it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == "Omarchy menu" } == true &&
+                it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == "Menu" } == true &&
                     it.config.getOrNull(SemanticsActions.OnClick) != null
             }
             assertEquals(true, tab.config.getOrNull(SemanticsProperties.Selected))

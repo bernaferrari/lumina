@@ -34,6 +34,10 @@ pub struct AppState {
     pub tls_enabled: bool,
     /// Cap on the per-device connection queue (0 disables queueing).
     pub max_queue_size: usize,
+    /// Administrative enrollment token; never sent to connecting viewers.
+    pub registration_token: Option<String>,
+    /// Explicit development-only opt-in for unauthenticated enrollment.
+    pub open_registration: bool,
     /// OIDC Relying Party. `None` when the `RELAY_OIDC_*` env vars are unset
     /// (SSO disabled — fully backward compatible).
     #[allow(clippy::redundant_allocation)]

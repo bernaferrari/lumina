@@ -286,10 +286,12 @@ impl ServerCertVerifier for FirstContactVerifier {
     }
 }
 
+pub type ObservedCertificate = Arc<std::sync::Mutex<Option<Vec<u8>>>>;
+
 /// Client config for [`FirstContactVerifier`]; the returned slot holds the host's certificate.
 pub fn first_contact_client_config(
     transport: Arc<quinn::TransportConfig>,
-) -> Result<(quinn::ClientConfig, Arc<std::sync::Mutex<Option<Vec<u8>>>>)> {
+) -> Result<(quinn::ClientConfig, ObservedCertificate)> {
     let seen = Arc::new(std::sync::Mutex::new(None));
     let verifier = Arc::new(FirstContactVerifier { seen: seen.clone() });
     let mut client_crypto =

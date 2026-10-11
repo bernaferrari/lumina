@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{File, Metadata};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{FileExt, MetadataExt};
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
@@ -168,13 +168,38 @@ pub struct FolderDownloadPlan {
     identities: HashMap<Vec<String>, Fingerprint>,
     admission: Admission,
     entry_metadata_bytes: usize,
+    remote_policy: Option<(PathBuf, PathBuf)>,
 }
 
 impl FolderDownloadPlan {
     /// `anchor` is a trusted absolute home/app root. `selected` is relative to it.
     /// Every anchor/selection component is opened with NOFOLLOW, including the root.
     pub fn prepare(anchor: &Path, selected: &Path, admission: Admission) -> io::Result<Self> {
+        Self::prepare_with_policy(anchor, selected, admission, false)
+    }
+
+    /// Remote plans reject protected descendants as well as protected selections.
+    pub fn prepare_remote(
+        anchor: &Path,
+        selected: &Path,
+        admission: Admission,
+    ) -> io::Result<Self> {
+        Self::prepare_with_policy(anchor, selected, admission, true)
+    }
+
+    fn prepare_with_policy(
+        anchor: &Path,
+        selected: &Path,
+        admission: Admission,
+        remote: bool,
+    ) -> io::Result<Self> {
         admitted(&admission)?;
+        if remote {
+            crate::file_browser::validate_remote_file_path(&anchor.join(selected), anchor)
+                .map_err(|error| {
+                    io::Error::new(io::ErrorKind::PermissionDenied, error.to_string())
+                })?;
+        }
         let _slot = EnumerationSlot::take()?;
         let components = relative_components(selected)?;
         let root_name = components
@@ -196,6 +221,7 @@ impl FolderDownloadPlan {
             identities: HashMap::new(),
             admission,
             entry_metadata_bytes: 0,
+            remote_policy: remote.then(|| (anchor.to_owned(), anchor.join(selected))),
         };
         let root_clone = result.root.try_clone()?;
         result.enumerate(&root_clone, &[])?;
@@ -274,6 +300,14 @@ impl FolderDownloadPlan {
             }
             let mut components = path.to_vec();
             components.push(name.clone());
+            if let Some((anchor, root)) = &self.remote_policy {
+                let target = components
+                    .iter()
+                    .fold(root.clone(), |path, component| path.join(component));
+                crate::file_browser::validate_remote_file_path(&target, anchor).map_err(
+                    |error| io::Error::new(io::ErrorKind::PermissionDenied, error.to_string()),
+                )?;
+            }
             let kind = file_type_at(directory, &name)?;
             let opened = match kind {
                 FileType::Directory => open_directory(directory, &name)?,

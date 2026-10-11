@@ -50,7 +50,9 @@ import androidx.compose.ui.unit.dp
 import com.lumina.engine.protocol.DesktopCompanionAction
 import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.engine.protocol.DesktopCompanionWindow
+import com.lumina.ui.res.*
 import kotlinx.coroutines.withTimeoutOrNull
+import org.jetbrains.compose.resources.stringResource
 import kotlin.math.roundToInt
 
 /*
@@ -496,7 +498,7 @@ internal fun WindowLiftOverlay(
                     horizontalArrangement = Arrangement.Center,
                 ) {
                     Text(
-                        "Drop on a window to swap · edges change workspace · pinch to resize",
+                        stringResource(Res.string.ui_drop_on_a_window_to_swap_edges_change_workspa_16f030),
                         style = MaterialTheme.typography.labelSmall,
                         color = Color.White.copy(alpha = 0.85f),
                     )

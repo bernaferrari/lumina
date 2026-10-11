@@ -43,14 +43,14 @@ fun SessionTransferDialog(onDismiss: () -> Unit, onTransfer: (targetDeviceId: St
                     value = targetDeviceId,
                     onValueChange = { targetDeviceId = it },
                     label = stringResource(Res.string.ux_transfer_device),
-                    placeholder = { Text("9-digit ID") },
+                    placeholder = { Text(stringResource(Res.string.ui_9_digit_id_a9701f)) },
                     supportingText = { FormFieldHint(stringResource(Res.string.ux_transfer_helper)) },
                 )
                 ConnectionFormField(
                     value = message,
                     onValueChange = { message = it },
-                    label = "Note (optional)",
-                    placeholder = { Text("e.g. Picking this up on the laptop") },
+                    label = stringResource(Res.string.ui_note_optional_4e3956),
+                    placeholder = { Text(stringResource(Res.string.ui_e_g_picking_this_up_on_the_laptop_806bc9)) },
                     singleLine = false,
                     maxLines = 3,
                 )
@@ -69,6 +69,6 @@ fun SessionTransferDialog(onDismiss: () -> Unit, onTransfer: (targetDeviceId: St
                 Text(stringResource(Res.string.ux_transfer_action))
             }
         },
-        dismissButton = { OmarchyTextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { OmarchyTextButton(onClick = onDismiss) { Text(stringResource(Res.string.cancel)) } },
     )
 }

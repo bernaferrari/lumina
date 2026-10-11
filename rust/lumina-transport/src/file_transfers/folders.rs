@@ -668,7 +668,7 @@ impl FolderSession {
                 let guard: Admission =
                     Arc::new(move || flag.load(Ordering::Acquire) && permission());
                 let plan = tokio::task::spawn_blocking(move || {
-                    FolderDownloadPlan::prepare(&anchor, &relative, guard)
+                    FolderDownloadPlan::prepare_remote(&anchor, &relative, guard)
                 })
                 .await
                 .map_err(|_| Failure::SourceUnavailable)?
@@ -774,6 +774,19 @@ impl FolderSession {
                     total_bytes: header.total_bytes,
                 };
                 manifest.validate().map_err(|_| Failure::InvalidManifest)?;
+                let anchor = lumina_core::file_browser::home_directory()
+                    .ok_or(Failure::DestinationUnavailable)?;
+                let root = destination.join(&manifest.root_name);
+                lumina_core::file_browser::validate_remote_file_path(&root, &anchor)
+                    .map_err(|_| Failure::PermissionDenied)?;
+                for entry in &manifest.entries {
+                    let target = entry
+                        .components
+                        .iter()
+                        .fold(root.clone(), |path, component| path.join(component));
+                    lumina_core::file_browser::validate_remote_file_path(&target, &anchor)
+                        .map_err(|_| Failure::PermissionDenied)?;
+                }
                 let active = Arc::new(AtomicBool::new(true));
                 let a = active.clone();
                 let permission = files.admission.clone();
@@ -1067,5 +1080,7 @@ fn selected_home(path: &str, allow_home: bool) -> std::result::Result<(PathBuf, 
     {
         return Err(Failure::SourceUnavailable);
     }
+    lumina_core::file_browser::validate_remote_file_path(&anchor.join(relative), &anchor)
+        .map_err(|_| Failure::PermissionDenied)?;
     Ok((anchor, relative.to_owned()))
 }

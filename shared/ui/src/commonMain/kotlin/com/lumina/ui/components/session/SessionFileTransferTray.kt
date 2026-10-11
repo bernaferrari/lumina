@@ -24,8 +24,10 @@ import com.lumina.engine.protocol.TransferDirection
 import com.lumina.ui.components.LuminaDialogFrame
 import com.lumina.ui.components.OmarchyOutlinedButton
 import com.lumina.ui.components.home.OmarchyHomeIcons
+import com.lumina.ui.res.*
 import com.lumina.ui.viewmodel.SessionUiState
 import com.lumina.ui.viewmodel.formatFileTransferProgress
+import org.jetbrains.compose.resources.stringResource
 
 /** A compact history entry; the modal owns transfer actions without resizing the remote picture. */
 @Composable
@@ -79,7 +81,7 @@ internal fun SessionFileTransferTray(
     }
     if (expanded) {
         LuminaDialogFrame(
-            title = { Text("File transfers", style = MaterialTheme.typography.titleMedium) },
+            title = { Text(stringResource(Res.string.ui_file_transfers_d65ed3), style = MaterialTheme.typography.titleMedium) },
             onDismiss = { onExpandedChange(false) },
             maxPanelWidth = 680.dp,
             scrollContent = false,

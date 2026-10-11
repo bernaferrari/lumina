@@ -34,6 +34,7 @@ import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -133,7 +134,7 @@ private fun MenuCell(enabled: Boolean, touch: Boolean, onClick: () -> Unit) {
     Box(
         Modifier.heightIn(min = if (touch) 44.dp else 30.dp).widthIn(min = if (touch) 44.dp else 30.dp).clip(shape)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = "Omarchy menu" },
+            .testTag("session-menu").semantics { contentDescription = "Omarchy menu" },
         contentAlignment = Alignment.Center,
     ) {
         Icon(

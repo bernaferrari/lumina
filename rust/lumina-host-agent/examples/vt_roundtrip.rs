@@ -17,18 +17,15 @@ fn main() {
     })
     .expect("encoder");
     println!(
-        "backend: {}",
-        format!(
-            "{} hw={}",
-            encoder.runtime_name(),
-            encoder.hardware_accelerated()
-        )
+        "backend: {} hw={}",
+        encoder.runtime_name(),
+        encoder.hardware_accelerated()
     );
     let mut decoder = lumina_decode::VideoDecoder::try_new(VideoCodec::H264).expect("decoder");
     let (mut packets, mut decoded) = (0, 0);
     for index in 0..30u32 {
         let mut bgra = vec![0u8; (width * height * 4) as usize];
-        for (i, pixel) in bgra.chunks_exact_mut(4).enumerate() {
+        for (i, pixel) in bgra.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let x = (i as u32 % width + index * 8) % 256;
             pixel.copy_from_slice(&[x as u8, 90, 200, 255]);
         }

@@ -13,6 +13,8 @@ import androidx.compose.ui.unit.dp
 import com.lumina.ui.components.OmarchyAlertDialog
 import com.lumina.ui.components.OmarchyButton
 import com.lumina.ui.components.OmarchyTextButton
+import com.lumina.ui.res.*
+import org.jetbrains.compose.resources.stringResource
 
 /** Shared dialog chrome while the OS-selected destination receives its copy. */
 @Composable
@@ -29,7 +31,7 @@ internal fun ReceivedFileSaveDialog(name: String, progress: Float, cancelling: B
         },
         confirmButton = {
             OmarchyTextButton(onClick = onCancel, enabled = !cancelling, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("Cancel")
+                Text(stringResource(Res.string.cancel))
             }
         },
     )
@@ -39,15 +41,19 @@ internal fun ReceivedFileSaveDialog(name: String, progress: Float, cancelling: B
 internal fun ReceivedFileActionsDialog(name: String, onSave: () -> Unit, onShare: () -> Unit, onCancel: () -> Unit) {
     OmarchyAlertDialog(
         onDismissRequest = onCancel,
-        title = { Text("Received file") },
+        title = { Text(stringResource(Res.string.ui_received_file_c23c37)) },
         text = { Text(name) },
         dismissButton = {
-            OmarchyTextButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+            OmarchyTextButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(Res.string.cancel)) }
         },
         confirmButton = {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OmarchyTextButton(onClick = onShare, modifier = Modifier.heightIn(min = 48.dp)) { Text("Share") }
-                OmarchyButton(onClick = onSave, modifier = Modifier.heightIn(min = 48.dp)) { Text("Save to device") }
+                OmarchyTextButton(onClick = onShare, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text(stringResource(Res.string.ui_share_29887a))
+                }
+                OmarchyButton(onClick = onSave, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text(stringResource(Res.string.ui_save_to_device_eaf8bd))
+                }
             }
         },
     )

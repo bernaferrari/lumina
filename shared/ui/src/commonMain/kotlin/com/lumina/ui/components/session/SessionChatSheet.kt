@@ -87,7 +87,7 @@ internal fun SessionChatSheet(visible: Boolean, messages: List<ChatMessage>, onS
             if (messages.isEmpty()) {
                 item {
                     Text(
-                        "A conversation alongside your desktop.",
+                        stringResource(Res.string.ui_a_conversation_alongside_your_desktop_074539),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(vertical = 24.dp),
                     )

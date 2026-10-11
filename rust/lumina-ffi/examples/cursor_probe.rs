@@ -10,11 +10,26 @@ impl CursorCallback for Cursor {
     fn on_remote_cursor(&self, c: LuminaRemoteCursor) {
         let n = self.0.fetch_add(1, Ordering::Relaxed);
         if !c.rgba.is_empty() {
-            let transparent = c.rgba.chunks_exact(4).filter(|p| p[3] == 0).count();
-            let opaque = c.rgba.chunks_exact(4).filter(|p| p[3] == 255).count();
-            println!("image alpha: {transparent} transparent, {opaque} opaque of {}", c.rgba.len() / 4);
+            let transparent = c
+                .rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|p| p[3] == 0)
+                .count();
+            let opaque = c
+                .rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|p| p[3] == 255)
+                .count();
+            println!(
+                "image alpha: {transparent} transparent, {opaque} opaque of {}",
+                c.rgba.len() / 4
+            );
         }
-        if n < 40 || n % 50 == 0 {
+        if n < 40 || n.is_multiple_of(50) {
             println!(
                 "cursor #{n} x={:.1} y={:.1} visible={} reset={} image={}x{} hot={},{} bytes={}",
                 c.x,

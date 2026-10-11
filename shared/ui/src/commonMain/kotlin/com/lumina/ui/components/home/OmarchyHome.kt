@@ -12,10 +12,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -414,7 +414,7 @@ private fun LookingHome(onAdd: () -> Unit) {
         }
         Spacer(Modifier.height(24.dp))
         Text(
-            "Looking for computers…",
+            stringResource(Res.string.ui_looking_for_computers_992004),
             style = MaterialTheme.typography.headlineMedium.copy(
                 fontSize = 26.sp,
                 lineHeight = 32.sp,
@@ -425,14 +425,17 @@ private fun LookingHome(onAdd: () -> Unit) {
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            "On this network and your tailnet. They show up here as they answer.",
+            stringResource(Res.string.ui_on_this_network_and_your_tailnet_they_show_up_d3ded9),
             style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, letterSpacing = 0.sp),
             color = colors.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(20.dp))
         OmarchyTextButton(onClick = onAdd, modifier = Modifier.heightIn(min = 44.dp)) {
-            Text("Add one by address or ID", style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, letterSpacing = 0.sp))
+            Text(
+                stringResource(Res.string.ui_add_one_by_address_or_id_df7951),
+                style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, letterSpacing = 0.sp),
+            )
         }
     }
 }
@@ -477,7 +480,7 @@ private fun EmptyHome(onAdd: () -> Unit, onEnterId: (() -> Unit)? = null) {
             Spacer(Modifier.height(4.dp))
             OmarchyTextButton(onClick = onEnterId, modifier = Modifier.heightIn(min = 44.dp)) {
                 Text(
-                    "Have a Lumina ID? Type it in",
+                    stringResource(Res.string.ui_have_a_lumina_id_type_it_in_52e6e3),
                     style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, letterSpacing = 0.sp),
                 )
             }

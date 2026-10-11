@@ -22,6 +22,8 @@ import com.lumina.ui.components.ConnectionFormField
 import com.lumina.ui.components.FormFieldHint
 import com.lumina.ui.components.LuminaDialogText
 import com.lumina.ui.components.LuminaExpressiveDialog
+import com.lumina.ui.res.*
+import org.jetbrains.compose.resources.stringResource
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -61,19 +63,19 @@ fun SetPinDialog(visible: Boolean, onDismiss: () -> Unit, onConfirm: (String) ->
     LuminaExpressiveDialog(
         visible = visible,
         onDismiss = onDismiss,
-        title = "Create a PIN",
+        title = stringResource(Res.string.ui_create_a_pin_20c3e3),
         modifier = Modifier.widthIn(max = 420.dp),
         confirmLabel = "Save",
         confirmEnabled = true,
         onConfirm = ::submit,
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            LuminaDialogText("Pick 4–12 digits. You’ll enter this when you open Lumina.")
+            LuminaDialogText(stringResource(Res.string.ui_pick_4_12_digits_you_ll_enter_this_when_you_open_4e1285))
             ConnectionFormField(
                 autoFocus = true,
                 value = pin,
                 onValueChange = { pin = it.filter(Char::isDigit).take(12) },
-                label = "PIN",
+                label = stringResource(Res.string.ui_pin_3adadd),
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Next),
                 keyboardActions = KeyboardActions(onNext = { confirmFocus.requestFocus() }),
@@ -81,7 +83,7 @@ fun SetPinDialog(visible: Boolean, onDismiss: () -> Unit, onConfirm: (String) ->
             ConnectionFormField(
                 value = confirm,
                 onValueChange = { confirm = it.filter(Char::isDigit).take(12) },
-                label = "Confirm PIN",
+                label = stringResource(Res.string.ui_confirm_pin_96b309),
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
                 onSubmit = ::submit,

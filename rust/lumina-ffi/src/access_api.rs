@@ -14,7 +14,8 @@ pub struct LuminaAccessResult {
     pub host_name: String,
     /// host:port that answered.
     pub address: String,
-    /// SHA-256 of the computer's certificate, hex: its security code and its pin.
+    /// SHA-256 of the computer's certificate, hex: the retained pairing pin.
+    /// Approval uses the fresh TLS binding exposed by the pending request instead.
     pub fingerprint_hex: String,
     pub credential: Option<String>,
     pub device_id: Option<String>,
@@ -30,6 +31,7 @@ pub struct ComputerAccessRequest {
     runtime: tokio::runtime::Runtime,
     pending: parking_lot::Mutex<Option<lumina_transport::access::PendingAccess>>,
     fingerprint_hex: String,
+    verification_hex: String,
     address: String,
     connection: lumina_transport::quic::QuicConnection,
 }
@@ -74,6 +76,10 @@ impl ComputerAccessRequest {
         })?;
         Ok(std::sync::Arc::new(Self {
             fingerprint_hex: lumina_crypto::cert_fingerprint_hex(&pending.certificate),
+            verification_hex: pending
+                .connection()
+                .access_verification_hex()
+                .map_err(|_| LuminaFfiError::ConnectionFailed)?,
             connection: pending.connection(),
             pending: parking_lot::Mutex::new(Some(pending)),
             runtime,
@@ -81,9 +87,9 @@ impl ComputerAccessRequest {
         }))
     }
 
-    /// The computer's certificate fingerprint: the security code to compare, and the pin.
+    /// Live TLS channel-binding value to compare. This is not the certificate pin.
     pub fn fingerprint_hex(&self) -> String {
-        self.fingerprint_hex.clone()
+        self.verification_hex.clone()
     }
 
     /// Blocks until the person answers (about a minute at most). Call off the main thread.

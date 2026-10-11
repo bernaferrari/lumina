@@ -23,6 +23,7 @@ RELAY_PUBLIC_SCHEME="${RELAY_PUBLIC_SCHEME:-https}"
 RELAY_PUBLIC_PORT="${RELAY_PUBLIC_PORT:-443}"
 TURN_SECRET="${TURN_SECRET:-}"
 RELAY_STATE_KEY="${RELAY_STATE_KEY:-}"
+RELAY_REGISTRATION_TOKEN="${RELAY_REGISTRATION_TOKEN:-}"
 EXTERNAL_IP="${EXTERNAL_IP:-}"
 TURN_USERNAME="${TURN_USERNAME:-lumina}"
 RELAY_TLS_CERT="${RELAY_TLS_CERT:-/certs/relay.crt}"
@@ -36,6 +37,11 @@ fi
 if [[ -z "$RELAY_STATE_KEY" || "$RELAY_STATE_KEY" == REPLACE_WITH_BASE64_32_BYTE_KEY ]]; then
   echo "Set RELAY_STATE_KEY to a base64-encoded 32-byte key in ${ENV_FILE}."
   echo "Generate one with: openssl rand -base64 32"
+  exit 1
+fi
+
+if [[ -z "$RELAY_REGISTRATION_TOKEN" || "$RELAY_REGISTRATION_TOKEN" == REPLACE_WITH_ADMIN_ENROLLMENT_TOKEN ]]; then
+  echo "Set RELAY_REGISTRATION_TOKEN in ${ENV_FILE}. Generate one with: openssl rand -hex 32"
   exit 1
 fi
 

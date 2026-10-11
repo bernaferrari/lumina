@@ -48,6 +48,7 @@ services:
       TURN_SECRET: ${TURN_SECRET}
       TURN_CREDENTIAL: ${TURN_SECRET}
       RELAY_STATE_KEY: ${RELAY_STATE_KEY}
+      RELAY_REGISTRATION_TOKEN: ${RELAY_REGISTRATION_TOKEN:?Set a relay enrollment token}
     # Relay serves HTTPS internally once RELAY_TLS_* is set, so the liveness
     # probe uses https (-k ignores the cert being issued for ${DOMAIN}).
     healthcheck:

@@ -27,6 +27,7 @@ class SessionViewportController(
     private val configRepository: ConfigRepository,
     private val interactionLogger: InteractionLogger,
     private val frameProvider: () -> VideoFrame?,
+    private val resetPointer: () -> Unit = {},
 ) {
     /** The viewport / pointer-mode slice of [SessionUiState]. */
     data class Slice(
@@ -107,10 +108,9 @@ class SessionViewportController(
         reduce {
             state.copy(
                 pointerMode = next,
-                trackpadCursorX = 0.5f,
-                trackpadCursorY = 0.5f,
             )
         }
+        resetPointer()
         persistPointerMode(next)
         interactionLogger.action("screen.session", "pointer_mode.change", mapOf("mode" to next.id))
         postSideEffect(SessionSideEffect.ShowToast("${next.label} mode"))

@@ -28,8 +28,16 @@ class CompanionDeckGalleryTest {
             Snapshot.sendApplyNotifications()
             scene.render(System.nanoTime())
             val texts = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
-                .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty().map { t -> t.text } }
+                .flatMap {
+                    it.config.getOrNull(SemanticsProperties.Text).orEmpty().map { t -> t.text } +
+                        it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+                }
             expected.forEach { assertTrue(it in texts, "$name ($width×$height) shows $it — got $texts") }
+            assertTrue(
+                scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
+                    .any { it.config.getOrNull(SemanticsProperties.TestTag) == "session-windows" },
+                "Window navigation stays available at $width×$height",
+            )
             System.getenv("LUMINA_ONBOARDING_SCREENSHOTS")?.let { dir ->
                 File(dir).mkdirs()
                 File(dir, "deck-$width-$height.png").writeBytes(scene.render(System.nanoTime() + 1_000_000_000).encodeToData()!!.bytes)
@@ -43,10 +51,10 @@ class CompanionDeckGalleryTest {
         for ((width, height) in listOf(1280 to 800, 390 to 800)) {
             // Header identity and the window switcher stay labelled at both
             // desktop and phone sizes.
-            render("deck", "Omarchy", "Windows", width = width, height = height)
+            render("deck", if (width < 500) "web" else "1", width = width, height = height)
         }
         // Desktop keeps only the compact controls over the video. Window names
         // are available through Windows, rather than a second bottom strip.
-        render("deck-wide", "Windows", "Keyboard", "Tools", width = 1280, height = 800)
+        render("deck-wide", "1", "2", width = 1280, height = 800)
     }
 }

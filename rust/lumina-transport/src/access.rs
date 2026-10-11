@@ -3,7 +3,7 @@
 //! The device connects without a pin, keeps the certificate it was shown, and sends one
 //! access request. The person at the computer allows or declines; on allow the answer
 //! carries a device credential, and the kept certificate becomes the pin, exactly as if a
-//! pairing link had been scanned. The person compares the certificate's security code on
+//! pairing link had been scanned. The person compares the live TLS channel-binding code on
 //! both screens, so nobody in between can pose as the computer.
 use std::net::SocketAddr;
 use std::time::Duration;

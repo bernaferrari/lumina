@@ -1,0 +1,51 @@
+[
+  {
+    "name": "move",
+    "wire": {
+      "type": "mouse_move",
+      "x": 960,
+      "y": 540,
+      "ref_width": 1920,
+      "ref_height": 1080
+    }
+  },
+  {
+    "name": "button",
+    "wire": {
+      "type": "mouse_button",
+      "button": 2,
+      "pressed": true
+    }
+  },
+  {
+    "name": "scroll",
+    "wire": {
+      "type": "mouse_scroll",
+      "dx": -1,
+      "dy": 2
+    }
+  },
+  {
+    "name": "key",
+    "wire": {
+      "type": "key",
+      "code": 65,
+      "pressed": true,
+      "mods": 2
+    }
+  },
+  {
+    "name": "text",
+    "wire": {
+      "type": "text",
+      "text": "ação 😀\n日本語"
+    }
+  },
+  {
+    "name": "paste",
+    "wire": {
+      "type": "paste_text",
+      "text": "first\nsecond 😀"
+    }
+  }
+]

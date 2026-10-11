@@ -180,7 +180,7 @@ fun AppLockScreen(
                 onClick = ::submitPin,
                 enabled = pin.length >= 4,
             ) {
-                Text("Unlock")
+                Text(stringResource(Res.string.ui_unlock_4ac709))
             }
             OmarchyTextButton(onClick = { help = true }) { Text(stringResource(Res.string.ux_unlock_help)) }
             if (biometricAvailable && biometricEnabled && onBiometricUnlock != null) {
@@ -190,7 +190,7 @@ fun AppLockScreen(
                     enabled = !biometricInProgress,
                 ) {
                     Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Fingerprint, contentDescription = null)
-                    Text("Use biometrics", modifier = Modifier.padding(start = 8.dp))
+                    Text(stringResource(Res.string.ui_use_biometrics_7827a5), modifier = Modifier.padding(start = 8.dp))
                 }
             }
         }
@@ -228,7 +228,10 @@ private fun PinKeypad(onDigit: (String) -> Unit, onBackspace: () -> Unit) {
                         "" -> Spacer(modifier = Modifier.size(72.dp))
                         "⌫" ->
                             IconButton(onClick = onBackspace, modifier = Modifier.size(72.dp)) {
-                                Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Backspace, contentDescription = "Backspace")
+                                Icon(
+                                    com.lumina.ui.components.home.OmarchyHomeIcons.Backspace,
+                                    contentDescription = stringResource(Res.string.ui_backspace_88d130),
+                                )
                             }
                         else ->
                             OmarchyOutlinedButton(

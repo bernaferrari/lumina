@@ -51,7 +51,9 @@ import com.lumina.ui.components.ConnectionFormField
 import com.lumina.ui.components.FormFieldHint
 import com.lumina.ui.components.OmarchyButton
 import com.lumina.ui.components.home.OmarchyHomeIcons
+import com.lumina.ui.res.*
 import kotlinx.coroutines.delay
+import org.jetbrains.compose.resources.stringResource
 
 /**
  * Shown while the host's lock screen is up: instead of a black or frozen picture, a clear
@@ -98,13 +100,13 @@ internal fun CompanionLockScreen(
             Text("$hostName is locked", style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
             when {
                 onUnlock == null -> Text(
-                    "Turn on screen viewing to unlock it from here.",
+                    stringResource(Res.string.ui_turn_on_screen_viewing_to_unlock_it_from_here_368e35),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                 )
                 !allowPasswordEntry -> Text(
-                    "Type your password on the stream keyboard to unlock.",
+                    stringResource(Res.string.ui_type_your_password_on_the_stream_keyboard_to__6831a3),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
@@ -125,7 +127,7 @@ internal fun CompanionLockScreen(
                         enabled = password.isNotEmpty(),
                         modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
                     ) {
-                        Text("Unlock")
+                        Text(stringResource(Res.string.ui_unlock_4ac709))
                     }
                 }
             }
@@ -247,7 +249,7 @@ private fun CompanionNotificationIndicator(count: Int, available: Boolean, onTog
             )
             when {
                 !available -> Text(
-                    "Unavailable",
+                    stringResource(Res.string.session_diagnostic_codec_unavailable),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.error,
                 )
@@ -278,22 +280,22 @@ private fun CompanionNotificationInbox(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Notifications", style = MaterialTheme.typography.titleSmall)
+            Text(stringResource(Res.string.ui_notifications_788011), style = MaterialTheme.typography.titleSmall)
             when {
                 !available -> Text(
-                    "The computer’s notifications couldn’t be read.",
+                    stringResource(Res.string.ui_the_computer_s_notifications_couldn_t_be_read_2e4500),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 // Content consent off is its own state (N06), never "no notifications":
                 // the count stays on the indicator; what the host says is not shown.
                 notifications.isEmpty() && !contentEnabled -> Text(
-                    "Message text is hidden for this computer.",
+                    stringResource(Res.string.ui_message_text_is_hidden_for_this_computer_c11476),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 notifications.isEmpty() -> Text(
-                    "No notifications",
+                    stringResource(Res.string.ui_no_notifications_cbce20),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

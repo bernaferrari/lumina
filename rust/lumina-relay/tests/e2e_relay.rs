@@ -78,6 +78,7 @@ impl Relay {
         let mut command = Command::new(&bin);
         command
             .env("RELAY_PORT", port.to_string())
+            .env("RELAY_REGISTRATION_TOKEN", "e2e-enrollment-admin")
             .env("RELAY_DB_FILE", dir.join("relay.db"))
             // Pointing at a non-existent file is intentional: migrate_from_json
             // is a no-op when the path is absent, so no stale devices leak in.
@@ -168,6 +169,7 @@ async fn e2e_relay_device_pipeline() {
     // 1. Register a device → deviceId + token + password.
     let reg: Value = client
         .post(format!("{}/v1/devices/register", relay.base_url))
+        .bearer_auth("e2e-enrollment-admin")
         .json(&json!({ "name": "e2e-host", "platform": "test" }))
         .send()
         .await

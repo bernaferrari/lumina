@@ -37,10 +37,10 @@ class DialogAutoFocusTest {
     @Test fun pinDialogFocusesThePin() = assertEquals("PIN", focusedField { SetPinDialog(true, {}, {}) })
 
     @Test fun transferDialogFocusesTheDevice() = assertEquals(
-        "Device ID",
+        "Lumina ID",
         focusedField {
             SessionTransferDialog({}, { _, _ -> })
-        }?.let { if (it.contains("device", true)) "Device ID" else it },
+        }?.let { if (it.contains("device", true)) "Lumina ID" else it },
     )
 
     @Test fun addVncFocusesTheAddress() = assertEquals("Computer address", focusedField { LuminaAddVncMachineSheet(true, {}, {}) })

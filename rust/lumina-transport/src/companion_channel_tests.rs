@@ -26,6 +26,7 @@ async fn backpressured_companion_write_fails_all_shared_senders() {
         .unwrap(),
         identity,
         video_datagrams: false,
+        handshakes: tokio::sync::Mutex::new(tokio::task::JoinSet::new()),
         diagnostics: None,
     };
     let address = server.local_addr().unwrap();
@@ -113,4 +114,69 @@ async fn backpressured_companion_write_fails_all_shared_senders() {
             .is_err(),
         "the peer must reject a partial envelope instead of accepting queued control"
     );
+}
+
+#[tokio::test]
+async fn stalled_tls_peer_does_not_block_another_viewer_and_codes_bind_the_connection() {
+    let server = QuicServer::new(QuicConfig {
+        bind_addr: "127.0.0.1:0".parse().unwrap(),
+        ..Default::default()
+    })
+    .unwrap();
+    let address = server.local_addr().unwrap();
+    let cert = server.identity().cert();
+    let stalled_client =
+        QuicClient::with_trusted_cert(QuicConfig::client_for(address), &cert).unwrap();
+    let proxy = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let stalled = stalled_client
+        .endpoint
+        .connect(proxy.local_addr().unwrap(), "localhost")
+        .unwrap();
+    let mut packet = [0u8; 65535];
+    let (len, _) = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        proxy.recv_from(&mut packet),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    proxy.send_to(&packet[..len], address).await.unwrap();
+    // Drop all replies to this first peer; its TLS handshake cannot complete.
+    let accepting = tokio::spawn(async move {
+        let first = server.accept().await.unwrap();
+        (server, first)
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    let viewer = QuicClient::with_trusted_cert(QuicConfig::client_for(address), &cert)
+        .unwrap()
+        .connect(address)
+        .await
+        .unwrap();
+    let (server, host) = tokio::time::timeout(std::time::Duration::from_secs(2), accepting)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        viewer.access_verification_hex().unwrap(),
+        host.access_verification_hex().unwrap()
+    );
+    let other_accept = tokio::spawn(async move {
+        let connection = server.accept().await.unwrap();
+        (server, connection)
+    });
+    let other = QuicClient::with_trusted_cert(QuicConfig::client_for(address), &cert)
+        .unwrap()
+        .connect(address)
+        .await
+        .unwrap();
+    let (_server, other_host) = other_accept.await.unwrap();
+    assert_ne!(
+        viewer.access_verification_hex().unwrap(),
+        other.access_verification_hex().unwrap()
+    );
+    assert_eq!(
+        other.access_verification_hex().unwrap(),
+        other_host.access_verification_hex().unwrap()
+    );
+    drop(stalled);
 }

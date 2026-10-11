@@ -487,6 +487,7 @@ internal fun SettingsInputRow(
     description: String? = null,
     error: String? = null,
     monospace: Boolean = true,
+    password: Boolean = false,
     onSubmit: (() -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
@@ -497,6 +498,7 @@ internal fun SettingsInputRow(
             value = value,
             onValueChange = onValueChange,
             singleLine = true,
+            visualTransformation = if (password) androidx.compose.ui.text.input.PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
             textStyle = MaterialTheme.typography.bodyMedium.copy(
                 fontSize = 13.sp,
                 letterSpacing = 0.sp,

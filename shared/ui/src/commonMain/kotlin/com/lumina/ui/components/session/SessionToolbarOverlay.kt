@@ -483,7 +483,7 @@ internal fun SessionFileTransfers(
         ) {
             item(key = -1) {
                 OmarchyTextButton(onClick = onShowReceivedFiles, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text("Open received folder")
+                    Text(stringResource(Res.string.ui_open_received_folder_f23ca5))
                 }
             }
         }
@@ -507,7 +507,7 @@ internal fun SessionFileTransfers(
                             onClick = { onCancel(transfer.transferId) },
                             modifier = Modifier.heightIn(min = 48.dp),
                             enabled = transfer.state != FileTransferState.Cancelling,
-                        ) { Text("Cancel") }
+                        ) { Text(stringResource(Res.string.cancel)) }
                     }
                     if ((transfer.state == FileTransferState.Failed || transfer.state == FileTransferState.Interrupted) &&
                         state.connectionStatus == ConnectionStatus.CONNECTED
@@ -565,7 +565,10 @@ internal fun SessionFileTransfers(
                     }
                     if (transfer.state.isTerminal) {
                         IconButton(onClick = { onDismiss(transfer.transferId) }, modifier = Modifier.size(48.dp)) {
-                            Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Close, contentDescription = "Dismiss transfer")
+                            Icon(
+                                com.lumina.ui.components.home.OmarchyHomeIcons.Close,
+                                contentDescription = stringResource(Res.string.ui_dismiss_transfer_dd5203),
+                            )
                         }
                     }
                 }
@@ -597,11 +600,11 @@ private fun powerActionLabel(action: PowerAction): String = when (action) {
 private fun SessionPowerActionPicker(onDismiss: () -> Unit, onPick: (PowerAction) -> Unit) {
     OmarchyAlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Remote power") },
+        title = { Text(stringResource(Res.string.ui_remote_power_ef9ced)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    "The host only runs these if it allowed remote power actions.",
+                    stringResource(Res.string.ui_the_host_only_runs_these_if_it_allowed_remote_be79ff),
                     style = MaterialTheme.typography.bodySmall,
                 )
                 PowerAction.entries.forEach { action ->
@@ -615,7 +618,7 @@ private fun SessionPowerActionPicker(onDismiss: () -> Unit, onPick: (PowerAction
             }
         },
         confirmButton = {},
-        dismissButton = { OmarchyTextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { OmarchyTextButton(onClick = onDismiss) { Text(stringResource(Res.string.cancel)) } },
     )
 }
 
@@ -640,6 +643,6 @@ private fun SessionPowerActionConfirm(action: PowerAction, onDismiss: () -> Unit
                 Text(powerActionLabel(action))
             }
         },
-        dismissButton = { OmarchyTextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { OmarchyTextButton(onClick = onDismiss) { Text(stringResource(Res.string.cancel)) } },
     )
 }

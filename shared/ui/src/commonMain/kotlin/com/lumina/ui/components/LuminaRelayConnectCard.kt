@@ -18,6 +18,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.lumina.ui.res.*
+import org.jetbrains.compose.resources.stringResource
 
 @Composable
 fun LuminaRelayConnectCard(
@@ -34,12 +36,12 @@ fun LuminaRelayConnectCard(
     val content: @Composable () -> Unit = {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(
-                text = "Connect with a code",
+                text = stringResource(Res.string.ui_connect_with_a_code_bdd0a7),
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
-                text = "Someone shared a 9-digit ID and password with you? Enter them here.",
+                text = stringResource(Res.string.ui_someone_shared_a_9_digit_id_and_password_with_yo_a93f3a),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -47,7 +49,7 @@ fun LuminaRelayConnectCard(
             if (isHosting && !myDeviceId.isNullOrBlank()) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = "Your Lumina ID",
+                        text = stringResource(Res.string.ui_your_lumina_id_3ccb04),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -66,13 +68,13 @@ fun LuminaRelayConnectCard(
                         )
                     } else {
                         Text(
-                            text = "Password saved on this device — share the one you saved when you first registered.",
+                            text = stringResource(Res.string.ui_password_saved_on_this_device_share_the_one_you__456d41),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     Text(
-                        text = "Give this ID and password to the person who needs to connect to you.",
+                        text = stringResource(Res.string.ui_give_this_id_and_password_to_the_person_who_need_480293),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -89,8 +91,8 @@ fun LuminaRelayConnectCard(
                     onValueChange = { deviceId = it.filter { character -> character in '0'..'9' }.take(9) },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    label = "Lumina ID",
-                    placeholder = { Text("9-digit ID") },
+                    label = stringResource(Res.string.ui_lumina_id_473445),
+                    placeholder = { Text(stringResource(Res.string.ui_9_digit_id_a9701f)) },
                     keyboardOptions =
                     KeyboardOptions(
                         keyboardType = KeyboardType.Number,
@@ -102,7 +104,7 @@ fun LuminaRelayConnectCard(
                     onValueChange = { password = it.take(32) },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    label = "Password",
+                    label = stringResource(Res.string.ui_password_8be3c9),
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions =
                     KeyboardOptions(
@@ -127,7 +129,7 @@ fun LuminaRelayConnectCard(
                 shape = RoundedCornerShape(4.dp),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
             ) {
-                Text("Connect")
+                Text(stringResource(Res.string.connect))
             }
         }
     }
