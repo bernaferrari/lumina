@@ -115,7 +115,9 @@ internal fun LiveTypingField(
                         if (event.isMetaPressed) add(KEY_SUPER)
                         if (event.isShiftPressed) add(TYPING_SHIFT)
                     }
-                    val explicitKey = code in listOf(KEY_BACKSPACE, KEY_TAB, KEY_ENTER, KEY_ESCAPE, 37, 38, 39, 40, 46, 36, 35, 33, 34)
+                    val explicitKey =
+                        code in 0x70..0x7B ||
+                            code in listOf(KEY_BACKSPACE, KEY_TAB, KEY_ENTER, KEY_ESCAPE, 37, 38, 39, 40, 45, 46, 36, 35, 33, 34)
                     if (code == 0 ||
                         code in listOf(0xA0, 0xA2, 0xA4, KEY_SUPER) ||
                         (!explicitKey && ((physicalModifiers + held) - TYPING_SHIFT).isEmpty())

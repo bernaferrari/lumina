@@ -81,6 +81,18 @@ internal fun sunshineVirtualKeyFor(key: Key): Int = when (key) {
     Key.Seven -> 0x37
     Key.Eight -> 0x38
     Key.Nine -> 0x39
+    Key.F1 -> 0x70
+    Key.F2 -> 0x71
+    Key.F3 -> 0x72
+    Key.F4 -> 0x73
+    Key.F5 -> 0x74
+    Key.F6 -> 0x75
+    Key.F7 -> 0x76
+    Key.F8 -> 0x77
+    Key.F9 -> 0x78
+    Key.F10 -> 0x79
+    Key.F11 -> 0x7A
+    Key.F12 -> 0x7B
     else -> 0
 }
 

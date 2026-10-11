@@ -102,13 +102,13 @@ class LiveKeyboardInteractionTest {
         try {
             scene.field().config[SemanticsActions.RequestFocus].action!!.invoke()
             scene.draw()
-            for ((key, code) in listOf(Key.Backspace to 8, Key.Enter to 13, Key.DirectionLeft to 37)) {
+            for ((key, code) in listOf(Key.Backspace to 8, Key.Enter to 13, Key.DirectionLeft to 37, Key.F1 to 0x70, Key.Insert to 0x2D)) {
                 scene.sendKeyEvent(KeyEvent(key = key, type = KeyEventType.KeyDown))
                 scene.sendKeyEvent(KeyEvent(key = key, type = KeyEventType.KeyUp))
                 scene.draw()
                 assertEquals(streamKeyChord(code), batches.last())
             }
-            assertEquals(3, batches.size)
+            assertEquals(5, batches.size)
         } finally {
             scene.close()
         }
