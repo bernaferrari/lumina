@@ -1,0 +1,17 @@
+{
+  "capturedAt": "2026-10-13",
+  "appCommit": "831f7349fe46a87887881e9dc5be7aa2a092a2ed",
+  "desktop": {
+    "files": ["session-desktop.webp", "session-menu.webp", "session-keyboard.webp"],
+    "source": "CUA screenshots of the packaged macOS app connected to an isolated Omarchy CPU host",
+    "content": "A disposable Foot terminal displaying an excerpt of Lumina's README",
+    "processing": "WebP compression only; original app chrome and host theme retained"
+  },
+  "phone": {
+    "files": ["phone-session.webp", "phone-windows.webp", "phone-keyboard.webp"],
+    "source": "MarketingShotsTest.landingPhonePreviews, current production Compose components",
+    "screen": "remote-desktop.webp, cropped from the actual streamed desktop capture",
+    "metadata": "A representative single-terminal workspace",
+    "kind": "Layout previews, not physical-device or live-session captures"
+  }
+}

@@ -5,14 +5,11 @@ import { ArrowLeftRightIcon, ArrowRightIcon, BookOpenIcon, GlobeIcon, GripIcon, 
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { BarWidget } from "@/components/site/bar-widget"
 import { Command } from "@/components/site/command"
-import { ConnectedFilm, DeskFilm } from "@/components/site/film"
+import { ProductViews } from "@/components/site/product-views"
 import { PixelWordmark } from "@/components/site/pixel-wordmark"
 import { ThemeSwitcher } from "@/components/site/theme-switcher"
 import { ThemeWall } from "@/components/site/theme-wall"
-import { ThemedShot } from "@/components/site/themed-shot"
-import { Tile } from "@/components/site/tile"
 import { site } from "@/lib/site"
 import { themes } from "@/lib/themes"
 
@@ -23,31 +20,6 @@ function GitHubIcon(props: React.SVGProps<SVGSVGElement>) {
     </svg>
   )
 }
-
-const connectedBeats = [
-  { at: 0, text: "One Omarchy desktop. Your phone is driving it." },
-  { at: 3.0, text: "Swipe the workspace on your phone. Hyprland follows." },
-  { at: 6.1, text: "Swipe the window title. The next window takes focus." },
-  { at: 8.2, text: "Tap to spread every workspace, then pick one." },
-  { at: 11.8, text: "The Omarchy menu, in your pocket." },
-  { at: 16.0, text: "Pick a theme. Both screens follow." },
-] as const
-
-const deskBeats = [
-  { at: 0, text: "At a desk, Lumina is just a window." },
-  { at: 1.6, text: "Workspaces are real buttons. Click 2, you're on 2." },
-  { at: 4.5, text: "Ctrl+Alt+Space searches every window and action." },
-  { at: 7.5, text: "Pick one. Hyprland takes you there." },
-  { at: 12.4, text: "Every window, grouped by workspace." },
-] as const
-
-const liftBeats = [
-  { at: 0, text: "Rest a finger on a window, right in the picture." },
-  { at: 2.2, text: "It lifts. Everywhere it can go lights up." },
-  { at: 4.2, text: "Drop it on another window: they swap." },
-  { at: 6.4, text: "Carry it to the edge: it moves to the next workspace." },
-  { at: 11.4, text: "Or drop it on Close." },
-] as const
 
 const competitors = [
   ["AnyDesk", "Incoming sessions require Xorg. Wayland is outgoing only."],
@@ -162,10 +134,10 @@ export default function Home() {
       {/* A Waybar for the page: wordmark left, sections in the middle, theme on the right. */}
       <header className="sticky top-0 z-40 border-b border-border bg-background/90 backdrop-blur">
         <nav aria-label="Main" className="mx-auto flex h-12 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
-          <Link href="/" aria-label="Lumina home" className="py-2">
+          <Link href="/#top" aria-label="Lumina home" className="py-2">
             <PixelWordmark className="h-4 w-auto" />
           </Link>
-          <div className="hidden items-center gap-6 font-mono text-xs text-muted-foreground md:flex">
+          <div className="hidden items-center gap-6 font-mono text-xs text-muted-foreground lg:flex">
             <a href="#why" className="hover:text-foreground">Why</a>
             <a href="#desktop" className="hover:text-foreground">Desktop</a>
             <a href="#touch" className="hover:text-foreground">Touch</a>
@@ -175,7 +147,7 @@ export default function Home() {
             <Link href={site.docs} className="hover:text-foreground">Docs</Link>
           </div>
           <div className="flex items-center gap-1">
-            <Button variant="ghost" size="icon-sm" className="md:hidden" nativeButton={false} render={<Link href={site.docs} aria-label="Documentation" />}>
+            <Button variant="ghost" size="icon-sm" className="lg:hidden" nativeButton={false} render={<Link href={site.docs} aria-label="Documentation" />}>
               <BookOpenIcon className="size-4" />
             </Button>
             <ThemeSwitcher />
@@ -187,8 +159,8 @@ export default function Home() {
       </header>
 
       <main>
-        {/* Hero: the promise, then the proof, a real recording of the app. */}
-        <section className="mx-auto max-w-6xl px-4 pt-14 pb-20 sm:px-6 sm:pt-20">
+        {/* Genuine packaged-app captures, with readable controls and original window chrome. */}
+        <section id="top" className="mx-auto max-w-6xl scroll-mt-16 px-4 pt-14 pb-20 sm:px-6 sm:pt-20">
           <div className="grid items-end gap-8 lg:grid-cols-12">
             <div className="lg:col-span-7">
               <Badge variant="outline" className="font-mono">
@@ -222,7 +194,7 @@ export default function Home() {
             </div>
           </div>
           <div className="mt-14">
-            <ConnectedFilm beats={connectedBeats} />
+            <ProductViews />
           </div>
         </section>
 
@@ -277,12 +249,10 @@ export default function Home() {
             keybinds, the Omarchy menu, your theme and your notifications.
           </p>
           <div className="mt-12">
-            <DeskFilm
-              beats={deskBeats}
-              src="/film/desk.mp4"
-              poster="/film/desk.webp"
-              label="Lumina on a desktop: switching workspace, searching windows and focusing Spotify"
-            />
+            <figure className="overflow-hidden rounded-xl border border-border bg-card">
+              <Image quality={90} src="/screenshots/session-keyboard.webp" alt="The actual Lumina desktop app with keyboard controls floating over an Omarchy session" width={2560} height={1608} sizes="(min-width: 1152px) 1104px, calc(100vw - 32px)" className="h-auto w-full" />
+              <figcaption className="border-t border-border px-5 py-4 text-sm text-muted-foreground">Your desktop stays visible. Keyboard controls appear when you need them.</figcaption>
+            </figure>
           </div>
           <dl className="mt-14 grid gap-px border border-border bg-border md:grid-cols-3">
             {understands.map(([title, body]) => (
@@ -294,27 +264,23 @@ export default function Home() {
           </dl>
         </section>
 
-        {/* 2b. Windows you can touch. */}
         <section id="touch" className="scroll-mt-16 border-t border-border">
-          <div className="mx-auto max-w-6xl px-4 py-24 sm:px-6">
-            <div className="grid items-end gap-8 lg:grid-cols-12">
-              <div className="lg:col-span-7">
-                <Kicker>Windows you can touch</Kicker>
-                <Heading>Pick up a window. Put it anywhere.</Heading>
-              </div>
-              <p className="text-pretty text-muted-foreground lg:col-span-5">
-                Remote desktops send you pixels. Lumina knows where every window is, so the windows in the picture are
-                real things: lift one, drop it on another to swap, carry it to the edge to change workspace, pinch it to
-                resize. You see where it lands before you let go.
+          <div className="mx-auto grid max-w-6xl items-center gap-10 px-4 py-20 sm:px-6 lg:grid-cols-12">
+            <div className="lg:col-span-7">
+              <Kicker>Windows you can touch</Kicker>
+              <Heading>Your windows. Within reach.</Heading>
+              <p className="mt-5 max-w-xl text-pretty text-muted-foreground">
+                Find a window by name and tap to focus it. Or lift it right from the picture: drop it on another
+                window to swap, move it to another workspace, or resize it. No hunting for tiny desktop targets.
               </p>
+              <Button className="mt-6" variant="outline" nativeButton={false} render={<Link href="/docs/controls" />}>
+                Explore window controls <ArrowRightIcon />
+              </Button>
             </div>
-            <div className="mt-12">
-              <ConnectedFilm
-                beats={liftBeats}
-                name="lift"
-                label="Windows lifted and rearranged from the phone, and the computer following"
-              />
-            </div>
+            <figure className="mx-auto w-full max-w-72 lg:col-span-5">
+              <Image quality={90} src="/screenshots/phone-windows.webp" alt="Current Lumina phone layout showing a window list for the sample terminal workspace" width={780} height={1688} sizes="288px" className="h-auto w-full rounded-xl border border-border" />
+              <figcaption className="mt-3 text-center text-xs text-muted-foreground">Phone layout preview · current app UI</figcaption>
+            </figure>
           </div>
         </section>
 
@@ -351,28 +317,29 @@ export default function Home() {
                 ))}
               </ul>
             </div>
-            {/* On a phone, a row to swipe through at a size you can read; side by side on wider screens. */}
+            {/* Current Compose phone layouts, using the real captured Omarchy picture. */}
             <div className="-mx-4 flex snap-x snap-mandatory gap-4 overflow-x-auto px-4 pb-2 sm:mx-0 sm:grid sm:grid-cols-3 sm:gap-5 sm:overflow-visible sm:px-0 lg:col-span-7">
               {[
-                ["phone-deck-spread", "Lumina on a phone: the Omarchy menu, every workspace and the focused window along the top"],
-                ["phone-deck-windows", "Every window on the remote computer, grouped by workspace"],
-                ["phone-deck-trackpad", "The trackpad, with Pointer, Move and Resize modes"],
-              ].map(([shot, alt], index) => (
+                ["phone-session", "Current Lumina phone layout with a genuine Omarchy screen capture"],
+                ["phone-windows", "Current Lumina phone window picker for the sample workspace"],
+                ["phone-keyboard", "Current Lumina phone keyboard controls and direct typing field"],
+              ].map(([shot, alt]) => (
                 <div
                   key={shot}
-                  className={`w-[68%] shrink-0 snap-center overflow-hidden rounded-[1.75rem] border-2 border-border bg-black p-1.5 sm:w-auto ${index === 1 ? "lg:-translate-y-6" : ""}`}
+                  className="w-[68%] shrink-0 snap-center overflow-hidden rounded-xl border border-border bg-card sm:w-auto"
                 >
                   <Image
-                    src={`/shots/${shot}.webp`}
+                    src={`/screenshots/${shot}.webp`}
                     alt={alt}
                     width={780}
                     height={1688}
                     sizes="(min-width: 640px) 240px, 70vw"
-                    className="h-auto w-full rounded-[1.4rem]"
+                    className="h-auto w-full"
                   />
                 </div>
               ))}
             </div>
+            <p className="text-xs text-muted-foreground lg:col-start-6 lg:col-span-7">Phone layout previews rendered from current Compose UI, using the captured Omarchy desktop.</p>
           </div>
         </section>
 
@@ -388,19 +355,6 @@ export default function Home() {
               <div className="mt-6">
                 <Command label="Once a stable Linux release is published" lines={[site.installCommand]} />
               </div>
-              <ol className="mt-8 grid gap-3 sm:grid-cols-3">
-                {[
-                  ["Install it", "It verifies the package, checks your machine and sets up the bar."],
-                  ["Click Lumina", "In the bar, beside Tailscale. Turn sharing on."],
-                  ["Scan the code", "With Lumina on your phone. Confirm once; done."],
-                ].map(([title, body], index) => (
-                  <li key={title} className="border border-border p-4">
-                    <p className="font-mono text-xs text-primary">0{index + 1}</p>
-                    <p className="mt-1 font-mono text-sm font-semibold">{title}</p>
-                    <p className="mt-1 text-sm text-pretty text-muted-foreground">{body}</p>
-                  </li>
-                ))}
-              </ol>
               <p className="mt-6 text-xs text-pretty text-muted-foreground">
                 No browser admin page, no certificate warning, no PIN to retype. It adds Omarchy menu entries and,
                 when UFW is installed, firewall rules for your own networks and Tailscale only.{" "}
@@ -410,9 +364,18 @@ export default function Home() {
                 .
               </p>
             </div>
-            <div className="min-w-0 lg:col-span-6 lg:pt-10">
-              <BarWidget />
-            </div>
+            <ol className="min-w-0 space-y-6 rounded-xl border border-border bg-card p-6 sm:p-8 lg:col-span-6 lg:mt-10">
+              {[
+                ["Install on your computer", "The host and Omarchy bar integration live together."],
+                ["Open Lumina in the bar", "Turn sharing on and pair your other device."],
+                ["Keep your computer close", "Reconnect from the saved computer in Lumina."],
+              ].map(([title, body], index) => (
+                <li key={title} className="flex gap-4">
+                  <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary/10 font-mono text-sm text-primary">{index + 1}</span>
+                  <div><h3 className="font-medium">{title}</h3><p className="mt-1 text-sm text-muted-foreground">{body}</p></div>
+                </li>
+              ))}
+            </ol>
           </div>
         </section>
 
@@ -444,14 +407,11 @@ export default function Home() {
                 computer&apos;s theme, so you always know where you are.
               </p>
               <p className="mt-4 font-mono text-xs text-muted-foreground">
-                Pick one, or press <kbd className="border border-border px-1 text-foreground">t</kbd>. This page and
-                the screenshot change with it.
+                Pick one, or press <kbd className="border border-border px-1 text-foreground">t</kbd>. The page changes with it; the captures retain the host’s actual theme.
               </p>
             </div>
             <div className="lg:col-span-7">
-              <Tile>
-                <ThemedShot sizes="(min-width: 1024px) 680px, 100vw" />
-              </Tile>
+              <Image quality={90} src="/screenshots/session-menu.webp" alt="Lumina follows the Omarchy host’s Gruvbox theme in this actual macOS capture" width={2560} height={1608} sizes="(min-width: 1024px) 680px, calc(100vw - 32px)" className="h-auto w-full rounded-xl border border-border" />
             </div>
           </div>
           <div className="mt-10">

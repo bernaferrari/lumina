@@ -20,7 +20,7 @@ export function ThemeSwitcher({ compact = false }: { compact?: boolean }) {
       <Button
         variant="ghost"
         size="icon-sm"
-        className={compact ? "hidden" : ""}
+        className={compact ? "hidden" : "hidden sm:inline-flex"}
         aria-label="Previous theme"
         onClick={() => step(-1)}
       >

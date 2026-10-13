@@ -68,6 +68,7 @@ class MarketingShotsTest {
     private val out = System.getenv("LUMINA_MARKETING_SHOTS")?.let(::File)
     private val desktops = System.getenv("LUMINA_MARKETING_DESKTOPS")?.let(::File)
     private val scale = 2f
+    private var landingScreen: File? = null
 
     private fun descendants(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::descendants)
     private fun ImageComposeScene.nodes() = semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
@@ -123,7 +124,8 @@ class MarketingShotsTest {
     }
 
     private fun desktop(theme: String, workspace: Int = 1): ImageBitmap? {
-        val file = desktops?.let { File(it, "desktop-$theme-$workspace.png") }?.takeIf { it.exists() } ?: return null
+        val file = (landingScreen ?: desktops?.let { File(it, "desktop-$theme-$workspace.png") })
+            ?.takeIf { it.exists() } ?: return null
         return org.jetbrains.skia.Image.makeFromEncoded(file.readBytes()).toComposeImageBitmap()
     }
 
@@ -132,7 +134,7 @@ class MarketingShotsTest {
         fun window(address: String, title: String, app: String, workspace: Int, focused: Boolean, x: Int, y: Int, w: Int, h: Int) =
             DesktopCompanionWindow(address, title, app, workspace, focused, x = x, y = y, width = w, height = h)
         fun hex(c: androidx.compose.ui.graphics.Color) = "#%06X".format(c.value.toLong().ushr(32).toInt() and 0xFFFFFF)
-        return DesktopCompanionSnapshot(
+        val result = DesktopCompanionSnapshot(
             schema = 1,
             supported = true,
             message = "${t.name} · Hyprland",
@@ -193,6 +195,32 @@ class MarketingShotsTest {
             capabilities = listOf("move_window_to_workspace", "remote_navigation"),
             videoEnabled = true,
         )
+        return if (landingScreen == null) {
+            result
+        } else {
+            result.copy(
+                workspaces = listOf(DesktopCompanionWorkspace(1, "1", active = true, windows = 1)),
+                windows = listOf(window("0x01", "Lumina — README", "foot", 1, true, 0, 0, 1920, 1080)),
+            )
+        }
+    }
+
+    /** Current phone UI with a genuine streamed desktop frame, never the HTML desktop fixture. */
+    @Test fun landingPhonePreviews() {
+        val source = System.getenv("LUMINA_LANDING_SCREEN")?.let(::File) ?: return
+        require(source.isFile) { "LUMINA_LANDING_SCREEN must be a captured remote screen" }
+        landingScreen = source
+        try {
+            shot("phone-session", 390, 844, "gruvbox") { Deck("gruvbox") }
+            shot("phone-windows", 390, 844, "gruvbox", actions = {
+                click("Lumina — README, open windows")
+            }) { Deck("gruvbox") }
+            shot("phone-keyboard", 390, 844, "gruvbox", actions = {
+                click("Keyboard")
+            }) { Deck("gruvbox") }
+        } finally {
+            landingScreen = null
+        }
     }
 
     @Composable

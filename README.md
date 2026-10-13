@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <img src="website/public/shots/deck-live-tokyo-night.webp" width="720" alt="A live Omarchy session in Lumina, in the Tokyo Night theme">
+  <img src="website/public/screenshots/session-menu.webp" width="720" alt="Lumina on macOS connected to Omarchy, with the native menu open">
 </p>
 
 ## A remote desktop that understands your desktop
@@ -40,11 +40,11 @@ from your phone. The controls stay useful with video turned off.
   and reconnect using its saved identity. No account is required.
 
 <p align="center">
-  <img src="website/public/shots/phone-deck.webp" width="230" alt="Omarchy controls on a phone">
+  <img src="website/public/screenshots/phone-session.webp" width="230" alt="Omarchy controls on a phone">
   &nbsp;
-  <img src="website/public/shots/phone-deck-windows.webp" width="230" alt="Windows grouped by workspace">
+  <img src="website/public/screenshots/phone-windows.webp" width="230" alt="Windows grouped by workspace">
   &nbsp;
-  <img src="website/public/shots/phone-deck-keyboard.webp" width="230" alt="Remote keyboard with desktop modifiers">
+  <img src="website/public/screenshots/phone-keyboard.webp" width="230" alt="Remote keyboard with desktop modifiers">
 </p>
 
 ## Get started
