@@ -7,6 +7,8 @@ import com.lumina.domain.model.Platform
 import com.lumina.domain.model.RemoteHost
 import com.lumina.domain.security.CredentialVault
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -75,6 +77,51 @@ class SqlDelightSessionRepositoryTest {
         assertEquals("host-other", repository.profileForHostId("host-b")?.hostId)
         assertNull(repository.profileForHostId("host-c"))
         assertNull(repository.profileForHostId("missing"))
+    }
+
+    @Test
+    fun duplicateHostProfilesChooseTheNewestValidProfileWithoutDeletingOthers() = runBlocking {
+        val db = newDatabase()
+        val repository = SqlDelightSessionRepository(db)
+        val previous = profile("host_cert_fixture", "cert_fixture", "Previous settings")
+        val paired = profile("pairing_cert_fixture", "cert_fixture", "Imported pairing")
+        insertProfile(db, previous, "2026-10-12T10:00:00Z")
+        insertProfile(db, paired, "2026-10-12T11:00:00Z")
+
+        assertEquals(paired, repository.profileForHostId("cert_fixture"))
+        assertEquals(previous, repository.profileForHostId(previous.id), "Explicit profile ids still select that profile")
+        db.connectionProfilesQueries.upsertProfile(
+            id = "corrupt_latest",
+            name = "Corrupt latest",
+            host_id = "cert_fixture",
+            profile_json = "{not-json",
+            updated_at = "2026-10-12T12:00:00Z",
+        )
+        assertEquals(paired, repository.profileForHostId("cert_fixture"), "An unreadable newer profile does not hide a usable one")
+        assertEquals(3, db.connectionProfilesQueries.selectProfileByHostId("cert_fixture").executeAsList().size)
+    }
+
+    @Test
+    fun duplicateHostProfilesWithMatchingTimesHaveAStableOrder() = runBlocking {
+        val db = newDatabase()
+        val repository = SqlDelightSessionRepository(db)
+        val first = profile("a-profile", "cert_fixture")
+        val last = profile("z-profile", "cert_fixture")
+        // Reverse insertion order must not become an accidental preference.
+        insertProfile(db, last, "2026-10-12T11:00:00Z")
+        insertProfile(db, first, "2026-10-12T11:00:00Z")
+        assertEquals(first, repository.profileForHostId("cert_fixture"))
+        assertEquals(last, repository.profileForHostId(last.id))
+    }
+
+    private fun insertProfile(db: LuminaDatabase, profile: ConnectionProfile, updatedAt: String) {
+        db.connectionProfilesQueries.upsertProfile(
+            id = profile.id,
+            name = profile.name,
+            host_id = profile.hostId,
+            profile_json = Json.encodeToString(profile),
+            updated_at = updatedAt,
+        )
     }
 
     @Test

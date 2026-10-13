@@ -78,7 +78,9 @@ class SqlDelightSessionRepository(private val database: LuminaDatabase) :
     }
 
     override suspend fun profileForHostId(hostId: String): ConnectionProfile? = withContext(luminaDbDispatcher) {
-        decodeProfileRow(database.connectionProfilesQueries.selectProfileByHostId(hostId).executeAsOneOrNull())
+        // Imports and saved preferences may legitimately have different profile
+        // ids for one host. The query orders newest first with a stable id tie.
+        database.connectionProfilesQueries.selectProfileByHostId(hostId).executeAsList().firstNotNullOfOrNull(::decodeProfileRow)
             ?: decodeProfileRow(database.connectionProfilesQueries.selectProfileById(hostId).executeAsOneOrNull())
     }
 

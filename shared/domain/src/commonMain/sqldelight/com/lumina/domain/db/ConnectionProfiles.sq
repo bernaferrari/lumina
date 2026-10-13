@@ -13,7 +13,7 @@ selectProfileById:
 SELECT * FROM connection_profile WHERE id = ?;
 
 selectProfileByHostId:
-SELECT * FROM connection_profile WHERE host_id = ?;
+SELECT * FROM connection_profile WHERE host_id = ? ORDER BY updated_at DESC, id ASC;
 
 upsertProfile:
 INSERT OR REPLACE INTO connection_profile(id, name, host_id, profile_json, updated_at)

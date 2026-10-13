@@ -104,7 +104,7 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
                 // Messages/stacks may carry credentials or endpoints; only record the type.
                 println("WARN [SessionLaunchPreflight] ${failure::class.simpleName ?: "Exception"}")
                 homeViewModel.cancelSessionLaunch()
-                snackbarHostState.showSnackbar("Could not read this computer’s sign-in details. Try again.")
+                snackbarHostState.showSnackbar("Couldn’t open this computer. Try again.")
             },
         )
     }
