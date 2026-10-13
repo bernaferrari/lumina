@@ -14,10 +14,10 @@ async fn negotiate<T>(
 ) -> Result<T> {
     tokio::select! {
         biased;
-        _ = lifetime.cancelled() => Err(LuminaError::Auth("Sharing ended.".into())),
+        _ = lifetime.cancelled() => Err(LuminaError::Transport("Sharing ended.".into())),
         _ = grant.cancelled() => Err(LuminaError::Auth("Invitation ended.".into())),
         result = tokio::time::timeout(NEGOTIATION_TIMEOUT, operation) =>
-            result.map_err(|_| LuminaError::Auth("Connection setup timed out.".into()))?,
+            result.map_err(|_| LuminaError::Transport("Connection setup timed out.".into()))?,
     }
 }
 
@@ -81,7 +81,7 @@ pub(super) fn spawn_listener(
                 #[cfg(test)]
                 lifetime.accepted.fetch_add(1, Ordering::SeqCst);
                 let Some(grant) = current_host_grant() else {
-                    connection.close(1, b"owner invitation required");
+                    connection.close_authentication_failed();
                     continue;
                 };
                 let setup = async {
@@ -115,8 +115,9 @@ pub(super) fn spawn_listener(
                     )
                     .await?;
                     if !video_requested {
-                        return Err(LuminaError::Auth(
-                            "Companion mode requires the desktop host.".into(),
+                        connection.close_video_required();
+                        return Err(LuminaError::NegotiationFailed(
+                            lumina_transport::quic::VIDEO_REQUIRED_MESSAGE.into(),
                         ));
                     }
                     let accepted_profile = accepted_profile.ok_or_else(|| {
@@ -139,7 +140,13 @@ pub(super) fn spawn_listener(
                     Ok(setup) => setup,
                     Err(error) => {
                         tracing::warn!("host setup failed: {error}");
-                        connection.close(1, b"host negotiation ended");
+                        if !connection.is_closed() {
+                            if matches!(error, LuminaError::Auth(_)) {
+                                connection.close_authentication_failed();
+                            } else {
+                                connection.close(1, b"host negotiation ended");
+                            }
+                        }
                         #[cfg(test)]
                         lifetime.setup_closed.fetch_add(1, Ordering::SeqCst);
                         continue;
@@ -163,7 +170,11 @@ pub(super) fn spawn_listener(
                             .as_ref()
                             .is_some_and(|current| Arc::ptr_eq(&current.stop, &grant.stop));
                     if !owns_listener || !owns_grant {
-                        connection.close(1, b"owner invitation ended");
+                        if !owns_grant {
+                            connection.close_authentication_failed();
+                        } else {
+                            connection.close(1, b"owner invitation ended");
+                        }
                         continue;
                     }
                     state.apply_stream_config(

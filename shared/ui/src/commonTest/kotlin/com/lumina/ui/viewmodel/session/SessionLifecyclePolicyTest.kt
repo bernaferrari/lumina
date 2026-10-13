@@ -3,12 +3,14 @@ package com.lumina.ui.viewmodel.session
 import com.lumina.domain.model.AppSettings
 import com.lumina.domain.model.ConnectionStatus
 import com.lumina.domain.model.LuminaConfig
+import com.lumina.domain.model.TransportType
 import com.lumina.engine.rust.FfiException
 import com.lumina.engine.rust.RustBridgeErrorMapping
 import com.lumina.ui.viewmodel.classifyConnectionError
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -65,6 +67,32 @@ class SessionLifecyclePolicyTest {
     fun nativeCodecMismatchShowsTheHostUpgradeAction() {
         val detail = "host does not report its video codec; update the host"
         assertEquals(detail, classifyConnectionError(FfiException(detail, code = "NegotiationFailed")))
+    }
+
+    @Test
+    fun rejectedNativePairingExplainsHowToRestoreAccessWithoutRetrying() {
+        val error = FfiException("authentication failed", code = "AuthFailed")
+        val message = classifyConnectionError(error, TransportType.QUIC)
+
+        assertEquals("This device no longer has access. Pair it again from Lumina on the other computer.", message)
+        assertNull(SessionLifecyclePolicy.reconnectReason(error, message))
+    }
+
+    @Test
+    fun bridgeAuthenticationStillAsksForThePassword() {
+        val error = FfiException("authentication failed", code = "AuthFailed")
+        for (transport in listOf(TransportType.VNC, TransportType.RDP)) {
+            assertEquals("Authentication failed — check your password", classifyConnectionError(error, transport))
+        }
+    }
+
+    @Test
+    fun nativeTransportInterruptionStillAllowsReconnect() {
+        val error = FfiException("connection failed", code = "ConnectionFailed")
+        val message = classifyConnectionError(error, TransportType.QUIC)
+
+        assertEquals("Couldn’t connect. Check that the other device is online.", message)
+        assertTrue(SessionLifecyclePolicy.reconnectReason(error, message) != null)
     }
 
     @Test

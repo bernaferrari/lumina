@@ -15,6 +15,16 @@ use std::time::Duration;
 const DEADLINE: Duration = Duration::from_secs(3);
 const CREDENTIAL: &str = "owned-close-status-private-loopback";
 static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(0);
+static AFTER_INTENT: parking_lot::Mutex<Option<tokio::sync::oneshot::Sender<()>>> =
+    parking_lot::Mutex::new(None);
+
+/// Test-only barrier at the real viewer's completed intent boundary. A close
+/// sent earlier can interrupt the ACK and miss the later admission error path.
+pub(super) fn observe_session_intent() {
+    if let Some(ready) = AFTER_INTENT.lock().take() {
+        let _ = ready.send(());
+    }
+}
 
 struct AuthenticatedPeer {
     owner: Arc<NativeViewerSession>,
@@ -192,6 +202,183 @@ fn owned_is_connected_clears_after_authenticated_peer_close() {
         "a closed QUIC peer cannot remain connected"
     );
     assert_eq!(closed.owner.connected_endpoint(), None);
+}
+
+fn connect_to_rejecting_peer(credentials: Vec<Vec<u8>>, close_code: u32) -> crate::LuminaFfiError {
+    connect_to_closed_peer(PeerCloseStage::RejectPairing(credentials), close_code)
+}
+
+enum PeerCloseStage {
+    RejectPairing(Vec<Vec<u8>>),
+    AuthenticatedIntent { video: bool },
+}
+
+fn connect_to_closed_peer(stage: PeerCloseStage, close_code: u32) -> crate::LuminaFfiError {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let server = runtime.block_on(async {
+        QuicServer::new(QuicConfig {
+            bind_addr: "127.0.0.1:0".parse().unwrap(),
+            ..QuicConfig::default()
+        })
+        .unwrap()
+    });
+    let scratch = std::env::temp_dir().join(format!(
+        "lumina-rejected-pairing-{}-{}",
+        std::process::id(),
+        NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed),
+    ));
+    std::fs::create_dir(&scratch).unwrap();
+    let certificate = scratch.join("cert.der");
+    tls::write_certificate(&certificate, server.identity()).unwrap();
+    let video_requested = matches!(stage, PeerCloseStage::AuthenticatedIntent { video: true });
+    let mut caps = serde_json::to_value(lumina_core::capabilities::CapabilitySet {
+        video_codec: lumina_core::capabilities::VideoCodec::Vp8,
+        max_width: 640,
+        max_height: 480,
+        max_fps: 30,
+        ..Default::default()
+    })
+    .unwrap();
+    caps["host_addr"] = server.local_addr().unwrap().to_string().into();
+    caps["cert_path"] = certificate.to_string_lossy().into_owned().into();
+    caps["companion_mode"] = (!video_requested).into();
+    let owner =
+        NativeViewerSession::open("rejected-pairing".into(), None, caps.to_string()).unwrap();
+    owner.set_credential(Some(CREDENTIAL.into())).unwrap();
+    let (done_tx, done_rx) = tokio::sync::oneshot::channel();
+    let (intent_tx, intent_rx) = tokio::sync::oneshot::channel();
+    if matches!(stage, PeerCloseStage::AuthenticatedIntent { .. }) {
+        *AFTER_INTENT.lock() = Some(intent_tx);
+    }
+    let task = runtime.spawn(async move {
+        let connection = tokio::time::timeout(DEADLINE, server.accept())
+            .await
+            .expect("rejecting loopback host accept deadline")
+            .unwrap();
+        let mut control = tokio::time::timeout(DEADLINE, connection.accept_control_stream())
+            .await
+            .expect("rejecting loopback control stream deadline")
+            .unwrap();
+        match stage {
+            PeerCloseStage::RejectPairing(credentials) => {
+                let credentials = credentials
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, credential)| {
+                        (format!("private-loopback-device-{index}"), credential)
+                    })
+                    .collect::<Vec<_>>();
+                let rejection = lumina_transport::server_handshake_io_with_credentials(
+                    &mut control,
+                    &credentials,
+                )
+                .await;
+                assert!(matches!(
+                    rejection,
+                    Err(lumina_core::error::LuminaError::Auth(_))
+                ));
+            }
+            PeerCloseStage::AuthenticatedIntent { video } => {
+                server_handshake(&mut control, CREDENTIAL.as_bytes())
+                    .await
+                    .unwrap();
+                assert!(control.crypto_enabled());
+                let (requested, _, _) =
+                    lumina_transport::session_intent::server_with_cursor_codec_and_profile(
+                        &mut control,
+                        true,
+                        lumina_core::capabilities::VideoCodec::Vp8,
+                        false,
+                        lumina_core::control::StreamConfigPayload {
+                            max_width: 640,
+                            max_height: 480,
+                            max_fps: 30,
+                            bitrate_kbps: 4_000,
+                            color_space: "SRGB".into(),
+                        },
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(requested, video);
+                tokio::time::timeout(DEADLINE, intent_rx)
+                    .await
+                    .expect("viewer must reach the actual post-intent boundary")
+                    .unwrap();
+            }
+        }
+        connection.close(close_code, b"pairing required");
+        // Keep the real endpoint alive until the viewer has received the close.
+        // Dropping it immediately could substitute an unrelated endpoint error.
+        let _ = tokio::time::timeout(DEADLINE, done_rx).await;
+        drop(control);
+        drop(server);
+    });
+    let result = owner.connect();
+    AFTER_INTENT.lock().take();
+    let connected = owner.is_connected();
+    let _ = owner.disconnect();
+    let _ = done_tx.send(());
+    runtime.block_on(async {
+        tokio::time::timeout(DEADLINE, task)
+            .await
+            .expect("rejecting loopback host cleanup deadline")
+            .unwrap();
+    });
+    let _ = std::fs::remove_dir_all(scratch);
+    assert!(
+        !connected,
+        "rejected pairing must never publish a connected owner"
+    );
+    result.expect_err("the real pinned host rejected this viewer")
+}
+
+#[test]
+fn revoked_pairing_is_terminal_authentication_failure_through_public_connect() {
+    let _serial = lock_engine_tests();
+    let error =
+        connect_to_rejecting_peer(vec![], lumina_transport::quic::AUTHENTICATION_CLOSE_CODE);
+    assert!(matches!(error, crate::LuminaFfiError::AuthFailed));
+}
+
+#[test]
+fn wrong_pairing_is_terminal_authentication_failure_through_public_connect() {
+    let _serial = lock_engine_tests();
+    let error = connect_to_rejecting_peer(
+        vec![b"a different private loopback credential".to_vec()],
+        lumina_transport::quic::AUTHENTICATION_CLOSE_CODE,
+    );
+    assert!(matches!(error, crate::LuminaFfiError::AuthFailed));
+}
+
+#[test]
+fn untyped_peer_close_remains_a_transport_failure_through_public_connect() {
+    let _serial = lock_engine_tests();
+    let error = connect_to_rejecting_peer(vec![], 0);
+    assert!(matches!(error, crate::LuminaFfiError::ConnectionFailed));
+}
+
+#[test]
+fn revoked_pairing_before_display_setup_stays_terminal_after_authentication() {
+    let _serial = lock_engine_tests();
+    let error = connect_to_closed_peer(
+        PeerCloseStage::AuthenticatedIntent { video: false },
+        lumina_transport::quic::AUTHENTICATION_CLOSE_CODE,
+    );
+    assert!(matches!(error, crate::LuminaFfiError::AuthFailed));
+}
+
+#[test]
+fn revoked_pairing_before_video_setup_stays_terminal_after_authentication() {
+    let _serial = lock_engine_tests();
+    let error = connect_to_closed_peer(
+        PeerCloseStage::AuthenticatedIntent { video: true },
+        lumina_transport::quic::AUTHENTICATION_CLOSE_CODE,
+    );
+    assert!(matches!(error, crate::LuminaFfiError::AuthFailed));
 }
 
 #[test]

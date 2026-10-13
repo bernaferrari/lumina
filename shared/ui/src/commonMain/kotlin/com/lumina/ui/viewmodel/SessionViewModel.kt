@@ -1751,7 +1751,7 @@ class SessionViewModel(
                         pendingVncNegotiated = negotiated
                         return@intent
                     }
-                    val message = classifyConnectionError(error)
+                    val message = classifyConnectionError(error, negotiated.agreed.transport)
                     val retryReason = SessionLifecyclePolicy.reconnectReason(error, message)
                     if (retryReason == null) {
                         if (!retainTerminalConnectionOutcome(attemptOwner, hostId, protocolEngine, message)) return@intent
@@ -1964,7 +1964,7 @@ class SessionViewModel(
                     deferredConnectionEvent = owner to event
                     return@intent
                 }
-                val message = classifyConnectionError(event.cause)
+                val message = classifyConnectionError(event.cause, owner.transport)
                 interactionLogger.state(
                     "screen.session",
                     "connection_status",
@@ -2574,7 +2574,7 @@ class SessionViewModel(
                         // stream died while the media session still looked alive.
                         // Re-enter the normal reconnect path so a restarted host
                         // can recover without leaving the deck permanently disabled.
-                        val connectionMessage = classifyConnectionError(error)
+                        val connectionMessage = classifyConnectionError(error, activeEngine.transport)
                         reduce {
                             if (isCurrent()) {
                                 state.copy(

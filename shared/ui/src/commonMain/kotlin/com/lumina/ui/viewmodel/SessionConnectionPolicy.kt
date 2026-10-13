@@ -1,6 +1,7 @@
 package com.lumina.ui.viewmodel
 
 import com.lumina.connectivity.resolver.RouteResolutionException
+import com.lumina.domain.model.TransportType
 import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.engine.rust.ConnectionFailureKind
 import com.lumina.engine.rust.RustBridgeErrorMapping
@@ -11,11 +12,18 @@ import com.lumina.engine.rust.RustBridgeErrorMapping
  * [ConnectionFailureKind] to the actionable messages surfaced via
  * [SessionUiState.errorMessage].
  */
-internal fun classifyConnectionError(error: Throwable): String {
+internal fun classifyConnectionError(error: Throwable, transport: TransportType? = null): String {
     if (error is com.lumina.engine.runtime.RuntimeIdentityGateException) return ConnectionErrorMessages.APP_UPDATE_REQUIRED
     (error as? RouteResolutionException)?.detail?.let { return it }
     return when (RustBridgeErrorMapping.classify(error)) {
-        ConnectionFailureKind.Auth -> ConnectionErrorMessages.AUTH_FAILED
+        ConnectionFailureKind.Auth -> when (transport) {
+            TransportType.QUIC,
+            TransportType.WEBRTC,
+            TransportType.WEBTRANSPORT,
+            TransportType.MOQ,
+            -> ConnectionErrorMessages.PAIRING_REQUIRED
+            else -> ConnectionErrorMessages.AUTH_FAILED
+        }
         ConnectionFailureKind.Relay -> ConnectionErrorMessages.RELAY_ERROR
         ConnectionFailureKind.Timeout -> ConnectionErrorMessages.NETWORK_TIMEOUT
         ConnectionFailureKind.Refused -> ConnectionErrorMessages.CONNECTION_REFUSED
@@ -46,6 +54,7 @@ internal object ConnectionErrorMessages {
     const val HOST_NOT_FOUND = "Host not found — check the address and try again"
     const val CONNECTION_REFUSED = "Connection refused — is Lumina running on the remote computer?"
     const val AUTH_FAILED = "Authentication failed — check your password"
+    const val PAIRING_REQUIRED = "This device no longer has access. Pair it again from Lumina on the other computer."
     const val NETWORK_TIMEOUT = "Network timeout — check your internet connection"
     const val RELAY_ERROR = "Couldn’t reach the connection server. It may be down; try again in a moment."
     const val GENERIC = "Couldn’t connect. Check that the other device is online."

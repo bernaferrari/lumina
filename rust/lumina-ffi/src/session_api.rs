@@ -1092,8 +1092,10 @@ where
     }
     connection_step(deadline, &mut cancelled, async {
         while let Some(attempt) = pending.join_next().await {
-            if let Ok(Ok(connected)) = attempt {
-                return Ok(connected);
+            match attempt {
+                Ok(Ok(connected)) => return Ok(connected),
+                Ok(Err(LuminaFfiError::AuthFailed)) => return Err(LuminaFfiError::AuthFailed),
+                _ => {}
             }
         }
         Err(LuminaFfiError::ConnectionFailed)
@@ -1136,7 +1138,7 @@ async fn connect_quic_candidates(
             client
                 .connect(address)
                 .await
-                .map_err(|_| LuminaFfiError::ConnectionFailed)
+                .map_err(LuminaFfiError::from)
         },
     )
     .await
@@ -1234,13 +1236,11 @@ fn connect_with_guard(guard: ConnectGuard) -> Result<(), LuminaFfiError> {
     let latency_ms = connection.rtt_ms();
     let quic_connection = connection.clone();
 
-    let mut control_stream = runtime
-        .block_on(connection_step(
-            deadline,
-            &mut cancelled,
-            connection.open_control_stream(),
-        ))
-        .map_err(|_| LuminaFfiError::ConnectionFailed)?;
+    let mut control_stream = runtime.block_on(connection_step(
+        deadline,
+        &mut cancelled,
+        connection.open_control_stream(),
+    ))?;
 
     // Authenticated E2EE handshake. The host refuses control if this viewer
     // cannot prove it knows the credential; on success the control stream is
@@ -1293,18 +1293,16 @@ fn connect_with_guard(guard: ConnectGuard) -> Result<(), LuminaFfiError> {
         })?;
         (Some(codec), cursor_negotiated)
     };
+    #[cfg(test)]
+    connection_close_tests::observe_session_intent();
     let video_stream = if companion_mode {
         None
     } else {
-        Some(
-            runtime
-                .block_on(connection_step(
-                    deadline,
-                    &mut cancelled,
-                    connection.accept_video_stream(),
-                ))
-                .map_err(|_| LuminaFfiError::ConnectionFailed)?,
-        )
+        Some(runtime.block_on(connection_step(
+            deadline,
+            &mut cancelled,
+            connection.accept_video_stream(),
+        ))?)
     };
     // Stream configuration is a shared host mutation. The app sends its agreed
     // profile only after explicitly acquiring this session's control lease;
@@ -1317,7 +1315,7 @@ fn connect_with_guard(guard: ConnectGuard) -> Result<(), LuminaFfiError> {
         )
         .await
         .map_err(|_| LuminaFfiError::ConnectionFailed)?
-        .map_err(|_| LuminaFfiError::ConnectionFailed)
+        .map_err(LuminaFfiError::from)
     }))?;
     if display_message.kind != MSG_DISPLAY_LIST {
         return Err(LuminaFfiError::ConnectionFailed);
@@ -1652,6 +1650,19 @@ mod tests {
 
         assert_eq!(result, (reachable, reachable));
         assert_eq!(*attempted.lock(), vec![unreachable, reachable]);
+    }
+
+    #[tokio::test]
+    async fn endpoint_candidates_preserve_verified_pairing_rejection() {
+        let rejected: SocketAddr = "127.0.0.1:4433".parse().unwrap();
+        let result = super::connect_endpoint_candidates(
+            vec![(rejected, ())],
+            tokio::time::Instant::now() + std::time::Duration::from_secs(1),
+            || false,
+            |_, ()| async { Err::<(), _>(LuminaFfiError::AuthFailed) },
+        )
+        .await;
+        assert!(matches!(result, Err(LuminaFfiError::AuthFailed)));
     }
 
     #[tokio::test]

@@ -21,9 +21,62 @@ use tokio::time;
 
 use crate::tls::{self, SelfSigned};
 
+/// A pinned host rejected or revoked the viewer's pairing credential. Other
+/// application close codes do not imply an authentication failure.
+pub const AUTHENTICATION_CLOSE_CODE: u32 = 0x4c55_4d41;
+/// The authenticated embedded host supports video, not control-only sessions.
+pub const VIDEO_REQUIRED_CLOSE_CODE: u32 = 0x4c55_4d53;
+pub const VIDEO_REQUIRED_MESSAGE: &str = "Turn on video to connect to this computer.";
+
+fn application_close_error(error: &quinn::ConnectionError) -> Option<LuminaError> {
+    let quinn::ConnectionError::ApplicationClosed(close) = error else {
+        return None;
+    };
+    if close.error_code == AUTHENTICATION_CLOSE_CODE.into() {
+        Some(LuminaError::Auth(
+            "pairing credential rejected; pair this device again".into(),
+        ))
+    } else if close.error_code == VIDEO_REQUIRED_CLOSE_CODE.into() {
+        Some(LuminaError::NegotiationFailed(
+            VIDEO_REQUIRED_MESSAGE.into(),
+        ))
+    } else {
+        None
+    }
+}
+
+fn connection_error(error: quinn::ConnectionError) -> LuminaError {
+    application_close_error(&error).unwrap_or_else(|| LuminaError::Transport(error.to_string()))
+}
+
+fn control_read_error(error: std::io::Error) -> LuminaError {
+    // Tokio's read_buf retains Quinn's typed ReadError inside io::Error.
+    // Inspect that type rather than guessing from a peer's reason string.
+    if let Some(quinn::ReadError::ConnectionLost(connection)) = error
+        .get_ref()
+        .and_then(|error| error.downcast_ref::<quinn::ReadError>())
+    {
+        if let Some(error) = application_close_error(connection) {
+            return error;
+        }
+    }
+    LuminaError::Transport(error.to_string())
+}
+
+fn control_write_error(error: quinn::WriteError) -> LuminaError {
+    match error {
+        quinn::WriteError::ConnectionLost(error) => connection_error(error),
+        error => LuminaError::Transport(error.to_string()),
+    }
+}
+
 #[cfg(test)]
 #[path = "companion_channel_tests.rs"]
 mod companion_channel_tests;
+
+#[cfg(test)]
+#[path = "quic_authentication_tests.rs"]
+mod quic_authentication_tests;
 
 #[derive(Debug, Clone)]
 pub struct QuicConfig {
@@ -195,7 +248,7 @@ impl QuicClient {
         let connection = connecting
             .map_err(|error| LuminaError::Transport(error.to_string()))?
             .await
-            .map_err(|error| LuminaError::Transport(error.to_string()))?;
+            .map_err(connection_error)?;
         let diagnostics = pending.and_then(|pending| pending.connected(&connection));
         Ok(QuicConnection::new(
             connection,
@@ -266,11 +319,7 @@ impl QuicConnection {
 
     pub async fn open_video_stream(&self) -> Result<VideoStream> {
         self.require_video_available()?;
-        let (send, recv) = self
-            .connection
-            .open_bi()
-            .await
-            .map_err(|error| LuminaError::Transport(error.to_string()))?;
+        let (send, recv) = self.connection.open_bi().await.map_err(connection_error)?;
         VideoStream::new(send, recv, self, true).await
     }
 
@@ -280,7 +329,7 @@ impl QuicConnection {
             .connection
             .accept_bi()
             .await
-            .map_err(|error| LuminaError::Transport(error.to_string()))?;
+            .map_err(connection_error)?;
         VideoStream::new(send, recv, self, false).await
     }
 
@@ -296,11 +345,7 @@ impl QuicConnection {
     }
 
     pub async fn open_control_stream(&self) -> Result<ControlStream> {
-        let (send, recv) = self
-            .connection
-            .open_bi()
-            .await
-            .map_err(|error| LuminaError::Transport(error.to_string()))?;
+        let (send, recv) = self.connection.open_bi().await.map_err(connection_error)?;
         Ok(ControlStream::with_features(
             send,
             recv,
@@ -317,7 +362,7 @@ impl QuicConnection {
             .connection
             .accept_bi()
             .await
-            .map_err(|error| LuminaError::Transport(error.to_string()))?;
+            .map_err(connection_error)?;
         Ok(ControlStream::with_features(
             send,
             recv,
@@ -359,6 +404,16 @@ impl QuicConnection {
     /// Gracefully close the connection with an application error code.
     pub fn close(&self, error_code: u32, reason: &[u8]) {
         self.connection.close(error_code.into(), reason);
+    }
+
+    /// Explicitly deny a stale, wrong or revoked pairing without disclosing
+    /// which device credential failed. The viewer must ask for approval again.
+    pub fn close_authentication_failed(&self) {
+        self.close(AUTHENTICATION_CLOSE_CODE, b"pairing required");
+    }
+
+    pub fn close_video_required(&self) {
+        self.close(VIDEO_REQUIRED_CLOSE_CODE, b"video required");
     }
 
     /// Keep a client's endpoint running until its close packets have drained.
@@ -1419,10 +1474,7 @@ async fn recv_control_message(
                 "control record is incomplete or too large".into(),
             ));
         }
-        let read = recv
-            .read_buf(recv_buf)
-            .await
-            .map_err(|error| LuminaError::Transport(error.to_string()))?;
+        let read = recv.read_buf(recv_buf).await.map_err(control_read_error)?;
         if read == 0 {
             return Err(LuminaError::Transport("control stream closed".into()));
         }
@@ -1469,14 +1521,12 @@ async fn write_control_record(
                 .map_err(|_| LuminaError::Transport("control record too large".into()))?;
             send.write_all(&length.to_le_bytes())
                 .await
-                .map_err(|error| LuminaError::Transport(error.to_string()))?;
+                .map_err(control_write_error)?;
             send.write_all(ciphertext)
                 .await
-                .map_err(|error| LuminaError::Transport(error.to_string()))
+                .map_err(control_write_error)
         } else {
-            send.write_all(&encoded)
-                .await
-                .map_err(|error| LuminaError::Transport(error.to_string()))
+            send.write_all(&encoded).await.map_err(control_write_error)
         }
     };
     match time::timeout_at(deadline, write).await {

@@ -99,6 +99,34 @@ fn deadline() -> Duration {
 }
 
 #[test]
+fn authenticated_control_only_viewer_gets_capability_guidance_not_pairing_denial() {
+    let _serial = crate::engine::lock_engine_tests();
+    let host = HostFixture::start();
+    let credential = host.invitation(30, &["view"]);
+    let viewer = crate::NativeViewerSession::open(
+        "unsupported-control-only-viewer".into(),
+        None,
+        serde_json::json!({
+            "host_addr": host.address.to_string(),
+            "cert_path": host.certificate,
+            "companion_mode": true,
+        })
+        .to_string(),
+    )
+    .unwrap();
+    viewer.set_credential(Some(credential)).unwrap();
+    let result = viewer.connect();
+    assert!(!viewer.is_connected());
+    assert!(!host_is_viewer_connected());
+    viewer.disconnect().unwrap();
+    assert!(
+        matches!(result, Err(LuminaFfiError::NegotiationFailed(ref detail))
+            if detail == "Turn on video to connect to this computer."),
+        "successful authentication must not turn an unsupported mode into pairing denial: {result:?}"
+    );
+}
+
+#[test]
 fn owner_invitation_permissions_and_expiry_close_actual_direct_sessions() {
     let _serial = crate::engine::lock_engine_tests();
     let host = HostFixture::start();

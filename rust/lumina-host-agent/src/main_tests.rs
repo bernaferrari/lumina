@@ -353,10 +353,13 @@ async fn real_direct_authentication(
             .as_ref()
             .ok()
             .map(|(auth, _)| auth.credential_id.clone());
-        if result.is_err() {
+        let rejected = matches!(result, Err(lumina_core::error::LuminaError::Auth(_)));
+        if rejected {
+            connection.close_authentication_failed();
+        } else if result.is_err() {
             connection.close(0, b"pairing required");
         }
-        (connection, control, id)
+        (connection, control, id, rejected)
     });
     let client = lumina_transport::QuicClient::new(
         QuicConfig {
@@ -374,7 +377,13 @@ async fn real_direct_authentication(
     )
     .await
     .expect("the actual direct listener must complete or reject authentication");
-    let (host_connection, host_control, id) = host.await.unwrap();
+    let (host_connection, host_control, id, rejected) = host.await.unwrap();
+    if rejected {
+        assert!(
+            matches!(result, Err(lumina_core::error::LuminaError::Auth(_))),
+            "the real direct host pairing denial must stay typed on the viewer"
+        );
+    }
     let encrypted = host_control.crypto_enabled() && control.crypto_enabled();
     host_connection.close(0, b"fixture complete");
     (result.is_ok(), id, encrypted)

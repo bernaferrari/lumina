@@ -100,7 +100,7 @@ pub(super) fn revoke_grant_locked(state: &mut HostEngineState) {
     }
     if let Some(session) = state.session.take() {
         session.lifetime.stop();
-        session.connection.close(1, b"owner invitation revoked");
+        session.connection.close_authentication_failed();
     }
     *HOST_AUDIO_TX.lock() = None;
 }

@@ -135,7 +135,7 @@ pub async fn client_handshake_io(
 ) -> Result<SessionSecret> {
     tokio::time::timeout(HANDSHAKE_TIMEOUT, client_handshake_inner(io, credential))
         .await
-        .map_err(|_| LuminaError::Auth("computer authentication timed out".into()))?
+        .map_err(|_| LuminaError::Transport("computer authentication timed out".into()))?
 }
 
 async fn client_handshake_inner(
@@ -185,7 +185,7 @@ pub async fn server_handshake_io_with_credentials(
 ) -> Result<AuthenticatedSession> {
     tokio::time::timeout(HANDSHAKE_TIMEOUT, server_handshake_inner(io, credentials))
         .await
-        .map_err(|_| LuminaError::Auth("viewer authentication timed out".into()))?
+        .map_err(|_| LuminaError::Transport("viewer authentication timed out".into()))?
 }
 
 async fn server_handshake_inner(
@@ -200,7 +200,7 @@ async fn server_handshake_inner(
         recv_handshake::<ClientHello>(io),
     )
     .await
-    .map_err(|_| LuminaError::Auth("viewer handshake timed out".into()))??;
+    .map_err(|_| LuminaError::Transport("viewer handshake timed out".into()))??;
     if client_hello.version != lumina_crypto::HANDSHAKE_VERSION {
         return Err(LuminaError::NegotiationFailed(
             "Update Lumina on both devices to establish a secure connection.".into(),
@@ -331,7 +331,7 @@ mod tests {
             )
             .await;
             assert!(
-                matches!(result, Ok(Err(LuminaError::Auth(_)))),
+                matches!(result, Ok(Err(LuminaError::Transport(_)))),
                 "every client handshake send and receive must stop before the outer watchdog"
             );
             assert!(
@@ -361,7 +361,7 @@ mod tests {
             )
             .await;
             assert!(
-                matches!(result, Ok(Err(LuminaError::Auth(_)))),
+                matches!(result, Ok(Err(LuminaError::Transport(_)))),
                 "receiving a valid hello must not permit an unlimited send or client-proof wait"
             );
             assert!(!io.crypto_enabled);

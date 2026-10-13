@@ -1504,7 +1504,7 @@ fn spawn_trust_supervisor(
             live_trust,
             admitted_grant,
             session_id,
-            move || connection.close(0u32, b"device_revoked"),
+            move || connection.close_authentication_failed(),
         )),
     }
 }
@@ -1556,7 +1556,7 @@ async fn authenticate_direct_control(
     TrustedCredential,
 )> {
     live_trust.refresh().map_err(|_| {
-        lumina_core::error::LuminaError::Auth(
+        lumina_core::error::LuminaError::Transport(
             "Device pairing is unavailable; restore the host trust store before connecting.".into(),
         )
     })?;
@@ -1577,7 +1577,7 @@ async fn authenticate_direct_control(
     // A key or scope may change while the peer is proving it. Admission has
     // no freshness grace and must revalidate before session intent or media.
     live_trust.refresh().map_err(|_| {
-        lumina_core::error::LuminaError::Auth(
+        lumina_core::error::LuminaError::Transport(
             "Device pairing is unavailable; restore the host trust store before connecting.".into(),
         )
     })?;
@@ -1630,7 +1630,7 @@ async fn stream_to_client(
     let first = tokio::time::timeout(Duration::from_secs(3), control_stream.recv_message())
         .await
         .map_err(|_| {
-            lumina_core::error::LuminaError::Auth("viewer handshake timed out".into())
+            lumina_core::error::LuminaError::Transport("viewer handshake timed out".into())
         })??;
     if first.kind == lumina_core::control::MSG_ACCESS_REQUEST {
         access_request::handle(
@@ -1652,7 +1652,7 @@ async fn stream_to_client(
         authenticate_direct_control(&mut peeked, &live_trust),
     )
     .await
-    .map_err(|_| lumina_core::error::LuminaError::Auth("Authentication timed out".into()))?
+    .map_err(|_| lumina_core::error::LuminaError::Transport("Authentication timed out".into()))?
     {
         Ok((authenticated, admitted_grant)) => {
             audit::record_auth_attempt(&session_id, true);
@@ -1693,6 +1693,9 @@ async fn stream_to_client(
         Err(error) => {
             warn!("viewer E2EE handshake failed: {error}");
             audit::record_auth_attempt(&session_id, false);
+            if matches!(error, lumina_core::error::LuminaError::Auth(_)) {
+                connection.close_authentication_failed();
+            }
             return Err(error);
         }
     };
