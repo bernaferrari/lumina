@@ -11,6 +11,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -22,8 +23,22 @@ import org.jetbrains.compose.resources.stringResource
 
 /** One-time 6-digit code from the person sharing their screen (CRD-style remote support). */
 @Composable
-fun LuminaSupportCodeConnectCard(onConnect: (String) -> Unit, modifier: Modifier = Modifier, embedded: Boolean = false) {
+fun LuminaSupportCodeConnectCard(
+    onConnect: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    embedded: Boolean = false,
+    busy: Boolean = false,
+    error: String? = null,
+) {
     var code by rememberSaveable { mutableStateOf("") }
+    var errorDismissed by remember(error) { mutableStateOf(false) }
+    val visibleError = error.takeUnless { errorDismissed || busy }
+    fun submit() {
+        if (!busy && code.length == 6) {
+            errorDismissed = false
+            onConnect(code)
+        }
+    }
     val content: @Composable () -> Unit = {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(
@@ -39,7 +54,15 @@ fun LuminaSupportCodeConnectCard(onConnect: (String) -> Unit, modifier: Modifier
             ConnectionFormField(
                 autoFocus = true,
                 value = code,
-                onValueChange = { code = it.filter { character -> character in '0'..'9' }.take(6) },
+                onValueChange = {
+                    if (!busy) {
+                        code = it.filter { character -> character in '0'..'9' }.take(6)
+                        errorDismissed = true
+                    }
+                },
+                enabled = !busy,
+                isError = visibleError != null,
+                supportingText = visibleError?.let { { FormFieldHint(it, isError = true) } },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
                 label = stringResource(Res.string.ui_support_code_4a97ee),
@@ -48,16 +71,17 @@ fun LuminaSupportCodeConnectCard(onConnect: (String) -> Unit, modifier: Modifier
                 KeyboardOptions(
                     keyboardType = KeyboardType.Number,
                     imeAction = ImeAction.Go,
+                    autoCorrectEnabled = false,
                 ),
-                onSubmit = { if (code.length == 6) onConnect(code) },
+                onSubmit = ::submit,
             )
             OmarchyButton(
-                onClick = { onConnect(code) },
-                enabled = code.length == 6,
+                onClick = ::submit,
+                enabled = !busy && code.length == 6,
                 shape = RoundedCornerShape(4.dp),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
             ) {
-                Text(stringResource(Res.string.connect))
+                Text(stringResource(if (busy) Res.string.status_connecting else Res.string.connect))
             }
         }
     }

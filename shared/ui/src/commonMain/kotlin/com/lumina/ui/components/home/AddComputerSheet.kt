@@ -91,6 +91,9 @@ internal fun OmarchySetupSheet(
     discovering: Boolean = false,
     discoveryError: String? = null,
     onSelectHost: (String) -> Unit = {},
+    supportCodeBusy: Boolean = false,
+    supportCodeError: String? = null,
+    codeScanner: @Composable ((String) -> Unit) -> (() -> Unit)? = { rememberCodeScanner(it) },
 ) {
     val startPage = when {
         startWithNearby -> AddComputerPage.Nearby
@@ -157,13 +160,14 @@ internal fun OmarchySetupSheet(
     }
     // A pairing code goes straight to reviewing that computer; anything else read from a
     // code (an address, an ID) lands in the field to check before connecting.
-    val scan = rememberCodeScanner { scanned ->
+    val scan = codeScanner { scanned ->
+        address = scanned
+        if (page != AddComputerPage.Connect) go(AddComputerPage.Connect)
         if (isPairingInvitation(scanned)) {
             pairingErrorDismissed = false
             onPreview(scanned)
         } else {
-            address = scanned
-            if (page != AddComputerPage.Connect) go(AddComputerPage.Connect)
+            pairingErrorDismissed = true
         }
     }
     LuminaConnectionDialog(
@@ -178,7 +182,7 @@ internal fun OmarchySetupSheet(
             else -> stringResource(Res.string.ux_add_computer)
         },
         onDismiss = onDismiss,
-        busy = busy,
+        busy = busy || supportCodeBusy,
         maxPanelWidth = 460.dp,
         scrollKey = page to (preview != null),
         footer = when {
@@ -246,7 +250,7 @@ internal fun OmarchySetupSheet(
     ) {
         // System back retraces the visited pages; the dialog's own back dismissal
         // stays as the fallback that closes the sheet.
-        LuminaBackHandler(enabled = preview == null && history.isNotEmpty() && !busy) {
+        LuminaBackHandler(enabled = preview == null && history.isNotEmpty() && !busy && !supportCodeBusy) {
             page = history.removeAt(history.lastIndex)
         }
         if (preview != null) {
@@ -376,7 +380,12 @@ internal fun OmarchySetupSheet(
                         }
                     }
                 }
-                AddComputerPage.Support -> LuminaSupportCodeConnectCard(onSupportCode, embedded = true)
+                AddComputerPage.Support -> LuminaSupportCodeConnectCard(
+                    onSupportCode,
+                    embedded = true,
+                    busy = supportCodeBusy,
+                    error = supportCodeError,
+                )
             }
         }
         if (visibleError != null) {

@@ -9,6 +9,7 @@ import com.lumina.connectivity.pairing.PairingCredentialRepository
 import com.lumina.connectivity.pairing.PairingImportCoordinator
 import com.lumina.connectivity.rdp.RdpMachineStore
 import com.lumina.connectivity.relay.RelayBootstrapClient
+import com.lumina.connectivity.relay.RelayConnectivityException
 import com.lumina.connectivity.relay.RelayDeviceConnection
 import com.lumina.connectivity.relay.RelayDeviceInfo
 import com.lumina.connectivity.relay.RelayDeviceRegistration
@@ -82,6 +83,88 @@ import kotlin.test.assertTrue
  */
 class HomeNativeSessionRoutingTest {
     private val nativeHost = RemoteHost("cert_native_route_fixture", "Omarchy", Platform.LINUX)
+
+    @Test
+    fun failedSupportCodeRetainsInlineRecoveryAndOnlyAnAcceptedRetryRequestsNavigation() = runBlocking {
+        val registry = SupportCodeRequests()
+        val harness = harness(registry = registry, relayUrl = "https://relay.example.test")
+        try {
+            val originalHost = harness.config.getConfig().viewer.lastConnectedHostId
+            val first = harness.vm.connectToRelayWithSupportCode(" 123456 ")
+            assertEquals("123456", withTimeout(5_000) { registry.requests.receive() })
+            assertTrue(harness.vm.container.stateFlow.value.supportCodeBusy)
+            assertEquals(null, harness.vm.container.stateFlow.value.supportCodeError)
+            harness.vm.connectToRelayWithSupportCode("123456").join()
+            assertTrue(registry.requests.tryReceive().isFailure, "A rapid Enter/click pair cannot consume the one-time code twice")
+            registry.outcomes.send(Result.failure(RelayConnectivityException("raw private token=should-not-be-shown")))
+            first.join()
+            val failed = harness.vm.container.stateFlow.value
+            assertFalse(failed.supportCodeBusy)
+            assertEquals("Couldn’t reach the connection server. Check your internet connection and try again.", failed.supportCodeError)
+            assertEquals(0L, failed.supportCodeLaunchRevision)
+            assertEquals(originalHost, harness.config.getConfig().viewer.lastConnectedHostId)
+            assertTrue(harness.hasNoRoute())
+
+            val retry = harness.vm.connectToRelayWithSupportCode("654321")
+            assertEquals("654321", withTimeout(5_000) { registry.requests.receive() })
+            assertTrue(harness.vm.container.stateFlow.value.supportCodeBusy)
+            assertEquals(null, harness.vm.container.stateFlow.value.supportCodeError)
+            registry.outcomes.send(Result.success(supportConnection()))
+            retry.join()
+            assertEquals(HomeSideEffect.NavigateToSession("123456789"), harness.awaitRoute())
+            assertEquals(1L, harness.vm.container.stateFlow.value.supportCodeLaunchRevision)
+            assertFalse(harness.vm.container.stateFlow.value.supportCodeBusy)
+            assertEquals("123456789", harness.config.getConfig().viewer.lastConnectedHostId)
+            assertTrue(harness.hasNoRoute(), "An accepted code requests exactly one session launch")
+        } finally {
+            harness.close()
+            registry.requests.close()
+            registry.outcomes.close()
+        }
+    }
+
+    @Test
+    fun invalidSupportCodeStaysInlineAndNeverTouchesTheServerOrNavigation() = runBlocking {
+        val registry = SupportCodeRequests()
+        val harness = harness(registry = registry, relayUrl = "https://relay.example.test")
+        try {
+            harness.vm.connectToRelayWithSupportCode("12").join()
+            assertEquals("Enter the 6-digit support code.", harness.vm.container.stateFlow.value.supportCodeError)
+            assertFalse(harness.vm.container.stateFlow.value.supportCodeBusy)
+            assertTrue(registry.requests.tryReceive().isFailure)
+            assertTrue(harness.hasNoRoute())
+        } finally {
+            harness.close()
+            registry.requests.close()
+            registry.outcomes.close()
+        }
+    }
+
+    @Test
+    fun cancelledSupportCodeDoesNotBecomeAnErrorAndReleasesAdmissionForTheNextAttempt() = runBlocking {
+        val registry = SupportCodeRequests()
+        val harness = harness(registry = registry, relayUrl = "https://relay.example.test")
+        try {
+            val first = harness.vm.connectToRelayWithSupportCode("123456")
+            assertEquals("123456", withTimeout(5_000) { registry.requests.receive() })
+            first.cancel()
+            first.join()
+            assertFalse(harness.vm.container.stateFlow.value.supportCodeBusy)
+            assertEquals(null, harness.vm.container.stateFlow.value.supportCodeError)
+            assertTrue(harness.hasNoRoute())
+            val retry = harness.vm.connectToRelayWithSupportCode("654321")
+            assertEquals("654321", withTimeout(5_000) { registry.requests.receive() })
+            registry.outcomes.send(Result.success(supportConnection()))
+            retry.join()
+            assertEquals(HomeSideEffect.NavigateToSession("123456789"), harness.awaitRoute())
+        } finally {
+            harness.close()
+            registry.requests.close()
+            registry.outcomes.close()
+        }
+    }
+
+    private fun supportConnection() = RelaySupportConnection("123456789", "fixture-session", "fixture-token", "wss://relay.example.test")
 
     @Test
     fun confirmedNativeInvitationOpensNativeVideoWithoutChangingItsViewGrant() = runBlocking {
@@ -263,11 +346,17 @@ class HomeNativeSessionRoutingTest {
         return fixture.vm to { fixture.close() }
     }
 
-    private suspend fun harness(autoConnect: Boolean = false, saved: SavedHost? = null, collectEffects: Boolean = true): Harness {
+    private suspend fun harness(
+        autoConnect: Boolean = false,
+        saved: SavedHost? = null,
+        collectEffects: Boolean = true,
+        registry: RelayDeviceRegistry = NoRoutingNetwork,
+        relayUrl: String? = null,
+    ): Harness {
         val initial = LuminaConfig().let { config ->
             config.copy(
                 app = config.app.copy(autoConnectEnabled = autoConnect),
-                connectivity = config.connectivity.copy(mdnsDiscovery = false, relayUrl = null),
+                connectivity = config.connectivity.copy(mdnsDiscovery = false, relayUrl = relayUrl),
                 viewer = config.viewer.copy(lastConnectedHostId = nativeHost.id, lastConnectedHostName = nativeHost.displayName),
                 features = config.features.copy(developerMode = false),
                 security = config.security.copy(auditLogging = false),
@@ -304,7 +393,7 @@ class HomeNativeSessionRoutingTest {
             RelayHostSessionWatcher(NoRoutingNetwork, config, RustEngineBridge()),
             scope,
         )
-        val connect = HomeConnectCoordinator(config, hosts, sessions, sessions, book, vault, NoRoutingNetwork, bootstrap, vnc, rdp)
+        val connect = HomeConnectCoordinator(config, hosts, sessions, sessions, book, vault, registry, bootstrap, vnc, rdp)
         val vm = HomeViewModel(
             connectivity = NoRoutingConnectivity,
             configRepository = config,
@@ -312,7 +401,7 @@ class HomeNativeSessionRoutingTest {
             homeConnect = connect,
             hostRepository = hosts,
             savedHostRepository = book,
-            relayDeviceRegistry = NoRoutingNetwork,
+            relayDeviceRegistry = registry,
             generateInvitation = GenerateInvitationUseCase(),
             relayBootstrapClient = bootstrap,
             relayPresence = presence,
@@ -363,6 +452,16 @@ class HomeNativeSessionRoutingTest {
             put("permissions", JsonArray(listOf(JsonPrimitive("view"))))
         }
         return "lumina://host?data=${Base64.getUrlEncoder().encodeToString(json.toString().toByteArray())}"
+    }
+}
+
+/** Only this explicit one-time-code request seam is allowed; every other registry call fails closed. */
+private class SupportCodeRequests : RelayDeviceRegistry by NoRoutingNetwork {
+    val requests = Channel<String>(Channel.UNLIMITED)
+    val outcomes = Channel<Result<RelaySupportConnection>>(Channel.UNLIMITED)
+    override suspend fun connectWithSupportCode(relayUrl: String, code: String): RelaySupportConnection {
+        requests.send(code)
+        return outcomes.receive().getOrThrow()
     }
 }
 

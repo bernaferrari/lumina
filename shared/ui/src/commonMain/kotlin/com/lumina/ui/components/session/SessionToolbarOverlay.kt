@@ -474,6 +474,7 @@ internal fun SessionFileTransfers(
     onShowReceivedFiles: (() -> Unit)? = null,
     onExportReceivedFile: ((String) -> Unit)? = null,
     folderSaveSupported: Boolean = false,
+    onRetrySavingDownloads: (() -> Unit)? = null,
 ) {
     LazyColumn(Modifier.widthIn(max = 640.dp).fillMaxWidth().heightIn(max = 240.dp)) {
         if (onShowReceivedFiles != null &&
@@ -488,6 +489,7 @@ internal fun SessionFileTransfers(
             }
         }
         items(state.fileTransfers, key = { it.transferId }) { transfer ->
+            val savingFailed = transfer.state == FileTransferState.SavingReceivedFile && transfer.error != null
             Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
@@ -496,7 +498,10 @@ internal fun SessionFileTransfers(
                         style = MaterialTheme.typography.bodySmall,
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
-                        color = if (transfer.state == FileTransferState.Failed || transfer.state == FileTransferState.Interrupted) {
+                        color = if (transfer.state == FileTransferState.Failed ||
+                            transfer.state == FileTransferState.Interrupted ||
+                            savingFailed
+                        ) {
                             MaterialTheme.colorScheme.error
                         } else {
                             MaterialTheme.colorScheme.onSurface
@@ -508,6 +513,13 @@ internal fun SessionFileTransfers(
                             modifier = Modifier.heightIn(min = 48.dp),
                             enabled = transfer.state != FileTransferState.Cancelling,
                         ) { Text(stringResource(Res.string.cancel)) }
+                    }
+                    if (savingFailed && transfer.direction == TransferDirection.DOWNLOAD && onRetrySavingDownloads != null) {
+                        // The receiver already owns these bytes. Retrying publication is local,
+                        // so it remains available without a connection or remote file permission.
+                        OmarchyTextButton(onClick = onRetrySavingDownloads, modifier = Modifier.heightIn(min = 48.dp)) {
+                            Text(stringResource(Res.string.file_transfer_retry_saving))
+                        }
                     }
                     if ((transfer.state == FileTransferState.Failed || transfer.state == FileTransferState.Interrupted) &&
                         state.connectionStatus == ConnectionStatus.CONNECTED
@@ -572,7 +584,7 @@ internal fun SessionFileTransfers(
                         }
                     }
                 }
-                if (!transfer.state.isTerminal) {
+                if (!transfer.state.isTerminal && !savingFailed) {
                     if (transfer.totalBytes > 0 && transfer.state == FileTransferState.Transferring) {
                         LinearProgressIndicator(
                             progress = { (transfer.bytesTransferred.toDouble() / transfer.totalBytes).toFloat().coerceIn(0f, 1f) },

@@ -16,7 +16,7 @@ internal class SessionLaunchController(
     private val resolveProfile: suspend (hostId: String) -> ConnectionProfile,
     private val requiredCredential: suspend (profile: ConnectionProfile, hostId: String) -> SessionCredentialKind?,
     private val openSession: (hostId: String, companionMode: Boolean) -> Unit,
-    private val onPreflightFailed: suspend () -> Unit,
+    private val onPreflightFailed: suspend (Exception) -> Unit,
 ) {
     /**
      * Resolves [hostId] and either pushes the session route or offers the
@@ -37,8 +37,8 @@ internal class SessionLaunchController(
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
-            onPreflightFailed()
+        } catch (failure: Exception) {
+            onPreflightFailed(failure)
         } finally {
             gate.finishResolving()
         }

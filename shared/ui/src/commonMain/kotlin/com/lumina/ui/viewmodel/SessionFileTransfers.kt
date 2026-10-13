@@ -56,7 +56,7 @@ internal fun formatFileTransferProgress(progress: FileTransferProgress): String 
         FileTransferState.SavingReceivedFile -> if (progress.error == null) {
             "$name · Finishing download…"
         } else {
-            "$name · Couldn’t finish. Open Received files and retry."
+            "$name · Couldn’t save. Try saving again."
         }
         FileTransferState.Cancelling -> "Stopping $name…"
         FileTransferState.Completed -> if (progress.folderConfirmation ==

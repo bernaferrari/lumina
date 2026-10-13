@@ -26,6 +26,7 @@ class AddComputerFlowTest {
         val relayEnabled: Boolean = true,
         val makeBusyOnRequest: Boolean = false,
         val startWithNearby: Boolean = false,
+        val scannerEnabled: Boolean = false,
     ) : AutoCloseable {
         var busy by mutableStateOf(false)
         var error by mutableStateOf<String?>(null)
@@ -33,6 +34,10 @@ class AddComputerFlowTest {
         var discovering by mutableStateOf(false)
         var discoveryError by mutableStateOf<String?>(null)
         var hosts by mutableStateOf<List<RemoteHost>>(emptyList())
+        var supportCodeBusy by mutableStateOf(false)
+        var supportCodeError by mutableStateOf<String?>(null)
+        var scannedText = ""
+        var scanCallback: ((String) -> Unit)? = null
         val calls = mutableListOf<String>()
         val scene = ImageComposeScene(1280, 900, Density(1f)) {
             LuminaTheme {
@@ -49,10 +54,24 @@ class AddComputerFlowTest {
                     onDismiss = { calls.add("dismiss") }, onVnc = { calls.add("vnc") }, onRdp = { calls.add("rdp") },
                     onDiscover = { calls.add("discover") }, onAddress = { calls.add("address:$it") },
                     onCode = { id, password -> calls.add("code:$id:$password") },
-                    onSupportCode = { calls.add("support:$it") }, relayEnabled = relayEnabled,
+                    onSupportCode = {
+                        calls.add("support:$it")
+                        if (makeBusyOnRequest) supportCodeBusy = true
+                    }, relayEnabled = relayEnabled,
                     startWithNearby = startWithNearby,
                     nearbyHosts = hosts, discovering = discovering, discoveryError = discoveryError,
                     onSelectHost = { calls.add("host:$it") },
+                    supportCodeBusy = supportCodeBusy,
+                    supportCodeError = supportCodeError,
+                    codeScanner = { callback ->
+                        if (scannerEnabled) {
+                            scanCallback = callback
+                            val launch: () -> Unit = { scanCallback?.invoke(scannedText) }
+                            launch
+                        } else {
+                            null
+                        }
+                    },
                 )
             }
         }
@@ -98,6 +117,62 @@ class AddComputerFlowTest {
             draw()
         }
         override fun close() = scene.close()
+    }
+
+    @Test fun supportCodeKeepsItsValueAndInlineFailureUntilTheUserRetries() = Sheet(makeBusyOnRequest = true).use { sheet ->
+        sheet.click("Use VNC, RDP or a support code")
+        sheet.click("Support code")
+        sheet.input("12 34 56")
+        sheet.pointerClick("Connect")
+        assertEquals(listOf("support:123456"), sheet.calls)
+        assertTrue(sheet.button("Connecting…").config.contains(SemanticsProperties.Disabled))
+        val input = sheet.nodes().single { it.config.getOrNull(SemanticsProperties.EditableText) != null }
+        assertEquals("123456", input.config[SemanticsProperties.EditableText].text)
+        assertTrue(input.config.contains(SemanticsProperties.Disabled), "The retained code becomes read-only while connecting")
+        sheet.pointerClick("Connecting…")
+        input.config[SemanticsActions.OnImeAction].action!!.invoke()
+        sheet.draw()
+        assertEquals(1, sheet.calls.size, "Click and IME Go cannot submit a busy one-time code again")
+        sheet.supportCodeBusy = false
+        sheet.supportCodeError = "That code didn’t work. Try again, or ask for a fresh code."
+        sheet.draw()
+        assertTrue(sheet.hasText(sheet.supportCodeError!!), "Failure remains beside the retained field, not only in a toast")
+        assertEquals(
+            "123456",
+            sheet.nodes().single {
+                it.config.getOrNull(SemanticsProperties.EditableText) != null
+            }.config[SemanticsProperties.EditableText].text,
+        )
+        sheet.input("654321")
+        assertFalse(sheet.hasText(sheet.supportCodeError!!), "Editing a new code hides the old failure")
+        sheet.pointerClick("Connect")
+        assertEquals(listOf("support:123456", "support:654321"), sheet.calls)
+        sheet.supportCodeBusy = false
+        sheet.draw()
+        assertTrue(sheet.hasText(sheet.supportCodeError!!), "An identical repeated failure must reappear after a corrected retry")
+        assertFalse(sheet.calls.contains("dismiss"))
+    }
+
+    @Test fun scannedInvalidInvitationFromChoicesRemainsEditableWithItsInlineError() = Sheet(
+        makeBusyOnRequest = true,
+        scannerEnabled = true,
+    ).use { sheet ->
+        val scanned = "lumina://host?data=broken-scan"
+        sheet.scannedText = scanned
+        sheet.pointerClick("Scan code")
+        assertEquals(listOf("preview:$scanned"), sheet.calls)
+        assertTrue(sheet.hasText("ID or address"))
+        sheet.busy = false
+        sheet.error = "Invalid pairing link"
+        sheet.draw()
+        assertTrue(sheet.hasText("Invalid pairing link"))
+        val input = sheet.nodes().single { it.config.getOrNull(SemanticsProperties.EditableText) != null }
+        assertEquals(scanned, input.config[SemanticsProperties.EditableText].text)
+        sheet.input("lumina://host?data=corrected-scan")
+        assertFalse(sheet.hasText("Invalid pairing link"))
+        sheet.pointerClick("Review computer")
+        assertEquals(listOf("preview:$scanned", "preview:lumina://host?data=corrected-scan"), sheet.calls)
+        assertFalse(sheet.calls.contains("dismiss"))
     }
 
     @Test fun pairingErrorClearsDuringCorrectionAndDoesNotLeakToAddressEntry() = Sheet().use { sheet ->

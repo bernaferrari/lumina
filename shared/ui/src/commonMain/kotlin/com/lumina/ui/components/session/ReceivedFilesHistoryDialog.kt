@@ -87,25 +87,29 @@ internal fun ReceivedFilesHistoryDialog(
             if (entries.isEmpty()) {
                 // With nothing listed, the state is the whole dialog: one calm message, one action.
                 when {
-                    recovery.loading || recovery.pendingCount > 0 -> CenteredState(
+                    recovery.loading -> CenteredState(
                         icon = OmarchyHomeIcons.Download,
-                        title = if (recovery.loading) {
-                            stringResource(
-                                Res.string.received_files_loading,
-                            )
-                        } else {
-                            stringResource(Res.string.received_files_finishing, recovery.pendingCount)
-                        },
+                        title = stringResource(Res.string.received_files_loading),
                         body = null,
                         progress = true,
                     )
-                    // Downloads that need a nudge are real work to finish. A list that couldn't be
-                    // read, with nothing in it, isn't: it reads as empty, and the folder is one tap away.
                     recovery.retryableCount > 0 -> CenteredState(
                         icon = OmarchyHomeIcons.Warning,
                         title = localizedSomeDownloadsDidnTFinish,
                         body = localizedTryAgainToFinishThem,
                         action = retry?.let { "Try again" to it },
+                    )
+                    recoveryError != null -> CenteredState(
+                        icon = OmarchyHomeIcons.Warning,
+                        title = stringResource(Res.string.received_files_load_failed),
+                        body = stringResource(Res.string.received_files_retry_loading),
+                        action = onRecover?.let { "Try again" to it },
+                    )
+                    recovery.pendingCount > 0 -> CenteredState(
+                        icon = OmarchyHomeIcons.Download,
+                        title = stringResource(Res.string.received_files_finishing, recovery.pendingCount),
+                        body = null,
+                        progress = true,
                     )
                     else -> CenteredState(
                         icon = OmarchyHomeIcons.Download,

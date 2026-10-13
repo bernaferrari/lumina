@@ -842,6 +842,67 @@ class SessionViewModelCharacterizationTest {
     }
 
     @Test
+    fun unpairedNearbyComputerOffersOwnerApprovalBeforeAnyTransportOrAutomaticRecovery() = runTest {
+        val hostId = "cert_new_nearby"
+        val defaults = LuminaConfig()
+        val config = defaults.copy(
+            connectivity = defaults.connectivity.copy(
+                relayUrl = "http://127.0.0.1:8080",
+                tailscaleEnabled = false,
+                preconnectHosts = listOf("cert_previous@192.0.2.205:4434"),
+            ),
+            security = defaults.security.copy(pairingCertificates = mapOf("cert_previous" to "previous-identity")),
+        )
+        val repository = FakeConfigRepository(config)
+        val registry = com.lumina.connectivity.registry.HostRegistry().apply {
+            upsert(
+                com.lumina.connectivity.registry.RegisteredHost(
+                    hostId,
+                    "Omarchy",
+                    "192.0.2.169",
+                    4435,
+                    com.lumina.domain.model.Platform.LINUX,
+                    ConnectivityPath.MDNS,
+                    routeState = com.lumina.connectivity.registry.HostRouteState.observed(
+                        com.lumina.connectivity.registry.PresenceSource.MDNS,
+                    ),
+                ),
+            )
+        }
+        val probeCalls = AtomicInteger()
+        val resolver = com.lumina.connectivity.resolver.DefaultHostEndpointResolver(
+            repository,
+            registry,
+            com.lumina.connectivity.relay.KtorRelayDeviceRegistry(repository),
+            com.lumina.connectivity.tailscale.TailscaleProbe(),
+            com.lumina.connectivity.wireguard.WireGuardProbe(),
+            com.lumina.connectivity.resolver.EndpointCandidateConnector { _, _ ->
+                probeCalls.incrementAndGet()
+                error("A TCP probe cannot replace owner approval for a new native computer")
+            },
+        )
+        val harness = newHarness(endpointResolver = resolver, realTime = true, config = config, native = true)
+        try {
+            harness.vm.connect(hostId, ConnectionProfile(id = hostId, name = "Omarchy", hostId = hostId))
+            val state = harness.awaitFinalState { it.connectionStatus == ConnectionStatus.ERROR }
+            assertEquals(NOT_PAIRED_MESSAGE, state.errorMessage)
+            assertTrue(harness.vm.canAskToConnect, "The discovered endpoint must offer the owner approval action")
+            assertEquals("192.0.2.169:4435", state.resolvedEndpoint)
+            assertEquals(ConnectivityPath.MDNS, state.connectionPath)
+            assertEquals(0, probeCalls.get())
+            assertEquals(0, harness.engine.connectCalls.get(), "Discovery is not authorization to open a remote session")
+            harness.vm.onSessionBackground()
+            harness.vm.onSessionForeground()
+            harness.settle(2_500)
+            assertEquals(NOT_PAIRED_MESSAGE, harness.vm.container.stateFlow.value.errorMessage)
+            assertEquals(0, probeCalls.get(), "Returning to the app cannot consume a retry budget before pairing")
+            assertEquals(0, harness.engine.connectCalls.get())
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test
     fun missingIndependentRelayPairingDoesNotStartPreTransportAutomaticRecovery() = runTest {
         val profile = ConnectionProfile(
             id = "unpaired_relay",

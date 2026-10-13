@@ -33,6 +33,7 @@ import com.lumina.domain.model.ConnectionProfile
 import com.lumina.domain.model.ConnectivityPath
 import com.lumina.domain.model.HostRouteKind
 import com.lumina.domain.model.ResolvedEndpoint
+import com.lumina.domain.model.TransportType
 import com.lumina.domain.model.iceServersFromConfig
 import com.lumina.domain.repository.ConfigRepository
 import kotlinx.coroutines.CancellationException
@@ -206,6 +207,32 @@ class DefaultHostEndpointResolver(
         }
         val tailscaleRouteRequired = profile.tailscaleEnabled ||
             (tailscaleWanted && connectivity.preferTailscaleOverLan)
+
+        // A newly discovered native computer needs owner approval before any
+        // authenticated session. Its advertised UDP endpoint is sufficient to
+        // reach that approval step; a TCP liveness probe cannot prove QUIC is
+        // unavailable. Keep it unpinned so the session's pairing gate still runs.
+        // Cached/name-matched endpoints and existing pins keep the normal policy.
+        if (pairingCertificate == null &&
+            !tailscaleRouteRequired &&
+            registered?.id == hostId &&
+            registered.path == ConnectivityPath.MDNS &&
+            registered.transport == TransportType.QUIC &&
+            registered.routeState.presenceSource == PresenceSource.MDNS &&
+            registered.routeState.presence == PresenceState.PRESENT &&
+            !isVncTransport(profile) &&
+            !isVncHostId(hostId) &&
+            !isRdpSession(profile, hostId)
+        ) {
+            EndpointCandidate.parse(
+                rawAddress = formatHostPort(registered.address, registered.port),
+                defaultPort = defaultPort,
+                route = EndpointCandidateRoute.LAN,
+                path = ConnectivityPath.MDNS,
+            )?.let { candidate ->
+                return ResolvedEndpoint(hostAddress = candidate.hostAddress, path = ConnectivityPath.MDNS)
+            }
+        }
 
         // A tailnet peer listing is presence, not an endpoint: without a verified
         // candidate (connector probe or authenticated reachability) a tailnet

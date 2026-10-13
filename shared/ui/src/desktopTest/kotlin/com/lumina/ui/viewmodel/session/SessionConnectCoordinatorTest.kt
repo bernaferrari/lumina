@@ -16,6 +16,7 @@ import com.lumina.domain.repository.HostRepository
 import com.lumina.domain.repository.MachineLifecycleRepository
 import com.lumina.domain.repository.SessionRepository
 import com.lumina.domain.security.CredentialVault
+import com.lumina.domain.security.SecretCipherBackend
 import com.lumina.domain.usecase.NegotiateCapabilitiesUseCase
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -60,6 +61,28 @@ class SessionConnectCoordinatorTest {
             credentialVault = vault,
             hostRepository = NoOpHostRepository(),
         )
+    }
+
+    @Test
+    fun profileWithoutSshTunnelDoesNotReadAnUnavailableOldSshCredential() = runBlocking {
+        val savedSeal = SecretCipherBackend.seal
+        val savedOpen = SecretCipherBackend.open
+        try {
+            // This is a stored native envelope with no native backend yet, the
+            // same startup boundary as an app reopened after pairing.
+            SecretCipherBackend.seal = { it.copyOf() }
+            SecretCipherBackend.open = null
+            val vault = newVault()
+            val profile = ConnectionProfile(id = "cert_fixture", hostId = "cert_fixture", name = "Paired computer")
+            vault.saveSshPassword(profile.id, profile.name, "test-only")
+            val profiles = mutableListOf(profile)
+            val coordinator = newCoordinator(vault, profiles)
+            assertEquals(profile, coordinator.resolveProfile(profile.hostId))
+            assertEquals(listOf(profile), profiles)
+        } finally {
+            SecretCipherBackend.seal = savedSeal
+            SecretCipherBackend.open = savedOpen
+        }
     }
 
     @Test

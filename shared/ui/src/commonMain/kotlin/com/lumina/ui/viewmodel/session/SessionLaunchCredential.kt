@@ -7,21 +7,23 @@ import com.lumina.domain.model.VncAuthMode
 
 internal enum class SessionCredentialKind { VNC, RDP }
 
-internal fun requiredSessionCredential(
+internal suspend fun requiredSessionCredential(
     profile: ConnectionProfile,
     hostId: String,
-    vncPassword: String?,
-    rdpPassword: String?,
-): SessionCredentialKind? = when {
-    isVncSession(profile, hostId) -> if (profile.vncAuthMode != VncAuthMode.NONE &&
-        vncPassword.isNullOrBlank()
-    ) {
-        SessionCredentialKind.VNC
-    } else {
-        null
+    readPassword: suspend (SessionCredentialKind) -> String?,
+): SessionCredentialKind? {
+    val kind = when {
+        isVncSession(profile, hostId) -> if (profile.vncAuthMode == VncAuthMode.NONE) {
+            return null
+        } else {
+            SessionCredentialKind.VNC
+        }
+        isRdpSession(profile, hostId) -> SessionCredentialKind.RDP
+        else -> return null
     }
-    isRdpSession(profile, hostId) -> if (rdpPassword.isNullOrBlank()) SessionCredentialKind.RDP else null
-    else -> null
+    // Native/Sunshine sessions own their authentication after launch. An
+    // unrelated vault row must not stop them before their engine is selected.
+    return if (readPassword(kind).isNullOrBlank()) kind else null
 }
 
 /** In-memory, one-use launch handoff. Never place this in routes, saved state, or logs. */

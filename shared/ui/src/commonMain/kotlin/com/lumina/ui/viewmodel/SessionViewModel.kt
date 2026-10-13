@@ -3388,6 +3388,12 @@ class SessionViewModel(
         if (available) receivedFilesHistory.save(completionToken)
     }
 
+    /** Accepted downloads are local work; recovery must not require a live remote session. */
+    fun retrySavingDownloads() {
+        if (closed) return
+        receivedFilesHistory.retryFinishing()
+    }
+
     fun showReceivedFiles() {
         if (closed) return
         scope.launch {

@@ -42,6 +42,7 @@ internal fun SessionFileTransferTray(
     onShowReceivedFiles: (() -> Unit)? = null,
     onExportReceivedFile: ((String) -> Unit)? = null,
     folderSaveSupported: Boolean = false,
+    onRetrySavingDownloads: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val localizedFileTransfers = stringResource(Res.string.ui_file_transfers_f8257d)
@@ -97,6 +98,7 @@ internal fun SessionFileTransferTray(
                 onShowReceivedFiles = onShowReceivedFiles,
                 onExportReceivedFile = onExportReceivedFile,
                 folderSaveSupported = folderSaveSupported,
+                onRetrySavingDownloads = onRetrySavingDownloads,
             )
         }
     }

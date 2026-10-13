@@ -92,15 +92,17 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
             shouldOpenSession = LuminaNavigationPolicy::shouldOpenSession,
             resolveProfile = sessionConnect::resolveProfile,
             requiredCredential = { profile, hostId ->
-                requiredSessionCredential(
-                    profile,
-                    hostId,
-                    sessionConnect.vncPassword(hostId),
-                    sessionConnect.rdpPassword(hostId),
-                )
+                requiredSessionCredential(profile, hostId) { kind ->
+                    when (kind) {
+                        SessionCredentialKind.VNC -> sessionConnect.vncPassword(hostId)
+                        SessionCredentialKind.RDP -> sessionConnect.rdpPassword(hostId)
+                    }
+                }
             },
             openSession = { hostId, companionMode -> backStack.add(LuminaSessionRoute(hostId, companionMode)) },
-            onPreflightFailed = {
+            onPreflightFailed = { failure ->
+                // Messages/stacks may carry credentials or endpoints; only record the type.
+                println("WARN [SessionLaunchPreflight] ${failure::class.simpleName ?: "Exception"}")
                 homeViewModel.cancelSessionLaunch()
                 snackbarHostState.showSnackbar("Could not read this computer’s sign-in details. Try again.")
             },

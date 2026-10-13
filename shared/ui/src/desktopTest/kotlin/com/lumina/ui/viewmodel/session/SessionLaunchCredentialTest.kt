@@ -2,6 +2,7 @@ package com.lumina.ui.viewmodel.session
 
 import com.lumina.domain.model.ConnectionProfile
 import com.lumina.domain.model.VncAuthMode
+import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -9,15 +10,45 @@ import kotlin.test.assertNull
 class SessionLaunchCredentialTest {
     private fun profile(host: String) = ConnectionProfile(id = host, hostId = host, name = "Office")
 
-    @Test fun missingCredentialsGateBothProtocolsButSavedSecretsAndNoAuthSkip() {
+    @Test fun missingCredentialsGateBothProtocolsButSavedSecretsAndNoAuthSkip() = runTest {
         val vnc = profile("vnc://office:5900")
         val rdp = profile("rdp://office:3389")
-        assertEquals(SessionCredentialKind.VNC, requiredSessionCredential(vnc, vnc.hostId, null, null))
-        assertEquals(SessionCredentialKind.RDP, requiredSessionCredential(rdp, rdp.hostId, null, null))
-        assertNull(requiredSessionCredential(vnc, vnc.hostId, "saved", null))
-        assertNull(requiredSessionCredential(rdp, rdp.hostId, null, "saved"))
-        assertNull(requiredSessionCredential(vnc.copy(vncAuthMode = VncAuthMode.NONE), vnc.hostId, null, null))
-        assertNull(requiredSessionCredential(profile("native-host"), "native-host", null, null))
+        assertEquals(SessionCredentialKind.VNC, requiredSessionCredential(vnc, vnc.hostId) { null })
+        assertEquals(SessionCredentialKind.RDP, requiredSessionCredential(rdp, rdp.hostId) { null })
+        assertNull(requiredSessionCredential(vnc, vnc.hostId) { "saved" })
+        assertNull(requiredSessionCredential(rdp, rdp.hostId) { "saved" })
+        assertNull(requiredSessionCredential(vnc.copy(vncAuthMode = VncAuthMode.NONE), vnc.hostId) { null })
+        assertNull(requiredSessionCredential(profile("native-host"), "native-host") { null })
+    }
+
+    @Test fun nativeAndNoAuthSessionsNeverReadUnrelatedPasswords() = runTest {
+        val native = profile("cert_fixture")
+        val noAuth = profile("vnc://office:5900").copy(vncAuthMode = VncAuthMode.NONE)
+        for (profile in listOf(native, noAuth)) {
+            assertNull(
+                requiredSessionCredential(profile, profile.hostId) {
+                    error("Native cipher is not available during preflight")
+                },
+            )
+        }
+    }
+
+    @Test fun credentialPreflightReadsOnlyTheSelectedProtocol() = runTest {
+        for ((host, expected) in listOf(
+            "vnc://office:5900" to SessionCredentialKind.VNC,
+            "rdp://office:3389" to SessionCredentialKind.RDP,
+        )) {
+            val profile = profile(host)
+            val reads = mutableListOf<SessionCredentialKind>()
+            assertNull(
+                requiredSessionCredential(profile, host) { kind ->
+                    reads.add(kind)
+                    check(kind == expected) { "Unrelated credential reader is unavailable" }
+                    "saved"
+                },
+            )
+            assertEquals(listOf(expected), reads)
+        }
     }
 
     @Test fun handoffPreservesSubmittedAccountAndCanOnlyBeConsumedOnce() {

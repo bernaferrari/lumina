@@ -816,6 +816,9 @@ lumina-host-agent share pair</string>
     <string name="menu_action_confirmation">This action will run on your computer and may close sessions or change system files.</string>
     <string name="connection_status_description">Connection: %1$s</string>
     <string name="received_files_loading">Loading received files…</string>
+    <string name="received_files_load_failed">Couldn’t load received files</string>
+    <string name="received_files_retry_loading">Try again to load your downloads.</string>
+    <string name="file_transfer_retry_saving">Retry saving</string>
     <string name="received_files_finishing">Finishing %1$d downloads…</string>
     <string name="power_reboot">Reboot</string>
     <string name="power_shutdown">Shut down</string>

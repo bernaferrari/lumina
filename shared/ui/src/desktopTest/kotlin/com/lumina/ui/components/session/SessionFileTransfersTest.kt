@@ -57,7 +57,98 @@ class SessionFileTransfersTest {
         assertTrue(buttons("Cancel").isEmpty())
         assertTrue(buttons("Save file…").isEmpty())
         val retryable = finishing.copy(error = FileTransferFailure.WriteFailed)
-        assertTrue(formatFileTransferProgress(retryable).contains("Open Received files and retry"))
+        assertTrue(formatFileTransferProgress(retryable).contains("Couldn’t save. Try saving again."))
+    }
+
+    @Test
+    fun failedLocalSavingCanBeRetriedFromTheRealTrayOfflineWithoutRemotePermissionOrAFolderReveal() {
+        var state by mutableStateOf(
+            SessionUiState(
+                connectionStatus = ConnectionStatus.DISCONNECTED,
+                permissions = SessionPermissions(canFileTransfer = false),
+                fileTransfers = listOf(
+                    active().copy(
+                        direction = TransferDirection.DOWNLOAD,
+                        state = FileTransferState.SavingReceivedFile,
+                        error = FileTransferFailure.WriteFailed,
+                        canCancel = false,
+                    ),
+                ),
+            ),
+        )
+        var localRetries = 0
+        val forbidden = mutableListOf<String>()
+        val scene = ImageComposeScene(640, 480, Density(1f)) {
+            LuminaTheme {
+                SessionFileTransferTray(
+                    state = state,
+                    expanded = true,
+                    onExpandedChange = {},
+                    onCancel = { forbidden += "cancel:$it" },
+                    onRetryUpload = { forbidden += "upload" },
+                    onRetryDownload = { forbidden += "download" },
+                    onDismissTransfer = { forbidden += "dismiss:$it" },
+                    onRetrySavingDownloads = { localRetries++ },
+                    // Phone-like capabilities: local recovery needs neither an OS folder
+                    // reveal nor a completed export token.
+                    onShowReceivedFiles = null,
+                    onExportReceivedFile = null,
+                )
+            }
+        }
+        var time = System.nanoTime()
+        fun draw() {
+            repeat(8) {
+                Snapshot.sendApplyNotifications()
+                time += 16_666_667L
+                scene.render(time).close()
+            }
+        }
+        fun descendants(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::descendants)
+        fun dialogNodes() = scene.semanticsOwners.map { descendants(it.rootSemanticsNode) }.single { nodes ->
+            nodes.any { node -> node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == "File transfers" } == true }
+        }
+        try {
+            draw()
+            val nodes = dialogNodes()
+            val retry = nodes.single { node ->
+                node.config.getOrNull(SemanticsActions.OnClick) != null &&
+                    descendants(node).any { child ->
+                        child.config.getOrNull(SemanticsProperties.Text)?.any { it.text == "Retry saving" } ==
+                            true
+                    }
+            }
+            assertFalse(retry.config.contains(SemanticsProperties.Disabled))
+            assertTrue(retry.boundsInRoot.height >= 48f)
+            assertFalse(
+                nodes.any {
+                    it.config.contains(SemanticsProperties.ProgressBarRangeInfo)
+                },
+                "A failed local save must not look busy",
+            )
+            scene.sendPointerEvent(PointerEventType.Press, retry.boundsInRoot.center, type = PointerType.Touch)
+            scene.sendPointerEvent(PointerEventType.Release, retry.boundsInRoot.center, type = PointerType.Touch)
+            draw()
+            assertEquals(1, localRetries)
+            assertTrue(forbidden.isEmpty(), "Local saving cannot start another remote transfer or discard accepted bytes")
+            assertEquals(FileTransferState.SavingReceivedFile, state.fileTransfers.single().state, "A request is not completion")
+            state = state.copy(fileTransfers = state.fileTransfers.map { it.copy(error = null) })
+            draw()
+            assertTrue(
+                dialogNodes().any {
+                    it.config.contains(SemanticsProperties.ProgressBarRangeInfo)
+                },
+                "Real pending work still shows progress",
+            )
+            assertFalse(
+                dialogNodes().any { node ->
+                    node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == "Retry saving" } ==
+                        true
+                },
+            )
+        } finally {
+            scene.close()
+        }
     }
 
     @Test

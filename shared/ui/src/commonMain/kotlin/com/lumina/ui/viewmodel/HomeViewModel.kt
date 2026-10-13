@@ -5,6 +5,7 @@ import com.lumina.connectivity.ConnectivityManager
 import com.lumina.connectivity.pairing.PairingImportCoordinator
 import com.lumina.connectivity.rdp.RdpMachineStore
 import com.lumina.connectivity.relay.RelayBootstrapClient
+import com.lumina.connectivity.relay.RelayConnectivityException
 import com.lumina.connectivity.relay.RelayDeviceRegistry
 import com.lumina.connectivity.relay.isRelayDeviceId
 import com.lumina.connectivity.relay.syncRelayBootstrap
@@ -76,6 +77,7 @@ class HomeViewModel(
     private var autoConnectAttempted = false
     private var closed = false
     private var pendingPairingRaw: String? = null
+    private val supportCodeConnectGate = kotlinx.coroutines.sync.Mutex()
 
     /** Machine CRUD and saved-host removal, mirroring the session-side controllers. */
     private val machines =
@@ -326,25 +328,53 @@ class HomeViewModel(
         }
     }
 
-    fun connectToRelayWithSupportCode(code: String) = intent {
-        val trimmed = homeConnect.validateSupportCode(code)
-        if (trimmed == null) {
-            postSideEffect(HomeSideEffect.ShowMessage("Enter the 6-digit support code."))
-            return@intent
+    fun connectToRelayWithSupportCode(code: String, inlineFeedback: Boolean = true): Job {
+        // A one-time code must not be consumed twice by a rapid Enter/click pair.
+        if (closed || !supportCodeConnectGate.tryLock()) return scope.launch { }
+        val request = intent {
+            val trimmed = homeConnect.validateSupportCode(code)
+            if (trimmed == null) {
+                val message = "Enter the 6-digit support code."
+                reduce { state.copy(supportCodeError = message) }
+                if (!inlineFeedback) postSideEffect(HomeSideEffect.ShowMessage(message))
+                return@intent
+            }
+            val relayUrl = state.relayUrl ?: configRepository.getConfig().connectivity.relayUrl
+            if (relayUrl.isNullOrBlank()) {
+                val message = "Add a connection server in Settings first."
+                reduce { state.copy(supportCodeError = message) }
+                if (!inlineFeedback) postSideEffect(HomeSideEffect.ShowMessage(message))
+                return@intent
+            }
+            reduce { state.copy(connectionStatus = ConnectionStatus.CONNECTING, supportCodeBusy = true, supportCodeError = null) }
+            try {
+                val conn = homeConnect.connectWithSupportCode(relayUrl, trimmed)
+                postSideEffect(HomeSideEffect.NavigateToSession(conn.deviceId))
+                reduce {
+                    state.copy(
+                        supportCodeBusy = false,
+                        supportCodeLaunchRevision = state.supportCodeLaunchRevision + 1,
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                reduce { state.copy(connectionStatus = ConnectionStatus.DISCONNECTED, supportCodeBusy = false) }
+                throw cancelled
+            } catch (error: Exception) {
+                val message = if (error is RelayConnectivityException) {
+                    "Couldn’t reach the connection server. Check your internet connection and try again."
+                } else {
+                    "That code didn’t work. Try again, or ask for a fresh code."
+                }
+                reduce { state.copy(connectionStatus = ConnectionStatus.DISCONNECTED, supportCodeBusy = false, supportCodeError = message) }
+                if (!inlineFeedback) postSideEffect(HomeSideEffect.ShowMessage(message))
+            }
         }
-        val relayUrl = state.relayUrl ?: configRepository.getConfig().connectivity.relayUrl
-        if (relayUrl.isNullOrBlank()) {
-            postSideEffect(HomeSideEffect.ShowMessage("Add a connection server in Settings › Connections first."))
-            return@intent
-        }
-        reduce { state.copy(connectionStatus = ConnectionStatus.CONNECTING) }
-        try {
-            val conn = homeConnect.connectWithSupportCode(relayUrl, trimmed)
-            postSideEffect(HomeSideEffect.NavigateToSession(conn.deviceId))
-        } catch (e: Exception) {
-            reduce { state.copy(connectionStatus = ConnectionStatus.DISCONNECTED) }
-            postSideEffect(HomeSideEffect.ShowMessage(e.message ?: "That code didn’t work. Codes expire, so ask for a new one."))
-        }
+        request.invokeOnCompletion { supportCodeConnectGate.unlock() }
+        return request
+    }
+
+    fun clearSupportCodeFeedback() = intent {
+        if (!state.supportCodeBusy) reduce { state.copy(supportCodeError = null) }
     }
 
     fun removeSavedHost(hostId: String) = machines.removeSavedHost(hostId)
@@ -561,7 +591,7 @@ class HomeViewModel(
         }
         reduce { state.copy(pendingInvitation = null, relayUrl = accepted.relayUrl ?: state.relayUrl) }
         if (!supportCode.isNullOrBlank()) {
-            connectToRelayWithSupportCode(supportCode)
+            connectToRelayWithSupportCode(supportCode, inlineFeedback = false)
         } else {
             connectToRelayDevice(invitation.deviceId, invitation.password.orEmpty())
         }

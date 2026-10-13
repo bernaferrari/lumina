@@ -113,6 +113,10 @@ data class HomeState(
     val pairingPreview: PairingPreview? = null,
     val pairingError: String? = null,
     val pairingBusy: Boolean = false,
+    val supportCodeBusy: Boolean = false,
+    val supportCodeError: String? = null,
+    /** Advances only after the one-time code was accepted and a session launch was requested. */
+    val supportCodeLaunchRevision: Long = 0,
 )
 
 sealed interface HomeSideEffect {

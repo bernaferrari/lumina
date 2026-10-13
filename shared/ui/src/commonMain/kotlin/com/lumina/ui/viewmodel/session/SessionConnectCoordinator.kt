@@ -68,8 +68,8 @@ class SessionConnectCoordinator(
     }
 
     private suspend fun withVaultSshCredential(profile: ConnectionProfile): ConnectionProfile {
-        val sshTunnel = profile.sshTunnel
-        val inlinePassword = sshTunnel?.password
+        val sshTunnel = profile.sshTunnel ?: return profile
+        val inlinePassword = sshTunnel.password
         val sanitized =
             if (!inlinePassword.isNullOrBlank()) {
                 // One-time compatibility migration for profiles written before SSH secrets moved to the vault.

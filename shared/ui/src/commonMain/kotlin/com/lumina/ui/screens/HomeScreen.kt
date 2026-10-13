@@ -193,12 +193,19 @@ fun HomeScreen(
         initialName: String = "",
     ) {
         viewModel.completeOnboarding()
+        viewModel.clearSupportCodeFeedback()
         startWithNearby = nearby
         startWithServices = services
         startWithAddress = address
         setupInitialAddress = initialAddress
         setupInitialName = initialName
         showOmarchySetup = true
+    }
+
+    // Keep the code and its error in context until the server accepts it. This also
+    // clears saved dialog visibility when returning from the resulting session.
+    LaunchedEffect(state.supportCodeLaunchRevision) {
+        if (state.supportCodeLaunchRevision > 0) showOmarchySetup = false
     }
 
     // A tailnet candidate is presence, not a Lumina endpoint: connecting to one
@@ -387,6 +394,8 @@ fun HomeScreen(
             initialName = setupInitialName,
             error = state.pairingError,
             busy = state.pairingBusy,
+            supportCodeBusy = state.supportCodeBusy,
+            supportCodeError = state.supportCodeError,
             relayEnabled = !state.relayUrl.isNullOrBlank(),
             nearbyHosts = state.nearbyHosts,
             discovering = state.isDiscovering,
@@ -405,7 +414,6 @@ fun HomeScreen(
                 viewModel.connectToRelayDevice(id, password)
             },
             onSupportCode = { code ->
-                showOmarchySetup = false
                 viewModel.connectToRelayWithSupportCode(code)
             },
             onPreview = { viewModel.previewPairing(it) },
@@ -422,6 +430,7 @@ fun HomeScreen(
                 setupInitialName = ""
                 showOmarchySetup = false
                 viewModel.dismissPairing()
+                viewModel.clearSupportCodeFeedback()
             },
             onVnc = {
                 viewModel.completeOnboarding()

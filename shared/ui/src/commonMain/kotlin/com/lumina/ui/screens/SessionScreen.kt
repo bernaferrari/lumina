@@ -443,6 +443,7 @@ fun SessionScreen(
             onRetryUpload = pickFile,
             onRetryDownload = { viewModel.openRemoteFinder() },
             onDismissTransfer = { viewModel.dismissFileTransfer(it) },
+            onRetrySavingDownloads = { viewModel.retrySavingDownloads() },
             folderSaveSupported = remember { canExportReceivedFolder() },
             onExportReceivedFile = if (remember { com.lumina.ui.platform.canExportReceivedFile() || canExportReceivedFolder() }) {
                 { viewModel.exportReceivedFile(it) }

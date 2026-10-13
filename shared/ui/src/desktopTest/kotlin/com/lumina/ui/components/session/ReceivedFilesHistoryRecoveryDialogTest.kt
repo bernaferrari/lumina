@@ -23,20 +23,38 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalComposeUiApi::class)
 class ReceivedFilesHistoryRecoveryDialogTest {
     @Test
-    fun anUnreadableEmptyListReadsAsEmptyNotAsAnError() {
+    fun anUnreadableEmptyListShowsLocalRecoveryInsteadOfClaimingThereAreNoFiles() {
         Fixture(
             ReceivedCatalogRecovery(
                 loading = false,
                 error = "Couldn’t load the list of received files. The files themselves are safe in the received folder.",
             ),
         ).use { fixture ->
-            // Nothing listed and nothing to finish: there is nothing to act on, so no alarm.
-            assertTrue(fixture.hasText("No received files"))
-            assertFalse(fixture.hasButton("Try again"))
+            assertTrue(fixture.hasText("Couldn’t load received files"))
+            assertFalse(fixture.hasText("No received files"))
+            fixture.tap(fixture.button("Try again"))
+            assertEquals(listOf("recover"), fixture.actions)
             fixture.update(ReceivedCatalogRecovery(loading = true))
             assertTrue(fixture.hasText("Loading received files…"))
             assertFalse(fixture.hasText("No received files"))
-            assertTrue(fixture.actions.isEmpty())
+            assertFalse(fixture.hasButton("Try again"), "Loading is distinct from a failed list")
+        }
+    }
+
+    @Test
+    fun firstDownloadThatNeedsFinishingShowsRetryRatherThanAnIndefiniteProgressState() {
+        Fixture(ReceivedCatalogRecovery(loading = false, pendingCount = 1, retryableCount = 1)).use { fixture ->
+            assertTrue(fixture.hasText("Some downloads didn’t finish"))
+            assertFalse(fixture.hasText("Finishing 1 downloads…"))
+            fixture.assertVisibleTarget(fixture.button("Try again"))
+            fixture.tap(fixture.button("Try again"))
+            assertEquals(listOf("retry-finishing"), fixture.actions)
+            fixture.update(ReceivedCatalogRecovery(loading = false, pendingCount = 1, retryableCount = 0))
+            assertTrue(fixture.hasText("Finishing 1 downloads…"))
+            assertFalse(fixture.hasButton("Try again"))
+            fixture.update(ReceivedCatalogRecovery(loading = false))
+            assertTrue(fixture.hasText("No received files"))
+            assertEquals(0, fixture.dismissals)
         }
     }
 
