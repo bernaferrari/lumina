@@ -213,6 +213,11 @@ fun isTailnetCandidate(host: RemoteHost): Boolean = host.path == ConnectivityPat
     host.presence.discoverySighting == DiscoverySighting.TAILNET_PEER &&
     host.presence.authenticatedReachability != AuthenticatedReachability.REACHABLE
 
+/** Tailscale's peer listing has no operating-system metadata; never turn its placeholder into a device claim. */
+fun isUnverifiedTailnetDevice(host: RemoteHost): Boolean = host.path == ConnectivityPath.TAILSCALE &&
+    host.presence.lastVerifiedEpochMs == null &&
+    (host.presence.discoverySighting == DiscoverySighting.TAILNET_PEER || host.presence.discoverySighting == DiscoverySighting.NOT_SIGHTED)
+
 /** How a session reaches its computer, in words people use; null when there's nothing worth saying. */
 fun connectivityPathLabel(path: ConnectivityPath): String? = when (path) {
     ConnectivityPath.TAILSCALE -> "Over Tailscale"
@@ -233,6 +238,9 @@ fun friendlyPlatformLabel(platform: Platform): String = when (platform) {
     Platform.IOS -> "iPhone"
     Platform.WEB -> "Web"
 }
+
+fun friendlyPlatformLabel(host: RemoteHost): String =
+    if (isUnverifiedTailnetDevice(host)) "Tailscale device" else friendlyPlatformLabel(host.platform)
 
 /**
  * Lumina computers for the home list, in the user's own order: [HomeState.hosts] then

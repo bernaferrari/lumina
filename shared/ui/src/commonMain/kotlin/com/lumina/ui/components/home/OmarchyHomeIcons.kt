@@ -7,6 +7,11 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
+import com.lumina.domain.model.RemoteHost
+import com.lumina.ui.viewmodel.isUnverifiedTailnetDevice
+
+internal fun RemoteHost.homeDeviceIcon(): ImageVector =
+    if (isUnverifiedTailnetDevice(this)) OmarchyHomeIcons.Route else OmarchyHomeIcons.Computer
 
 /** Fine, rounded line icons taken from the visual language of the supplied home-page reference. */
 internal object OmarchyHomeIcons {

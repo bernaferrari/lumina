@@ -311,7 +311,7 @@ private fun LuminaHostRow(
                 "sunshine://",
             )} · $where"
         } else {
-            "${friendlyPlatformLabel(host.platform)} · $where"
+            "${friendlyPlatformLabel(host)} · $where"
         },
         badge = if (sunshine) "Sunshine" else null,
         tone = if (available) ComputerRowTone.Ready else ComputerRowTone.Quiet,
@@ -321,6 +321,7 @@ private fun LuminaHostRow(
         onEdit = onRename,
         onRemove = onRemove,
         editLabel = stringResource(Res.string.ux_rename),
+        icon = host.homeDeviceIcon(),
         extraActions = { dismiss ->
             var choosingRoute by remember { mutableStateOf(false) }
             if (onOpenCompanion != null) {

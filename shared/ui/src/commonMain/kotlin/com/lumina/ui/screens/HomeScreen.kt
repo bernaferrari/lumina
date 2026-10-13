@@ -47,7 +47,7 @@ import com.lumina.ui.components.home.RdpMachineRow
 import com.lumina.ui.components.home.VncMachineRow
 import com.lumina.ui.components.home.computerGroupRow
 import com.lumina.ui.components.home.computerGroupRowPosition
-import com.lumina.ui.components.home.computerSearchDetail
+import com.lumina.ui.components.home.computerSearchEntry
 import com.lumina.ui.components.home.homeSearchShortcut
 import com.lumina.ui.components.session.ReceivedFilesHistoryDialog
 import com.lumina.ui.components.session.RecordingsHomeEntry
@@ -459,12 +459,7 @@ fun HomeScreen(
 
     if (showComputerSearch) {
         val entries = computers.map { host ->
-            ComputerSearchEntry(
-                "lumina:${host.id}",
-                host.displayName,
-                host.computerSearchDetail(),
-                onConnect = { connectFromHome(host) },
-            )
+            host.computerSearchEntry { connectFromHome(host) }
         } + state.vncMachines.map { machine ->
             ComputerSearchEntry(
                 "vnc:${machine.id}",

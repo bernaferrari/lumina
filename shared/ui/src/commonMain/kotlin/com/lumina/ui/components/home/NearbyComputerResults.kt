@@ -83,7 +83,7 @@ internal fun NearbyComputerResults(
                 LuminaChoiceRow(
                     host.displayName,
                     { onSelect(host.id) },
-                    icon = OmarchyHomeIcons.Computer,
+                    icon = host.homeDeviceIcon(),
                     detail = host.address,
                 )
             }

@@ -24,6 +24,7 @@ import com.lumina.ui.components.LuminaSearchField
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.res.*
 import com.lumina.ui.viewmodel.friendlyPlatformLabel
+import com.lumina.ui.viewmodel.isUnverifiedTailnetDevice
 import org.jetbrains.compose.resources.stringResource
 
 /** What a launcher entry is: a computer to connect to, an app action, or a theme to wear. */
@@ -43,6 +44,8 @@ internal data class ComputerSearchEntry(
     val swatch: com.lumina.ui.theme.OmarchyWebsiteTheme? = null,
     /** The theme Lumina is wearing now. */
     val current: Boolean = false,
+    /** A presence-only peer is a device, even though it shares the computer connection action. */
+    val kindLabel: String? = null,
     val onConnect: () -> Unit,
 )
 
@@ -65,8 +68,17 @@ internal fun RemoteHost.computerSearchDetail(): String {
         // Lumina is the default; only other protocols are worth naming.
         else -> null
     }
-    return listOfNotNull(service, friendlyPlatformLabel(platform), address?.takeIf { it.isNotBlank() }).joinToString(" · ")
+    return listOfNotNull(service, friendlyPlatformLabel(this), address?.takeIf { it.isNotBlank() }).joinToString(" · ")
 }
+
+internal fun RemoteHost.computerSearchEntry(onConnect: () -> Unit): ComputerSearchEntry = ComputerSearchEntry(
+    "lumina:$id",
+    displayName,
+    computerSearchDetail(),
+    icon = homeDeviceIcon(),
+    kindLabel = if (isUnverifiedTailnetDevice(this)) "Device" else null,
+    onConnect = onConnect,
+)
 
 @Composable
 internal fun ComputerSearchDialog(
@@ -155,7 +167,7 @@ internal fun ComputerSearchDialog(
                         title = entry.name,
                         highlight = query,
                         detail = entry.detail,
-                        trailing = when {
+                        trailing = entry.kindLabel ?: when {
                             entry.current -> "Current"
                             entry.kind == LauncherKind.Computer -> "Computer"
                             entry.kind == LauncherKind.Theme -> "Theme"

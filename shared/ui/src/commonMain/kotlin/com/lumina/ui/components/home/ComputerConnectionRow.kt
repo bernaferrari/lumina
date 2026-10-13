@@ -63,6 +63,7 @@ internal fun ComputerConnectionRow(
     onWake: (() -> Unit)? = null,
     desktopLayout: Boolean = false,
     editLabel: String = stringResource(Res.string.ux_edit_connection),
+    icon: ImageVector = OmarchyHomeIcons.Computer,
     extraActions: @Composable (dismiss: () -> Unit) -> Unit = {},
 ) {
     var menuOpen by remember { mutableStateOf(false) }
@@ -88,7 +89,7 @@ internal fun ComputerConnectionRow(
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Icon(
-                OmarchyHomeIcons.Computer,
+                icon,
                 null,
                 Modifier.size(20.dp),
                 tint = if (active) colors.primary else colors.onSurfaceVariant,

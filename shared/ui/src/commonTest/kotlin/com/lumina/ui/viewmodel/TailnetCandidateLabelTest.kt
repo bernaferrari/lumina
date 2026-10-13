@@ -30,6 +30,8 @@ class TailnetCandidateLabelTest {
         )
         assertTrue(isTailnetCandidate(candidate))
         assertEquals("On your tailnet", connectivityPathLabel(candidate))
+        assertTrue(isUnverifiedTailnetDevice(candidate))
+        assertEquals("Tailscale device", friendlyPlatformLabel(candidate))
     }
 
     @Test fun verifiedTailnetEndpointKeepsTheRouteLabel() {
@@ -45,11 +47,34 @@ class TailnetCandidateLabelTest {
         )
         assertFalse(isTailnetCandidate(verified))
         assertEquals("Over Tailscale", connectivityPathLabel(verified))
+        assertFalse(isUnverifiedTailnetDevice(verified))
+        assertEquals("Linux PC", friendlyPlatformLabel(verified))
+    }
+
+    @Test fun previouslyVerifiedOfflineDeviceRetainsItsKnownPlatform() {
+        val verified = host(
+            ConnectivityPath.TAILSCALE,
+            HostPresence.discovered(DiscoverySighting.TAILNET_PEER, HostRouteKind.TAILNET_UNKNOWN)
+                .verifiedOffline(1_700_000_000_000L),
+            address = "100.64.0.2",
+        ).copy(platform = Platform.ANDROID)
+        assertFalse(isUnverifiedTailnetDevice(verified))
+        assertEquals("Android phone", friendlyPlatformLabel(verified))
+    }
+
+    @Test fun offlineUnverifiedPeerStillDoesNotClaimAPlatform() {
+        val offline = host(
+            ConnectivityPath.TAILSCALE,
+            HostPresence(discoverySighting = DiscoverySighting.NOT_SIGHTED, routeKind = HostRouteKind.TAILNET_UNKNOWN),
+        )
+        assertTrue(isUnverifiedTailnetDevice(offline))
+        assertEquals("Tailscale device", friendlyPlatformLabel(offline))
     }
 
     @Test fun otherPathsAreNeverCandidates() {
         val lan = host(ConnectivityPath.MDNS, HostPresence.discovered(DiscoverySighting.MDNS, HostRouteKind.LAN))
         assertFalse(isTailnetCandidate(lan))
         assertEquals("On this network", connectivityPathLabel(lan))
+        assertEquals("Linux PC", friendlyPlatformLabel(lan))
     }
 }
