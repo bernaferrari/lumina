@@ -52,6 +52,34 @@ class SessionPerformanceOverlayTest {
         draw()
     }
 
+    @Test fun changingReadingsAndPressureCopyKeepsTheCardBoundsStable() {
+        var readings by mutableStateOf(emptyList<SessionPerformanceSample>())
+        val scene = ImageComposeScene(500, 600, Density(1f)) {
+            LuminaTheme { SessionPerformanceGraphs(readings, true, true, {}, Modifier.fillMaxSize()) }
+        }
+        try {
+            scene.draw()
+            val initial = scene.tag("session-performance-graphs").boundsInRoot
+            val reading = samples.single()
+            for ((label, sample) in listOf(
+                "Readings" to reading,
+                "Network pressure" to reading.copy(roundTripMs = 120.0),
+                "Encode pressure" to reading.copy(encodeMs = 30.0, frameBudgetMs = 16.0),
+                "Queue pressure" to reading.copy(queuedFrames = 2, queueCapacity = 2),
+                "Empty again" to SessionPerformanceSample(30_500),
+            )) {
+                readings = listOf(sample)
+                scene.draw()
+                assertEquals(initial, scene.tag("session-performance-graphs").boundsInRoot, "$label must not move or resize the card")
+            }
+            scene.action("About these readings").config[SemanticsActions.OnClick].action!!.invoke()
+            scene.draw()
+            assertTrue(scene.tag("session-performance-graphs").boundsInRoot.height > initial.height, "About expands only when requested")
+        } finally {
+            scene.close()
+        }
+    }
+
     @Test fun productionViewToggleIsOptionalAndPinnedVideoKeepsLocalGraphDrags() {
         var visible by mutableStateOf(false)
         var videoMounts = 0

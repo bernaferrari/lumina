@@ -231,6 +231,9 @@ internal fun SessionPerformanceGraphs(
                     observation,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    minLines = 2,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 4.dp, bottom = 6.dp),
                 )
                 if (about) {
