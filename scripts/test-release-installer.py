@@ -37,13 +37,15 @@ with tempfile.TemporaryDirectory(prefix='lumina-bootstrap-test-') as directory:
     marker = root / 'executed'
     os.environ['LUMINA_TEST_MARKER'] = str(marker)
 
-    def bundle(unsafe=False, missing=False):
+    def bundle(unsafe=False, missing=False, installer_exit=0):
         output = io.BytesIO()
         with tarfile.open(fileobj=output, mode='w:gz') as archive:
             entries = [('lumina-host/bin/lumina-host-agent', b'#!/bin/sh\nexit 0\n', 0o755)]
             if not missing:
                 entries.append(('lumina-host/omarchy/install-release.py',
-                                b'import os,pathlib\npathlib.Path(os.environ["LUMINA_TEST_MARKER"]).write_text("verified")\n', 0o644))
+                                ('import os,pathlib\npathlib.Path(os.environ["LUMINA_TEST_MARKER"]).write_text("verified")\n'
+                                 + ('print("Installed. Keyboard and mouse control need permission.")\nprint("Run: lumina-omarchy setup-input")\n' if installer_exit == 2 else '')
+                                 + f'raise SystemExit({installer_exit})\n').encode(), 0o644))
             if unsafe:
                 entries.append(('lumina-host/../escape', b'unsafe', 0o644))
             for name, data, mode in entries:
@@ -53,9 +55,9 @@ with tempfile.TemporaryDirectory(prefix='lumina-bootstrap-test-') as directory:
         return output.getvalue()
 
     def attempt(name, *, corrupt_signature=False, corrupt_bundle=False, unsafe=False,
-                missing=False, wrong_size=False, unsupported=False):
+                missing=False, wrong_size=False, unsupported=False, installer_exit=0):
         marker.unlink(missing_ok=True)
-        archive = bundle(unsafe, missing)
+        archive = bundle(unsafe, missing, installer_exit)
         artifact = {'name': 'lumina-host-linux-x86_64-1.2.3.tar.gz',
                     'url': 'https://github.com/bernaferrari/lumina/releases/download/v1.2.3/lumina-host-linux-x86_64-1.2.3.tar.gz',
                     'size': len(archive) + int(wrong_size), 'sha256': hashlib.sha256(archive).hexdigest()}
@@ -79,13 +81,25 @@ with tempfile.TemporaryDirectory(prefix='lumina-bootstrap-test-') as directory:
         namespace['download'] = download
         namespace['platform'].machine = lambda: 'unsupported' if unsupported else 'x86_64'
         try:
-            namespace['main']()
+            if name == 'needs input permission':
+                namespace['__name__'] = '__main__'
+                try:
+                    exec(compile(ast.Module(body=[bootstrap.body[-1]], type_ignores=[]), 'install.sh', 'exec'), namespace)
+                except SystemExit as status:
+                    assert status.code == 2, f'Expected actionable exit2, got {status.code!r}'
+                else:
+                    raise AssertionError('Bootstrap must preserve readiness exit2')
+                finally:
+                    namespace['__name__'] = 'bootstrap_test'
+            else:
+                namespace['main']()
         except (namespace['UpdateError'], ValueError, OSError):
             assert name != 'valid', name
         else:
-            assert name == 'valid', name
-        assert marker.exists() == (name == 'valid'), name
+            assert name in ('valid', 'needs input permission'), name
+        assert marker.exists() == (name in ('valid', 'needs input permission')), name
     attempt('valid')
+    attempt('needs input permission', installer_exit=2)
     attempt('signature', corrupt_signature=True)
     attempt('checksum', corrupt_bundle=True)
     attempt('size', wrong_size=True)

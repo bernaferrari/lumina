@@ -80,9 +80,25 @@ impl Default for Config {
         Self {
             nearby: true,
             audio: true,
-            arguments: vec![],
+            arguments: fresh_arguments(&[]),
         }
     }
+}
+
+fn fresh_arguments(requested: &[String]) -> Vec<String> {
+    let mut arguments = Vec::new();
+    // Release builds have a tested software H.264 baseline. Selecting an
+    // encoder explicitly still opts into that mode; loading a saved config
+    // never applies these defaults to an existing installation.
+    if cfg!(all(target_os = "linux", feature = "linux-software-h264")) {
+        for (option, value) in [("--codec", "h264"), ("--encoder", "cpu")] {
+            if !requested.iter().any(|argument| argument == option) {
+                arguments.extend([option.to_owned(), value.to_owned()]);
+            }
+        }
+    }
+    arguments.extend_from_slice(requested);
+    arguments
 }
 fn base() -> Result<PathBuf> {
     Ok(dirs::config_dir()
@@ -253,6 +269,7 @@ fn validate_arguments(arguments: &[String]) -> Result<()> {
         "--display",
         "--speed-preset",
         "--codec",
+        "--encoder",
         "--cursor-mode",
         "--on-disconnect",
         "--idle-timeout-minutes",
@@ -287,6 +304,23 @@ fn validate_arguments(arguments: &[String]) -> Result<()> {
     Ok(())
 }
 
+fn validate_host_arguments(arguments: &[String]) -> Result<()> {
+    validate_arguments(arguments)?;
+    let parsed = super::Args::try_parse_from(
+        std::iter::once("lumina-host-agent".to_owned()).chain(arguments.iter().cloned()),
+    )?;
+    if parsed.device_password.is_some()
+        || parsed.device_password_file.is_some()
+        || parsed.relay_device_token.is_some()
+        || parsed.companion_only
+        || parsed.sharing_state.is_some()
+        || parsed.no_nearby
+    {
+        bail!("Use managed sharing credentials and the nearby command; secret, companion, and internal options are not accepted here.");
+    }
+    Ok(())
+}
+
 pub fn dispatch() -> Result<bool> {
     let arguments: Vec<String> = std::env::args().collect();
     // `share` is the verb; `sharing` stays for installed services and older apps.
@@ -313,9 +347,9 @@ pub fn dispatch() -> Result<bool> {
     } else {
         None
     };
-    let mut config = match fs::read(base.join("config.json")) {
-        Ok(bytes) => serde_json::from_slice(&bytes)?,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Config::default(),
+    let (mut config, fresh) = match fs::read(base.join("config.json")) {
+        Ok(bytes) => (serde_json::from_slice(&bytes)?, false),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Config::default(), true),
         Err(e) => return Err(e.into()),
     };
     match cli.action {
@@ -374,23 +408,14 @@ pub fn dispatch() -> Result<bool> {
             }
             fs::create_dir_all(base.join("identity"))?;
             if !host_arguments.is_empty() {
-                // Parse before persisting so typos cannot leave a broken service configuration.
-                let mut test = vec!["lumina-host-agent".to_string()];
-                test.extend(host_arguments.clone());
-                validate_arguments(&host_arguments)?;
-                let parsed = super::Args::try_parse_from(test)?;
-                if parsed.device_password.is_some()
-                    || parsed.device_password_file.is_some()
-                    || parsed.relay_device_token.is_some()
-                    || parsed.companion_only
-                    || parsed.sharing_state.is_some()
-                    || parsed.no_nearby
-                {
-                    bail!("Use managed sharing credentials and the nearby command; secret, companion, and internal options are not accepted here.");
-                }
-                config.arguments = host_arguments;
+                config.arguments = if fresh {
+                    fresh_arguments(&host_arguments)
+                } else {
+                    host_arguments
+                };
             }
-            validate_arguments(&config.arguments)?;
+            // Parse before persisting so typos cannot leave a broken service configuration.
+            validate_host_arguments(&config.arguments)?;
             save(&base, &config)?;
             install(&base, &config)?;
             let vars: Vec<&str> = [
@@ -644,6 +669,78 @@ fn detect_pairing_address(port: u16) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(all(target_os = "linux", feature = "linux-software-h264"))]
+    fn fresh_release_sharing_uses_software_h264() {
+        let config = Config::default();
+        let arguments = host_arguments(&config, Path::new("/tmp/lumina"));
+        let parsed = crate::Args::try_parse_from(
+            std::iter::once("lumina-host-agent".to_owned()).chain(arguments),
+        )
+        .unwrap();
+        assert!(matches!(parsed.codec, crate::cli::HostCodec::H264));
+        assert_eq!(parsed.encoder, "cpu");
+        assert!(parsed.require_pairing);
+        assert_eq!(parsed.fps, 60);
+
+        // A first launch from the desktop may also specify picture settings.
+        let arguments = fresh_arguments(&["--fps".into(), "30".into()]);
+        let parsed = crate::Args::try_parse_from(
+            std::iter::once("lumina-host-agent".to_owned()).chain(arguments),
+        )
+        .unwrap();
+        assert!(matches!(parsed.codec, crate::cli::HostCodec::H264));
+        assert_eq!(parsed.encoder, "cpu");
+        assert_eq!(parsed.fps, 30);
+    }
+
+    #[test]
+    fn explicit_encoder_and_codec_are_preserved_on_first_start() {
+        let arguments = fresh_arguments(&[
+            "--codec".into(),
+            "h264".into(),
+            "--encoder".into(),
+            "auto".into(),
+        ]);
+        assert_eq!(arguments, vec!["--codec", "h264", "--encoder", "auto"]);
+    }
+
+    #[test]
+    fn existing_encoder_configuration_is_not_changed_by_new_defaults() {
+        for options in [
+            vec![],
+            vec!["--fps", "30"],
+            vec!["--codec", "h265", "--encoder", "gpu"],
+        ] {
+            let saved = serde_json::json!({"nearby":true, "audio":true, "arguments":options});
+            let loaded: Config = serde_json::from_value(saved).unwrap();
+            assert_eq!(loaded.arguments, options);
+            let rebuilt = host_arguments(&loaded, Path::new("/tmp/lumina"));
+            let parsed = crate::Args::try_parse_from(
+                std::iter::once("lumina-host-agent".to_owned()).chain(rebuilt),
+            )
+            .unwrap();
+            if options.is_empty() || options[0] == "--fps" {
+                assert!(matches!(parsed.codec, crate::cli::HostCodec::Av1));
+                assert_eq!(parsed.encoder, "auto");
+            } else {
+                assert!(matches!(parsed.codec, crate::cli::HostCodec::H265));
+                assert_eq!(parsed.encoder, "gpu");
+            }
+        }
+    }
+
+    #[test]
+    fn managed_encoder_options_are_typed_and_reject_invalid_values() {
+        for mode in ["cpu", "auto", "gpu"] {
+            assert!(validate_host_arguments(&["--encoder".into(), mode.into()]).is_ok());
+        }
+        assert!(validate_host_arguments(&["--encoder".into(), "legacy".into()]).is_err());
+        assert!(validate_host_arguments(&["--encoder".into()]).is_err());
+        assert!(validate_host_arguments(&["--codec".into(), "unknown".into()]).is_err());
+        assert!(validate_host_arguments(&["--identity-dir".into(), "/tmp/other".into()]).is_err());
+    }
     #[test]
     fn pairing_uses_the_configured_sharing_port() {
         assert_eq!(sharing_port(&[]), 4433);

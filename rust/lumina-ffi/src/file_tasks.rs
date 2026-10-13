@@ -892,10 +892,10 @@ struct DownloadPublicationNotifier {
 }
 #[cfg(unix)]
 impl DownloadPublicationNotifier {
-    fn notify(&self, task: &FileTask) {
-        if !task.transport.is_active() {
-            return;
-        }
+    fn notify(&self) {
+        // Accepted publication belongs to local storage after receipt acceptance.
+        // A network interruption must not hide its actual outcome from the UI.
+        // FileNotifications still checks live owner and callback custody before delivery.
         if let Some(notifications) = self.notifications.upgrade() {
             notifications.notify();
         }
@@ -929,7 +929,7 @@ fn finish_local_download(
         record.can_cancel = false;
     }
     task.changed.notify_all();
-    notifier.notify(&task);
+    notifier.notify();
 }
 
 fn unknown(id: &str, total: u64) -> FileTransferResponse {
@@ -1107,6 +1107,15 @@ mod tests {
             .open(SessionLease::new(72819), NativeTransportKind::Quic)
             .unwrap();
         let tasks = FileTasks::default();
+        struct Captured(Arc<(Mutex<Vec<LuminaFileTransfer>>, Condvar)>);
+        impl FileTransferCallback for Captured {
+            fn on_transfers_changed(&self, rows: Vec<LuminaFileTransfer>) {
+                *self.0 .0.lock() = rows;
+                self.0 .1.notify_all();
+            }
+        }
+        let snapshots = Arc::new((Mutex::new(Vec::new()), Condvar::new()));
+        tasks.set_callback(Arc::new(Captured(snapshots.clone())));
         let id = "accepted-actual-eof";
         let task = tasks
             .admit(
@@ -1148,11 +1157,32 @@ mod tests {
         let before = tasks.snapshot().remove(0);
         let cancelled = tasks.cancel(id);
         let after_cancel = tasks.snapshot().remove(0);
+        registry.close(&transport);
+        assert!(!transport.is_active());
         tasks.interrupt_transport(transport.generation());
         let after_interrupt = tasks.snapshot().remove(0);
         // Always unblock the real worker before assertions or fixture retirement.
         held.release();
         tasks.wait_terminal_for(&task, Duration::from_secs(1));
+        let deadline = std::time::Instant::now() + Duration::from_secs(1);
+        let mut latest = snapshots.0.lock();
+        while !latest
+            .iter()
+            .any(|row| row.transfer_id == id && row.state == State::Completed)
+        {
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            snapshots.1.wait_for(&mut latest, remaining);
+        }
+        assert!(
+            latest.iter().any(|row| row.transfer_id == id
+                && row.state == State::Completed
+                && row.received_file_token.is_some()),
+            "Accepted local completion must reach the live callback after transport interruption"
+        );
+        drop(latest);
         let completed = tasks.snapshot().remove(0);
         assert!(entered);
         assert_eq!(before.state, State::SavingReceivedFile);

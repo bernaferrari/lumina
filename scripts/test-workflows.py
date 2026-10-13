@@ -17,7 +17,7 @@ NAMES = [
     "test-package-desktop-invitations.py", "test-package-desktop.py",
     "test-package-native-cpu-host.py", "test-platform-resources.py",
     "test-setup-native-cpu.py", "test-setup-omarchy.py", "test-setup-sunshine-cpu.py",
-    "test-support-bundle.py",
+    "test-support-bundle.py", "test-previous-appcast.py", "test-release-installer.py",
 ]
 if sys.platform == "darwin":
     NAMES.append("test-macos-dmg-contents.py")

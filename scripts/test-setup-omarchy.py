@@ -7,6 +7,9 @@ import subprocess
 import tempfile
 
 script = Path(__file__).with_name("setup-omarchy.sh").resolve()
+release_version = subprocess.check_output(
+    ["bash", str(script.with_name("release-metadata.sh")), "--version-only"], text=True
+).strip()
 with tempfile.TemporaryDirectory(prefix="lumina-setup-") as directory:
     root = Path(directory)
     home = root / "Home's space $literal %value"
@@ -15,7 +18,7 @@ with tempfile.TemporaryDirectory(prefix="lumina-setup-") as directory:
     commands.mkdir()
     log = root / "calls"
     fake = commands / "host"
-    fake.write_text('#!/bin/bash\nif [[ "${1:-}" == "--version" ]]; then\n  printf "lumina-host-agent 0.1.0\\n"\n  exit 0\nfi\nprintf "host-export\\n" >> "$TEST_LOG"\n')
+    fake.write_text(f'#!/bin/bash\nif [[ "${{1:-}}" == "--version" ]]; then\n  printf "lumina-host-agent {release_version}\\n"\n  exit 0\nfi\nprintf "host-export\\n" >> "$TEST_LOG"\n')
     fake.chmod(0o755)
     systemctl = commands / "systemctl"
     systemctl.write_text(
@@ -58,6 +61,7 @@ with tempfile.TemporaryDirectory(prefix="lumina-setup-") as directory:
     metadata_path = home / ".config/lumina/install-metadata.json"
     metadata = json.loads(metadata_path.read_text())
     assert metadata["schema"] == "lumina.install-metadata/v1"
+    assert metadata["release_version"] == release_version
     assert metadata["binary"]["path"].endswith("/.local/bin/lumina-host-agent")
     assert metadata["trust"]["retained_on_update"] is True
     assert metadata["validation"]["signing"] == "unknown"
@@ -86,7 +90,7 @@ with tempfile.TemporaryDirectory(prefix="lumina-setup-") as directory:
     replacement.write_text(
         '#!/bin/bash\n'
         'if [[ "${1:-}" == "--version" ]]; then\n'
-        '  printf "lumina-host-agent 0.1.0\\n"\n'
+        f'  printf "lumina-host-agent {release_version}\\n"\n'
         '  exit 0\n'
         'fi\n'
         'printf "replacement-host\\n" >> "$TEST_LOG"\n'

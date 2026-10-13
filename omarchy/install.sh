@@ -143,12 +143,18 @@ def main():
         installer = bundle / 'omarchy/install-release.py'
         if not installer.is_file():
             raise UpdateError('The release installer is missing. Nothing was installed.')
-        subprocess.run(['python3', installer, '--bundle', bundle], check=True)
+        installed = subprocess.run(['python3', installer, '--bundle', bundle], check=False)
+        if installed.returncode not in (0, 2):
+            raise UpdateError('Installation did not finish. Follow the message above and try again.')
+        # 2 means installed, with an actionable input-permission step still required.
+        # Preserve that result and the installer's useful output without exposing a
+        # temporary command/path or falsely reporting a failed installation.
+        return installed.returncode
 
 
 if __name__ == '__main__':
     try:
-        main()
+        raise SystemExit(main())
     except (UpdateError, OSError, ValueError, subprocess.SubprocessError) as error:
         raise SystemExit(f'Lumina could not be installed: {error}')
 LUMINA_BOOTSTRAP

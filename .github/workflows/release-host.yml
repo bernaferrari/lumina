@@ -172,8 +172,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p previous-feed
-          gh release download --pattern 'appcast.xml*' --dir previous-feed || true
+          python3 scripts/fetch-previous-appcast.py --repository "$GITHUB_REPOSITORY" --output previous-feed
       - name: Sign release metadata
         env:
           RELEASE_VERSION: ${{ inputs.version }}
