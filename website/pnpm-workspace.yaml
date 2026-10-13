@@ -4,6 +4,7 @@ allowBuilds:
   sharp: true
   unrs-resolver: true
   msw: false
+  esbuild: true
 
 minimumReleaseAgeExclude:
   - '@types/node@26.6.5'

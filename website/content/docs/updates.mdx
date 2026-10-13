@@ -1,0 +1,47 @@
+---
+title: "Updates"
+description: "Keep Lumina current while protecting sessions and saved pairing."
+---
+
+## Where updates come from
+
+Lumina uses signed metadata and versioned packages from **GitHub Releases**. Public stable packages are being prepared; a draft release is not an update available to ordinary clients.
+
+Until publication, an update check may report that no updates are available. A private repository can also prevent a public download. Do not replace the installer with an unverified archive.
+
+## Linux host
+
+Open **Updates** in the Omarchy bar, or **Settings → Updates** in the desktop app.
+
+Automatic installation is **off by default**. When enabled, it waits until connections finish, including sessions with video off and file transfers. Pairing, the computer identity, and sharing settings are retained.
+
+If an update cannot start the new host, the updater restores the previous version. An older host installed before session protection existed may require you to turn sharing off once before its first update.
+
+From a terminal:
+
+```bash
+lumina-update check
+lumina-update status
+```
+
+Install an available verified update with:
+
+```bash
+lumina-update apply
+```
+
+## macOS app
+
+Published macOS apps use Sparkle for native update checks and an explicit install step. Active viewing or sharing sessions block installation. Settings and pairing are stored outside the application bundle.
+
+**Signed macOS publishing is pending.** Developer ID signing, notarization, and package verification must complete before public distribution. A locally built or Hot Reload app does not have the same release update flow.
+
+## Source builds
+
+A source build follows your checkout. Pulling code and rebuilding is a developer workflow, not a verified automatic update. Save your work and end sessions before replacing a running host.
+
+## If an update fails
+
+Read the update status, check connectivity to GitHub, and ensure there is enough disk space. Keep your existing installation and pairing data. Do not delete identity files as a troubleshooting step.
+
+The [release update guide](https://github.com/bernaferrari/lumina/blob/main/docs/updates.md) explains signing and publishing for maintainers.

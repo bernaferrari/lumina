@@ -1,10 +1,28 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
+@import "fumadocs-ui/css/neutral.css";
+@import "fumadocs-ui/css/preset.css";
 
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
+    --color-fd-background: var(--background);
+    --color-fd-foreground: var(--foreground);
+    --color-fd-muted: var(--muted);
+    --color-fd-muted-foreground: var(--muted-foreground);
+    --color-fd-popover: var(--popover);
+    --color-fd-popover-foreground: var(--popover-foreground);
+    --color-fd-card: var(--card);
+    --color-fd-card-foreground: var(--card-foreground);
+    --color-fd-border: var(--border);
+    --color-fd-primary: var(--primary);
+    --color-fd-primary-foreground: var(--primary-foreground);
+    --color-fd-secondary: var(--secondary);
+    --color-fd-secondary-foreground: var(--secondary-foreground);
+    --color-fd-accent: var(--accent);
+    --color-fd-accent-foreground: var(--accent-foreground);
+    --color-fd-ring: var(--ring);
     --font-heading: var(--font-mono);
     --font-sans: var(--font-sans);
     --color-sidebar-ring: var(--sidebar-ring);
@@ -103,4 +121,33 @@
   @media (prefers-reduced-motion: reduce) {
     html { scroll-behavior: auto; }
     }
+}
+/* Documentation uses the same Omarchy palette as the landing page. */
+.lumina-docs {
+  --fd-layout-width: 90rem;
+  --fd-page-width: 52rem;
+}
+.lumina-docs h1, .lumina-docs h2, .lumina-docs h3 {
+  font-family: var(--font-mono);
+  text-wrap: balance;
+  scroll-margin-top: 5rem;
+}
+.lumina-docs h1 { letter-spacing: -0.035em; }
+.lumina-docs .prose { line-height: 1.75; }
+.lumina-docs .prose img { max-height: 32rem; width: auto; object-fit: contain; margin-inline: auto; border: 1px solid var(--border); }
+.lumina-docs :focus-visible { outline: 2px solid var(--foreground); outline-offset: 3px; }
+.lumina-docs figure { border-radius: var(--radius); }
+.lumina-docs a, .lumina-docs button { -webkit-tap-highlight-color: transparent; }
+@media (prefers-reduced-motion: reduce) {
+  .lumina-docs *, [data-radix-popper-content-wrapper] * {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Navigation remains easy to hit without changing weight or shifting its label. */
+.lumina-docs #nd-sidebar a[data-active] { min-height: 2.5rem; }
+@media (pointer: coarse) {
+  .lumina-docs #nd-sidebar a[data-active],
+  .lumina-docs button, .lumina-docs a[role="button"] { min-height: 2.75rem; }
 }

@@ -1,0 +1,42 @@
+---
+title: "Networks & reconnecting"
+description: "Reach your computer at home or away, and recover when the connection changes."
+---
+
+## On the same network
+
+Turn sharing on at the host, then pair with its QR code. Nearby discovery can find computers on the local network when discovery is enabled.
+
+If discovery does not list it, use its pairing link or current address. Guest Wi-Fi and client isolation can prevent two devices on the same router from reaching each other.
+
+## Through Tailscale
+
+Connect both devices to your existing Tailscale network. Pair using the host's Tailscale address when it is available in the bar panel.
+
+Tailscale must be connected on both sides, and your access policy must allow the connection. A Tailscale interface with an address is not proof that it can reach the other device.
+
+You do not need a Lumina account for a direct connection. Lumina does not set up or administer your Tailscale network.
+
+## Outside those networks
+
+A Lumina ID requires a **self-hosted connection server**. There is no default hosted Lumina relay service. A hosted browser viewer also needs its appropriate gateway.
+
+Start with direct LAN or Tailscale connections. Operators can read the [distribution guide](https://github.com/bernaferrari/lumina/blob/main/docs/DISTRIBUTION.md#self-host-relay-operators) and [security boundaries](/docs/security) before exposing services.
+
+## If the app goes to the background
+
+Your OS may suspend a client in the background. When you return, wait for Lumina to recover the connection. If it does not recover, use **Reconnect** from the session menu.
+
+Held keys should be released when input loses focus. Do not continue typing into a disconnected session: those keystrokes cannot reliably reach the host.
+
+## If the network changes
+
+Switching Wi-Fi, losing signal, or enabling a VPN can change the route. Give the network time to become reachable, then reconnect. Pairing is saved separately from the live connection.
+
+If the computer is asleep or sharing is off, reconnect cannot wake or enable it. Check the host's bar panel first.
+
+## Improve a weak connection
+
+Try a lower bitrate or picture size in **Settings**. Use the controls with video off if you only need workspaces or commands. A wired host often gives a more predictable baseline.
+
+Corruption, frozen frames, or persistent delay should be investigated rather than accepted as normal low-bandwidth behavior. Follow [Troubleshooting](/docs/troubleshooting).

@@ -1,0 +1,72 @@
+# Release candidate checklist
+
+Qualify one identified package. A source test or subjective score is not a release
+result. Scope the first release to the Arch/Omarchy x86_64 native host and the
+viewer packages actually tested. Other platforms and protocols retain their limits.
+
+## Identify and freeze
+
+- [ ] Record source commit, canonical version, package filenames and SHA-256
+  hashes. Verify the running host executable matches the chosen binary.
+- [ ] Run `scripts/release-metadata.sh --check`. Bump the version before another
+  release; do not overwrite a published artifact.
+- [ ] Run focused tests for candidate changes, installer/updater safety checks
+  and `make docs-check`. Retain commands, outcomes and artifact identity.
+- [ ] Confirm CI actually ran. The current GitHub Actions billing block prevents
+  jobs starting; resolve it and rerun before claiming CI acceptance.
+
+## Fresh installation and pairing
+
+- [ ] Install the exact signed archive on a clean supported host without Rust.
+  Verify signature, size/hash checks and safe extraction.
+- [ ] Check missing input/capture permission guidance. Exercise the explicit
+  input setup action and session refresh; confirm clicks and typing afterwards.
+- [ ] Pair a new viewer, check identity, reconnect and revoke it. Confirm unpaired
+  and revoked devices cannot control the host.
+- [ ] Check a customized Omarchy menu through install, update and removal.
+  Existing entries and comments must survive.
+- [ ] Confirm fresh sharing uses the intended CPU H.264 profile; existing hosts
+  retain their selected profile and identity.
+
+## Daily-use journey
+
+- [ ] Repeat on each advertised viewer: pairing → controls without video → video
+  → typing → window/workspace actions → clipboard and file round trips.
+- [ ] Check latest live typing: no suggestions/autocorrect, Backspace, Enter,
+  paste, emoji, composition and representative Ctrl/Shift/Super shortcuts.
+  Compilation is not physical Android/iOS input acceptance.
+- [ ] Check precise clicks, hover, drag, scroll, cursor shape and local overlays.
+  Input must not leak through dialogs or stay held after disconnect.
+- [ ] Resize, rotate where applicable, background/resume, lock/unlock and sleep/wake.
+  Interrupt the route, restore it and time recovery. No silently frozen picture,
+  stuck input or duplicate transfer is acceptable.
+- [ ] Complete sustained use and retain resource/frame/reconnect evidence.
+  Prior short smokes do not establish the unverified full-duration result.
+- [ ] Check keyboard navigation, touch targets, screen-reader labels, font scaling
+  and reduced motion on the qualified packages.
+
+## Update and recovery
+
+- [ ] Authenticate an update, defer it during video/control-only/file sessions,
+  then install after the last connection ends.
+- [ ] Confirm certificate, trust store, wrapping key, grants and settings survive.
+  Reject tampering/downgrades; exercise rollback and interrupted-update recovery.
+- [ ] Check public update endpoints anonymously after publication. A private
+  repository or draft cannot satisfy that gate.
+- [ ] For macOS, require Developer ID, notarization, final package verification
+  and a real Sparkle update. Publishing stays gated until the owner supplies
+  credentials; ad-hoc/local packaging is not this result.
+
+## Publish the qualified scope
+
+- [ ] Keep the repository private and Linux candidate in draft until the owner
+  chooses public availability; that change is planned separately.
+- [ ] Publish immutable Linux archives and signed metadata together. Preserve
+  the previous macOS feed on later Linux-only releases.
+- [ ] Make README, landing page and product docs agree about availability,
+  supported platforms, permissions and limits. Remove claims without evidence.
+- [ ] Include concise release notes, installation/update guidance and a support path.
+
+Visibility, account billing and macOS distribution credentials are external gates.
+See [Distribution](DISTRIBUTION.md), [release updates](updates.md) and
+[capability evidence](CAPABILITY_EVIDENCE.md).

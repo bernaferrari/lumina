@@ -1,0 +1,72 @@
+---
+title: "Install the Omarchy host"
+description: "Put sharing and pairing in the bar of the computer you want to control."
+---
+
+## Choose your installation
+
+The native Lumina host provides video, input, and Omarchy controls. Sunshine is not required.
+
+The primary Linux host is **Omarchy with a logged-in Hyprland session**. The first versioned package targets **Arch/Omarchy on x86_64**. Other distributions, headless sessions, and login screens do not have the same validation coverage.
+
+**Public packages are not published yet.** The stable installer requires a published release; it will not silently build source if a package is unavailable. Until publication, use the source route if you have repository access.
+
+## Install a published package
+
+Once a stable Linux release is published, run this on the host:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/bernaferrari/lumina/main/omarchy/install.sh | bash
+```
+
+The installer verifies the signed release, installs the host and updater, adds Lumina to the bar and Omarchy menu, and checks prerequisites. It preserves an existing computer identity and paired devices.
+
+For a reinstall, turn sharing off first. Do not reinstall over a running session.
+
+## Install from source
+
+With repository access, clone Lumina and explicitly choose the developer route:
+
+```bash
+git clone https://github.com/bernaferrari/lumina.git
+cd lumina
+LUMINA_INSTALL_FROM_SOURCE=1 bash omarchy/install.sh
+```
+
+This builds the current source. It needs a working Rust toolchain and native build dependencies. Follow the installer output for packages and any remaining setup.
+
+## Enable keyboard and mouse
+
+If Lumina reports that remote input needs permission:
+
+```bash
+lumina-omarchy setup-input
+```
+
+Approve the administrator prompt if you want remote keyboard and mouse control. Then **log out and back in** so your user receives the new group membership, and check readiness:
+
+```bash
+lumina-omarchy check
+```
+
+This grants the dedicated `lumina-input` group access to the virtual input device. The regular installer does not silently broaden input permissions.
+
+## Open the bar panel
+
+Click the Lumina icon beside Tailscale. Turn sharing on, then show the pairing QR code to your other device. Right-clicking the bar icon toggles sharing.
+
+You can also use **Setup → Lumina** in the Omarchy menu. Sharing continues if you close the Linux app; use the sharing switch to stop it. The service belongs to your current graphical session and is not automatically enabled at login.
+
+Fresh managed installs use software H.264 by default. Hardware encoding is available where supported, but a compiled GPU backend does not mean every graphics device has been qualified. Start with the default before comparing modes.
+
+When UFW is installed, the integration scopes its firewall rules to private networks and Tailscale.
+
+## Remove the integration
+
+```bash
+lumina-omarchy remove
+```
+
+This stops sharing and removes the managed widget, menu entries, and firewall rules. It keeps the computer identity and paired devices in `~/.local/share/lumina`.
+
+For capture options and advanced diagnostics, see the [repository host guide](https://github.com/bernaferrari/lumina/blob/main/docs/omarchy-host.md).

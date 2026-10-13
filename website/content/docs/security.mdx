@@ -1,0 +1,46 @@
+---
+title: "Security & privacy"
+description: "Trust the computer, grant only the access needed, and keep invitations private."
+---
+
+## Direct native sessions
+
+Pairing pins the host computer's identity. Native sessions use authenticated encrypted connections; the security code helps you verify that you are approving the intended device and session.
+
+No Lumina account is required for a direct LAN or Tailscale connection. A self-hosted connection server is a separate deployment choice.
+
+## Access is a choice
+
+A host can require pairing and keep **Ask to connect** off. When requests are enabled, the owner decides whether to decline, permit viewing, or allow control.
+
+Viewing, input, clipboard, files, app launching, and administration are separate capabilities. Approving a basic control request does not grant every capability.
+
+See [Pairing & permissions](/docs/pairing) for the owner workflow.
+
+## Saved identity and credentials
+
+Lumina stores pairing and credentials outside the app package. Native saved credentials use platform-backed key storage where available. The Linux host trust store is encrypted and protected with restricted file permissions.
+
+Do not delete or copy identity files casually. They let a computer remain recognizable across reconnects and updates. Protect backups of them like credentials.
+
+## Invitations and logs
+
+A QR code or pairing link carries access information. Share it privately, rotate it when needed, and avoid posting it in screenshots or bug reports.
+
+When reporting a problem, remove pairing links, credentials, private addresses, filenames, and other personal content from logs or images. Keep the timing, error message, platform, and version that explain the failure.
+
+## File access
+
+Native file transfer is restricted by the sharing policy. Sensitive configuration and credential directories are excluded, and symlinks cannot escape allowed locations. File access still requires the appropriate session capability.
+
+## Browser and relay boundaries
+
+Browser viewers and gateways have different trust boundaries from native clients. A gateway can terminate browser-facing transport and may have access to data at that boundary. Do not describe every browser deployment as equivalent to a direct native session.
+
+Use the [repository security guide](https://github.com/bernaferrari/lumina/blob/main/docs/SECURITY.md) before exposing a gateway or connection server. Keep enrollment restricted to your own authorized hosts.
+
+## Report a vulnerability
+
+Use GitHub's [private security advisory form](https://github.com/bernaferrari/lumina/security/advisories/new) when repository access allows it. Do not publish credentials or exploitable details in a public issue.
+
+Lumina is MIT licensed. Third-party components retain their own licenses.

@@ -1,38 +1,56 @@
-# lumina website
+# Lumina website and documentation
 
-The marketing site for Lumina: Next.js 16, React 19, Tailwind 4, shadcn (base-ui,
-preset `b0`), TypeScript 7. Fully static; every page is prerendered.
+The landing page and user documentation share Lumina's Omarchy palettes. Fumadocs
+provides the responsive docs layout, search, headings, code copying, and navigation.
 
-```sh
-pnpm install
-pnpm dev            # http://localhost:3000
-pnpm build          # static production build (type-checks with TS 7's tsc)
-pnpm lint && pnpm typecheck
+```bash
+pnpm install --frozen-lockfile
+pnpm dev
 ```
 
-## Configuration
+Open `/` for the landing page or `/docs` for documentation. Pages live in
+`content/docs/*.mdx`; `meta.json` sets navigation order. Use absolute `/docs/...`
+links. The generated `.source` index is ignored and rebuilt on install/build.
 
-| Variable | Purpose |
-|---|---|
-| `NEXT_PUBLIC_SITE_URL` | Canonical origin for metadata, sitemap and Open Graph. |
-| `NEXT_PUBLIC_WEB_APP_URL` | The deployed browser viewer (`app/web`). Shows "Open in your browser" when set. |
+```bash
+pnpm lint
+pnpm typecheck
+pnpm build
+pnpm test:docs
+```
+
+`test:docs` starts a temporary production preview and checks rendered pages,
+Markdown exports, internal links and anchors, screenshots, search, 404s, and the
+sitemap. Set `LUMINA_DOCS_TEST_URL` to check an existing preview instead.
+
+Every document is available as `/docs/PAGE.md`; the overview uses
+`/docs/index.md`. The copy action uses the same statically generated Markdown.
+
+Set `NEXT_PUBLIC_SITE_URL` to the deployed canonical origin. The optional
+`NEXT_PUBLIC_WEB_APP_URL` points to a separately deployed browser viewer and
+controls whether the landing page shows its browser CTA.
+
+Before public downloads are published, keep the installation/availability copy
+accurate. The stable host installer requires a published signed package, and
+macOS publishing requires Developer ID signing and notarization. Publishing the
+website does not publish the app or change repository visibility.
 
 ## Themes and screenshots
 
-The page ships all 22 Omarchy themes (`lib/themes.ts`, mirrored from the app's
-`OmarchyWebsiteThemes.kt`). Press `t` / `Shift+t`, pick a card, or link to
-`/?theme=gruvbox`. App screenshots are real Compose renders captured in every
-theme, so they follow the visitor's choice.
+All 22 Omarchy palettes mirror the app's `OmarchyWebsiteThemes.kt`. Press `t` or
+`Shift+t`, use the theme controls, or share a link such as `/?theme=gruvbox`.
+The docs use the same palette, including matching syntax highlighting in light
+and dark themes. Screenshots are real Compose captures.
 
-After a UI change, re-record and sync them:
+After an app UI change, refresh the landing assets:
 
-```sh
+```bash
 ../docs/videos/lumina-launch/scripts/capture.sh
 python3 scripts/sync-shots.py
 ```
 
-## TypeScript 7
+## TypeScript tooling
 
-`@typescript/native` is TypeScript 7 and provides `tsc`. `typescript` is aliased
-to `@typescript/typescript6` only so typescript-eslint, which has no TS 7
-support yet, can load the TS 6 API, per Microsoft's side-by-side guidance.
+`@typescript/native` provides TypeScript 7's `tsc`. The `typescript` package is
+aliased to `@typescript/typescript6` so typescript-eslint can use its supported
+API. This keeps type checking and linting working together.

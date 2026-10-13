@@ -1,0 +1,42 @@
+---
+title: "Keyboard & mouse"
+description: "Type directly, use real shortcuts, and choose the pointer mode that fits your device."
+---
+
+## Type from your phone
+
+Open **Keyboard**, then tap **Type here**. Your device's keyboard opens and committed text goes directly to the remote application. There is no Send step.
+
+Lumina requests no autocorrect, suggestions, or automatic capitalization. Your keyboard provider controls its own behavior; if it still shows suggestions, check that keyboard's settings.
+
+Input being composed stays local until your keyboard commits it. This supports accents and emoji without inserting every intermediate edit into the remote app.
+
+![Lumina keyboard controls on a phone](/shots/phone-deck-keyboard.webp)
+
+## Use desktop keys
+
+The keyboard includes **Ctrl**, **Shift**, **Alt**, and **Super**, plus keys such as Escape, Tab, Enter, Backspace, and arrows.
+
+A selected modifier applies to the next key or chord. For example, select **Super**, then Space, to send **Super + Space** to the host. Use **Shift + arrow** to extend a selection.
+
+Switch between your device keyboard and Lumina's keyboard using the keyboard toggle. Close it with **×** when you are done.
+
+## Physical keyboard on desktop
+
+Click the remote picture before typing to give it focus. When a local dialog or text field is focused, typing belongs to that local control.
+
+When Lumina loses focus, it releases held remote keys so a modifier does not stay stuck. Some OS-reserved combinations stay on your own computer. **Ctrl + Alt + Enter** toggles the viewer's fullscreen mode; **Ctrl + Alt + End** sends the remote equivalent of Ctrl + Alt + Delete.
+
+## Pointer modes
+
+- **Touch** — interact with the place you tap in the remote picture.
+- **Trackpad** — move the remote pointer with relative gestures; useful for small targets, selection, and dragging.
+- **Desktop mouse** — move, click, drag, and scroll over the picture.
+
+Keep the remote application visible and check pointer alignment before dragging something important. Opening a local panel should not send a click or move to the remote computer.
+
+## If typing or clicks do nothing
+
+Check that the session has control permission and the host has virtual input access. A view-only session can show the screen without accepting keys. See [Input troubleshooting](/docs/troubleshooting#keyboard-or-mouse-does-not-work).
+
+For clipboard text and files, see [Files & clipboard](/docs/files).

@@ -35,6 +35,12 @@ The first release job builds **Arch/Omarchy x86_64** binaries. Other Linux
 distributions and architectures are not claimed to be compatible. The update
 manifest format also accommodates a future `linux-aarch64` artifact.
 
+A private repository or draft release cannot serve the anonymous update feed.
+Keep candidates in draft until the [release checklist](RELEASE_CHECKLIST.md) is
+complete and the owner chooses to make them public. A missing stable feed is
+reported as “No updates published yet”; it does not mean a candidate was tested
+or that a download is ready for everyone.
+
 Useful commands:
 
 ```bash

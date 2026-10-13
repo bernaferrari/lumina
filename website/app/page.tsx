@@ -1,6 +1,6 @@
 import Image from "next/image"
 import Link from "next/link"
-import { ArrowLeftRightIcon, ArrowRightIcon, GlobeIcon, GripIcon, KeyboardIcon } from "lucide-react"
+import { ArrowLeftRightIcon, ArrowRightIcon, BookOpenIcon, GlobeIcon, GripIcon, KeyboardIcon } from "lucide-react"
 
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion"
 import { Badge } from "@/components/ui/badge"
@@ -106,7 +106,7 @@ const faq = [
   },
   {
     q: "How does it get into my Omarchy bar?",
-    a: "Run the one-line installer from the Install section. It adds a Lumina widget next to Tailscale, Omarchy menu entries under Trigger \u203a Share \u203a Screen and Setup \u203a Lumina, and firewall rules for your own networks and Tailscale only. lumina-omarchy remove takes it all back out.",
+    a: "The Omarchy installer adds a widget beside Tailscale and entries in the Omarchy menu. It requires a published stable package; developers with repository access can explicitly choose a source build. The setup guide explains both routes and input permissions.",
   },
   {
     q: "Is it private? Do I need an account?",
@@ -118,7 +118,7 @@ const faq = [
   },
   {
     q: "Is it ready to use today?",
-    a: "Lumina is open source. Install the Omarchy host with the command below and build the viewer for your device. Versioned packages are distributed through GitHub Releases when published; app-store distribution is separate.",
+    a: "Public downloads are being prepared. The Linux release candidate is a draft, and signed macOS publishing is pending. If you have repository access, you can build and use Lumina today. The docs explain setup, supported platforms and what is available.",
   },
 ] as const
 
@@ -172,9 +172,12 @@ export default function Home() {
             <a href="#phone" className="hover:text-foreground">Phone</a>
             <a href="#install" className="hover:text-foreground">Install</a>
             <a href="#themes" className="hover:text-foreground">Themes</a>
-            <a href="#faq" className="hover:text-foreground">FAQ</a>
+            <Link href={site.docs} className="hover:text-foreground">Docs</Link>
           </div>
           <div className="flex items-center gap-1">
+            <Button variant="ghost" size="icon-sm" className="md:hidden" nativeButton={false} render={<Link href={site.docs} aria-label="Documentation" />}>
+              <BookOpenIcon className="size-4" />
+            </Button>
             <ThemeSwitcher />
             <Button variant="ghost" size="icon-sm" nativeButton={false} render={<a href={site.repo} aria-label="Lumina on GitHub" />}>
               <GitHubIcon className="size-4" />
@@ -189,7 +192,7 @@ export default function Home() {
           <div className="grid items-end gap-8 lg:grid-cols-12">
             <div className="lg:col-span-7">
               <Badge variant="outline" className="font-mono">
-                {site.status} · open source
+                {site.status}
               </Badge>
               <h1 className="mt-6 font-heading text-5xl font-bold tracking-tight text-balance sm:text-7xl">
                 Omarchy, <span className="text-primary">anywhere.</span>
@@ -380,14 +383,14 @@ export default function Home() {
               <Kicker>Lives in your bar</Kicker>
               <Heading>One command. Then it&apos;s in your bar.</Heading>
               <p className="mt-5 text-pretty text-muted-foreground">
-                Like Tailscale, Lumina becomes part of Omarchy. Paste this into a terminal on your Omarchy machine:
+                Like Tailscale, Lumina becomes part of Omarchy. The signed installer is ready for published Linux packages. Public downloads are being prepared; use the setup guide for the source route.
               </p>
               <div className="mt-6">
-                <Command label="Install, or update" lines={[site.installCommand]} />
+                <Command label="Once a stable Linux release is published" lines={[site.installCommand]} />
               </div>
               <ol className="mt-8 grid gap-3 sm:grid-cols-3">
                 {[
-                  ["Paste it", "It builds Lumina, checks your machine and sets up the bar."],
+                  ["Install it", "It verifies the package, checks your machine and sets up the bar."],
                   ["Click Lumina", "In the bar, beside Tailscale. Turn sharing on."],
                   ["Scan the code", "With Lumina on your phone. Confirm once; done."],
                 ].map(([title, body], index) => (
@@ -399,8 +402,8 @@ export default function Home() {
                 ))}
               </ol>
               <p className="mt-6 text-xs text-pretty text-muted-foreground">
-                No browser admin page, no certificate warning, no PIN to retype. It also adds Omarchy menu entries and
-                firewall rules for your own networks and Tailscale only.{" "}
+                No browser admin page, no certificate warning, no PIN to retype. It adds Omarchy menu entries and,
+                when UFW is installed, firewall rules for your own networks and Tailscale only.{" "}
                 <a href={site.installScript} className="underline underline-offset-4 hover:text-foreground">
                   Read the script
                 </a>
@@ -508,11 +511,11 @@ export default function Home() {
               <Kicker>Get started</Kicker>
               <Heading>Then connect from everything else.</Heading>
               <p className="mt-5 text-pretty text-muted-foreground">
-                Build the apps from source, or check GitHub Releases for published packages. There are no
-                store builds yet. One clone gives you all of them.
+                Public packages are being prepared. With repository access, build the apps from source.
+                Follow the docs for prerequisites, pairing, and your first connection.
               </p>
               <Button variant="link" className="mt-2 px-0" nativeButton={false} render={<a href={site.omarchyHostGuide} />}>
-                Read the Omarchy host guide
+                Open the setup guide
                 <ArrowRightIcon />
               </Button>
             </div>
@@ -522,7 +525,8 @@ export default function Home() {
                 lines={[
                   `git clone ${site.repo}.git && cd lumina`,
                   "# The desktop app (needs JDK 17)",
-                  "./gradlew :app:desktop:run",
+                  "SKIP_MOBILE=1 ./scripts/build-rust.sh debug",
+                  "./gradlew :app:desktop:run -Plumina.nativeProfile=debug --max-workers=2",
                   "# Or the Android app, or the browser app",
                   "make android",
                   "./scripts/demo-web.sh",
@@ -550,7 +554,7 @@ export default function Home() {
               Omarchy, <span className="text-primary">anywhere.</span>
             </p>
             <div className="flex flex-wrap gap-3">
-              <Button size="lg" nativeButton={false} render={<a href="#start" />}>
+              <Button size="lg" nativeButton={false} render={<Link href="/docs/getting-started" />}>
                 Get started
                 <ArrowRightIcon />
               </Button>
@@ -575,7 +579,7 @@ export default function Home() {
           <div className="flex gap-6 font-mono text-xs text-muted-foreground">
             <a href={site.repo} className="hover:text-foreground">GitHub</a>
             {site.webAppUrl && <a href={site.webAppUrl} className="hover:text-foreground">Web app</a>}
-            <a href={site.omarchyHostGuide} className="hover:text-foreground">Host guide</a>
+            <Link href={site.docs} className="hover:text-foreground">Docs</Link>
             <a href={site.competitorResearch} className="hover:text-foreground">Research</a>
           </div>
         </div>

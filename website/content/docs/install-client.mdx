@@ -1,0 +1,63 @@
+---
+title: "Get Lumina on your device"
+description: "Choose a client for your phone, tablet, or another computer."
+---
+
+## Current availability
+
+Public packages are being prepared. The Linux host candidate is still a draft. Signed macOS publishing is gated on distribution credentials, and app-store builds are not available yet.
+
+When packages are published, they will be listed in [GitHub Releases](https://github.com/bernaferrari/lumina/releases). A private repository or draft release may return **404** to people without access; that does not mean your computer is broken.
+
+If you already have repository access, the source routes below are available. See [Supported platforms](/docs/platforms) for the difference between an implementation and a validated release.
+
+## Desktop from source
+
+Use JDK 17 and the repository's pinned Rust toolchain. On macOS, install the native libraries first:
+
+```bash
+brew install dav1d libvpx opus pkg-config
+```
+
+Then build the native runtime and launch the app:
+
+```bash
+git clone https://github.com/bernaferrari/lumina.git
+cd lumina
+SKIP_MOBILE=1 ./scripts/build-rust.sh debug
+./gradlew :app:desktop:run -Plumina.nativeProfile=debug --max-workers=2
+```
+
+Linux and Windows need their platform build tools. The [contributor setup guide](https://github.com/bernaferrari/lumina/blob/main/docs/CONTRIBUTING.md#development-environment) lists them.
+
+## Android
+
+Install the Android SDK and NDK and follow the native prerequisites in the repository. From the checkout:
+
+```bash
+make android
+```
+
+Install the generated app on your device, then open **Add computer**. Keep generated APKs outside source control.
+
+## iPhone and iPad
+
+The native SwiftUI shell embeds the shared Compose app. With Xcode, CocoaPods, XcodeGen, and Rust iOS targets installed:
+
+```bash
+./scripts/build-ios-app.sh simulator
+```
+
+For your own device, build the device target, open the generated Xcode project, and choose your development team. Follow the [iOS app guide](https://github.com/bernaferrari/lumina/blob/main/app/ios/native/README.md) for signing and running.
+
+## Browser
+
+The repository contains an installable browser viewer. A hosted viewer or gateway must be deployed separately; this documentation site does not open a remote session itself.
+
+For a local development viewer:
+
+```bash
+./scripts/demo-web.sh
+```
+
+Browser connections have different trust boundaries from the native app. Read [Security](/docs/security) before exposing a gateway.

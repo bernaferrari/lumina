@@ -1,0 +1,21 @@
+{
+  "title": "Documentation",
+  "pages": [
+    "index",
+    "---Get started---",
+    "getting-started",
+    "install-host",
+    "install-client",
+    "pairing",
+    "---Use your desktop---",
+    "controls",
+    "keyboard",
+    "files",
+    "networks",
+    "updates",
+    "---Help & trust---",
+    "troubleshooting",
+    "platforms",
+    "security"
+  ]
+}

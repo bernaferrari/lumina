@@ -64,45 +64,36 @@ docker compose up --build                  # relay (HTTP :8080 · QUIC :4433)
 ./scripts/demo-web.sh                      # web viewer → http://127.0.0.1:8080
 ```
 
-### iOS (viewer framework — no in-repo app shell)
+### iOS application
 
-The repo ships **no Xcode project or Podfile**, so iOS cannot be launched from
-source alone; you integrate the produced frameworks into your own Xcode app.
-Two parallel artifacts exist:
+The in-repository SwiftUI shell embeds the shared Compose app. XcodeGen generates
+its Xcode project; the project and native binaries are ignored rather than stored
+as source. Use the [iOS application guide](../app/ios/native/README.md).
 
-1. **`Lumina` static framework** (`:app:ios`) — a Compose UI shell factory
-   only (`MainViewController()`); CI links it but nothing runs it.
-2. **The CocoaPods pair** (the intended Xcode consumption path):
-   [`shared/engine/lumina-ffi-ios/LuminaFfi.podspec`](../shared/engine/lumina-ffi-ios/LuminaFfi.podspec)
-   (Rust XCFramework + Swift media views such as `LuminaGpuVideoView`) and
-   [`shared/engine/LuminaEngine.podspec`](../shared/engine/LuminaEngine.podspec)
-   (Kotlin engine framework via a `syncFramework` script phase; depends on `LuminaFfi`).
+With Xcode, CocoaPods, XcodeGen and Rust iOS targets available:
 
 ```bash
-# 1. Rust XCFramework + Swift bindings → shared/engine/lumina-ffi-ios/Sources
-./scripts/build-rust-mobile.sh
-
-# 2. Required before the first `pod install` (the podspec's syncFramework
-#    phase needs a framework to exist)
-./gradlew :shared:engine:generateDummyFramework
-
-# 3. In your Xcode app's Podfile, reference both local pods:
-#    pod 'LuminaFfi', :path => '../shared/engine/lumina-ffi-ios'
-#    pod 'LuminaEngine', :path => '../shared/engine'
-pod install
+MOBILE_SCOPE=ios ./scripts/build-rust-mobile.sh debug
+./scripts/build-ios-app.sh simulator
+# Or an unsigned arm64 device build:
+./scripts/build-ios-app.sh device
 ```
 
-Then open the `.xcworkspace`, and:
+The build script checks native freshness, builds the shared framework, stages
+matching platform frameworks and builds the generated shell. To run on an iPhone
+or iPad, open the generated `app/ios/native/LuminaIOS.xcodeproj` in Xcode and select
+your development team. Keep signing credentials outside the repository.
 
-- **Simulator:** pick an iOS simulator destination and Run
-  (`xcrun simctl list devices available` to list them).
-- **Device:** select your device, set a signing team, and Run.
+CI is configured to link the shared framework, build the unsigned simulator app
+and run shared simulator tests. A configured job is not evidence it executed:
+check the candidate run's actual outcome. Local compilation does not establish
+physical-device acceptance or App Store distribution.
 
-In Swift, host the Compose UI with `MainViewController()` from the Kotlin
-framework, or embed the `LuminaGpuVideoView` media views directly. These last
-steps describe the intended flow from the podspecs; they are not exercised by
-any in-repo harness (CI only runs `:app:ios:linkDebugFrameworkIosSimulatorArm64`),
-so treat them as guidance rather than verified instructions.
+The local CocoaPods specifications remain available for framework integration:
+[`LuminaFfi.podspec`](../shared/engine/lumina-ffi-ios/LuminaFfi.podspec) and
+[`LuminaEngine.podspec`](../shared/engine/LuminaEngine.podspec). Building a separate
+app around those frameworks is optional; it is not necessary to launch the
+repository's iOS shell.
 
 ## UniFFI bindings
 

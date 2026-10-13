@@ -1,0 +1,40 @@
+---
+title: "Pairing & permissions"
+description: "Know which computer you trust and what a connecting device may do."
+---
+
+## Pair with an invitation
+
+On the host, open the Lumina bar panel, turn sharing on, and show the QR code. In the client, choose **Add computer** and scan it, or paste the `lumina://` pairing link.
+
+An invitation includes connection details and the host's pinned identity. Treat it as private access information: send it only to the person or device you want to connect.
+
+## Check the security code
+
+Before accepting first-time access, compare the code shown by Lumina with the one on the host. Match the complete code. If it differs, decline and make a fresh invitation from the computer you trust.
+
+The security code and a computer's network address do different jobs. Knowing the address does not establish its identity.
+
+## When someone asks to connect
+
+**Ask to connect** is optional. When enabled, an unpaired device can request access and the host owner chooses:
+
+- **View only** — see the screen.
+- **Allow control** — view, keyboard and mouse, and clipboard.
+- **Decline** — do not allow the session.
+
+An approved control request does not grant file transfer, app launching, or administration automatically. Those are separate capabilities.
+
+Approve a request only when you recognize the device and have checked its security code. A pairing invitation and owner-approved request are different ways to establish access; follow the flow shown on your device.
+
+## Use a saved computer
+
+Once paired, Lumina can reconnect using the saved identity. A changing LAN address does not mean the host is a different computer, but it may need an updated reachable address.
+
+If the host's identity changes unexpectedly, stop and verify it on the computer before trusting the replacement. Do not work around a mismatch by disabling verification.
+
+## Remove access
+
+Use **Forget** for the paired device in the host panel to revoke its saved authorization. Removing a computer from your client list removes your saved connection there; it is not the same as revoking a device on the host.
+
+Turn sharing off when you do not want the computer to accept sessions. For what is stored and protected, read [Security](/docs/security).

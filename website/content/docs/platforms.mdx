@@ -1,0 +1,39 @@
+---
+title: "Supported platforms"
+description: "Choose a setup with clear expectations about implementation and release coverage."
+---
+
+## The primary experience
+
+Lumina's primary host is **Omarchy running a logged-in Hyprland session**. Its workspaces, windows, and menu integration are built for that desktop.
+
+The first Linux release package targets **Arch/Omarchy x86_64**. Public release publication is pending. Other Linux distributions, compositors, headless sessions, and login-screen access need additional validation.
+
+## Implementations in the repository
+
+| Device | Share a screen | Connect to a computer | Distribution |
+| --- | --- | --- | --- |
+| Omarchy / Hyprland | Yes | Yes | Linux host candidate; source client |
+| macOS | Yes | Yes | Source; signed publishing pending |
+| Windows | Yes | Yes | Source; packaging coverage varies |
+| Android | Yes | Yes | Source; no store release yet |
+| iPhone / iPad | No | Yes | Source; development signing required |
+| Browser | No | Yes | Self-hosted viewer / development build |
+
+An implementation is not a claim that every feature has passed the same physical-device acceptance tests. Hardware encoders, OS permissions, audio, displays, and connection types have different coverage.
+
+## Native, Sunshine, VNC, and RDP
+
+The desktop app includes multiple connection paths. Native Lumina is the route for Omarchy's structured controls. Sunshine, VNC, and RDP depend on their own host services and protocol capabilities.
+
+Pairing, file transfer, audio, and menus are not interchangeable across protocols. A feature available in a native session may not exist in a VNC or RDP session.
+
+## macOS release baseline
+
+The initial packaged macOS target is **Apple silicon, macOS 13 or newer**. Signed and notarized publishing is gated. This does not promise an Intel package or a completed public update cycle.
+
+## Before relying on Lumina
+
+Try pairing, video, typing, clicking, file transfer if needed, and reconnect on your own devices. Keep a tested access route while evaluating it for unattended or critical work.
+
+For detailed technical evidence, see the [capability evidence](https://github.com/bernaferrari/lumina/blob/main/docs/CAPABILITY_EVIDENCE.md) and [architecture matrix](https://github.com/bernaferrari/lumina/blob/main/docs/ARCHITECTURE.md#6-platform-matrix).

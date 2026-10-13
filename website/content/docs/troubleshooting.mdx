@@ -1,0 +1,75 @@
+---
+title: "Troubleshooting"
+description: "Start with the smallest check that explains what you are seeing."
+---
+
+## The computer will not connect
+
+1. Check that the host is awake, logged in, and sharing is on.
+2. Confirm both devices can reach the same LAN or Tailscale network.
+3. Open the host's Lumina panel and use its current pairing link or address.
+4. If it is a saved computer, try **Reconnect** once the network is reachable.
+
+Nearby discovery can be blocked by guest Wi-Fi or network isolation. An entered address can still work when discovery does not.
+
+For Lumina IDs, check that your self-hosted connection server is configured. There is no default public relay.
+
+## Keyboard or mouse does not work
+
+Check whether the session is **view only**. On Omarchy, remote input also needs virtual input permission.
+
+On the host:
+
+```bash
+lumina-omarchy check
+```
+
+If it reports missing input permission, run the explicit setup, approve it, then log out and back in:
+
+```bash
+lumina-omarchy setup-input
+```
+
+In the client, focus the remote picture or **Type here** field. A local dialog should receive local input. Check permission before repeatedly clicking a frozen or disconnected screen.
+
+## Controls work but the screen is black
+
+The control connection and video are separate. Check that video is enabled, the host has a logged-in capture session, and its capture prerequisites pass:
+
+```bash
+lumina-host-agent doctor
+```
+
+A passing check means known prerequisites are present; it is not proof of a live screen session. If a lower quality profile works, record which profile fails. Avoid changing graphics drivers or compositor configuration just to retry a connection.
+
+## The picture is delayed or corrupt
+
+Try a lower bitrate or picture size in **Settings**, compare on the same network, and use a wired host when possible. Close other traffic-heavy tasks while making the comparison.
+
+Record the host/client versions, encoder mode, resolution, and whether the fault happens after backgrounding or reconnecting. Corrupt regions and long stalls are useful bug evidence; they are not an expected feature of low bandwidth.
+
+## File transfer fails
+
+Check file permission, the allowed destination, and free space on both devices. Sensitive or excluded directories cannot be used even by a device with file access.
+
+If the connection dropped, check the transfer status and destination before retrying. Keep the original until the received file is confirmed.
+
+## Installation says input still needs setup
+
+Installation can finish while keyboard and mouse prerequisites remain unresolved. Follow the explicit input setup above and re-run `lumina-omarchy check`. Do not read “installed” as “remote input verified.”
+
+## Download or update link returns 404
+
+The repository may be private, or the release may still be a draft. Public packages are being prepared. Use the source route only if you have access; do not bypass signature checks or substitute an unknown mirror.
+
+## Get useful diagnostics
+
+These commands inspect the host without changing your desktop:
+
+```bash
+lumina-host-agent doctor --json
+systemctl --user status lumina-sharing.service
+journalctl --user -u lumina-sharing.service -n 80 --no-pager
+```
+
+Report what you expected, what happened, the version and devices, and the shortest reproduction. Remove private information before sharing logs. For advanced capture details, use the [host guide](https://github.com/bernaferrari/lumina/blob/main/docs/omarchy-host.md).

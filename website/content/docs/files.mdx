@@ -1,0 +1,34 @@
+---
+title: "Files & clipboard"
+description: "Move a file or text between your devices within a trusted session."
+---
+
+## Check permission first
+
+File transfer and clipboard are separate permissions. A device may be allowed to control the screen without having file access. If a control-only approval does not enable files, that is expected.
+
+Use a paired session with the required permission before starting a transfer. Do not broaden access just to work around a confusing message.
+
+## Send a file
+
+Open the session's file transfer tool, choose a local file, and select a permitted destination on the remote computer. Follow the transfer status until Lumina reports completion.
+
+Keep the session connected while the transfer is active. Closing a dialog is not evidence that the file finished sending.
+
+## Get a remote file
+
+Browse the remote files available to your session and choose the file to download. Use your device's destination picker when requested.
+
+Lumina's native host does not expose the whole filesystem. Hidden configuration, credentials, sensitive application directories, and paths outside the allowed sharing policy are blocked. A symlink does not bypass those restrictions.
+
+## Copy text
+
+When clipboard access is allowed, use the clipboard controls to move text between the devices. Clipboard and live typing are useful for different tasks: live typing sends keys or committed text as you enter it; clipboard moves an existing block of text.
+
+Do not paste secrets into a computer you do not trust. The authenticated connection does not make the receiving application private.
+
+## Recover from an interrupted transfer
+
+Wait for the connection to recover, then check the transfer result and destination. Retry a failed transfer when Lumina offers it. Do not assume a disconnected transfer completed, and do not delete the original until you have checked the received file.
+
+A reconnect does not guarantee every interrupted operation can resume. Network conditions and the selected connection type matter. [Troubleshooting](/docs/troubleshooting#file-transfer-fails) covers permissions, paths, and available space.

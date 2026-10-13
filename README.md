@@ -62,6 +62,10 @@ Lumina to your Omarchy bar and menu. Click the bar icon to turn sharing on and
 show your pairing code. If setup needs attention, it explains the remaining step;
 `lumina-omarchy check` checks readiness again.
 
+This command needs a public repository and a published stable host release.
+While a candidate is still a draft, testers with repository access can use the
+explicit [source installation route](omarchy/README.md).
+
 See the [Omarchy setup guide](omarchy/README.md) for input permissions, firewall
 rules, removal and command-line controls. The [host guide](docs/omarchy-host.md)
 covers capture configuration and troubleshooting.
@@ -122,7 +126,7 @@ native host and viewer implementations for other platforms:
 Platform implementations have different validation and packaging coverage; this
 is not a claim of app-store availability. Other Linux compositors, login-screen
 and headless hosting need further validation. See the
-[platform matrix](docs/ARCHITECTURE.md#6-platform-matrix) and
+[distribution boundaries](docs/DISTRIBUTION.md) and
 [capability evidence](docs/CAPABILITY_EVIDENCE.md) for the supported scope.
 
 The desktop app also includes **VNC**, **RDP** and **Sunshine** connections.
@@ -188,3 +192,4 @@ Report vulnerabilities through the
 [noVNC](app/web/src/vendor/novnc-LICENSE.txt) and the packaged Sparkle framework.
 
 Release changes are recorded in the [changelog](docs/CHANGELOG.md).
+Maintainers use the [release checklist](docs/RELEASE_CHECKLIST.md) before publishing.

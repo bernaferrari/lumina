@@ -1,13 +1,14 @@
 # Distribution
 
-Lumina's supported first release targets an Omarchy sharing host and native
+Lumina's first release targets an Arch/Omarchy x86_64 sharing host and native
 viewers. Release assets are versioned on GitHub; host manifests are signed with
-the project's update key. Source builds and local packages remain available for
+the project's update key. A draft is a test candidate, not an anonymous download
+or a stable update. Source builds and local packages remain available for
 platforms whose distribution credentials are not configured.
 
 | Channel | Deliverable | Release gate |
 | --- | --- | --- |
-| **Omarchy host** | Versioned Linux archive and signed update manifest | Successful release build, public repository, clean-machine install check |
+| **Omarchy host** | Versioned Arch/Omarchy x86_64 archive and signed update manifest | Successful release build, public repository, published release, clean-machine install and session checks |
 | **macOS** | Developer ID signed and notarized `.dmg` | Distribution certificate and notarization credentials; publishing stays disabled until configured |
 | **Android** | APK, lint and release assembly in CI | Physical candidate acceptance and distribution signing |
 | **iOS** | SwiftUI shell with embedded shared native framework | Signed app packaging and device acceptance |
@@ -18,6 +19,7 @@ platforms whose distribution credentials are not configured.
 A passing source test is not evidence that a signed package or an off-site
 connection has been validated. The [changelog](CHANGELOG.md) distinguishes
 implemented changes from completed release gates.
+Use the [release checklist](RELEASE_CHECKLIST.md) to qualify a specific package.
 
 ## Self-host relay (operators)
 
@@ -69,7 +71,7 @@ In-app: **Share this computer** → host wizard → optional relay URL step → 
 Script `scripts/onboard-host.sh` remains for power users / scripted setups only
 (see also [`WAN_SOAK.md`](WAN_SOAK.md), which uses it as a manual soak option).
 
-## Unsigned desktop builds (P6 engineering)
+## Local desktop packages
 
 macOS bundle versions use `(major + 1).minor.patch`: for example, source
 `0.1.0-SNAPSHOT` packages as `1.1.0`, and source `1.0.0` packages as `2.0.0`.
@@ -174,15 +176,34 @@ the path came from a local build. Run its focused fixture test with:
 
 ## Omarchy host installer
 
-For the supported CPU beta, extract the matching
-`lumina-native-cpu-linux-ARCH-VERSION.tar.gz` and follow the
-[native CPU first-install instructions](native-cpu-engine.md#build-and-launch-on-linux).
-The mandatory launcher, CPU encoder checks, explicit private invitation and
-retained-update behavior are included. An isolated real Linux
+For normal Omarchy installation, use the signed stable package route:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/bernaferrari/lumina/main/omarchy/install.sh | bash
+```
+
+It requires a public repository and a published stable release. The installer
+verifies the update signature, exact archive size and checksum, and safe archive
+contents before running the bundled installer. It installs the host, bar and
+deferred updater; it never silently builds whatever source is on `main`.
+
+Installation keeps existing identities and device grants. A reinstall refuses to
+replace a running host. Missing input permissions produce an installed-but-not-ready
+result, with the explicit `lumina-omarchy setup-input` action. That action asks for
+administrator approval; log out and back in before checking readiness again.
+See [Omarchy setup](../omarchy/README.md) and [release updates](updates.md).
+
+For development before a stable release is public, testers with repository access
+can run `LUMINA_INSTALL_FROM_SOURCE=1 bash omarchy/install.sh` from their checkout.
+This is an explicit source build, not the release installer acceptance result.
+
+The older `lumina-native-cpu-linux-ARCH-VERSION.tar.gz` and
+`scripts/setup-omarchy.sh` routes remain separate developer/operator workflows.
+They manage different user services; do not layer them over the bar-managed host.
+Existing installations must use their own matching installer. The standalone
+CPU [installation guide](native-cpu-engine.md#build-and-launch-on-linux) and
 [enrollment/update proof](native-cpu-engine.md#standalone-enrollment-acceptance-2026-10-04)
-passed; signed distribution and authenticated first-viewer acceptance remain
-separate gates. The general `setup-omarchy.sh` developer workflow is not the
-supported CPU beta installation path.
+document that route without establishing acceptance of the newer stable package.
 
 ## Local operator/contributor checklist
 
@@ -205,11 +226,10 @@ The host `--doctor` command from [`omarchy-host.md`](omarchy-host.md) can inspec
 prerequisites inside the logged-in graphical session; a successful doctor
 check is not a remote-session acceptance result.
 
-The current known release limits are deliberately explicit: desktop Sunshine
-playback is implemented as a source-level bounded decoder/presenter path but
-has no live macOS/Windows/Linux acceptance evidence, iOS Sunshine audio has a
-bounded source-level PCM queue but no packaged or physical-device acceptance,
-the iOS XCFramework is not a distributable signed app, and the host/relay
-workflows are source/development paths. Use `CAPABILITY_EVIDENCE.md` and its JSON companion
+Native Omarchy streaming is independent of Sunshine. Sunshine interoperability,
+other Linux compositors, Windows packages and public relay operation require
+their own acceptance evidence. The iOS framework and unsigned app shell are not
+App Store distribution. Current physical-device, sustained-use and signed macOS
+update gates remain distinct from source tests. Use `CAPABILITY_EVIDENCE.md` and its JSON companion
 for the per-capability result vocabulary (`verified`, `partial`, `unsupported`,
 `unknown`).

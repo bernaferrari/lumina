@@ -10,7 +10,8 @@ export const site = {
   /** The deployed browser viewer (app/web). The site hides "Open in browser" until it is set. */
   webAppUrl: process.env.NEXT_PUBLIC_WEB_APP_URL?.replace(/\/$/, "") || null,
   repo: "https://github.com/bernaferrari/lumina",
-  omarchyHostGuide: "https://github.com/bernaferrari/lumina/blob/main/docs/omarchy-host.md",
+  docs: "/docs",
+  omarchyHostGuide: "/docs/install-host",
   competitorResearch: "https://github.com/bernaferrari/lumina/blob/main/docs/research/remote-desktop-competitors.md",
   installScript: "https://github.com/bernaferrari/lumina/blob/main/omarchy/install.sh",
   installCommand: "curl -fsSL https://raw.githubusercontent.com/bernaferrari/lumina/main/omarchy/install.sh | bash",
