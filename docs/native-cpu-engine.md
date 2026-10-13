@@ -5,10 +5,46 @@ of Sunshine. The Linux CPU host uses compositor-provided shared memory and
 source-built OpenH264. The Mac client can decode its H.264 access units through
 VideoToolbox and retain pixel buffers for direct presentation.
 
-This is an engineering milestone. The separate CPU host installer and native
-speaker audio have live acceptance evidence. Pairing and presentation in the
-shared UI, physical Android acceptance, and a matched comparison with Sunshine
-remain tracked under Beads epic `remote-jxip`.
+This document records bounded implementation and live-test evidence. Qualify a
+specific package with the [release checklist](RELEASE_CHECKLIST.md); short
+smokes do not establish sustained-use acceptance or a matched Sunshine comparison.
+
+## Desktop dogfood, 2026-10-13
+
+A Mac viewer was paired through the production UI after checking the current
+host fingerprint. An isolated Omarchy host used the same pinned identity and
+authorized grant, explicit CPU H.264, and a disposable graphical input fixture.
+The test process held no `/dev/dri` descriptors. Production sharing, Sunshine,
+and compositor configuration were not changed.
+
+The native runtime was built from `94828eb5`; the isolated host binary SHA-256
+was `207518d5095c1dc2aaaa11c15c01e06f8e1cc90b5f46dd83522f6c883bcd8840`.
+`NativeVisualInputAcceptanceTest` ran six inputs on each of two connections:
+four clicks, four key presses, and four scrolls. Every input was acknowledged
+in decoded counter pixels. The seven test cases passed with none skipped.
+After a seven-second video pause, a fresh decoded frame arrived in 197 ms.
+
+| Measured operation | Samples | Median | Maximum |
+| --- | ---: | ---: | ---: |
+| Click to decoded acknowledgment | 4 | 77 ms | 175 ms |
+| Key to decoded acknowledgment | 4 | 55 ms | 92 ms |
+| Scroll to decoded acknowledgment | 4 | 46 ms | 52 ms |
+| Desktop metadata round trip | 12 | 126 ms | 348 ms |
+
+Input timings include native send and pixel readback, not physical display
+scanout. The mostly static fixture is not a motion/FPS benchmark. Separately,
+Compose pointer clicks and its on-screen arrow key reached the fixture. This
+run does not qualify physical phone typing, foreground hardware shortcuts,
+unreliable-network recovery, or the full-duration gate.
+
+The subsequent `90cf3560` viewer and updated isolated CPU host
+(`1d7ee88e28c1e36078de0005cac8f3e18e910dc5901c40953bd81efab9cf80a9`)
+passed both `NativeFileTransferAcceptanceTest` cases. A 512 KiB upload/download
+round trip had confirmed completion and matching SHA-256 hashes; its receipt
+was still readable after disconnect. An intentionally invalid credential was
+rejected as `AuthFailed`, with no connected session. Only a disposable remote
+directory was used. This is a bounded transfer/authentication check, not a
+large-file interruption or updater acceptance result.
 
 ## Native route fallback
 

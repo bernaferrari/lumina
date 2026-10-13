@@ -154,6 +154,9 @@ internal fun SessionControlDeck(
     notificationContent: Boolean = false,
     onNotificationContentChange: (Boolean) -> Unit = {},
     onOpenSettings: () -> Unit = {},
+    performanceGraphsVisible: Boolean = false,
+    onPerformanceGraphsChange: ((Boolean) -> Unit)? = null,
+    performanceOverlay: (@Composable (Modifier) -> Unit)? = null,
     windowsPinned: Boolean = false,
     onWindowsPinnedChange: (Boolean) -> Unit = {},
     onWindowsDockingTransitionChange: (Boolean) -> Unit = {},
@@ -322,6 +325,7 @@ internal fun SessionControlDeck(
                         SideEffect { onWindowsDockingTransitionChange(dockingActive) }
                         var videoAreaTop by remember { mutableStateOf(if (immersive) 0.dp else 56.dp) }
                         var videoAreaHeight by remember { mutableStateOf((toolHeight - videoAreaTop).coerceAtLeast(0.dp)) }
+                        var statusOverlayHeight by remember { mutableStateOf(0.dp) }
                         val docking = windowDockingGeometry(dockingFraction, pinnedWidth, videoAreaTop, videoAreaHeight, immersive)
                         val showSidebar = sidebarShown &&
                             !pinnedWindows &&
@@ -377,7 +381,8 @@ internal fun SessionControlDeck(
                             },
                         ) {
                             Column(
-                                modifier = Modifier.align(Alignment.TopEnd).padding(top = 60.dp, end = 12.dp).zIndex(3f),
+                                modifier = Modifier.align(Alignment.TopEnd).padding(top = 60.dp, end = 12.dp).zIndex(3f)
+                                    .onGloballyPositioned { statusOverlayHeight = with(density) { it.size.height.toDp() } },
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                                 horizontalAlignment = Alignment.End,
                             ) {
@@ -636,6 +641,16 @@ internal fun SessionControlDeck(
                                             }
                                             Box {
                                                 val viewActions = buildList {
+                                                    onPerformanceGraphsChange?.let { change ->
+                                                        add(
+                                                            SessionMenuAction(
+                                                                "Performance graphs",
+                                                                selected = performanceGraphsVisible,
+                                                                id = "session-performance-toggle",
+                                                                onClick = { change(!performanceGraphsVisible) },
+                                                            ),
+                                                        )
+                                                    }
                                                     if (compactHeader) {
                                                         add(
                                                             SessionMenuAction(stringResource(Res.string.ui_full_screen_d15f88)) {
@@ -968,6 +983,26 @@ internal fun SessionControlDeck(
                                             }
                                         }
                                     }
+                                }
+                            }
+                            // Graphs share the actual remaining picture area. They never reserve video
+                            // space, cover a pinned/floating Windows panel, or take priority over tools.
+                            val graphTop = maxOf(videoAreaTop, if (statusOverlayHeight > 0.dp) 68.dp + statusOverlayHeight else 0.dp)
+                            val graphHeight = (videoAreaTop + videoAreaHeight - graphTop).coerceAtLeast(0.dp)
+                            if (performanceOverlay != null &&
+                                graphHeight >= 56.dp &&
+                                toolPage == null &&
+                                !pictureInPicture &&
+                                !paletteOpen &&
+                                snapshot?.locked != true
+                            ) {
+                                NativeVideoOverlay(Alignment.TopStart) {
+                                    performanceOverlay(
+                                        Modifier.padding(
+                                            start = maxOf(docking.reservedWidth, if (showSidebar) 312.dp else 0.dp),
+                                            top = graphTop,
+                                        ).fillMaxWidth().height(graphHeight),
+                                    )
                                 }
                             }
                             // Availability feedback overlays the picture; it never changes its size or input coordinates.

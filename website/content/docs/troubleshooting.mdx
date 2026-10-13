@@ -48,6 +48,12 @@ Try a lower bitrate or picture size in **Settings**, compare on the same network
 
 Record the host/client versions, encoder mode, resolution, and whether the fault happens after backgrounding or reconnecting. Corrupt regions and long stalls are useful bug evidence; they are not an expected feature of low bandwidth.
 
+### Check the performance readings
+
+Turn on **View → Performance graphs** while reproducing the delay. Compare **Display FPS · avg** or **Received FPS · avg**, **Network round-trip**, and **Frame age** over the last 30 seconds. **Encode** and **Queue** may provide additional observations when available.
+
+Low FPS on a static desktop is normal, and gaps or **—** mean no recent measurement. Frame age is a video-stage reading that can include clock differences, not end-to-end interaction delay. These readings do not establish a certain cause. Include the values and what you were doing in a bug report; see [Desktop controls](/docs/controls) for moving and closing the panel.
+
 ## File transfer fails
 
 Check file permission, the allowed destination, and free space on both devices. Sensitive or excluded directories cannot be used even by a device with file access.

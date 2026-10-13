@@ -337,6 +337,7 @@ internal object OmarchyHomeIcons {
     val Globe = svg("OmarchyGlobe", "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18 M3 12h18 M12 3c2.5 3 2.5 15 0 18 M12 3c-2.5 3-2.5 15 0 18")
     val Backspace = svg("OmarchyBackspace", "M9 5h11v14H9l-6-7z M12 9l6 6 M18 9l-6 6")
     val Drag = svg("OmarchyDrag", "M9 6h.01 M15 6h.01 M9 12h.01 M15 12h.01 M9 18h.01 M15 18h.01")
+    val Performance = svg("OmarchyPerformance", "M3 3v18h18 M6 15l4-6 4 3 5-7")
     val Square = svg("OmarchySquare", "M5 5h14v14H5z")
     val PictureInPicture = svg("OmarchyPip", "M3 5h18v14H3z M12 12h7v5h-7z")
     val Bulb = svg("OmarchyBulb", "M9 18h6 M10 21h4 M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z")

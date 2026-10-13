@@ -5,10 +5,14 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -52,6 +56,7 @@ import com.lumina.ui.components.session.SessionControlDeck
 import com.lumina.ui.components.session.SessionErrorOverlay
 import com.lumina.ui.components.session.SessionFileTransferTray
 import com.lumina.ui.components.session.SessionFloatingToolbar
+import com.lumina.ui.components.session.SessionPerformanceOverlay
 import com.lumina.ui.components.session.SessionPermissionDialog
 import com.lumina.ui.components.session.SessionQueueIndicator
 import com.lumina.ui.components.session.SessionTopOverlay
@@ -367,6 +372,7 @@ fun SessionScreen(
     var settingsOpen by remember(hostId) { mutableStateOf(false) }
     var comparisonOpen by remember(hostId) { mutableStateOf(false) }
     var transfersOpen by remember(hostId) { mutableStateOf(false) }
+    var performanceGraphsVisible by remember(hostId) { mutableStateOf(false) }
     var windowsPinned by remember(hostId) { mutableStateOf(false) }
     var windowsDocking by remember(hostId) { mutableStateOf(false) }
     LaunchedEffect(hostId, state.nativeVideoSession, state.viewportPreset, nativePictureSize, windowsPinned, windowsDocking) {
@@ -432,6 +438,20 @@ fun SessionScreen(
         onCancelAsk = { viewModel.cancelAskToConnect() },
     )
     if (overHome) return
+
+    val performanceOverlay: (@Composable (Modifier) -> Unit)? = if (performanceGraphsVisible) {
+        { modifier ->
+            SessionPerformanceOverlay(
+                metrics = viewModel.metricsFlow,
+                hostPerformance = state.companionSnapshot?.streamPerformance,
+                connected = connected,
+                onClose = { performanceGraphsVisible = false },
+                modifier = modifier,
+            )
+        }
+    } else {
+        null
+    }
 
     // Local completed files and interruption history outlive the remote connection.
     val fileTransferTray: @Composable (Modifier) -> Unit = { modifier ->
@@ -512,6 +532,9 @@ fun SessionScreen(
                             },
                             onWindowsDockingTransitionChange = { windowsDocking = it },
                             onOpenSettings = { settingsOpen = true },
+                            performanceGraphsVisible = performanceGraphsVisible,
+                            onPerformanceGraphsChange = { performanceGraphsVisible = it },
+                            performanceOverlay = performanceOverlay,
                             visible = state.companionDeckVisible || state.nativeVideoSession,
                             videoStalled = videoStalled,
                             videoOnly = state.sunshineOnly,
@@ -659,18 +682,30 @@ fun SessionScreen(
                                 onDiagnosticRetry = diagnosticRetry,
                                 onDiagnosticReconnect = { viewModel.retryConnect() },
                                 // Desktop: session tools live in the header; touch devices use the bottom dock.
-                                headerTools = if (!prefersOnScreenKeyboard) {
-                                    {
-                                        SessionFloatingToolbar(
-                                            state = state,
-                                            viewModel = viewModel,
-                                            pickFile = pickFile,
-                                            developerMode = config.features.developerMode,
-                                            placement = com.lumina.ui.components.SessionToolbarPlacement.Header,
-                                        )
+                                headerTools = {
+                                    Row {
+                                        if (!prefersOnScreenKeyboard) {
+                                            SessionFloatingToolbar(
+                                                state = state,
+                                                viewModel = viewModel,
+                                                pickFile = pickFile,
+                                                developerMode = config.features.developerMode,
+                                                placement = com.lumina.ui.components.SessionToolbarPlacement.Header,
+                                            )
+                                        }
+                                        IconButton(onClick = { performanceGraphsVisible = !performanceGraphsVisible }) {
+                                            Icon(
+                                                com.lumina.ui.components.home.OmarchyHomeIcons.Performance,
+                                                if (performanceGraphsVisible) "Hide performance graphs" else "Show performance graphs",
+                                                Modifier.size(19.dp),
+                                                tint = if (performanceGraphsVisible) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
+                                            )
+                                        }
                                     }
-                                } else {
-                                    null
                                 },
                                 modifier =
                                 Modifier
@@ -720,6 +755,7 @@ fun SessionScreen(
                         }
 
                         if (!sharedDeck) {
+                            performanceOverlay?.invoke(desktopViewport)
                             fileTransferTray(
                                 Modifier.align(Alignment.TopEnd).luminaSafeDrawingPadding().padding(
                                     top = headerHeight + 8.dp,
