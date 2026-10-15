@@ -53,6 +53,7 @@ import com.lumina.ui.components.LuminaChoiceRow
 import com.lumina.ui.components.LuminaDialogText
 import com.lumina.ui.components.LuminaToolSheet
 import com.lumina.ui.components.OmarchyTextButton
+import com.lumina.ui.platform.LrecFrameIndex
 import com.lumina.ui.platform.LrecTimedVideoFrame
 import com.lumina.ui.platform.SessionRecording
 import com.lumina.ui.platform.SessionRecordingLrecReader
@@ -69,11 +70,11 @@ private val PLAYBACK_SPEEDS = listOf(0.5f, 1f, 2f, 4f)
 /**
  * Full-screen modal that plays back a finished session recording.
  *
- * Recordings are stored as a sequence of encoded frames (LREC format). This player
- * decodes them on a background thread, then drives playback through the existing
+ * Recordings are stored as a sequence of raw frames (LREC format). This player
+ * indexes their headers and reads only the visible frame on a background thread, then drives playback through the existing
  * [VideoFrameRenderer] — advancing one frame at a time at the recorded inter-frame
  * cadence, scaled by the selected speed. The timeline scrubber, play/pause, and
- * 0.5×/1×/2×/4× speed controls operate on the same decoded frame list.
+ * 0.5×/1×/2×/4× speed controls operate on the same lightweight frame index.
  *
  * @param recordingDir Absolute path to the recording directory (`video.lrec`).
  * @param title Optional label shown in the player header.
@@ -83,15 +84,15 @@ private val PLAYBACK_SPEEDS = listOf(0.5f, 1f, 2f, 4f)
 @Composable
 fun SessionRecordingPlayer(recordingDir: String, onDismiss: () -> Unit, title: String = "Session recording") {
     val safePadding = rememberLuminaSafePadding()
-    var frames by remember { mutableStateOf<List<LrecTimedVideoFrame>?>(null) }
+    var frames by remember { mutableStateOf<List<LrecFrameIndex>?>(null) }
     var framesLoaded by remember { mutableStateOf(false) }
 
-    // Decode frames off the UI thread once per recording.
+    // Index headers off the UI thread without retaining the recorded pixel payloads.
     LaunchedEffect(recordingDir) {
         framesLoaded = false
         val decoded =
             withContext(Dispatchers.Default) {
-                SessionRecordingLrecReader.readTimedVideoFrames(recordingDir)
+                SessionRecordingLrecReader.indexVideoFrames(recordingDir)
             }
         frames = decoded
         framesLoaded = true
@@ -128,7 +129,7 @@ fun SessionRecordingPlayer(recordingDir: String, onDismiss: () -> Unit, title: S
                     !framesLoaded -> LoadingState()
                     frames == null -> ErrorState(message = stringResource(Res.string.ui_this_recording_could_not_be_read_d2a483))
                     frames.isNullOrEmpty() -> ErrorState(message = stringResource(Res.string.ui_this_recording_has_no_video_frames_ec161d))
-                    else -> PlayerBody(frames = frames!!, modifier = Modifier.fillMaxSize())
+                    else -> PlayerBody(recordingDir = recordingDir, frames = frames!!, modifier = Modifier.fillMaxSize())
                 }
             }
         }
@@ -136,7 +137,7 @@ fun SessionRecordingPlayer(recordingDir: String, onDismiss: () -> Unit, title: S
 }
 
 @Composable
-private fun PlayerBody(frames: List<LrecTimedVideoFrame>, modifier: Modifier = Modifier) {
+private fun PlayerBody(recordingDir: String, frames: List<LrecFrameIndex>, modifier: Modifier = Modifier) {
     val renderer = remember { VideoFrameRenderer() }
     var currentIndex by remember(frames) { mutableIntStateOf(0) }
     var isPlaying by remember(frames) { mutableStateOf(false) }
@@ -169,9 +170,16 @@ private fun PlayerBody(frames: List<LrecTimedVideoFrame>, modifier: Modifier = M
         currentIndex += 1
     }
 
+    var currentFrame by remember(recordingDir) { mutableStateOf<LrecTimedVideoFrame?>(null) }
+    LaunchedEffect(recordingDir, frames, currentIndex) {
+        currentFrame = withContext(Dispatchers.Default) {
+            SessionRecordingLrecReader.readIndexedVideoFrame(recordingDir, frames[currentIndex])
+        }
+    }
+
     val bitmap by remember(frames) {
         derivedStateOf {
-            val f = frames.getOrNull(currentIndex) ?: return@derivedStateOf null
+            val f = currentFrame ?: return@derivedStateOf null
             renderer.render(
                 VideoFrame(
                     width = f.width,
@@ -218,8 +226,8 @@ private fun PlayerBody(frames: List<LrecTimedVideoFrame>, modifier: Modifier = M
         Controls(
             currentIndex = currentIndex,
             lastIndex = lastIndex,
-            currentTimestampUs = frames[currentIndex].timestampUs,
-            totalTimestampUs = frames.last().timestampUs,
+            currentTimestampUs = frames[currentIndex].timestampUs - frames.first().timestampUs,
+            totalTimestampUs = frames.last().timestampUs - frames.first().timestampUs,
             isPlaying = isPlaying,
             speed = speed,
             onSeek = { index ->

@@ -13,6 +13,18 @@ impl super::InputBackend for InputInjector {
             Self::Wayland(backend) => backend.move_absolute(x, y, w, h),
         }
     }
+    fn move_on_output(
+        &mut self,
+        output: &str,
+        point: crate::output_mapping::InputPoint,
+    ) -> io::Result<()> {
+        match self {
+            Self::X11(backend) => {
+                backend.move_mouse(point.desktop_x, point.desktop_y, point.width, point.height)
+            }
+            Self::Wayland(backend) => backend.move_on_output(output, point),
+        }
+    }
     fn button(&mut self, button: u32, pressed: bool) -> io::Result<()> {
         match self {
             Self::X11(backend) => backend.button(button, pressed),

@@ -11,6 +11,8 @@ use tracing::warn;
 
 use crate::output_mapping;
 
+#[cfg(unix)]
+mod hyprland_pointer;
 #[cfg(test)]
 mod ownership_cleanup_tests;
 #[cfg(target_os = "linux")]
@@ -181,6 +183,10 @@ pub struct InputInjector {
 
 enum InputCommand {
     Move(i32, i32, u32, u32),
+    MoveOnOutput {
+        output: String,
+        point: output_mapping::InputPoint,
+    },
     Button(u32, bool),
     Scroll(i32, i32),
     Key(u32, bool),
@@ -280,18 +286,22 @@ impl InputQueue {
             return Err(self.status().unwrap_or(InputStatus::BackendStopped));
         }
 
-        if state.commands.len() < self.capacity {
-            state.commands.push_back(command);
-            self.wake.notify_one();
+        // Motion is the only lossy/coalescible command. Replacing the
+        // trailing motion preserves ordering across every key/button edge.
+        if matches!(
+            &command,
+            InputCommand::Move(..) | InputCommand::MoveOnOutput { .. }
+        ) && matches!(
+            state.commands.back(),
+            Some(InputCommand::Move(..) | InputCommand::MoveOnOutput { .. })
+        ) {
+            *state.commands.back_mut().expect("motion was just matched") = command;
             return Ok(());
         }
 
-        // Motion is the only lossy/coalescible command. Replacing the
-        // trailing motion preserves ordering across every key/button edge.
-        if matches!(&command, InputCommand::Move(..))
-            && matches!(state.commands.back(), Some(InputCommand::Move(..)))
-        {
-            *state.commands.back_mut().expect("motion was just matched") = command;
+        if state.commands.len() < self.capacity {
+            state.commands.push_back(command);
+            self.wake.notify_one();
             return Ok(());
         }
 
@@ -346,6 +356,13 @@ impl InputQueue {
 /// session's input owner.
 trait InputBackend {
     fn move_mouse(&mut self, x: i32, y: i32, width: u32, height: u32) -> std::io::Result<()>;
+    fn move_on_output(
+        &mut self,
+        _output: &str,
+        point: output_mapping::InputPoint,
+    ) -> std::io::Result<()> {
+        self.move_mouse(point.x, point.y, point.width, point.height)
+    }
     fn button(&mut self, button: u32, pressed: bool) -> std::io::Result<()>;
     fn scroll(&mut self, dx: i32, dy: i32) -> std::io::Result<()>;
     fn key(&mut self, code: u32, pressed: bool) -> std::io::Result<()>;
@@ -393,6 +410,9 @@ fn dispatch_backend_event<B: InputBackend>(
     match command {
         InputCommand::Move(x, y, w, h) => {
             event_write_outcome(unsupported_events, backend.move_mouse(x, y, w, h))
+        }
+        InputCommand::MoveOnOutput { output, point } => {
+            event_write_outcome(unsupported_events, backend.move_on_output(&output, point))
         }
         InputCommand::Button(button, pressed) => {
             event_write_outcome(unsupported_events, backend.button(button, pressed))
@@ -875,6 +895,9 @@ impl InputInjector {
             stream_height,
         )
         .or_else(|| {
+            if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
+                return None;
+            }
             output_mapping::legacy_mapping(
                 stream_width,
                 stream_height,
@@ -882,7 +905,8 @@ impl InputInjector {
                 display_height,
             )
         }) else {
-            return InputStatus::Ignored;
+            self.release_owner();
+            return InputStatus::StaleGeneration;
         };
         self.inject_input_with_mapping(json, &mapping)
     }
@@ -1052,6 +1076,10 @@ fn inject_input_with(
                 None => mapping.stream_to_input(x, y, expected_generation),
             };
             match point {
+                Ok(point) if mapping.compositor_geometry => enqueue(InputCommand::MoveOnOutput {
+                    output: mapping.identity.as_str().to_owned(),
+                    point,
+                }),
                 Ok(point) => enqueue(InputCommand::Move(
                     point.x,
                     point.y,
@@ -1511,7 +1539,7 @@ mod tests {
         let (events, observed) = std::sync::mpsc::channel();
         let (resume, gate) = std::sync::mpsc::channel();
         let owner = NativeOwner::start_with(
-            1,
+            8,
             move || MotionBackend {
                 events,
                 gate: Some(gate),

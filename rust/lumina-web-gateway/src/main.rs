@@ -378,10 +378,7 @@ async fn handle_client(
                             )
                         })
                 }
-                MSG_FILE_ACK => message
-                    .parse_file_ack()
-                    .ok()
-                    .map(|ack| ("file_ack", serde_json::to_value(ack).unwrap_or_default())),
+                MSG_FILE_ACK => file_ack_payload(&message).map(|ack| ("file_ack", ack)),
                 MSG_AUDIO_FRAME => message.parse_audio_frame().ok().and_then(|payload| {
                     let mut guard = audio_decoder.lock();
                     let needs_new = guard
@@ -523,6 +520,17 @@ fn origin_allowed(origin: &str, allowed_origins: &[String]) -> bool {
     matches!(host.as_deref(), Some("localhost" | "127.0.0.1" | "[::1]"))
 }
 
+fn file_ack_payload(message: &ControlMessage) -> Option<serde_json::Value> {
+    // Preserve receiver state: zero-byte acceptance is not completion. Legacy
+    // byte-count-only responses remain available to older hosts.
+    let payload: serde_json::Value = serde_json::from_slice(&message.payload).ok()?;
+    if payload.get("state").is_some() {
+        serde_json::to_value(message.parse_file_transfer_response().ok()?).ok()
+    } else {
+        serde_json::to_value(message.parse_file_ack().ok()?).ok()
+    }
+}
+
 fn constant_time_eq(left: &str, right: &str) -> bool {
     let left = left.as_bytes();
     let right = right.as_bytes();
@@ -545,8 +553,39 @@ async fn send_json<T: Serialize>(
 
 #[cfg(test)]
 mod tests {
-    use super::{origin_allowed, Args};
+    use super::{file_ack_payload, origin_allowed, Args};
     use clap::Parser;
+    use lumina_core::control::{ControlMessage, FileTransferResponse, FileTransferState};
+
+    #[test]
+    fn file_status_survives_gateway_translation_including_empty_files() {
+        for state in [FileTransferState::Accepted, FileTransferState::Completed] {
+            let response = FileTransferResponse {
+                transfer_id: "empty-upload".into(),
+                bytes_received: 0,
+                total_bytes: 0,
+                state,
+                error: None,
+            };
+            let payload =
+                file_ack_payload(&ControlMessage::file_transfer_response(&response)).unwrap();
+            assert_eq!(payload, serde_json::to_value(response).unwrap());
+        }
+        let legacy = ControlMessage::file_ack("old-host", 12);
+        assert_eq!(file_ack_payload(&legacy).unwrap()["bytes_received"], 12);
+    }
+
+    #[test]
+    fn malformed_status_cannot_be_downgraded_into_a_legacy_success() {
+        let message = ControlMessage::file_transfer_response(&FileTransferResponse {
+            transfer_id: "invalid-upload".into(),
+            bytes_received: 12,
+            total_bytes: 12,
+            state: FileTransferState::Accepted,
+            error: None,
+        });
+        assert!(file_ack_payload(&message).is_none());
+    }
 
     #[test]
     fn public_cli_accepts_a_private_pairing_file() {

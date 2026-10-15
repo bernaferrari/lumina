@@ -1,6 +1,6 @@
 //! One latest cursor snapshot shared by authenticated, negotiated viewers.
 use lumina_core::remote_cursor::RemoteCursorUpdate;
-use std::sync::{atomic::AtomicUsize, Arc, OnceLock};
+use std::sync::{Arc, OnceLock};
 use tokio::sync::watch;
 static CURSOR: OnceLock<watch::Sender<Option<RemoteCursorUpdate>>> = OnceLock::new();
 pub fn receiver() -> Option<watch::Receiver<Option<RemoteCursorUpdate>>> {
@@ -9,7 +9,7 @@ pub fn receiver() -> Option<watch::Receiver<Option<RemoteCursorUpdate>>> {
     // otherwise never receive the pointer. Until one arrives, viewers get a reset.
     CURSOR.get().map(watch::Sender::subscribe)
 }
-pub fn start(display: Arc<AtomicUsize>) {
+pub fn start(display: Arc<crate::display_selection::DisplaySelection>) {
     #[cfg(target_os = "linux")]
     {
         let (sender, _) = watch::channel(None);
@@ -17,11 +17,20 @@ pub fn start(display: Arc<AtomicUsize>) {
             return;
         }
         std::thread::spawn(move || loop {
-            let index = display.load(std::sync::atomic::Ordering::Acquire);
-            match lumina_capture::cursor::CursorCapture::new(index) {
+            let request = display.request();
+            let Some(output) = display.current_output() else {
+                sender.send_replace(None);
+                std::thread::sleep(std::time::Duration::from_millis(250));
+                continue;
+            };
+            match lumina_capture::cursor::CursorCapture::for_output(output.index, &output.name) {
                 Ok(mut capture) => {
                     tracing::info!("cursor metadata capture uses CPU shared memory");
-                    while display.load(std::sync::atomic::Ordering::Acquire) == index {
+                    while display.request().generation == request.generation
+                        && display.current_output().is_some_and(|current| {
+                            current.index == output.index && current.name == output.name
+                        })
+                    {
                         match capture.poll() {
                             Ok(Some(update)) => {
                                 if sender.borrow().is_none() {

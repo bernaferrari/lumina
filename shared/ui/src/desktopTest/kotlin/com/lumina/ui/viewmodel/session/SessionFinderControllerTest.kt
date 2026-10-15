@@ -156,14 +156,14 @@ class SessionFinderControllerTest {
         engine.entered("/old").await()
         val nextRequest = controller.openRemoteFinderPath("/next")
         engine.entered("/next").await()
-        controller.uploadToRemoteFinderDirectory("/tmp/photo.png").join()
+        controller.uploadSelectedFile(controller.beginFileUploadSelection(), "/tmp/photo.png").join()
         assertEquals(emptyList(), engine.uploads)
         next.complete(Result.success(RemoteDirectoryListing(currentPath = "/next")))
         nextRequest.join()
         old.complete(Result.success(RemoteDirectoryListing(currentPath = "/old")))
         oldRequest.join()
         assertEquals("/next", host.container.stateFlow.value.finderListing?.currentPath)
-        controller.uploadToRemoteFinderDirectory("/tmp/photo.png").join()
+        controller.uploadSelectedFile(controller.beginFileUploadSelection(), "/tmp/photo.png").join()
         assertEquals(listOf("/next"), engine.uploads)
         val late = CompletableDeferred<Result<RemoteDirectoryListing>>()
         engine.reads["/closed"] = late
@@ -225,7 +225,7 @@ class SessionFinderControllerTest {
             )
             val upload = CompletableDeferred<Result<FileTransferHandle>>()
             engine.uploadReply = upload
-            val uploading = controller.uploadToRemoteFinderDirectory("/tmp/photo.png")
+            val uploading = controller.uploadSelectedFile(controller.beginFileUploadSelection(), "/tmp/photo.png")
             engine.uploadEntered.await()
             upload.complete(Result.failure(error))
             uploading.join()
@@ -347,7 +347,7 @@ class SessionFinderControllerTest {
             val reply = CompletableDeferred<Result<FileTransferHandle>>()
             val pending = if (upload) {
                 original.uploadReply = reply
-                controller.uploadToRemoteFinderDirectory(localPath)
+                controller.uploadSelectedFile(controller.beginFileUploadSelection(), localPath)
             } else {
                 original.downloadReply = reply
                 controller.downloadRemoteFinderFile(RemoteFileEntry("notes.txt", "/current/notes.txt", false, 4096))
@@ -418,6 +418,55 @@ class SessionFinderControllerTest {
         assertEquals(listOf(entry.path), engine.folderDownloads)
         assertEquals("/dest", host.container.stateFlow.value.finderListing?.currentPath)
         assertEquals(listOf("/dest"), engine.reads.keys.toList(), "Folder download cannot navigate into its source")
+    }
+
+    @Test fun filePickerCannotRedirectStagedSourceAcrossNavigationConnectionOrComputer() = runTest {
+        val scratch = Files.createTempDirectory("finder-picker-owner").toString().toPath()
+        val fs = FileSystem.SYSTEM
+        try {
+            for (replacement in listOf("directory", "generation", "computer")) {
+                val host = Host(backgroundScope)
+                val original = Engine()
+                var current: ProtocolEngine = original
+                val logger = InteractionLogger(
+                    JsonlEventLogWriter("unused-test-events.jsonl"),
+                    FakeConfigRepository(LuminaConfig()),
+                    DefaultPluginEventBus(),
+                    backgroundScope,
+                )
+                val io = SessionRemoteIo()
+                val controller = SessionFinderController(host, backgroundScope, io, logger) { current }
+                original.reads["/dest"] = CompletableDeferred(Result.success(RemoteDirectoryListing(currentPath = "/dest")))
+                original.reads["/elsewhere"] = CompletableDeferred(Result.success(RemoteDirectoryListing(currentPath = "/elsewhere")))
+                controller.openRemoteFinderPath("/dest").join()
+                val selected = kotlin.test.assertNotNull(controller.beginFileUploadSelection())
+                val path = stageTransfer("upload", "selected.txt", scratch) { fs.write(it) { writeUtf8("private source") } }.getOrThrow()
+                when (replacement) {
+                    "directory" -> controller.openRemoteFinderPath("/elsewhere").join()
+                    "generation" -> original.generation++
+                    "computer" -> current = Engine()
+                }
+                controller.uploadSelectedFile(selected, path).join()
+                assertTrue(original.uploads.isEmpty())
+                assertTrue((current as Engine).uploads.isEmpty())
+                assertFalse(fs.exists(path.toPath()), "A rejected picker source must be released")
+                io.retireEngine(original)
+                io.retireEngine(current)
+            }
+        } finally {
+            fs.deleteRecursively(scratch)
+        }
+    }
+
+    @Test fun selectedFileUsesOnlyTheCapturedDirectoryAndOwner() = runTest {
+        val host = Host(backgroundScope)
+        val engine = Engine()
+        val controller = controller(host, engine, backgroundScope)
+        engine.reads["/dest"] = CompletableDeferred(Result.success(RemoteDirectoryListing(currentPath = "/dest")))
+        controller.openRemoteFinderPath("/dest").join()
+        val selected = kotlin.test.assertNotNull(controller.beginFileUploadSelection())
+        controller.uploadSelectedFile(selected, "/chosen/notes.txt").join()
+        assertEquals(listOf("/dest"), engine.uploads)
     }
 
     @Test fun folderPickerCannotRedirectSelectionAcrossConnectionGenerationOrComputer() = runTest {

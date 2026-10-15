@@ -1,6 +1,6 @@
 //! Viewer-owned configuration, encoder, keyframe requests and media lifetime.
 use std::sync::{
-    atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
     Arc,
 };
 use tokio::sync::broadcast;
@@ -14,7 +14,7 @@ use lumina_encode::video::{EncodedVideoFrame, EncoderPreference};
 
 pub(crate) struct ViewerVideoFactory {
     pub capture: Arc<CaptureFanout>,
-    pub display: Arc<AtomicUsize>,
+    pub display: Arc<crate::display_selection::DisplaySelection>,
     pub defaults: (u32, u32, u32, u32),
     pub codec: VideoCodec,
     pub speed: u8,

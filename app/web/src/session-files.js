@@ -19,9 +19,8 @@ import {
  *
  * @param {{
  *   getEls: () => object,
- *   getState: () => object,
  *   getSessionUi: () => object,
- *   sendControlFrameDrained: (buffer: ArrayBuffer) => Promise<boolean>,
+ *   captureTransport: () => { isCurrent: () => boolean, sendDrained: (buffer: ArrayBuffer, stillActive: () => boolean) => Promise<boolean> },
  *   setStatus: (text: string, tone?: string) => void,
  * }} deps Injected session dependencies.
  * @returns {{
@@ -32,16 +31,18 @@ import {
  *   handleFileAck: (ack: object) => void,
  *   finishIncomingDownload: (transferId: string, incoming: object) => void,
  *   uploadSelectedFile: (file: File) => Promise<void>,
+ *   uploadSelectedFiles: (files: Iterable<File>) => Promise<void>,
  * }}
  */
 export function createSessionFiles({
   getEls,
-  getState,
   getSessionUi,
-  sendControlFrameDrained,
+  captureTransport,
   setStatus,
 }) {
   let nextTransferId = 1;
+  let generation = 0;
+  let statusRevision = 0;
 
   /**
    * Show or clear the file-status line (hidden when `text` is empty).
@@ -50,6 +51,7 @@ export function createSessionFiles({
    * @returns {void}
    */
   function updateFileStatus(text) {
+    statusRevision += 1;
     const els = getEls();
     if (!els.fileStatus) return;
     els.fileStatus.hidden = !text;
@@ -63,10 +65,18 @@ export function createSessionFiles({
    * @returns {void}
    */
   function clearFileTransfers() {
+    generation += 1;
     const sessionUi = getSessionUi();
     sessionUi.fileTransfers.clear();
     sessionUi.incomingFiles.clear();
     updateFileStatus("");
+  }
+
+  function clearStatusLater() {
+    const revision = statusRevision;
+    window.setTimeout(() => {
+      if (statusRevision === revision) updateFileStatus("");
+    }, 4000);
   }
 
   /**
@@ -119,7 +129,7 @@ export function createSessionFiles({
     URL.revokeObjectURL(url);
     sessionUi.incomingFiles.delete(transferId);
     updateFileStatus(`Saved ${incoming.fileName}`);
-    window.setTimeout(() => updateFileStatus(""), 4000);
+    clearStatusLater();
   }
 
   /**
@@ -158,26 +168,46 @@ export function createSessionFiles({
   }
 
   /**
-   * Apply a host ACK for an upload, update progress, and finalise when the
-   * acknowledged bytes reach the total.
+   * Apply receiver status. An accepted/progress response is not completion,
+   * including the zero-byte case where every response has the same byte count.
    *
-   * @param {{ transfer_id?: string, bytes_received?: number }} ack Ack descriptor.
+   * @param {{ transfer_id?: string, bytes_received?: number, total_bytes?: number, state?: string, error?: string }} ack Ack descriptor.
    * @returns {void}
    */
   function handleFileAck(ack) {
     const sessionUi = getSessionUi();
     const transfer = sessionUi.fileTransfers.get(ack.transfer_id);
     if (!transfer) return;
-    transfer.sent = Number(ack.bytes_received ?? transfer.sent);
+    const received = Number(ack.bytes_received ?? transfer.sent);
+    if (!Number.isSafeInteger(received) || received < transfer.sent || received > transfer.totalBytes) return;
+    if (ack.total_bytes !== undefined && Number(ack.total_bytes) !== transfer.totalBytes) return;
+    transfer.sent = received;
+    if (ack.state === "failed" || ack.state === "cancelled") {
+      sessionUi.fileTransfers.delete(ack.transfer_id);
+      updateFileStatus(ack.state === "cancelled" ? `Cancelled ${transfer.fileName}` : `Couldn’t send ${transfer.fileName}`);
+      return;
+    }
     const pct = transfer.totalBytes
       ? Math.round((transfer.sent / transfer.totalBytes) * 100)
       : 0;
     updateFileStatus(`Sending ${transfer.fileName} · ${pct}%`);
-    if (transfer.sent >= transfer.totalBytes) {
+    const completed = ack.state === "completed" && transfer.sent === transfer.totalBytes;
+    // Older hosts report only bytes. A nonempty upload can use that legacy
+    // confirmation after EOF, but zero bytes alone cannot prove completion.
+    const legacyCompleted = ack.state === undefined && transfer.totalBytes > 0
+      && transfer.eofSent && transfer.sent === transfer.totalBytes;
+    if (completed || legacyCompleted) {
       sessionUi.fileTransfers.delete(ack.transfer_id);
       updateFileStatus(`Sent ${transfer.fileName}`);
-      window.setTimeout(() => updateFileStatus(""), 4000);
+      clearStatusLater();
     }
+  }
+
+  function captureUploadOwner() {
+    const owner = captureTransport();
+    const startedGeneration = generation;
+    const isCurrent = () => generation === startedGeneration && owner.isCurrent();
+    return { owner, isCurrent };
   }
 
   /**
@@ -192,18 +222,40 @@ export function createSessionFiles({
    */
   async function uploadSelectedFile(file) {
     if (!file) return;
-    const state = getState();
-    const canTransfer =
-      (state.transport === "relay" && state.webrtc) ||
-      (state.transport === "gateway" && state.socket?.readyState === WebSocket.OPEN);
-    if (!canTransfer) {
+    await uploadFile(file, captureUploadOwner());
+  }
+
+  // A multi-file gesture belongs to the computer selected at the time of the
+  // gesture. Never let its remaining files acquire a replacement session.
+  async function uploadSelectedFiles(files) {
+    const batch = captureUploadOwner();
+    if (!batch.isCurrent()) {
+      setStatus("Connect to a host before sending files", "error");
+      return;
+    }
+    for (const file of files) {
+      if (!batch.isCurrent()) return;
+      await uploadFile(file, batch);
+    }
+  }
+
+  async function uploadFile(file, { owner, isCurrent }) {
+    if (!file) return;
+    if (!isCurrent()) {
       setStatus("Connect to a host before sending files", "error");
       return;
     }
 
     const transferId = `xfer_${nextTransferId}`;
     nextTransferId += 1;
-    const buffer = await file.arrayBuffer();
+    let buffer;
+    try {
+      buffer = await file.arrayBuffer();
+    } catch {
+      if (isCurrent()) setStatus("Could not read the selected file", "error");
+      return;
+    }
+    if (!isCurrent()) return;
     const bytes = new Uint8Array(buffer);
     const start = {
       transfer_id: transferId,
@@ -212,23 +264,34 @@ export function createSessionFiles({
       direction: "UPLOAD",
     };
 
-    if (!(await sendControlFrameDrained(encodeControlFileStart(start)))) {
-      setStatus("Could not start file transfer", "error");
+    handleFileStart(start);
+    const transfer = getSessionUi().fileTransfers.get(transferId);
+    const isActive = () => isCurrent() && getSessionUi().fileTransfers.get(transferId) === transfer;
+    if (!(await owner.sendDrained(encodeControlFileStart(start), isActive))) {
+      if (isActive()) {
+        getSessionUi().fileTransfers.delete(transferId);
+        updateFileStatus(`Couldn’t send ${file.name}`);
+        setStatus("Could not start file transfer", "error");
+      }
       return;
     }
-
-    handleFileStart(start);
     let offset = 0;
-    while (offset < bytes.length) {
+    do {
+      if (!isActive()) return;
       const end = Math.min(offset + FILE_CHUNK_SIZE, bytes.length);
       const chunk = bytes.slice(offset, end);
       const eof = end >= bytes.length;
-      if (!(await sendControlFrameDrained(encodeControlFileChunk(transferId, offset, chunk, eof)))) {
-        setStatus("File transfer interrupted", "error");
+      transfer.eofSent = eof;
+      if (!(await owner.sendDrained(encodeControlFileChunk(transferId, offset, chunk, eof), isActive))) {
+        if (isActive()) {
+          getSessionUi().fileTransfers.delete(transferId);
+          updateFileStatus(`Couldn’t send ${file.name}`);
+          setStatus("File transfer interrupted", "error");
+        }
         return;
       }
       offset = end;
-    }
+    } while (offset < bytes.length);
   }
 
   return {
@@ -239,18 +302,19 @@ export function createSessionFiles({
     handleFileAck,
     finishIncomingDownload,
     uploadSelectedFile,
+    uploadSelectedFiles,
   };
 }
 
 /**
  * Wire HTML drag-and-drop onto the session canvas. Dragging files over the
  * canvas highlights the drop zone; dropping uploads each file through the
- * existing SFTP upload path (`sessionFiles.uploadSelectedFile`).
+ * existing session upload path (`sessionFiles.uploadSelectedFiles`).
  *
  * Idempotent — safe to call on every connect; binds at most once per element.
  *
  * @param {HTMLElement} canvasEl the stream canvas that should accept drops.
- * @param {{ uploadSelectedFile: (file: File) => Promise<void> }} sessionFiles The session-files controller.
+ * @param {{ uploadSelectedFiles: (files: Iterable<File>) => Promise<void> }} sessionFiles The session-files controller.
  * @returns {void}
  */
 const dragDropBound = new WeakSet();
@@ -297,11 +361,7 @@ export function setupDragDrop(canvasEl, sessionFiles) {
     dragDepth = 0;
     dropZone.classList.remove("drop-active");
     const files = extractDroppedFiles(event.dataTransfer);
-    for (const file of files) {
-      // Upload sequentially: control frames for concurrent files would
-      // interleave and corrupt the transfer state machine.
-      await sessionFiles.uploadSelectedFile(file);
-    }
+    await sessionFiles.uploadSelectedFiles(files);
   });
 }
 

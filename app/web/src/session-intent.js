@@ -9,6 +9,7 @@ export const DEFAULT_VIDEO_PROFILE = Object.freeze({
   max_width: 1920, max_height: 1080, max_fps: 30, bitrate_kbps: 4000, color_space: "SRGB",
 });
 const FEATURES = ["video", "codec_report", "video_profile"];
+const FILE_STATUS = "file_transfer_status_v1";
 const UPDATE_MESSAGE = "Update Lumina on the other computer to use this video connection.";
 
 export function validVideoProfile(profile) {
@@ -34,7 +35,7 @@ function parseIntent(buffer, kind) {
 export function videoSessionRequest(profile = DEFAULT_VIDEO_PROFILE) {
   if (!validVideoProfile(profile)) throw new Error("Choose supported video settings.");
   return encodeControlMessage(MSG_SESSION_OPEN, new TextEncoder().encode(JSON.stringify({
-    protocol_version: 1, features: FEATURES, video: true, video_profile: profile,
+    protocol_version: 1, features: [...FEATURES, FILE_STATUS], video: true, video_profile: profile,
   })));
 }
 
@@ -51,7 +52,7 @@ export function acceptVideoSession(buffer, codec, limits) {
 export function acceptedVideoSession(buffer, requested) {
   const ack = parseIntent(buffer, MSG_SESSION_OPEN_ACK);
   if (!Object.hasOwn(VIDEO_CODEC_STRINGS, ack.video_codec)
-    || ack.features.some(feature => !FEATURES.includes(feature) && feature !== "remote_cursor")
+    || ack.features.some(feature => !FEATURES.includes(feature) && feature !== "remote_cursor" && feature !== FILE_STATUS)
     || ["max_width", "max_height", "max_fps", "bitrate_kbps"].some(field => ack.video_profile[field] > requested[field])) throw new Error(UPDATE_MESSAGE);
   return { codec: ack.video_codec, profile: ack.video_profile };
 }

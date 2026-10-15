@@ -3,7 +3,7 @@
 use super::*;
 
 pub(super) fn try_open_capture_pipeline(
-    display_index: usize,
+    request: &crate::display_selection::DisplayRequest,
     fps: u32,
     source: Source,
     camera_index: usize,
@@ -11,7 +11,8 @@ pub(super) fn try_open_capture_pipeline(
 ) -> Result<CapturePipeline, String> {
     let pipeline = match source {
         Source::Screen => CapturePipeline::new(CaptureConfig {
-            display_index,
+            display_index: request.index,
+            display_name: request.name.clone(),
             target_fps: fps,
             show_cursor: cursor_mode == CursorMode::Embedded,
             ..Default::default()
@@ -32,38 +33,95 @@ pub(super) fn try_open_capture_pipeline(
 /// the video service is reported stopped with a reason instead, and only an
 /// explicit viewer selection re-targets the output.
 pub(super) fn open_capture_pipeline(
-    active_display: usize,
+    requested_display: &crate::display_selection::DisplaySelection,
     fps: u32,
     source: Source,
     camera_index: usize,
     cursor_mode: CursorMode,
     sharing_state: &SharingState,
-) -> CapturePipeline {
+) -> (crate::display_selection::DisplayRequest, CapturePipeline) {
+    retry_selected_capture(
+        || requested_display.request(),
+        |request| try_open_capture_pipeline(request, fps, source, camera_index, cursor_mode),
+        |failures, request, error| {
+            let display_index = request.index;
+            let label = match source {
+                Source::Screen => "screen",
+                Source::Camera => "camera",
+            };
+            warn!(
+                "{label} capture unavailable on display {display_index} ({error}); retrying in 1s"
+            );
+            if let Some(status) = capture_open_failure_status(failures, display_index, error) {
+                sharing_state.set_video(status);
+            }
+            thread::sleep(CAPTURE_RETRY_INTERVAL);
+        },
+    )
+}
+
+/// Re-read explicit selection between attempts. Recovery never chooses an
+/// alternative itself, but a viewer need not restart the host to choose one.
+fn retry_selected_capture<T>(
+    mut selected: impl FnMut() -> crate::display_selection::DisplayRequest,
+    mut open: impl FnMut(&crate::display_selection::DisplayRequest) -> Result<T, String>,
+    mut retry: impl FnMut(u32, &crate::display_selection::DisplayRequest, &str),
+) -> (crate::display_selection::DisplayRequest, T) {
+    let mut previous = None;
     let mut failures = 0u32;
     loop {
-        match try_open_capture_pipeline(active_display, fps, source, camera_index, cursor_mode) {
-            Ok(pipeline) => return pipeline,
+        let request = selected();
+        if previous != Some(request.generation) {
+            failures = 0;
+            previous = Some(request.generation);
+        }
+        match open(&request) {
+            Ok(pipeline) => return (request, pipeline),
             Err(error) => {
-                let label = match source {
-                    Source::Screen => "screen",
-                    Source::Camera => "camera",
-                };
                 failures = failures.saturating_add(1);
-                warn!(
-                    "{label} capture unavailable on display {active_display} ({error}); retrying in 1s"
-                );
-                if let Some(status) = capture_open_failure_status(failures, active_display, &error)
-                {
-                    sharing_state.set_video(status);
-                }
-                thread::sleep(CAPTURE_RETRY_INTERVAL);
+                retry(failures, &request, &error);
             }
         }
     }
 }
 
+#[cfg(test)]
+mod selection_tests {
+    use super::*;
+    #[test]
+    fn failed_initial_capture_observes_explicit_selection_before_retry() {
+        let requested = std::sync::atomic::AtomicUsize::new(3);
+        let mut attempted = Vec::new();
+        let mut failed = Vec::new();
+        let (selected, pipeline) = retry_selected_capture(
+            || {
+                let index = requested.load(Ordering::SeqCst);
+                crate::display_selection::DisplayRequest {
+                    index,
+                    name: None,
+                    generation: index as u64,
+                    available: true,
+                }
+            },
+            |request| {
+                attempted.push(request.index);
+                if request.index == 3 {
+                    requested.store(1, Ordering::SeqCst);
+                    Err("unplugged".into())
+                } else {
+                    Ok("working capture")
+                }
+            },
+            |count, request, _| failed.push((count, request.index)),
+        );
+        assert_eq!(attempted, [3, 1]);
+        assert_eq!(failed, [(1, 3)]);
+        assert_eq!((selected.index, pipeline), (1, "working capture"));
+    }
+}
+
 pub(super) fn run_shared_capture_loop(
-    display: Arc<AtomicUsize>,
+    display: Arc<crate::display_selection::DisplaySelection>,
     fps: u32,
     source: Source,
     camera_index: usize,
@@ -71,9 +129,8 @@ pub(super) fn run_shared_capture_loop(
     state: SharingState,
     fanout: Arc<capture_fanout::CaptureFanout>,
 ) -> Result<(), String> {
-    let mut active = display.load(Ordering::SeqCst);
-    let mut pipeline =
-        open_capture_pipeline(active, fps, source, camera_index, cursor_mode, &state);
+    let (mut active, mut pipeline) =
+        open_capture_pipeline(&display, fps, source, camera_index, cursor_mode, &state);
     let interval = Duration::from_micros(1_000_000 / u64::from(fps.max(1)));
     let mut next = Instant::now();
     let mut failures = 0u32;
@@ -85,9 +142,9 @@ pub(super) fn run_shared_capture_loop(
             thread::sleep(Duration::from_millis(10));
             continue;
         }
-        let requested = display.load(Ordering::SeqCst);
-        if requested != active {
-            match try_open_capture_pipeline(requested, fps, source, camera_index, cursor_mode) {
+        let requested = display.request();
+        if requested.generation != active.generation || requested.name != active.name {
+            match try_open_capture_pipeline(&requested, fps, source, camera_index, cursor_mode) {
                 Ok(replacement) => {
                     pipeline = replacement;
                     active = requested;
@@ -109,24 +166,44 @@ pub(super) fn run_shared_capture_loop(
                     // still waits for successful encoded delivery to a viewer.
                     state.set_video(VideoServiceStatus::initializing());
                 }
-                if let Some(recovered) = pipeline.active_display_index() {
-                    active = recovered;
-                    display.store(recovered, Ordering::SeqCst);
+                let recovered = pipeline.active_display_index().unwrap_or(active.index);
+                if !display.observed_capture(&active, recovered, pipeline.active_output_name()) {
+                    // Selection changed while capture was in flight: the old
+                    // frame cannot publish geometry or retarget the new output.
+                    continue;
                 }
-                if source == Source::Screen {
-                    output_mapping::publish_capture_frame(active, frame.width, frame.height);
+                active.index = recovered;
+                if active.name.is_none() {
+                    active.name = pipeline.active_output_name().map(str::to_owned);
                 }
                 let timing = pipeline
                     .last_frame_timing()
                     .map(|value| (value.source_us, value.queue_us));
-                fanout.publish(frame, Some(active), timing);
+                let _ = display.with_current(&active, || {
+                    if source == Source::Screen {
+                        output_mapping::publish_capture_output_frame(
+                            pipeline.active_output_name().or(active.name.as_deref()),
+                            active.index,
+                            frame.width,
+                            frame.height,
+                        );
+                    }
+                    fanout.publish(frame, Some(active.clone()), timing);
+                });
             }
             Err(error) => {
+                if pipeline.selected_output_available() == Some(false) {
+                    display.capture_unavailable(&active);
+                    state.set_video(VideoServiceStatus::failed(
+                        "Selected screen is unavailable. Reconnect it or select another screen.",
+                    ));
+                }
                 failures = failures.saturating_add(1);
                 fanout.failed(error.to_string());
                 if failures >= CAPTURE_FAILURE_REPORT_AT {
                     state.set_video(VideoServiceStatus::failed(format!(
-                        "screen frame unavailable (display {active}: {error})"
+                        "screen frame unavailable (display {}: {error})",
+                        active.index
                     )));
                 }
                 thread::sleep(CAPTURE_RETRY_INTERVAL);
@@ -144,7 +221,7 @@ pub(super) fn run_shared_capture_loop(
 // Media pipeline wiring is inherently wide; grouped in a struct only when it grows further.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run_encode_loop(
-    display_index: Arc<AtomicUsize>,
+    display_index: Arc<crate::display_selection::DisplaySelection>,
     stream_config: Arc<StreamRuntimeConfig>,
     packet_tx: tokio::sync::broadcast::Sender<EncodedVideoFrame>,
     speed_preset: u8,
@@ -168,7 +245,7 @@ pub(super) fn run_encode_loop(
     let (max_width, max_height, bitrate_kbps, fps, color_matrix) = stream_config.snapshot();
     let mut frame_interval = Duration::from_micros(1_000_000 / u64::from(fps.max(1)));
     let mut active = ActivePipeline {
-        display: display_index.load(Ordering::SeqCst),
+        display: display_index.index(),
         max_width,
         max_height,
         bitrate_kbps,
@@ -225,6 +302,7 @@ pub(super) fn run_encode_loop(
     // retry loops below.
     let mut last_reconfig_attempt = Instant::now();
     let mut last_recovery_probe = Instant::now();
+    let mut encoded_generation: Option<u64> = None;
     let mut profiled_frames = 0u64;
 
     while !stop.load(Ordering::Acquire) {
@@ -243,7 +321,7 @@ pub(super) fn run_encode_loop(
                 // once recovered.
                 let (max_width, max_height, bitrate_kbps, fps, color_matrix) =
                     stream_config.snapshot();
-                let requested_display = display_index.load(Ordering::SeqCst);
+                let requested_display = display_index.index();
                 let probe = open_encoder(
                     video_codec,
                     fps,
@@ -258,6 +336,7 @@ pub(super) fn run_encode_loop(
                     Ok(new_encoder) => {
                         capture = shared_capture.subscribe();
                         encoder = new_encoder;
+                        encoded_generation = None;
                         active = ActivePipeline {
                             display: requested_display,
                             max_width,
@@ -318,7 +397,7 @@ pub(super) fn run_encode_loop(
         }
         retry.force_keyframe |= stream_config.take_keyframe_request();
         let (max_width, max_height, bitrate_kbps, fps, color_matrix) = stream_config.snapshot();
-        let requested_display = display_index.load(Ordering::SeqCst);
+        let requested_display = display_index.index();
         let reconfig_requested = active.differs_from(
             requested_display,
             max_width,
@@ -355,6 +434,7 @@ pub(super) fn run_encode_loop(
                     active = reconfig_decision(&requested, &active, true);
                     capture = shared_capture.subscribe();
                     encoder = new_encoder;
+                    encoded_generation = None;
                     frame_interval = Duration::from_micros(1_000_000 / u64::from(fps.max(1)));
                     next_frame = Instant::now();
                     previous = None;
@@ -412,6 +492,45 @@ pub(super) fn run_encode_loop(
                 continue;
             }
         };
+        let Some(frame_selection) = capture.selection_request().cloned() else {
+            continue;
+        };
+        if display_index
+            .with_current(&frame_selection, || ())
+            .is_none()
+        {
+            continue;
+        }
+        if encoded_generation != Some(frame_selection.generation) {
+            if encoded_generation.is_some() {
+                // Recreate rather than merely request a keyframe: hardware
+                // lookahead can otherwise release an old output's queued frame.
+                match open_encoder(
+                    video_codec,
+                    active.fps,
+                    active.bitrate_kbps,
+                    active.max_width,
+                    active.max_height,
+                    active.matrix,
+                    speed_preset,
+                    encoder_preference,
+                ) {
+                    Ok(replacement) => encoder = replacement,
+                    Err(error) => {
+                        video_failed = true;
+                        sharing_state.set_video(VideoServiceStatus::failed(format!(
+                            "Selected screen encoder is unavailable: {error}"
+                        )));
+                        thread::sleep(CAPTURE_RETRY_INTERVAL);
+                        continue;
+                    }
+                }
+            }
+            encoded_generation = Some(frame_selection.generation);
+            previous = None;
+            differ = FrameAnalysis::for_encoder(&encoder);
+            retry = EncodeRetryState::fresh_pipeline();
+        }
         let capture_wait_us = capture_started.elapsed().as_micros() as u64;
         let capture_us = capture
             .last_frame_timing()
@@ -425,7 +544,8 @@ pub(super) fn run_encode_loop(
                     active.display
                 );
                 active.display = recovered_display;
-                display_index.store(recovered_display, Ordering::SeqCst);
+                // Only the shared capture producer may update the selected
+                // output index; an encoder can still hold an older frame.
                 previous = None;
                 differ.reset();
                 retry.force_keyframe = true;
@@ -620,10 +740,11 @@ pub(super) fn run_encode_loop(
                 encoded.timestamp_us = frame_timestamp_us;
             }
         }
-        let delivered = packet_buf.len();
-        if delivered > 0 {
+        let produced = packet_buf.len();
+        let mut delivered = 0usize;
+        if produced > 0 {
             debug!(
-                delivered,
+                produced,
                 keyframes = packet_buf
                     .iter()
                     .filter(|packet| packet.is_keyframe)
@@ -631,25 +752,35 @@ pub(super) fn run_encode_loop(
                 "capture/encode produced packets"
             );
         }
-        for encoded in packet_buf.drain(..) {
-            // The final viewer may leave between receiver_count and send.
-            // The next loop iteration will idle until another viewer arrives.
-            let span = lumina_core::stage_trace::Span::start(
-                lumina_core::stage_trace::Stage::CapturePublish,
-                0,
-                encoded.timestamp_us,
-            );
-            let keyframe = u64::from(encoded.is_keyframe);
-            let bytes = encoded.data.len() as u64;
-            let result = packet_tx.send(encoded);
-            span.finish(
-                if result.is_ok() {
-                    lumina_core::stage_trace::Outcome::Success
-                } else {
-                    lumina_core::stage_trace::Outcome::Rejected
-                },
-                [keyframe, bytes, capture_us, encode_us],
-            );
+        if display_index
+            .with_current(&frame_selection, || {
+                for encoded in packet_buf.drain(..) {
+                    // The final viewer may leave between receiver_count and send.
+                    // The next loop iteration will idle until another viewer arrives.
+                    let span = lumina_core::stage_trace::Span::start(
+                        lumina_core::stage_trace::Stage::CapturePublish,
+                        0,
+                        encoded.timestamp_us,
+                    );
+                    let keyframe = u64::from(encoded.is_keyframe);
+                    let bytes = encoded.data.len() as u64;
+                    let result = packet_tx.send(encoded);
+                    span.finish(
+                        if result.is_ok() {
+                            lumina_core::stage_trace::Outcome::Success
+                        } else {
+                            lumina_core::stage_trace::Outcome::Rejected
+                        },
+                        [keyframe, bytes, capture_us, encode_us],
+                    );
+                }
+                delivered = produced;
+            })
+            .is_none()
+        {
+            packet_buf.clear();
+            previous = None;
+            retry.force_keyframe = true;
         }
         // Readiness rule (see `video_status_after_encode`): `ready` means
         // encoded output was actually produced and delivered — never merely

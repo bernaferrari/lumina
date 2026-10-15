@@ -1,13 +1,11 @@
 package com.lumina.ui.viewmodel.session
 
 import com.lumina.domain.model.ConnectionStatus
-import com.lumina.domain.model.TransportType
 import com.lumina.domain.security.PermissionDecision
 import com.lumina.domain.security.SessionPermissionPolicy
 import com.lumina.domain.security.SessionPermissions
 import com.lumina.engine.protocol.PowerAction
 import com.lumina.engine.protocol.ProtocolEngine
-import com.lumina.engine.rust.RustEngineBridge
 import com.lumina.eventlog.InteractionLogger
 import com.lumina.ui.platform.saveScreenshotPng
 import com.lumina.ui.viewmodel.SessionSideEffect
@@ -34,19 +32,9 @@ class SessionFeatureController(
     scope: CoroutineScope,
     private val sessionMedia: SessionMediaServices,
     private val interactionLogger: InteractionLogger,
-    private val rustBridge: RustEngineBridge,
     private val engineProvider: () -> ProtocolEngine?,
     private val pointerPosition: () -> SessionPointerController.Position = { SessionPointerController.Position() },
-    private val sendWhiteboardToHost: (String) -> Unit = rustBridge::sendWhiteboard,
-    private val requestSwitchSidesOnHost: () -> Unit = rustBridge::requestSwitchSides,
-    private val setReverseScrollOnHost: suspend (Boolean) -> Unit = { enabled ->
-        val activeEngine = engineProvider()
-        if (activeEngine?.transport == TransportType.QUIC) {
-            activeEngine.setReverseScroll(enabled).getOrThrow()
-        } else {
-            rustBridge.setReverseScroll(enabled)
-        }
-    },
+
 ) {
     /** Permissions captured just before entering watch-only so leaving restores them. */
     private var permissionsBeforeWatchOnly: SessionPermissions? = null
@@ -103,14 +91,15 @@ class SessionFeatureController(
         if (!state.audioSupported || state.connectionStatus != ConnectionStatus.CONNECTED) return@intent
         val activeEngine = engineProvider() ?: return@intent
         val enabled = !state.audioEnabled
+        val owner = SessionEngineOwner(activeEngine, state.hostId)
         interactionLogger.action("screen.session", "audio.toggle", mapOf("enabled" to enabled.toString()))
         try {
-            sessionMedia.setAudioEnabled(enabled, activeEngine)
-            if (engineProvider() === activeEngine) reduce { state.copy(audioEnabled = enabled) }
+            val accepted = sessionMedia.setAudioEnabled(enabled, activeEngine) { owner.isCurrent(engineProvider(), uiState.value.hostId) }
+            if (accepted && owner.isCurrent(engineProvider(), state.hostId)) reduce { state.copy(audioEnabled = enabled) }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            if (engineProvider() === activeEngine) {
+            if (owner.isCurrent(engineProvider(), state.hostId)) {
                 reduce { state.copy(audioEnabled = sessionMedia.audioPlaybackEnabled) }
                 postSideEffect(SessionSideEffect.ShowToast(error.message ?: "Computer audio is unavailable. Try again."))
             }
@@ -121,22 +110,28 @@ class SessionFeatureController(
         if (state.browserScreenViewOnly) return@intent
         if (!state.recordingSupported) return@intent
         val enabled = !state.recordingEnabled
-        if (enabled) {
-            sessionMedia.startRecording(state.hostId)
+        try {
+            if (enabled) {
+                sessionMedia.startRecording(state.hostId)
+                reduce { state.copy(recordingEnabled = sessionMedia.sessionRecordingActive) }
+                postSideEffect(SessionSideEffect.ShowToast(sessionMedia.recordingToastMessage(state.partialRecording, starting = true)))
+            } else {
+                // Stop admitting frames before the potentially slow export starts.
+                reduce { state.copy(recordingEnabled = false) }
+                val stop = sessionMedia.stopRecording()
+                postSideEffect(
+                    SessionSideEffect.ShowToast(sessionMedia.recordingToastMessage(state.partialRecording, starting = false, stop = stop)),
+                )
+            }
+        } catch (cancelled: CancellationException) {
+            reduce { state.copy(recordingEnabled = sessionMedia.sessionRecordingActive) }
+            throw cancelled
+        } catch (_: Exception) {
+            reduce { state.copy(recordingEnabled = sessionMedia.sessionRecordingActive) }
             postSideEffect(
-                SessionSideEffect.ShowToast(
-                    sessionMedia.recordingToastMessage(state.partialRecording, starting = true),
-                ),
-            )
-        } else {
-            val stop = sessionMedia.stopRecording()
-            postSideEffect(
-                SessionSideEffect.ShowToast(
-                    sessionMedia.recordingToastMessage(state.partialRecording, starting = false, stop = stop),
-                ),
+                SessionSideEffect.ShowToast(if (enabled) "Couldn’t start recording. Try again." else "Couldn’t save recording. Try again."),
             )
         }
-        reduce { state.copy(recordingEnabled = enabled) }
     }
 
     /** Toggle the transparent annotation overlay over the stream. */
@@ -152,42 +147,46 @@ class SessionFeatureController(
     fun sendWhiteboard(pathsJson: String) = host.intent {
         if (state.browserScreenViewOnly) return@intent
         if (state.connectionStatus != ConnectionStatus.CONNECTED) return@intent
+        val engine = engineProvider()?.takeIf { it.isConnected } ?: return@intent
+        val owner = SessionEngineOwner(engine, state.hostId)
         try {
-            sendWhiteboardToHost(pathsJson)
+            engine.sendWhiteboard(pathsJson).getOrThrow()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
+            if (!owner.isCurrent(engineProvider(), state.hostId)) return@intent
             postSideEffect(SessionSideEffect.ShowToast("Drawing could not be shared. Try again."))
         }
     }
 
+    private var screenshotRequest = 0L
+
     fun takeScreenshot(copyToClipboard: Boolean = false) = host.intent {
         if (state.connectionStatus != ConnectionStatus.CONNECTED || state.screenshotBusy) return@intent
+        val engine = engineProvider()?.takeIf { it.isConnected } ?: return@intent
+        val owner = SessionEngineOwner(engine, state.hostId)
+        val request = ++screenshotRequest
         reduce { state.copy(screenshotBusy = true) }
-        val saved =
-            runCatching {
-                val frame = rustBridge.captureScreenshot()
-                if (copyToClipboard) {
-                    if (com.lumina.ui.platform.copyScreenshotPng(frame.width, frame.height, frame.data, frame.stride)) "copied" else null
-                } else {
-                    saveScreenshotPng(
-                        width = frame.width,
-                        height = frame.height,
-                        rgba = frame.data,
-                        stride = frame.stride,
-                    )
-                }
-            }.getOrNull()
-        reduce { state.copy(screenshotBusy = false) }
+        var saved: String? = null
+        try {
+            val frame = engine.captureScreenshot().getOrThrow()
+            if (!owner.isCurrent(engineProvider(), state.hostId)) return@intent
+            saved = if (copyToClipboard) {
+                if (com.lumina.ui.platform.copyScreenshotPng(frame.width, frame.height, frame.data, frame.stride)) "copied" else null
+            } else {
+                saveScreenshotPng(frame.width, frame.height, frame.data, frame.stride)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // The final notification reports a recoverable failure for the same connection only.
+        } finally {
+            if (request == screenshotRequest) reduce { state.copy(screenshotBusy = false) }
+        }
+        if (!owner.isCurrent(engineProvider(), state.hostId)) return@intent
         postSideEffect(
             SessionSideEffect.ShowToast(
-                if (saved ==
-                    "copied"
-                ) {
-                    "Screenshot copied"
-                } else {
-                    saved?.let { "Saved screenshot to $it" } ?: "Couldn’t capture screenshot"
-                },
+                if (saved == "copied") "Screenshot copied" else saved?.let { "Saved screenshot to $it" } ?: "Couldn’t capture screenshot",
             ),
         )
     }
@@ -195,18 +194,21 @@ class SessionFeatureController(
     fun switchSides() = host.intent {
         if (state.browserScreenViewOnly) return@intent
         if (state.connectionStatus != ConnectionStatus.CONNECTED) return@intent
+        val engine = engineProvider()?.takeIf { it.isConnected } ?: return@intent
+        val owner = SessionEngineOwner(engine, state.hostId)
         try {
-            requestSwitchSidesOnHost()
+            engine.requestSwitchSides().getOrThrow()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
+            if (!owner.isCurrent(engineProvider(), state.hostId)) return@intent
             postSideEffect(SessionSideEffect.ShowToast("Couldn’t switch sides. Try again."))
         }
     }
 
     /**
      * Request that the live session be handed off to another device. Generates a
-     * unique transfer id, asks the host to relay it via [RustEngineBridge.sendSessionTransfer],
+     * unique transfer id, asks the host to relay it via [ProtocolEngine.sendSessionTransfer],
      * and surfaces the outcome as a toast.
      */
     fun transferSession(targetDeviceId: String, message: String?) = host.intent {
@@ -214,9 +216,12 @@ class SessionFeatureController(
         if (state.connectionStatus != ConnectionStatus.CONNECTED) return@intent
         val transferId = "xfer-" + Random.nextLong(0, Long.MAX_VALUE).toString(16)
         interactionLogger.action("screen.session", "session.transfer", mapOf("target" to targetDeviceId))
-        runCatching {
-            rustBridge.sendSessionTransfer(transferId, state.hostId, targetDeviceId, message)
-        }.onSuccess {
+        val engine = engineProvider()?.takeIf { it.isConnected } ?: return@intent
+        val owner = SessionEngineOwner(engine, state.hostId)
+        val result = engine.sendSessionTransfer(transferId, state.hostId, targetDeviceId, message)
+        (result.exceptionOrNull() as? CancellationException)?.let { throw it }
+        if (!owner.isCurrent(engineProvider(), state.hostId)) return@intent
+        result.onSuccess {
             postSideEffect(SessionSideEffect.ShowToast("Session transfer requested"))
         }.onFailure { error ->
             postSideEffect(SessionSideEffect.ShowToast(error.message ?: "Transfer failed"))
@@ -229,17 +234,25 @@ class SessionFeatureController(
      */
     fun toggleVpn() = host.intent {
         if (state.browserScreenViewOnly) return@intent
+        val permission = SessionPermissionPolicy.checkTunnel(state.permissions)
+        if (permission is PermissionDecision.Deny) {
+            postSideEffect(SessionSideEffect.ShowToast(permission.reason))
+            return@intent
+        }
         if (state.connectionStatus != ConnectionStatus.CONNECTED) return@intent
         val activating = !state.vpnTunnelActive
         interactionLogger.action("screen.session", "vpn.toggle", mapOf("active" to activating.toString()))
-        runCatching {
-            if (activating) {
-                val config = """{"tunnelName":"luminavpn0","mtu":1400,"subnet":"10.8.0.0/24"}"""
-                rustBridge.startVpnTunnel(config)
-            } else {
-                rustBridge.stopVpnTunnel()
-            }
-        }.onSuccess {
+        val engine = engineProvider()?.takeIf { it.isConnected } ?: return@intent
+        val owner = SessionEngineOwner(engine, state.hostId)
+        val result = if (activating) {
+            val config = """{"tunnelName":"luminavpn0","mtu":1400,"subnet":"10.8.0.0/24"}"""
+            engine.startVpnTunnel(config)
+        } else {
+            engine.stopVpnTunnel()
+        }
+        (result.exceptionOrNull() as? CancellationException)?.let { throw it }
+        if (!owner.isCurrent(engineProvider(), state.hostId)) return@intent
+        result.onSuccess {
             reduce { state.copy(vpnTunnelActive = activating) }
             postSideEffect(
                 SessionSideEffect.ShowToast(if (activating) "VPN tunnel started" else "VPN tunnel stopped"),
@@ -252,12 +265,16 @@ class SessionFeatureController(
     fun toggleReverseScroll() = host.intent {
         if (state.browserScreenViewOnly) return@intent
         val enabled = !state.reverseScroll
-        if (state.connectionStatus == ConnectionStatus.CONNECTED) {
+        val engine = engineProvider()
+        val owner = engine?.let { SessionEngineOwner(it, state.hostId) }
+        if (state.connectionStatus == ConnectionStatus.CONNECTED && engine?.scrollDirectionHandledByHost == true) {
             try {
-                setReverseScrollOnHost(enabled)
+                engine.setReverseScroll(enabled).getOrThrow()
+                if (owner?.isCurrent(engineProvider(), state.hostId) != true) return@intent
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
+                if (owner?.isCurrent(engineProvider(), state.hostId) != true) return@intent
                 postSideEffect(SessionSideEffect.ShowToast("Couldn’t change scroll direction. Try again."))
                 return@intent
             }

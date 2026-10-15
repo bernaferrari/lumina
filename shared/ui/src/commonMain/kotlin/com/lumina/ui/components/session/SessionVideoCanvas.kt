@@ -964,7 +964,6 @@ internal fun SessionVideoRegion(
         hardwareInput =
         Modifier.sessionHardwareInput(
             enabled = remoteInputEnabled,
-            reverseScroll = state.reverseScroll,
             viewModel = viewModel,
         ),
         modifier = modifier,

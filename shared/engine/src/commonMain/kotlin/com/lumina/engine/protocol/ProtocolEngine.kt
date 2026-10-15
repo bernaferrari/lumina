@@ -142,6 +142,32 @@ interface ProtocolEngine {
 
     suspend fun sendPasteText(text: String): Result<Unit> = sendInputEvent(InputEvent.PasteText(text))
 
+    /** Native hosts apply their per-session direction after receiving raw scroll deltas. */
+    val scrollDirectionHandledByHost: Boolean get() = false
+
+    /** Features always act on this engine's authenticated session; adapters fail explicitly when unsupported. */
+    suspend fun sendChat(text: String): Result<Unit> = unsupportedProtocolOperation("Chat is unavailable for this transport")
+
+    suspend fun captureScreenshot(): Result<VideoFrame> = unsupportedProtocolOperation("Screenshots are unavailable for this transport")
+
+    suspend fun sendWhiteboard(pathsJson: String): Result<Unit> =
+        unsupportedProtocolOperation("Shared drawing is unavailable for this transport")
+
+    suspend fun requestSwitchSides(): Result<Unit> = unsupportedProtocolOperation("Switching sides is unavailable for this transport")
+
+    suspend fun sendSessionTransfer(transferId: String, fromDevice: String, toDevice: String, message: String?): Result<Unit> =
+        unsupportedProtocolOperation("Session transfer is unavailable for this transport")
+
+    suspend fun startVpnTunnel(configJson: String): Result<Unit> = unsupportedProtocolOperation("VPN is unavailable for this transport")
+
+    suspend fun stopVpnTunnel(): Result<Unit> = unsupportedProtocolOperation("VPN is unavailable for this transport")
+
+    suspend fun openTcpTunnel(localPort: Int): Result<String> = unsupportedProtocolOperation("Tunnels are unavailable for this transport")
+
+    suspend fun closeTcpTunnel(tunnelId: String): Result<Unit> = unsupportedProtocolOperation("Tunnels are unavailable for this transport")
+
+    suspend fun listTcpTunnels(): Result<List<String>> = unsupportedProtocolOperation("Tunnels are unavailable for this transport")
+
     suspend fun setReverseScroll(enabled: Boolean): Result<Unit> =
         unsupportedProtocolOperation("Host scroll direction is unavailable for this transport")
 

@@ -112,7 +112,10 @@ impl DeviceTrustStore {
     ) -> Result<Self> {
         let path = path.into();
         let identity = base64::engine::general_purpose::STANDARD.encode(host_certificate);
-        let state = match read_state_with_recovery(&path)? {
+        // The lock belongs to this short load/migrate transaction, not to the
+        // returned store. A caller may launch another CLI process afterwards.
+        let _transaction = lock_store(&path)?;
+        let state = match read_state_with_recovery_locked(&path, &identity, true)? {
             Some(mut state) => {
                 validate_state(&state)?;
                 if !state.host_certificate_b64.is_empty() && state.host_certificate_b64 != identity
@@ -190,120 +193,117 @@ impl DeviceTrustStore {
         if scopes.is_empty() || scopes.len() > 8 {
             bail!("device trust scopes are invalid")
         }
-        if self
-            .state
-            .devices
-            .get(device_id)
-            .is_some_and(|device| device.status == TrustStatus::Revoked)
-        {
-            bail!("device trust is revoked; explicit re-trust is required")
-        }
-        let now = now_ms();
-        let next_version = self
-            .state
-            .devices
-            .get(device_id)
-            .map(|device| {
-                if device.credential == credential {
-                    device.credential_version
-                } else {
-                    device.credential_version.saturating_add(1)
-                }
-            })
-            .unwrap_or(1);
-        let record = self.state.devices.get(device_id).map_or_else(
-            || TrustedDevice {
+        self.transaction(|state| {
+            if state
+                .devices
+                .get(device_id)
+                .is_some_and(|device| device.status == TrustStatus::Revoked)
+            {
+                bail!("device trust is revoked; explicit re-trust is required")
+            }
+            let now = now_ms();
+            let previous = state.devices.get(device_id);
+            let next_version = previous
+                .map(|device| {
+                    if device.credential == credential {
+                        device.credential_version
+                    } else {
+                        device.credential_version.saturating_add(1)
+                    }
+                })
+                .unwrap_or(1);
+            let record = TrustedDevice {
                 device_id: device_id.to_owned(),
                 display_name: display_name.to_owned(),
                 credential: credential.to_owned(),
                 scopes: scopes.to_vec(),
                 credential_version: next_version,
                 status: TrustStatus::Active,
-                created_at_ms: now,
+                created_at_ms: previous.map_or(now, |device| device.created_at_ms),
                 updated_at_ms: now,
                 revoked_at_ms: None,
-            },
-            |previous| TrustedDevice {
-                device_id: device_id.to_owned(),
-                display_name: display_name.to_owned(),
-                credential: credential.to_owned(),
-                scopes: scopes.to_vec(),
-                credential_version: next_version,
-                status: TrustStatus::Active,
-                created_at_ms: previous.created_at_ms,
-                updated_at_ms: now,
-                revoked_at_ms: None,
-            },
-        );
-        self.commit(device_id.to_owned(), Some(record.clone()))?;
-        Ok(record)
+            };
+            state.devices.insert(device_id.to_owned(), record.clone());
+            Ok((record, true))
+        })
     }
 
     pub fn revoke(&mut self, device_id: &str) -> Result<TrustedDevice> {
-        let previous = self
-            .state
-            .devices
-            .get(device_id)
-            .cloned()
-            .ok_or_else(|| anyhow!("device trust not found"))?;
-        if previous.status == TrustStatus::Revoked {
-            return Ok(previous);
-        }
-        let now = now_ms();
-        let revoked = TrustedDevice {
-            status: TrustStatus::Revoked,
-            updated_at_ms: now,
-            revoked_at_ms: Some(now),
-            ..previous
-        };
-        self.commit(device_id.to_owned(), Some(revoked.clone()))?;
-        Ok(revoked)
+        self.transaction(|state| {
+            let previous = state
+                .devices
+                .get(device_id)
+                .cloned()
+                .ok_or_else(|| anyhow!("device trust not found"))?;
+            if previous.status == TrustStatus::Revoked {
+                return Ok((previous, false));
+            }
+            let now = now_ms();
+            let revoked = TrustedDevice {
+                status: TrustStatus::Revoked,
+                updated_at_ms: now,
+                revoked_at_ms: Some(now),
+                ..previous
+            };
+            state.devices.insert(device_id.to_owned(), revoked.clone());
+            Ok((revoked, true))
+        })
     }
 
     pub fn delete(&mut self, device_id: &str) -> Result<bool> {
-        let existed = self.state.devices.contains_key(device_id);
-        if existed {
-            self.commit(device_id.to_owned(), None)?;
-        }
-        Ok(existed)
+        self.transaction(|state| {
+            let existed = state.devices.remove(device_id).is_some();
+            Ok((existed, existed))
+        })
     }
 
     pub fn rotate(&mut self, device_id: &str, new_credential: &str) -> Result<TrustedDevice> {
         validate_fields(device_id, "device", new_credential)?;
-        let previous = self
-            .state
-            .devices
-            .get(device_id)
-            .cloned()
-            .ok_or_else(|| anyhow!("device trust not found"))?;
-        if previous.status != TrustStatus::Active {
-            bail!("cannot rotate revoked device trust")
-        }
-        let rotated = TrustedDevice {
-            credential: new_credential.to_owned(),
-            credential_version: previous.credential_version.saturating_add(1),
-            updated_at_ms: now_ms(),
-            ..previous
-        };
-        self.commit(device_id.to_owned(), Some(rotated.clone()))?;
-        Ok(rotated)
+        self.transaction(|state| {
+            let previous = state
+                .devices
+                .get(device_id)
+                .cloned()
+                .ok_or_else(|| anyhow!("device trust not found"))?;
+            if previous.status != TrustStatus::Active {
+                bail!("cannot rotate revoked device trust")
+            }
+            let rotated = TrustedDevice {
+                credential: new_credential.to_owned(),
+                credential_version: previous.credential_version.saturating_add(1),
+                updated_at_ms: now_ms(),
+                ..previous
+            };
+            state.devices.insert(device_id.to_owned(), rotated.clone());
+            Ok((rotated, true))
+        })
     }
 
-    fn commit(&mut self, device_id: String, replacement: Option<TrustedDevice>) -> Result<()> {
-        let mut next = self.state.clone();
-        match replacement {
-            Some(record) => {
-                next.devices.insert(device_id, record);
-            }
-            None => {
-                next.devices.remove(&device_id);
-            }
+    /// Serialize read/modify/replace across both store instances and processes.
+    /// Never derive a write from `self.state`: a separate CLI may have revoked
+    /// a device or enrolled another grant since this instance was opened.
+    fn transaction<T>(
+        &mut self,
+        operation: impl FnOnce(&mut TrustState) -> Result<(T, bool)>,
+    ) -> Result<T> {
+        let _transaction = lock_store(&self.path)?;
+        let fresh =
+            read_state_with_recovery_locked(&self.path, &self.state.host_certificate_b64, false)?
+                .ok_or_else(|| anyhow!("device trust store is unavailable"))?;
+        validate_state(&fresh)?;
+        if fresh.host_certificate_b64 != self.state.host_certificate_b64 {
+            bail!("device trust store is bound to a different host identity")
         }
-        next.revision = next.revision.saturating_add(1);
-        validate_state(&next)?;
-        write_state_atomic(&self.path, &next)?;
-        self.state = next;
-        Ok(())
+        self.state = fresh;
+        let mut next = self.state.clone();
+        let (result, changed) = operation(&mut next)?;
+        if changed {
+            next.revision = next.revision.saturating_add(1);
+            validate_state(&next)?;
+            write_state_atomic(&self.path, &next)?;
+            self.state = next;
+        }
+        Ok(result)
     }
 }
 
@@ -432,22 +432,28 @@ impl LiveTrustState {
             // last good read.
             bail!("device trust store is unreadable");
         };
+        // Keep publication of the live snapshot inside the read transaction,
+        // too: simultaneous refreshes cannot publish an older grant after a
+        // newer refresh has observed its revocation.
+        let _transaction = lock_store(&self.path)?;
+        let configured = self.snapshot.read().ever_configured;
         // No stat shortcut: mtime+length cannot prove readability (mode changes
         // do not update mtime), so every refresh opens and reads the store.
         // Parse/validate below is cheap for this small file. The observed
         // (mtime, length) pair is still recorded for diagnostics.
-        let fresh = read_state_with_recovery(&self.path).and_then(|state| {
-            let Some(state) = state else {
-                return Ok(None);
-            };
-            validate_state(&state)?;
-            if !state.host_certificate_b64.is_empty()
-                && state.host_certificate_b64 != self.host_certificate_b64
-            {
-                bail!("device trust store is bound to a different host identity");
-            }
-            Ok(Some(state))
-        });
+        let fresh = read_state_with_recovery_locked(&self.path, &self.host_certificate_b64, false)
+            .and_then(|state| {
+                let Some(state) = state else {
+                    return Ok(None);
+                };
+                validate_state(&state)?;
+                if !state.host_certificate_b64.is_empty()
+                    && state.host_certificate_b64 != self.host_certificate_b64
+                {
+                    bail!("device trust store is bound to a different host identity");
+                }
+                Ok(Some(state))
+            });
         let state = match fresh {
             Ok(state) => state,
             Err(error) => {
@@ -627,22 +633,100 @@ fn validate_state(state: &TrustState) -> Result<()> {
     Ok(())
 }
 
-fn read_state_with_recovery(path: &Path) -> Result<Option<TrustState>> {
-    let primary = read_json(path)?;
-    let recovery_path = recovery_path(path);
-    let recovery = read_json(&recovery_path)?;
-    match (primary, recovery) {
-        (Some(state), _) => Ok(Some(state)),
-        (None, Some(state)) => {
+/// Every reader capable of migrating or recovering the file must participate
+/// in the same transaction as writers. Lock a stable sibling inode: locking the
+/// primary file would stop protecting it as soon as atomic rename replaces it.
+fn lock_store(path: &Path) -> Result<File> {
+    if let Some(parent) = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        fs::create_dir_all(parent)?;
+        set_private_dir(parent)?;
+    }
+    let mut name = path.as_os_str().to_os_string();
+    name.push(".lock");
+    let lock_path = PathBuf::from(name);
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let lock = options.open(&lock_path)?;
+    set_private_file(&lock_path)?;
+    lock.lock()?;
+    Ok(lock)
+}
+
+/// Caller holds the sibling lock for the entire read/recovery/write sequence.
+fn read_state_with_recovery_locked(
+    path: &Path,
+    expected_identity: &str,
+    allow_unbound: bool,
+) -> Result<Option<TrustState>> {
+    let primary = read_json(path);
+    let primary_error = match primary {
+        Ok(Some((state, legacy))) => {
+            // A structurally complete primary is the committed authority.
+            // Identity disagreement is never repaired by an older temp file.
+            validate_state(&state)?;
+            validate_candidate_identity(&state, expected_identity, allow_unbound)?;
+            if legacy {
+                write_state_atomic(path, &state)?;
+            }
+            let _ = fs::remove_file(recovery_path(path));
+            return Ok(Some(state));
+        }
+        Ok(None) => None,
+        Err(error) => {
+            // Deliberate read restrictions and storage failures must deny
+            // admission rather than route around permissions via another file.
+            if error
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|error| error.kind() != std::io::ErrorKind::NotFound)
+            {
+                return Err(error);
+            }
+            Some(error)
+        }
+    };
+    match read_json(&recovery_path(path))? {
+        Some((state, _)) => {
+            validate_state(&state)?;
+            validate_candidate_identity(&state, expected_identity, allow_unbound)?;
             write_state_atomic(path, &state)?;
             Ok(Some(state))
         }
-        (None, None) if path.exists() => bail!("device trust store is corrupt"),
-        (None, None) => Ok(None),
+        None => {
+            if let Some(error) = primary_error {
+                return Err(error);
+            }
+            if path.exists() {
+                bail!("device trust store is corrupt");
+            }
+            Ok(None)
+        }
     }
 }
 
-fn read_json(path: &Path) -> Result<Option<TrustState>> {
+fn validate_candidate_identity(
+    state: &TrustState,
+    identity: &str,
+    allow_unbound: bool,
+) -> Result<()> {
+    if state.host_certificate_b64 != identity
+        && !(allow_unbound && state.host_certificate_b64.is_empty())
+    {
+        bail!("device trust store is bound to a different host identity");
+    }
+    Ok(())
+}
+
+/// Decode only. Migration and recovery writes occur after validating the
+/// complete candidate and expected host identity under the transaction lock.
+fn read_json(path: &Path) -> Result<Option<(TrustState, bool)>> {
     if !path.exists() {
         return Ok(None);
     }
@@ -652,15 +736,13 @@ fn read_json(path: &Path) -> Result<Option<TrustState>> {
         let ciphertext = base64::engine::general_purpose::STANDARD.decode(record)?;
         let key = trust_key(path, false)?;
         let plaintext = lumina_crypto::vault::open(&key, &ciphertext)?;
-        Ok(serde_json::from_slice(&plaintext).ok())
+        Ok(serde_json::from_slice(&plaintext)
+            .ok()
+            .map(|state| (state, false)))
     } else {
-        // Import legacy records once without changing device credentials or identity.
-        let state: Option<TrustState> = serde_json::from_slice(&bytes).ok();
-        if let Some(state) = &state {
-            validate_state(state)?;
-            write_state_atomic(path, state)?;
-        }
-        Ok(state)
+        Ok(serde_json::from_slice(&bytes)
+            .ok()
+            .map(|state| (state, true)))
     }
 }
 
@@ -766,6 +848,305 @@ mod tests {
 
     fn scopes() -> Vec<String> {
         vec!["view".into(), "input".into()]
+    }
+
+    #[test]
+    fn valid_primary_ignores_and_removes_interrupted_temporary_writes() {
+        let root =
+            std::env::temp_dir().join(format!("lumina-trust-partial-temp-{}", std::process::id()));
+        let path = root.join("device-trust.json");
+        let mut store = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+        store
+            .enroll("phone", "Phone", "fixture-secret", &scopes())
+            .unwrap();
+        let live = LiveTrustState::new(
+            DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap(),
+            None,
+        );
+        let committed = fs::read(&path).unwrap();
+        for interrupted in [
+            b"lumina-trust:v2:!".as_slice(),
+            b"lumina-trust:v2:",
+            b"{truncated",
+        ] {
+            fs::write(recovery_path(&path), interrupted).unwrap();
+            let reopened = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+            assert_eq!(reopened.list().count(), 1);
+            assert_eq!(fs::read(&path).unwrap(), committed);
+            assert!(!recovery_path(&path).exists());
+            fs::write(recovery_path(&path), interrupted).unwrap();
+            live.refresh().unwrap();
+            assert!(!live.session_revoked("phone"));
+            assert!(!recovery_path(&path).exists());
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn encrypted_primary_corruption_recovers_only_a_valid_same_host_candidate() {
+        let root = std::env::temp_dir().join(format!(
+            "lumina-trust-corrupt-primary-{}",
+            std::process::id()
+        ));
+        let path = root.join("device-trust.json");
+        let mut store = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+        store
+            .enroll("phone", "Phone", "fixture-secret", &scopes())
+            .unwrap();
+        let committed = fs::read(&path).unwrap();
+        let mut tampered = committed.clone();
+        let last = tampered.len() - 1;
+        tampered[last] = if tampered[last] == b'A' { b'B' } else { b'A' };
+        for damaged in [
+            b"lumina-trust:v2:!".to_vec(),
+            b"lumina-trust:v2:".to_vec(),
+            tampered,
+        ] {
+            fs::write(&path, &damaged).unwrap();
+            fs::write(recovery_path(&path), &committed).unwrap();
+            let recovered = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+            assert_eq!(
+                recovered.state.devices["phone"].credential,
+                "fixture-secret"
+            );
+            assert!(!recovery_path(&path).exists());
+        }
+        let mut foreign = store.state.clone();
+        foreign.host_certificate_b64 =
+            base64::engine::general_purpose::STANDARD.encode(b"foreign-host");
+        write_state_atomic(&path, &foreign).unwrap();
+        let foreign_bytes = fs::read(&path).unwrap();
+        fs::write(recovery_path(&path), &committed).unwrap();
+        assert!(DeviceTrustStore::load_or_migrate(&path, &identity(), None).is_err());
+        assert_eq!(fs::read(&path).unwrap(), foreign_bytes);
+        // A foreign recovery cannot replace a damaged primary either.
+        fs::write(&path, b"lumina-trust:v2:!").unwrap();
+        fs::write(recovery_path(&path), &foreign_bytes).unwrap();
+        assert!(DeviceTrustStore::load_or_migrate(&path, &identity(), None).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"lumina-trust:v2:!");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn independent_instances_preserve_grants_and_observe_revocation() {
+        let root =
+            std::env::temp_dir().join(format!("lumina-trust-transactions-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let path = root.join("device-trust.json");
+        let mut first = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+        let mut stale = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+        first.enroll("phone-a", "A", "secret-a", &scopes()).unwrap();
+        stale.enroll("phone-b", "B", "secret-b", &scopes()).unwrap();
+        assert_eq!(stale.list().count(), 2);
+
+        // A store opened before enrollment must still be able to revoke it.
+        first.revoke("phone-b").unwrap();
+        assert!(stale.enroll("phone-b", "B", "new-b", &scopes()).is_err());
+        assert!(stale.rotate("phone-b", "rotated-b").is_err());
+        stale.rotate("phone-a", "rotated-a").unwrap();
+        let final_store = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+        assert_eq!(final_store.list().count(), 2);
+        assert_eq!(
+            final_store.state.devices["phone-b"].status,
+            TrustStatus::Revoked
+        );
+        assert_eq!(final_store.state.devices["phone-a"].credential, "rotated-a");
+        assert_eq!(final_store.state.devices["phone-a"].credential_version, 2);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn stale_writers_do_not_restore_deleted_or_replaced_stores() {
+        let root = std::env::temp_dir().join(format!(
+            "lumina-trust-transaction-identity-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let path = root.join("device-trust.json");
+        let mut first = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+        first.enroll("phone", "Phone", "secret", &scopes()).unwrap();
+        let mut stale = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+        first.delete("phone").unwrap();
+        assert!(stale.rotate("phone", "new-secret").is_err());
+        assert!(!stale.delete("phone").unwrap());
+        fs::remove_file(&path).unwrap();
+        assert!(stale.enroll("phone", "Phone", "secret", &scopes()).is_err());
+        assert!(!path.exists());
+
+        let replacement =
+            DeviceTrustStore::load_or_migrate(&path, b"replacement-host", None).unwrap();
+        assert!(stale.enroll("phone", "Phone", "secret", &scopes()).is_err());
+        let fresh = DeviceTrustStore::load_or_migrate(&path, b"replacement-host", None).unwrap();
+        assert_eq!(
+            fresh.state.host_certificate_b64,
+            replacement.state.host_certificate_b64
+        );
+        assert_eq!(fresh.list().count(), 0);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    // Invoked by the process regression below. Environment belongs only to
+    // spawned children, never to the parallel test runner's global state.
+    #[test]
+    fn cross_process_transaction_worker() {
+        let Some(root) = std::env::var_os("LUMINA_TRUST_TRANSACTION_FIXTURE") else {
+            return;
+        };
+        let root = PathBuf::from(root);
+        let operation = std::env::var("LUMINA_TRUST_TRANSACTION_OPERATION").unwrap();
+        let mut store =
+            DeviceTrustStore::load_or_migrate(root.join("device-trust.json"), &identity(), None)
+                .unwrap();
+        fs::write(root.join(format!("ready-{operation}")), []).unwrap();
+        let started = Instant::now();
+        while !root.join("go").exists() {
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "parent never released transaction barrier"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        match operation.as_str() {
+            "enroll-a" | "enroll-b" => {
+                store
+                    .enroll(&operation, &operation, "new-fixture-secret", &scopes())
+                    .unwrap();
+            }
+            "revoke" => {
+                store.revoke("revoked").unwrap();
+            }
+            "rotate" => {
+                store.rotate("rotated", "rotated-fixture-secret").unwrap();
+            }
+            "delete" => {
+                assert!(store.delete("deleted").unwrap());
+            }
+            _ => panic!("unknown fixture operation"),
+        }
+    }
+
+    #[test]
+    fn cross_process_transactions_preserve_enrollment_revocation_rotation_and_deletion() {
+        let root = std::env::temp_dir().join(format!(
+            "lumina-trust-process-transactions-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let path = root.join("device-trust.json");
+        let mut initial = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+        for device in ["revoked", "rotated", "deleted"] {
+            initial
+                .enroll(device, device, "old-fixture-secret", &scopes())
+                .unwrap();
+        }
+        let operations = ["enroll-a", "enroll-b", "revoke", "rotate", "delete"];
+        let children: Vec<_> = operations
+            .iter()
+            .map(|operation| {
+                std::process::Command::new(std::env::current_exe().unwrap())
+                    .args([
+                        "--exact",
+                        "trust_store::tests::cross_process_transaction_worker",
+                        "--nocapture",
+                    ])
+                    .env("LUMINA_TRUST_TRANSACTION_FIXTURE", &root)
+                    .env("LUMINA_TRUST_TRANSACTION_OPERATION", operation)
+                    .stdout(std::process::Stdio::piped())
+                    .stderr(std::process::Stdio::piped())
+                    .spawn()
+                    .unwrap()
+            })
+            .collect();
+        let started = Instant::now();
+        // All stores must hold the same old snapshot before any writes start.
+        while operations
+            .iter()
+            .any(|operation| !root.join(format!("ready-{operation}")).exists())
+        {
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "child failed to open fixture store"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        fs::write(root.join("go"), []).unwrap();
+        for mut child in children {
+            let started = Instant::now();
+            while child.try_wait().unwrap().is_none() {
+                if started.elapsed() >= Duration::from_secs(10) {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    panic!("fixture worker deadlocked during a trust transaction");
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let output = child.wait_with_output().unwrap();
+            assert!(
+                output.status.success(),
+                "fixture worker failed: {} {}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        let final_store = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+        assert_eq!(final_store.list().count(), 4);
+        assert_eq!(
+            final_store.state.devices["revoked"].status,
+            TrustStatus::Revoked
+        );
+        assert_eq!(
+            final_store.state.devices["rotated"].credential,
+            "rotated-fixture-secret"
+        );
+        assert_eq!(final_store.state.devices["rotated"].credential_version, 2);
+        assert!(!final_store.state.devices.contains_key("deleted"));
+        assert!(final_store.state.devices.contains_key("enroll-a"));
+        assert!(final_store.state.devices.contains_key("enroll-b"));
+        assert_eq!(
+            final_store.state.revision,
+            initial.state.revision + operations.len() as u64
+        );
+        assert!(!recovery_path(&path).exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn concurrent_first_open_and_recovery_share_the_store_transaction() {
+        let root = std::env::temp_dir().join(format!(
+            "lumina-trust-open-transactions-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let path = root.join("device-trust.json");
+        for recover in [false, true] {
+            if recover {
+                let mut store =
+                    DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+                store
+                    .enroll("phone", "Phone", "fixture-secret", &scopes())
+                    .unwrap();
+                let committed = fs::read(&path).unwrap();
+                fs::write(&path, b"{bad").unwrap();
+                fs::write(recovery_path(&path), committed).unwrap();
+            }
+            let barrier = std::sync::Arc::new(std::sync::Barrier::new(4));
+            let handles: Vec<_> = (0..4)
+                .map(|_| {
+                    let path = path.clone();
+                    let barrier = barrier.clone();
+                    std::thread::spawn(move || {
+                        barrier.wait();
+                        DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap()
+                    })
+                })
+                .collect();
+            for handle in handles {
+                let store = handle.join().unwrap();
+                assert_eq!(store.list().count(), usize::from(recover));
+            }
+            assert!(!recovery_path(&path).exists());
+        }
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

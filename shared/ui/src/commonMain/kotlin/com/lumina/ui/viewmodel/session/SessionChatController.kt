@@ -1,8 +1,10 @@
 package com.lumina.ui.viewmodel.session
 
 import com.lumina.domain.model.ConnectionStatus
+import com.lumina.domain.security.PermissionDecision
+import com.lumina.domain.security.SessionPermissionPolicy
 import com.lumina.engine.protocol.ChatMessage
-import com.lumina.engine.rust.RustEngineBridge
+import com.lumina.engine.protocol.ProtocolEngine
 import com.lumina.ui.viewmodel.SessionSideEffect
 import com.lumina.ui.viewmodel.SessionUiState
 import kotlinx.coroutines.CancellationException
@@ -23,8 +25,7 @@ import kotlin.time.Clock
 class SessionChatController(
     private val host: OrbitContainerHost<SessionUiState, SessionUiState, SessionSideEffect>,
     scope: CoroutineScope,
-    rustBridge: RustEngineBridge,
-    private val sendChat: (String) -> Unit = rustBridge::sendChat,
+    private val engineProvider: () -> ProtocolEngine?,
 ) {
     /** The chat slice of [SessionUiState]. */
     data class Slice(val chatVisible: Boolean, val chatMessages: List<ChatMessage>)
@@ -43,6 +44,11 @@ class SessionChatController(
 
     fun toggleChat() = host.intent {
         if (state.browserScreenViewOnly) return@intent
+        val permission = SessionPermissionPolicy.checkChat(state.permissions)
+        if (!state.chatVisible && permission is PermissionDecision.Deny) {
+            postSideEffect(SessionSideEffect.ShowToast(permission.reason))
+            return@intent
+        }
         reduce { state.copy(chatVisible = !state.chatVisible) }
     }
 
@@ -52,12 +58,24 @@ class SessionChatController(
         var sent = false
         host.intent {
             if (state.browserScreenViewOnly) return@intent
+            val permission = SessionPermissionPolicy.checkChat(state.permissions)
+            if (permission is PermissionDecision.Deny) {
+                postSideEffect(SessionSideEffect.ShowToast(permission.reason))
+                return@intent
+            }
             if (state.connectionStatus != ConnectionStatus.CONNECTED) {
                 postSideEffect(SessionSideEffect.ShowToast("Reconnect before sending this message."))
                 return@intent
             }
+            val engine = engineProvider()?.takeIf { it.isConnected }
+            if (engine == null) {
+                postSideEffect(SessionSideEffect.ShowToast("Reconnect before sending this message."))
+                return@intent
+            }
+            val owner = SessionEngineOwner(engine, state.hostId)
             try {
-                sendChat(trimmed)
+                engine.sendChat(trimmed).getOrThrow()
+                if (!owner.isCurrent(engineProvider(), state.hostId)) return@intent
                 reduce {
                     state.copy(
                         chatMessages =
@@ -73,6 +91,7 @@ class SessionChatController(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
+                if (!owner.isCurrent(engineProvider(), state.hostId)) return@intent
                 postSideEffect(SessionSideEffect.ShowToast("Message could not be sent. Try again."))
             }
         }.join()

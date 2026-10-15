@@ -10,5 +10,13 @@ expect class SessionRecorder() {
 
     fun recordAudioFrame(frame: AudioFrame)
 
+    /** The bounded capture is complete; remains true until the next start. */
+    fun reachedSizeLimit(): Boolean
+
     fun stop(): String?
+}
+
+/** Serializes recorder I/O independently from video-frame publication. */
+internal expect class SessionRecorderLock() {
+    fun <T> withLock(block: () -> T): T
 }

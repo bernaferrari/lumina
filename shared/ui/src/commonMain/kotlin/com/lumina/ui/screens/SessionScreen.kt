@@ -181,14 +181,13 @@ fun SessionScreen(
                 path.isNotBlank() -> viewModel.uploadFile(path)
             }
         }
-    val pickFileForFinder =
-        rememberFilePickerLauncher { path ->
-            when {
-                path == FILE_PICKER_UNAVAILABLE -> viewModel.notifyFilePickerUnavailable()
-                path == FILE_STAGING_FAILED -> viewModel.notifyFileStagingFailed()
-                path.isNotBlank() -> viewModel.uploadToRemoteFinderDirectory(path)
-            }
+    val pickFileForFinder = rememberFilePickerLauncher(selection = viewModel::beginFileUploadSelection) { selected, path ->
+        when {
+            path == FILE_PICKER_UNAVAILABLE -> viewModel.notifyFilePickerUnavailable()
+            path == FILE_STAGING_FAILED -> viewModel.notifyFileStagingFailed()
+            path.isNotBlank() -> viewModel.uploadSelectedFile(selected, path)
         }
+    }
     var folderSelection by remember(viewModel) {
         mutableStateOf<com.lumina.ui.viewmodel.session.SessionFinderController.FolderUploadSelection?>(null)
     }

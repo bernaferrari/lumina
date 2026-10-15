@@ -5,7 +5,19 @@ import java.io.File
 import javax.imageio.ImageIO
 
 actual fun saveScreenshotPng(width: Int, height: Int, rgba: ByteArray, stride: Int): String? {
-    if (width <= 0 || height <= 0 || stride < width * 4) return null
+    val image = desktopScreenshotImage(width, height, rgba, stride) ?: return null
+    val dir = File(System.getProperty("user.home"), "Pictures")
+        .takeIf { it.parentFile != null && (it.exists() || it.mkdirs()) }
+        ?: File(System.getProperty("java.io.tmpdir"))
+    val file = File(dir, "lumina-screenshot-${System.currentTimeMillis()}.png")
+    return file.absolutePath.takeIf { ImageIO.write(image, "png", file) }
+}
+
+/** Validate complete rows before allocation or touching clipboard/files. */
+internal fun desktopScreenshotImage(width: Int, height: Int, rgba: ByteArray, stride: Int): BufferedImage? {
+    val rowBytes = width.toLong() * 4
+    val requiredBytes = (height.toLong() - 1) * stride + rowBytes
+    if (width <= 0 || height <= 0 || stride < rowBytes || requiredBytes > rgba.size || requiredBytes < 0) return null
     val image = BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB)
     val rowPixels = IntArray(width)
     for (y in 0 until height) {
@@ -22,9 +34,5 @@ actual fun saveScreenshotPng(width: Int, height: Int, rgba: ByteArray, stride: I
         }
         image.setRGB(0, y, width, 1, rowPixels, 0, width)
     }
-    val dir = File(System.getProperty("user.home"), "Pictures")
-        .takeIf { it.parentFile != null && (it.exists() || it.mkdirs()) }
-        ?: File(System.getProperty("java.io.tmpdir"))
-    val file = File(dir, "lumina-screenshot-${System.currentTimeMillis()}.png")
-    return file.absolutePath.takeIf { ImageIO.write(image, "png", file) }
+    return image
 }

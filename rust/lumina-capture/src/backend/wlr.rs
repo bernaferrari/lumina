@@ -11,7 +11,7 @@ use lumina_core::control::DisplayInfo;
 use lumina_core::error::{LuminaError, Result};
 
 use crate::backend::output_identity::{
-    fallback_output_index, matching_output_index, LinuxOutputIdentity, OutputCandidate,
+    matching_output_index, LinuxOutputIdentity, OutputCandidate,
 };
 use crate::backend::CaptureBackend;
 use crate::frame::{CapturedFrame, PixelFormat};
@@ -69,6 +69,7 @@ pub(crate) struct WlrBackend {
     output_identity: LinuxOutputIdentity,
     active_index: usize,
     show_cursor: bool,
+    output_available: bool,
 }
 
 impl WlrBackend {
@@ -84,9 +85,22 @@ impl WlrBackend {
         }
         let connection = CpuScreencopy::new_cancellable(Some(cancelled)).map_err(map_wayshot)?;
         let outputs = sorted_outputs(&connection);
-        let output = outputs.get(config.display_index).cloned().ok_or_else(|| {
-            LuminaError::Capture(format!("display {} not found", config.display_index))
+        let index = match config.display_name.as_deref() {
+            Some(name) => outputs.iter().position(|output| output.name == name),
+            None => outputs
+                .get(config.display_index)
+                .map(|_| config.display_index),
+        }
+        .ok_or_else(|| {
+            LuminaError::Capture(format!(
+                "selected display {} is unavailable",
+                config
+                    .display_name
+                    .as_deref()
+                    .unwrap_or("at requested index"),
+            ))
         })?;
+        let output = outputs[index].clone();
         let output_identity = LinuxOutputIdentity::new(output.name.clone()).ok_or_else(|| {
             LuminaError::Capture(format!(
                 "display {} has no safe compositor output identity",
@@ -97,14 +111,15 @@ impl WlrBackend {
             connection,
             output,
             output_identity,
-            active_index: config.display_index,
+            active_index: index,
             show_cursor: config.show_cursor,
+            output_available: true,
         })
     }
 
     /// Re-enumerate once after a failed screencopy and rebind by compositor
-    /// identity.  If the requested output is gone, bind the deterministic
-    /// first output so the host can continue with an explicitly updated index.
+    /// identity. A missing output stays unavailable until it returns or the
+    /// viewer explicitly selects another display; never expose a different one.
     fn recover_output(&mut self) -> Result<()> {
         self.connection.refresh_outputs().map_err(map_wayshot)?;
         let outputs = sorted_outputs(&self.connection);
@@ -113,6 +128,7 @@ impl WlrBackend {
         if let Some(index) = matching_output_index(&output_candidates, &self.output_identity) {
             self.output = outputs[index].clone();
             self.active_index = index;
+            self.output_available = true;
             tracing::info!(
                 output = self.output_identity.name(),
                 index,
@@ -121,23 +137,11 @@ impl WlrBackend {
             return Ok(());
         }
 
-        let index = fallback_output_index(&output_candidates).ok_or_else(|| {
-            LuminaError::Capture("no named Linux outputs remain after re-enumeration".into())
-        })?;
-        let output = outputs[index].clone();
-        let fallback_identity = LinuxOutputIdentity::new(output.name.clone()).ok_or_else(|| {
-            LuminaError::Capture("re-enumerated Linux output has no safe identity".into())
-        })?;
-        tracing::warn!(
-            requested = self.output_identity.name(),
-            fallback = fallback_identity.name(),
-            index,
-            "requested Linux capture output disappeared; using first re-enumerated output"
-        );
-        self.output = output;
-        self.output_identity = fallback_identity;
-        self.active_index = index;
-        Ok(())
+        self.output_available = false;
+        Err(LuminaError::Capture(format!(
+            "selected Linux output {} is unavailable; reconnect it or select another display",
+            self.output_identity.name()
+        )))
     }
 }
 
@@ -188,6 +192,14 @@ impl CaptureBackend for WlrBackend {
             #[cfg(all(feature = "sck", target_os = "macos"))]
             pixel_buffer: None,
         })
+    }
+
+    fn active_output_name(&self) -> Option<&str> {
+        Some(self.output_identity.name())
+    }
+
+    fn selected_output_available(&self) -> Option<bool> {
+        Some(self.output_available)
     }
 
     fn active_display_index(&self) -> Option<usize> {

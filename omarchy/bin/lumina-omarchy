@@ -174,7 +174,10 @@ cmd_remove() {
   rm -f "$SELF"
   say ""
   say "Lumina is gone from Omarchy. This computer's identity and paired devices are kept"
-  say "in ~/.local/share/lumina; delete that folder to forget them too."
+  local config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
+  [[ "$config_home" == /* ]] || config_home="$HOME/.config"
+  local sharing_identity_dir="$config_home/lumina/sharing"
+  say "in $sharing_identity_dir; delete that folder to forget them too."
 }
 
 cmd_check() {

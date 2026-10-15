@@ -35,6 +35,17 @@ class BrowserScreenEnginePolicyTest {
             engine.stopAudio(),
             engine.sendAudioFrame(AudioFrame(ByteArray(0), 48_000, 2, 0)),
             engine.sendPermissionRequest("input", "elevate browser role"),
+            engine.sendChat("chat"),
+            engine.captureScreenshot(),
+            engine.sendWhiteboard("[]"),
+            engine.requestSwitchSides(),
+            engine.sendSessionTransfer("transfer", "a", "b", null),
+            engine.startVpnTunnel("{}"),
+            engine.stopVpnTunnel(),
+            engine.openTcpTunnel(8080),
+            engine.closeTcpTunnel("tunnel"),
+            engine.listTcpTunnels(),
+            engine.setReverseScroll(true),
         ).forEach { result -> assertIs<UnsupportedProtocolOperation>(result.exceptionOrNull()) }
     }
 

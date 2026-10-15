@@ -8,6 +8,43 @@ import { encodeControlInput } from "./protocol.js";
  * @param {{ getState: () => object }} deps
  */
 export function createSessionControl({ getState }) {
+  // Async work must retain its original endpoint. A later connection may use
+  // the same mutable state object, so retaining that object is not sufficient.
+  function captureTransport() {
+    const state = getState();
+    const transport = state.transport;
+    const endpoint = transport === "relay" ? state.webrtc : state.socket;
+    function isCurrent() {
+      const current = getState();
+      return Boolean(endpoint && current.connected && current.transport === transport
+        && (transport === "relay" ? current.webrtc : current.socket) === endpoint);
+    }
+    function send(buffer) {
+      if (!isCurrent()) return false;
+      try {
+        if (transport === "relay") return endpoint.sendControl(buffer);
+        if (endpoint.readyState !== WebSocket.OPEN) return false;
+        endpoint.send(buffer);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    async function sendDrained(buffer, stillActive = () => true) {
+      const allowed = () => isCurrent() && stillActive();
+      if (!allowed()) return false;
+      try {
+        if (transport === "relay") {
+          return await endpoint.sendControlWithBackpressure(buffer, allowed);
+        }
+        return allowed() && send(buffer);
+      } catch {
+        return false;
+      }
+    }
+    return { isCurrent, send, sendDrained };
+  }
+
   function sendInput(payload) {
     const state = getState();
     if (state.watchOnly) return;
@@ -70,5 +107,6 @@ export function createSessionControl({ getState }) {
     isWatchOnly,
     setWatchOnly,
     toggleWatchOnly,
+    captureTransport,
   };
 }

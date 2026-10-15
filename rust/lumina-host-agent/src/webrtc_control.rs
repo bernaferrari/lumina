@@ -1,4 +1,3 @@
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use lumina_capture::list_displays;
@@ -23,7 +22,7 @@ use crate::stream_runtime::StreamRuntimeConfig;
 
 pub async fn run_webrtc_control_loop(
     connection: Arc<WebRtcConnection>,
-    display_index: Arc<AtomicUsize>,
+    display_index: Arc<crate::display_selection::DisplaySelection>,
     stream_config: Arc<StreamRuntimeConfig>,
     mut audio_rx: broadcast::Receiver<EncodedAudioFrame>,
     session_id: String,
@@ -83,6 +82,7 @@ pub async fn run_webrtc_control_loop(
                 }
             }
             _ = input_status_poll.tick() => {
+                if display_index.current_output().is_none() { input.release_owner(); }
                 release_input_if_control_lease_lost(&mut input, lease_registry, &session_id);
                 if let Some(event) = input.take_failure() {
                     connection
@@ -143,7 +143,7 @@ pub async fn run_webrtc_control_loop(
 async fn handle_message(
     connection: &WebRtcConnection,
     message: ControlMessage,
-    display_index: &Arc<AtomicUsize>,
+    display_index: &Arc<crate::display_selection::DisplaySelection>,
     stream_config: &Arc<StreamRuntimeConfig>,
     permissions: HostPermissions,
     input: &mut input_injection::InputInjector,
@@ -176,14 +176,13 @@ async fn handle_message(
         }
         MSG_SELECT_DISPLAY if permissions.view => {
             if let Ok(index) = message.parse_select_display_index() {
-                let display_count = list_displays().map(|d| d.len()).unwrap_or(0);
-                if index < display_count {
-                    display_index.store(index, Ordering::SeqCst);
+                let displays = list_displays().unwrap_or_default();
+                if display_index.select(index, &displays) {
+                    input.release_owner();
+                    stream_config.request_keyframe();
                     info!("viewer selected display {index}");
                 } else {
-                    warn!(
-                        "rejecting out-of-range display selection {index} (have {display_count})"
-                    );
+                    warn!("rejecting unavailable display selection {index}");
                 }
             }
         }
@@ -201,12 +200,12 @@ async fn handle_message(
         MSG_INPUT if permissions.input => {
             if let Ok(json) = message.parse_input_json() {
                 let (max_w, max_h, _, _, _) = stream_config.snapshot();
-                let index = display_index.load(Ordering::SeqCst);
-                let (dw, dh) = crate::output_metadata::display(index)
-                    .as_ref()
-                    .map(|d| (d.width, d.height))
-                    .unwrap_or((max_w, max_h));
-                let _ = input.inject_input(&json, max_w, max_h, dw, dh);
+                let Some(display) = display_index.current_output() else {
+                    input.release_owner();
+                    return Ok(());
+                };
+                let (dw, dh, name) = (display.width, display.height, display.name);
+                let _ = input.inject_input_for_output(&json, max_w, max_h, dw, dh, &name);
                 if let Some(event) = input.take_failure() {
                     connection
                         .send_control(&ControlMessage::chat(event.wire_message(), true).encode())

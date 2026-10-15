@@ -269,6 +269,26 @@ class WebRtcProtocolEngine internal constructor(private val bridge: RustEngineBr
             bridge.sendCollabCursor(participantId, name, x, y, active)
         }
 
+    private val features = NativeSessionFeatures(
+        backend = BridgeNativeSessionFeatureBackend(bridge),
+        generation = { sessionGeneration },
+        connected = { isConnected },
+        checkPermission = { operation -> requireRemoteControl(operation) },
+    )
+
+    override val scrollDirectionHandledByHost: Boolean get() = true
+    override suspend fun sendChat(text: String): Result<Unit> = features.execute("Chat") { sendChat(text) }
+    override suspend fun captureScreenshot(): Result<VideoFrame> = features.execute("Screenshot") { captureScreenshot() }
+    override suspend fun sendWhiteboard(pathsJson: String): Result<Unit> = features.execute("Shared drawing") { sendWhiteboard(pathsJson) }
+    override suspend fun requestSwitchSides(): Result<Unit> = features.execute("Switch sides") { requestSwitchSides() }
+    override suspend fun sendSessionTransfer(transferId: String, fromDevice: String, toDevice: String, message: String?): Result<Unit> =
+        features.execute("Session transfer") { sendSessionTransfer(transferId, fromDevice, toDevice, message) }
+    override suspend fun startVpnTunnel(configJson: String): Result<Unit> = features.execute("VPN") { startVpnTunnel(configJson) }
+    override suspend fun stopVpnTunnel(): Result<Unit> = features.execute("VPN") { stopVpnTunnel() }
+    override suspend fun openTcpTunnel(localPort: Int): Result<String> = features.execute("Tunnel") { openTcpTunnel(localPort) }
+    override suspend fun closeTcpTunnel(tunnelId: String): Result<Unit> = features.execute("Tunnel") { closeTcpTunnel(tunnelId) }
+    override suspend fun listTcpTunnels(): Result<List<String>> = features.execute("Tunnels") { listTcpTunnels() }
+
     override suspend fun sendInputEvent(event: InputEvent): Result<Unit> = runCatching {
         requireRemoteControl("Input")
         bridge.sendInput(bridge.serializeInput(event))
@@ -282,6 +302,11 @@ class WebRtcProtocolEngine internal constructor(private val bridge: RustEngineBr
     override suspend fun sendPasteText(text: String): Result<Unit> = runCatching {
         requireRemoteControl("Paste input")
         bridge.sendInput(bridge.serializeInput(InputEvent.PasteText(text)))
+    }
+
+    override suspend fun setReverseScroll(enabled: Boolean): Result<Unit> = runSuspendCatching {
+        requireRemoteControl("Scroll direction")
+        bridge.setReverseScroll(enabled)
     }
 
     override suspend fun sendPowerAction(action: PowerAction): Result<Unit> = runCatching {

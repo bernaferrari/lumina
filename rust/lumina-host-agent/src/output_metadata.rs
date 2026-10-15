@@ -78,14 +78,6 @@ pub(crate) fn snapshot() -> Arc<Snapshot> {
     global().snapshot()
 }
 
-pub(crate) fn display(index: usize) -> Option<DisplayInfo> {
-    snapshot()
-        .displays
-        .iter()
-        .find(|display| display.index == index)
-        .cloned()
-}
-
 #[cfg(target_os = "linux")]
 fn hyprland_monitors() -> Option<Value> {
     use std::io::{Read, Write};
@@ -160,7 +152,8 @@ mod tests {
         catalog.refresh_with(|| Some(metadata(-1920, 1.0)));
         let state = Arc::new(Mutex::new(MappingState::default()));
         let initial =
-            publish_capture_frame_from(&state, &catalog.snapshot(), 0, 1920, 1080).unwrap();
+            publish_capture_frame_from(&state, &catalog.snapshot(), Some("DP-1"), 0, 1920, 1080)
+                .unwrap();
         let (entered_tx, entered_rx) = mpsc::channel();
         let (release_tx, release_rx) = mpsc::channel();
         let refresh_catalog = catalog.clone();
@@ -174,8 +167,15 @@ mod tests {
         entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
         let (read_tx, read_rx) = mpsc::channel();
         let reader = std::thread::spawn(move || {
-            let mapping =
-                publish_capture_frame_from(&state, &catalog.snapshot(), 0, 1920, 1080).unwrap();
+            let mapping = publish_capture_frame_from(
+                &state,
+                &catalog.snapshot(),
+                Some("DP-1"),
+                0,
+                1920,
+                1080,
+            )
+            .unwrap();
             let pointer = mapping
                 .reference_to_input(1440.0, 540.0, 1920.0, 1080.0, None)
                 .unwrap();
@@ -197,10 +197,13 @@ mod tests {
         let catalog = Catalog::default();
         let state = Mutex::new(MappingState::default());
         catalog.refresh_with(|| Some(metadata(-1920, 1.0)));
-        let old = publish_capture_frame_from(&state, &catalog.snapshot(), 0, 1920, 1080).unwrap();
+        let old =
+            publish_capture_frame_from(&state, &catalog.snapshot(), Some("DP-1"), 0, 1920, 1080)
+                .unwrap();
         catalog.refresh_with(|| None);
         let retained =
-            publish_capture_frame_from(&state, &catalog.snapshot(), 0, 1920, 1080).unwrap();
+            publish_capture_frame_from(&state, &catalog.snapshot(), Some("DP-1"), 0, 1920, 1080)
+                .unwrap();
         assert_eq!(old.generation, retained.generation);
         let immutable_old = catalog.snapshot();
         catalog.refresh_with(|| {
@@ -209,10 +212,13 @@ mod tests {
             Some(result)
         });
         let ipc_failed =
-            publish_capture_frame_from(&state, &catalog.snapshot(), 0, 1920, 1080).unwrap();
+            publish_capture_frame_from(&state, &catalog.snapshot(), Some("DP-1"), 0, 1920, 1080)
+                .unwrap();
         assert_eq!(ipc_failed.generation, old.generation);
         catalog.refresh_with(|| Some(metadata(400, 1.5)));
-        let new = publish_capture_frame_from(&state, &catalog.snapshot(), 0, 1920, 1080).unwrap();
+        let new =
+            publish_capture_frame_from(&state, &catalog.snapshot(), Some("DP-1"), 0, 1920, 1080)
+                .unwrap();
         assert!(new.generation > old.generation);
         let point = new
             .reference_to_input(1440.0, 540.0, 1920.0, 1080.0, None)
@@ -224,6 +230,7 @@ mod tests {
         let preserved = publish_capture_frame_from(
             &Mutex::new(MappingState::default()),
             &immutable_old,
+            Some("DP-1"),
             0,
             1920,
             1080,
@@ -231,6 +238,42 @@ mod tests {
         .unwrap();
         assert_eq!(preserved.display_size(), (1920, 1080));
         catalog.refresh_with(|| Some(Snapshot::default()));
-        assert!(publish_capture_frame_from(&state, &catalog.snapshot(), 0, 1920, 1080).is_none());
+        assert!(publish_capture_frame_from(
+            &state,
+            &catalog.snapshot(),
+            Some("DP-1"),
+            0,
+            1920,
+            1080
+        )
+        .is_none());
+    }
+    #[test]
+    fn capture_identity_never_inherits_a_reused_or_reordered_catalog_index() {
+        let state = Mutex::new(MappingState::default());
+        let mut catalog = metadata(0, 1.0);
+        let selected = catalog.displays[0].clone();
+        catalog.displays[0].name = "HDMI-A-1".into();
+        catalog.monitors =
+            Some(serde_json::json!([{"name":"HDMI-A-1","x":0,"y":0,"width":1920,"height":1080}]));
+        assert!(
+            publish_capture_frame_from(&state, &catalog, Some("DP-1"), 0, 1920, 1080).is_none()
+        );
+        catalog.displays.push(DisplayInfo {
+            index: 1,
+            ..selected
+        });
+        catalog
+            .monitors
+            .as_mut()
+            .unwrap()
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({"name":"DP-1","x":-1920,"y":0,"width":1920,"height":1080}));
+        let mapping =
+            publish_capture_frame_from(&state, &catalog, Some("DP-1"), 0, 1920, 1080).unwrap();
+        assert_eq!(mapping.identity.as_str(), "name:DP-1");
+        let point = mapping.stream_to_input(960.0, 540.0, None).unwrap();
+        assert_eq!(point.desktop_x, -960);
     }
 }

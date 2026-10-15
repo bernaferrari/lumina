@@ -6,7 +6,10 @@ import com.lumina.engine.protocol.PowerAction
 import com.lumina.engine.protocol.ProtocolEngine
 import com.lumina.engine.protocol.VideoFrame
 import com.lumina.ui.platform.SessionRecorder
+import com.lumina.ui.platform.SessionRecorderLock
 import com.lumina.ui.platform.exportSessionRecording
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.koin.core.annotation.Factory
 
 /**
@@ -18,76 +21,114 @@ class SessionMediaServices {
     private val remoteAudioPlayer = RemoteAudioPlayer()
     private val sessionRecorder = SessionRecorder()
 
-    var audioPlaybackEnabled: Boolean = false
-        private set
+    private val audioLock = SessionRecorderLock()
+    private var audioGeneration = 0L
+    private var audioEnabled = false
+    val audioPlaybackEnabled: Boolean get() = audioLock.withLock { audioEnabled }
 
-    var sessionRecordingActive: Boolean = false
-        private set
+    private val recording = SessionRecordingLifecycle(
+        sessionRecorder::start,
+        sessionRecorder::recordVideoFrame,
+        sessionRecorder::recordAudioFrame,
+        sessionRecorder::reachedSizeLimit,
+        sessionRecorder::stop,
+    )
+    val sessionRecordingActive: Boolean get() = recording.isActive
 
-    fun playRemoteAudio(frame: AudioFrame): String? {
-        if (!audioPlaybackEnabled) return null
+    fun playRemoteAudio(frame: AudioFrame, isCurrent: () -> Boolean = { true }): String? = audioLock.withLock {
+        if (!audioEnabled || !isCurrent()) return@withLock null
         remoteAudioPlayer.playPcm(frame.samples, frame.sampleRate, frame.channels)
-        val error = remoteAudioPlayer.diagnostics().error ?: return null
-        audioPlaybackEnabled = false
+        val error = remoteAudioPlayer.diagnostics().error ?: return@withLock null
+        audioGeneration++
+        audioEnabled = false
         remoteAudioPlayer.stop()
-        return error
+        error
     }
 
-    fun maybeRecordVideoFrame(frame: VideoFrame) {
-        if (sessionRecordingActive) sessionRecorder.recordVideoFrame(frame)
-    }
+    class RecordingInterruption internal constructor(internal val generation: Long, val reason: String)
+    class CapturedRecording internal constructor(val path: String?)
 
-    fun maybeRecordAudioFrame(frame: AudioFrame) {
-        if (sessionRecordingActive) sessionRecorder.recordAudioFrame(frame)
-    }
+    fun maybeRecordVideoFrame(
+        frame: VideoFrame,
+        isCurrent: () -> Boolean = {
+            true
+        },
+    ): RecordingInterruption? = recording.video(frame, isCurrent)
+    fun maybeRecordAudioFrame(frame: AudioFrame, isCurrent: () -> Boolean = { true }): RecordingInterruption? =
+        recording.audio(frame, isCurrent)
+
+    /** An old queued interruption cannot stop a replacement recording. */
+    fun captureRecordingStop(expected: RecordingInterruption? = null): CapturedRecording? = recording.stop(expected)
 
     /** Remote speaker playback never enables the viewer's microphone. */
-    suspend fun setAudioEnabled(enabled: Boolean, engine: ProtocolEngine?) {
+    suspend fun setAudioEnabled(enabled: Boolean, engine: ProtocolEngine?, isCurrent: () -> Boolean = { true }): Boolean {
         val activeEngine = checkNotNull(engine) { "The computer is disconnected. Reconnect to play audio." }
-        if (enabled) {
-            activeEngine.startAudio().getOrThrow()
-            try {
-                remoteAudioPlayer.start(48_000, 2)
-                audioPlaybackEnabled = true
-            } catch (error: Exception) {
-                audioPlaybackEnabled = false
+        val generation = audioLock.withLock {
+            if (!isCurrent()) return@withLock null
+            ++audioGeneration
+            if (!enabled) {
+                audioEnabled = false
                 remoteAudioPlayer.stop()
-                activeEngine.stopAudio()
-                throw error
             }
-        } else {
-            // Stop local sound immediately, even if the connection has failed.
-            audioPlaybackEnabled = false
-            remoteAudioPlayer.stop()
+            audioGeneration
+        } ?: return false
+        if (!enabled) {
             activeEngine.stopAudio().getOrThrow()
+            return audioLock.withLock { generation == audioGeneration && isCurrent() }
+        }
+        activeEngine.startAudio().getOrThrow()
+        try {
+            val admitted = audioLock.withLock {
+                if (generation != audioGeneration || !isCurrent()) return@withLock false
+                remoteAudioPlayer.start(48_000, 2)
+                audioEnabled = true
+                true
+            }
+            if (!admitted && audioLock.withLock { generation == audioGeneration && isCurrent() }) activeEngine.stopAudio()
+            return admitted
+        } catch (error: Exception) {
+            audioLock.withLock {
+                if (generation == audioGeneration) {
+                    audioEnabled = false
+                    remoteAudioPlayer.stop()
+                }
+            }
+            if (audioLock.withLock { generation == audioGeneration && isCurrent() }) activeEngine.stopAudio()
+            throw error
         }
     }
 
-    suspend fun stopAll(engine: ProtocolEngine?) {
-        audioPlaybackEnabled = false
-        remoteAudioPlayer.stop()
-        engine?.stopAudio()
-        if (sessionRecordingActive) {
-            sessionRecordingActive = false
-            sessionRecorder.stop()
+    /** Retire local resources synchronously before a replacement session can start. */
+    fun retireLocalMedia(): CapturedRecording? {
+        audioLock.withLock {
+            audioGeneration++
+            audioEnabled = false
+            remoteAudioPlayer.stop()
         }
+        return recording.stop()
     }
 
     fun close() {
-        audioPlaybackEnabled = false
-        remoteAudioPlayer.stop()
+        retireLocalMedia()
     }
 
-    fun startRecording(hostId: String) {
-        sessionRecordingActive = true
-        sessionRecorder.start(hostId.ifBlank { "session" })
-    }
+    fun startRecording(hostId: String) = recording.start(hostId)
 
-    fun stopRecording(): RecordingStopResult {
-        sessionRecordingActive = false
-        val path = sessionRecorder.stop()
-        val exported = path?.let { exportSessionRecording(it) }
-        return RecordingStopResult(path = path, exportedPath = exported)
+    suspend fun stopRecording(): RecordingStopResult = captureRecordingStop()?.let { exportRecording(it) }
+        ?: RecordingStopResult(null, null)
+
+    /** This operation cannot touch the currently active recording or audio session. */
+    suspend fun exportRecording(capture: CapturedRecording): RecordingStopResult {
+        val exported = capture.path?.let {
+            try {
+                withContext(Dispatchers.Default) { exportSessionRecording(it) }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+        }
+        return RecordingStopResult(path = capture.path, exportedPath = exported)
     }
 
     data class RecordingStopResult(val path: String?, val exportedPath: String?)

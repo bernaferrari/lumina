@@ -176,7 +176,7 @@ const decoder = new StreamDecoder((frame) => stream.present(frame));
 const latestVideoSlot = new LatestVideoSlot();
 
 const sessionControl = createSessionControl({ getState: () => state });
-const { sendInput, sendControlFrame, sendControlFrameDrained } = sessionControl;
+const { sendInput, sendControlFrame } = sessionControl;
 const sessionCollab = createSessionCollab({
   getEls: () => els,
   getState: () => state,
@@ -195,13 +195,11 @@ const {
 
 const sessionFiles = createSessionFiles({
   getEls: () => els,
-  getState: () => state,
   getSessionUi: () => sessionUi,
-  sendControlFrameDrained,
+  captureTransport: sessionControl.captureTransport,
   setStatus,
 });
 const {
-  updateFileStatus,
   handleFileStart,
   handleFileChunk,
   handleFileAck,
@@ -221,11 +219,10 @@ const {
   selectDisplay,
 } = sessionDisplays;
 
-// sendControlFrame is available above; bind via thunk for audio module.
 sessionAudio = createSessionAudio({
   remoteAudio,
   encodeControlAudioFrame,
-  sendControlFrame: (frame) => sendControlFrame(frame),
+  captureTransport: sessionControl.captureTransport,
   getEls: () => els,
   getState: () => state,
 });
@@ -291,13 +288,11 @@ function showOverlay(message, visible = true, { showReconnect = false } = {}) {
 function resetSessionUi() {
   sessionUi.displays = [];
   sessionUi.collabCursors.clear();
-  sessionUi.fileTransfers.clear();
-  sessionUi.incomingFiles.clear();
+  sessionFiles.clearFileTransfers();
   sessionDisplays.selectedDisplayIndex = 0;
   renderCollabCursors();
   renderDisplayPicker();
   updateDisplayButton();
-  updateFileStatus("");
 }
 
 function setPathChip(label) {
@@ -521,13 +516,15 @@ async function connectRelaySession(session) {
     },
     onConnectionState: (connectionState) => {
       // Identity guard: only the viewer that still owns the session reacts.
-      if (viewer !== state.webrtc || viewer.closed) return;
+      // The transport retires itself before reporting its terminal state.
+      if (viewer !== state.webrtc) return;
       if (connectionState === "connected") {
         setStatus("Verifying computer…", "connecting");
       }
-      if (connectionState === "failed" || connectionState === "disconnected") {
+      if (connectionState === "failed" || connectionState === "disconnected" || connectionState === "closed") {
         state.connected = false;
         resetAudioState();
+        sessionFiles.clearFileTransfers();
         setStatus("Relay connection lost", "error");
         scheduleAutoReconnect("Relay connection lost");
       }
@@ -551,7 +548,10 @@ async function connectRelaySession(session) {
     }
   } catch (error) {
     console.warn("webrtc connect failed", error);
+    if (viewer !== state.webrtc) return;
     state.connected = false;
+    resetAudioState();
+    sessionFiles.clearFileTransfers();
     setStatus(error.message || "WebRTC connect failed", "error");
     showOverlay(error.message || "Could not establish WebRTC session", true, {
       showReconnect: true,
@@ -704,6 +704,8 @@ function setShareStatus(text, isError = false) {
 }
 
 function teardownTransports() {
+  state.connected = false;
+  resetAudioState();
   if (sessionCollab.collabEnabled) {
     reportCollabCursor(0, 0, false);
   }
@@ -795,6 +797,7 @@ async function connect(wsUrl, hostLabel) {
     if (userInitiatedDisconnect) return;
     state.connected = false;
     resetAudioState();
+    sessionFiles.clearFileTransfers();
     decoder.close();
     if (suppressAutoReconnect) {
       setStatus("Disconnected", "error");
@@ -840,8 +843,6 @@ function disconnect() {
   userInitiatedDisconnect = true;
   stopAutoReconnect();
   teardownTransports();
-  resetAudioState();
-  state.connected = false;
   state.transport = "gateway";
   state.connectMode = null;
   showSession(false);

@@ -457,7 +457,7 @@ impl FileChunker {
     }
 }
 
-fn sanitize_file_name(name: &str) -> String {
+pub(crate) fn sanitize_file_name(name: &str) -> String {
     let leaf = Path::new(name)
         .file_name()
         .and_then(|leaf| leaf.to_str())

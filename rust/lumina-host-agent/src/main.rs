@@ -18,6 +18,7 @@ mod companion_snapshots;
 mod control;
 mod device_activity;
 mod direct_viewers;
+mod display_selection;
 mod doctor;
 mod encoder_runtime;
 mod frame_analysis;
@@ -42,8 +43,8 @@ mod webrtc_control;
 
 use std::net::IpAddr;
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 use std::sync::atomic::{AtomicBool, AtomicU64};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -1190,7 +1191,8 @@ async fn main() -> anyhow::Result<()> {
         args.fps,
         &args.color_space,
     ));
-    let display_index = Arc::new(AtomicUsize::new(args.display));
+    let display_index = Arc::new(display_selection::DisplaySelection::new(args.display));
+    let _ = display_index.current_output();
     if !args.companion_only && args.cursor_mode == CursorMode::Local {
         remote_cursor::start(display_index.clone());
     }
@@ -1592,7 +1594,7 @@ async fn authenticate_direct_control(
 #[allow(clippy::too_many_arguments)]
 async fn stream_to_client(
     connection: lumina_transport::quic::QuicConnection,
-    display_index: Arc<AtomicUsize>,
+    display_index: Arc<crate::display_selection::DisplaySelection>,
     video_factory: Arc<viewer_video::ViewerVideoFactory>,
     live_trust: Arc<trust_store::LiveTrustState>,
     session_id: String,

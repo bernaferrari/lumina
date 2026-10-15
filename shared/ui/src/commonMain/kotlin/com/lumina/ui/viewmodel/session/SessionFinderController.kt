@@ -186,22 +186,57 @@ class SessionFinderController(
             }
     }
 
-    fun uploadToRemoteFinderDirectory(localPath: String) = host.intent {
-        if (state.finderLoading || !state.finderVisible) {
+    class FileUploadSelection internal constructor(
+        internal val engine: ProtocolEngine,
+        internal val hostId: String,
+        internal val sessionGeneration: Long,
+        internal val finderGeneration: Long,
+        internal val destination: String,
+    )
+
+    /** Capture intent before opening the platform picker, whose staging can outlive navigation or reconnect. */
+    fun beginFileUploadSelection(): FileUploadSelection? {
+        val current = uiState.value
+        val engine = engineProvider()?.takeIf { it.isConnected } ?: return null
+        val listing = current.finderListing ?: return null
+        if (!current.finderVisible ||
+            current.finderLoading ||
+            !current.permissions.allowsFileTransfer() ||
+            listing.error != null ||
+            listing.currentPath.isBlank()
+        ) {
+            return null
+        }
+        return FileUploadSelection(engine, current.hostId, engine.sessionGeneration, requestGeneration, listing.currentPath)
+    }
+
+    fun uploadSelectedFile(selection: FileUploadSelection?, localPath: String) = host.intent {
+        if (selection == null ||
+            state.finderLoading ||
+            !state.finderVisible ||
+            selection.hostId != state.hostId ||
+            selection.engine !== engineProvider() ||
+            !selection.engine.isConnected ||
+            selection.sessionGeneration != selection.engine.sessionGeneration ||
+            selection.finderGeneration != requestGeneration ||
+            selection.destination != state.finderListing?.currentPath ||
+            state.finderListing?.error != null
+        ) {
             sessionRemoteIo.discardStagedUpload(localPath)
+            postSideEffect(SessionSideEffect.ShowToast("The computer or destination changed. Select the file again."))
             return@intent
         }
         if (localPath.isBlank()) {
             postSideEffect(SessionSideEffect.ShowToast("No file selected"))
             return@intent
         }
-        val remoteDir = state.finderListing?.currentPath?.takeIf { it.isNotBlank() }
+        val remoteDir = selection.destination
         val fileName = sessionRemoteIo.fileNameOf(localPath)
-        val engine = engineProvider()
-        val hostId = state.hostId
+        val engine = selection.engine
+        val hostId = selection.hostId
         val result = sessionRemoteIo.uploadToFinder(engine, localPath, remoteDir, state.permissions)
         (result?.exceptionOrNull() as? CancellationException)?.let { throw it }
-        if (engine !== engineProvider() || hostId != state.hostId) return@intent
+        if (engine !== engineProvider() || hostId != state.hostId || selection.sessionGeneration != engine.sessionGeneration) return@intent
         result
             ?.onSuccess {
                 postSideEffect(SessionSideEffect.ShowToast("Uploading $fileName to remote folder…"))

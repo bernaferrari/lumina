@@ -47,7 +47,11 @@ class SessionRemoteIo {
                 },
             )
         }
+        val generation = engine.sessionGeneration
         return staging.send(engine, path) {
+            if (!engine.isConnected || engine.sessionGeneration != generation) {
+                return@send Result.failure(IllegalStateException("Connection interrupted. Reconnect to send the file."))
+            }
             if (remoteDirectory != null) {
                 engine.uploadFileToRemote(path, remoteDirectory)
             } else {

@@ -14,9 +14,25 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[derive(Default)]
+struct OutputState {
+    index: Option<usize>,
+    name: Option<String>,
+    available: Option<bool>,
+}
+impl OutputState {
+    fn capture(backend: &impl CaptureBackend) -> Self {
+        Self {
+            index: backend.active_display_index(),
+            name: backend.active_output_name().map(str::to_owned),
+            available: backend.selected_output_available(),
+        }
+    }
+}
+
 struct Sample {
     frame: Result<CapturedFrame>,
-    display: Option<usize>,
+    output: OutputState,
     source_us: u64,
     completed: Instant,
 }
@@ -37,7 +53,7 @@ struct Shared {
 pub(super) struct LatestCapture {
     shared: Arc<Shared>,
     worker: Option<JoinHandle<()>>,
-    display: Option<usize>,
+    output: OutputState,
     timing: Option<CaptureTiming>,
 }
 impl LatestCapture {
@@ -62,7 +78,7 @@ impl LatestCapture {
                             return;
                         }
                     };
-                    if ready_tx.send(Ok(backend.active_display_index())).is_err() {
+                    if ready_tx.send(Ok(OutputState::capture(&backend))).is_err() {
                         return;
                     }
                     produce(&mut backend, &producer, fps);
@@ -72,7 +88,7 @@ impl LatestCapture {
                 if result.is_err() {
                     state.latest = Some(Sample {
                         frame: Err(error("capture worker panicked")),
-                        display: None,
+                        output: OutputState::default(),
                         source_us: 0,
                         completed: Instant::now(),
                     });
@@ -83,10 +99,10 @@ impl LatestCapture {
         let mut capture = Self {
             shared,
             worker: Some(worker),
-            display: None,
+            output: OutputState::default(),
             timing: None,
         };
-        capture.display = ready_rx
+        capture.output = ready_rx
             .recv_timeout(Duration::from_secs(5))
             .map_err(|e| error(format!("capture startup failed: {e}")))??;
         Ok(capture)
@@ -116,7 +132,7 @@ fn produce(backend: &mut impl CaptureBackend, shared: &Shared, fps: u32) {
         let frame = backend.capture_frame();
         let source_us = started.elapsed().as_micros().min(u64::MAX as u128) as u64;
         let failed = frame.is_err();
-        let display = backend.active_display_index();
+        let output = OutputState::capture(backend);
         let mut state = shared.state.lock().unwrap();
         if shared.cancelled.load(Ordering::Acquire) {
             return;
@@ -126,7 +142,7 @@ fn produce(backend: &mut impl CaptureBackend, shared: &Shared, fps: u32) {
             // pixels, with at most one waiting frame and one in-flight copy.
             state.latest = Some(Sample {
                 frame,
-                display,
+                output,
                 source_us,
                 completed: Instant::now(),
             });
@@ -169,8 +185,11 @@ impl CaptureBackend for LatestCapture {
         }
         loop {
             if let Some(sample) = state.latest.take() {
+                // A failed capture carries output availability too. Keeping
+                // only successful metadata would hide unplug events from the
+                // host and leave input enabled against its stale catalog.
+                self.output = sample.output;
                 if sample.frame.is_ok() {
-                    self.display = sample.display;
                     self.timing = Some(CaptureTiming {
                         source_us: sample.source_us,
                         queue_us: sample.completed.elapsed().as_micros().min(u64::MAX as u128)
@@ -196,7 +215,15 @@ impl CaptureBackend for LatestCapture {
     }
 
     fn active_display_index(&self) -> Option<usize> {
-        self.display
+        self.output.index
+    }
+
+    fn active_output_name(&self) -> Option<&str> {
+        self.output.name.as_deref()
+    }
+
+    fn selected_output_available(&self) -> Option<bool> {
+        self.output.available
     }
 
     fn last_frame_timing(&self) -> Option<CaptureTiming> {
@@ -240,6 +267,7 @@ mod tests {
         requests: mpsc::Sender<()>,
         replies: mpsc::Receiver<u64>,
         cancelled: Arc<AtomicBool>,
+        last_timestamp: Option<u64>,
     }
     impl CaptureBackend for Scripted {
         fn capture_frame(&mut self) -> Result<CapturedFrame> {
@@ -252,6 +280,7 @@ mod tests {
                 }
                 match self.replies.recv_timeout(Duration::from_millis(5)) {
                     Ok(timestamp) => {
+                        self.last_timestamp = Some(timestamp);
                         if timestamp == 0 {
                             return Err(error("scripted capture failure"));
                         }
@@ -270,7 +299,17 @@ mod tests {
             }
         }
         fn active_display_index(&self) -> Option<usize> {
-            Some(3)
+            Some(if self.last_timestamp.is_some_and(|value| value >= 4) {
+                1
+            } else {
+                3
+            })
+        }
+        fn active_output_name(&self) -> Option<&str> {
+            Some("DP-1")
+        }
+        fn selected_output_available(&self) -> Option<bool> {
+            Some(self.last_timestamp != Some(0))
         }
     }
     fn scripted() -> (LatestCapture, mpsc::Receiver<()>, mpsc::Sender<u64>) {
@@ -281,6 +320,7 @@ mod tests {
                 requests,
                 replies,
                 cancelled,
+                last_timestamp: None,
             })
         })
         .unwrap();
@@ -340,17 +380,25 @@ mod tests {
         assert_eq!(capture.capture_frame().unwrap().timestamp_us, 3);
     }
     #[test]
-    fn capture_failure_is_visible_and_next_generation_can_recover() {
+    fn output_identity_and_availability_follow_startup_failure_and_recovery() {
         let (mut capture, _requests, replies) = scripted();
+        assert_eq!(capture.active_output_name(), Some("DP-1"));
+        assert_eq!(capture.active_display_index(), Some(3));
+        assert_eq!(capture.selected_output_available(), Some(true));
         replies.send(0).unwrap();
         assert!(capture
             .capture_frame()
             .unwrap_err()
             .to_string()
             .contains("scripted capture failure"));
+        assert_eq!(capture.active_output_name(), Some("DP-1"));
+        assert_eq!(capture.selected_output_available(), Some(false));
         capture.pause();
         replies.send(4).unwrap();
         assert_eq!(capture.capture_frame().unwrap().timestamp_us, 4);
+        assert_eq!(capture.active_output_name(), Some("DP-1"));
+        assert_eq!(capture.active_display_index(), Some(1));
+        assert_eq!(capture.selected_output_available(), Some(true));
     }
 
     #[test]

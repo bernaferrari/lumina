@@ -34,6 +34,12 @@ class ClipboardObserverRecoveryTest {
         )
     }
 
+    @Test fun desktopPlatformReaderPreservesExactClipboardText() {
+        for (text in listOf("  indented\n", "\t \n", "ação 😀\n")) {
+            assertEquals(ClipboardContent.Text(text), readDesktopClipboardContent(java.awt.datatransfer.StringSelection(text)))
+        }
+    }
+
     @Test fun transientReadFailureDoesNotTerminateSynchronization() = runTest {
         var reads = 0
         val result = observeLocalClipboardChanges(intervalMs = 1) {

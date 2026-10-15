@@ -64,7 +64,7 @@ class SessionFramePublicationRaceTest {
                 if (frame.timestampUs == 1L) oldFinished.countDown() else newPublished.countDown()
             },
             onDisplays = {}, onClipboardPreview = { _, _ -> }, onFileTransfer = { _, _ -> },
-            onRemoteAudio = {}, onCollabCursor = {}, onClipboardSyncActive = {},
+            onRemoteAudio = { _, _ -> }, onCollabCursor = {}, onClipboardSyncActive = {},
             onChat = {}, onConnectionEvent = { _, _ -> },
         )
         try {

@@ -126,6 +126,14 @@ pub struct CursorCapture {
 }
 impl CursorCapture {
     pub fn new(display_index: usize) -> Result<Self> {
+        Self::open(display_index, None)
+    }
+
+    pub fn for_output(display_index: usize, name: &str) -> Result<Self> {
+        Self::open(display_index, Some(name))
+    }
+
+    fn open(display_index: usize, name: Option<&str>) -> Result<Self> {
         let connection = Connection::connect_to_env().map_err(error)?;
         let mut queue = connection.new_event_queue();
         let mut state = State::default();
@@ -148,10 +156,12 @@ impl CursorCapture {
             }
         }
         state.outputs.sort_by(|a, b| a.name.cmp(&b.name));
-        let output = state
-            .outputs
-            .get(display_index)
-            .ok_or_else(|| error("cursor output unavailable"))?;
+        let selected_index = match name {
+            Some(name) => state.outputs.iter().position(|output| output.name == name),
+            None => state.outputs.get(display_index).map(|_| display_index),
+        }
+        .ok_or_else(|| error("selected cursor output unavailable"))?;
+        let output = &state.outputs[selected_index];
         if output.width <= 0 || output.height <= 0 || output.scale <= 0 {
             return Err(error("invalid cursor output geometry"));
         }
@@ -187,7 +197,7 @@ impl CursorCapture {
             cursor: cur,
             session,
             pending: None,
-            display_index: display_index as u32,
+            display_index: selected_index as u32,
             output_id,
             shape: None,
             last: None,

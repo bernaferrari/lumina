@@ -1,5 +1,4 @@
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::atomic::AtomicUsize;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -320,7 +319,7 @@ pub fn spawn_relay_poll(
     live_trust: Arc<LiveTrustState>,
     video_factory: Arc<ViewerVideoFactory>,
     audio_tx: broadcast::Sender<EncodedAudioFrame>,
-    display_index: Arc<AtomicUsize>,
+    display_index: Arc<crate::display_selection::DisplaySelection>,
     max_viewers: usize,
     permissions: HostPermissions,
 ) {
@@ -471,7 +470,7 @@ async fn run_viewer_session(
     pending: PendingSession,
     video_factory: Arc<ViewerVideoFactory>,
     audio_tx: broadcast::Sender<EncodedAudioFrame>,
-    display_index: Arc<AtomicUsize>,
+    display_index: Arc<crate::display_selection::DisplaySelection>,
     live_trust: Arc<LiveTrustState>,
     viewer_slots: Arc<tokio::sync::Semaphore>,
     permissions: HostPermissions,
@@ -1316,7 +1315,7 @@ mod tests {
             live_trust,
             Arc::new(ViewerVideoFactory {
                 capture: Arc::new(crate::capture_fanout::CaptureFanout::default()),
-                display: Arc::new(AtomicUsize::new(0)),
+                display: Arc::new(crate::display_selection::DisplaySelection::new(0)),
                 defaults: (640, 360, 1000, 30),
                 codec: lumina_core::capabilities::VideoCodec::H264,
                 speed: 10,
@@ -1324,7 +1323,7 @@ mod tests {
                 state: crate::SharingState::new(None, serde_json::json!({})),
             }),
             audio_tx,
-            Arc::new(AtomicUsize::new(0)),
+            Arc::new(crate::display_selection::DisplaySelection::new(0)),
             DEFAULT_MAX_VIEWERS,
             HostPermissions {
                 view: true,

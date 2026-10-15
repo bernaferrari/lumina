@@ -306,17 +306,56 @@ pub fn validate_remote_file_path(path: &Path, home: &Path) -> Result<()> {
 pub fn open_download_file(requested_path: &str) -> Result<(fs::File, String, u64)> {
     let home = home_directory().ok_or_else(|| LuminaError::Transport("home unavailable".into()))?;
     let path = resolve_safe_path(requested_path, &home)?;
-    let file = fs::File::open(&path).map_err(LuminaError::Io)?;
+    let file = open_regular_download(&path)?;
     let metadata = file.metadata().map_err(LuminaError::Io)?;
-    if metadata.is_dir() {
-        return Err(LuminaError::Transport("cannot download a folder".into()));
-    }
     let file_name = path
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or("download.bin")
         .to_string();
     Ok((file, file_name, metadata.len()))
+}
+
+/// Open the already policy-checked canonical target without following a
+/// replacement symlink. NONBLOCK makes a racing FIFO harmless; the descriptor
+/// must still be a regular file before it can enter the transfer worker.
+fn open_regular_download(path: &Path) -> Result<fs::File> {
+    #[cfg(unix)]
+    let file = {
+        use rustix::fs::{openat, Mode, OFlags};
+        let parent = path
+            .parent()
+            .ok_or_else(|| LuminaError::Transport("download target has no parent".into()))?;
+        let parent = crate::folder_transfer::open_anchor(parent)?;
+        let name = path
+            .file_name()
+            .ok_or_else(|| LuminaError::Transport("download target has no filename".into()))?;
+        fs::File::from(
+            openat(
+                &parent,
+                name,
+                OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+                Mode::empty(),
+            )
+            .map_err(std::io::Error::from)?,
+        )
+    };
+    #[cfg(not(unix))]
+    let file = fs::File::open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(LuminaError::Transport(
+            "only regular files can be downloaded".into(),
+        ));
+    }
+    Ok(file)
+}
+
+/// Apply the remote document policy to the exact basename the receiver will
+/// create. The private folder receiver uses its separate capability namespace.
+pub fn validate_upload_destination(directory: &Path, file_name: &str) -> Result<()> {
+    let home = home_directory().ok_or_else(|| LuminaError::Transport("home unavailable".into()))?;
+    let destination = directory.join(crate::file_transfer::sanitize_file_name(file_name));
+    validate_remote_file_path(&destination, &home)
 }
 
 pub fn resolve_upload_directory(requested_path: Option<&str>) -> Result<PathBuf> {
@@ -555,7 +594,7 @@ mod tests {
         };
         assert_transport_error(
             open_download_file(dir.to_str().unwrap()),
-            "cannot download a folder",
+            "only regular files",
         );
     }
 
@@ -606,5 +645,51 @@ mod tests {
             open_download_file(dir.join("escape.txt").to_str().unwrap()),
             "path outside home directory",
         );
+    }
+    #[test]
+    fn upload_policy_checks_the_final_sanitized_leaf() {
+        let Some((dir, _guard)) = home_scratch("upload-policy") else {
+            return;
+        };
+        for name in [".bashrc", ".profile", "../.ssh", "Startup", "Library"] {
+            assert!(validate_upload_destination(&dir, name).is_err(), "{name}");
+            assert!(!dir
+                .join(crate::file_transfer::sanitize_file_name(name))
+                .exists());
+        }
+        assert!(validate_upload_destination(&dir, "ação 😀.txt").is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn download_special_files_do_not_block_or_follow_replaced_links() {
+        use std::os::unix::fs::symlink;
+        let Some((dir, _guard)) = home_scratch("special") else {
+            return;
+        };
+        let fifo = dir.join("pipe");
+        assert!(std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success());
+        // There is deliberately no writer: a blocking open would hang this test.
+        assert!(open_download_file(fifo.to_str().unwrap()).is_err());
+        let canonical_leaf = dir.join("formerly-regular.txt");
+        fs::write(&canonical_leaf, "old").unwrap();
+        let checked =
+            resolve_safe_path(canonical_leaf.to_str().unwrap(), &home_directory().unwrap())
+                .unwrap();
+        fs::remove_file(&canonical_leaf).unwrap();
+        symlink("pipe", &canonical_leaf).unwrap();
+        assert!(open_regular_download(&checked).is_err());
+        // A replaced ancestor cannot redirect the descriptor walk either.
+        let original = dir.join("original");
+        fs::create_dir(&original).unwrap();
+        fs::write(original.join("data.txt"), "data").unwrap();
+        let checked = original.join("data.txt");
+        fs::rename(&original, dir.join("moved")).unwrap();
+        symlink("moved", &original).unwrap();
+        assert!(open_regular_download(&checked).is_err());
     }
 }

@@ -8,6 +8,30 @@ use std::{
     process::Command,
 };
 
+/// One CLI invocation owns one private credential file. Concurrent bar/CLI
+/// requests must never read, replace, or delete another request's invitation.
+struct PrintedPairingOutput(PathBuf);
+impl PrintedPairingOutput {
+    fn new(base: &Path) -> Result<Self> {
+        let nonce = super::generate_device_credential()?.replace(['/', '+', '='], "");
+        let path = base.join(format!("pairing-{nonce}.link"));
+        let mut options = fs::OpenOptions::new();
+        options.create_new(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        options.open(&path)?;
+        Ok(Self(path))
+    }
+}
+impl Drop for PrintedPairingOutput {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
 const UNIT: &str = "lumina-sharing.service";
 #[derive(Parser)]
 #[command(
@@ -451,7 +475,11 @@ pub fn dispatch() -> Result<bool> {
                 })?,
             };
             let printed = output.is_none();
-            let output = output.unwrap_or_else(|| base.join("pairing.link"));
+            let temporary = printed
+                .then(|| PrintedPairingOutput::new(&base))
+                .transpose()?;
+            let output =
+                output.unwrap_or_else(|| temporary.as_ref().expect("printed output").0.clone());
             if ![
                 "identity/host-cert.der",
                 "identity/host-key.der",
@@ -487,7 +515,6 @@ pub fn dispatch() -> Result<bool> {
             if printed {
                 // The link is the credential: show it once and keep no copy on disk.
                 let link = fs::read_to_string(&output)?;
-                let _ = fs::remove_file(&output);
                 if plain {
                     println!("{}", link.trim());
                     return Ok(true);
@@ -896,5 +923,31 @@ mod tests {
         assert!(export.contains(&"--allow-app-launch".to_owned()));
         assert!(!export.contains(&"--relay-device-token-file".to_owned()));
         assert!(!export.contains(&"--device-password-file".to_owned()));
+    }
+    #[test]
+    fn printed_pairing_requests_own_distinct_private_files() {
+        #[cfg(unix)]
+        use std::os::unix::fs::PermissionsExt;
+        let base = std::env::temp_dir().join(format!("lumina-pair-output-{}", std::process::id()));
+        fs::create_dir_all(&base).unwrap();
+        let a = PrintedPairingOutput::new(&base).unwrap();
+        let b = PrintedPairingOutput::new(&base).unwrap();
+        assert_ne!(a.0, b.0);
+        for (output, value) in [(&a, "first-private-link"), (&b, "second-private-link")] {
+            fs::write(&output.0, value).unwrap();
+            #[cfg(unix)]
+            assert_eq!(
+                fs::metadata(&output.0).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+        let a_path = a.0.clone();
+        drop(a);
+        assert!(!a_path.exists());
+        assert_eq!(fs::read_to_string(&b.0).unwrap(), "second-private-link");
+        let b_path = b.0.clone();
+        drop(b);
+        assert!(!b_path.exists());
+        fs::remove_dir(&base).unwrap();
     }
 }

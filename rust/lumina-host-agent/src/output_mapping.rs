@@ -181,6 +181,7 @@ impl OutputGeometry {
 pub(crate) struct OutputDescriptor {
     pub(crate) identity: OutputIdentity,
     geometry: OutputGeometry,
+    compositor_geometry: bool,
 }
 
 impl OutputDescriptor {
@@ -200,12 +201,14 @@ impl OutputDescriptor {
         Some(Self {
             identity,
             geometry: OutputGeometry::new(x, y, width, height, scale, rotation)?,
+            compositor_geometry: true,
         })
     }
 
     fn fallback(identity: OutputIdentity, width: u32, height: u32) -> Option<Self> {
         Some(Self {
             identity,
+            compositor_geometry: false,
             geometry: OutputGeometry::new(
                 0.0,
                 0.0,
@@ -216,6 +219,31 @@ impl OutputDescriptor {
             )?,
         })
     }
+}
+
+/// The queued point must still refer to the same compositor geometry when it
+/// reaches the native owner. A removed/reconfigured monitor cannot turn a
+/// motion followed by a click into an action on an unrelated output.
+pub(crate) fn validates_desktop_target(
+    monitors: &Value,
+    identity: &str,
+    point: &InputPoint,
+) -> bool {
+    monitors.as_array().is_some_and(|outputs| {
+        outputs.iter().any(|value| {
+            let Some(output) = OutputDescriptor::from_monitor(value) else {
+                return false;
+            };
+            if output.identity.as_str() != identity {
+                return false;
+            }
+            let (width, height) = output.geometry.display_size();
+            width as u32 == point.width
+                && height as u32 == point.height
+                && (output.geometry.origin_x + f64::from(point.x)).round() as i32 == point.desktop_x
+                && (output.geometry.origin_y + f64::from(point.y)).round() as i32 == point.desktop_y
+        })
+    })
 }
 
 fn number(object: &Value, key: &str) -> Option<f64> {
@@ -232,6 +260,8 @@ pub(crate) struct InputPoint {
     pub(crate) y: i32,
     pub(crate) width: u32,
     pub(crate) height: u32,
+    pub(crate) desktop_x: i32,
+    pub(crate) desktop_y: i32,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -255,6 +285,7 @@ impl fmt::Display for MappingError {
 pub(crate) struct OutputMapping {
     pub(crate) identity: OutputIdentity,
     pub(crate) generation: u64,
+    pub(crate) compositor_geometry: bool,
     geometry: OutputGeometry,
     stream_width: u32,
     stream_height: u32,
@@ -294,6 +325,7 @@ impl OutputMapping {
             identity: descriptor.identity,
             generation,
             geometry: descriptor.geometry,
+            compositor_geometry: descriptor.compositor_geometry,
             stream_width,
             stream_height,
             surface_width,
@@ -426,6 +458,8 @@ impl OutputMapping {
             y: local_y.min(f64::from(height - 1)) as i32,
             width: width as u32,
             height: height as u32,
+            desktop_x: (self.geometry.origin_x + local_x.min(f64::from(width - 1))).round() as i32,
+            desktop_y: (self.geometry.origin_y + local_y.min(f64::from(height - 1))).round() as i32,
         })
     }
 
@@ -439,6 +473,7 @@ impl OutputMapping {
     fn same_geometry(&self, other: &Self) -> bool {
         self.identity == other.identity
             && self.geometry == other.geometry
+            && self.compositor_geometry == other.compositor_geometry
             && self.stream_dimensions() == other.stream_dimensions()
             && self.surface_dimensions() == other.surface_dimensions()
             && self.content == other.content
@@ -494,8 +529,10 @@ fn global_state() -> &'static Mutex<MappingState> {
     STATE.get_or_init(|| Mutex::new(MappingState::default()))
 }
 
-/// Publish raw capture dimensions using the independently discovered catalog.
-pub(crate) fn publish_capture_frame(
+/// Bind frame geometry to the capture backend's stable output identity. A
+/// refreshed catalog index may already refer to a different plugged-in output.
+pub(crate) fn publish_capture_output_frame(
+    name: Option<&str>,
     display_index: usize,
     stream_width: u32,
     stream_height: u32,
@@ -503,6 +540,7 @@ pub(crate) fn publish_capture_frame(
     publish_capture_frame_from(
         global_state(),
         &crate::output_metadata::snapshot(),
+        name,
         display_index,
         stream_width,
         stream_height,
@@ -512,15 +550,22 @@ pub(crate) fn publish_capture_frame(
 pub(crate) fn publish_capture_frame_from(
     state: &Mutex<MappingState>,
     catalog: &crate::output_metadata::Snapshot,
+    name: Option<&str>,
     display_index: usize,
     stream_width: u32,
     stream_height: u32,
 ) -> Option<OutputMapping> {
-    let display = catalog
-        .displays
-        .iter()
-        .find(|display| display.index == display_index)?;
-    let descriptor = discover_descriptor(catalog, &display.name).or_else(|| {
+    let display = match name {
+        Some(name) => catalog.displays.iter().find(|display| display.name == name),
+        None => catalog
+            .displays
+            .iter()
+            .find(|display| display.index == display_index),
+    }?;
+    let descriptor = discover_descriptor(&catalog, &display.name).or_else(|| {
+        if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
+            return None;
+        }
         OutputDescriptor::fallback(
             OutputIdentity::from_display_name(&display.name)?,
             display.width,
@@ -551,8 +596,12 @@ pub(crate) fn mapping_for_identity(
     let identity = OutputIdentity::from_display_name(identity)?;
     let catalog = crate::output_metadata::snapshot();
     let name = identity.as_str().strip_prefix("name:")?;
-    let descriptor = discover_descriptor(&catalog, name)
-        .or_else(|| OutputDescriptor::fallback(identity, fallback_width, fallback_height))?;
+    let descriptor = discover_descriptor(&catalog, name).or_else(|| {
+        if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
+            return None;
+        }
+        OutputDescriptor::fallback(identity, fallback_width, fallback_height)
+    })?;
     let mut state = global_state().lock().ok()?;
     state.publish(
         descriptor,
@@ -693,6 +742,7 @@ mod tests {
             .unwrap();
         assert_eq!(point.x, 1024);
         assert_eq!(point.y, 576);
+        assert_eq!((point.desktop_x, point.desktop_y), (-896, 624));
         let desktop = mapping
             .stream_to_desktop(0.0, 0.0, Some(mapping.generation))
             .unwrap();
@@ -849,5 +899,33 @@ mod tests {
         assert!(mapping
             .reference_to_input(1919.0, 1079.0, 1920.0, 1080.0, None)
             .is_ok());
+    }
+    #[test]
+    fn queued_absolute_target_retains_output_origin_and_rejects_hotplug_changes() {
+        let monitors = json!([
+            {"name":"DP-1", "x":-1920, "y":40, "width":1920, "height":1080, "scale":1, "transform":0},
+            {"name":"DP-2", "x":0, "y":0, "width":1920, "height":1080, "scale":1, "transform":0}
+        ]);
+        let mapping = OutputMapping::new(
+            OutputDescriptor::from_monitor(&monitors[0]).unwrap(),
+            1,
+            1920,
+            1080,
+            1920,
+            1080,
+        )
+        .unwrap();
+        let point = mapping.stream_to_input(960.0, 540.0, Some(1)).unwrap();
+        assert_eq!((point.desktop_x, point.desktop_y), (-960, 580));
+        assert!(validates_desktop_target(&monitors, "name:DP-1", &point));
+        assert!(!validates_desktop_target(&monitors, "name:DP-2", &point));
+        assert!(!validates_desktop_target(
+            &json!([monitors[1].clone()]),
+            "name:DP-1",
+            &point
+        ));
+        let mut moved = monitors.clone();
+        moved[0]["x"] = json!(-1900);
+        assert!(!validates_desktop_target(&moved, "name:DP-1", &point));
     }
 }

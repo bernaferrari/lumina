@@ -29,6 +29,11 @@ Item {
   property string pairLink: ""
   property var pairRows: []
   property bool pairing: false
+  property bool pairingVisible: false
+  property int _pairGeneration: 0
+  property int _pairRequestGeneration: -1
+  property double _pairRequestedAtMs: 0
+  property double _pairExpiresAtMs: 0
 
   // A device asking to connect right now: {id, name, from, code, expiresMs}, or null.
   property var asking: null
@@ -261,12 +266,45 @@ Item {
   }
 
   function pair() {
-    if (!running || pairProcess.running) return
+    if (!pairingVisible || !active || !running || asking || answerPending || pairProcess.running) return
+    clearPairing()
+    _pairRequestGeneration = _pairGeneration
+    _pairRequestedAtMs = Date.now()
     _pairOutput = ""
     _pairError = ""
     pairing = true
     pairProcess.command = [pluginBin + "/lumina-pair-qr", agent]
     pairProcess.running = true
+  }
+
+  function ensurePairing() {
+    if (pairLink === "" && !pairing) pair()
+  }
+
+  // Host invitations expire after ten minutes. Renew a minute early, including
+  // process startup time, so an open panel never advertises an expired code.
+  function expirePairing() {
+    if (_pairExpiresAtMs > 0 && Date.now() >= _pairExpiresAtMs) {
+      clearPairing()
+      ensurePairing()
+    }
+  }
+
+  function finishPairing(exitCode, output, error) {
+    pairing = false
+    if (_pairRequestGeneration !== _pairGeneration || !pairingVisible || !active || !running || asking || answerPending) {
+      Qt.callLater(function() { root.ensurePairing() })
+      return
+    }
+    if (exitCode === 0) {
+      parsePair(output)
+      _pairExpiresAtMs = _pairRequestedAtMs + 9 * 60 * 1000
+      expirePairing()
+    } else {
+      clearPairing()
+      var message = String(error || "").trim().split("\n").pop()
+      lastError = message.replace(/^Error:\s*/, "") || "Couldn’t make a pairing code"
+    }
   }
 
   function parsePair(text) {
@@ -283,9 +321,23 @@ Item {
   }
 
   function clearPairing() {
+    _pairGeneration += 1
     pairLink = ""
     pairRows = []
     pairing = false
+    _pairExpiresAtMs = 0
+  }
+
+  onRunningChanged: ensurePairing()
+  onActiveChanged: ensurePairing()
+  onAskingChanged: {
+    if (asking) clearPairing()
+    else ensurePairing()
+  }
+  onAnswerPendingChanged: ensurePairing()
+  onPairingVisibleChanged: {
+    if (pairingVisible) ensurePairing()
+    else clearPairing()
   }
 
   function copy(value) {
@@ -305,6 +357,13 @@ Item {
     running: true
     repeat: true
     onTriggered: root.refresh()
+  }
+
+  Timer {
+    interval: 1000
+    running: root.pairingVisible && root._pairExpiresAtMs > 0
+    repeat: true
+    onTriggered: root.expirePairing()
   }
 
   Process {
@@ -396,13 +455,7 @@ Item {
     stdout: StdioCollector { id: pairStdout; waitForEnd: true; onStreamFinished: root._pairOutput = text }
     stderr: StdioCollector { id: pairStderr; waitForEnd: true; onStreamFinished: root._pairError = text }
     onExited: function(exitCode) {
-      root.pairing = false
-      if (exitCode === 0) root.parsePair(String(pairStdout.text || root._pairOutput || ""))
-      else {
-        root.clearPairing()
-        var message = String(pairStderr.text || root._pairError || "").trim().split("\n").pop()
-        root.lastError = message.replace(/^Error:\s*/, "") || "Couldn’t make a pairing code"
-      }
+      root.finishPairing(exitCode, String(pairStdout.text || root._pairOutput || ""), String(pairStderr.text || root._pairError || ""))
     }
   }
 }

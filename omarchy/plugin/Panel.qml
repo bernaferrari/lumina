@@ -52,7 +52,16 @@ Panel {
   }
 
   function hasCursor(key) {
-    return cursorActive && rows.length > 0 && rows[Math.max(0, Math.min(cursor, rows.length - 1))].key === key
+    return cursorActive && selectedRowKey() === key
+  }
+
+  function selectedRowKey() {
+    return rows.length > 0 ? rows[Math.max(0, Math.min(cursor, rows.length - 1))].key : ""
+  }
+
+  function activateCursor() {
+    var key = selectedRowKey()
+    if (cursorActive && key !== "") activate(key)
   }
 
   function activate(key) {
@@ -76,7 +85,7 @@ Panel {
 
   // The pairing code shows itself while sharing, like Omarchy's Wi‑Fi share card.
   function showPairing() {
-    if (root.opened && lumina.active && !lumina.asking && !lumina.answerPending && lumina.pairLink === "" && !lumina.pairing) lumina.pair()
+    if (root.opened) lumina.ensurePairing()
   }
 
   Connections {
@@ -96,6 +105,7 @@ Panel {
   implicitHeight: button.implicitHeight
 
   onOpenedChanged: {
+    lumina.pairingVisible = opened
     if (opened) {
       minimumOpenHeight = column.implicitHeight
       cursorActive = false
@@ -173,7 +183,7 @@ Panel {
         if (!root.cursorActive) { root.cursorActive = true; return }
         root.moveCursor(dy)
       }
-      onActivateRequested: if (root.cursorActive && root.rows.length > 0) root.activate(root.rows[root.cursor].key)
+      onActivateRequested: root.activateCursor()
       onCloseRequested: root.close()
       onTabRequested: function(direction) { root.switchPanel(direction) }
       onTextKey: function(t) {

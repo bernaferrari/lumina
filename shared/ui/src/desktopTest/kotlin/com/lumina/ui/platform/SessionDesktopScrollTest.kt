@@ -20,14 +20,14 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalComposeUiApi::class)
 class SessionDesktopScrollTest {
     @Test fun smoothTrackpadDeltasReachTheWireWithoutBeingRoundedAway() {
-        for (reverse in listOf(false, true)) {
+        repeat(2) {
             val mapper = SessionLiteralInputMapper()
             val events = mutableListOf<InputEvent>()
-            withScene(reverse = reverse, onScroll = { dx, dy ->
+            withScene(onScroll = { dx, dy ->
                 mapper.apply(SunshineInputEvent.Scroll(dx, dy))?.let(events::add)
             }) { scene ->
                 repeat(4) { scene.scroll() }
-                assertEquals(listOf<InputEvent>(InputEvent.MouseScroll(1, if (reverse) -1 else 1)), events)
+                assertEquals(listOf<InputEvent>(InputEvent.MouseScroll(1, 1)), events)
             }
         }
     }
@@ -45,12 +45,11 @@ class SessionDesktopScrollTest {
     private fun withScene(
         focused: Boolean = true,
         consume: Boolean = false,
-        reverse: Boolean = false,
         onScroll: (Float, Float) -> Unit,
         test: (ImageComposeScene) -> Unit,
     ) {
         val scene = ImageComposeScene(200, 200, Density(1f)) {
-            Box(Modifier.fillMaxSize().sessionDesktopScrollInput(focused, reverse, onScroll)) {
+            Box(Modifier.fillMaxSize().sessionDesktopScrollInput(focused, onScroll)) {
                 if (consume) {
                     Box(
                         Modifier.fillMaxSize().onPointerEvent(PointerEventType.Scroll) { event ->

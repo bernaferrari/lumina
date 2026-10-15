@@ -348,6 +348,38 @@ class SessionViewModelCharacterizationTest {
     }
 
     @Test
+    fun nativeScrollDirectionMatchesFreshHostAcrossReconnectAndEngineRecovery() = runTest {
+        for (engineRecovery in listOf(false, true)) {
+            val harness = newHarness(
+                endpointResolver = StaticNativeEndpointResolver,
+                native = true,
+                config = nativeConfig,
+                realTime = true,
+            )
+            try {
+                harness.connectAndPauseNativeScreen()
+                harness.vm.toggleReverseScroll().join()
+                assertTrue(harness.vm.container.stateFlow.value.reverseScroll)
+                assertTrue(harness.engine.reversed)
+                if (engineRecovery) {
+                    harness.engine.connectionEvents.emit(ConnectionEvent.Reconnecting(1))
+                    harness.awaitFinalState { it.connectionStatus == ConnectionStatus.RECONNECTING }
+                    harness.engine.reversed = false // The recovered host session starts with normal direction.
+                    harness.engine.connectionEvents.emit(ConnectionEvent.Reconnected)
+                    harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
+                } else {
+                    harness.vm.retryConnect()
+                    harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED && harness.engine.connectCalls.get() == 2 }
+                }
+                assertFalse(harness.engine.reversed)
+                assertFalse(harness.vm.container.stateFlow.value.reverseScroll, "The UI cannot claim a host setting lost on reconnect")
+            } finally {
+                harness.retireNativeOwners(harness.engine)
+            }
+        }
+    }
+
+    @Test
     fun nativePausedRestoreTerminalAckFailureRetiresAuthenticatedReplacement() = runTest {
         val uncaught = ConcurrentLinkedQueue<Throwable>()
         val rejected = ScriptedProtocolEngine(TransportType.QUIC).apply {
@@ -1951,6 +1983,13 @@ class SessionViewModelCharacterizationTest {
 
     /** Scripted engine: connect() succeeds or fails per [connectError]; every flow is cold-empty. */
     private class ScriptedProtocolEngine(override val transport: TransportType = TransportType.VNC) : ProtocolEngine {
+        override val scrollDirectionHandledByHost: Boolean get() = transport == TransportType.QUIC
+
+        @Volatile var reversed = false
+        override suspend fun setReverseScroll(enabled: Boolean): Result<Unit> {
+            reversed = enabled
+            return Result.success(Unit)
+        }
         val connectCalls = AtomicInteger()
         val disconnectCalls = AtomicInteger()
 
@@ -1993,6 +2032,7 @@ class SessionViewModelCharacterizationTest {
                 Result.failure(error)
             } else {
                 connected = true
+                reversed = false
                 Result.success(Unit)
             }
         }

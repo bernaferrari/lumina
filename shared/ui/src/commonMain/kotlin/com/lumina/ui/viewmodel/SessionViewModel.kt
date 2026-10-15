@@ -23,6 +23,7 @@ import com.lumina.domain.model.companionDeckLayout
 import com.lumina.domain.repository.ConfigRepository
 import com.lumina.domain.security.CredentialVault
 import com.lumina.domain.security.SessionPermissions
+import com.lumina.domain.security.allowsClipboard
 import com.lumina.domain.security.allowsInput
 import com.lumina.engine.access.pairingLink
 import com.lumina.engine.platform.resolveHostCertPath
@@ -426,6 +427,7 @@ class SessionViewModel(
             sunshineStreamController.sendInputsAwaitingDelivery(events, onlySessionGeneration = sessionGeneration)
         },
         activeEngine = { engine },
+        reverseScroll = { container.stateFlow.value.reverseScroll },
         inputPermitted = {
             // Re-checked under the transaction boundary: the batch may have
             // queued behind a stalled earlier dispatch while the viewer's
@@ -758,7 +760,11 @@ class SessionViewModel(
             },
             onFrame = frameHandler@{ frame, presets, resolved, lease ->
                 // Recording may block and must never hold the publication boundary.
-                if (frame.isDecodedPicture) sessionMedia.maybeRecordVideoFrame(frame)
+                if (frame.isDecodedPicture) {
+                    sessionMedia.maybeRecordVideoFrame(frame, isCurrent = {
+                        lease.isCurrent
+                    })?.let(::finishInterruptedRecording)
+                }
                 var presetsChanged = false
                 val published = lease.publish {
                     val current = frameSink.value
@@ -864,10 +870,13 @@ class SessionViewModel(
             onClipboardSyncActive = { active ->
                 intent { reduce { state.copy(clipboardSyncActive = active) } }
             },
-            onRemoteAudio = { frame ->
-                sessionMedia.maybeRecordAudioFrame(frame)
-                sessionMedia.playRemoteAudio(frame)?.let { error ->
+            onRemoteAudio = audioHandler@{ frame, lease ->
+                if (!lease.isCurrent) return@audioHandler
+                sessionMedia.maybeRecordAudioFrame(frame) { lease.isCurrent }?.let(::finishInterruptedRecording)
+                if (!lease.isCurrent) return@audioHandler
+                sessionMedia.playRemoteAudio(frame) { lease.isCurrent }?.let { error ->
                     intent {
+                        if (!lease.isCurrent) return@intent
                         reduce { state.copy(audioEnabled = false) }
                         engine?.stopAudio()
                         postSideEffect(SessionSideEffect.ShowToast(error))
@@ -882,6 +891,13 @@ class SessionViewModel(
                 }
             },
             onConnectionEvent = ::onEngineConnectionEvent,
+            clipboardPermitted = {
+                val current = container.stateFlow.value
+                !closed &&
+                    !sessionBackgrounded &&
+                    !current.browserScreenViewOnly &&
+                    current.permissions.allowsClipboard()
+            },
         )
 
     // ── Domain delegates ───────────────────────────────────────────────────────
@@ -904,20 +920,19 @@ class SessionViewModel(
             sessionMedia = sessionMedia,
             pointerPosition = { trackpadCursorFlow.value },
             interactionLogger = interactionLogger,
-            rustBridge = rustBridge,
             engineProvider = { engine },
         )
     private val tunnelController =
         SessionTunnelController(
             host = this,
             scope = scope,
-            rustBridge = rustBridge,
+            engineProvider = { engine },
         )
     private val chatController =
         SessionChatController(
             host = this,
             scope = scope,
-            rustBridge = rustBridge,
+            engineProvider = { engine },
         )
     private val displayController =
         SessionDisplayController(
@@ -1671,6 +1686,8 @@ class SessionViewModel(
                     reduce {
                         state.copy(
                             connectionStatus = ConnectionStatus.CONNECTED,
+                            // Native direction belongs to the fresh host connection, whose default is normal.
+                            reverseScroll = if (protocolEngine.scrollDirectionHandledByHost) false else state.reverseScroll,
                             resolvedEndpoint = connectedEndpoint ?: state.resolvedEndpoint,
                             connectionPath = if (connectedEndpoint != null && negotiated.agreed.transport == TransportType.QUIC) {
                                 com.lumina.connectivity.util.authenticatedEndpointPath(connectedEndpoint, negotiated.connectionPath)
@@ -1914,7 +1931,13 @@ class SessionViewModel(
                 lastAutoReconnectMessage = null
                 lastAutoReconnectConfig = null
                 resetVideoStallWatch(armNow = true)
-                reduce { state.copy(connectionStatus = ConnectionStatus.CONNECTED, errorMessage = null) }
+                reduce {
+                    state.copy(
+                        connectionStatus = ConnectionStatus.CONNECTED,
+                        errorMessage = null,
+                        reverseScroll = if (owner.scrollDirectionHandledByHost) false else state.reverseScroll,
+                    )
+                }
             }
 
             ConnectionEvent.ConnectionLost -> intent {
@@ -2114,6 +2137,7 @@ class SessionViewModel(
         }
         engineObserver.stopObserving()
         remoteCursorSink.value = null
+        retireMediaForEngineReplacement()
         val previousEngine = engine
         engine = null
         if (previousEngine != null) {
@@ -2206,6 +2230,19 @@ class SessionViewModel(
         reduce { state.copy(accessAsk = null) }
     }
 
+    /** A replacement connection starts with fresh media; export only the retired immutable capture. */
+    private suspend fun org.orbitmvi.orbit.syntax.Syntax<SessionUiState, SessionSideEffect>.retireMediaForEngineReplacement() {
+        val capture = runCatching { sessionMedia.retireLocalMedia() }.getOrNull()
+        reduce { state.copy(audioEnabled = false, recordingEnabled = false) }
+        if (capture != null) {
+            teardownScope.launch {
+                val saved = runCatching { sessionMedia.exportRecording(capture) }.getOrNull()
+                val path = saved?.exportedPath ?: saved?.path
+                if (path != null) intent { postSideEffect(SessionSideEffect.ShowToast("Session saved to $path")) }
+            }
+        }
+    }
+
     fun retryConnect(): Job {
         retireConnectionAttempt()
         reconnectGeneration++
@@ -2224,6 +2261,7 @@ class SessionViewModel(
             val profile = lastProfile ?: return@intent
             engineObserver.stopObserving()
             remoteCursorSink.value = null
+            retireMediaForEngineReplacement()
             val previousEngine = engine
             engine = null
             framePublication.retire { frameSink.value = null }
@@ -2289,7 +2327,7 @@ class SessionViewModel(
             autoReconnectAttempts = 0
             engineObserver.stopObserving()
             remoteCursorSink.value = null
-            val wasRecording = sessionMedia.sessionRecordingActive
+            val stoppedRecording = runCatching { sessionMedia.retireLocalMedia() }.getOrNull()
             val engineToTeardown = engine
             engine = null
             _adaptiveQualityLevel.value = AdaptiveQualityLevel.EXCELLENT
@@ -2312,22 +2350,24 @@ class SessionViewModel(
             }
             interactionLogger.clearSessionContext()
             postSideEffect(SessionSideEffect.Disconnected)
-            if (wasRecording || engineToTeardown != null) {
-                // Blocking native teardown off the intent loop. The engine
-                // field is nulled above, so no later intent can act on the old
-                // engine; recording toasts are posted from the teardown lane.
+            if (stoppedRecording != null) {
+                // Export owns an immutable capture; it cannot stop replacement media.
                 teardownScope.launch {
-                    if (wasRecording) {
-                        val stop = runCatching { sessionMedia.stopRecording() }.getOrNull()
-                        val exported = stop?.exportedPath
-                        val saved = stop?.path
-                        if (exported != null) {
-                            intent { postSideEffect(SessionSideEffect.ShowToast("Session exported to $exported")) }
-                        } else if (saved != null) {
-                            intent { postSideEffect(SessionSideEffect.ShowToast("Session saved to $saved")) }
-                        }
+                    val stop = runCatching { sessionMedia.exportRecording(stoppedRecording) }.getOrNull()
+                    val exported = stop?.exportedPath
+                    val saved = stop?.path
+                    if (exported != null) {
+                        intent { postSideEffect(SessionSideEffect.ShowToast("Session exported to $exported")) }
+                    } else if (saved != null) {
+                        intent { postSideEffect(SessionSideEffect.ShowToast("Session saved to $saved")) }
                     }
-                    runCatching { sessionMedia.stopAll(engineToTeardown) }
+                }
+            }
+            if (engineToTeardown != null) {
+                // Same-object factories must await this job before connecting again.
+                // Native cleanup never waits behind a potentially slow recording export.
+                retiringEngine = engineToTeardown to teardownScope.launch {
+                    runCatching { engineToTeardown.stopAudio() }
                     runCatching { disposeProtocolEngine(engineToTeardown) }
                 }
             }
@@ -2365,6 +2405,7 @@ class SessionViewModel(
         teardownScope.launch {
             performanceComparison.stop()
             var snapshot: ProtocolEngine? = null
+            var stoppedRecording: SessionMediaServices.CapturedRecording? = null
             val captured =
                 withTimeoutOrNull(2_000) {
                     intent {
@@ -2376,13 +2417,15 @@ class SessionViewModel(
                         adaptiveQualityLevelJob?.cancel()
                         adaptiveQualityLevelJob = null
                         snapshot = engine
+                        stoppedRecording = sessionMedia.retireLocalMedia()
                         engine = null
                     }.join()
                     true
                 } == true
             if (!captured) println("engine teardown snapshot timed out")
             lifecycleJob.cancel()
-            runCatching { sessionMedia.stopAll(snapshot) }
+            stoppedRecording?.let { runCatching { sessionMedia.exportRecording(it) } }
+            runCatching { snapshot?.stopAudio() }
             runCatching { disposeProtocolEngine(snapshot) }
             sessionMedia.close()
         }
@@ -2403,6 +2446,31 @@ class SessionViewModel(
     fun toggleCollaboration() = featureController.toggleCollaboration()
 
     fun toggleAudio() = featureController.toggleAudio()
+
+    private fun finishInterruptedRecording(interruption: SessionMediaServices.RecordingInterruption) = intent {
+        val capture = try {
+            sessionMedia.captureRecordingStop(interruption)
+        } catch (_: Exception) {
+            null
+        } ?: return@intent
+        val originalHost = state.hostId
+        val originalEngine = engine
+        reduce { state.copy(recordingEnabled = false) }
+        val stopped = try {
+            sessionMedia.exportRecording(capture)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+        if (originalHost != state.hostId || originalEngine !== engine) return@intent
+        val path = stopped?.exportedPath ?: stopped?.path
+        postSideEffect(
+            SessionSideEffect.ShowToast(
+                if (path != null) "${interruption.reason} Saved to $path" else "Recording couldn’t be saved. Check available storage.",
+            ),
+        )
+    }
 
     fun toggleRecording() = featureController.toggleRecording()
 
@@ -3297,11 +3365,15 @@ class SessionViewModel(
             finderController.uploadSelectedFolder(selection, path)
         }
 
-    fun uploadToRemoteFinderDirectory(localPath: String): Job = if (closed) {
-        teardownScope.launch { sessionRemoteIo.discardStagedUpload(localPath) }
-    } else {
-        finderController.uploadToRemoteFinderDirectory(localPath)
-    }
+    fun beginFileUploadSelection(): com.lumina.ui.viewmodel.session.SessionFinderController.FileUploadSelection? =
+        if (closed) null else finderController.beginFileUploadSelection()
+
+    fun uploadSelectedFile(selection: com.lumina.ui.viewmodel.session.SessionFinderController.FileUploadSelection?, path: String): Job =
+        if (closed) {
+            teardownScope.launch { sessionRemoteIo.discardStagedUpload(path) }
+        } else {
+            finderController.uploadSelectedFile(selection, path)
+        }
 
     fun uploadFile(path: String): Job = if (closed) {
         teardownScope.launch { sessionRemoteIo.discardStagedUpload(path) }

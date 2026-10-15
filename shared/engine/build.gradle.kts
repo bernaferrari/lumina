@@ -158,6 +158,7 @@ kotlin.sourceSets {
         kotlin.srcDir(generateRuntimeIdentity)
     }
     named("desktopTest") {
+        dependencies { implementation(libs.kotlinx.coroutines.test) }
         resources.srcDir(rootProject.file("docs/protocol/fixtures"))
     }
     named("jvmShared") {

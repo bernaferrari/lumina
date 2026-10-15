@@ -61,7 +61,8 @@ with tempfile.TemporaryDirectory(prefix='lumina-menu-test-') as directory:
         assert menu.stat().st_mode & 0o777 == 0o640, name
         run(installed + ['install'], env)
         assert menu.read_bytes() == once, f'{name}: reinstallation must be idempotent'
-        run(installed + ['remove'], env)
+        removed = run(installed + ['remove'], env)
+        assert f'in {home}/.config/lumina/sharing;' in removed.stdout, 'removal must identify the retained pairing directory'
         assert editor.parse(menu.read_text())[0] == expected, name
         if original.strip():
             assert menu.read_text() == original, f'{name}: customized source/comments changed'
@@ -86,4 +87,11 @@ with tempfile.TemporaryDirectory(prefix='lumina-menu-test-') as directory:
     menu.unlink()
     run(source_install, dict(env, FAIL_MENU_REFRESH='1'), success=False)
     assert not menu.exists(), 'failed first installation must restore absence of menu file'
+    run(source_install, env)
+    config = home / 'custom-config'
+    removed = run(installed + ['remove'], dict(env, XDG_CONFIG_HOME=str(config)))
+    assert f'in {config}/lumina/sharing;' in removed.stdout, 'identity removal instructions must respect XDG_CONFIG_HOME'
+    run(source_install, env)
+    removed = run(installed + ['remove'], dict(env, XDG_CONFIG_HOME='relative-config'))
+    assert f'in {home}/.config/lumina/sharing;' in removed.stdout, 'relative XDG paths must fall back just like the host config resolver'
 print('Omarchy menu regressions passed: 9 layouts, update/remove round trips, validation, permissions, and refresh rollback.')

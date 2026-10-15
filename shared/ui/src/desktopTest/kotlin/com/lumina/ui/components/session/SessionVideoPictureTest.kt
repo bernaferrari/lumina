@@ -163,7 +163,7 @@ class SessionVideoPictureTest {
             Modifier.sessionFocusedHardwareInput({}) { event ->
                 if (event.type == KeyEventType.KeyDown) keys += event.key
                 true
-            }.sessionDesktopScrollInput(true, false) { x, y -> scrolls += x to y }
+            }.sessionDesktopScrollInput(true) { x, y -> scrolls += x to y }
         }) { scene, _ ->
             scene.sendPointerEvent(
                 PointerEventType.Press,

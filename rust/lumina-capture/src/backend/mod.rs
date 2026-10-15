@@ -58,6 +58,14 @@ pub trait CaptureBackend {
     fn active_display_index(&self) -> Option<usize> {
         None
     }
+
+    fn active_output_name(&self) -> Option<&str> {
+        None
+    }
+
+    fn selected_output_available(&self) -> Option<bool> {
+        None
+    }
 }
 
 #[cfg(feature = "camera")]

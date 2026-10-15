@@ -23,6 +23,7 @@ import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 
 /** Opt-in real native ownership checks; no control lease or injected input. */
 class NativeFactoryOwnershipAcceptanceTest {
@@ -39,11 +40,15 @@ class NativeFactoryOwnershipAcceptanceTest {
             awaitProfile(first, 1920, 1080, 60)
             second.connect(session(secondCaps)).getOrThrow()
             awaitProfile(second, 1280, 720, 30)
+            assertEquals(1920, first.captureScreenshot().getOrThrow().width, "Feature commands must use the first factory-owned viewer")
+            assertEquals(1280, second.captureScreenshot().getOrThrow().width, "Feature commands must use the second factory-owned viewer")
             assertEquals(1920, performance(first).width, "The factory reused the replacement viewer's handle")
             first.sendStreamConfig(640, 360, 1000, 10, "SRGB").getOrThrow()
             awaitProfile(first, 640, 360, 10)
             assertEquals(1280, performance(second).width, "Configuration crossed viewer ownership")
             first.disconnect().getOrThrow()
+            assertTrue(first.captureScreenshot().isFailure, "Retired features cannot fall back to another viewer")
+            assertEquals(1280, second.captureScreenshot().getOrThrow().width)
             val picture = async(start = CoroutineStart.UNDISPATCHED) {
                 withTimeout(15_000) { second.observeVideoFrames().first { it.width == 960 && it.height == 540 } }
             }

@@ -24,7 +24,7 @@ actual fun readClipboardContent(): ClipboardContent? {
         }
     }
 
-    pasteboard.string?.trim()?.takeIf { it.isNotEmpty() }?.let { text ->
+    pasteboard.string?.takeIf { it.isNotEmpty() }?.let { text ->
         return ClipboardContent.Text(text)
     }
 

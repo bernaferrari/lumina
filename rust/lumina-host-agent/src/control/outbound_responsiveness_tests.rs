@@ -1,6 +1,7 @@
 use super::*;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::atomic::AtomicUsize;
 
 use lumina_core::companion::{
     CompanionRequest, CompanionResponse, DesktopCompanionSnapshot, COMPANION_LEASE_ACQUIRE_ACTION,
@@ -304,7 +305,7 @@ async fn lease_release_is_processed_while_catalog_reply_is_backpressured() {
     let mut host = tokio::spawn(run_control_loop_with_replies(
         host_control,
         host_connection,
-        Arc::new(AtomicUsize::new(0)),
+        Arc::new(crate::display_selection::DisplaySelection::new(0)),
         settings.clone(),
         DisconnectPowerAction::None,
         session_id.clone(),
@@ -462,7 +463,7 @@ fn spawn_control(
     let host = tokio::spawn(run_control_loop_with_replies(
         control,
         connection,
-        Arc::new(AtomicUsize::new(0)),
+        Arc::new(crate::display_selection::DisplaySelection::new(0)),
         settings.clone(),
         DisconnectPowerAction::None,
         session_id.into(),
@@ -1031,7 +1032,7 @@ async fn authenticated_control_release_is_processed_while_real_folder_prepare_is
     let mut host = tokio::spawn(run_control_loop_with_file_session(
         host_control,
         host_connection,
-        Arc::new(AtomicUsize::new(0)),
+        Arc::new(crate::display_selection::DisplaySelection::new(0)),
         Arc::new(StreamRuntimeConfig::viewer(1920, 1080, 12000, 60)),
         DisconnectPowerAction::None,
         session_id.clone(),

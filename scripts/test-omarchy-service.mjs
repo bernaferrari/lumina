@@ -15,9 +15,18 @@ function service() {
     installed: true, asking: null, devices: [], pairedDevicesModel: model,
     _answeredQuestionId: "", _answerQuestion: null, actionStatus: "", lastError: "",
     _desired: -1, forgettingId: "", agent: "lumina-host-agent", actionProcess: { running: false },
-    clearPairing() {}, Date, JSON, Number, String, Array, Math,
+    running: false, pairingVisible: false, pairLink: "", pairRows: [], pairing: false,
+    _pairGeneration: 0, _pairRequestGeneration: -1, _pairRequestedAtMs: 0, _pairExpiresAtMs: 0,
+    _pairOutput: "", _pairError: "", answerPending: false,
+    pairProcess: { running: false }, pluginBin: "/plugin/bin", clock: { now: Date.now() }, later: [],
+    JSON, Number, String, Array, Math,
   });
-  for (const name of ["parseDevices", "answer", "forget", "lastUsedLabel", "parseStatus", "runAction"] ) {
+  c.root = c;
+  c.Date = { now: () => c.clock.now };
+  c.Qt = { callLater: fn => c.later.push(fn) };
+  Object.defineProperty(c, "active", { get: () => c._desired === -1 ? c.running : c._desired === 1 });
+  for (const name of ["parseDevices", "answer", "forget", "lastUsedLabel", "parseStatus", "runAction",
+    "pair", "ensurePairing", "expirePairing", "finishPairing", "parsePair", "clearPairing"] ) {
     const match = source.match(new RegExp(`  function ${name}\\(([^)]*)\\) \\{\\n([\\s\\S]*?)\\n  \\}`));
     assert.ok(match, name);
     vm.runInContext(`function ${name}(${match[1]}) {${match[2]}\n}`, c);
@@ -76,5 +85,70 @@ test("malformed refresh preserves the current device list", () => {
 });
 test("unknown last use has honest copy", () => {
   assert.equal(service().lastUsedLabel({}), "Last use unavailable");
+});
+
+test("starting sharing waits for actual readiness before making the first invitation", () => {
+  const c = service(); c.pairingVisible = true; c._desired = 1;
+  c.ensurePairing(); assert.equal(c.pairProcess.running, false);
+  c.parseStatus('{"running":true}'); c.ensurePairing();
+  assert.equal(c.pairProcess.running, true); assert.equal(c.pairing, true);
+  assert.match(source, /onRunningChanged:\s*ensurePairing\(\)/);
+});
+test("late invitation completion after closing cannot restore its credential or show an error", () => {
+  for (const exitCode of [0, 1]) {
+    const c = service(); c.running = true; c.pairingVisible = true; c.pair();
+    c.pairingVisible = false; c.clearPairing(); c.pairProcess.running = false;
+    c.finishPairing(exitCode, 'link\tstale-credential\n0101', 'should stay hidden');
+    c.later.splice(0).forEach(fn => fn());
+    assert.equal(c.pairLink, ""); assert.equal(c.pairRows.length, 0);
+    assert.equal(c.pairing, false); assert.equal(c.lastError, "");
+  }
+});
+test("reopening while a cancelled request finishes starts a fresh invitation", () => {
+  const c = service(); c.running = true; c.pairingVisible = true; c.pair();
+  const oldGeneration = c._pairRequestGeneration;
+  c.pairingVisible = false; c.clearPairing();
+  c.pairingVisible = true; c.ensurePairing();
+  assert.equal(c._pairRequestGeneration, oldGeneration, "wait for the existing process to finish");
+  c.pairProcess.running = false; c.finishPairing(0, 'link\tstale-credential', '');
+  c.later.splice(0).forEach(fn => fn());
+  assert.equal(c.pairLink, ""); assert.equal(c.pairProcess.running, true);
+  assert.notEqual(c._pairRequestGeneration, oldGeneration);
+});
+test("an invitation renews before the host expires it while the panel stays open", () => {
+  const c = service(); c.running = true; c.pairingVisible = true; c.pair();
+  c.pairProcess.running = false; c.finishPairing(0, 'link\tfirst-credential\n0101', '');
+  assert.equal(c.pairLink, 'first-credential');
+  c.clock.now += 8 * 60 * 1000; c.expirePairing();
+  assert.equal(c.pairLink, 'first-credential'); assert.equal(c.pairProcess.running, false);
+  c.clock.now += 60 * 1000; c.expirePairing();
+  assert.equal(c.pairLink, ''); assert.equal(c.pairProcess.running, true);
+  c.pairProcess.running = false; c.finishPairing(0, 'link\tnew-credential\n1010', '');
+  assert.equal(c.pairLink, 'new-credential');
+  assert.match(source, /running:\s*root\.pairingVisible && root\._pairExpiresAtMs > 0/);
+});
+test("stopping sharing invalidates an in-flight invitation even before the host exits", () => {
+  const c = service(); c.running = true; c.pairingVisible = true; c.pair();
+  c._desired = 0; c.clearPairing(); c.pairProcess.running = false;
+  c.finishPairing(0, 'link\tstale-credential', ''); c.later.splice(0).forEach(fn => fn());
+  assert.equal(c.pairLink, ''); assert.equal(c.pairProcess.running, false);
+});
+
+test("Enter activates the same clamped row that the shrinking menu highlights", () => {
+  const panel = readFileSync(new URL('../omarchy/plugin/Panel.qml', import.meta.url), 'utf8');
+  const activated = [];
+  const c = vm.createContext({ rows: [{ key: 'toggle' }, { key: 'device:one' }, { key: 'app' }],
+    cursor: 2, cursorActive: true, Math, activate: key => activated.push(key) });
+  c.root = c;
+  for (const name of ['hasCursor', 'selectedRowKey', 'activateCursor']) {
+    const match = panel.match(new RegExp(`  function ${name}\\(([^)]*)\\) \\{\\n([\\s\\S]*?)\\n  \\}`));
+    assert.ok(match, name);
+    vm.runInContext(`function ${name}(${match[1]}) {${match[2]}\n}`, c);
+  }
+  c.rows = [{ key: 'toggle' }];
+  assert.equal(c.hasCursor('toggle'), true); c.activateCursor();
+  assert.deepEqual(activated, ['toggle']);
+  c.rows = []; c.activateCursor(); assert.deepEqual(activated, ['toggle']);
+  assert.match(panel, /onActivateRequested:\s*root\.activateCursor\(\)/);
 });
 if (failures) process.exit(1);

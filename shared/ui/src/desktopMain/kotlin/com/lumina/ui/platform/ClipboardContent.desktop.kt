@@ -15,11 +15,15 @@ private fun readDesktopClipboardContent(): ClipboardContent? {
     val clipboard = Toolkit.getDefaultToolkit().systemClipboard
     val transferable: Transferable = runCatching { clipboard.getContents(null) }.getOrNull()
         ?: return null
+    return readDesktopClipboardContent(transferable)
+}
 
+/** Read a platform Transferable without normalizing the user's text. */
+internal fun readDesktopClipboardContent(transferable: Transferable): ClipboardContent? {
     val text = runCatching {
         transferable.takeIf { it.isDataFlavorSupported(DataFlavor.stringFlavor) }
             ?.getTransferData(DataFlavor.stringFlavor) as? String
-    }.getOrNull()?.trim()
+    }.getOrNull()
     if (!text.isNullOrEmpty()) {
         return ClipboardContent.Text(text)
     }

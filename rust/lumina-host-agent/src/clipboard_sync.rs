@@ -23,11 +23,7 @@ pub(crate) fn hash_bytes(bytes: &[u8]) -> u64 {
 
 pub(crate) fn read_host_clipboard_text() -> Option<String> {
     match Clipboard::new() {
-        Ok(mut clipboard) => clipboard
-            .get_text()
-            .ok()
-            .map(|text| text.trim().to_owned())
-            .filter(|text| !text.is_empty()),
+        Ok(mut clipboard) => clipboard.get_text().ok().filter(|text| !text.is_empty()),
         Err(error) => {
             warn!("clipboard unavailable: {error}");
             None

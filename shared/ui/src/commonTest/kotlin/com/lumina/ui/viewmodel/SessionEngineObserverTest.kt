@@ -50,7 +50,7 @@ class SessionEngineObserverTest {
                 onFileTransfer = { _, _ -> },
                 onCollabCursor = {},
                 onClipboardSyncActive = {},
-                onRemoteAudio = {},
+                onRemoteAudio = { _, _ -> },
                 onChat = {},
                 onConnectionEvent = { _, _ -> },
             )
@@ -91,7 +91,7 @@ class SessionEngineObserverTest {
                 onFileTransfer = { _, _ -> },
                 onCollabCursor = {},
                 onClipboardSyncActive = {},
-                onRemoteAudio = {},
+                onRemoteAudio = { _, _ -> },
                 onChat = {},
                 onConnectionEvent = { _, event -> received.send(event) },
             )
@@ -127,7 +127,7 @@ class SessionEngineObserverTest {
             onMetrics = {}, onHostIdle = {},
             onFrame = { frame, _, _, _ -> published.send(frame) },
             onDisplays = {}, onClipboardPreview = { _, _ -> }, onFileTransfer = { _, _ -> },
-            onCollabCursor = {}, onClipboardSyncActive = {}, onRemoteAudio = {}, onChat = {}, onConnectionEvent = { _, _ -> },
+            onCollabCursor = {}, onClipboardSyncActive = {}, onRemoteAudio = { _, _ -> }, onChat = {}, onConnectionEvent = { _, _ -> },
         )
         try {
             observer.observe(engine) { ViewportPreset.Full }
@@ -161,7 +161,7 @@ class SessionEngineObserverTest {
             scope = scope,
             onFrameCaptured = { _, _ -> }, onMetrics = {}, onHostIdle = {}, onFrame = { _, _, _, _ -> },
             onDisplays = {}, onClipboardPreview = { _, _ -> }, onFileTransfer = { _, value -> transfers.send(value) },
-            onCollabCursor = {}, onClipboardSyncActive = {}, onRemoteAudio = {}, onChat = {},
+            onCollabCursor = {}, onClipboardSyncActive = {}, onRemoteAudio = { _, _ -> }, onChat = {},
             onConnectionEvent = { _, event -> events.send(event) },
         )
         try {

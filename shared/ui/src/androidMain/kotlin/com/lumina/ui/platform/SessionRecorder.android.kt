@@ -13,5 +13,11 @@ actual class SessionRecorder actual constructor() {
 
     actual fun recordAudioFrame(frame: AudioFrame) = storage.recordAudioFrame(frame)
 
+    actual fun reachedSizeLimit(): Boolean = storage.reachedSizeLimit()
+
     actual fun stop(): String? = storage.stop()
+}
+
+internal actual class SessionRecorderLock actual constructor() {
+    actual fun <T> withLock(block: () -> T): T = synchronized(this, block)
 }

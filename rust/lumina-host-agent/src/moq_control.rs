@@ -1,7 +1,7 @@
 //! QUIC control-only session while video is published over MoQT.
 
 use std::future::Future;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -14,7 +14,7 @@ use crate::stream_runtime::StreamRuntimeConfig;
 use crate::{check_session_timeouts, now_millis};
 
 pub struct MoqControlSession {
-    pub display_index: Arc<AtomicUsize>,
+    pub display_index: Arc<crate::display_selection::DisplaySelection>,
     pub stream_config: Arc<StreamRuntimeConfig>,
     pub on_disconnect: DisconnectPowerAction,
     pub session_id: String,

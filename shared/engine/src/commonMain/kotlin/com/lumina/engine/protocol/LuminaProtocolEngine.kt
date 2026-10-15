@@ -372,6 +372,26 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
             bridge.sendCollabCursor(participantId, name, x, y, active)
         }
 
+    private val features = NativeSessionFeatures(
+        backend = BridgeNativeSessionFeatureBackend(bridge),
+        generation = { sessionGeneration },
+        connected = { isConnected },
+        checkPermission = { operation -> requireConnected(operation) },
+    )
+
+    override val scrollDirectionHandledByHost: Boolean get() = true
+    override suspend fun sendChat(text: String): Result<Unit> = features.execute("Chat") { sendChat(text) }
+    override suspend fun captureScreenshot(): Result<VideoFrame> = features.execute("Screenshot") { captureScreenshot() }
+    override suspend fun sendWhiteboard(pathsJson: String): Result<Unit> = features.execute("Shared drawing") { sendWhiteboard(pathsJson) }
+    override suspend fun requestSwitchSides(): Result<Unit> = features.execute("Switch sides") { requestSwitchSides() }
+    override suspend fun sendSessionTransfer(transferId: String, fromDevice: String, toDevice: String, message: String?): Result<Unit> =
+        features.execute("Session transfer") { sendSessionTransfer(transferId, fromDevice, toDevice, message) }
+    override suspend fun startVpnTunnel(configJson: String): Result<Unit> = features.execute("VPN") { startVpnTunnel(configJson) }
+    override suspend fun stopVpnTunnel(): Result<Unit> = features.execute("VPN") { stopVpnTunnel() }
+    override suspend fun openTcpTunnel(localPort: Int): Result<String> = features.execute("Tunnel") { openTcpTunnel(localPort) }
+    override suspend fun closeTcpTunnel(tunnelId: String): Result<Unit> = features.execute("Tunnel") { closeTcpTunnel(tunnelId) }
+    override suspend fun listTcpTunnels(): Result<List<String>> = features.execute("Tunnels") { listTcpTunnels() }
+
     override suspend fun sendInputEvent(event: InputEvent): Result<Unit> = controlOperation("Input") {
         bridge.sendInput(bridge.serializeInput(event))
     }

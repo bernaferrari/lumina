@@ -35,15 +35,9 @@ pub(crate) fn matching_output_index(
         .map(|candidate| candidate.index)
 }
 
-pub(crate) fn fallback_output_index(candidates: &[OutputCandidate]) -> Option<usize> {
-    candidates.first().map(|candidate| candidate.index)
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{
-        fallback_output_index, matching_output_index, LinuxOutputIdentity, OutputCandidate,
-    };
+    use super::{matching_output_index, LinuxOutputIdentity, OutputCandidate};
 
     fn candidate(name: &str, index: usize) -> OutputCandidate {
         OutputCandidate {
@@ -63,11 +57,10 @@ mod tests {
     }
 
     #[test]
-    fn missing_identity_falls_back_to_first_reenumerated_output() {
+    fn missing_identity_never_selects_a_different_output() {
         let requested = LinuxOutputIdentity::new("DP-1").unwrap();
         let outputs = vec![candidate("HDMI-A-1", 0), candidate("DP-2", 1)];
         assert_eq!(matching_output_index(&outputs, &requested), None);
-        assert_eq!(fallback_output_index(&outputs), Some(0));
     }
 
     #[test]

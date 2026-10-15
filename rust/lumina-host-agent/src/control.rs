@@ -1,7 +1,7 @@
 #[path = "companion_outbound.rs"]
 mod companion_outbound;
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
@@ -130,7 +130,7 @@ pub(crate) fn should_relay_desktop_idle(
 pub async fn run_control_loop(
     stream: ControlStream,
     connection: lumina_transport::quic::QuicConnection,
-    display_index: Arc<AtomicUsize>,
+    display_index: Arc<crate::display_selection::DisplaySelection>,
     stream_config: Arc<StreamRuntimeConfig>,
     on_disconnect: DisconnectPowerAction,
     session_id: String,
@@ -186,7 +186,7 @@ pub async fn run_control_loop(
 async fn run_control_loop_with_replies(
     mut stream: ControlStream,
     connection: lumina_transport::quic::QuicConnection,
-    display_index: Arc<AtomicUsize>,
+    display_index: Arc<crate::display_selection::DisplaySelection>,
     stream_config: Arc<StreamRuntimeConfig>,
     on_disconnect: DisconnectPowerAction,
     session_id: String,
@@ -237,7 +237,7 @@ async fn run_control_loop_with_replies(
 async fn run_control_loop_with_file_session(
     mut stream: ControlStream,
     connection: lumina_transport::quic::QuicConnection,
-    display_index: Arc<AtomicUsize>,
+    display_index: Arc<crate::display_selection::DisplaySelection>,
     stream_config: Arc<StreamRuntimeConfig>,
     on_disconnect: DisconnectPowerAction,
     session_id: String,
@@ -390,7 +390,7 @@ async fn run_control_loop_with_file_session(
                         tracing::info!(video_subscribed, has_watch = media_watch.is_some(), "cursor stream: first tick");
                     }
                     if !video_subscribed { cursor_initial = true; continue; }
-                    let update = update.unwrap_or(lumina_core::remote_cursor::RemoteCursorUpdate { display_index: display_index.load(Ordering::Relaxed) as u32, visible: false, x: 0.0, y: 0.0, shape: None, reset: true });
+                    let update = update.unwrap_or(lumina_core::remote_cursor::RemoteCursorUpdate { display_index: display_index.index() as u32, visible: false, x: 0.0, y: 0.0, shape: None, reset: true });
                     companion_outbound.update_cursor(update);
                 }
                 message_result = stream.recv_message() => {
@@ -508,6 +508,7 @@ async fn run_control_loop_with_file_session(
                     .await?;
                 }
                 _ = clipboard_poll.tick() => {
+                    if display_index.current_output().is_none() { input.release_owner(); }
                     release_input_if_control_lease_lost(
                         &mut input,
                         lease_registry,
@@ -677,7 +678,7 @@ async fn handle_control_message(
     stream: &mut ControlStream,
     companion_outbound: &companion_outbound::CompanionOutbound,
     message: ControlMessage,
-    display_index: &Arc<AtomicUsize>,
+    display_index: &Arc<crate::display_selection::DisplaySelection>,
     stream_config: &Arc<StreamRuntimeConfig>,
     clipboard: &mut ClipboardSyncState,
     session_id: &str,
@@ -720,14 +721,13 @@ async fn handle_control_message(
         },
         MSG_SELECT_DISPLAY if permissions.view => match message.parse_select_display_index() {
             Ok(index) => {
-                let display_count = list_displays().map(|d| d.len()).unwrap_or(0);
-                if index < display_count {
-                    display_index.store(index, Ordering::SeqCst);
+                let displays = list_displays().unwrap_or_default();
+                if display_index.select(index, &displays) {
+                    input.release_owner();
+                    stream_config.request_keyframe();
                     info!("viewer selected display {index}");
                 } else {
-                    warn!(
-                        "rejecting out-of-range display selection {index} (have {display_count})"
-                    );
+                    warn!("rejecting unavailable display selection {index}");
                 }
             }
             Err(error) => warn!("invalid display selection: {error}"),
@@ -808,12 +808,13 @@ async fn handle_control_message(
         // pinning both interpretations live in input_injection.rs tests.
         MSG_INPUT if permissions.input => match message.parse_input_json() {
             Ok(json) => {
-                let display_idx = display_index.load(Ordering::SeqCst);
+                let Some(display) = display_index.current_output() else {
+                    input.release_owner();
+                    return Ok(());
+                };
                 let (stream_w, stream_h, _, _, _) = stream_config.snapshot();
                 let (display_w, display_h, display_name) =
-                    crate::output_metadata::display(display_idx)
-                        .map(|d| (d.width, d.height, d.name))
-                        .unwrap_or((stream_w, stream_h, String::from("legacy")));
+                    (display.width, display.height, display.name);
                 let _ = input.inject_input_for_output(
                     &json,
                     stream_w,

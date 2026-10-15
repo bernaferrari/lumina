@@ -2,7 +2,8 @@ package com.lumina.ui.viewmodel.session
 
 import com.lumina.domain.model.ConnectionStatus
 import com.lumina.domain.model.LuminaConfig
-import com.lumina.engine.rust.RustEngineBridge
+import com.lumina.domain.security.PermissionActions
+import com.lumina.domain.security.SessionPermissions
 import com.lumina.eventlog.InteractionLogger
 import com.lumina.eventlog.JsonlEventLogWriter
 import com.lumina.plugins.DefaultPluginEventBus
@@ -52,9 +53,8 @@ class SessionActionOutcomeTest {
     @Test
     fun failedChatSendKeepsTheConversationUnchanged() = runTest {
         val host = Host(backgroundScope, SessionUiState(connectionStatus = ConnectionStatus.CONNECTED))
-        val controller = SessionChatController(host, backgroundScope, RustEngineBridge()) {
-            throw IllegalStateException("transport failed")
-        }
+        val engine = SessionFeatureTestEngine().apply { chat = { throw IllegalStateException("transport failed") } }
+        val controller = SessionChatController(host, backgroundScope) { engine }
 
         assertFalse(controller.sendChatMessage("  hello  "))
         assertTrue(host.container.stateFlow.value.chatMessages.isEmpty())
@@ -68,7 +68,13 @@ class SessionActionOutcomeTest {
     fun successfulChatSendAddsOnlyTheAcceptedMessage() = runTest {
         val host = Host(backgroundScope, SessionUiState(connectionStatus = ConnectionStatus.CONNECTED))
         val accepted = mutableListOf<String>()
-        val controller = SessionChatController(host, backgroundScope, RustEngineBridge(), accepted::add)
+        val engine = SessionFeatureTestEngine().apply {
+            chat = {
+                accepted.add(it)
+                Unit
+            }
+        }
+        val controller = SessionChatController(host, backgroundScope) { engine }
 
         assertTrue(controller.sendChatMessage("  hello  "))
         assertEquals(listOf("hello"), accepted)
@@ -79,16 +85,18 @@ class SessionActionOutcomeTest {
     fun failedTunnelActionsKeepTheLastKnownList() = runTest {
         val host = Host(
             backgroundScope,
-            SessionUiState(connectionStatus = ConnectionStatus.CONNECTED, tunnels = listOf("existing")),
+            SessionUiState(
+                connectionStatus = ConnectionStatus.CONNECTED,
+                permissions = SessionPermissions(canTunnel = true),
+                tunnels = listOf("existing"),
+            ),
         )
-        val controller = SessionTunnelController(
-            host = host,
-            scope = backgroundScope,
-            rustBridge = RustEngineBridge(),
-            listTunnels = { throw IllegalStateException("list failed") },
-            openTunnelOnHost = { throw IllegalStateException("open failed") },
-            closeTunnelOnHost = { throw IllegalStateException("close failed") },
-        )
+        val engine = SessionFeatureTestEngine().apply {
+            listTunnels = { throw IllegalStateException("list failed") }
+            openTunnel = { throw IllegalStateException("open failed") }
+            closeTunnel = { throw IllegalStateException("close failed") }
+        }
+        val controller = SessionTunnelController(host, backgroundScope) { engine }
 
         controller.refreshTunnels().join()
         controller.openTunnel(8080).join()
@@ -108,24 +116,81 @@ class SessionActionOutcomeTest {
 
     @Test
     fun successfulTunnelOpenRefreshesTheVisibleList() = runTest {
-        val host = Host(backgroundScope, SessionUiState(connectionStatus = ConnectionStatus.CONNECTED))
+        val host = Host(
+            backgroundScope,
+            SessionUiState(connectionStatus = ConnectionStatus.CONNECTED, permissions = SessionPermissions(canTunnel = true)),
+        )
         var openedPort: Int? = null
-        val controller = SessionTunnelController(
-            host = host,
-            scope = backgroundScope,
-            rustBridge = RustEngineBridge(),
-            listTunnels = { listOf("new-tunnel") },
-            openTunnelOnHost = {
+        val engine = SessionFeatureTestEngine().apply {
+            listTunnels = { listOf("new-tunnel") }
+            openTunnel = {
                 openedPort = it
                 "new-tunnel"
-            },
-        )
+            }
+        }
+        val controller = SessionTunnelController(host, backgroundScope) { engine }
 
         controller.openTunnel(8080).join()
         runCurrent()
 
         assertEquals(8080, openedPort)
         assertEquals(listOf("new-tunnel"), host.container.stateFlow.value.tunnels)
+    }
+
+    @Test fun disabledLocalChatAndTunnelPermissionsNeverReachTheSession() = runTest {
+        val initial = SessionUiState(
+            connectionStatus = ConnectionStatus.CONNECTED,
+            permissions = SessionPermissions(canChat = false, canTunnel = false),
+        )
+        val host = Host(backgroundScope, initial)
+        var calls = 0
+        val engine = SessionFeatureTestEngine().apply {
+            chat = { calls++ }
+            listTunnels = {
+                calls++
+                emptyList()
+            }
+            openTunnel = {
+                calls++
+                "denied"
+            }
+            closeTunnel = { calls++ }
+        }
+        val chat = SessionChatController(host, backgroundScope) { engine }
+        val tunnels = SessionTunnelController(host, backgroundScope) { engine }
+        chat.toggleChat().join()
+        assertFalse(chat.sendChatMessage("private"))
+        tunnels.toggleTunnelSheet().join()
+        tunnels.refreshTunnels().join()
+        tunnels.openTunnel(8080).join()
+        tunnels.closeTunnel("denied").join()
+        assertEquals(0, calls)
+        assertEquals(initial, host.container.stateFlow.value)
+    }
+
+    @Test fun sessionGrantsAllowChatAndTunnelActionsWithoutChangingTheBaseProfile() = runTest {
+        val permissions = SessionPermissions(canChat = false, canTunnel = false)
+            .withGrant(PermissionActions.CHAT, true).withGrant(PermissionActions.TUNNEL, true)
+        val host = Host(backgroundScope, SessionUiState(connectionStatus = ConnectionStatus.CONNECTED, permissions = permissions))
+        val messages = mutableListOf<String>()
+        val ports = mutableListOf<Int>()
+        val engine = SessionFeatureTestEngine().apply {
+            chat = {
+                messages.add(it)
+                Unit
+            }
+            openTunnel = {
+                ports += it
+                "granted"
+            }
+            listTunnels = { listOf("granted") }
+        }
+        assertTrue(SessionChatController(host, backgroundScope) { engine }.sendChatMessage("allowed"))
+        SessionTunnelController(host, backgroundScope) { engine }.openTunnel(8080).join()
+        assertEquals(listOf("allowed"), messages)
+        assertEquals(listOf(8080), ports)
+        assertEquals(listOf("granted"), host.container.stateFlow.value.tunnels)
+        assertFalse(host.container.stateFlow.value.permissions.canTunnel)
     }
 
     // Real Orbit feature-controller admission with injected host adapters. These
@@ -331,6 +396,11 @@ class SessionActionOutcomeTest {
         }
         val log = Files.createTempFile("native-feature-outcomes", ".jsonl")
         val media = SessionMediaServices()
+        val ownedEngine = SessionFeatureTestEngine().apply {
+            whiteboard = { sendWhiteboard(it) }
+            switchSides = { requestSwitchSides() }
+            reverseScroll = setReverseScroll
+        }
         try {
             val controller = SessionFeatureController(
                 host = host,
@@ -342,11 +412,9 @@ class SessionActionOutcomeTest {
                     DefaultPluginEventBus(),
                     backgroundScope,
                 ),
-                rustBridge = RustEngineBridge(),
-                engineProvider = { null },
-                sendWhiteboardToHost = sendWhiteboard,
-                requestSwitchSidesOnHost = requestSwitchSides,
-                setReverseScrollOnHost = setReverseScroll,
+                engineProvider = {
+                    ownedEngine
+                },
             )
             assertions(host, controller, effects)
         } finally {

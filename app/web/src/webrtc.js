@@ -499,12 +499,13 @@ export class LuminaWebRtcViewer {
    * Resolves early (with `false`) when the channel closed mid-transfer.
    *
    * @param {ArrayBuffer} buffer
+   * @param {() => boolean} stillActive Optional owner/cancellation check.
    * @returns {Promise<boolean>}
    */
-  async sendControlWithBackpressure(buffer) {
+  async sendControlWithBackpressure(buffer, stillActive = () => true) {
     assertControlMessageSize(buffer);
     const channel = this.controlChannel;
-    if (!channel || channel.readyState !== "open") return false;
+    if (!stillActive() || !channel || channel.readyState !== "open") return false;
     if (channel.bufferedAmount > CONTROL_BUFFER_LOW_THRESHOLD) {
       if (typeof channel.bufferedAmountLowThreshold === "number" && typeof channel.addEventListener === "function") {
         channel.bufferedAmountLowThreshold = CONTROL_BUFFER_LOW_THRESHOLD;
@@ -529,7 +530,7 @@ export class LuminaWebRtcViewer {
         }
       }
     }
-    if (this.closed || this.controlChannel !== channel || channel.readyState !== "open") return false;
+    if (!stillActive() || this.closed || this.controlChannel !== channel || channel.readyState !== "open") return false;
     return this.sendControl(buffer);
   }
 

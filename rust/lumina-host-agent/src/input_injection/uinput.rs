@@ -5,6 +5,7 @@
 //! required. Windows virtual-key values are deliberately mapped to Linux
 //! evdev key codes here instead of relying on the current keyboard layout.
 
+use super::hyprland_pointer::{hyprland_socket, HyprlandPointer};
 use evdev::{
     uinput::VirtualDevice, AbsInfo, AbsoluteAxisCode, AttributeSet, InputEvent, KeyCode,
     RelativeAxisCode, UinputAbsSetup,
@@ -38,6 +39,7 @@ pub struct UInputBackend {
     held_buttons: Vec<KeyCode>,
     text_backend: Option<TextBackend>,
     has_absolute_position: bool,
+    hyprland_pointer: Option<HyprlandPointer>,
 }
 
 impl UInputBackend {
@@ -83,6 +85,7 @@ impl UInputBackend {
             held_buttons: Vec::new(),
             text_backend: select_text_backend(),
             has_absolute_position: false,
+            hyprland_pointer: hyprland_socket().map(HyprlandPointer::new).transpose()?,
         })
     }
 
@@ -93,6 +96,12 @@ impl UInputBackend {
         display_width: u32,
         display_height: u32,
     ) -> io::Result<()> {
+        if self.hyprland_pointer.is_some() {
+            return Err(io::Error::new(
+                ErrorKind::InvalidInput,
+                "Hyprland absolute input requires selected output geometry",
+            ));
+        }
         let x = scale_absolute(x, display_width);
         let y = scale_absolute(y, display_height);
         if !self.has_absolute_position {
@@ -116,6 +125,32 @@ impl UInputBackend {
         ])?;
         self.has_absolute_position = true;
         Ok(())
+    }
+
+    /// Hyprland's ABS device normalization does not identify a selected output.
+    /// Deliver global logical coordinates directly over its local compositor
+    /// socket; no process spawn, acceleration, or whole-desktop guess is needed.
+    pub fn move_on_output(
+        &mut self,
+        output: &str,
+        point: crate::output_mapping::InputPoint,
+    ) -> io::Result<()> {
+        let pointer = self.hyprland_pointer.as_ref().ok_or_else(|| {
+            io::Error::new(
+                ErrorKind::InvalidInput,
+                "selected-output input requires a compositor connection",
+            )
+        })?;
+        let catalog = crate::output_metadata::snapshot();
+        if !catalog.monitors.as_ref().is_some_and(|monitors| {
+            crate::output_mapping::validates_desktop_target(monitors, output, &point)
+        }) {
+            return Err(io::Error::new(
+                ErrorKind::InvalidInput,
+                "selected output geometry changed before input delivery",
+            ));
+        }
+        pointer.move_global(point.desktop_x, point.desktop_y)
     }
 
     pub fn button(&mut self, button: u32, pressed: bool) -> io::Result<()> {
@@ -660,7 +695,6 @@ pub(crate) fn map_windows_vk(vk: u32) -> Option<KeyCode> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
     fn initial_motion_crosses_compositor_pixel_deduplication_at_edges_and_center() {
         for width in [320, 960, 1920, 3840, 7680] {

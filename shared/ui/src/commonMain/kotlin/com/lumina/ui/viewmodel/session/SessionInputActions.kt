@@ -313,6 +313,7 @@ internal class SessionLiteralInputDispatcher(
     private val activeEngine: () -> ProtocolEngine?,
     private val inputPermitted: () -> Boolean = { true },
     private val heldStateHandoff: (HeldStateHandoff) -> Unit = {},
+    private val reverseScroll: () -> Boolean = { false },
 ) {
     private val mapper = SessionLiteralInputMapper()
     private val ledger = HeldKeyLedger()
@@ -374,7 +375,16 @@ internal class SessionLiteralInputDispatcher(
         // Hold decisions are planned, not applied: the ledger only changes
         // once the transport reports what actually happened.
         val plan = ledger.plan(identity, events, generation)
-        val admitted = plan.admittedIndices.map { events[it] }
+        // Native hosts own their direction setting. Sunshine and adapters without that
+        // capability invert here, once, for hardware and touch input alike.
+        val invertHere = reverseScroll() &&
+            (identity.routeKind == LiteralInputRoute.SUNSHINE_STREAM || engine?.scrollDirectionHandledByHost != true)
+        val admitted = plan.admittedIndices.map { index ->
+            when (val event = events[index]) {
+                is SunshineInputEvent.Scroll -> if (invertHere) event.copy(dy = -event.dy) else event
+                else -> event
+            }
+        }
 
         return when (identity.routeKind) {
             LiteralInputRoute.SUNSHINE_STREAM -> {

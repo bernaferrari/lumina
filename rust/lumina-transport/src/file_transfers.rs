@@ -10,7 +10,9 @@ use lumina_core::control::{
     MSG_FILE_CANCEL, MSG_FILE_CHUNK, MSG_FILE_DOWNLOAD_REQUEST, MSG_FILE_START,
 };
 use lumina_core::error::{LuminaError, Result};
-use lumina_core::file_browser::{open_download_file, resolve_upload_directory};
+use lumina_core::file_browser::{
+    open_download_file, resolve_upload_directory, validate_upload_destination,
+};
 use lumina_core::file_transfer::{FileChunker, FileTransferReceiver};
 use parking_lot::Mutex;
 use std::collections::HashMap;
@@ -662,7 +664,10 @@ impl FileTransferSession {
             };
         }
         if let Some(path) = start.remote_path.as_deref() {
-            match resolve_upload_directory(Some(path)) {
+            match resolve_upload_directory(Some(path)).and_then(|destination| {
+                validate_upload_destination(&destination, &start.file_name)?;
+                Ok(destination)
+            }) {
                 Ok(destination) => self.incoming.start(start, Some(&destination)),
                 Err(_) => self.incoming.reject(
                     &start.transfer_id,
@@ -1023,6 +1028,31 @@ mod tests {
             direction: "upload".into(),
             remote_path: Some(dir.0.to_string_lossy().into_owned()),
         }
+    }
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn authenticated_upload_rejects_protected_final_names_before_creation() {
+        let mut pair = Pair::new().await;
+        let mut files = pair.files();
+        let dir = Directory::new();
+        for (index, name) in [".profile", ".bashrc", "../.config", "Startup", "Library"]
+            .iter()
+            .enumerate()
+        {
+            let mut request = start(&dir, &format!("protected-{index}"));
+            request.file_name = (*name).into();
+            let response = pair
+                .request(&mut files, ControlMessage::file_start(&request), true)
+                .await;
+            assert_eq!(response.state, State::Failed, "{name}");
+            assert!(std::fs::read_dir(&dir.0).unwrap().next().is_none());
+        }
+        let valid = start(&dir, "ordinary-document");
+        assert_eq!(
+            pair.request(&mut files, ControlMessage::file_start(&valid), true)
+                .await
+                .state,
+            State::Accepted
+        );
     }
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn real_receiver_permission_failure_and_cancel_remove_actual_partials() {

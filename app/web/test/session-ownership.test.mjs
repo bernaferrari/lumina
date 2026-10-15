@@ -1,0 +1,415 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+import { createSessionControl } from "../src/session-control.js";
+import { createSessionFiles, setupDragDrop } from "../src/session-files.js";
+import { createSessionAudio } from "../src/session-audio.js";
+import { createDefaultSessionUi } from "../src/session-state.js";
+import { decodeControlMessage } from "../src/control.js";
+import { encodeControlFileStart, encodeControlMessage } from "../src/protocol.js";
+import { parseControlEnvelope } from "../src/control.js";
+import { videoSessionRequest, acceptedVideoSession, acceptVideoSession, DEFAULT_VIDEO_PROFILE, MSG_SESSION_OPEN_ACK } from "../src/session-intent.js";
+import { LuminaWebRtcViewer } from "../src/webrtc.js";
+
+function deferred() {
+  let resolve;
+  const promise = new Promise(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+function fixture(t) {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const windowDescriptor = Object.getOwnPropertyDescriptor(globalThis, "window");
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { setTimeout } });
+  t.after(() => {
+    if (windowDescriptor) Object.defineProperty(globalThis, "window", windowDescriptor);
+    else delete globalThis.window;
+  });
+  const sent = [];
+  function endpoint(name) {
+    return {
+      sendControl(frame) { sent.push({ name, frame }); return true; },
+      async sendControlWithBackpressure(frame, allowed) {
+        return allowed() && this.sendControl(frame);
+      },
+    };
+  }
+  let state = { transport: "relay", connected: true, webrtc: endpoint("A") };
+  const ui = createDefaultSessionUi();
+  const status = { textContent: "", hidden: true };
+  const errors = [];
+  const control = createSessionControl({ getState: () => state });
+  const files = createSessionFiles({
+    getEls: () => ({ fileStatus: status }), getSessionUi: () => ui,
+    captureTransport: control.captureTransport, setStatus: (...args) => errors.push(args),
+  });
+  return {
+    files, ui, status, errors, sent, control,
+    get state() { return state; },
+    replace() { state = { ...state, connected: true, webrtc: endpoint("B") }; },
+  };
+}
+
+const file = (data = [], name = "sample.bin") => ({ name, arrayBuffer: async () => Uint8Array.from(data).buffer });
+
+function dropFiles(files, controller) {
+  const handlers = new Map();
+  const canvas = {
+    closest() { return this; }, classList: { add() {}, remove() {} },
+    addEventListener(name, callback) { handlers.set(name, callback); },
+  };
+  setupDragDrop(canvas, controller);
+  return handlers.get("drop")({ preventDefault() {}, dataTransfer: { files } });
+}
+
+test("a real multi-file drop cannot send remaining files to a replacement computer", async t => {
+  const f = fixture(t);
+  const read = deferred();
+  let secondRead = false;
+  const pending = dropFiles([
+    { name: "first-private.bin", arrayBuffer: () => read.promise },
+    { name: "second-private.bin", arrayBuffer: async () => { secondRead = true; return Uint8Array.of(2).buffer; } },
+  ], f.files);
+  f.files.clearFileTransfers();
+  f.replace();
+  read.resolve(Uint8Array.of(1).buffer);
+  await pending;
+  assert.equal(secondRead, false, "the remainder of the original gesture is cancelled");
+  assert.equal(f.sent.length, 0);
+  assert.deepEqual(f.errors, []);
+});
+
+test("clearing a real dropped batch cancels its remainder even on the same endpoint", async t => {
+  const f = fixture(t);
+  const read = deferred();
+  const pending = dropFiles([
+    { name: "first.bin", arrayBuffer: () => read.promise }, file([2], "second.bin"),
+  ], f.files);
+  f.files.clearFileTransfers();
+  read.resolve(Uint8Array.of(1).buffer);
+  await pending;
+  assert.equal(f.sent.length, 0);
+});
+
+test("a real dropped batch sends every file to its original computer while current", async t => {
+  const f = fixture(t);
+  await dropFiles([file([1], "first.bin"), file([2], "second.bin")], f.files);
+  const starts = await Promise.all(f.sent.filter((_, index) => index % 2 === 0).map(sent => decodeControlMessage(sent.frame)));
+  assert.deepEqual(starts.map(start => start.file_name), ["first.bin", "second.bin"]);
+  assert.equal(f.sent.length, 4);
+  assert.ok(f.sent.every(sent => sent.name === "A"));
+});
+
+test("browser viewer negotiates native file completion without claiming browser hosts implement it", () => {
+  const request = videoSessionRequest();
+  const payload = JSON.parse(new TextDecoder().decode(parseControlEnvelope(request).payload));
+  assert.ok(payload.features.includes("file_transfer_status_v1"));
+  const nativeAck = encodeControlMessage(MSG_SESSION_OPEN_ACK, new TextEncoder().encode(JSON.stringify({
+    ...payload, video_codec: "H264",
+  })));
+  assert.equal(acceptedVideoSession(nativeAck, DEFAULT_VIDEO_PROFILE).codec, "H264");
+  const browserAck = acceptVideoSession(request, "H264", DEFAULT_VIDEO_PROFILE).response;
+  const browserPayload = JSON.parse(new TextDecoder().decode(parseControlEnvelope(browserAck).payload));
+  assert.equal(browserPayload.features.includes("file_transfer_status_v1"), false);
+  assert.equal(acceptedVideoSession(browserAck, DEFAULT_VIDEO_PROFILE).codec, "H264");
+});
+
+test("file read that finishes after changing computers cannot start an upload", async t => {
+  const f = fixture(t);
+  const read = deferred();
+  const upload = f.files.uploadSelectedFile({ name: "private.bin", arrayBuffer: () => read.promise });
+  f.files.clearFileTransfers();
+  f.replace();
+  read.resolve(Uint8Array.of(1, 2).buffer);
+  await upload;
+  assert.equal(f.sent.length, 0);
+  assert.equal(f.ui.fileTransfers.size, 0);
+  assert.equal(f.status.textContent, "");
+  assert.deepEqual(f.errors, []);
+});
+
+test("clearing transfers cancels pending reads even on the same endpoint", async t => {
+  const f = fixture(t);
+  const read = deferred();
+  const upload = f.files.uploadSelectedFile({ name: "private.bin", arrayBuffer: () => read.promise });
+  f.files.clearFileTransfers();
+  read.resolve(Uint8Array.of(1).buffer);
+  await upload;
+  assert.equal(f.sent.length, 0);
+});
+
+test("upload cancellation during backpressure does not send a stale chunk or change replacement UI", async t => {
+  const f = fixture(t);
+  const blocked = deferred();
+  const draining = deferred();
+  let sends = 0;
+  const owner = f.state.webrtc;
+  owner.sendControlWithBackpressure = async (frame, allowed) => {
+    sends += 1;
+    if (sends > 1) { draining.resolve(); await blocked.promise; }
+    return allowed() && owner.sendControl(frame);
+  };
+  const upload = f.files.uploadSelectedFile(file([1, 2, 3]));
+  await draining.promise;
+  f.files.clearFileTransfers();
+  f.replace();
+  f.files.updateFileStatus("New session");
+  blocked.resolve();
+  await upload;
+  assert.equal(f.sent.length, 1, "only the original host's start was sent");
+  assert.equal(f.sent[0].name, "A");
+  assert.equal(f.status.textContent, "New session");
+  assert.deepEqual(f.errors, []);
+});
+
+test("production WebRTC sender rechecks cancellation after SCTP drain", async () => {
+  const channel = new EventTarget();
+  Object.assign(channel, { readyState: "open", bufferedAmount: 100_000_000, bufferedAmountLowThreshold: 0 });
+  let active = true;
+  let sent = 0;
+  const viewer = { controlChannel: channel, closed: false, sendControl() { sent += 1; return true; } };
+  const pending = LuminaWebRtcViewer.prototype.sendControlWithBackpressure.call(
+    viewer, encodeControlFileStart({ transfer_id: "one", file_name: "sample.bin", total_bytes: 0, direction: "UPLOAD" }),
+    () => active,
+  );
+  active = false;
+  channel.bufferedAmount = 0;
+  channel.dispatchEvent(new Event("bufferedamountlow"));
+  assert.equal(await pending, false);
+  assert.equal(sent, 0);
+});
+
+test("empty uploads send EOF and wait for explicit receiver completion", async t => {
+  const f = fixture(t);
+  await f.files.uploadSelectedFile(file());
+  assert.equal(f.sent.length, 2);
+  const start = await decodeControlMessage(f.sent[0].frame);
+  const chunk = await decodeControlMessage(f.sent[1].frame);
+  assert.equal(start.total_bytes, 0);
+  assert.equal(chunk.offset, 0);
+  assert.equal(chunk.eof, true);
+  assert.equal(chunk.data.length, 0);
+  const ack = { transfer_id: start.transfer_id, bytes_received: 0, total_bytes: 0 };
+  for (const state of ["accepted", "progress", undefined]) {
+    f.files.handleFileAck({ ...ack, state });
+    assert.equal(f.ui.fileTransfers.size, 1, `${state} does not prove success`);
+    assert.doesNotMatch(f.status.textContent, /^Sent /);
+  }
+  f.files.handleFileAck({ ...ack, state: "completed" });
+  assert.equal(f.ui.fileTransfers.size, 0);
+  assert.equal(f.status.textContent, "Sent sample.bin");
+});
+
+test("receiver failure during start stops upload instead of sending chunks", async t => {
+  const f = fixture(t);
+  f.state.webrtc.sendControlWithBackpressure = async frame => {
+    f.sent.push({ name: "A", frame });
+    const start = await decodeControlMessage(frame);
+    f.files.handleFileAck({ transfer_id: start.transfer_id, bytes_received: 0, total_bytes: 3,
+      state: "failed", error: "permission_denied" });
+    return true;
+  };
+  await f.files.uploadSelectedFile(file([1, 2, 3]));
+  assert.equal(f.sent.length, 1);
+  assert.equal(f.ui.fileTransfers.size, 0);
+  assert.equal(f.status.textContent, "Couldn’t send sample.bin");
+});
+
+test("a rejected backpressure send becomes a clean transfer error", async t => {
+  const f = fixture(t);
+  let sends = 0;
+  f.state.webrtc.sendControlWithBackpressure = async () => {
+    if (++sends > 1) throw new Error("data channel closed while draining");
+    return true;
+  };
+  await assert.doesNotReject(f.files.uploadSelectedFile(file([1, 2, 3])));
+  assert.equal(f.ui.fileTransfers.size, 0);
+  assert.equal(f.status.textContent, "Couldn’t send sample.bin");
+  assert.deepEqual(f.errors, [["File transfer interrupted", "error"]]);
+});
+
+function microphone(t, f) {
+  const permission = deferred();
+  const descriptors = new Map(["navigator", "AudioContext"].map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
+  let stopped = 0;
+  const contexts = [];
+  const stream = { getTracks: () => [{ stop() { stopped += 1; } }] };
+  Object.defineProperty(globalThis, "navigator", { configurable: true,
+    value: { mediaDevices: { getUserMedia: () => permission.promise } } });
+  class Context {
+    constructor() { this.destination = {}; contexts.push(this); }
+    createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
+    createScriptProcessor() { this.processor = { connect() {}, disconnect() {} }; return this.processor; }
+    async close() { this.closed = true; }
+  }
+  Object.defineProperty(globalThis, "AudioContext", { configurable: true, value: Context });
+  const audio = createSessionAudio({ remoteAudio: { stop() {} }, encodeControlAudioFrame: value => value,
+    captureTransport: f.control.captureTransport, getEls: () => ({}), getState: () => f.state });
+  audio.enableAudioSupport();
+  t.after(() => {
+    audio.resetAudioState();
+    for (const [name, descriptor] of descriptors) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else delete globalThis[name];
+    }
+  });
+  return { audio, permission, stream, contexts, get stopped() { return stopped; } };
+}
+
+test("microphone permission granted after disconnect stops every track without creating audio processing", async t => {
+  const f = fixture(t);
+  const mic = microphone(t, f);
+  const pending = mic.audio.toggleAudio();
+  f.state.connected = false;
+  mic.audio.resetAudioState();
+  mic.permission.resolve(mic.stream);
+  await pending;
+  assert.equal(mic.stopped, 1);
+  assert.equal(mic.contexts.length, 0);
+  assert.equal(mic.audio.audioEnabled, false);
+});
+
+test("pending microphone permission belongs to its original computer", async t => {
+  const f = fixture(t);
+  const mic = microphone(t, f);
+  const pending = mic.audio.toggleAudio();
+  f.replace();
+  mic.permission.resolve(mic.stream);
+  await pending;
+  assert.equal(mic.stopped, 1);
+  assert.equal(mic.contexts.length, 0);
+  assert.equal(f.sent.length, 0);
+});
+
+test("active microphone callback cannot send to a replacement computer", async t => {
+  const f = fixture(t);
+  const mic = microphone(t, f);
+  const pending = mic.audio.toggleAudio();
+  mic.permission.resolve(mic.stream);
+  await pending;
+  const callback = mic.contexts[0].processor.onaudioprocess;
+  f.replace();
+  callback({ inputBuffer: { getChannelData: () => Float32Array.of(0.1) } });
+  assert.equal(mic.stopped, 1);
+  assert.equal(f.sent.length, 0);
+  assert.equal(mic.contexts[0].closed, true);
+});
+
+test("an already queued callback from a stopped microphone cannot stop its replacement", async t => {
+  const f = fixture(t);
+  const mic = microphone(t, f);
+  const pending = mic.audio.toggleAudio();
+  mic.permission.resolve(mic.stream);
+  await pending;
+  const oldCallback = mic.contexts[0].processor.onaudioprocess;
+  await mic.audio.toggleAudio();
+  let replacementStopped = false;
+  navigator.mediaDevices.getUserMedia = async () => ({ getTracks: () => [{ stop() { replacementStopped = true; } }] });
+  await mic.audio.toggleAudio();
+  oldCallback({ inputBuffer: { getChannelData: () => Float32Array.of(0.1) } });
+  assert.equal(replacementStopped, false);
+  assert.equal(mic.contexts[1].closed, undefined);
+  mic.contexts[1].processor.onaudioprocess({ inputBuffer: { getChannelData: () => Float32Array.of(0.1) } });
+  assert.equal(f.sent.length, 1);
+  assert.equal(f.sent[0].name, "A");
+});
+
+const appSource = readFileSync(new URL("../src/app.js", import.meta.url), "utf8");
+
+function appLifecycle(f, mic) {
+  const context = vm.createContext({
+    state: f.state, sessionUi: f.ui, sessionFiles: f.files,
+    resetAudioState: () => mic?.audio.resetAudioState(),
+    sessionDisplays: { selectedDisplayIndex: 0 }, sessionCollab: { collabEnabled: false },
+    renderCollabCursors() {}, renderDisplayPicker() {}, updateDisplayButton() {},
+    latestVideoSlot: { clear() {} }, decoder: { close() {} }, stream: { dispose() {} },
+    remoteAudio: { stop() {} },
+  });
+  for (const name of ["resetSessionUi", "teardownTransports"]) {
+    const source = appSource.match(new RegExp(`^function ${name}\\([^)]*\\) \\{[\\s\\S]*?^\\}`, "m"));
+    assert.ok(source, name);
+    vm.runInContext(source[0], context);
+  }
+  return context;
+}
+
+test("the real app reset retires pending file reads even when its transport is retained", async t => {
+  const f = fixture(t);
+  const read = deferred();
+  const upload = f.files.uploadSelectedFile({ name: "private.bin", arrayBuffer: () => read.promise });
+  appLifecycle(f).resetSessionUi();
+  read.resolve(Uint8Array.of(1).buffer);
+  await upload;
+  assert.equal(f.sent.length, 0);
+});
+
+test("the real app teardown immediately retires microphone capture and pending uploads", async t => {
+  const f = fixture(t);
+  const mic = microphone(t, f);
+  const capture = mic.audio.toggleAudio();
+  mic.permission.resolve(mic.stream);
+  await capture;
+  const read = deferred();
+  const upload = f.files.uploadSelectedFile({ name: "private.bin", arrayBuffer: () => read.promise });
+  f.state.webrtc.disconnect = () => {};
+  appLifecycle(f, mic).teardownTransports();
+  assert.equal(f.state.connected, false);
+  assert.equal(f.state.webrtc, null);
+  assert.equal(mic.stopped, 1, "capture stops without waiting for another audio callback");
+  assert.equal(mic.audio.audioEnabled, false);
+  assert.equal(mic.audio.audioSupported, false);
+  read.resolve(Uint8Array.of(1).buffer);
+  await upload;
+  assert.equal(f.sent.length, 0);
+});
+
+test("the real relay terminal callback retires an already closed current transport", async t => {
+  const f = fixture(t);
+  const mic = microphone(t, f);
+  const capture = mic.audio.toggleAudio();
+  mic.permission.resolve(mic.stream);
+  await capture;
+  const context = appLifecycle(f, mic);
+  let retries = 0;
+  context.viewer = f.state.webrtc;
+  context.viewer.closed = true;
+  context.setStatus = () => {};
+  context.scheduleAutoReconnect = () => { retries += 1; };
+  const callback = appSource.match(/onConnectionState: \(connectionState\) => \{\n([\s\S]*?)\n    \},/);
+  assert.ok(callback);
+  const terminal = vm.runInContext(`(connectionState) => {${callback[1]}\n}`, context);
+  f.ui.fileTransfers.set("pending", {});
+  terminal("disconnected");
+  assert.equal(f.state.connected, false);
+  assert.equal(mic.stopped, 1);
+  assert.equal(f.ui.fileTransfers.size, 0);
+  assert.equal(retries, 1);
+  context.state = { connected: true, webrtc: {} };
+  terminal("disconnected");
+  assert.equal(context.state.connected, true, "a stale peer cannot retire the replacement session");
+  assert.equal(retries, 1);
+});
+
+test("the real gateway close callback retires pending audio permission and file reads", async t => {
+  const f = fixture(t);
+  const mic = microphone(t, f);
+  const capture = mic.audio.toggleAudio();
+  const read = deferred();
+  const upload = f.files.uploadSelectedFile({ name: "private.bin", arrayBuffer: () => read.promise });
+  const context = appLifecycle(f, mic);
+  const socket = {};
+  f.state.socket = socket;
+  Object.assign(context, { socket, userInitiatedDisconnect: false, suppressAutoReconnect: false,
+    setStatus() {}, showOverlay() {}, scheduleAutoReconnect() {} });
+  const callback = appSource.match(/socket\.addEventListener\("close", \(\) => \{\n([\s\S]*?)\n  \}\);/);
+  assert.ok(callback);
+  vm.runInContext(`(() => {${callback[1]}\n})()`, context);
+  assert.equal(f.state.connected, false);
+  mic.permission.resolve(mic.stream);
+  read.resolve(Uint8Array.of(1).buffer);
+  await Promise.all([capture, upload]);
+  assert.equal(mic.stopped, 1);
+  assert.equal(mic.contexts.length, 0);
+  assert.equal(f.sent.length, 0);
+});

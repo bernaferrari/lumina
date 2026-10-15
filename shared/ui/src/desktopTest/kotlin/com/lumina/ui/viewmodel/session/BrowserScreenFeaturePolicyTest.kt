@@ -3,7 +3,6 @@ package com.lumina.ui.viewmodel.session
 import com.lumina.domain.model.ConnectionStatus
 import com.lumina.domain.model.LuminaConfig
 import com.lumina.domain.security.SessionPermissions
-import com.lumina.engine.rust.RustEngineBridge
 import com.lumina.eventlog.InteractionLogger
 import com.lumina.eventlog.JsonlEventLogWriter
 import com.lumina.plugins.DefaultPluginEventBus
@@ -42,15 +41,20 @@ class BrowserScreenFeaturePolicyTest {
             ),
         )
         var sent = 0
+        val engine = SessionFeatureTestEngine().apply {
+            whiteboard = { sent++ }
+            switchSides = { sent++ }
+            reverseScroll = { sent++ }
+        }
         val path = Files.createTempFile("browser-screen-policy", ".jsonl")
         val writer = JsonlEventLogWriter(path.toString())
         try {
             val controller = SessionFeatureController(
-                host, backgroundScope, SessionMediaServices(),
+                host,
+                backgroundScope,
+                SessionMediaServices(),
                 InteractionLogger(writer, FakeConfigRepository(LuminaConfig()), DefaultPluginEventBus(), backgroundScope),
-                RustEngineBridge(), { null },
-                sendWhiteboardToHost = { sent++ }, requestSwitchSidesOnHost = { sent++ },
-                setReverseScrollOnHost = { sent++ },
+                { engine },
             )
             controller.toggleWatchOnlyMode().join()
             controller.toggleAudio().join()
@@ -76,7 +80,13 @@ class BrowserScreenFeaturePolicyTest {
     fun browserChatCannotSendOrOpenDespiteAConnectedTransport() = runTest {
         val host = Host(backgroundScope, SessionUiState(connectionStatus = ConnectionStatus.CONNECTED, browserScreenViewOnly = true))
         val sent = mutableListOf<String>()
-        val controller = SessionChatController(host, backgroundScope, RustEngineBridge(), sent::add)
+        val engine = SessionFeatureTestEngine().apply {
+            chat = {
+                sent.add(it)
+                Unit
+            }
+        }
+        val controller = SessionChatController(host, backgroundScope) { engine }
         controller.toggleChat().join()
         assertFalse(controller.sendChatMessage("must stay local"))
         assertFalse(host.container.stateFlow.value.chatVisible)
@@ -88,20 +98,18 @@ class BrowserScreenFeaturePolicyTest {
     fun browserRoleCannotOpenOrMutateNativeTunnels() = runTest {
         val host = Host(backgroundScope, SessionUiState(connectionStatus = ConnectionStatus.CONNECTED, browserScreenViewOnly = true))
         var requests = 0
-        val controller = SessionTunnelController(
-            host,
-            backgroundScope,
-            RustEngineBridge(),
+        val engine = SessionFeatureTestEngine().apply {
             listTunnels = {
                 requests++
                 emptyList()
-            },
-            openTunnelOnHost = {
+            }
+            openTunnel = {
                 requests++
                 "unavailable"
-            },
-            closeTunnelOnHost = { requests++ },
-        )
+            }
+            closeTunnel = { requests++ }
+        }
+        val controller = SessionTunnelController(host, backgroundScope) { engine }
         controller.toggleTunnelSheet().join()
         controller.refreshTunnels().join()
         controller.openTunnel(8080).join()

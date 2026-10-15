@@ -16,8 +16,8 @@ actual fun readClipboardContent(): ClipboardContent? {
         readImageFromUri(context, uri)?.let { return it }
     }
 
-    val text = item.coerceToText(context)?.toString()?.trim()
-    if (!text.isNullOrBlank()) {
+    val text = item.coerceToText(context)?.toString()
+    if (!text.isNullOrEmpty()) {
         return ClipboardContent.Text(text)
     }
     return null

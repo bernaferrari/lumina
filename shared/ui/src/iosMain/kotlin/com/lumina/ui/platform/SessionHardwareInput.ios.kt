@@ -6,4 +6,4 @@ import com.lumina.ui.viewmodel.SessionViewModel
 
 @Suppress("UNUSED_PARAMETER")
 @Composable
-actual fun Modifier.sessionHardwareInput(enabled: Boolean, reverseScroll: Boolean, viewModel: SessionViewModel): Modifier = this
+actual fun Modifier.sessionHardwareInput(enabled: Boolean, viewModel: SessionViewModel): Modifier = this

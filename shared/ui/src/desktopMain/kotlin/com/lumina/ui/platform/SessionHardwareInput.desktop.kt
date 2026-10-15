@@ -33,7 +33,7 @@ import java.awt.event.KeyEvent as AwtKeyEvent
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-actual fun Modifier.sessionHardwareInput(enabled: Boolean, reverseScroll: Boolean, viewModel: SessionViewModel): Modifier {
+actual fun Modifier.sessionHardwareInput(enabled: Boolean, viewModel: SessionViewModel): Modifier {
     val windowFocused = LocalWindowInfo.current.isWindowFocused
     val keys = remember(viewModel) {
         SessionDesktopKeys(
@@ -106,7 +106,7 @@ actual fun Modifier.sessionHardwareInput(enabled: Boolean, reverseScroll: Boolea
                 }
                 else -> false
             }
-        }.sessionDesktopScrollInput(windowFocused, reverseScroll) { dx, dy -> viewModel.sendMouseScroll(dx, dy) }
+        }.sessionDesktopScrollInput(windowFocused) { dx, dy -> viewModel.sendMouseScroll(dx, dy) }
 }
 
 /** Own physical keys until release or focus loss; Unicode commits never invent key-up packets. */
@@ -143,20 +143,17 @@ internal class SessionDesktopKeys(private val sendKey: (Int, Boolean) -> Unit, p
 
 /** Retain smooth trackpad deltas until the ordered input mapper can accumulate whole wheel ticks. */
 @OptIn(ExperimentalComposeUiApi::class)
-internal fun Modifier.sessionDesktopScrollInput(
-    windowFocused: Boolean,
-    reverseScroll: Boolean,
-    onScroll: (Float, Float) -> Unit,
-): Modifier = onPointerEvent(PointerEventType.Scroll) { event ->
-    val change = event.changes.firstOrNull() ?: return@onPointerEvent
-    if (!windowFocused || change.isConsumed) return@onPointerEvent
-    val dx = change.scrollDelta.x
-    val dy = if (reverseScroll) -change.scrollDelta.y else change.scrollDelta.y
-    if (dx.isFinite() && dy.isFinite() && (dx != 0f || dy != 0f)) {
-        onScroll(dx, dy)
-        change.consume()
+internal fun Modifier.sessionDesktopScrollInput(windowFocused: Boolean, onScroll: (Float, Float) -> Unit): Modifier =
+    onPointerEvent(PointerEventType.Scroll) { event ->
+        val change = event.changes.firstOrNull() ?: return@onPointerEvent
+        if (!windowFocused || change.isConsumed) return@onPointerEvent
+        val dx = change.scrollDelta.x
+        val dy = change.scrollDelta.y
+        if (dx.isFinite() && dy.isFinite() && (dx != 0f || dy != 0f)) {
+            onScroll(dx, dy)
+            change.consume()
+        }
     }
-}
 
 /**
  * Compose reports the Unicode scalar value, not necessarily a UTF-16 code
