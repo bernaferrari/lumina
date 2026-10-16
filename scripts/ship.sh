@@ -41,9 +41,8 @@ if [[ -n "$(git ls-files --others --exclude-standard)" ]]; then
   echo "         (not even with --publish). git add them explicitly if they belong in the commit." >&2
 fi
 
-echo "==> Source, documentation and hermetic script checks"
+echo "==> Source and hermetic script checks (includes check-docs.sh)"
 bash scripts/check-source-artifacts.sh
-./scripts/check-docs.sh
 python3 scripts/test-workflows.py
 
 echo "==> Web tests"
