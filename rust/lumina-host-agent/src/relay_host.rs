@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use tokio::sync::broadcast;
 use tokio::task::JoinHandle;
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 use crate::control::{effective_permissions, HostPermissions};
 use crate::trust_store::{LiveTrustState, TrustedCredential, LEGACY_DEVICE_ID};
@@ -352,6 +352,7 @@ pub fn spawn_relay_poll(
         // Unlike asynchronous notifications, a permit enforces the viewer
         // cap even when several endpoint proofs finish in the same poll.
         let viewer_slots = Arc::new(tokio::sync::Semaphore::new(max_viewers));
+        let mut poll_health = PollHealth::new();
 
         loop {
             // Reap finished viewer tasks so their slots free up for new viewers.
@@ -403,7 +404,29 @@ pub fn spawn_relay_poll(
                 "{}/v1/devices/pending?deviceId={device_id}&all=true",
                 relay_url.trim_end_matches('/')
             );
-            match client.get(&url).bearer_auth(&device_token).send().await {
+            let response = client.get(&url).bearer_auth(&device_token).send().await;
+            let status = match &response {
+                Ok(response) => PollStatus::classify(response.status().as_u16()),
+                Err(_) => PollStatus::Unreachable,
+            };
+            if let Some(message) = poll_health.observe(status) {
+                let detail = match &response {
+                    Ok(response) => format!("HTTP {}", response.status().as_u16()),
+                    Err(error) => error.to_string(),
+                };
+                match status {
+                    PollStatus::Ok => info!("{message}"),
+                    PollStatus::AccessRevoked => tracing::error!("{message} ({detail})"),
+                    _ => warn!("{message} ({detail})"),
+                }
+            }
+            if status == PollStatus::AccessRevoked {
+                // The relay no longer accepts this device's token: polling
+                // again cannot succeed and would hammer the relay forever.
+                // Live viewers keep their own authenticated sessions.
+                break;
+            }
+            match response {
                 Ok(response) if response.status().is_success() => {
                     let pending = read_pending_response(response).await;
                     if let Some(pending) = pending {
@@ -456,12 +479,98 @@ pub fn spawn_relay_poll(
                     }
                 }
                 Ok(_) => {}
-                Err(error) => warn!("relay pending poll failed: {error}"),
+                Err(error) => debug!("relay pending poll failed: {error}"),
             }
 
-            tokio::time::sleep(Duration::from_secs(2)).await;
+            tokio::time::sleep(poll_health.next_delay()).await;
         }
     });
+}
+
+/// Steady-state pending-poll cadence.
+const POLL_INTERVAL: Duration = Duration::from_secs(2);
+/// Upper bound for the backoff while the relay is failing.
+const MAX_POLL_BACKOFF: Duration = Duration::from_secs(60);
+
+/// Classified outcome of one pending poll.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PollStatus {
+    Ok,
+    /// 401/403: the device token was revoked or is invalid. Terminal.
+    AccessRevoked,
+    /// 5xx (and 429): the relay is unhealthy; back off.
+    ServerError,
+    /// Other 4xx/unexpected statuses: misconfiguration; keep polling slowly.
+    Rejected,
+    /// Transport failure: DNS, connect, TLS or timeout.
+    Unreachable,
+}
+
+impl PollStatus {
+    fn classify(status: u16) -> Self {
+        match status {
+            200..=299 => Self::Ok,
+            401 | 403 => Self::AccessRevoked,
+            429 | 500..=599 => Self::ServerError,
+            _ => Self::Rejected,
+        }
+    }
+
+    fn describe(self) -> &'static str {
+        match self {
+            Self::Ok => "relay pending poll healthy",
+            Self::AccessRevoked => {
+                "relay access revoked: the relay rejected this device's token (401/403); \
+                 stopping relay polling — re-register the device with the relay to restore remote access"
+            }
+            Self::ServerError => "relay pending poll failing with server errors; backing off",
+            Self::Rejected => "relay pending poll rejected by the relay; check the relay URL and device id",
+            Self::Unreachable => "relay unreachable; backing off",
+        }
+    }
+}
+
+/// Logs once per state change (never once per poll) and owns the backoff.
+struct PollHealth {
+    last: Option<PollStatus>,
+    consecutive_failures: u32,
+}
+
+impl PollHealth {
+    fn new() -> Self {
+        Self {
+            last: None,
+            consecutive_failures: 0,
+        }
+    }
+
+    /// Record one poll outcome; returns a log line only when the state changed.
+    /// The very first healthy poll is not announced.
+    fn observe(&mut self, status: PollStatus) -> Option<&'static str> {
+        if status == PollStatus::Ok {
+            self.consecutive_failures = 0;
+        } else {
+            self.consecutive_failures = self.consecutive_failures.saturating_add(1);
+        }
+        let previous = self.last.replace(status);
+        match previous {
+            Some(previous) if previous == status => None,
+            None if status == PollStatus::Ok => None,
+            _ => Some(status.describe()),
+        }
+    }
+
+    /// Delay before the next poll: the normal cadence while healthy, capped
+    /// exponential backoff while the relay keeps failing.
+    fn next_delay(&self) -> Duration {
+        if self.consecutive_failures == 0 {
+            return POLL_INTERVAL;
+        }
+        let exponent = self.consecutive_failures.saturating_sub(1).min(16);
+        POLL_INTERVAL
+            .saturating_mul(1u32 << exponent)
+            .min(MAX_POLL_BACKOFF)
+    }
 }
 
 /// One viewer: an isolated encoder, encryption counter and control loop.
@@ -1306,36 +1415,8 @@ mod tests {
         );
         let (relay_url, log) = spawn_fake_relay(listener, envelope);
 
-        let (audio_tx, _audio_rx) = broadcast::channel::<EncodedAudioFrame>(16);
         let (trust_path, live_trust) = test_live_trust();
-        spawn_relay_poll(
-            relay_url,
-            "test-device".to_owned(),
-            "test-token".to_owned(),
-            live_trust,
-            Arc::new(ViewerVideoFactory {
-                capture: Arc::new(crate::capture_fanout::CaptureFanout::default()),
-                display: Arc::new(crate::display_selection::DisplaySelection::new(0)),
-                defaults: (640, 360, 1000, 30),
-                codec: lumina_core::capabilities::VideoCodec::H264,
-                speed: 10,
-                preference: lumina_encode::video::EncoderPreference::Cpu,
-                state: crate::SharingState::new(None, serde_json::json!({})),
-            }),
-            audio_tx,
-            Arc::new(crate::display_selection::DisplaySelection::new(0)),
-            DEFAULT_MAX_VIEWERS,
-            HostPermissions {
-                view: true,
-                input: true,
-                clipboard: true,
-                files: true,
-                app_launch: false,
-                theme: true,
-                system: false,
-                admin: false,
-            },
-        );
+        spawn_poll_for_test(relay_url, live_trust);
 
         // The loop polls every 2s. Four polls guarantee the failed viewer was
         // reaped and denylisted before the last two.
@@ -1382,5 +1463,150 @@ mod tests {
         assert!(auth.iter().all(|value| value == "Bearer test-token"));
         std::fs::remove_file(&trust_path).unwrap();
         std::fs::remove_dir_all(trust_path.parent().unwrap()).unwrap();
+    }
+
+    /// The production poll loop with fixture capture/encoder state.
+    fn spawn_poll_for_test(relay_url: String, live_trust: Arc<LiveTrustState>) {
+        let (audio_tx, _audio_rx) = broadcast::channel::<EncodedAudioFrame>(16);
+        spawn_relay_poll(
+            relay_url,
+            "test-device".to_owned(),
+            "test-token".to_owned(),
+            live_trust,
+            Arc::new(ViewerVideoFactory {
+                capture: Arc::new(crate::capture_fanout::CaptureFanout::default()),
+                display: Arc::new(crate::display_selection::DisplaySelection::new(0)),
+                defaults: (640, 360, 1000, 30),
+                codec: lumina_core::capabilities::VideoCodec::H264,
+                speed: 10,
+                preference: lumina_encode::video::EncoderPreference::Cpu,
+                state: crate::SharingState::new(None, serde_json::json!({})),
+            }),
+            audio_tx,
+            Arc::new(crate::display_selection::DisplaySelection::new(0)),
+            DEFAULT_MAX_VIEWERS,
+            HostPermissions {
+                view: true,
+                input: true,
+                clipboard: true,
+                files: true,
+                app_launch: false,
+                theme: true,
+                system: false,
+                admin: false,
+            },
+        );
+    }
+
+    #[test]
+    fn poll_responses_are_classified() {
+        assert_eq!(PollStatus::classify(200), PollStatus::Ok);
+        assert_eq!(PollStatus::classify(204), PollStatus::Ok);
+        assert_eq!(PollStatus::classify(401), PollStatus::AccessRevoked);
+        assert_eq!(PollStatus::classify(403), PollStatus::AccessRevoked);
+        assert_eq!(PollStatus::classify(500), PollStatus::ServerError);
+        assert_eq!(PollStatus::classify(503), PollStatus::ServerError);
+        assert_eq!(PollStatus::classify(429), PollStatus::ServerError);
+        assert_eq!(PollStatus::classify(404), PollStatus::Rejected);
+        assert!(PollStatus::AccessRevoked
+            .describe()
+            .contains("relay access revoked"));
+    }
+
+    #[test]
+    fn poll_health_logs_once_per_state_change_and_backs_off_on_server_errors() {
+        let mut health = PollHealth::new();
+        // A healthy start is silent and polls at the normal cadence.
+        assert_eq!(health.observe(PollStatus::Ok), None);
+        assert_eq!(health.next_delay(), POLL_INTERVAL);
+        // The first 5xx is announced; repeats are not.
+        assert!(health.observe(PollStatus::ServerError).is_some());
+        assert_eq!(health.next_delay(), POLL_INTERVAL);
+        assert_eq!(health.observe(PollStatus::ServerError), None);
+        assert_eq!(health.next_delay(), POLL_INTERVAL * 2);
+        assert_eq!(health.observe(PollStatus::ServerError), None);
+        assert_eq!(health.next_delay(), POLL_INTERVAL * 4);
+        for _ in 0..20 {
+            assert_eq!(health.observe(PollStatus::ServerError), None);
+        }
+        assert_eq!(health.next_delay(), MAX_POLL_BACKOFF, "backoff is capped");
+        // A different failure is a state change; recovery is announced once.
+        assert!(health.observe(PollStatus::Unreachable).is_some());
+        assert_eq!(
+            health.observe(PollStatus::Ok),
+            Some(PollStatus::Ok.describe())
+        );
+        assert_eq!(
+            health.next_delay(),
+            POLL_INTERVAL,
+            "recovery resets backoff"
+        );
+        assert_eq!(health.observe(PollStatus::Ok), None);
+    }
+
+    /// Serves every request with `status` and counts the polls.
+    fn status_relay(status: u16) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let polls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = polls.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let mut buffer = [0u8; 4096];
+                let mut request = Vec::new();
+                while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                    match stream.read(&mut buffer) {
+                        Ok(0) | Err(_) => break,
+                        Ok(read) => request.extend_from_slice(&buffer[..read]),
+                    }
+                }
+                counted.fetch_add(1, Ordering::SeqCst);
+                let _ = stream.write_all(
+                    format!(
+                        "HTTP/1.1 {status} Status\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+                    )
+                    .as_bytes(),
+                );
+            }
+        });
+        (format!("http://{address}"), polls)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn revoked_device_token_stops_relay_polling() {
+        let (relay_url, polls) = status_relay(401);
+        let (trust_path, live_trust) = test_live_trust();
+        spawn_poll_for_test(relay_url, live_trust);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while polls.load(Ordering::SeqCst) == 0 {
+            assert!(Instant::now() < deadline, "relay was never polled");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        // Two normal poll intervals later the loop must still have stopped.
+        tokio::time::sleep(POLL_INTERVAL * 2 + Duration::from_millis(500)).await;
+        assert_eq!(
+            polls.load(Ordering::SeqCst),
+            1,
+            "a revoked token must stop polling instead of retrying forever"
+        );
+        let _ = std::fs::remove_dir_all(trust_path.parent().unwrap());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn relay_server_errors_keep_polling_with_backoff() {
+        let (relay_url, polls) = status_relay(503);
+        let (trust_path, live_trust) = test_live_trust();
+        spawn_poll_for_test(relay_url, live_trust);
+        // Polls at t=0, +2s, +4s (backoff doubles after the second failure).
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while polls.load(Ordering::SeqCst) < 2 {
+            assert!(
+                Instant::now() < deadline,
+                "a 5xx relay must still be retried"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let _ = std::fs::remove_dir_all(trust_path.parent().unwrap());
     }
 }
