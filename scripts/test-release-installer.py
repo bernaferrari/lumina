@@ -35,6 +35,7 @@ with tempfile.TemporaryDirectory(prefix='lumina-bootstrap-test-') as directory:
     namespace['PUBLIC_KEY'] = public.read_text()  # Fixture only; the production key has no override.
     namespace['platform'] = SimpleNamespace(system=lambda: 'Linux', machine=lambda: 'x86_64')
     marker = root / 'executed'
+    os.environ.pop('LUMINA_REF', None)  # Latest-release cases first, whatever the caller's shell has.
     os.environ['LUMINA_TEST_MARKER'] = str(marker)
 
     def bundle(unsafe=False, missing=False, installer_exit=0):
@@ -106,9 +107,18 @@ with tempfile.TemporaryDirectory(prefix='lumina-bootstrap-test-') as directory:
     attempt('traversal', unsafe=True)
     attempt('missing installer', missing=True)
     attempt('architecture', unsupported=True)
+    # LUMINA_REF pins one signed release: its own feed, and its manifest must match the tag.
+    latest_feed = namespace['FEED']
+    for pinned, name in (('v1.2.3', 'valid'), ('v1.2.4', 'pinned version mismatch'), ('main', 'branch pin')):
+        os.environ['LUMINA_REF'] = pinned
+        # The fake serves the signed manifest only at the pinned release address.
+        namespace['FEED'] = f'https://github.com/bernaferrari/lumina/releases/download/{pinned}/lumina-update.json'
+        attempt(name)
+    namespace['FEED'] = latest_feed
+    del os.environ['LUMINA_REF']
     del os.environ['LUMINA_TEST_MARKER']
 
-print('Release bootstrap passed: pinned key, updater parity, signed install and six fail-closed cases.')
+print('Release bootstrap passed: pinned key, updater parity, signed install, release pinning and fail-closed cases.')
 
 # Run the authenticated installer as a separate process with disposable state and
 # privileged/service commands stubbed. Its locks and filesystem changes are real.
