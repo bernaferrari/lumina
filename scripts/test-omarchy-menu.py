@@ -25,7 +25,7 @@ invalid = ['{', '{"x":1 "y":2}', '{"x":1 2}', '{"x":1,"x":2}', '[1,2]', '{/* ope
 
 
 def run(args, env, success=True):
-    result = subprocess.run(args, env=env, capture_output=True, text=True)
+    result = subprocess.run(args, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
     assert (result.returncode == 0) == success, f'{args}: {result.stdout}\n{result.stderr}'
     return result
 
@@ -61,7 +61,7 @@ with tempfile.TemporaryDirectory(prefix='lumina-menu-test-') as directory:
         assert menu.stat().st_mode & 0o777 == 0o640, name
         run(installed + ['install'], env)
         assert menu.read_bytes() == once, f'{name}: reinstallation must be idempotent'
-        removed = run(installed + ['remove'], env)
+        removed = run(installed + ['remove', '--yes', '--keep-pairings'], env)
         assert f'in {home}/.config/lumina/sharing;' in removed.stdout, 'removal must identify the retained pairing directory'
         assert editor.parse(menu.read_text())[0] == expected, name
         if original.strip():
@@ -78,7 +78,7 @@ with tempfile.TemporaryDirectory(prefix='lumina-menu-test-') as directory:
     assert not list(menu.parent.glob('.lumina-menu-backup-*'))
     run(source_install, env)
     installed_menu = menu.read_text()
-    run(installed + ['remove'], dict(env, FAIL_MENU_REFRESH='1'), success=False)
+    run(installed + ['remove', '--yes', '--keep-pairings'], dict(env, FAIL_MENU_REFRESH='1'), success=False)
     assert menu.read_text() == installed_menu, 'failed removal refresh must restore installed menu'
     assert (home / '.config/omarchy/plugins/lumina').exists(), 'failed removal must preserve the plugin'
     menu.write_text(' {"setup.lumina":{"label":"Customized"}}\n')
@@ -89,9 +89,9 @@ with tempfile.TemporaryDirectory(prefix='lumina-menu-test-') as directory:
     assert not menu.exists(), 'failed first installation must restore absence of menu file'
     run(source_install, env)
     config = home / 'custom-config'
-    removed = run(installed + ['remove'], dict(env, XDG_CONFIG_HOME=str(config)))
+    removed = run(installed + ['remove', '--yes', '--keep-pairings'], dict(env, XDG_CONFIG_HOME=str(config)))
     assert f'in {config}/lumina/sharing;' in removed.stdout, 'identity removal instructions must respect XDG_CONFIG_HOME'
     run(source_install, env)
-    removed = run(installed + ['remove'], dict(env, XDG_CONFIG_HOME='relative-config'))
+    removed = run(installed + ['remove', '--yes', '--keep-pairings'], dict(env, XDG_CONFIG_HOME='relative-config'))
     assert f'in {home}/.config/lumina/sharing;' in removed.stdout, 'relative XDG paths must fall back just like the host config resolver'
 print('Omarchy menu regressions passed: 9 layouts, update/remove round trips, validation, permissions, and refresh rollback.')
