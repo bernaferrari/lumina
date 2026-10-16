@@ -12,6 +12,9 @@ viewer packages actually tested. Other platforms and protocols retain their limi
   release; do not overwrite a published artifact.
 - [ ] Run focused tests for candidate changes, installer/updater safety checks
   and `make docs-check`. Retain commands, outcomes and artifact identity.
+- [ ] Run the relevant [device and acceptance-gate checks](REPOSITORY_MAP.md#device-and-acceptance-gate-checks)
+  against the candidate (for macOS, `scripts/test-awt-presentation.sh` on the
+  packaged app). Record any check not run as `unknown`.
 - [ ] Confirm CI actually ran. The current GitHub Actions billing block prevents
   jobs starting; resolve it and rerun before claiming CI acceptance.
 

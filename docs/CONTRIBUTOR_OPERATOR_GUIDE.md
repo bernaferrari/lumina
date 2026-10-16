@@ -56,6 +56,9 @@ python3 scripts/test-setup-omarchy.py
 ./scripts/test-security-inputs.sh
 ```
 
+`python3 scripts/test-workflows.py` runs the fixture checks above (all except
+`release-metadata.sh --check` and `test-security-inputs.sh`, which compiles Rust)
+together with the installer and packaging fixtures; see [the repository map](REPOSITORY_MAP.md#script-checks).
 The broader local gate is `make test` (or `./scripts/ship.sh` when the full
 Rust/Kotlin/web pre-flight is desired). Those commands test the checkout and
 its available local toolchains; they do not validate CI, physical devices,
