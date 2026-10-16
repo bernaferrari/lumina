@@ -631,17 +631,7 @@ fn export_pairing_profile(
         .pairing_device_name
         .as_deref()
         .unwrap_or("Paired device");
-    let mut scopes = vec![
-        "view".to_owned(),
-        "input".to_owned(),
-        "clipboard".to_owned(),
-        "file_transfer".to_owned(),
-    ];
-    scopes.extend(pairing_companion_scopes(
-        args.allow_app_launch,
-        args.allow_theme,
-        args.allow_system,
-    ));
+    let scopes = exported_pairing_scopes(args);
     device_trust.enroll(device_id, device_name, &credential, &scopes)?;
     let mut payload = serde_json::json!({"version":1,"name":args.host_name,"address":address,"certificate":base64::engine::general_purpose::STANDARD.encode(identity.cert().as_ref()),"credential":credential});
     if let Some(relay_id) = args.relay_device_id.as_deref() {
@@ -703,6 +693,27 @@ fn export_pairing_profile(
     std::fs::rename(tmp, path)?;
     println!("Pairing profile written to {}", path.display());
     Ok(())
+}
+
+/// Scopes recorded for an exported pairing. `tunnels` is never implied by
+/// the host's `--allow-tunnels`; the operator grants it per device with
+/// `--pairing-allow-tunnels`.
+fn exported_pairing_scopes(args: &Args) -> Vec<String> {
+    let mut scopes = vec![
+        "view".to_owned(),
+        "input".to_owned(),
+        "clipboard".to_owned(),
+        "file_transfer".to_owned(),
+    ];
+    scopes.extend(pairing_companion_scopes(
+        args.allow_app_launch,
+        args.allow_theme,
+        args.allow_system,
+    ));
+    if args.pairing_allow_tunnels {
+        scopes.push(trust_store::TUNNELS_SCOPE.to_owned());
+    }
+    scopes
 }
 
 fn validate_pairing_relay(raw: &str) -> anyhow::Result<String> {
@@ -1106,6 +1117,10 @@ async fn main() -> anyhow::Result<()> {
                 args.allow_theme,
                 args.allow_system,
             ));
+            // Loopback-only development: --allow-tunnels is the explicit grant.
+            if args.allow_tunnels {
+                scopes.push(trust_store::TUNNELS_SCOPE.into());
+            }
             TrustedCredential {
                 device_id: "anonymous".to_owned(),
                 credential: Vec::new(),
@@ -1725,6 +1740,7 @@ async fn stream_to_client(
     // completing. On revocation the supervisor closes the connection, which
     // tears down the control loop (dropping its input injector and
     // releasing held keys/buttons) — the existing cleanup path.
+    let tunnel_grant = admitted_grant.clone();
     let _trust_supervisor = spawn_trust_supervisor(
         live_trust.clone(),
         admitted_grant,
@@ -1825,9 +1841,15 @@ async fn stream_to_client(
     );
     // Accept TCP tunnel bi-streams opened by the viewer and dial their targets
     // on this host. Runs until the QUIC connection stops accepting streams.
-    if allow_tunnels && permissions.admin {
+    // Tunnels need the host flag AND the device's explicit `tunnels` scope,
+    // re-checked against live trust on every stream the viewer opens.
+    if allow_tunnels && tunnel_grant.has_scope(trust_store::TUNNELS_SCOPE) {
         let tunnel_conn = connection.clone();
-        tokio::spawn(lumina_transport::quic::run_tunnel_acceptor(tunnel_conn));
+        let tunnel_trust = live_trust.clone();
+        tokio::spawn(lumina_transport::quic::run_tunnel_acceptor(
+            tunnel_conn,
+            move || trust_store::tunnel_open_permitted(&tunnel_trust, &tunnel_grant),
+        ));
     }
 
     let (_, _, _, initial_fps, _) = stream_config.snapshot();

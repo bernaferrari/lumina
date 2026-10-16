@@ -1563,15 +1563,30 @@ impl ControlRecvHalf {
 ///
 /// Each dialed target is bridged in its own task so one slow or stalled target
 /// cannot block tunneling for the rest of the session.
-pub async fn run_tunnel_acceptor(connection: QuicConnection) {
+///
+/// `authorize` is consulted for every stream before its header is read or a
+/// socket is dialed: a session whose tunnel grant is revoked mid-session can
+/// no longer open new tunnels. Refused streams are stopped/reset.
+pub async fn run_tunnel_acceptor<F>(connection: QuicConnection, authorize: F)
+where
+    F: Fn() -> bool + Send + 'static,
+{
+    /// Application error code for a refused tunnel stream.
+    const TUNNEL_REFUSED: u32 = 0x4c55_5401;
     loop {
-        let (send, mut recv) = match connection.accept_bi_stream().await {
+        let (mut send, mut recv) = match connection.accept_bi_stream().await {
             Ok(pair) => pair,
             Err(error) => {
                 tracing::debug!("tunnel accept_bi ended: {error}");
                 break;
             }
         };
+        if !authorize() {
+            tracing::warn!("tunnel stream refused: this device has no tunnel grant");
+            let _ = recv.stop(TUNNEL_REFUSED.into());
+            let _ = send.reset(TUNNEL_REFUSED.into());
+            continue;
+        }
         let target = match lumina_core::tunnel::read_tunnel_header(&mut recv).await {
             Ok(target) => target,
             Err(error) => {
@@ -1602,6 +1617,79 @@ async fn bridge_tunnel((host, port): (String, u16), mut send: SendStream, mut re
     tokio::select! {
         _ = &mut upstream => {}
         _ = &mut downstream => {}
+    }
+}
+
+#[cfg(test)]
+mod tunnel_authorization_tests {
+    use super::*;
+    use std::sync::atomic::AtomicBool;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    async fn pair() -> (QuicServer, QuicConnection, QuicConnection) {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let config = QuicConfig {
+            bind_addr: "127.0.0.1:0".parse().unwrap(),
+            ..QuicConfig::default()
+        };
+        let server = QuicServer::new(config.clone()).unwrap();
+        let client = QuicClient::with_trusted_cert(config, &server.identity().cert()).unwrap();
+        let (host, viewer) = tokio::join!(
+            server.accept(),
+            client.connect(server.local_addr().unwrap())
+        );
+        (server, host.unwrap(), viewer.unwrap())
+    }
+
+    /// Open a tunnel stream to `target` and report whether bytes round-trip.
+    async fn tunnel_echoes(viewer: &QuicConnection, target: SocketAddr) -> bool {
+        let Ok((mut send, mut recv)) = viewer.open_bi_stream().await else {
+            return false;
+        };
+        let header = lumina_core::tunnel::encode_tunnel_header("127.0.0.1", target.port());
+        if send.write_all(&header).await.is_err() || send.write_all(b"ping").await.is_err() {
+            return false;
+        }
+        let mut reply = [0u8; 4];
+        matches!(
+            time::timeout(Duration::from_secs(2), recv.read_exact(&mut reply)).await,
+            Ok(Ok(_))
+        ) && &reply == b"ping"
+    }
+
+    #[tokio::test]
+    async fn every_tunnel_open_is_checked_against_the_live_grant() {
+        let echo = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let target = echo.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = echo.accept().await {
+                tokio::spawn(async move {
+                    let mut buffer = [0u8; 4];
+                    if socket.read_exact(&mut buffer).await.is_ok() {
+                        let _ = socket.write_all(&buffer).await;
+                    }
+                });
+            }
+        });
+        let (_server, host, viewer) = pair().await;
+        let granted = Arc::new(AtomicBool::new(true));
+        let grant = granted.clone();
+        tokio::spawn(run_tunnel_acceptor(host, move || {
+            grant.load(Ordering::SeqCst)
+        }));
+
+        assert!(tunnel_echoes(&viewer, target).await, "granted tunnel works");
+        // Revoking the grant refuses the very next open on the same session.
+        granted.store(false, Ordering::SeqCst);
+        assert!(
+            !tunnel_echoes(&viewer, target).await,
+            "revoked grant must refuse"
+        );
+        granted.store(true, Ordering::SeqCst);
+        assert!(
+            tunnel_echoes(&viewer, target).await,
+            "acceptor keeps serving"
+        );
     }
 }
 

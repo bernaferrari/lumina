@@ -26,6 +26,9 @@ const MAX_RECORDS: usize = 256;
 const MAX_ID_LEN: usize = 128;
 const MAX_NAME_LEN: usize = 128;
 const MAX_CREDENTIAL_LEN: usize = 4_096;
+/// view, input, clipboard, file_transfer, app_launch, theme, system, admin,
+/// tunnels — with headroom for future scopes.
+const MAX_SCOPES: usize = 16;
 /// How long an authenticated session may keep running on the last good
 /// store snapshot once the configured store stops reading successfully:
 /// within the window the snapshot stays in effect (a transient filesystem
@@ -86,6 +89,22 @@ pub struct TrustedCredential {
     pub device_id: String,
     pub credential: Vec<u8>,
     pub scopes: Vec<String>,
+}
+
+/// Device scope required (with the host's `--allow-tunnels`) to open TCP
+/// tunnels. Never part of a default pairing; see `--pairing-allow-tunnels`.
+pub const TUNNELS_SCOPE: &str = "tunnels";
+
+impl TrustedCredential {
+    pub fn has_scope(&self, scope: &str) -> bool {
+        self.scopes.iter().any(|granted| granted == scope)
+    }
+}
+
+/// Per-stream tunnel authorization: the admitted grant must still be the
+/// device's current, unrevoked grant and must still carry `tunnels`.
+pub fn tunnel_open_permitted(live: &LiveTrustState, admitted: &TrustedCredential) -> bool {
+    admitted.has_scope(TUNNELS_SCOPE) && live.grant_current(admitted)
 }
 
 impl std::fmt::Debug for TrustedCredential {
@@ -190,7 +209,7 @@ impl DeviceTrustStore {
             bail!("reserved device identity cannot be enrolled; create a new pairing")
         }
         validate_fields(device_id, display_name, credential)?;
-        if scopes.is_empty() || scopes.len() > 8 {
+        if scopes.is_empty() || scopes.len() > MAX_SCOPES {
             bail!("device trust scopes are invalid")
         }
         self.transaction(|state| {
@@ -688,7 +707,10 @@ fn validate_state(state: &TrustState) -> Result<()> {
             bail!("device trust key does not match record")
         }
         validate_fields(&record.device_id, &record.display_name, &record.credential)?;
-        if record.scopes.is_empty() || record.scopes.len() > 8 || record.credential_version == 0 {
+        if record.scopes.is_empty()
+            || record.scopes.len() > MAX_SCOPES
+            || record.credential_version == 0
+        {
             bail!("device trust record is invalid")
         }
     }
@@ -1687,5 +1709,50 @@ mod tests {
         assert!(supplied.contains("/private/rotation.key"));
         let generated = rotation_report("phone", "fresh-secret", None);
         assert!(generated.contains("fresh-secret"));
+    }
+
+    #[test]
+    fn tunnel_opens_require_the_current_device_grant_to_carry_tunnels() {
+        let root =
+            std::env::temp_dir().join(format!("lumina-trust-tunnels-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let path = root.join("device-trust.json");
+        let mut store = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+        let mut with_tunnels = scopes();
+        with_tunnels.push(TUNNELS_SCOPE.to_owned());
+        store
+            .enroll("viewer", "Viewer", "viewer-secret", &scopes())
+            .unwrap();
+        store
+            .enroll("tunneler", "Tunneler", "tunnel-secret", &with_tunnels)
+            .unwrap();
+        let mut cli = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+        let live = LiveTrustState::new(store, None);
+        live.refresh().unwrap();
+        let grant = |id: &str| {
+            live.active_credentials()
+                .into_iter()
+                .find(|credential| credential.device_id == id)
+                .unwrap()
+        };
+        // A device paired without the scope never gets tunnels.
+        assert!(!tunnel_open_permitted(&live, &grant("viewer")));
+        let admitted = grant("tunneler");
+        assert!(tunnel_open_permitted(&live, &admitted));
+        // Dropping the scope from the record denies the next open on the
+        // already-admitted session...
+        cli.enroll("tunneler", "Tunneler", "tunnel-secret", &scopes())
+            .unwrap();
+        live.refresh().unwrap();
+        assert!(!tunnel_open_permitted(&live, &admitted));
+        // ...and so does revocation.
+        cli.enroll("tunneler", "Tunneler", "tunnel-secret", &with_tunnels)
+            .unwrap();
+        live.refresh().unwrap();
+        assert!(tunnel_open_permitted(&live, &grant("tunneler")));
+        cli.revoke("tunneler").unwrap();
+        live.refresh().unwrap();
+        assert!(!tunnel_open_permitted(&live, &admitted));
+        let _ = fs::remove_dir_all(root);
     }
 }

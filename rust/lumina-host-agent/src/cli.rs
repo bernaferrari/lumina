@@ -213,6 +213,16 @@ pub(crate) struct Args {
     #[arg(long, help_heading = "Identity and pairing")]
     pub(crate) pairing_device_name: Option<String>,
 
+    /// Grant the exported device the `tunnels` scope. TCP tunnels also need
+    /// --allow-tunnels on the running host; devices without this scope can
+    /// never open tunnels.
+    #[arg(
+        long,
+        requires = "export_pairing",
+        help_heading = "Identity and pairing"
+    )]
+    pub(crate) pairing_allow_tunnels: bool,
+
     /// Revoke one device record and exit without starting the host.
     #[arg(long, help_heading = "Identity and pairing")]
     pub(crate) revoke_device: Option<String>,
@@ -329,8 +339,9 @@ pub(crate) struct Args {
     #[arg(long, default_value_t = false, help_heading = "Session rules")]
     pub(crate) disable_file_transfer: bool,
 
-    /// Allow arbitrary TCP tunnel streams. Off by default because this exposes
-    /// the host's network reachability to the viewer.
+    /// Allow TCP tunnel streams. Off by default because this exposes the
+    /// host's network reachability to the viewer. Only devices paired with
+    /// the `tunnels` scope (--pairing-allow-tunnels) may open tunnels.
     #[arg(long, default_value_t = false, help_heading = "Session rules")]
     pub(crate) allow_tunnels: bool,
 
