@@ -1,8 +1,8 @@
 package com.lumina.android
 
+import android.app.AlertDialog
 import android.app.PictureInPictureParams
 import android.content.res.Configuration
-import android.os.Build
 import android.os.Bundle
 import android.util.Rational
 import androidx.activity.compose.setContent
@@ -11,7 +11,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.lumina.engine.platform.initPlatformContext
+import com.lumina.engine.security.CredentialRecovery
 import com.lumina.eventlog.initEventLogContext
 import com.lumina.ui.LuminaApp
 import com.lumina.ui.di.startLuminaKoin
@@ -22,26 +26,20 @@ import com.lumina.ui.platform.initHostPreviewContext
 import com.lumina.ui.platform.initLuminaConfigStorage
 import com.lumina.ui.security.bindBiometricActivity
 import org.koin.android.ext.koin.androidContext
+import kotlinx.coroutines.launch
 import org.koin.core.context.GlobalContext
 
 class MainActivity : FragmentActivity() {
-    private var sessionActive = false
-
-    /** Set when the user leaves PiP; consumed by the next [onUserLeaveHint] so an explicit exit isn't undone by auto-PiP. */
-    private var suppressNextAutoPip = false
-    private var deepLinkRevision by mutableStateOf(0)
-    private var initialDeepLink by mutableStateOf<String?>(null)
+    private val autoPictureInPicture = AutoPictureInPicturePolicy()
+    private var launchLink by mutableStateOf(LaunchLink(link = null, revision = 0))
+    private var credentialRecoveryDialog: AlertDialog? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) {
-            // Cold start only: consume the VIEW intent once — a recreation
-            // re-delivers the original intent, which would re-route the app
-            // through the deep link on every rotation or process restart.
-            intent?.dataString?.let { link ->
-                initialDeepLink = link
-                setIntent(intent.setData(null))
-            }
+        launchLink = LaunchLink.atCreate(restoringState = savedInstanceState != null, data = intent?.dataString)
+        if (launchLink.link != null) {
+            // Consume the VIEW intent once so a later recreation cannot replay it.
+            setIntent(intent.setData(null))
         }
         enableEdgeToEdge()
         bindBiometricActivity(this)
@@ -57,31 +55,25 @@ class MainActivity : FragmentActivity() {
         }
 
         setContent {
-            LuminaApp(initialDeepLink = initialDeepLink, deepLinkRevision = deepLinkRevision)
+            LuminaApp(initialDeepLink = launchLink.link, deepLinkRevision = launchLink.revision)
             InterruptedReceivedSavesRecovery()
         }
+        explainLostPairingsOnce()
     }
 
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
-        deepLinkRevision++
-        initialDeepLink = intent.dataString
+        launchLink = launchLink.onNewIntent(intent.dataString)
         setIntent(intent)
     }
 
     fun setSessionPictureInPictureActive(active: Boolean) {
-        sessionActive = active
+        autoPictureInPicture.sessionActive = active
     }
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (suppressNextAutoPip) {
-            // The user explicitly left PiP; honor that instead of bouncing
-            // them straight back in.
-            suppressNextAutoPip = false
-            return
-        }
-        if (sessionActive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        if (autoPictureInPicture.onUserLeaveHint()) {
             val params =
                 PictureInPictureParams
                     .Builder()
@@ -94,8 +86,38 @@ class MainActivity : FragmentActivity() {
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         com.lumina.ui.platform.PictureInPicture.active = isInPictureInPictureMode
-        if (!isInPictureInPictureMode) {
-            suppressNextAutoPip = true
+        autoPictureInPicture.onPictureInPictureModeChanged(isInPictureInPictureMode)
+    }
+
+    override fun onDestroy() {
+        credentialRecoveryDialog?.dismiss()
+        credentialRecoveryDialog = null
+        super.onDestroy()
+    }
+
+    /**
+     * A restored backup or reset Keystore replaces the device credential key, and pairings sealed
+     * with the old key can no longer be opened. Say so once rather than letting them vanish.
+     */
+    private fun explainLostPairingsOnce() {
+        val notice = CredentialRecovery.notice(this)
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                notice.pending.collect { pending ->
+                    if (pending && credentialRecoveryDialog == null) {
+                        credentialRecoveryDialog =
+                            AlertDialog
+                                .Builder(this@MainActivity)
+                                .setTitle(R.string.lumina_credentials_reset_title)
+                                .setMessage(R.string.lumina_credentials_reset_message)
+                                .setPositiveButton(android.R.string.ok, null)
+                                .setOnDismissListener {
+                                    credentialRecoveryDialog = null
+                                    notice.acknowledge()
+                                }.show()
+                    }
+                }
+            }
         }
     }
 }
