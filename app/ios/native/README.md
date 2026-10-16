@@ -13,3 +13,20 @@ From the repository root, with Xcode, CocoaPods, Rust iOS targets and XcodeGen i
 The script checks native artifact freshness, builds the shared framework, stages the correct platform frameworks, generates the Xcode project and builds an unsigned debug app. Generated projects and native binaries are ignored.
 
 After building for `device`, open `LuminaIOS.xcodeproj` in Xcode and select your development team to sign and run on your iPhone or iPad. Signing credentials are never stored in this repository. Store distribution still requires app icons, signing, and physical-device acceptance.
+
+## Versions
+
+`CFBundleShortVersionString` and `CFBundleVersion` come from `gradle.properties`: `lumina.version` without any `-SNAPSHOT` suffix, and `lumina.versionCode`. `build-ios-app.sh` exports them as `LUMINA_MARKETING_VERSION` and `LUMINA_BUILD_NUMBER` before running XcodeGen, and checks the built `Info.plist` afterwards. To generate the project by hand:
+
+```sh
+eval "$(./scripts/build-ios-app.sh --print-version-env)"
+export LUMINA_MARKETING_VERSION LUMINA_BUILD_NUMBER
+xcodegen generate --spec app/ios/native/project.yml
+```
+
+A plain `xcodegen generate` without them still produces a project, but its "Check version" build phase fails the app build rather than shipping a blank or stale version. `scripts/release-metadata.sh` fails if `project.yml` hard-codes a version that differs from Gradle.
+
+## Background modes
+
+No `UIBackgroundModes` are declared, on purpose. A remote session does not continue in the background: iOS suspends Lumina (remote audio stops with it), the video surface detaches, and the app lock re-engages. Nothing uses `beginBackgroundTask` or `BGTaskScheduler`. Keeping a session alive in the background would need a deliberate design (battery, privacy, and audible content to justify the `audio` mode), and App Review rejects modes an app does not use.
+

@@ -107,6 +107,30 @@ elif match := re.search(r'(?m)^\s*versionName\s*=\s*"([^"]+)"\s*$', android_text
 else:
     raise SystemExit("FAIL: Android build has no readable versionName")
 
+def yaml_scalar(text, key):
+    match = re.search(rf"(?m)^\s*{re.escape(key)}:\s*['\"]?([^'\"\n#]+?)['\"]?\s*(?:#.*)?$", text)
+    return match.group(1) if match else None
+
+
+# The iOS app shell takes its bundle versions from gradle.properties through
+# build settings that scripts/build-ios-app.sh fills in. Fail if project.yml
+# hard-codes a different version instead.
+ios_project = root / "app/ios/native/project.yml"
+if ios_project.is_file():
+    ios_text = ios_project.read_text(encoding="utf-8")
+    ios_expected = {
+        "CFBundleShortVersionString": ("$(MARKETING_VERSION)", artifact_version),
+        "CFBundleVersion": ("$(CURRENT_PROJECT_VERSION)", str(version_code)),
+        "MARKETING_VERSION": ("${LUMINA_MARKETING_VERSION}", artifact_version),
+        "CURRENT_PROJECT_VERSION": ("${LUMINA_BUILD_NUMBER}", str(version_code)),
+    }
+    for key, accepted in ios_expected.items():
+        value = yaml_scalar(ios_text, key)
+        if value not in accepted:
+            raise SystemExit(
+                f"FAIL: app/ios/native/project.yml {key}={value!r}; expected one of {list(accepted)!r}"
+            )
+
 versions = {
     "gradle": gradle_version,
     "rust_workspace": rust_version,
