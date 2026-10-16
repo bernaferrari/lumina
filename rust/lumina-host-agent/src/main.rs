@@ -951,13 +951,20 @@ async fn main() -> anyhow::Result<()> {
         return Ok(());
     }
     if let Some(device_id) = args.rotate_device.as_deref() {
-        let credential = if let Some(path) = args.rotation_credential_file.as_ref() {
-            read_private_credential(path)?
-        } else {
-            generate_device_credential()?
+        let supplied = args.rotation_credential_file.as_ref();
+        let credential = match supplied {
+            Some(path) => {
+                let credential = read_private_credential(path)?;
+                trust_store::validate_supplied_credential(&credential)?;
+                credential
+            }
+            None => generate_device_credential()?,
         };
         device_trust.rotate(device_id, &credential)?;
-        println!("Rotated device trust for {device_id}. New credential: {credential}");
+        println!(
+            "{}",
+            trust_store::rotation_report(device_id, &credential, supplied)
+        );
         return Ok(());
     }
     if args.rotation_credential_file.is_some() {

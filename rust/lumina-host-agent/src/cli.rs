@@ -221,12 +221,14 @@ pub(crate) struct Args {
     #[arg(long, help_heading = "Identity and pairing")]
     pub(crate) delete_device: Option<String>,
 
-    /// Rotate one device credential and exit. The new credential is printed
-    /// once; pass --rotation-credential-file to avoid putting it in argv.
+    /// Rotate one device credential and exit. A freshly generated credential
+    /// is printed once; one read from --rotation-credential-file never is.
     #[arg(long, help_heading = "Identity and pairing")]
     pub(crate) rotate_device: Option<String>,
 
-    /// Write the rotated credential to this file instead of printing it.
+    /// Read the new credential from this private (0600) file instead of
+    /// generating one. It must carry at least 32 bytes of random key
+    /// material, base64- or hex-encoded (e.g. `openssl rand -base64 32`).
     #[arg(long, help_heading = "Identity and pairing")]
     pub(crate) rotation_credential_file: Option<PathBuf>,
 

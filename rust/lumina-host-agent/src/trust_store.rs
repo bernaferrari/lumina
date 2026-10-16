@@ -617,6 +617,68 @@ fn validate_fields(device_id: &str, display_name: &str, credential: &str) -> Res
     Ok(())
 }
 
+/// Minimum random key material in an operator-supplied credential. Matches
+/// the 32 bytes [`crate::generate_device_credential`] produces.
+pub(crate) const MIN_SUPPLIED_CREDENTIAL_BYTES: usize = 32;
+
+/// Reject operator-supplied credentials (`--rotation-credential-file`) that
+/// are not at least 32 bytes of encoded random key material. Passphrases and
+/// short or repetitive strings are refused: the credential is the only
+/// secret mixed into the E2EE key schedule.
+pub(crate) fn validate_supplied_credential(credential: &str) -> Result<()> {
+    const GUIDANCE: &str = "supply at least 32 random bytes encoded as base64 or hex \
+         (for example `openssl rand -base64 32`), or omit the file to generate one";
+    let material = decode_key_material(credential).ok_or_else(|| {
+        anyhow!("rotation credential is not base64 or hex key material; {GUIDANCE}")
+    })?;
+    if material.len() < MIN_SUPPLIED_CREDENTIAL_BYTES {
+        bail!(
+            "rotation credential has {} bytes of key material; {GUIDANCE}",
+            material.len()
+        );
+    }
+    // 32 uniformly random bytes have ~30 distinct values; fewer than half of
+    // that means a pattern ("AAAA…", "0101…"), not randomness.
+    let distinct = material
+        .iter()
+        .collect::<std::collections::BTreeSet<_>>()
+        .len();
+    if distinct < MIN_SUPPLIED_CREDENTIAL_BYTES / 2 {
+        bail!("rotation credential is low-entropy; {GUIDANCE}");
+    }
+    Ok(())
+}
+
+fn decode_key_material(credential: &str) -> Option<Vec<u8>> {
+    use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD};
+    let credential = credential.trim();
+    if credential.len() % 2 == 0 && credential.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return (0..credential.len() / 2)
+            .map(|index| u8::from_str_radix(&credential[index * 2..index * 2 + 2], 16).ok())
+            .collect();
+    }
+    [STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD]
+        .iter()
+        .find_map(|engine| engine.decode(credential).ok())
+}
+
+/// The line `--rotate-device` prints. A credential the operator supplied from
+/// a private file is never echoed (it would leak into terminal scrollback and
+/// logs); only a freshly generated one is shown, once.
+pub(crate) fn rotation_report(
+    device_id: &str,
+    credential: &str,
+    supplied_from: Option<&PathBuf>,
+) -> String {
+    match supplied_from {
+        Some(path) => format!(
+            "Rotated device trust for {device_id} using the credential in {}.",
+            path.display()
+        ),
+        None => format!("Rotated device trust for {device_id}. New credential: {credential}"),
+    }
+}
+
 fn validate_state(state: &TrustState) -> Result<()> {
     if state.schema != CURRENT_SCHEMA || state.devices.len() > MAX_RECORDS {
         bail!("device trust store schema or capacity is invalid")
@@ -1582,5 +1644,48 @@ mod tests {
         assert!(!live.session_revoked("phone-a"));
 
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn supplied_rotation_credentials_need_32_bytes_of_key_material() {
+        // What the host itself generates always qualifies.
+        let generated = crate::generate_device_credential().unwrap();
+        validate_supplied_credential(&generated).unwrap();
+        // 32 random bytes as hex, url-safe base64 and padded base64.
+        let bytes: Vec<u8> = (0u8..32)
+            .map(|byte| byte.wrapping_mul(37).wrapping_add(11))
+            .collect();
+        let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+        validate_supplied_credential(&hex).unwrap();
+        validate_supplied_credential(
+            &base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&bytes),
+        )
+        .unwrap();
+        validate_supplied_credential(&base64::engine::general_purpose::STANDARD.encode(&bytes))
+            .unwrap();
+        for weak in [
+            "hunter2",
+            "correct horse battery staple, but a passphrase",
+            // 16 bytes of real randomness is still too short.
+            &base64::engine::general_purpose::STANDARD.encode(&bytes[..16]),
+            // Long but repetitive.
+            &"A".repeat(64),
+            &"01".repeat(40),
+        ] {
+            assert!(
+                validate_supplied_credential(weak).is_err(),
+                "{weak} must be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn rotation_never_prints_a_credential_read_from_a_file() {
+        let path = PathBuf::from("/private/rotation.key");
+        let supplied = rotation_report("phone", "from-file-secret", Some(&path));
+        assert!(!supplied.contains("from-file-secret"));
+        assert!(supplied.contains("/private/rotation.key"));
+        let generated = rotation_report("phone", "fresh-secret", None);
+        assert!(generated.contains("fresh-secret"));
     }
 }
