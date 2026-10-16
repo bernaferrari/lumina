@@ -27,6 +27,7 @@ async fn backpressured_companion_write_fails_all_shared_senders() {
         identity,
         video_datagrams: false,
         handshakes: tokio::sync::Mutex::new(tokio::task::JoinSet::new()),
+        handshake_budget: crate::source_budget::SourceBudget::new(64, 8),
         diagnostics: None,
     };
     let address = server.local_addr().unwrap();

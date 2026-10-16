@@ -10,6 +10,7 @@ pub mod quic;
 mod quic_diagnostics;
 pub mod relay;
 pub mod session_intent;
+pub mod source_budget;
 #[cfg(feature = "str0m-webrtc")]
 pub mod str0m_webrtc;
 pub mod tls;

@@ -78,6 +78,10 @@ mod companion_channel_tests;
 #[path = "quic_authentication_tests.rs"]
 mod quic_authentication_tests;
 
+#[cfg(test)]
+#[path = "quic_listener_tests.rs"]
+mod quic_listener_tests;
+
 #[derive(Debug, Clone)]
 pub struct QuicConfig {
     pub bind_addr: SocketAddr,
@@ -119,11 +123,19 @@ impl QuicConfig {
     }
 }
 
+/// TLS handshakes run concurrently; this bounds how many may be in flight.
+const MAX_PENDING_HANDSHAKES: usize = 64;
+/// One source (IPv4 address or IPv6 /64) may hold this many of them.
+pub const MAX_HANDSHAKES_PER_SOURCE: usize = 8;
+/// A handshake that has not completed by then is abandoned.
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
+
 pub struct QuicServer {
     endpoint: Endpoint,
     identity: SelfSigned,
     video_datagrams: bool,
     handshakes: tokio::sync::Mutex<tokio::task::JoinSet<Result<QuicConnection>>>,
+    handshake_budget: crate::source_budget::SourceBudget,
     diagnostics: Option<Arc<crate::quic_diagnostics::EndpointProbe>>,
 }
 
@@ -144,6 +156,10 @@ impl QuicServer {
             identity,
             video_datagrams: config.experimental_video_datagrams,
             handshakes: tokio::sync::Mutex::new(tokio::task::JoinSet::new()),
+            handshake_budget: crate::source_budget::SourceBudget::new(
+                MAX_PENDING_HANDSHAKES,
+                MAX_HANDSHAKES_PER_SOURCE,
+            ),
             diagnostics,
         })
     }
@@ -171,16 +187,33 @@ impl QuicServer {
         let mut pending = self.handshakes.lock().await;
         loop {
             tokio::select! {
-                incoming = self.endpoint.accept(), if pending.len() < 64 => {
+                incoming = self.endpoint.accept(), if pending.len() < MAX_PENDING_HANDSHAKES => {
                     let incoming = incoming.ok_or_else(|| LuminaError::Transport("server endpoint closed".into()))?;
+                    // Stateless Retry first: no handshake state is created for
+                    // a source address until the peer proves it can receive
+                    // there, so spoofed Initials cannot fill the budget and the
+                    // per-source cap below counts real addresses.
+                    if !incoming.remote_address_validated() && incoming.may_retry() {
+                        let _ = incoming.retry();
+                        continue;
+                    }
+                    let permit = match self.handshake_budget.try_acquire(incoming.remote_address().ip()) {
+                        Ok(permit) => permit,
+                        Err(_) => {
+                            tracing::warn!("refusing QUIC handshake from {}: too many in flight", incoming.remote_address());
+                            incoming.refuse();
+                            continue;
+                        }
+                    };
                     let diagnostics = self.diagnostics.clone();
                     let video_datagrams = self.video_datagrams;
                     pending.spawn(async move {
+                        let _permit = permit;
                         let (connecting, probe) = match diagnostics {
                             Some(probe) => { let (connecting, pending) = probe.bind(|| incoming.accept()); (connecting, Some(pending)) }
                             None => (incoming.accept(), None),
                         };
-                        let connection = tokio::time::timeout(Duration::from_secs(5), connecting.map_err(|error| LuminaError::Transport(error.to_string()))?)
+                        let connection = tokio::time::timeout(HANDSHAKE_TIMEOUT, connecting.map_err(|error| LuminaError::Transport(error.to_string()))?)
                             .await.map_err(|_| LuminaError::Transport("TLS handshake timed out".into()))?
                             .map_err(|error| LuminaError::Transport(error.to_string()))?;
                         let diagnostics = probe.and_then(|pending| pending.connected(&connection));
