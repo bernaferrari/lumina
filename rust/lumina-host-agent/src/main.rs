@@ -36,6 +36,7 @@ mod remote_cursor;
 mod session_limits;
 mod session_media;
 mod stream_runtime;
+mod trust_key;
 mod trust_store;
 mod update_guard;
 mod vpn_tunnel;

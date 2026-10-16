@@ -17,6 +17,8 @@ pub(crate) fn configured(args: &crate::cli::Args) -> Vec<PathBuf> {
         with_suffix(trust, ".lock"),
         with_suffix(trust, ".tmp"),
         crate::device_activity::activity_path(trust),
+        // File-held trust wrapping keys (may be relocated by LUMINA_TRUST_KEY_DIR).
+        crate::trust_key::KeyStores::for_store(trust).file_dir,
     ];
     paths.extend(
         [
