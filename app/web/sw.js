@@ -29,6 +29,7 @@ const PUBLIC_STATIC = new Set([
   '/src/connect.js',
   '/src/control-records.js',
   '/src/control.js',
+  '/src/credentials.js',
   '/src/crypto-probe.js',
   '/src/crypto.js',
   '/src/decoder.js',

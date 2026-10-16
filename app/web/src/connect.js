@@ -68,6 +68,63 @@ export function defaultHost() {
 }
 
 /**
+ * Parse the viewer link a browser gateway prints:
+ * `<viewer>/#gateway=<encodeURIComponent(ws url)>&gatewayToken=<token>`.
+ *
+ * Returns `null` when the fragment carries neither key, so other fragment
+ * formats (share codes, endpoint invitations, `#sso_token=`) pass through.
+ * Otherwise returns the validated gateway URL (a `ws://`/`wss://` URL without
+ * userinfo or fragment) and its access token; either is `null` when missing
+ * or malformed, and the token is only returned with a valid gateway URL. The
+ * caller must strip the fragment either way so a token never lingers in the
+ * address bar or history.
+ *
+ * @param {string} hash `location.hash` (with or without the leading `#`).
+ * @returns {{ wsUrl: string | null, token: string | null } | null}
+ */
+export function parseGatewayFragment(hash) {
+  const raw = String(hash || "");
+  const params = new URLSearchParams(raw.startsWith("#") ? raw.slice(1) : raw);
+  const gateways = params.getAll("gateway");
+  const tokens = params.getAll("gatewayToken");
+  if (!gateways.length && !tokens.length) return null;
+  let wsUrl = null;
+  if (gateways.length === 1) {
+    const candidate = gateways[0].trim();
+    try {
+      const url = new URL(candidate);
+      if ((url.protocol === "ws:" || url.protocol === "wss:") && url.hostname
+          && !url.username && !url.password && !url.hash) {
+        wsUrl = candidate;
+      }
+    } catch { /* not a URL */ }
+  }
+  const token = wsUrl && tokens.length === 1 && tokens[0].length <= 4096
+    && !/[\u0000-\u001f\u007f]/.test(tokens[0]) && tokens[0].trim() ? tokens[0] : null;
+  return { wsUrl, token };
+}
+
+/**
+ * The gateway access token to send to `wsUrl`, or `null`. A token issued for
+ * one gateway (`boundUrl`, recorded from its viewer link) is never sent to a
+ * different gateway origin. A token with no recorded gateway is sent as before.
+ *
+ * @param {string} wsUrl Gateway the viewer is connecting to.
+ * @param {string | null} token Stored gateway access token.
+ * @param {string | null} boundUrl Gateway URL the token was issued for.
+ * @returns {string | null}
+ */
+export function gatewayTokenFor(wsUrl, token, boundUrl) {
+  if (!token) return null;
+  if (!boundUrl) return token;
+  try {
+    return new URL(wsUrl).origin === new URL(boundUrl).origin ? token : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Whether the page should auto-connect on load (`?connect=1` or `?autoconnect=1`).
  *
  * @returns {boolean}
