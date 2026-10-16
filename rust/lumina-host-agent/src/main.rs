@@ -16,6 +16,7 @@ mod companion;
 mod companion_replay;
 mod companion_snapshots;
 mod control;
+mod control_transport;
 mod device_activity;
 mod direct_viewers;
 mod display_selection;
@@ -1009,6 +1010,11 @@ async fn main() -> anyhow::Result<()> {
     if idle_timeout_millis.is_some() {
         info!("idle timeout: {} min", args.idle_timeout_minutes);
     }
+    // One policy for every transport: direct, MoQ control-only and relay.
+    let session_limit_policy = session_limits::SessionLimitPolicy {
+        max_session_millis,
+        idle_timeout_millis,
+    };
     if let Some(path) = &args.audit_log {
         audit::init(path)?;
         info!("audit log enabled: {}", path.display());
@@ -1310,6 +1316,7 @@ async fn main() -> anyhow::Result<()> {
             display_index.clone(),
             args.max_viewers,
             host_permissions,
+            session_limit_policy,
         );
         info!(
             "relay WebRTC poll enabled for device {device_id} (max_viewers={})",
@@ -1421,8 +1428,7 @@ async fn main() -> anyhow::Result<()> {
                             on_disconnect: power_action::DisconnectPowerAction::None,
                             session_id: session_id.clone(),
                             audio_rx: audio_tx.subscribe(),
-                            max_session_millis,
-                            idle_timeout_millis,
+                            limits: session_limit_policy,
                             allow_power_actions,
                             permissions: host_permissions,
                             host_policy: host_permissions,
@@ -1440,8 +1446,7 @@ async fn main() -> anyhow::Result<()> {
                     session_id.clone(),
                     power_action::DisconnectPowerAction::None,
                     audio_tx.subscribe(),
-                    max_session_millis,
-                    idle_timeout_millis,
+                    session_limit_policy,
                     allow_power_actions,
                     enable_vpn,
                     allow_tunnels,
@@ -1600,8 +1605,7 @@ async fn stream_to_client(
     session_id: String,
     on_disconnect: power_action::DisconnectPowerAction,
     audio_rx: tokio::sync::broadcast::Receiver<lumina_encode::EncodedAudioFrame>,
-    max_session_millis: Option<u64>,
-    idle_timeout_millis: Option<u64>,
+    limit_policy: session_limits::SessionLimitPolicy,
     allow_power_actions: bool,
     enable_vpn: bool,
     allow_tunnels: bool,
@@ -1611,10 +1615,9 @@ async fn stream_to_client(
     viewer_slots: Arc<tokio::sync::Semaphore>,
     admission: tokio::sync::OwnedSemaphorePermit,
 ) -> lumina_core::error::Result<()> {
-    let session_start_millis = now_millis();
-    // Shared with the control loop: every injected input refreshes this so the
-    // idle-timeout policy measures real viewer activity, not wall-clock alone.
-    let last_input = Arc::new(AtomicU64::new(session_start_millis));
+    // The limit clocks start at connection admission. The control loop owns
+    // their enforcement (and the input-activity clock) once it runs.
+    let limits = limit_policy.start_now();
     let control_display = display_index.clone();
     // The viewer opens control and writes ClientHello first. Only after the
     // authenticated handshake does the host open the video stream it writes.
@@ -1720,14 +1723,12 @@ async fn stream_to_client(
         session_id.clone(),
         connection.clone(),
     );
-    let _timeout_guard = session_limits::SessionTimeoutSupervisor::start(
-        connection.clone(),
-        session_id.clone(),
-        session_start_millis,
-        last_input.clone(),
-        max_session_millis,
-        idle_timeout_millis,
-    );
+    // Session intent and media setup run before the control loop: the same
+    // limit clocks cover them until the loop takes over enforcement.
+    let setup_limits = limits.supervise(&session_id, {
+        let connection = connection.clone();
+        Arc::new(move || connection.close(0, b"session_timeout"))
+    });
     let cursor_rx = remote_cursor::receiver();
     let (video_enabled, cursor_enabled, profile) =
         lumina_transport::session_intent::server_with_cursor_codec_and_profile(
@@ -1779,29 +1780,25 @@ async fn stream_to_client(
     } else {
         None
     };
-    let control_session_id = session_id.clone();
-    let control_last_input = last_input.clone();
-    let control_connection = connection.clone();
+    let control_session = control::ControlSession {
+        display_index: control_display,
+        stream_config: control_stream_config,
+        on_disconnect,
+        session_id: session_id.clone(),
+        audio_rx,
+        limits,
+        allow_power_actions,
+        enable_vpn,
+        permissions,
+        host_policy: host_permissions,
+        companion_media: Some((media_tx, video_available)),
+        desktop_idle_signal,
+        cursor_rx: cursor_rx.filter(|_| cursor_enabled),
+    };
+    let control_transport = control_transport::QuicControl::new(control_stream, connection.clone());
+    drop(setup_limits);
     let mut control_task = tokio::spawn(async move {
-        if let Err(error) = control::run_control_loop(
-            control_stream,
-            control_connection,
-            control_display,
-            control_stream_config,
-            on_disconnect,
-            control_session_id,
-            audio_rx,
-            control_last_input,
-            allow_power_actions,
-            enable_vpn,
-            permissions,
-            host_permissions,
-            Some((media_tx, video_available)),
-            desktop_idle_signal,
-            cursor_rx.filter(|_| cursor_enabled),
-        )
-        .await
-        {
+        if let Err(error) = control::run_control_loop(control_transport, control_session).await {
             warn!("control loop ended: {error}");
         }
     });

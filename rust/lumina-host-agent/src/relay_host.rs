@@ -14,6 +14,7 @@ use tokio::task::JoinHandle;
 use tracing::{debug, info, warn};
 
 use crate::control::{effective_permissions, HostPermissions};
+use crate::session_limits::SessionLimitPolicy;
 use crate::trust_store::{LiveTrustState, TrustedCredential, LEGACY_DEVICE_ID};
 use crate::viewer_video::ViewerVideoFactory;
 use crate::webrtc_control;
@@ -322,6 +323,7 @@ pub fn spawn_relay_poll(
     display_index: Arc<crate::display_selection::DisplaySelection>,
     max_viewers: usize,
     permissions: HostPermissions,
+    limits: SessionLimitPolicy,
 ) {
     tokio::spawn(async move {
         let client = reqwest::Client::builder()
@@ -470,6 +472,7 @@ pub fn spawn_relay_poll(
                                         live_trust.clone(),
                                         viewer_slots.clone(),
                                         permissions,
+                                        limits,
                                         signals_tx.clone(),
                                     ));
                                     active.insert(sid, handle);
@@ -583,12 +586,16 @@ async fn run_viewer_session(
     live_trust: Arc<LiveTrustState>,
     viewer_slots: Arc<tokio::sync::Semaphore>,
     permissions: HostPermissions,
+    limits: SessionLimitPolicy,
     signals: tokio::sync::mpsc::UnboundedSender<(String, ViewerSignal)>,
 ) -> ViewerOutcome {
     let _update_guard = match crate::update_guard::UpdateGuard::connection() {
         Ok(guard) => guard,
         Err(_) => return ViewerOutcome::ConnectFailed,
     };
+    // The same --max-session / --idle-timeout clocks as direct viewers,
+    // starting when the relay hands the session to this host.
+    let limits = limits.start_now();
     let session_id = pending.session_id.clone();
     let stun_url = ice_servers_json(&pending.ice_servers);
     let admission_deadline = tokio::time::Instant::now() + PRE_AUTH_TIMEOUT;
@@ -662,6 +669,7 @@ async fn run_viewer_session(
         connection.close().await;
         return ViewerOutcome::ConnectFailed;
     };
+    let host_policy = permissions;
     let permissions = effective_permissions(&permissions, &grant.scopes, &permissions);
     let video_key = authenticated.secret.key(lumina_crypto::LABEL_VIDEO_S2C);
     let mut intent_io = lumina_transport::WebRtcHandshakeIo {
@@ -724,26 +732,25 @@ async fn run_viewer_session(
     };
     let stream_config = video.settings.clone();
     let packet_tx = video.packets.clone();
+    // This viewer's video subscription; companion `video` actions toggle it.
+    let (media_tx, mut media_rx) = tokio::sync::watch::channel(permissions.view);
     // Control/data-channel loop starts AFTER handshake so MSG_HANDSHAKE frames
-    // are not consumed by the input/display handler.
-    let control_session_id = session_id.clone();
-    let mut control_task = tokio::spawn({
-        let connection = connection.clone();
-        let display_index = display_index.clone();
-        let stream_config = stream_config.clone();
-        let audio_rx = audio_tx.subscribe();
-        async move {
-            webrtc_control::run_webrtc_control_loop(
-                connection,
-                display_index,
-                stream_config,
-                audio_rx,
-                control_session_id,
-                permissions,
-            )
-            .await;
-        }
-    });
+    // are not consumed by the input/display handler. It is the shared
+    // dispatcher: limits, permissions and input activity match direct viewers.
+    let mut control_task = tokio::spawn(webrtc_control::run_webrtc_control_loop(
+        connection.clone(),
+        webrtc_control::RelayControl {
+            display_index: display_index.clone(),
+            stream_config: stream_config.clone(),
+            audio_rx: audio_tx.subscribe(),
+            session_id: session_id.clone(),
+            permissions,
+            host_policy,
+            limits,
+            media: media_tx,
+            desktop_idle_signal: video.idle.clone(),
+        },
+    ));
 
     // Subscribe to this viewer's encoded stream.
     if !permissions.view {
@@ -763,10 +770,22 @@ async fn run_viewer_session(
     loop {
         let received = tokio::select! {
             _ = &mut control_task => break,
+            changed = media_rx.changed() => {
+                if changed.is_err() { break; }
+                if *media_rx.borrow_and_update() {
+                    // Resuming: the decoder needs a fresh reference chain.
+                    needs_keyframe = true;
+                    stream_config.request_keyframe();
+                }
+                continue;
+            }
             received = video_rx.recv() => received,
         };
         match received {
             Ok(encoded) => {
+                if !*media_rx.borrow() {
+                    continue;
+                }
                 if !accept_encoded_frame(&mut needs_keyframe, encoded.is_keyframe) {
                     continue;
                 }
@@ -802,9 +821,27 @@ async fn run_viewer_session(
                     stream_config.request_keyframe();
                     continue;
                 }
-                if connection.send_video(&encoded_packet).await.is_err() {
-                    info!("relay viewer session {session_id} disconnected");
-                    break;
+                // Bounded and raced against control: a viewer that stops
+                // reading cannot keep this session (and its slot) alive.
+                match crate::session_media::unless_control_ended(
+                    &mut control_task,
+                    tokio::time::timeout(
+                        lumina_transport::quic::VIDEO_WRITE_TIMEOUT,
+                        connection.send_video(&encoded_packet),
+                    ),
+                )
+                .await
+                {
+                    None => break,
+                    Some(Ok(Ok(()))) => {}
+                    Some(Ok(Err(_))) => {
+                        info!("relay viewer session {session_id} disconnected");
+                        break;
+                    }
+                    Some(Err(_)) => {
+                        warn!("relay viewer session {session_id}: video write stalled; closing");
+                        break;
+                    }
                 }
             }
             Err(broadcast::error::RecvError::Lagged(_)) => {
@@ -1495,6 +1532,7 @@ mod tests {
                 system: false,
                 admin: false,
             },
+            SessionLimitPolicy::default(),
         );
     }
 

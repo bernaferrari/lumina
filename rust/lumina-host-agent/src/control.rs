@@ -89,9 +89,10 @@ pub(crate) fn effective_permissions(
     }
 }
 
+use crate::control_transport::{ControlTransport, SendNow};
+use crate::session_limits::SessionLimits;
 use lumina_core::error::Result;
 use lumina_encode::EncodedAudioFrame;
-use lumina_transport::quic::ControlStream;
 use tokio::sync::broadcast;
 use tokio::time;
 use tracing::{info, warn};
@@ -126,54 +127,48 @@ pub(crate) fn should_relay_desktop_idle(
         && now_ms.saturating_sub(last_deliberate_skip_ms) <= DESKTOP_IDLE_SIGNAL_FRESHNESS_MS
 }
 
-#[allow(clippy::too_many_arguments)]
-pub async fn run_control_loop(
-    stream: ControlStream,
-    connection: lumina_transport::quic::QuicConnection,
-    display_index: Arc<crate::display_selection::DisplaySelection>,
-    stream_config: Arc<StreamRuntimeConfig>,
-    on_disconnect: DisconnectPowerAction,
-    session_id: String,
-    audio_rx: broadcast::Receiver<EncodedAudioFrame>,
-    // Refreshed on every injected input message so the caller can enforce an
-    // idle-timeout policy. Stored as UNIX-epoch milliseconds.
-    last_input: Arc<AtomicU64>,
-    // When false, viewer-requested power actions (reboot/shutdown/lock/logoff)
-    // are denied and audited rather than executed. Sourced from the host
-    // `--allow-power-actions` flag.
-    allow_power_actions: bool,
-    // Whether viewers may start a VPN tunnel (TUN/TAP over QUIC). Sourced from
-    // the host `--enable-vpn` flag.
-    enable_vpn: bool,
-    permissions: HostPermissions,
-    // The host-operator policy BEFORE the device-scope intersection, so
-    // companion denials can distinguish "disabled on this computer" (operator
-    // opt-in missing) from "not granted to this device" (pairing scopes).
-    host_policy: HostPermissions,
-    companion_media: Option<(tokio::sync::watch::Sender<bool>, bool)>,
-    // UNIX-millis stamp of the capture loop's most recent deliberate
-    // static-desktop skip, shared with the capture/encode worker (0 = never).
-    desktop_idle_signal: Arc<AtomicU64>,
-    cursor_rx: Option<
+/// Everything one session's dispatcher needs besides its transport. The
+/// same struct drives direct QUIC, MoQ control-only and relay WebRTC
+/// sessions, so limits, input activity, permissions, leases and
+/// input-failure reporting cannot drift between transports.
+pub(crate) struct ControlSession {
+    pub display_index: Arc<crate::display_selection::DisplaySelection>,
+    pub stream_config: Arc<StreamRuntimeConfig>,
+    pub on_disconnect: DisconnectPowerAction,
+    pub session_id: String,
+    pub audio_rx: broadcast::Receiver<EncodedAudioFrame>,
+    /// `--max-session` / `--idle-timeout` clocks. Every injected input (and
+    /// every input-lease companion mutation) refreshes the idle clock.
+    pub limits: SessionLimits,
+    /// When false, viewer-requested power actions (reboot/shutdown/lock/
+    /// logoff) are denied and audited. Sourced from `--allow-power-actions`.
+    pub allow_power_actions: bool,
+    /// Whether viewers may start a VPN tunnel (`--enable-vpn`); also requires
+    /// a transport that can carry one.
+    pub enable_vpn: bool,
+    pub permissions: HostPermissions,
+    /// The host-operator policy BEFORE the device-scope intersection, so
+    /// companion denials can distinguish "disabled on this computer"
+    /// (operator opt-in missing) from "not granted to this device".
+    pub host_policy: HostPermissions,
+    /// This session's video subscription and whether video is available.
+    pub companion_media: Option<(tokio::sync::watch::Sender<bool>, bool)>,
+    /// UNIX-millis stamp of the capture loop's most recent deliberate
+    /// static-desktop skip, shared with the capture/encode worker (0 = never).
+    pub desktop_idle_signal: Arc<AtomicU64>,
+    pub cursor_rx: Option<
         tokio::sync::watch::Receiver<Option<lumina_core::remote_cursor::RemoteCursorUpdate>>,
     >,
+}
+
+/// The one control dispatcher shared by every transport.
+pub(crate) async fn run_control_loop<T: ControlTransport>(
+    transport: T,
+    session: ControlSession,
 ) -> Result<()> {
     run_control_loop_with_replies(
-        stream,
-        connection,
-        display_index,
-        stream_config,
-        on_disconnect,
-        session_id,
-        audio_rx,
-        last_input,
-        allow_power_actions,
-        enable_vpn,
-        permissions,
-        host_policy,
-        companion_media,
-        desktop_idle_signal,
-        cursor_rx,
+        transport,
+        session,
         crate::companion_snapshots::SnapshotReplies::default(),
     )
     .await
@@ -182,80 +177,46 @@ pub async fn run_control_loop(
 /// Production dispatch with its owned read lane supplied explicitly. Tests
 /// can complete that lane without running compositor queries; input handlers,
 /// authenticated stream ownership and outbound ordering remain the same.
-#[allow(clippy::too_many_arguments)]
-async fn run_control_loop_with_replies(
-    mut stream: ControlStream,
-    connection: lumina_transport::quic::QuicConnection,
-    display_index: Arc<crate::display_selection::DisplaySelection>,
-    stream_config: Arc<StreamRuntimeConfig>,
-    on_disconnect: DisconnectPowerAction,
-    session_id: String,
-    audio_rx: broadcast::Receiver<EncodedAudioFrame>,
-    last_input: Arc<AtomicU64>,
-    allow_power_actions: bool,
-    enable_vpn: bool,
-    permissions: HostPermissions,
-    host_policy: HostPermissions,
-    companion_media: Option<(tokio::sync::watch::Sender<bool>, bool)>,
-    desktop_idle_signal: Arc<AtomicU64>,
-    cursor_rx: Option<
-        tokio::sync::watch::Receiver<Option<lumina_core::remote_cursor::RemoteCursorUpdate>>,
-    >,
+async fn run_control_loop_with_replies<T: ControlTransport>(
+    mut transport: T,
+    session: ControlSession,
     snapshot_replies: crate::companion_snapshots::SnapshotReplies,
 ) -> Result<()> {
-    let supported_files = stream.file_transfer_status_enabled();
-    let files = lumina_transport::file_transfers::FileTransferSession::new(
-        lumina_transport::file_transfers::FileTransferSender::Quic(stream.split_sender()),
-        supported_files,
-    )
-    .with_completion_callback(crate::audit::file_transfer_completion_callback(
-        session_id.clone(),
-    ));
-    run_control_loop_with_file_session(
-        stream,
-        connection,
+    let supported_files = transport.file_transfer_status_enabled();
+    let files = transport.file_sender().map(|sender| {
+        lumina_transport::file_transfers::FileTransferSession::new(sender, supported_files)
+            .with_completion_callback(crate::audit::file_transfer_completion_callback(
+                session.session_id.clone(),
+            ))
+    });
+    run_control_loop_with_file_session(transport, session, snapshot_replies, files).await
+}
+
+async fn run_control_loop_with_file_session<T: ControlTransport>(
+    mut transport: T,
+    session: ControlSession,
+    mut snapshot_replies: crate::companion_snapshots::SnapshotReplies,
+    files: Option<lumina_transport::file_transfers::FileTransferSession>,
+) -> Result<()> {
+    let ControlSession {
         display_index,
         stream_config,
         on_disconnect,
         session_id,
-        audio_rx,
-        last_input,
+        mut audio_rx,
+        limits,
         allow_power_actions,
         enable_vpn,
         permissions,
         host_policy,
         companion_media,
         desktop_idle_signal,
-        cursor_rx,
-        snapshot_replies,
-        files,
-    )
-    .await
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn run_control_loop_with_file_session(
-    mut stream: ControlStream,
-    connection: lumina_transport::quic::QuicConnection,
-    display_index: Arc<crate::display_selection::DisplaySelection>,
-    stream_config: Arc<StreamRuntimeConfig>,
-    on_disconnect: DisconnectPowerAction,
-    session_id: String,
-    mut audio_rx: broadcast::Receiver<EncodedAudioFrame>,
-    last_input: Arc<AtomicU64>,
-    allow_power_actions: bool,
-    enable_vpn: bool,
-    permissions: HostPermissions,
-    host_policy: HostPermissions,
-    companion_media: Option<(tokio::sync::watch::Sender<bool>, bool)>,
-    desktop_idle_signal: Arc<AtomicU64>,
-    mut cursor_rx: Option<
-        tokio::sync::watch::Receiver<Option<lumina_core::remote_cursor::RemoteCursorUpdate>>,
-    >,
-    mut snapshot_replies: crate::companion_snapshots::SnapshotReplies,
-    files: lumina_transport::file_transfers::FileTransferSession,
-) -> Result<()> {
-    let mut files = lumina_transport::file_transfers::FileTransferActor::new(files);
+        mut cursor_rx,
+    } = session;
+    let mut files = files.map(lumina_transport::file_transfers::FileTransferActor::new);
+    // Session limits are enforced on their own task through the transport's
+    // closer, so they fire even while this loop is parked in a handler.
+    let _limits = limits.supervise(&session_id, transport.closer());
     let result = async {
     // The guard is intentionally created before the first fallible send so a
     // disconnect/cancellation on any exit path releases only this session's
@@ -265,8 +226,8 @@ async fn run_control_loop_with_file_session(
 
     if permissions.view {
         let displays = list_displays().unwrap_or_default();
-        stream
-            .send_message(&ControlMessage::display_list(&displays))
+        transport
+            .send_now(&ControlMessage::display_list(&displays))
             .await?;
         info!("sent {} display(s) to viewer", displays.len());
     }
@@ -279,6 +240,10 @@ async fn run_control_loop_with_file_session(
     };
     let mut clipboard_poll = time::interval(Duration::from_secs(1));
     clipboard_poll.set_missed_tick_behavior(time::MissedTickBehavior::Delay);
+    // Lease and input-failure housekeeping runs on its own short tick so a
+    // lost lease releases held keys promptly on every transport.
+    let mut input_status_poll = time::interval(INPUT_STATUS_INTERVAL);
+    input_status_poll.set_missed_tick_behavior(time::MissedTickBehavior::Delay);
     // Relay gate for the capture loop's deliberate-skip signal: only sessions
     // whose viewer currently subscribes to video may carry the idle-but-
     // healthy statement. The watch mirrors the session-intent media policy
@@ -310,37 +275,33 @@ async fn run_control_loop_with_file_session(
     // request restates it (legacy absence = unsubscribed); that session's
     // snapshot responses carry titles/bodies/summaries only while true.
     let mut notification_content_subscribed = false;
+    let reply_sink = transport.reply_sink();
     let mut companion_outbound = companion_outbound::CompanionOutbound::new(
-        stream.split_sender(),
+        reply_sink.clone(),
         media_watch.clone(),
         desktop_idle_signal.clone(),
     );
-    // Audio is latency-tolerant bulk traffic on the SAME control stream
+    // Audio is latency-tolerant bulk traffic on the SAME control channel
     // (MSG_AUDIO_FRAME records — a dedicated audio stream would be a
     // coordinated wire-protocol bump across every consumer: the browser
     // viewer via the web gateway, the Android FFI pumps, and the WebRTC
     // path all parse audio as control messages and drain only the control
-    // stream). Isolation inside that wire, as guaranteed by the outbound
-    // writer's two lanes: frames are enqueued — never awaited — on the
-    // demoted, bounded, drop-oldest lane, so a stalled consumer can only
-    // drop audio frames while the writer keeps draining queued control
-    // messages (responses, lease acks) first, and any single demoted
-    // record's write is itself capped at AUDIO_WRITE_TIMEOUT. A stall past
-    // that bound fails the writer instead of freezing control forever: the
-    // control loop's next send observes the dead writer, the session
-    // unwinds, and held input is released — queued priority + bounded
-    // stall → explicit failure.
+    // channel). Isolation inside that wire: frames are enqueued — never
+    // awaited — on the transport's bounded, drop-oldest audio lane, so a
+    // stalled consumer can only drop audio frames while queued control
+    // messages (responses, lease acks) keep flowing.
     //
     // Session ownership cancels this relay even when the control loop is
     // aborted. Otherwise its receiver keeps speaker capture alive forever.
     let _audio_task = {
-        let audio_outbound = stream.split_audio_sender();
+        let audio_outbound = transport.audio_lane();
         let audio_media = companion_media.as_ref().map(|(media, _)| media.clone());
+        let view = permissions.view;
         crate::session_media::SessionTask(tokio::spawn(async move {
             loop {
                 match audio_rx.recv().await {
                     Ok(frame) => {
-                        if audio_media.as_ref().is_some_and(|media| !*media.borrow()) {
+                        if !view || audio_media.as_ref().is_some_and(|media| !*media.borrow()) {
                             continue;
                         }
                         audio_outbound.try_send(ControlMessage::audio_frame(
@@ -368,9 +329,22 @@ async fn run_control_loop_with_file_session(
     cursor_tick.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
     let mut cursor_initial = true;
     let mut cursor_logged = false;
+    let context = DispatchContext {
+        display_index: &display_index,
+        stream_config: &stream_config,
+        session_id: &session_id,
+        allow_power_actions,
+        enable_vpn,
+        permissions,
+    };
     loop {
         tokio::select! {
-                result = files.wait_finished() => { result?; break; }
+                result = async {
+                    match files.as_mut() {
+                        Some(files) => files.wait_finished().await,
+                        None => std::future::pending().await,
+                    }
+                } => { result?; break; }
                 failure = companion_outbound.failed() => {
                     failure?;
                 }
@@ -393,11 +367,11 @@ async fn run_control_loop_with_file_session(
                     let update = update.unwrap_or(lumina_core::remote_cursor::RemoteCursorUpdate { display_index: display_index.index() as u32, visible: false, x: 0.0, y: 0.0, shape: None, reset: true });
                     companion_outbound.update_cursor(update);
                 }
-                message_result = stream.recv_message() => {
+                message_result = transport.recv_message() => {
                     let message = match message_result {
                         Ok(message) => message,
                         Err(error) => {
-                            warn!("control stream closed: {error}");
+                            warn!("control channel closed: {error}");
                             power_action::execute(on_disconnect);
                             break;
                         }
@@ -441,7 +415,7 @@ async fn run_control_loop_with_file_session(
                                         request.action.kind() != CompanionActionKind::Snapshot
                                             && request.action.policy().permission.requires_input_lease()
                                     }) {
-                                last_input.store(now_millis(), Ordering::Relaxed);
+                                limits.record_input();
                             }
                             companion_outbound.enqueue(response)?;
                         }
@@ -455,59 +429,33 @@ async fn run_control_loop_with_file_session(
                         );
                         continue;
                     }
-                    // Any injected input refreshes the idle-timeout clock. Checked
-                    // before `message` is moved into the handler.
+                    if !admit_control_message(
+                        &message,
+                        permissions,
+                        &stream_config,
+                        lease_registry,
+                        &session_id,
+                        &mut input,
+                    ) {
+                        continue;
+                    }
+                    // Any admitted injected input refreshes the idle-timeout clock.
                     if message.kind == MSG_INPUT {
-                        let owns_lease = lease_registry.can_mutate(&session_id, now_millis());
-                        if !raw_input_authorized(permissions, owns_lease) {
-                            if !owns_lease {
-                                release_input_if_control_lease_lost(
-                                    &mut input,
-                                    lease_registry,
-                                    &session_id,
-                                );
-                            }
-                        // Keep the existing permission gate fail-closed and add
-                        // ownership as a second requirement. In particular, a
-                        // read-only session never reaches InputInjector.
-                            warn!(session = %session_id, "raw input rejected: companion control lease is not owned");
-                            continue;
-                        }
-                    }
-                    if message.kind == MSG_INPUT && permissions.input {
-                        last_input.store(now_millis(), Ordering::Relaxed);
-                    }
-                    if control_message_requires_lease(message.kind) && !(message.kind == MSG_STREAM_CONFIG && stream_config.viewer_owned()) {
-                        let owns_lease = lease_registry.can_mutate(&session_id, now_millis());
-                        if !owns_lease {
-                            release_input_if_control_lease_lost(
-                                &mut input,
-                                lease_registry,
-                                &session_id,
-                            );
-                            warn!(session = %session_id, kind = message.kind, "control mutation rejected: companion control lease is not owned");
-                            continue;
-                        }
+                        limits.record_input();
                     }
                     handle_control_message(
-                        &mut files,
-                        &mut stream,
+                        files.as_mut(),
+                        &mut transport,
                         &companion_outbound,
                         message,
-                        &display_index,
-                        &stream_config,
+                        &context,
                         &mut clipboard,
-                        &session_id,
-                        allow_power_actions,
-                        &connection,
-                        enable_vpn,
-                        permissions,
                         &mut vpn,
                         &mut input,
                     )
                     .await?;
                 }
-                _ = clipboard_poll.tick() => {
+                _ = input_status_poll.tick() => {
                     if display_index.current_output().is_none() { input.release_owner(); }
                     release_input_if_control_lease_lost(
                         &mut input,
@@ -517,7 +465,8 @@ async fn run_control_loop_with_file_session(
                     if let Some(event) = take_input_failure_message(&mut input) {
                         companion_outbound.enqueue_message(event)?;
                     }
-                    if permissions.clipboard {
+                }
+                _ = clipboard_poll.tick(), if permissions.clipboard => {
                         if let Some(text) = read_host_clipboard_text() {
                         let already_synced = clipboard.last_host_text.as_deref() == Some(text.as_str())
                             || clipboard.last_viewer_text.as_deref() == Some(text.as_str());
@@ -548,7 +497,7 @@ async fn run_control_loop_with_file_session(
                                 .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
                                 .is_ok()
                             {
-                                let sender = stream.split_sender();
+                                let sender = reply_sink.clone();
                                 let in_flight = clipboard_image_in_flight.clone();
                                 let audit_session = session_id.clone();
                                 tokio::spawn(async move {
@@ -572,7 +521,6 @@ async fn run_control_loop_with_file_session(
                         }
                     }
                 }
-            }
                 _ = idle_heartbeat.tick() => {
                     // Idle-but-healthy relay (static-desktop skip): the
                     // statement is host-originated production evidence, not
@@ -596,8 +544,59 @@ async fn run_control_loop_with_file_session(
 
         Ok(())
     }.await;
-    let cleanup = files.shutdown().await;
+    let cleanup = match files {
+        Some(mut files) => files.shutdown().await,
+        None => Ok(()),
+    };
     result.and(cleanup)
+}
+
+/// Lease and input-failure housekeeping cadence.
+const INPUT_STATUS_INTERVAL: Duration = Duration::from_millis(250);
+
+/// Per-session values every message handler reads.
+struct DispatchContext<'a> {
+    display_index: &'a Arc<crate::display_selection::DisplaySelection>,
+    stream_config: &'a Arc<StreamRuntimeConfig>,
+    session_id: &'a str,
+    allow_power_actions: bool,
+    enable_vpn: bool,
+    permissions: HostPermissions,
+}
+
+/// The admission gate every non-companion message passes, on every
+/// transport: raw input needs the input permission AND the control lease;
+/// shared desktop/video mutations need the lease. Returns false (after
+/// releasing held input when the lease is gone) for a rejected message.
+pub(crate) fn admit_control_message(
+    message: &ControlMessage,
+    permissions: HostPermissions,
+    stream_config: &StreamRuntimeConfig,
+    leases: &companion_lease::CompanionLeaseRegistry,
+    session_id: &str,
+    input: &mut input_injection::InputInjector,
+) -> bool {
+    if message.kind == MSG_INPUT {
+        let owns_lease = leases.can_mutate(session_id, now_millis());
+        if !raw_input_authorized(permissions, owns_lease) {
+            if !owns_lease {
+                release_input_if_control_lease_lost(input, leases, session_id);
+            }
+            // Keep the permission gate fail-closed and add ownership as a
+            // second requirement: a read-only session never reaches InputInjector.
+            warn!(session = %session_id, "raw input rejected: input permission and companion control lease are required");
+            return false;
+        }
+    }
+    if control_message_requires_lease(message.kind)
+        && !(message.kind == MSG_STREAM_CONFIG && stream_config.viewer_owned())
+        && !leases.can_mutate(session_id, now_millis())
+    {
+        release_input_if_control_lease_lost(input, leases, session_id);
+        warn!(session = %session_id, kind = message.kind, "control mutation rejected: companion control lease is not owned");
+        return false;
+    }
+    true
 }
 
 #[cfg(test)]
@@ -672,25 +671,28 @@ pub(crate) fn release_input_if_control_lease_lost(
 }
 
 #[allow(clippy::too_many_arguments)]
-#[cfg_attr(not(feature = "vpn"), allow(unused_variables))]
-async fn handle_control_message(
-    files: &mut lumina_transport::file_transfers::FileTransferActor,
-    stream: &mut ControlStream,
+async fn handle_control_message<T: ControlTransport>(
+    files: Option<&mut lumina_transport::file_transfers::FileTransferActor>,
+    transport: &mut T,
     companion_outbound: &companion_outbound::CompanionOutbound,
     message: ControlMessage,
-    display_index: &Arc<crate::display_selection::DisplaySelection>,
-    stream_config: &Arc<StreamRuntimeConfig>,
+    context: &DispatchContext<'_>,
     clipboard: &mut ClipboardSyncState,
-    session_id: &str,
-    allow_power_actions: bool,
-    connection: &lumina_transport::quic::QuicConnection,
-    enable_vpn: bool,
-    permissions: HostPermissions,
-    #[allow(unused_variables)] vpn: &mut Option<crate::vpn_tunnel::VpnHandle>,
+    vpn: &mut Option<crate::vpn_tunnel::VpnHandle>,
     input: &mut input_injection::InputInjector,
 ) -> Result<()> {
-    if files.try_submit(&message, permissions.files)? {
-        return Ok(());
+    let DispatchContext {
+        display_index,
+        stream_config,
+        session_id,
+        allow_power_actions,
+        enable_vpn,
+        permissions,
+    } = *context;
+    if let Some(files) = files {
+        if files.try_submit(&message, permissions.files)? {
+            return Ok(());
+        }
     }
     match message.kind {
         MSG_LIST_DISPLAYS if permissions.view => {
@@ -888,7 +890,7 @@ async fn handle_control_message(
                         // Send the confirmation before executing reboot/shutdown,
                         // which terminate the process before a later send could land.
                         let outcome = execute_confirmed_power_action(
-                            stream,
+                            transport,
                             action,
                             power_action::execute_remote,
                         )
@@ -961,13 +963,9 @@ async fn handle_control_message(
                     ))?;
                 } else {
                     #[cfg(feature = "vpn")]
-                    {
-                        match crate::vpn_tunnel::start_vpn(
-                            connection.clone(),
-                            config.clone(),
-                            session_id,
-                        )
-                        .await
+                    if let Some(connection) = transport.vpn_connection() {
+                        match crate::vpn_tunnel::start_vpn(connection, config.clone(), session_id)
+                            .await
                         {
                             Some(handle) => {
                                 *vpn = Some(handle);
@@ -987,9 +985,15 @@ async fn handle_control_message(
                                         ))?;
                             }
                         }
+                    } else {
+                        companion_outbound.enqueue_message(ControlMessage::chat(
+                            "VPN tunneling is not available on this connection type.",
+                            true,
+                        ))?;
                     }
                     #[cfg(not(feature = "vpn"))]
                     {
+                        let _ = (&config, &vpn);
                         warn!(
                             "VPN start requested for {session_id} but the vpn feature is not compiled in"
                         );
@@ -1023,16 +1027,17 @@ async fn handle_control_message(
 /// A failed confirmation must never reach the operating-system executor.
 /// The injected function keeps this safety boundary testable without rebooting
 /// or locking the machine running the authenticated QUIC regression.
-async fn execute_confirmed_power_action<F>(
-    stream: &mut ControlStream,
+async fn execute_confirmed_power_action<S, F>(
+    stream: &mut S,
     action: RemotePowerAction,
     execute: F,
 ) -> Result<std::result::Result<(), String>>
 where
+    S: SendNow + ?Sized,
     F: FnOnce(RemotePowerAction) -> std::result::Result<(), String> + Send + 'static,
 {
     stream
-        .send_message(&ControlMessage::chat(
+        .send_now(&ControlMessage::chat(
             format!("Executing remote {}…", action.as_str()),
             true,
         ))
