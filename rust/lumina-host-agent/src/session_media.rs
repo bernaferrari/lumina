@@ -45,7 +45,12 @@ pub(crate) async fn handle_companion(
             CompanionLimitError::request(COMPANION_MAX_REQUEST_BYTES),
         ));
     }
-    let request: CompanionRequest = serde_json::from_slice(&message.payload).ok()?;
+    let request: CompanionRequest = match serde_json::from_slice(&message.payload) {
+        Ok(request) => request,
+        // Typed rejection instead of silence: the client must not wait out
+        // its own timeout for a request the host can never execute.
+        Err(error) => return Some(malformed_request_response(&message.payload, &error)),
+    };
     // Text submissions carry their own, smaller wire limit so the JSON
     // envelope always fits; enforce it before any lease or replay logic so
     // an oversized paste is never dispatched or cached.
@@ -120,6 +125,27 @@ pub(crate) async fn handle_companion(
     response.project_menu_asset_references();
     response.operation_id = operation_id;
     Some(response)
+}
+
+/// Correlation id used when a malformed request carries no readable one.
+pub(crate) const MALFORMED_REQUEST_ID: &str = "malformed-request";
+
+/// Rejection for a payload that is not a valid companion request. The
+/// correlation id is recovered when the payload is still a JSON object with a
+/// usable `request_id`, so the client can fail the exact pending call.
+fn malformed_request_response(payload: &[u8], error: &serde_json::Error) -> CompanionResponse {
+    let request_id = serde_json::from_slice::<serde_json::Value>(payload)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("request_id")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+        })
+        .filter(|id| lumina_core::companion::CompanionCorrelationId::parse(id).is_ok())
+        .unwrap_or_else(|| MALFORMED_REQUEST_ID.into());
+    tracing::warn!(%request_id, "malformed companion request: {error}");
+    CompanionResponse::rejected(request_id, format!("malformed companion request: {error}"))
 }
 
 fn project_catalog_for_reply(response: &mut CompanionResponse, known_revision: Option<&str>) {
@@ -524,6 +550,55 @@ mod tests {
             Some("known catalog revision exceeds the bounded limit")
         );
         assert!(rejected.snapshot.is_none());
+    }
+
+    #[tokio::test]
+    async fn malformed_companion_request_gets_a_typed_rejection_instead_of_silence() {
+        let (media, _receiver) = watch::channel(false);
+        let leases = companion_lease::CompanionLeaseRegistry::default();
+        let mut cache = CompanionReplayCache::new("malformed-test");
+        let mut input = InputInjector::new();
+        let mut subscribed = false;
+        let cases: [(&[u8], &str); 4] = [
+            // Readable correlation id, missing action: the exact call fails.
+            (br#"{"request_id":"req-7"}"#, "req-7"),
+            // Not JSON at all.
+            (b"\x00not json", MALFORMED_REQUEST_ID),
+            // JSON, but a hostile correlation id is never echoed back.
+            (
+                br#"{"request_id":"bad\u0007id","action":5}"#,
+                MALFORMED_REQUEST_ID,
+            ),
+            // Wrong shape.
+            (b"[1,2,3]", MALFORMED_REQUEST_ID),
+        ];
+        for (payload, expected_id) in cases {
+            let message = ControlMessage {
+                kind: lumina_core::control::MSG_COMPANION_REQUEST,
+                payload: payload.to_vec(),
+            };
+            let response = handle_companion(
+                &message,
+                &media,
+                permissions(),
+                permissions(),
+                true,
+                "malformed-test",
+                &leases,
+                &mut cache,
+                &mut input,
+                &mut subscribed,
+            )
+            .await
+            .expect("malformed requests must be answered");
+            assert_eq!(response.request_id, expected_id);
+            assert_eq!(response.outcome, Some(CompanionActionOutcome::Rejected));
+            assert!(response
+                .error
+                .as_deref()
+                .is_some_and(|error| error.starts_with("malformed companion request")));
+            assert!(response.snapshot.is_none());
+        }
     }
 
     #[test]
