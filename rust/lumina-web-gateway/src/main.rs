@@ -1,4 +1,9 @@
+mod access;
 mod pairing;
+use access::{
+    constant_time_eq, resolve_access_token, viewer_launch_url, AuthBackoff, HandshakePolicy,
+    TokenInputs, TokenSource, ACCESS_TOKEN_ENV,
+};
 use pairing::read_pairing_profile;
 
 use std::net::SocketAddr;
@@ -25,6 +30,8 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, Mutex};
 use tokio_tungstenite::accept_hdr_async;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
+use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::Message;
 use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
@@ -43,14 +50,36 @@ struct Args {
     #[arg(long, default_value = "127.0.0.1:8090")]
     ws_bind: SocketAddr,
 
-    /// Browser origins allowed to open the gateway. Loopback HTTP(S) origins
-    /// are always allowed; add deployed web-app origins explicitly.
+    /// Web viewer that receives the startup launch URL
+    /// (`<viewer-url>#gateway=...&gatewayToken=...`). Its origin may open the
+    /// gateway.
+    #[arg(
+        long,
+        env = "LUMINA_GATEWAY_VIEWER_URL",
+        default_value = "http://127.0.0.1:8080/"
+    )]
+    viewer_url: String,
+
+    /// Additional browser origins allowed to open the gateway (exact match,
+    /// e.g. a deployed web app). Other localhost pages are rejected.
     #[arg(long, value_delimiter = ',', env = "LUMINA_GATEWAY_ALLOWED_ORIGINS")]
     allowed_origin: Vec<String>,
 
-    /// Required for any non-loopback bind. The browser sends it as the first
-    /// WebSocket message, before the gateway opens a host session.
-    #[arg(long, env = "LUMINA_GATEWAY_ACCESS_TOKEN")]
+    /// Extra Host header names (`name` or `name:port`) accepted besides
+    /// localhost, loopback IPs and the bound IP, for non-loopback binds
+    /// reached by DNS name. Blocks DNS rebinding.
+    #[arg(long, value_delimiter = ',', env = "LUMINA_GATEWAY_ALLOWED_HOSTS")]
+    allowed_host: Vec<String>,
+
+    /// Private (mode 0600) file holding the access token. A missing file
+    /// receives a generated token. `LUMINA_GATEWAY_ACCESS_TOKEN` takes
+    /// priority; without either, a fresh token is generated per run.
+    #[arg(long, env = "LUMINA_GATEWAY_ACCESS_TOKEN_FILE")]
+    access_token_file: Option<PathBuf>,
+
+    /// Deprecated: process arguments are visible to other local users.
+    /// Prefer `LUMINA_GATEWAY_ACCESS_TOKEN` or `--access-token-file`.
+    #[arg(long)]
     access_token: Option<String>,
 }
 
@@ -86,14 +115,14 @@ struct GatewayAuth {
     token: String,
 }
 
-#[derive(Clone)]
 struct GatewayContext {
     client: Arc<QuicClient>,
     host: SocketAddr,
     host_cert_b64: String,
     credential: String,
-    allowed_origins: Vec<String>,
-    access_token: Option<String>,
+    policy: HandshakePolicy,
+    access_token: String,
+    auth_backoff: AuthBackoff,
 }
 
 #[tokio::main]
@@ -104,9 +133,30 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let args = Args::parse();
-    if !args.ws_bind.ip().is_loopback() && args.access_token.as_deref().is_none_or(str::is_empty) {
-        anyhow::bail!("--access-token is required when --ws-bind is not loopback");
+    let env_token = std::env::var(ACCESS_TOKEN_ENV).ok();
+    let resolved = resolve_access_token(TokenInputs {
+        env: env_token.as_deref(),
+        file: args.access_token_file.as_deref(),
+        argv: args.access_token.as_deref(),
+    })?;
+    for warning in &resolved.warnings {
+        warn!("{warning}");
     }
+    match &resolved.source {
+        TokenSource::Environment => info!("gateway access token from {ACCESS_TOKEN_ENV}"),
+        TokenSource::File(path) => info!("gateway access token from {}", path.display()),
+        TokenSource::GeneratedFile(path) => {
+            info!("generated a gateway access token in {}", path.display())
+        }
+        TokenSource::CommandLine => info!("gateway access token from --access-token"),
+        TokenSource::Generated => info!("generated a gateway access token for this run"),
+    }
+    let policy = HandshakePolicy::new(
+        args.ws_bind,
+        &args.allowed_host,
+        &args.allowed_origin,
+        &args.viewer_url,
+    )?;
     let paired = read_pairing_profile(&args.pairing_file)?;
     let host = tokio::time::timeout(
         Duration::from_secs(5),
@@ -130,6 +180,16 @@ async fn main() -> anyhow::Result<()> {
         "web gateway listening on ws://{} (QUIC host {})",
         args.ws_bind, host
     );
+    // The launch URL is the only place the token is printed.
+    let launch_url = viewer_launch_url(&args.viewer_url, args.ws_bind, &resolved.token);
+    info!("open the web viewer: {launch_url}");
+    println!("Open the Lumina web viewer: {launch_url}");
+    if args.ws_bind.ip().is_unspecified() {
+        println!(
+            "Browsers on other machines need this host's address instead of {} in the gateway address.",
+            access::browser_ws_url(args.ws_bind)
+        );
+    }
     // Cap concurrent WS bridges to bound memory/ FDs under connection flood.
     let max_conns = Arc::new(tokio::sync::Semaphore::new(64));
     let context = Arc::new(GatewayContext {
@@ -137,8 +197,9 @@ async fn main() -> anyhow::Result<()> {
         host,
         host_cert_b64,
         credential: paired.credential,
-        allowed_origins: args.allowed_origin,
-        access_token: args.access_token,
+        policy,
+        access_token: resolved.token,
+        auth_backoff: AuthBackoff::default(),
     });
     loop {
         let (stream, peer) = listener.accept().await?;
@@ -159,31 +220,41 @@ async fn handle_client(
     peer: SocketAddr,
     context: Arc<GatewayContext>,
 ) -> anyhow::Result<()> {
-    let allowed_origins = context.allowed_origins.clone();
-    let ws = accept_hdr_async(stream, move |request: &Request, response: Response| {
-        validate_origin(request, response, &allowed_origins)
+    let policy = &context.policy;
+    let ws = accept_hdr_async(stream, |request: &Request, response: Response| {
+        validate_handshake(request, response, policy)
     })
     .await?;
     let (sink, mut source) = ws.split();
     let sink = Arc::new(Mutex::new(sink));
 
-    if let Some(expected) = context
-        .access_token
-        .as_deref()
-        .filter(|token| !token.is_empty())
-    {
-        let message = tokio::time::timeout(Duration::from_secs(5), source.next())
+    // Every bind requires the token as the first message, before a host
+    // session is opened. Never log the presented or expected token.
+    let message = tokio::time::timeout(Duration::from_secs(5), source.next())
+        .await
+        .map_err(|_| anyhow::anyhow!("gateway authentication timed out"))?
+        .ok_or_else(|| anyhow::anyhow!("gateway closed before authentication"))??;
+    let authenticated = match &message {
+        Message::Text(text) => serde_json::from_str::<GatewayAuth>(text).is_ok_and(|auth| {
+            auth.event_type == "authenticate"
+                && constant_time_eq(&auth.token, &context.access_token)
+        }),
+        _ => false,
+    };
+    if !authenticated {
+        let delay = context.auth_backoff.record_failure();
+        tokio::time::sleep(delay).await;
+        let _ = sink
+            .lock()
             .await
-            .map_err(|_| anyhow::anyhow!("gateway authentication timed out"))?
-            .ok_or_else(|| anyhow::anyhow!("gateway closed before authentication"))??;
-        let Message::Text(text) = message else {
-            anyhow::bail!("gateway authentication must be a JSON text message");
-        };
-        let auth: GatewayAuth = serde_json::from_str(&text)?;
-        if auth.event_type != "authenticate" || !constant_time_eq(&auth.token, expected) {
-            anyhow::bail!("gateway authentication failed");
-        }
+            .send(Message::Close(Some(CloseFrame {
+                code: CloseCode::Policy,
+                reason: "gateway authentication failed".into(),
+            })))
+            .await;
+        anyhow::bail!("gateway authentication failed");
     }
+    context.auth_backoff.record_success();
 
     let e2ee_mode = "gateway-native-fs";
 
@@ -458,10 +529,9 @@ async fn handle_client(
                 if serde_json::from_str::<GatewayAuth>(&text)
                     .is_ok_and(|auth| auth.event_type == "authenticate")
                 {
-                    // Browsers may retain a gateway credential in local storage
-                    // after reconnecting to a loopback gateway that no longer
-                    // requires one. Never forward that credential to the host as
-                    // an input event.
+                    // Authentication happened once, above. Ignore re-sent
+                    // authenticate messages and never forward the credential
+                    // to the host as an input event.
                     continue;
                 }
                 let control_msg = ControlMessage::input(&text);
@@ -482,42 +552,38 @@ async fn handle_client(
 }
 
 #[allow(clippy::result_large_err)]
-fn validate_origin(
+fn validate_handshake(
     request: &Request,
     response: Response,
-    allowed_origins: &[String],
+    policy: &HandshakePolicy,
 ) -> Result<Response, ErrorResponse> {
-    let origin = request
-        .headers()
-        .get("origin")
-        .and_then(|value| value.to_str().ok());
-    if origin.is_none_or(|value| origin_allowed(value, allowed_origins)) {
-        Ok(response)
-    } else {
-        Err(http::Response::builder()
+    match handshake_decision(request.headers(), policy) {
+        Ok(()) => Ok(response),
+        Err(reason) => Err(http::Response::builder()
             .status(http::StatusCode::FORBIDDEN)
-            .body(Some("origin not allowed".into()))
-            .expect("static rejection response"))
+            .body(Some(reason.into()))
+            .expect("static rejection response")),
     }
 }
 
-fn origin_allowed(origin: &str, allowed_origins: &[String]) -> bool {
-    if allowed_origins.iter().any(|allowed| allowed == origin) {
-        return true;
-    }
-    let Some((scheme, remainder)) = origin.split_once("://") else {
-        return false;
+/// Duplicate or non-UTF-8 Host/Origin headers are rejected outright.
+fn handshake_decision(
+    headers: &http::HeaderMap,
+    policy: &HandshakePolicy,
+) -> Result<(), &'static str> {
+    let single = |name: http::header::HeaderName| -> Result<Option<&str>, &'static str> {
+        let mut values = headers.get_all(name).iter();
+        let first = values.next();
+        if values.next().is_some() {
+            return Err("duplicate header");
+        }
+        first
+            .map(|value| value.to_str().map_err(|_| "invalid header"))
+            .transpose()
     };
-    if scheme != "http" && scheme != "https" {
-        return false;
-    }
-    let authority = remainder.split('/').next().unwrap_or_default();
-    let host = if authority.starts_with('[') {
-        authority.split(']').next().map(|value| format!("{value}]"))
-    } else {
-        Some(authority.split(':').next().unwrap_or_default().to_string())
-    };
-    matches!(host.as_deref(), Some("localhost" | "127.0.0.1" | "[::1]"))
+    let host = single(http::header::HOST)?;
+    let origin = single(http::header::ORIGIN)?;
+    policy.check(host, origin)
 }
 
 fn file_ack_payload(message: &ControlMessage) -> Option<serde_json::Value> {
@@ -529,16 +595,6 @@ fn file_ack_payload(message: &ControlMessage) -> Option<serde_json::Value> {
     } else {
         serde_json::to_value(message.parse_file_ack().ok()?).ok()
     }
-}
-
-fn constant_time_eq(left: &str, right: &str) -> bool {
-    let left = left.as_bytes();
-    let right = right.as_bytes();
-    let mut difference = u8::from(left.len() != right.len());
-    for index in 0..left.len().min(right.len()) {
-        difference |= left[index] ^ right[index];
-    }
-    difference == 0
 }
 
 async fn send_json<T: Serialize>(
@@ -553,7 +609,7 @@ async fn send_json<T: Serialize>(
 
 #[cfg(test)]
 mod tests {
-    use super::{file_ack_payload, origin_allowed, Args};
+    use super::{file_ack_payload, handshake_decision, Args, HandshakePolicy};
     use clap::Parser;
     use lumina_core::control::{ControlMessage, FileTransferResponse, FileTransferState};
 
@@ -609,19 +665,115 @@ mod tests {
         assert!(Args::try_parse_from(["lumina-web-gateway"]).is_err());
     }
 
+    fn policy(allowed_origins: &[&str]) -> HandshakePolicy {
+        HandshakePolicy::new(
+            "127.0.0.1:8090".parse().unwrap(),
+            &[],
+            &allowed_origins
+                .iter()
+                .map(|origin| origin.to_string())
+                .collect::<Vec<_>>(),
+            "http://127.0.0.1:8080/",
+        )
+        .unwrap()
+    }
+
+    fn headers(pairs: &[(&str, &str)]) -> http::HeaderMap {
+        let mut map = http::HeaderMap::new();
+        for (name, value) in pairs {
+            map.append(
+                http::header::HeaderName::from_bytes(name.as_bytes()).unwrap(),
+                http::HeaderValue::from_str(value).unwrap(),
+            );
+        }
+        map
+    }
+
     #[test]
-    fn loopback_origins_are_allowed_but_lookalikes_are_rejected() {
-        assert!(origin_allowed("http://localhost:8080", &[]));
-        assert!(origin_allowed("https://127.0.0.1", &[]));
-        assert!(origin_allowed("http://[::1]:3000", &[]));
-        assert!(!origin_allowed("https://localhost.evil.example", &[]));
-        assert!(!origin_allowed("null", &[]));
+    fn viewer_origin_is_allowed_but_other_localhost_pages_and_lookalikes_are_rejected() {
+        let policy = policy(&[]);
+        let host = ("host", "127.0.0.1:8090");
+        let decide =
+            |origin: &str| handshake_decision(&headers(&[host, ("origin", origin)]), &policy);
+        assert_eq!(decide("http://127.0.0.1:8080"), Ok(()));
+        assert_eq!(decide("http://localhost:3000"), Err("origin not allowed"));
+        assert_eq!(decide("http://[::1]:3000"), Err("origin not allowed"));
+        assert_eq!(
+            decide("https://localhost.evil.example"),
+            Err("origin not allowed")
+        );
+        assert_eq!(decide("null"), Err("origin not allowed"));
+        // Non-browser clients send no Origin; the token is still required.
+        assert_eq!(handshake_decision(&headers(&[host]), &policy), Ok(()));
     }
 
     #[test]
     fn explicit_deployed_origin_is_allowed_exactly() {
-        let allowed = vec!["https://app.lumina.example".to_string()];
-        assert!(origin_allowed("https://app.lumina.example", &allowed));
-        assert!(!origin_allowed("https://app.lumina.example.evil", &allowed));
+        let policy = policy(&["https://app.lumina.example"]);
+        let decide = |origin: &str| {
+            handshake_decision(
+                &headers(&[("host", "localhost:8090"), ("origin", origin)]),
+                &policy,
+            )
+        };
+        assert_eq!(decide("https://app.lumina.example"), Ok(()));
+        assert_eq!(
+            decide("https://app.lumina.example.evil"),
+            Err("origin not allowed")
+        );
+    }
+
+    #[test]
+    fn rebinding_hosts_and_ambiguous_headers_are_rejected() {
+        let policy = policy(&[]);
+        assert_eq!(
+            handshake_decision(&headers(&[("host", "evil.example:8090")]), &policy),
+            Err("host not allowed")
+        );
+        assert_eq!(
+            handshake_decision(&headers(&[]), &policy),
+            Err("missing host header")
+        );
+        assert_eq!(
+            handshake_decision(
+                &headers(&[("host", "127.0.0.1:8090"), ("host", "evil.example")]),
+                &policy
+            ),
+            Err("duplicate header")
+        );
+        assert_eq!(
+            handshake_decision(
+                &headers(&[
+                    ("host", "127.0.0.1:8090"),
+                    ("origin", "http://127.0.0.1:8080"),
+                    ("origin", "http://evil.example"),
+                ]),
+                &policy
+            ),
+            Err("duplicate header")
+        );
+    }
+
+    #[test]
+    fn token_flags_are_split_between_argv_file_and_viewer() {
+        let parsed = Args::try_parse_from([
+            "lumina-web-gateway",
+            "--pairing-file",
+            "private",
+            "--access-token-file",
+            "/tmp/token",
+            "--viewer-url",
+            "http://127.0.0.1:9000/",
+            "--allowed-host",
+            "gateway.lan,other.lan:8090",
+        ])
+        .unwrap();
+        assert_eq!(
+            parsed.access_token_file.as_deref(),
+            Some(std::path::Path::new("/tmp/token"))
+        );
+        assert_eq!(parsed.viewer_url, "http://127.0.0.1:9000/");
+        assert_eq!(parsed.allowed_host, ["gateway.lan", "other.lan:8090"]);
+        assert!(parsed.access_token.is_none());
     }
 }
