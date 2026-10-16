@@ -2,7 +2,7 @@
 # WAN / relay soak: bootstrap TURN REST, optional gateway FS, timed hold.
 #
 # Local (compose):
-#   docker compose up -d coturn lumina-relay
+#   docker compose -f deploy/compose.yml up -d coturn lumina-relay
 #   ./scripts/wan-soak.sh
 #
 # Prod-like:
@@ -33,7 +33,7 @@ if curl -fsS --max-time 5 "${RELAY_URL}/health" 2>/dev/null | grep -q '"ok"'; th
   ok "GET /health"
   RELAY_UP=1
 else
-  bad "GET /health unreachable — start relay (docker compose up -d coturn lumina-relay)"
+  bad "GET /health unreachable — start relay (docker compose -f deploy/compose.yml up -d coturn lumina-relay)"
   note "TURN/hold steps will be skipped; gateway-fs still runs if enabled"
 fi
 

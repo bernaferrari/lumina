@@ -60,7 +60,7 @@ git clone https://github.com/bernaferrari/lumina && cd lumina
 ./gradlew :app:desktop:packageDmg          # desktop installer (Msi / Deb too)
 ./scripts/build-rust-mobile.sh             # Android JNI + iOS XCFramework + Swift bindings
 ./gradlew :app:android:assembleDebug       # Android APK
-docker compose up --build                  # relay (HTTP :8080 · QUIC :4433)
+docker compose -f deploy/compose.yml up --build  # relay (HTTP :8080 · QUIC :4433)
 ./scripts/demo-web.sh                      # web viewer → http://127.0.0.1:8080
 ```
 

@@ -21,7 +21,7 @@ if curl -sf "$RELAY/health" >/dev/null 2>&1; then
   RELAY_SKIP=0
   pass "relay health"
 else
-  echo "SKIP: relay not reachable at $RELAY (docker compose up -d lumina-relay)"
+  echo "SKIP: relay not reachable at $RELAY (docker compose -f deploy/compose.yml up -d lumina-relay)"
 fi
 
 if [[ "$RELAY_SKIP" == "0" ]]; then

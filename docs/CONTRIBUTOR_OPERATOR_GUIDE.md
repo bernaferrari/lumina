@@ -134,9 +134,9 @@ For a local operator smoke path, keep the development relay on its documented
 local ports and bring it up only for the duration of the exercise:
 
 ```bash
-docker compose up --build
+docker compose -f deploy/compose.yml up --build
 # run the host/viewer exercise from docs/omarchy-host.md or the app
-docker compose down
+docker compose -f deploy/compose.yml down
 ```
 
 The compose stack is development infrastructure, not a hosted or off-site

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Prove relay bootstrap advertises STUN + TURN (and optionally full iceServers).
-# Requires a running relay with TURN_* env set (docker compose up coturn lumina-relay).
+# Requires a running relay with TURN_* env set (docker compose -f deploy/compose.yml up coturn lumina-relay).
 set -euo pipefail
 
 RELAY_URL="${RELAY_URL:-http://127.0.0.1:8080}"
