@@ -1399,75 +1399,75 @@ async fn main() -> anyhow::Result<()> {
         let configured_video_codec = VideoCodec::from(args.codec);
         let viewer_slots = direct_slots.clone();
         direct_sessions.spawn(async move {
-        let _admission = admission;
-        let _update_guard = update_guard;
-        let session_id = next_session_id();
-        let started = Instant::now();
-        let session_start = chrono::Utc::now();
-        info!("viewer connected from {remote}");
-        audit::record_viewer_connected(&session_id, &remote.to_string());
-        let result = if moq_enabled {
-            async {
-            drop(_admission);
-            let _viewer_slot = viewer_slots.try_acquire_owned().map_err(|_| {
-                lumina_core::error::LuminaError::Transport("This computer is at its viewer limit. Try again shortly.".into())
-            })?;
-            moq_control::stream_moq_control_only(
-                connection,
-                moq_control::MoqControlSession {
-                    display_index: display_index.clone(),
-                    stream_config: stream_config.clone(),
-                    on_disconnect: power_action::DisconnectPowerAction::None,
-                    session_id: session_id.clone(),
-                    audio_rx: audio_tx.subscribe(),
+            let _admission = admission;
+            let _update_guard = update_guard;
+            let session_id = next_session_id();
+            let started = Instant::now();
+            info!("viewer connected from {remote}");
+            audit::record_viewer_connected(&session_id, &remote.to_string());
+            let result = if moq_enabled {
+                async {
+                    drop(_admission);
+                    let _viewer_slot = viewer_slots.try_acquire_owned().map_err(|_| {
+                        lumina_core::error::LuminaError::Transport(
+                            "This computer is at its viewer limit. Try again shortly.".into(),
+                        )
+                    })?;
+                    moq_control::stream_moq_control_only(
+                        connection,
+                        moq_control::MoqControlSession {
+                            display_index: display_index.clone(),
+                            stream_config: stream_config.clone(),
+                            on_disconnect: power_action::DisconnectPowerAction::None,
+                            session_id: session_id.clone(),
+                            audio_rx: audio_tx.subscribe(),
+                            max_session_millis,
+                            idle_timeout_millis,
+                            allow_power_actions,
+                            permissions: host_permissions,
+                            host_policy: host_permissions,
+                        },
+                    )
+                    .await
+                }
+                .await
+            } else {
+                stream_to_client(
+                    connection,
+                    display_index.clone(),
+                    video_factory,
+                    session_live_trust.clone(),
+                    session_id.clone(),
+                    power_action::DisconnectPowerAction::None,
+                    audio_tx.subscribe(),
                     max_session_millis,
                     idle_timeout_millis,
                     allow_power_actions,
-                    permissions: host_permissions,
-                    host_policy: host_permissions,
-                },
-            )
-            .await
-            }.await
-        } else {
-            stream_to_client(
-                connection,
-                display_index.clone(),
-                video_factory,
-                session_live_trust.clone(),
-                session_id.clone(),
-                power_action::DisconnectPowerAction::None,
-                audio_tx.subscribe(),
-                max_session_millis,
-                idle_timeout_millis,
-                allow_power_actions,
-                enable_vpn,
-                allow_tunnels,
-                host_permissions,
-                video_available && host_permissions.view,
-                configured_video_codec,
-                viewer_slots,
-                _admission,
-            )
-            .await
-        };
-        let completed = result.is_ok();
-        let reason = match result {
-            Ok(()) => "completed",
-            Err(error) => {
-                warn!("streaming session ended: {error}");
-                "error"
-            }
-        };
-        audit::record_viewer_disconnected(&session_id, reason, started.elapsed());
-        device_activity::ended(&session_id);
-        if audit::is_enabled() {
-            let session_events = audit::get_audit_events(session_start);
-            info!(session = %session_id, audit_events = session_events.len(), "session audit summary");
-        }
-        // The accept loop applies disconnect policy only once all direct viewers
-        // are gone; an expired old session must not lock a reconnected phone out.
-        (on_disconnect, completed)
+                    enable_vpn,
+                    allow_tunnels,
+                    host_permissions,
+                    video_available && host_permissions.view,
+                    configured_video_codec,
+                    viewer_slots,
+                    _admission,
+                )
+                .await
+            };
+            let completed = result.is_ok();
+            let reason = match result {
+                Ok(()) => "completed",
+                Err(error) => {
+                    warn!("streaming session ended: {error}");
+                    "error"
+                }
+            };
+            audit::record_viewer_disconnected(&session_id, reason, started.elapsed());
+            device_activity::ended(&session_id);
+            // No synchronous audit query here: it would park this async worker
+            // behind the SQLite writer (up to its query timeout) just to log a count.
+            // The accept loop applies disconnect policy only once all direct viewers
+            // are gone; an expired old session must not lock a reconnected phone out.
+            (on_disconnect, completed)
         });
     }
 }
