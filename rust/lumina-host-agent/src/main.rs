@@ -30,6 +30,7 @@ mod output_mapping;
 mod output_metadata;
 mod pairing_validation;
 mod power_action;
+mod private_paths;
 mod relay_host;
 mod remote_cursor;
 mod session_limits;
@@ -859,6 +860,9 @@ async fn main() -> anyhow::Result<()> {
         return Ok(());
     }
     let mut args = Args::parse_from(verbs_to_flags(std::env::args_os()));
+    // Before any listener exists: remote file operations must never reach
+    // this host's own identity, trust store, or credential files.
+    private_paths::protect(&args);
     if args.probe_cpu_encoder {
         probe_cpu_encoder()?;
         println!("lumina-cpu-encoder-ready/v1");
