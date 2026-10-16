@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Exercise the artifact CLI against real JNI binaries, including safe mutations."""
+"""Exercise the artifact CLI against real JNI binaries, including safe mutations.
+
+Requires: both current Android JNI libraries (arm64-v8a, x86_64) in
+shared/engine/src/androidMain/jniLibs plus generated Kotlin bindings, and
+llvm-readelf/readelf. Runs in the CI Android job after cross-compilation, next
+to scripts/check-android-jni.sh; not part of scripts/test-workflows.py.
+"""
 
 import argparse
 import os
