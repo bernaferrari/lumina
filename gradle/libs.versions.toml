@@ -3,6 +3,9 @@ activity-compose = "1.13.0"
 agp = "9.4.1"
 android-minSdk = "26"
 android-compileSdk = "37"
+# Google Play's 2026 target-API requirement is API 36. Targeting 37 opts into Android 17 behaviour
+# changes (including local-network access restrictions) that have not been qualified on devices.
+android-targetSdk = "36"
 androidx-biometric = "1.1.0"
 play-services-code-scanner = "16.1.0"
 androidx-core = "1.19.1"
@@ -59,6 +62,7 @@ koin-compose = { module = "io.insert-koin:koin-compose", version.ref = "koin" }
 koin-core = { module = "io.insert-koin:koin-core", version.ref = "koin" }
 # Testing
 kotlin-test = { module = "org.jetbrains.kotlin:kotlin-test", version.ref = "kotlin" }
+kotlin-test-junit = { module = "org.jetbrains.kotlin:kotlin-test-junit", version.ref = "kotlin" }
 # Kotlin
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
 kotlinx-coroutines-swing = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-swing", version.ref = "coroutines" }
