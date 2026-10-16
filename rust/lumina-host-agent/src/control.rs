@@ -8,10 +8,7 @@ use std::time::Duration;
 
 use crate::audio_playback;
 use crate::audit;
-use crate::clipboard_sync::{
-    hash_bytes, read_host_clipboard_image, read_host_clipboard_text, set_host_clipboard,
-    ClipboardSyncState,
-};
+use crate::clipboard_sync::{ClipboardWorker, HostClipboardChange};
 use crate::input_injection;
 use lumina_capture::list_displays;
 use lumina_core::companion::CompanionActionKind;
@@ -232,14 +229,12 @@ async fn run_control_loop_with_file_session<T: ControlTransport>(
         info!("sent {} display(s) to viewer", displays.len());
     }
 
-    let mut clipboard = ClipboardSyncState {
-        last_host_text: None,
-        last_viewer_text: None,
-        last_host_image_hash: None,
-        last_viewer_image_hash: None,
-    };
-    let mut clipboard_poll = time::interval(Duration::from_secs(1));
-    clipboard_poll.set_missed_tick_behavior(time::MissedTickBehavior::Delay);
+    // Host clipboard reads and PNG encoding run on this session's own
+    // clipboard thread; the loop only receives changes.
+    let mut clipboard = permissions.clipboard.then(ClipboardWorker::spawn);
+    // Blocking filesystem work (directory listings) runs on the blocking
+    // pool; its replies are enqueued from here as they complete.
+    let mut background: tokio::task::JoinSet<ControlMessage> = tokio::task::JoinSet::new();
     // Lease and input-failure housekeeping runs on its own short tick so a
     // lost lease releases held keys promptly on every transport.
     let mut input_status_poll = time::interval(INPUT_STATUS_INTERVAL);
@@ -449,7 +444,8 @@ async fn run_control_loop_with_file_session<T: ControlTransport>(
                         &companion_outbound,
                         message,
                         &context,
-                        &mut clipboard,
+                        clipboard.as_ref(),
+                        &mut background,
                         &mut vpn,
                         &mut input,
                     )
@@ -466,59 +462,61 @@ async fn run_control_loop_with_file_session<T: ControlTransport>(
                         companion_outbound.enqueue_message(event)?;
                     }
                 }
-                _ = clipboard_poll.tick(), if permissions.clipboard => {
-                        if let Some(text) = read_host_clipboard_text() {
-                        let already_synced = clipboard.last_host_text.as_deref() == Some(text.as_str())
-                            || clipboard.last_viewer_text.as_deref() == Some(text.as_str());
-                        if !already_synced {
-                            let length = text.len();
-                            clipboard.last_host_text = Some(text.clone());
-                            companion_outbound.enqueue_message(ControlMessage::clipboard(text))?;
-                            info!("clipboard queued to viewer ({length} chars)");
-                            audit::record_clipboard_sync(&session_id, "to_viewer");
-                        }
-                    } else if let Some(image_payload) = read_host_clipboard_image() {
-                        let image_hash = image_payload
-                            .image_bytes()
-                            .as_deref()
-                            .map(hash_bytes);
-                        let already_synced = image_hash.is_some()
-                            && (clipboard.last_host_image_hash == image_hash
-                                || clipboard.last_viewer_image_hash == image_hash);
-                        if !already_synced {
-                            let byte_count = image_payload.image_bytes().map(|bytes| bytes.len()).unwrap_or(0);
-                            clipboard.last_host_image_hash = image_hash;
-                            // Clipboard images can be megabytes. Forward them on a
-                            // spawned task and allow at most one payload in
-                            // flight: while one is still writing, a newer poll
-                            // result supersedes it and is skipped instead of
-                            // queueing behind the control loop.
-                            if clipboard_image_in_flight
-                                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-                                .is_ok()
-                            {
-                                let sender = reply_sink.clone();
-                                let in_flight = clipboard_image_in_flight.clone();
-                                let audit_session = session_id.clone();
-                                tokio::spawn(async move {
-                                    let result = sender
-                                        .send_message(&ControlMessage::clipboard_payload(&image_payload))
-                                        .await;
-                                    in_flight.store(false, Ordering::Release);
-                                    match result {
-                                        Ok(()) => {
-                                            info!("clipboard image synced to viewer ({byte_count} bytes)");
-                                            audit::record_clipboard_sync(&audit_session, "to_viewer");
-                                        }
-                                        Err(error) => {
-                                            warn!("failed to push host clipboard image to viewer: {error}")
-                                        }
+                change = async {
+                    match clipboard.as_mut() {
+                        Some(worker) => worker.next_change().await,
+                        None => std::future::pending().await,
+                    }
+                } => match change {
+                    None => {
+                        warn!("host clipboard worker stopped; clipboard sync to the viewer is off");
+                        clipboard = None;
+                    }
+                    Some(HostClipboardChange::Text(text)) => {
+                        let length = text.len();
+                        companion_outbound.enqueue_message(ControlMessage::clipboard(text))?;
+                        info!("clipboard queued to viewer ({length} chars)");
+                        audit::record_clipboard_sync(&session_id, "to_viewer");
+                    }
+                    Some(HostClipboardChange::Image(image_payload)) => {
+                        let byte_count = image_payload.image_bytes().map(|bytes| bytes.len()).unwrap_or(0);
+                        // Clipboard images can be megabytes. Forward them on a
+                        // spawned task and allow at most one payload in
+                        // flight: while one is still writing, a newer change
+                        // supersedes it and is skipped instead of queueing
+                        // behind the control loop.
+                        if clipboard_image_in_flight
+                            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                            .is_ok()
+                        {
+                            let sender = reply_sink.clone();
+                            let in_flight = clipboard_image_in_flight.clone();
+                            let audit_session = session_id.clone();
+                            tokio::spawn(async move {
+                                let result = sender
+                                    .send_message(&ControlMessage::clipboard_payload(&image_payload))
+                                    .await;
+                                in_flight.store(false, Ordering::Release);
+                                match result {
+                                    Ok(()) => {
+                                        info!("clipboard image synced to viewer ({byte_count} bytes)");
+                                        audit::record_clipboard_sync(&audit_session, "to_viewer");
                                     }
-                                });
-                            } else {
-                                info!("clipboard image update skipped: previous payload still in flight");
-                            }
+                                    Err(error) => {
+                                        warn!("failed to push host clipboard image to viewer: {error}")
+                                    }
+                                }
+                            });
+                        } else {
+                            info!("clipboard image update skipped: previous payload still in flight");
                         }
+                    }
+                },
+                listing = background.join_next(), if !background.is_empty() => {
+                    match listing {
+                        Some(Ok(reply)) => companion_outbound.enqueue_message(reply)?,
+                        Some(Err(error)) => warn!("directory listing task failed: {error}"),
+                        None => {}
                     }
                 }
                 _ = idle_heartbeat.tick() => {
@@ -549,6 +547,56 @@ async fn run_control_loop_with_file_session<T: ControlTransport>(
         None => Ok(()),
     };
     result.and(cleanup)
+}
+
+/// Directory listings one session may have running on the blocking pool.
+const MAX_PENDING_DIR_LISTINGS: usize = 4;
+
+/// Runs on the blocking pool only.
+fn list_directory_blocking(path: &str) -> lumina_core::file_browser::DirListPayload {
+    #[cfg(test)]
+    dir_listing_gate::wait(path);
+    list_directory(path)
+}
+
+/// Test seam: holds listings of `held-listing*` paths, standing in for a
+/// slow filesystem, so tests can prove the dispatcher keeps running.
+#[cfg(test)]
+pub(crate) mod dir_listing_gate {
+    use std::sync::{Condvar, Mutex};
+
+    static HELD: Mutex<bool> = Mutex::new(false);
+    static RELEASED: Condvar = Condvar::new();
+
+    pub(crate) fn hold() {
+        *HELD.lock().unwrap() = true;
+    }
+
+    pub(crate) fn release() {
+        *HELD.lock().unwrap() = false;
+        RELEASED.notify_all();
+    }
+
+    pub(super) fn wait(path: &str) {
+        if !path.starts_with("held-listing") {
+            return;
+        }
+        let mut held = HELD.lock().unwrap();
+        while *held {
+            held = RELEASED.wait(held).unwrap();
+        }
+    }
+}
+
+fn failed_listing(path: &str, error: String) -> lumina_core::file_browser::DirListPayload {
+    lumina_core::file_browser::DirListPayload {
+        folder_transfer: None,
+        current_path: path.to_owned(),
+        parent_path: None,
+        entries: Vec::new(),
+        shortcuts: Vec::new(),
+        error: Some(error),
+    }
 }
 
 /// Lease and input-failure housekeeping cadence.
@@ -677,7 +725,8 @@ async fn handle_control_message<T: ControlTransport>(
     companion_outbound: &companion_outbound::CompanionOutbound,
     message: ControlMessage,
     context: &DispatchContext<'_>,
-    clipboard: &mut ClipboardSyncState,
+    clipboard: Option<&ClipboardWorker>,
+    background: &mut tokio::task::JoinSet<ControlMessage>,
     vpn: &mut Option<crate::vpn_tunnel::VpnHandle>,
     input: &mut input_injection::InputInjector,
 ) -> Result<()> {
@@ -702,21 +751,20 @@ async fn handle_control_message<T: ControlTransport>(
         MSG_CLIPBOARD if permissions.clipboard => match message.parse_clipboard() {
             Ok(payload) => {
                 if !payload.text.is_empty() {
-                    clipboard.last_viewer_text = Some(payload.text.clone());
-                    clipboard.last_host_text = Some(payload.text.clone());
                     info!(
                         "clipboard updated from viewer ({} chars)",
                         payload.text.len()
                     );
                 }
                 if payload.has_image() {
-                    let image_hash = payload.image_bytes().as_deref().map(hash_bytes);
-                    clipboard.last_viewer_image_hash = image_hash;
-                    clipboard.last_host_image_hash = image_hash;
                     let byte_count = payload.image_bytes().map(|bytes| bytes.len()).unwrap_or(0);
                     info!("clipboard image updated from viewer ({byte_count} bytes)");
                 }
-                set_host_clipboard(&payload);
+                // Decoding and the clipboard write happen on the worker,
+                // which also remembers the update so it is not echoed back.
+                if let Some(worker) = clipboard {
+                    worker.apply_from_viewer(payload);
+                }
                 audit::record_clipboard_sync(session_id, "to_host");
             }
             Err(error) => warn!("invalid clipboard payload: {error}"),
@@ -758,9 +806,26 @@ async fn handle_control_message<T: ControlTransport>(
             Err(error) => warn!("invalid stream config: {error}"),
         },
         MSG_LIST_DIR if permissions.files => match message.parse_list_dir() {
+            // Listing a directory is blocking filesystem work (slow disks,
+            // network mounts): run it on the blocking pool, never here.
+            Ok(request) if background.len() < MAX_PENDING_DIR_LISTINGS => {
+                background.spawn(async move {
+                    let path = request.path.clone();
+                    let listing =
+                        tokio::task::spawn_blocking(move || list_directory_blocking(&path))
+                            .await
+                            .unwrap_or_else(|error| {
+                                failed_listing(&request.path, format!("Listing failed: {error}"))
+                            });
+                    ControlMessage::dir_list(&listing)
+                });
+            }
             Ok(request) => {
-                let listing = list_directory(&request.path);
-                companion_outbound.enqueue_message(ControlMessage::dir_list(&listing))?;
+                warn!("directory listing rejected: too many listings in flight");
+                companion_outbound.enqueue_message(ControlMessage::dir_list(&failed_listing(
+                    &request.path,
+                    "The computer is still listing other folders. Try again.".into(),
+                )))?;
             }
             Err(error) => warn!("invalid list dir request: {error}"),
         },

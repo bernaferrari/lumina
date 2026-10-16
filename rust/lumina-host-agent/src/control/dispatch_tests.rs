@@ -324,3 +324,58 @@ async fn admitted_input_refreshes_idle_clock_on_every_transport() {
     quic_host.abort();
     connection.close(0u32.into(), b"activity complete");
 }
+
+/// Releases the listing gate even when an assertion fails.
+struct ReleaseListings;
+impl Drop for ReleaseListings {
+    fn drop(&mut self) {
+        super::dir_listing_gate::release();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn slow_directory_listing_never_stalls_the_dispatcher() {
+    let _serial = LIVE_TEST_LOCK.lock().await;
+    let mut permissions = admin_permissions();
+    permissions.files = true;
+    let (_audio, audio_rx) = broadcast::channel(1);
+    let (transport, mut peer) = memory::pair();
+    let host = tokio::spawn(run_control_loop(
+        transport,
+        ControlSession {
+            display_index: unavailable_display(),
+            ..test_session(
+                &format!("held-listing-{}", std::process::id()),
+                Arc::new(StreamRuntimeConfig::viewer(1920, 1080, 12000, 60)),
+                audio_rx,
+                permissions,
+            )
+        },
+    ));
+    assert_eq!(peer.recv().await.kind, MSG_DISPLAY_LIST);
+
+    super::dir_listing_gate::hold();
+    let _release = ReleaseListings;
+    for index in 0..MAX_PENDING_DIR_LISTINGS {
+        peer.send(ControlMessage::list_dir(format!("held-listing-{index}")))
+            .await;
+    }
+    // While every allowed listing is parked on the "filesystem", the
+    // dispatcher still answers, and a further listing is refused at once.
+    peer.send(malformed_companion("still-responsive")).await;
+    assert!(normalize(&peer.recv().await).starts_with("companion:still-responsive:"));
+    peer.send(ControlMessage::list_dir("held-listing-overflow"))
+        .await;
+    let refused = peer.recv().await;
+    assert_eq!(refused.kind, MSG_DIR_LIST);
+    let refused = refused.parse_dir_list().unwrap();
+    assert_eq!(refused.current_path, "held-listing-overflow");
+    assert!(refused.error.unwrap().contains("still listing"));
+
+    super::dir_listing_gate::release();
+    for _ in 0..MAX_PENDING_DIR_LISTINGS {
+        let listing = peer.recv().await;
+        assert_eq!(listing.kind, MSG_DIR_LIST, "held listings complete after release");
+    }
+    host.abort();
+}
