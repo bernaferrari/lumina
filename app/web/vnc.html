@@ -2,20 +2,15 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' https: wss: ws:; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#0f1419" />
     <meta name="description" content="Lumina — VNC screen sharing in your browser" />
     <link rel="icon" href="/icons/icon-32.png" sizes="32x32" />
     <title>Lumina VNC</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="fonts/dm-sans.css" />
     <link rel="stylesheet" href="styles/main.css" />
-    <style>
-      .vnc-stage { display: grid; place-items: center; min-height: calc(100vh - 72px); padding: 16px; }
-      #vnc-screen { max-width: 100%; max-height: calc(100vh - 120px); border-radius: 12px; background: #111; box-shadow: 0 8px 32px rgba(0,0,0,.35); }
-      .vnc-hint { color: var(--muted); font-size: 0.9rem; margin-top: 8px; text-align: center; }
-    </style>
+    <link rel="stylesheet" href="styles/vnc.css" />
   </head>
   <body>
     <div id="app" class="app">

@@ -1,6 +1,6 @@
 // Only public application resources belong in the offline cache. Live relay
 // state and authorization must always reach the network unchanged.
-const CACHE = "lumina-web-v5";
+const CACHE = "lumina-web-v6";
 const STORAGE_DEADLINE_MS = 2000;
 const PUBLIC_STATIC = new Set([
   '/',
@@ -8,6 +8,12 @@ const PUBLIC_STATIC = new Set([
   '/install.html',
   '/vnc.html',
   '/styles/main.css',
+  '/styles/vnc.css',
+  '/fonts/dm-sans.css',
+  '/fonts/dm-sans-latin.woff2',
+  '/fonts/dm-sans-latin-ext.woff2',
+  '/fonts/dm-sans-italic-latin.woff2',
+  '/fonts/dm-sans-italic-latin-ext.woff2',
   '/manifest.webmanifest',
   '/icons/icon-128.png',
   '/icons/icon-16.png',
@@ -53,7 +59,7 @@ const PUBLIC_STATIC = new Set([
   '/src/webrtc.js',
   '/src/wormhole.js',
 ]);
-const PRECACHE = ["/", "/index.html", "/styles/main.css", "/manifest.webmanifest"];
+const PRECACHE = ["/", "/index.html", "/styles/main.css", "/fonts/dm-sans.css", "/fonts/dm-sans-latin.woff2", "/manifest.webmanifest"];
 
 function publicCacheKey(url) {
   if (url.hash) return null;
@@ -183,6 +189,9 @@ self.addEventListener("fetch", event => {
     event.respondWith(fetch(event.request, { cache: "no-store" }));
     return;
   }
-  const staticFirst = url.pathname.startsWith("/icons/") || url.pathname === "/manifest.webmanifest";
+  // Icons, the manifest and the unmodified upstream font files are immutable
+  // public assets; everything else (pages, scripts, stylesheets) is network-first.
+  const staticFirst = url.pathname.startsWith("/icons/") || url.pathname === "/manifest.webmanifest"
+    || (url.pathname.startsWith("/fonts/") && url.pathname.endsWith(".woff2"));
   event.respondWith(staticFirst ? cacheFirst(event, key) : networkFirst(event, key));
 });

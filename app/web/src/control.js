@@ -11,36 +11,69 @@ export const MSG_AUDIO_FRAME = 10;
 export const MSG_INPUT = 13;
 
 const CONTROL_MAGIC = "LMNC";
-const OPUS_IMPORT_URL = "https://esm.sh/opus-decoder@0.7.12";
-
-/** @type {import("opus-decoder").OpusDecoder | null} */
+/**
+ * Opus frames are decoded with the browser's WebCodecs `AudioDecoder`. The
+ * viewer runs under `script-src 'self'`, so it never imports a decoder from a
+ * third-party CDN; browsers without WebCodecs Opus support drop audio frames.
+ *
+ * @type {{ key: string, decoder: AudioDecoder, pending: { resolve: (planes: Float32Array[]) => void, reject: (error: unknown) => void }[] } | null}
+ */
 let opusDecoder = null;
-/** @type {string | null} */
-let opusDecoderKey = null;
-/** @type {Promise<typeof import("opus-decoder")> | null} */
-let opusModulePromise = null;
-
-function loadOpusModule() {
-  if (!opusModulePromise) {
-    opusModulePromise = import(OPUS_IMPORT_URL);
-  }
-  return opusModulePromise;
-}
 
 /**
  * @param {number} sampleRate
  * @param {number} channels
  */
-async function getOpusDecoder(sampleRate, channels) {
+function getOpusDecoder(sampleRate, channels) {
   const key = `${sampleRate}:${channels}`;
-  if (!opusDecoder || opusDecoderKey !== key) {
-    const { OpusDecoder } = await loadOpusModule();
-    opusDecoder?.free?.();
-    opusDecoder = new OpusDecoder({ sampleRate, channels });
-    await opusDecoder.ready;
-    opusDecoderKey = key;
+  if (opusDecoder?.key === key && opusDecoder.decoder.state === "configured") return opusDecoder;
+  if (typeof AudioDecoder !== "function" || typeof EncodedAudioChunk !== "function") {
+    throw new Error("WebCodecs AudioDecoder is unavailable");
   }
-  return opusDecoder;
+  if (opusDecoder && opusDecoder.decoder.state !== "closed") opusDecoder.decoder.close();
+  /** @type {NonNullable<typeof opusDecoder>} */
+  const state = { key, pending: [], decoder: /** @type {any} */ (null) };
+  state.decoder = new AudioDecoder({
+    output(data) {
+      const waiter = state.pending.shift();
+      try {
+        const planes = [];
+        for (let ch = 0; ch < data.numberOfChannels; ch += 1) {
+          const plane = new Float32Array(data.numberOfFrames);
+          data.copyTo(plane, { planeIndex: ch, format: "f32-planar" });
+          planes.push(plane);
+        }
+        waiter?.resolve(planes);
+      } catch (error) {
+        waiter?.reject(error);
+      } finally {
+        data.close();
+      }
+    },
+    error(error) {
+      for (const waiter of state.pending.splice(0)) waiter.reject(error);
+      if (opusDecoder === state) opusDecoder = null;
+    },
+  });
+  state.decoder.configure({ codec: "opus", sampleRate, numberOfChannels: channels });
+  opusDecoder = state;
+  return state;
+}
+
+/**
+ * Decode one Opus packet (every Opus packet is independently decodable).
+ * @param {Uint8Array} bytes
+ * @param {number} sampleRate
+ * @param {number} channels
+ * @param {number} timestampUs
+ * @returns {Promise<Float32Array[]>}
+ */
+function decodeOpus(bytes, sampleRate, channels, timestampUs) {
+  const state = getOpusDecoder(sampleRate, channels);
+  return new Promise((resolve, reject) => {
+    state.pending.push({ resolve, reject });
+    state.decoder.decode(new EncodedAudioChunk({ type: "key", timestamp: timestampUs, data: bytes }));
+  });
 }
 
 /**
@@ -140,13 +173,13 @@ async function decodeAudioPayload(payload) {
   if (!opusBytes.length) return null;
 
   try {
-    const decoder = await getOpusDecoder(sampleRate, channels);
-    const { channelData, samplesDecoded } = decoder.decode(opusBytes);
-    if (!samplesDecoded) return null;
+    const timestampUs = Number(frame.timestamp_us ?? 0);
+    const channelData = await decodeOpus(opusBytes, sampleRate, channels, timestampUs);
+    if (!channelData[0]?.length) return null;
     const pcm = floatChannelsToInt16(channelData, channels);
     return {
       type: "audio_pcm",
-      timestamp_us: Number(frame.timestamp_us ?? 0),
+      timestamp_us: timestampUs,
       sample_rate: sampleRate,
       channels,
       pcm,
