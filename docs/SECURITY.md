@@ -61,6 +61,16 @@ A dedicated native host refreshes its local trust store before admission and che
 
 Direct admission revalidates the exact grant after mutual proof and before session intent or media. Its independent supervisor closes the connection when the admitted credential or permissions change, even with idle controls or a stalled video send. The check interval is one second; an unreadable store keeps only the last successfully read grant for at most five seconds. Another device's unchanged grant remains connected.
 
+## Linux virtual input permission
+
+Decision: on Omarchy/Hyprland, remote keyboard and mouse use a user-writable `/dev/uinput`, granted only by an explicit, administrator-approved `lumina-omarchy setup-input`. The ordinary installer never changes it.
+
+- **Grant.** A udev rule (`/etc/udev/rules.d/70-lumina-uinput.rules`) sets `/dev/uinput` to group `lumina-input`, mode `0660`; `/etc/modules-load.d/lumina-uinput.conf` loads `uinput` at boot; the installing user is added to `lumina-input`. No physical input device (`/dev/input/*`) is granted.
+- **Need.** Wayland compositors, Hyprland included, offer ordinary clients no general way to inject input into other applications. The host creates a kernel virtual keyboard and pointer through `uinput`, which requires write access to `/dev/uinput`.
+- **Risk.** The permission is held by the user account, not by the Lumina host binary. Any process running as that user can synthesize keystrokes and pointer input into the desktop session, including while Lumina is not running. Code already running as the user can read that user's data and drive their session in other ways, so the added capability against a same-user attacker is limited, but it is a real broadening: input injection becomes trivial and remains available after the host stops.
+- **Mitigations.** The grant is opt-in and visible: it requires administrator approval, applies only to the user who ran it, and covers only `/dev/uinput`. Without it, screen sharing still works and remote input stays off. `lumina-omarchy remove` (after asking) deletes the rule, the module file and the `lumina-input` group and re-applies udev rules; declining prints the exact commands instead.
+- **Narrower alternative, not implemented.** A small privileged helper, for example a socket-activated system service that opens `/dev/uinput` and passes the descriptor only to a verified Lumina host process, would keep other same-user programs from injecting input. Lumina does not ship such a helper; it is future work, and until then the group grant above is the accepted trade-off.
+
 ## Credential storage
 
 - Endpoint trust credentials and VNC/RDP passwords are sealed with `SecretCipher`.

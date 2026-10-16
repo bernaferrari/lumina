@@ -34,8 +34,11 @@ lumina-omarchy check
 
 This explicit action asks for administrator approval and adds your desktop user
 to the dedicated `lumina-input` group for `/dev/uinput`. It does not grant access
-to physical input devices or silently broaden permissions. The readiness check
-reads prerequisites; verify actual clicks and typing in a remote session too.
+to physical input devices or silently broaden permissions. It does let any program
+running as your user create virtual keyboards and mice, even while Lumina is not
+running; read [the virtual input trade-off](../omarchy/README.md#virtual-input-permission-what-it-grants-and-why)
+before approving it. The readiness check reads prerequisites; verify actual clicks
+and typing in a remote session too.
 
 See [Omarchy setup](../omarchy/README.md) for menu installation, firewall rules
 and removal, and [release updates](updates.md) for automatic-update behavior.
@@ -46,9 +49,13 @@ and removal, and [release updates](updates.md) for automatic-update behavior.
 - **Menu:** Trigger › Share › Screen, and Setup › Lumina.
 - **Firewall:** UFW rules scoped to private networks and Tailscale when UFW is installed.
 
-`lumina-omarchy remove` removes the bar, menu entries and tagged firewall rules.
-It is not a full host/data uninstall; saved pairings remain. Do not delete sharing
-state unless you intend to forget every device.
+`lumina-omarchy remove` uninstalls Lumina: sharing and the update timer, every
+Lumina user service, the bar and menu entries, the host and updater, the source
+build, and `~/.config/lumina` including this computer's identity and paired devices.
+It lists what it deletes and asks first. `--keep-pairings` keeps the identity and
+paired devices; `--yes` skips the questions. Firewall rules and the virtual input
+permission need administrator approval and are asked about separately. See
+[Remove](../omarchy/README.md#remove).
 
 ## Desktop sharing from the app or command line
 
@@ -171,8 +178,9 @@ It changes no firewall rules; `--probe` explicitly adds one bounded UDP send.
 ## Developer and compatibility paths
 
 Before public release, testers with repository access can opt into source
-installation. This downloads/builds the selected Git branch; it is not an
-acceptance test of a versioned archive:
+installation. This downloads and builds `LUMINA_REF` (a tag, branch or full
+commit; by default the newest `vX.Y.Z` tag, else `main`); it is not an acceptance
+test of a versioned archive:
 
 ```bash
 LUMINA_INSTALL_FROM_SOURCE=1 bash omarchy/install.sh
