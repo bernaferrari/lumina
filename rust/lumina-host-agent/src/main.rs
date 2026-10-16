@@ -1942,7 +1942,19 @@ async fn stream_to_client(
         };
         encrypt_video_packet(&mut encryptor, &mut packet, &[])?;
         if let Some(video) = stream.as_mut() {
-            if !video.send_packet(&packet).await? {
+            // Race the (time-bounded) write against control completion: a
+            // viewer that stops reading must not keep this session and its
+            // viewer slot alive after control has ended.
+            let sent = match session_media::unless_control_ended(
+                &mut control_task,
+                video.send_packet(&packet),
+            )
+            .await
+            {
+                Some(sent) => sent?,
+                None => break,
+            };
+            if !sent {
                 stream_config.request_keyframe();
                 waiting_for_keyframe = true;
                 continue;

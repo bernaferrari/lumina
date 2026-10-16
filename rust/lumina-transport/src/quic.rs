@@ -460,10 +460,18 @@ enum VideoMedia {
     },
 }
 
+/// Longest one reliable video packet write may wait on peer flow control.
+/// A viewer that stops reading would otherwise park the host's video pump
+/// (and with it the session and its viewer slot) for as long as the QUIC
+/// connection stays alive. Generous enough for a large keyframe on a slow
+/// link; on expiry the video stream is reset and the send fails.
+pub const VIDEO_WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+
 pub struct VideoStream {
     media: VideoMedia,
     connection: Connection,
     frame_rate: u32,
+    write_timeout: Duration,
     trace_owner: u64,
     diagnostics: Option<Arc<crate::quic_diagnostics::ConnectionProbe>>,
 }
@@ -538,6 +546,7 @@ impl VideoStream {
             media,
             connection: connection.connection.clone(),
             frame_rate: 60,
+            write_timeout: VIDEO_WRITE_TIMEOUT,
             trace_owner,
             diagnostics: connection.diagnostics.clone(),
         })
@@ -580,6 +589,11 @@ impl VideoStream {
         {
             sender.retry_keyframe_recovery();
         }
+    }
+
+    /// Override [`VIDEO_WRITE_TIMEOUT`] for this stream.
+    pub fn set_write_timeout(&mut self, timeout: Duration) {
+        self.write_timeout = timeout;
     }
 
     pub fn set_frame_rate(&mut self, fps: u32) {
@@ -679,7 +693,21 @@ impl VideoStream {
             }
             VideoMedia::Reliable { send, feedback, .. } => {
                 let span = Span::start(Stage::VideoWrite, self.trace_owner, packet.timestamp_us);
-                let result = send.write_all(&packet.encode()).await;
+                let result =
+                    match time::timeout(self.write_timeout, send.write_all(&packet.encode())).await
+                    {
+                        Ok(result) => result.map_err(|error| error.to_string()),
+                        Err(_) => {
+                            // A partially written packet cannot be resumed: reset
+                            // the stream so the viewer observes a terminal error
+                            // instead of a truncated record.
+                            let _ = send.reset(1u32.into());
+                            Err(format!(
+                                "video write stalled for over {:?}: the viewer stopped reading",
+                                self.write_timeout
+                            ))
+                        }
+                    };
                 if span.exceeds(Duration::from_millis(40)) {
                     trace_connection_snapshot(&self.connection, self.trace_owner);
                 }
@@ -696,7 +724,7 @@ impl VideoStream {
                         0,
                     ],
                 );
-                result.map_err(|error| LuminaError::Transport(error.to_string()))?;
+                result.map_err(LuminaError::Transport)?;
                 if !matches!(feedback, crate::video_receipts::Feedback::Disabled) {
                     feedback.sender()?.sent()?;
                 }
@@ -1673,6 +1701,61 @@ mod outbound_tests {
                 .unwrap()
                 .is_err(),
             "peer must observe terminal reset rather than malformed record reuse"
+        );
+    }
+
+    #[tokio::test]
+    async fn reliable_video_write_to_a_viewer_that_stopped_reading_times_out() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let server = QuicServer::new(QuicConfig {
+            bind_addr: "127.0.0.1:0".parse().unwrap(),
+            ..QuicConfig::default()
+        })
+        .unwrap();
+        // Tiny viewer receive credit: the packet below can never be buffered.
+        let mut transport = tls::transport_config(false, 30_000);
+        Arc::get_mut(&mut transport)
+            .unwrap()
+            .stream_receive_window(1024u32.into())
+            .receive_window(2048u32.into());
+        let address = server.local_addr().unwrap();
+        let mut endpoint = quinn::Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
+        endpoint.set_default_client_config(
+            tls::client_config_from_cert_with_transport(&server.identity().cert(), transport)
+                .unwrap(),
+        );
+        let (host, viewer) = tokio::join!(
+            server.accept(),
+            endpoint.connect(address, "lumina.local").unwrap()
+        );
+        let host = host.unwrap();
+        // The viewer keeps its connection alive but never reads video.
+        let _viewer = viewer.unwrap();
+        let mut video = host.open_video_stream().await.unwrap();
+        video.set_write_timeout(Duration::from_millis(200));
+        let started = std::time::Instant::now();
+        let result = time::timeout(
+            Duration::from_secs(5),
+            video.send_packet(&VideoPacket {
+                timestamp_us: 1,
+                width: 16,
+                height: 16,
+                keyframe: true,
+                encrypted: false,
+                payload: vec![7; 256 * 1024],
+            }),
+        )
+        .await
+        .expect("a stalled video write must not hang past its write timeout");
+        let error = result.expect_err("stalled write must fail");
+        assert!(
+            error.to_string().contains("stopped reading"),
+            "unexpected error: {error}"
+        );
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(
+            !host.is_closed(),
+            "the timeout fails the video stream, not the whole connection"
         );
     }
 

@@ -349,6 +349,28 @@ fn handle_lease_command(
 }
 
 /// A session task must not outlive its owner on completion or cancellation.
+/// Drive one media write unless the session's control task ends first.
+///
+/// `None` means control finished (its join outcome is logged) and the caller
+/// must tear the session down; the pending write is dropped. Without this a
+/// viewer that stops reading media could keep a session — and its viewer
+/// slot — alive after control already ended.
+pub(crate) async fn unless_control_ended<T>(
+    control: &mut tokio::task::JoinHandle<()>,
+    send: impl std::future::Future<Output = T>,
+) -> Option<T> {
+    tokio::select! {
+        biased;
+        result = control => {
+            if let Err(error) = result {
+                tracing::warn!("control task ended: {error}");
+            }
+            None
+        }
+        sent = send => Some(sent),
+    }
+}
+
 pub(crate) struct SessionTask(pub(crate) tokio::task::JoinHandle<()>);
 impl Drop for SessionTask {
     fn drop(&mut self) {
@@ -385,6 +407,33 @@ mod tests {
         CompanionAction, CompanionLeaseCommand, CompanionRequest, COMPANION_LEASE_ACQUIRE_ACTION,
         COMPANION_LEASE_RELEASE_ACTION,
     };
+
+    #[tokio::test]
+    async fn parked_media_write_yields_to_control_completion() {
+        let (finish, finished) = tokio::sync::oneshot::channel::<()>();
+        let mut control = tokio::spawn(async move {
+            let _ = finished.await;
+        });
+        // A write to a viewer that never reads: pending forever.
+        let parked = unless_control_ended(&mut control, std::future::pending::<()>());
+        tokio::pin!(parked);
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(30), &mut parked)
+                .await
+                .is_err(),
+            "the write stays pending while control is alive"
+        );
+        finish.send(()).unwrap();
+        let outcome = tokio::time::timeout(std::time::Duration::from_secs(1), parked)
+            .await
+            .expect("control completion must unpark the media write");
+        assert_eq!(outcome, None, "control ended: the caller tears down");
+
+        // A live control task never preempts a completed write.
+        let mut live = tokio::spawn(std::future::pending::<()>());
+        assert_eq!(unless_control_ended(&mut live, async { 7 }).await, Some(7));
+        live.abort();
+    }
 
     #[tokio::test]
     async fn session_task_releases_audio_subscription_on_owner_drop() {
