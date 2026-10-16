@@ -30,3 +30,13 @@ A plain `xcodegen generate` without them still produces a project, but its "Chec
 
 No `UIBackgroundModes` are declared, on purpose. A remote session does not continue in the background: iOS suspends Lumina (remote audio stops with it), the video surface detaches, and the app lock re-engages. Nothing uses `beginBackgroundTask` or `BGTaskScheduler`. Keeping a session alive in the background would need a deliberate design (battery, privacy, and audible content to justify the `audio` mode), and App Review rejects modes an app does not use.
 
+## Shell tests
+
+The Swift shell's own logic lives in `Sources/Shell` without `import Lumina`: the toolbar command names Compose expects, the ARGB accent conversion, the `lumina://` link guard, and the iOS 26 navigation stack. `LuminaShellTests` compiles those files with `Tests/` directly, so it needs neither Gradle nor the Kotlin framework:
+
+```sh
+./scripts/test-ios-shell.sh            # newest available iPhone simulator
+./scripts/test-ios-shell.sh <udid>     # a specific simulator
+```
+
+Navigation stack tests need an iOS 26 or later simulator and are skipped on older runtimes.

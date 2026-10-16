@@ -24,9 +24,12 @@ targets:
     platform: iOS
     sources:
       - path: Sources
+      # Staged by scripts/build-ios-app.sh. Optional so the project (and the
+      # LuminaShellTests scheme) can be generated on a fresh checkout.
       - path: ../build/xcodeNative/compose-resources
         type: folder
         buildPhase: resources
+        optional: true
     preBuildScripts:
       - name: Check version
         basedOnDependencyAnalysis: false
@@ -78,7 +81,30 @@ targets:
       - framework: ../build/xcodeNative/LuminaFfi.framework
         embed: true
         codeSign: true
+  # The Swift shell's own logic (Sources/Shell), tested without Lumina.framework, so it
+  # runs on any simulator in seconds. scripts/test-ios-shell.sh runs it.
+  LuminaShellTests:
+    type: bundle.unit-test
+    platform: iOS
+    # XCTest itself needs iOS 17; LuminaNavigator tests skip below iOS 26.
+    deploymentTarget: '17.0'
+    sources:
+      - path: Sources/Shell
+      - path: Tests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.lumina.ios.shelltests
+        GENERATE_INFOPLIST_FILE: YES
+        OTHER_LDFLAGS: ['$(inherited)']
 schemes:
+  LuminaShellTests:
+    build:
+      targets:
+        LuminaShellTests: [test]
+    test:
+      config: Debug
+      targets:
+        - LuminaShellTests
   LuminaIOS:
     build:
       targets:
