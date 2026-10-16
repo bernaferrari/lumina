@@ -82,20 +82,6 @@ data class ProtocolAdapterContract(val adapter: ProtocolAdapterKind, val support
     }
 
     /**
-     * Execute only an advertised operation. Unsupported operations are rejected
-     * before the callback runs, so a stub or accidental success cannot leak
-     * through as a successful user action.
-     */
-    suspend fun <T> execute(operation: ProtocolAdapterOperation, action: suspend () -> T): Result<T> {
-        if (!supports(operation)) return Result.failure(unsupportedFailure(operation))
-        return try {
-            Result.success(action())
-        } catch (error: Throwable) {
-            Result.failure(error)
-        }
-    }
-
-    /**
      * Apply the same fail-closed rule to an adapter result produced elsewhere.
      * This is useful at boundaries where the underlying engine already owns
      * the call but the result still needs contract validation.
