@@ -1,6 +1,27 @@
 //! Accept a new viewer while reaping prior sessions without canceling a handshake.
+use lumina_transport::source_budget::{BudgetExceeded, SourceBudget};
 use std::future::Future;
 use tokio::task::{JoinError, JoinSet};
+
+/// Connections that have completed TLS but not Lumina authentication
+/// (including an access request waiting up to a minute for the owner).
+pub(crate) const PRE_AUTH_TOTAL: usize = 32;
+/// One source (IPv4 address / IPv6 /64) may hold this many of them.
+pub(crate) const PRE_AUTH_PER_SOURCE: usize = 4;
+
+/// The pre-authentication budget. It is separate from the viewer slots
+/// (`--max-viewers`), which are taken only after authentication succeeds, so
+/// unauthenticated peers can never lock paired devices out.
+pub(crate) fn pre_auth_budget() -> SourceBudget {
+    SourceBudget::new(PRE_AUTH_TOTAL, PRE_AUTH_PER_SOURCE)
+}
+
+pub(crate) fn pre_auth_rejection_reason(exceeded: BudgetExceeded) -> &'static str {
+    match exceeded {
+        BudgetExceeded::Total => "pre_auth_limit",
+        BudgetExceeded::Source => "pre_auth_source_limit",
+    }
+}
 
 pub(crate) async fn accept_while_reaping<F: Future, T: Send + 'static>(
     incoming: F,
@@ -49,6 +70,28 @@ mod tests {
         assert_eq!(result, 42);
         assert_eq!(reaped, 1);
         assert_eq!(polls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn pre_auth_budget_is_per_source_and_separate_from_viewer_slots() {
+        let viewer_slots = std::sync::Arc::new(tokio::sync::Semaphore::new(5));
+        let budget = pre_auth_budget();
+        let attacker: std::net::IpAddr = "203.0.113.9".parse().unwrap();
+        let held: Vec<_> = (0..PRE_AUTH_PER_SOURCE)
+            .map(|_| budget.try_acquire(attacker).unwrap())
+            .collect();
+        assert_eq!(
+            budget.try_acquire(attacker).unwrap_err(),
+            BudgetExceeded::Source
+        );
+        // Stalled unauthenticated peers consumed no viewer slot.
+        assert_eq!(viewer_slots.available_permits(), 5);
+        // A paired device from elsewhere still gets in and authenticates.
+        let paired: std::net::IpAddr = "198.51.100.20".parse().unwrap();
+        assert!(budget.try_acquire(paired).is_ok());
+        assert!(viewer_slots.clone().try_acquire_owned().is_ok());
+        drop(held);
+        assert!(budget.try_acquire(attacker).is_ok());
     }
 
     #[tokio::test]

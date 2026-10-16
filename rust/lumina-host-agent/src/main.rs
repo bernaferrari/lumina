@@ -1346,7 +1346,9 @@ async fn main() -> anyhow::Result<()> {
     // A dead mobile process may take one QUIC idle timeout to disappear. Keep
     // accepting bounded new sessions meanwhile so reopening the app can reconnect.
     let direct_slots = Arc::new(tokio::sync::Semaphore::new(args.max_viewers));
-    let direct_admissions = Arc::new(tokio::sync::Semaphore::new(32));
+    // Unauthenticated connections (handshake, access request) never hold a
+    // viewer slot; they draw from this separate, per-source-capped budget.
+    let direct_admissions = direct_viewers::pre_auth_budget();
     let mut direct_sessions = tokio::task::JoinSet::new();
     loop {
         let connection = direct_viewers::accept_while_reaping(
@@ -1375,10 +1377,16 @@ async fn main() -> anyhow::Result<()> {
             audit::record_connection_rejected(&remote.to_string(), "ip_not_allowed");
             continue;
         }
-        let Ok(admission) = direct_admissions.clone().try_acquire_owned() else {
-            connection.close(0, b"viewer limit reached");
-            audit::record_connection_rejected(&remote.to_string(), "viewer_limit");
-            continue;
+        let admission = match direct_admissions.try_acquire(remote.ip()) {
+            Ok(admission) => admission,
+            Err(exceeded) => {
+                connection.close(0, b"too many pending connections; retry shortly");
+                audit::record_connection_rejected(
+                    &remote.to_string(),
+                    direct_viewers::pre_auth_rejection_reason(exceeded),
+                );
+                continue;
+            }
         };
         let update_guard = match update_guard::UpdateGuard::connection() {
             Ok(guard) => guard,
@@ -1635,7 +1643,7 @@ async fn stream_to_client(
     video_available: bool,
     configured_video_codec: VideoCodec,
     viewer_slots: Arc<tokio::sync::Semaphore>,
-    admission: tokio::sync::OwnedSemaphorePermit,
+    admission: lumina_transport::source_budget::SourcePermit,
 ) -> lumina_core::error::Result<()> {
     let session_start_millis = now_millis();
     // Shared with the control loop: every injected input refreshes this so the
