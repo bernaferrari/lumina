@@ -191,5 +191,5 @@ Report vulnerabilities through the
 [Starfire](rust/lumina-sunshine/NOTICE-STARFIRE),
 [noVNC](app/web/src/vendor/novnc-LICENSE.txt) and the packaged Sparkle framework.
 
-Release changes are recorded in the [changelog](docs/CHANGELOG.md).
+Release changes are recorded in the [changelog](CHANGELOG.md).
 Maintainers use the [release checklist](docs/RELEASE_CHECKLIST.md) before publishing.

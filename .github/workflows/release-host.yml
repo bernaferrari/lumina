@@ -1,6 +1,11 @@
 name: Publish signed Lumina release
 
+# A pushed `vX.Y.Z` tag on a commit already on main publishes that version. The version must
+# equal the committed release metadata and have a dated CHANGELOG.md entry. Manual dispatch
+# from main remains available for re-runs. See docs/DISTRIBUTION.md for the release commands.
 on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
   workflow_dispatch:
     inputs:
       version:
@@ -20,26 +25,65 @@ permissions:
   contents: read
 
 jobs:
-  host:
-    if: github.ref == 'refs/heads/main'
+  prepare:
+    name: Resolve and validate the release
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
-    container: archlinux:base-devel
-    timeout-minutes: 60
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      include_macos: ${{ steps.version.outputs.include_macos }}
     steps:
-      - name: Install build dependencies
-        run: pacman -Syu --noconfirm --needed git curl python openssl clang pkgconf nasm yasm wayland libxcb libxrandr dbus pipewire libvpx opus dav1d alsa-lib mesa libglvnd libva libdrm
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Validate the requested release
+        with:
+          fetch-depth: 0
+      - name: Resolve the version from the tag or the manual input
+        id: version
         env:
-          RELEASE_VERSION: ${{ inputs.version }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_MACOS: ${{ inputs.include_macos }}
+          # Tag-driven releases include macOS only once signing is configured (repository variable).
+          TAG_MACOS: ${{ vars.LUMINA_RELEASE_MACOS }}
         run: |
-          python3 - <<'PY'
-          import os, subprocess, re
-          version = os.environ['RELEASE_VERSION']
-          assert re.fullmatch(r'(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)', version)
-          actual = subprocess.check_output(['bash', 'scripts/release-metadata.sh', '--version-only'], text=True).strip()
-          assert actual == version, 'Commit matching version metadata before publishing'
-          PY
+          set -euo pipefail
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            version="${GITHUB_REF_NAME#v}"
+            include_macos="${TAG_MACOS:-false}"
+          else
+            version="$INPUT_VERSION"
+            include_macos="${INPUT_MACOS:-false}"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "include_macos=$include_macos" >> "$GITHUB_OUTPUT"
+      - name: Require matching metadata and a dated changelog entry
+        env:
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+        run: python3 scripts/check-release-version.py "$RELEASE_VERSION"
+      - name: Require a commit that is already on main
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::Releases are cut only from commits already on main"
+            exit 1
+          fi
+
+  host:
+    needs: prepare
+    runs-on: ubuntu-latest
+    # Pinned by digest. The Arch Linux Archive snapshot below matches the image date, so a
+    # re-run resolves the same packages instead of whatever the mirrors carry that day.
+    # Refresh both together before a release (Docker Hub tag list: base-devel-YYYYMMDD.*).
+    container: archlinux:base-devel-20261011.0.609700@sha256:061679925e5d5028f2df9395d441ce6c4b9accf0157ff3486c06b6962e014ef1
+    timeout-minutes: 60
+    env:
+      ARCH_ARCHIVE_DATE: 2026/10/11
+    steps:
+      - name: Install build dependencies from the pinned archive snapshot
+        run: |
+          echo "Server = https://archive.archlinux.org/repos/${ARCH_ARCHIVE_DATE}/\$repo/os/\$arch" > /etc/pacman.d/mirrorlist
+          pacman -Syu --noconfirm --needed git curl python openssl clang pkgconf nasm yasm wayland libxcb libxrandr dbus pipewire libvpx opus dav1d alsa-lib mesa libglvnd libva libdrm
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@70dec6087f2cb6bab9fbac4da23160afbe848e91 # 1.99.0
       - name: Verify update safety
         run: |
@@ -49,16 +93,32 @@ jobs:
         run: cargo build --manifest-path rust/Cargo.toml --release --locked -j2 -p lumina-host-agent --features linux-software-h264,linux-vaapi
       - name: Package the host
         env:
-          RELEASE_VERSION: ${{ inputs.version }}
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
         run: python3 scripts/publish-update.py package-host --binary rust/target/release/lumina-host-agent --output release-assets --version "$RELEASE_VERSION" --architecture x86_64
+      - name: Install cargo-cyclonedx
+        uses: taiki-e/install-action@14b1c38d0163cfce22b9fd98ec0b9476fc58ba4f # cargo-cyclonedx
+      - name: Generate the host SBOM (CycloneDX, shipped feature set)
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          cargo cyclonedx --manifest-path rust/lumina-host-agent/Cargo.toml \
+            --features linux-software-h264,linux-vaapi \
+            --target x86_64-unknown-linux-gnu --format json --spec-version 1.5 \
+            --override-filename lumina-host-agent.cdx
+          mv rust/lumina-host-agent/lumina-host-agent.cdx.json \
+            "release-assets/lumina-host-linux-x86_64-${RELEASE_VERSION}.cdx.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-host
-          path: release-assets/*.tar.gz
+          path: |
+            release-assets/*.tar.gz
+            release-assets/*.cdx.json
           if-no-files-found: error
 
   macos:
-    if: github.ref == 'refs/heads/main' && inputs.include_macos
+    needs: prepare
+    if: needs.prepare.outputs.include_macos == 'true'
     runs-on: macos-26
     timeout-minutes: 120
     environment: release
@@ -73,7 +133,7 @@ jobs:
           NOTARY_KEY: ${{ secrets.LUMINA_NOTARY_PRIVATE_KEY }}
           NOTARY_KEY_ID: ${{ secrets.LUMINA_NOTARY_KEY_ID }}
           NOTARY_ISSUER_ID: ${{ secrets.LUMINA_NOTARY_ISSUER_ID }}
-          RELEASE_VERSION: ${{ inputs.version }}
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           python3 - <<'PY'
           import base64, os, pathlib, secrets, subprocess
@@ -126,7 +186,7 @@ jobs:
           ./scripts/package-desktop.sh
       - name: Notarize and verify the exact published package
         env:
-          RELEASE_VERSION: ${{ inputs.version }}
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
           TEAM_ID: ${{ secrets.LUMINA_MACOS_TEAM_ID }}
         run: |
           python3 - <<'PY'
@@ -151,12 +211,16 @@ jobs:
         run: security delete-keychain "$RUNNER_TEMP/lumina-release.keychain-db" || true
 
   publish:
-    needs: [host, macos]
+    needs: [prepare, host, macos]
     if: always() && needs.host.result == 'success' && (needs.macos.result == 'skipped' || needs.macos.result == 'success')
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     environment: release
     permissions:
       contents: write
+      # Build provenance and SBOM attestations are signed through GitHub's OIDC token.
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -164,7 +228,7 @@ jobs:
           name: linux-host
           path: release-assets
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: inputs.include_macos
+        if: needs.prepare.outputs.include_macos == 'true'
         with:
           name: macos-app
           path: release-assets
@@ -175,7 +239,7 @@ jobs:
           python3 scripts/fetch-previous-appcast.py --repository "$GITHUB_REPOSITORY" --output previous-feed
       - name: Sign release metadata
         env:
-          RELEASE_VERSION: ${{ inputs.version }}
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
           UPDATE_SIGNING_KEY: ${{ secrets.LUMINA_UPDATE_PRIVATE_KEY }}
         run: |
           python3 - <<'PY'
@@ -199,9 +263,30 @@ jobs:
                   args += ['--previous-appcast', str(previous)]
               subprocess.run(args, check=True)
           PY
+      - name: Attest build provenance for the published artifacts
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            release-assets/*.tar.gz
+            release-assets/*.dmg
+            release-assets/lumina-update.json
+            release-assets/appcast.xml
+      - name: Attest the host SBOM
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-path: release-assets/lumina-host-linux-*.tar.gz
+          sbom-path: release-assets/lumina-host-linux-x86_64-${{ needs.prepare.outputs.version }}.cdx.json
+      - name: Take the release notes from CHANGELOG.md
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: python3 scripts/check-release-version.py "$RELEASE_VERSION" --notes "$RUNNER_TEMP/notes.md"
       - name: Publish immutable release assets
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_VERSION: ${{ inputs.version }}
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          gh release create "v$RELEASE_VERSION" release-assets/* --target "$GITHUB_SHA" --title "Lumina $RELEASE_VERSION" --generate-notes --latest
+          set -euo pipefail
+          target=(--target "$GITHUB_SHA")
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then target=(--verify-tag); fi
+          gh release create "v$RELEASE_VERSION" release-assets/* "${target[@]}" \
+            --title "Lumina $RELEASE_VERSION" --notes-file "$RUNNER_TEMP/notes.md" --latest
