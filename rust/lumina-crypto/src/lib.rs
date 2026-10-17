@@ -28,6 +28,6 @@ pub use keys::{
     ROLE_SERVER,
 };
 pub use session::{
-    cert_fingerprint, cert_fingerprint_hex, decrypt_video_packet, decrypt_video_packet_unordered,
+    cert_fingerprint, cert_fingerprint_hex, decrypt_video_packet, decrypt_video_packet_unordered, sha256,
     encrypt_video_packet,
 };

@@ -321,14 +321,27 @@ fn durable_trust_seals_credentials_and_migrates_without_repairing() {
         recovered.active_credentials()[0].credential,
         b"must-not-appear-on-disk"
     );
-    // An old unsealed store is migrated before it is admitted again.
+    // Once a sealed store exists, a plaintext file put in its place is
+    // refused and left alone, even in a fresh process.
+    let sealed = fs::read(&path).unwrap();
     fs::write(&path, serde_json::to_vec(&store.state).unwrap()).unwrap();
-    let migrated = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+    crate::trust_store::forget_revision_anchors();
+    assert!(DeviceTrustStore::load_or_migrate(&path, &identity(), None).is_err());
+    fs::write(&path, &sealed).unwrap();
+    // A store that was never sealed (no anchor anywhere) is still migrated
+    // before it is admitted.
+    let fresh_root = root.join("never-sealed");
+    let fresh_path = fresh_root.join("device-trust.json");
+    fs::create_dir_all(&fresh_root).unwrap();
+    fs::write(&fresh_path, serde_json::to_vec(&store.state).unwrap()).unwrap();
+    let migrated = DeviceTrustStore::load_or_migrate(&fresh_path, &identity(), None).unwrap();
     assert_eq!(
         migrated.active_credentials()[0].credential,
         b"must-not-appear-on-disk"
     );
-    let sealed = fs::read(&path).unwrap();
+    assert!(fs::read(&fresh_path)
+        .unwrap()
+        .starts_with(V3_PREFIX.as_bytes()));
     assert!(sealed.starts_with(V3_PREFIX.as_bytes()));
     assert!(!String::from_utf8_lossy(&sealed).contains("must-not-appear-on-disk"));
     // Losing the wrapping key fails closed and leaves the store intact.
@@ -338,6 +351,61 @@ fn durable_trust_seals_credentials_and_migrates_without_repairing() {
     crate::trust_key::forget_cached_keys();
     assert!(DeviceTrustStore::load_or_migrate(&path, &identity(), None).is_err());
     assert_eq!(fs::read(&path).unwrap(), sealed);
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_store_rolled_back_to_an_earlier_sealed_copy_is_refused() {
+    let root = std::env::temp_dir().join(format!("lumina-trust-rollback-{}", std::process::id()));
+    let path = root.join("device-trust.json");
+    let _ = fs::remove_dir_all(&root);
+    let mut store = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+    store
+        .enroll("phone", "Phone", "phone-secret", &scopes())
+        .unwrap();
+    let before_revocation = fs::read(&path).unwrap();
+    store.revoke("phone").unwrap();
+    let revoked = fs::read(&path).unwrap();
+
+    // The earlier copy is sealed under the same key and decrypts fine, but
+    // it would bring the revoked phone back.
+    fs::write(&path, &before_revocation).unwrap();
+    assert!(DeviceTrustStore::load_or_migrate(&path, &identity(), None).is_err());
+    let live = LiveTrustState::new(
+        {
+            fs::write(&path, &revoked).unwrap();
+            DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap()
+        },
+        None,
+    );
+    fs::write(&path, &before_revocation).unwrap();
+    assert!(live.refresh().is_err(), "the running host refuses it");
+    assert!(live.active_credentials().is_empty());
+    // A fresh process finds the anchor kept with the key.
+    crate::trust_store::forget_revision_anchors();
+    crate::trust_key::forget_cached_keys();
+    let error = DeviceTrustStore::load_or_migrate(&path, &identity(), None)
+        .err()
+        .expect("a restarted host refuses the rolled-back store")
+        .to_string();
+    assert!(error.contains("older"), "{error}");
+    assert_eq!(
+        fs::read(&path).unwrap(),
+        before_revocation,
+        "left untouched"
+    );
+
+    // Moving the store aside and pairing again works, and the old copy
+    // stays refused afterwards.
+    fs::remove_file(&path).unwrap();
+    let mut fresh = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+    assert_eq!(fresh.list().count(), 0);
+    fresh
+        .enroll("laptop", "Laptop", "laptop-secret", &scopes())
+        .unwrap();
+    fs::write(&path, &before_revocation).unwrap();
+    crate::trust_store::forget_revision_anchors();
+    assert!(DeviceTrustStore::load_or_migrate(&path, &identity(), None).is_err());
     let _ = fs::remove_dir_all(root);
 }
 

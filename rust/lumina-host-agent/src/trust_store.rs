@@ -175,9 +175,11 @@ impl DeviceTrustStore {
                         legacy_device(credential.to_owned()),
                     );
                 }
+                // A store that was moved aside starts above its anchor, so
+                // pairing again works and the old file stays refused.
                 let state = TrustState {
                     schema: CURRENT_SCHEMA,
-                    revision: 1,
+                    revision: next_fresh_revision(&path)?,
                     host_certificate_b64: identity,
                     devices,
                 };
@@ -762,12 +764,13 @@ fn read_state_with_recovery_locked(
 ) -> Result<Option<TrustState>> {
     let primary = read_json(path);
     let primary_error = match primary {
-        Ok(Some((state, legacy))) => {
+        Ok(Some((state, format))) => {
             // A structurally complete primary is the committed authority.
             // Identity disagreement is never repaired by an older temp file.
             validate_state(&state)?;
             validate_candidate_identity(&state, expected_identity, allow_unbound)?;
-            if legacy {
+            enforce_revision_anchor(path, &state, format)?;
+            if format == StoreFormat::Legacy {
                 write_state_atomic(path, &state)?;
                 retire_legacy_key(path);
             }
@@ -788,11 +791,12 @@ fn read_state_with_recovery_locked(
         }
     };
     match read_json(&recovery_path(path))? {
-        Some((state, legacy)) => {
+        Some((state, format)) => {
             validate_state(&state)?;
             validate_candidate_identity(&state, expected_identity, allow_unbound)?;
+            enforce_revision_anchor(path, &state, format)?;
             write_state_atomic(path, &state)?;
-            if legacy {
+            if format == StoreFormat::Legacy {
                 retire_legacy_key(path);
             }
             Ok(Some(state))
@@ -864,10 +868,96 @@ fn parse_v3(bytes: &[u8]) -> Option<Result<V3Header<'_>>> {
     Some(parse())
 }
 
+/// How a store file was encoded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StoreFormat {
+    /// v3, sealed under a key held by this source.
+    Sealed(KeySource),
+    /// v2 or plaintext JSON: must be rewritten as v3.
+    Legacy,
+}
+
+/// The highest revision each store has been seen at in this process. Seeded
+/// from the anchor kept with the store's key the first time a store is read.
+fn revision_anchors() -> &'static parking_lot::Mutex<std::collections::HashMap<PathBuf, u64>> {
+    static ANCHORS: std::sync::OnceLock<
+        parking_lot::Mutex<std::collections::HashMap<PathBuf, u64>>,
+    > = std::sync::OnceLock::new();
+    ANCHORS.get_or_init(Default::default)
+}
+
+/// Simulate a fresh process (the anchor must be looked up again).
+#[cfg(test)]
+pub(crate) fn forget_revision_anchors() {
+    revision_anchors().lock().clear();
+}
+
+/// Rollback protection.
+///
+/// Every committed write records its revision as the store's anchor next to
+/// the store's wrapping key (OS secret store or the separate key directory).
+/// A store older than its anchor, or a v2 or plaintext store once an anchor
+/// exists, is refused: replacing the file with an earlier copy, sealed under
+/// the same key or not, cannot bring back a revoked device. A store without
+/// any anchor (written before anchors existed, or never written) is accepted
+/// once and anchored from then on.
+fn enforce_revision_anchor(path: &Path, state: &TrustState, format: StoreFormat) -> Result<()> {
+    let primary = primary_path(path);
+    let mut anchors = revision_anchors().lock();
+    let known = match anchors.get(&primary) {
+        Some(revision) => Some(*revision),
+        None => {
+            let stores = KeyStores::for_store(&primary);
+            match format {
+                StoreFormat::Sealed(source) => stores.load_anchor(source, &primary)?,
+                StoreFormat::Legacy => stores.find_anchor(&primary)?,
+            }
+        }
+    };
+    if let Some(anchor) = known {
+        if format == StoreFormat::Legacy {
+            bail!(
+                "device trust store {} is in an older format than the store this host last \
+                 wrote; refusing it. Restore the current store, or move the file aside and pair \
+                 your devices again.",
+                path.display()
+            );
+        }
+        if state.revision < anchor {
+            bail!(
+                "device trust store {} is older (revision {}) than the last one this host \
+                 wrote (revision {anchor}); refusing a rolled-back store. Restore the current \
+                 store, or move the file aside and pair your devices again.",
+                path.display(),
+                state.revision
+            );
+        }
+    }
+    anchors.insert(primary.clone(), known.unwrap_or(0).max(state.revision));
+    drop(anchors);
+    if let (None, StoreFormat::Sealed(source)) = (known, format) {
+        // First read of a store from before anchors: anchor it now.
+        if let Err(error) =
+            KeyStores::for_store(&primary).store_anchor(source, &primary, state.revision)
+        {
+            tracing::warn!("device trust revision could not be recorded: {error:#}");
+        }
+    }
+    Ok(())
+}
+
+/// The first revision of a newly created store: above any anchor left by a
+/// store that used to live at `path`.
+fn next_fresh_revision(path: &Path) -> Result<u64> {
+    let primary = primary_path(path);
+    let seen = revision_anchors().lock().get(&primary).copied();
+    let stored = KeyStores::for_store(&primary).find_anchor(&primary)?;
+    Ok(seen.max(stored).unwrap_or(0).saturating_add(1))
+}
+
 /// Decode only. Migration and recovery writes occur after validating the
 /// complete candidate and expected host identity under the transaction lock.
-/// The flag is true for formats that must be rewritten (v2, plaintext).
-fn read_json(path: &Path) -> Result<Option<(TrustState, bool)>> {
+fn read_json(path: &Path) -> Result<Option<(TrustState, StoreFormat)>> {
     if !path.exists() {
         return Ok(None);
     }
@@ -890,18 +980,18 @@ fn read_json(path: &Path) -> Result<Option<(TrustState, bool)>> {
         })?;
         Ok(serde_json::from_slice(&plaintext)
             .ok()
-            .map(|state| (state, false)))
+            .map(|state| (state, StoreFormat::Sealed(header.source))))
     } else if let Some(record) = bytes.strip_prefix(b"lumina-trust:v2:") {
         let ciphertext = base64::engine::general_purpose::STANDARD.decode(record)?;
         let key = legacy_trust_key(path)?;
         let plaintext = lumina_crypto::vault::open(&key, &ciphertext)?;
         Ok(serde_json::from_slice(&plaintext)
             .ok()
-            .map(|state| (state, true)))
+            .map(|state| (state, StoreFormat::Legacy)))
     } else {
         Ok(serde_json::from_slice(&bytes)
             .ok()
-            .map(|state| (state, true)))
+            .map(|state| (state, StoreFormat::Legacy)))
     }
 }
 
@@ -962,6 +1052,19 @@ fn write_state_atomic(path: &Path, state: &TrustState) -> Result<()> {
     drop(file);
     fs::rename(&recovery, path)?;
     set_private_file(path)?;
+    // Committed: raise the anchor. A failure here leaves the previous anchor,
+    // which still refuses anything older than it.
+    let primary = primary_path(path);
+    {
+        let mut anchors = revision_anchors().lock();
+        let entry = anchors.entry(primary.clone()).or_insert(0);
+        *entry = (*entry).max(state.revision);
+    }
+    if let Err(error) =
+        KeyStores::for_store(&primary).store_anchor(key.source, &primary, state.revision)
+    {
+        tracing::warn!("device trust revision could not be recorded: {error:#}");
+    }
     Ok(())
 }
 

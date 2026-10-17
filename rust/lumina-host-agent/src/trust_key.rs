@@ -227,6 +227,89 @@ impl KeyStores {
         self.file_dir.join(format!("{id}.key"))
     }
 
+    /// The revision anchor of the store at `store_path` in `source`, if any.
+    ///
+    /// The anchor is the highest revision ever committed for that store. It
+    /// lives with the store's wrapping key, not beside the store, so whoever
+    /// can replace the store file cannot also lower it.
+    pub(crate) fn load_anchor(&self, source: KeySource, store_path: &Path) -> Result<Option<u64>> {
+        let id = anchor_id(store_path);
+        let bytes = match source {
+            KeySource::File => match fs::read(self.anchor_path(&id)) {
+                Ok(bytes) => Some(bytes),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                Err(error) => return Err(error.into()),
+            },
+            os_source if os::SOURCE == Some(os_source) => load_from_os(&id).map_err(|error| {
+                std::io::Error::other(format!(
+                    "{} could not provide the device trust revision ({error:#}); unlock it and retry",
+                    os_source.describe()
+                ))
+            })?,
+            _ => None,
+        };
+        bytes.map(|bytes| decode_anchor(&bytes)).transpose()
+    }
+
+    /// The anchor in any store this host could have written it to: the OS
+    /// secret store (when preferred) and the file directory. Used to decide
+    /// whether a store in a pre-v3 format may still be migrated.
+    pub(crate) fn find_anchor(&self, store_path: &Path) -> Result<Option<u64>> {
+        let mut found = self.load_anchor(KeySource::File, store_path)?;
+        if let (true, Some(source)) = (self.prefer_os, os::SOURCE) {
+            if let Ok(Some(revision)) = self.load_anchor(source, store_path) {
+                found = Some(found.map_or(revision, |known| known.max(revision)));
+            }
+        }
+        Ok(found)
+    }
+
+    /// Record `revision` as the store's anchor in `source`.
+    pub(crate) fn store_anchor(
+        &self,
+        source: KeySource,
+        store_path: &Path,
+        revision: u64,
+    ) -> Result<()> {
+        let id = anchor_id(store_path);
+        let bytes = encode_anchor(revision);
+        match source {
+            KeySource::File => {
+                fs::create_dir_all(&self.file_dir)?;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    fs::set_permissions(&self.file_dir, fs::Permissions::from_mode(0o700))?;
+                }
+                let path = self.anchor_path(&id);
+                let staging = path.with_extension("anchor.tmp");
+                let _ = fs::remove_file(&staging);
+                let mut options = OpenOptions::new();
+                options.write(true).create_new(true);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::OpenOptionsExt;
+                    options.mode(0o600);
+                }
+                let mut file = options.open(&staging)?;
+                file.write_all(&bytes)?;
+                file.sync_all()?;
+                drop(file);
+                fs::rename(&staging, &path)?;
+                Ok(())
+            }
+            os_source if os::SOURCE == Some(os_source) => store_in_os(&id, &bytes),
+            other => bail!(
+                "the device trust revision cannot be kept in {}",
+                other.describe()
+            ),
+        }
+    }
+
+    fn anchor_path(&self, id: &str) -> PathBuf {
+        self.file_dir.join(format!("{id}.anchor"))
+    }
+
     fn store_file(&self, id: &str, bytes: &[u8; KEY_LEN]) -> Result<()> {
         fs::create_dir_all(&self.file_dir)?;
         #[cfg(unix)]
@@ -271,6 +354,40 @@ fn cache() -> &'static Cache {
 #[cfg(test)]
 pub(crate) fn forget_cached_keys() {
     cache().lock().clear();
+}
+
+const ANCHOR_MAGIC: &[u8; 4] = b"LTA1";
+
+/// The secret-store name of a store's revision anchor: derived from the
+/// store's absolute path, and distinct from every 32-hex key id.
+fn anchor_id(store_path: &Path) -> String {
+    let absolute = store_path
+        .parent()
+        .and_then(|parent| fs::canonicalize(parent).ok())
+        .and_then(|parent| store_path.file_name().map(|name| parent.join(name)))
+        .unwrap_or_else(|| store_path.to_owned());
+    let digest = lumina_crypto::sha256(absolute.to_string_lossy().as_bytes());
+    let hex: String = digest[..16]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    format!("anchor-{hex}")
+}
+
+fn encode_anchor(revision: u64) -> [u8; KEY_LEN] {
+    let mut bytes = [0u8; KEY_LEN];
+    bytes[..4].copy_from_slice(ANCHOR_MAGIC);
+    bytes[4..12].copy_from_slice(&revision.to_le_bytes());
+    bytes
+}
+
+fn decode_anchor(bytes: &[u8]) -> Result<u64> {
+    if bytes.len() != KEY_LEN || &bytes[..4] != ANCHOR_MAGIC {
+        bail!("the device trust revision record is corrupt");
+    }
+    Ok(u64::from_le_bytes(
+        bytes[4..12].try_into().expect("8 bytes"),
+    ))
 }
 
 pub(crate) fn valid_id(id: &str) -> bool {
