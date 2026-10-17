@@ -24,6 +24,9 @@ import com.lumina.engine.protocol.FileTransferProgress
 import com.lumina.engine.protocol.FileTransferState
 import com.lumina.engine.protocol.TransferDirection
 import com.lumina.ui.theme.LuminaTheme
+import com.lumina.ui.viewmodel.SessionConnectionState
+import com.lumina.ui.viewmodel.SessionInputState
+import com.lumina.ui.viewmodel.SessionTransferState
 import com.lumina.ui.viewmodel.SessionUiState
 import com.lumina.ui.viewmodel.formatFileTransferProgress
 import com.lumina.ui.viewmodel.interruptFileTransfers
@@ -46,13 +49,17 @@ class SessionFileTransfersTest {
             receivedFileToken = null,
         ),
     ) {
-        val finishing = state.fileTransfers.single()
+        val finishing = state.transfers.fileTransfers.single()
         state = state.copy(
-            connectionStatus = ConnectionStatus.RECONNECTING,
-            fileTransfers = interruptFileTransfers(state.fileTransfers),
+            connection = state.connection.copy(
+                connectionStatus = ConnectionStatus.RECONNECTING,
+            ),
+            transfers = state.transfers.copy(
+                fileTransfers = interruptFileTransfers(state.transfers.fileTransfers),
+            ),
         )
         draw()
-        assertEquals(finishing, state.fileTransfers.single())
+        assertEquals(finishing, state.transfers.fileTransfers.single())
         assertTrue(formatFileTransferProgress(finishing).contains("Finishing download"))
         assertTrue(buttons("Cancel").isEmpty())
         assertTrue(buttons("Save file…").isEmpty())
@@ -64,14 +71,20 @@ class SessionFileTransfersTest {
     fun failedLocalSavingCanBeRetriedFromTheRealTrayOfflineWithoutRemotePermissionOrAFolderReveal() {
         var state by mutableStateOf(
             SessionUiState(
-                connectionStatus = ConnectionStatus.DISCONNECTED,
-                permissions = SessionPermissions(canFileTransfer = false),
-                fileTransfers = listOf(
-                    active().copy(
-                        direction = TransferDirection.DOWNLOAD,
-                        state = FileTransferState.SavingReceivedFile,
-                        error = FileTransferFailure.WriteFailed,
-                        canCancel = false,
+                connection = SessionConnectionState(
+                    connectionStatus = ConnectionStatus.DISCONNECTED,
+                ),
+                input = SessionInputState(
+                    permissions = SessionPermissions(canFileTransfer = false),
+                ),
+                transfers = SessionTransferState(
+                    fileTransfers = listOf(
+                        active().copy(
+                            direction = TransferDirection.DOWNLOAD,
+                            state = FileTransferState.SavingReceivedFile,
+                            error = FileTransferFailure.WriteFailed,
+                            canCancel = false,
+                        ),
                     ),
                 ),
             ),
@@ -81,7 +94,9 @@ class SessionFileTransfersTest {
         val scene = ImageComposeScene(640, 480, Density(1f)) {
             LuminaTheme {
                 SessionFileTransferTray(
-                    state = state,
+                    transfers = state.transfers,
+                    connection = state.connection,
+                    input = state.input,
                     expanded = true,
                     onExpandedChange = {},
                     onCancel = { forbidden += "cancel:$it" },
@@ -131,8 +146,12 @@ class SessionFileTransfersTest {
             draw()
             assertEquals(1, localRetries)
             assertTrue(forbidden.isEmpty(), "Local saving cannot start another remote transfer or discard accepted bytes")
-            assertEquals(FileTransferState.SavingReceivedFile, state.fileTransfers.single().state, "A request is not completion")
-            state = state.copy(fileTransfers = state.fileTransfers.map { it.copy(error = null) })
+            assertEquals(FileTransferState.SavingReceivedFile, state.transfers.fileTransfers.single().state, "A request is not completion")
+            state = state.copy(
+                transfers = state.transfers.copy(
+                    fileTransfers = state.transfers.fileTransfers.map { it.copy(error = null) },
+                ),
+            )
             draw()
             assertTrue(
                 dialogNodes().any {
@@ -170,20 +189,30 @@ class SessionFileTransfersTest {
     @Test
     fun exportRequiresLocalCompletedDownloadTokenPlatformAndWorksOffline() = fixture(active()) {
         assertTrue(buttons("Save file…").isEmpty())
-        state = state.copy(fileTransfers = listOf(active().copy(state = FileTransferState.Completed)))
+        state = state.copy(
+            transfers = state.transfers.copy(
+                fileTransfers = listOf(active().copy(state = FileTransferState.Completed)),
+            ),
+        )
         draw()
         assertTrue(buttons("Save file…").isEmpty())
         state =
             state.copy(
-                fileTransfers = listOf(
-                    active().copy(
-                        direction = TransferDirection.DOWNLOAD,
-                        state = FileTransferState.Completed,
-                        receivedFileToken = "received-0000000000000001",
+                connection = state.connection.copy(
+                    connectionStatus = ConnectionStatus.RECONNECTING,
+                ),
+                input = state.input.copy(
+                    permissions = SessionPermissions(canFileTransfer = false),
+                ),
+                transfers = state.transfers.copy(
+                    fileTransfers = listOf(
+                        active().copy(
+                            direction = TransferDirection.DOWNLOAD,
+                            state = FileTransferState.Completed,
+                            receivedFileToken = "received-0000000000000001",
+                        ),
                     ),
                 ),
-                connectionStatus = ConnectionStatus.RECONNECTING,
-                permissions = SessionPermissions(canFileTransfer = false),
             )
         draw()
         assertFalse(button("Save file…").config.contains(SemanticsProperties.Disabled))
@@ -202,7 +231,7 @@ class SessionFileTransfersTest {
         tap(button("Open received folder"))
         assertEquals(1, receivedFolderReveals)
         assertTrue(dismissals.isEmpty())
-        assertEquals(FileTransferState.Completed, state.fileTransfers.single().state)
+        assertEquals(FileTransferState.Completed, state.transfers.fileTransfers.single().state)
     }
 
     @Test
@@ -211,16 +240,28 @@ class SessionFileTransfersTest {
     ) {
         assertTrue(buttons("Open received folder").isEmpty())
         for (terminal in listOf(FileTransferState.Failed, FileTransferState.Cancelled, FileTransferState.Interrupted)) {
-            state = state.copy(fileTransfers = listOf(active().copy(direction = TransferDirection.DOWNLOAD, state = terminal)))
+            state = state.copy(
+                transfers = state.transfers.copy(
+                    fileTransfers = listOf(active().copy(direction = TransferDirection.DOWNLOAD, state = terminal)),
+                ),
+            )
             draw()
             assertTrue(buttons("Open received folder").isEmpty())
         }
-        state = state.copy(fileTransfers = listOf(active().copy(state = FileTransferState.Completed)))
+        state = state.copy(
+            transfers = state.transfers.copy(
+                fileTransfers = listOf(active().copy(state = FileTransferState.Completed)),
+            ),
+        )
         draw()
         assertTrue(buttons("Open received folder").isEmpty(), "Completed uploads are on the other computer")
         receivedFolderSupported = false
         state =
-            state.copy(fileTransfers = listOf(active().copy(direction = TransferDirection.DOWNLOAD, state = FileTransferState.Completed)))
+            state.copy(
+                transfers = state.transfers.copy(
+                    fileTransfers = listOf(active().copy(direction = TransferDirection.DOWNLOAD, state = FileTransferState.Completed)),
+                ),
+            )
         draw()
         assertTrue(buttons("Open received folder").isEmpty(), "Unsupported platforms must not advertise a dead action")
         assertEquals(0, receivedFolderReveals)
@@ -230,7 +271,7 @@ class SessionFileTransfersTest {
     fun cancelRequestsOwnedTransferOnceAndDisablesWhileStopping() = fixture(active(canCancel = true)) {
         tap(button("Cancel"))
         assertEquals(listOf("transfer-1"), cancellations)
-        assertEquals(FileTransferState.Cancelling, state.fileTransfers.single().state)
+        assertEquals(FileTransferState.Cancelling, state.transfers.fileTransfers.single().state)
         val stopping = button("Cancel")
         assertTrue(stopping.config.contains(SemanticsProperties.Disabled))
         tap(stopping)
@@ -253,7 +294,7 @@ class SessionFileTransfersTest {
         tap(button("Try again"))
         assertEquals(1, uploadRetries)
         assertEquals(0, downloadRetries)
-        assertEquals(FileTransferState.Failed, state.fileTransfers.single().state)
+        assertEquals(FileTransferState.Failed, state.transfers.fileTransfers.single().state)
         assertTrue(dismissals.isEmpty())
         assertTrue(texts().any { it.contains("Couldn’t read this file") })
         assertTrue(buttons("Cancel").isEmpty())
@@ -266,18 +307,22 @@ class SessionFileTransfersTest {
         tap(button("Try again"))
         assertEquals(0, uploadRetries)
         assertEquals(1, downloadRetries)
-        assertEquals(FileTransferState.Interrupted, state.fileTransfers.single().state)
+        assertEquals(FileTransferState.Interrupted, state.transfers.fileTransfers.single().state)
         assertTrue(dismissals.isEmpty())
     }
 
     @Test
     fun disconnectedFailureCanBeDismissedButCannotRetry() = fixture(failed(TransferDirection.UPLOAD)) {
-        state = state.copy(connectionStatus = ConnectionStatus.DISCONNECTED)
+        state = state.copy(
+            connection = state.connection.copy(
+                connectionStatus = ConnectionStatus.DISCONNECTED,
+            ),
+        )
         draw()
         assertTrue(buttons("Try again").isEmpty())
         tap(dismissButtons().single())
         assertEquals(listOf("transfer-1"), dismissals)
-        assertTrue(state.fileTransfers.isEmpty())
+        assertTrue(state.transfers.fileTransfers.isEmpty())
         assertEquals(0, uploadRetries)
         assertEquals(0, downloadRetries)
     }
@@ -289,16 +334,24 @@ class SessionFileTransfersTest {
         assertTrue(texts().any { it.contains("100%") })
         assertFalse(texts().any { it.contains("Complete") })
         assertTrue(dismissButtons().isEmpty())
-        state = state.copy(fileTransfers = state.fileTransfers.map { it.copy(state = FileTransferState.WaitingForReceiver) })
+        state = state.copy(
+            transfers = state.transfers.copy(
+                fileTransfers = state.transfers.fileTransfers.map { it.copy(state = FileTransferState.WaitingForReceiver) },
+            ),
+        )
         draw()
         assertTrue("Finishing notes.txt…" in texts())
         assertTrue(dismissButtons().isEmpty())
-        state = state.copy(fileTransfers = state.fileTransfers.map { it.copy(state = FileTransferState.Completed) })
+        state = state.copy(
+            transfers = state.transfers.copy(
+                fileTransfers = state.transfers.fileTransfers.map { it.copy(state = FileTransferState.Completed) },
+            ),
+        )
         draw()
         assertTrue("notes.txt · Complete" in texts())
         tap(dismissButtons().single())
         assertEquals(listOf("transfer-1"), dismissals)
-        assertTrue(state.fileTransfers.isEmpty())
+        assertTrue(state.transfers.fileTransfers.isEmpty())
     }
 
     @Test
@@ -306,9 +359,11 @@ class SessionFileTransfersTest {
         failed(TransferDirection.UPLOAD).copy(transferId = "failed-file"),
     ) {
         state = state.copy(
-            fileTransfers = listOf(
-                active().copy(transferId = "completed-file", state = FileTransferState.Completed, fileName = "complete.txt"),
-                state.fileTransfers.single(),
+            transfers = state.transfers.copy(
+                fileTransfers = listOf(
+                    active().copy(transferId = "completed-file", state = FileTransferState.Completed, fileName = "complete.txt"),
+                    state.transfers.fileTransfers.single(),
+                ),
             ),
         )
         draw()
@@ -316,7 +371,7 @@ class SessionFileTransfersTest {
         assertEquals(2, dismissButtons.size)
         tap(dismissButtons.maxBy { it.boundsInRoot.center.y })
         assertEquals(listOf("failed-file"), dismissals)
-        assertEquals(listOf("completed-file"), state.fileTransfers.map { it.transferId })
+        assertEquals(listOf("completed-file"), state.transfers.fileTransfers.map { it.transferId })
         assertTrue("complete.txt · Complete" in texts())
     }
 
@@ -376,7 +431,14 @@ class SessionFileTransfersTest {
 
     private class Fixture(transfer: FileTransferProgress, width: Int, height: Int, fontScale: Float) {
         var state by mutableStateOf(
-            SessionUiState(connectionStatus = ConnectionStatus.CONNECTED, fileTransfers = listOf(transfer)),
+            SessionUiState(
+                connection = SessionConnectionState(
+                    connectionStatus = ConnectionStatus.CONNECTED,
+                ),
+                transfers = SessionTransferState(
+                    fileTransfers = listOf(transfer),
+                ),
+            ),
         )
         val cancellations = mutableListOf<String>()
         val dismissals = mutableListOf<String>()
@@ -390,25 +452,37 @@ class SessionFileTransfersTest {
             LuminaTheme {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                     SessionFileTransfers(
-                        state = state,
+                        transfers = state.transfers,
+                        connection = state.connection,
+                        input = state.input,
                         onCancel = { id ->
                             cancellations += id
                             state = state.copy(
-                                fileTransfers = state.fileTransfers.map {
-                                    if (it.transferId == id) it.copy(state = FileTransferState.Cancelling) else it
-                                },
+                                transfers = state.transfers.copy(
+                                    fileTransfers = state.transfers.fileTransfers.map {
+                                        if (it.transferId == id) it.copy(state = FileTransferState.Cancelling) else it
+                                    },
+                                ),
                             )
                         },
                         onRetryUpload = { uploadRetries++ },
                         onRetryDownload = { downloadRetries++ },
                         onDismiss = { id ->
                             dismissals += id
-                            state = state.copy(fileTransfers = state.fileTransfers.filterNot { it.transferId == id })
+                            state = state.copy(
+                                transfers = state.transfers.copy(
+                                    fileTransfers = state.transfers.fileTransfers.filterNot { it.transferId == id },
+                                ),
+                            )
                         },
                         onExportReceivedFile = if (exportSupported) {
                             { token ->
                                 exportedTokens += token
-                                state = state.copy(exportingReceivedFileTokens = state.exportingReceivedFileTokens + token)
+                                state = state.copy(
+                                    transfers = state.transfers.copy(
+                                        exportingReceivedFileTokens = state.transfers.exportingReceivedFileTokens + token,
+                                    ),
+                                )
                             }
                         } else {
                             null

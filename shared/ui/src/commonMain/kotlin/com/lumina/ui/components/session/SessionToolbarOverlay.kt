@@ -63,7 +63,9 @@ import com.lumina.ui.components.sessionStatusHint
 import com.lumina.ui.platform.prefersOnScreenKeyboard
 import com.lumina.ui.res.*
 import com.lumina.ui.theme.LuminaExpressiveMotion
-import com.lumina.ui.viewmodel.SessionUiState
+import com.lumina.ui.viewmodel.SessionConnectionState
+import com.lumina.ui.viewmodel.SessionInputState
+import com.lumina.ui.viewmodel.SessionTransferState
 import com.lumina.ui.viewmodel.SessionViewModel
 import com.lumina.ui.viewmodel.formatFileTransferProgress
 import org.jetbrains.compose.resources.stringResource
@@ -256,41 +258,45 @@ internal fun SessionErrorOverlay(message: String, onRetry: () -> Unit, onLeave: 
 /** The floating session toolbar, with its enter/exit animation. */
 @Composable
 internal fun SessionFloatingToolbar(
-    state: SessionUiState,
     viewModel: SessionViewModel,
     pickFile: () -> Unit,
     developerMode: Boolean = false,
     placement: com.lumina.ui.components.SessionToolbarPlacement = com.lumina.ui.components.SessionToolbarPlacement.Dock,
     modifier: Modifier = Modifier,
 ) {
+    val connection by viewModel.connectionState.collectAsState()
+    val input by viewModel.inputState.collectAsState()
+    val display by viewModel.displayState.collectAsState()
+    val media by viewModel.mediaState.collectAsState()
+    val tools by viewModel.toolsState.collectAsState()
     val spatialSpec = LuminaExpressiveMotion.defaultSpatialSpec<IntOffset>()
     val effectsSpec = LuminaExpressiveMotion.defaultEffectsSpec<Float>()
-    val connected = state.connectionStatus == ConnectionStatus.CONNECTED
+    val connected = connection.connectionStatus == ConnectionStatus.CONNECTED
     val fileTransferReason = sessionControlUnavailableReason(
         connected,
-        SessionPermissionPolicy.checkFileTransfer(state.permissions),
+        SessionPermissionPolicy.checkFileTransfer(input.permissions),
     )
     val clipboardReason = sessionControlUnavailableReason(
         connected,
-        SessionPermissionPolicy.checkClipboard(state.permissions),
+        SessionPermissionPolicy.checkClipboard(input.permissions),
     )
     val inputReason = sessionControlUnavailableReason(
         connected,
-        SessionPermissionPolicy.checkInput(state.permissions),
+        SessionPermissionPolicy.checkInput(input.permissions),
     )
     val screenshotReason = when {
         !connected -> "Session is not connected."
-        state.screenshotBusy -> "A screenshot is already being captured."
+        media.screenshotBusy -> "A screenshot is already being captured."
         else -> null
     }
     val keyboardSupported = prefersOnScreenKeyboard
     val keyboardEnabled = keyboardSupported && inputReason == null
-    val touchBarEnabled = state.macVncTarget && inputReason == null
+    val touchBarEnabled = connection.macVncTarget && inputReason == null
     var powerMenuVisible by remember { mutableStateOf(false) }
     var transferDialogVisible by remember { mutableStateOf(false) }
     var pendingPowerAction by remember { mutableStateOf<PowerAction?>(null) }
     AnimatedVisibility(
-        visible = state.toolbarVisible && connected,
+        visible = display.toolbarVisible && connected,
         enter = slideInVertically(spatialSpec) { it / 2 } + fadeIn(effectsSpec),
         exit = slideOutVertically(spatialSpec) { it / 2 } + fadeOut(effectsSpec),
         modifier = modifier,
@@ -299,7 +305,7 @@ internal fun SessionFloatingToolbar(
             onDisconnect = { viewModel.disconnect() },
             onCycleDisplay = { viewModel.cycleDisplay() },
             onToggleViewport = { viewModel.toggleViewportPresetBar() },
-            displayCount = state.displays.size,
+            displayCount = display.displays.size,
             onClipboard = { viewModel.sendFromClipboard() },
             onRemoteFinder = { viewModel.openRemoteFinder() },
             onFileTransfer = pickFile,
@@ -326,21 +332,21 @@ internal fun SessionFloatingToolbar(
                 stringResource(Res.string.session_paste_now)
             },
             onToggleCollab = { viewModel.toggleCollaboration() },
-            audioSupported = state.audioSupported,
+            audioSupported = media.audioSupported,
             onToggleAudio = { viewModel.toggleAudio() },
-            recordingSupported = state.recordingSupported,
-            recordingEnabled = state.recordingEnabled,
+            recordingSupported = media.recordingSupported,
+            recordingEnabled = media.recordingEnabled,
             onToggleRecording = { viewModel.toggleRecording() },
             onToggleWatchOnly = { viewModel.toggleWatchOnlyMode() },
             onTogglePointerMode = { viewModel.togglePointerMode() },
-            pointerMode = state.pointerMode,
-            collaborationSupported = state.collaborationSupported,
-            collaborationEnabled = state.collaborationEnabled,
-            audioEnabled = state.audioEnabled,
-            watchOnlyMode = state.watchOnlyMode,
-            browserScreenViewOnly = state.browserScreenViewOnly,
-            viewportBarVisible = state.viewportPresetBarVisible,
-            keyboardVisible = state.keyboardSheetVisible,
+            pointerMode = input.pointerMode,
+            collaborationSupported = media.collaborationSupported,
+            collaborationEnabled = media.collaborationEnabled,
+            audioEnabled = media.audioEnabled,
+            watchOnlyMode = input.watchOnlyMode,
+            browserScreenViewOnly = connection.browserScreenViewOnly,
+            viewportBarVisible = display.viewportPresetBarVisible,
+            keyboardVisible = input.keyboardSheetVisible,
             onToggleKeyboard =
             if (keyboardSupported && keyboardEnabled) {
                 { viewModel.toggleKeyboardSheet() }
@@ -350,10 +356,10 @@ internal fun SessionFloatingToolbar(
             keyboardSupported = keyboardSupported,
             keyboardEnabled = keyboardEnabled,
             keyboardDisabledReason = inputReason ?: "On-screen keyboard is unavailable on this device.",
-            touchBarSupported = state.macVncTarget,
-            touchBarVisible = state.touchBarSheetVisible,
+            touchBarSupported = connection.macVncTarget,
+            touchBarVisible = input.touchBarSheetVisible,
             onToggleTouchBar =
-            if (state.macVncTarget && touchBarEnabled) {
+            if (connection.macVncTarget && touchBarEnabled) {
                 { viewModel.toggleTouchBarSheet() }
             } else {
                 null
@@ -361,24 +367,24 @@ internal fun SessionFloatingToolbar(
             touchBarEnabled = touchBarEnabled,
             touchBarDisabledReason = inputReason ?: "Touch Bar is unavailable for this session.",
             onChat = { viewModel.toggleChat() },
-            chatVisible = state.chatVisible,
+            chatVisible = tools.chatVisible,
             onScreenshot = { viewModel.takeScreenshot() },
             screenshotEnabled = screenshotReason == null,
             screenshotDisabledReason = screenshotReason,
             onToggleAnnotation = { viewModel.toggleAnnotationMode() },
-            annotationMode = state.annotationMode,
+            annotationMode = input.annotationMode,
             onSwitchSides = { viewModel.switchSides() },
             onToggleReverseScroll = { viewModel.toggleReverseScroll() },
-            reverseScroll = state.reverseScroll,
+            reverseScroll = input.reverseScroll,
             onTunnels = { viewModel.toggleTunnelSheet() },
             powerActionsSupported =
-            !state.isVncSession &&
-                !state.isRdpSession &&
-                state.permissions.allowPowerActions,
+            !connection.isVncSession &&
+                !connection.isRdpSession &&
+                input.permissions.allowPowerActions,
             onPower = { powerMenuVisible = true },
             onTransferSession = { transferDialogVisible = true },
             onToggleVpn = { viewModel.toggleVpn() },
-            vpnActive = state.vpnTunnelActive,
+            vpnActive = tools.vpnTunnelActive,
             developerMode = developerMode,
             placement = placement,
         )
@@ -421,17 +427,19 @@ internal fun SessionFloatingToolbar(
  */
 @Composable
 internal fun SessionBottomBar(
-    state: SessionUiState,
     viewModel: SessionViewModel,
     pickFile: () -> Unit,
     developerMode: Boolean = false,
     showDock: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
+    val connection by viewModel.connectionState.collectAsState()
+    val display by viewModel.displayState.collectAsState()
+    val performance by viewModel.performanceState.collectAsState()
     val qualityPreset by viewModel.qualityPreset.collectAsState()
     val adaptiveLevel by viewModel.adaptiveQualityLevel.collectAsState()
     val qualityBarVisible =
-        state.connectionStatus == ConnectionStatus.CONNECTED && state.adaptiveQualityActive && state.viewportPresetBarVisible
+        connection.connectionStatus == ConnectionStatus.CONNECTED && performance.adaptiveQualityActive && display.viewportPresetBarVisible
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -445,16 +453,15 @@ internal fun SessionBottomBar(
         )
 
         LuminaViewportPresetBar(
-            presets = state.availableViewportPresets,
-            selected = state.viewportPreset,
-            visible = state.viewportPresetBarVisible,
+            presets = display.availableViewportPresets,
+            selected = display.viewportPreset,
+            visible = display.viewportPresetBarVisible,
             onSelect = viewModel::selectViewportPreset,
             onCycle = viewModel::cycleViewportPreset,
         )
 
         if (showDock) {
             SessionFloatingToolbar(
-                state = state,
                 viewModel = viewModel,
                 pickFile = pickFile,
                 developerMode = developerMode,
@@ -466,7 +473,9 @@ internal fun SessionBottomBar(
 /** Bounded transfer history; completion comes from the receiver, never from a full meter. */
 @Composable
 internal fun SessionFileTransfers(
-    state: SessionUiState,
+    connection: SessionConnectionState,
+    input: SessionInputState,
+    transfers: SessionTransferState,
     onCancel: (String) -> Unit,
     onRetryUpload: () -> Unit,
     onRetryDownload: () -> Unit,
@@ -478,7 +487,7 @@ internal fun SessionFileTransfers(
 ) {
     LazyColumn(Modifier.widthIn(max = 640.dp).fillMaxWidth().heightIn(max = 240.dp)) {
         if (onShowReceivedFiles != null &&
-            state.fileTransfers.any {
+            transfers.fileTransfers.any {
                 it.direction == TransferDirection.DOWNLOAD && it.state == FileTransferState.Completed
             }
         ) {
@@ -488,7 +497,7 @@ internal fun SessionFileTransfers(
                 }
             }
         }
-        items(state.fileTransfers, key = { it.transferId }) { transfer ->
+        items(transfers.fileTransfers, key = { it.transferId }) { transfer ->
             val savingFailed = transfer.state == FileTransferState.SavingReceivedFile && transfer.error != null
             Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -522,7 +531,7 @@ internal fun SessionFileTransfers(
                         }
                     }
                     if ((transfer.state == FileTransferState.Failed || transfer.state == FileTransferState.Interrupted) &&
-                        state.connectionStatus == ConnectionStatus.CONNECTED
+                        connection.connectionStatus == ConnectionStatus.CONNECTED
                     ) {
                         OmarchyTextButton(
                             onClick = if (transfer.itemKind ==
@@ -537,7 +546,7 @@ internal fun SessionFileTransfers(
                                 onRetryDownload
                             },
                             modifier = Modifier.heightIn(min = 48.dp),
-                            enabled = SessionPermissionPolicy.checkFileTransfer(state.permissions) is PermissionDecision.Allow,
+                            enabled = SessionPermissionPolicy.checkFileTransfer(input.permissions) is PermissionDecision.Allow,
                         ) {
                             Text(
                                 if (transfer.itemKind ==
@@ -558,7 +567,7 @@ internal fun SessionFileTransfers(
                         transfer.state == FileTransferState.Completed &&
                         transfer.direction == TransferDirection.DOWNLOAD
                     ) {
-                        val preparing = token in state.exportingReceivedFileTokens
+                        val preparing = token in transfers.exportingReceivedFileTokens
                         OmarchyTextButton(
                             onClick = { onExportReceivedFile(token) },
                             enabled = !preparing,

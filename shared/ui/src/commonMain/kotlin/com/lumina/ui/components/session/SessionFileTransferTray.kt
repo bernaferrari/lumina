@@ -25,14 +25,18 @@ import com.lumina.ui.components.LuminaDialogFrame
 import com.lumina.ui.components.OmarchyOutlinedButton
 import com.lumina.ui.components.home.OmarchyHomeIcons
 import com.lumina.ui.res.*
-import com.lumina.ui.viewmodel.SessionUiState
+import com.lumina.ui.viewmodel.SessionConnectionState
+import com.lumina.ui.viewmodel.SessionInputState
+import com.lumina.ui.viewmodel.SessionTransferState
 import com.lumina.ui.viewmodel.formatFileTransferProgress
 import org.jetbrains.compose.resources.stringResource
 
 /** A compact history entry; the modal owns transfer actions without resizing the remote picture. */
 @Composable
 internal fun SessionFileTransferTray(
-    state: SessionUiState,
+    transfers: SessionTransferState,
+    connection: SessionConnectionState,
+    input: SessionInputState,
     expanded: Boolean,
     onExpandedChange: (Boolean) -> Unit,
     onCancel: (String) -> Unit,
@@ -47,11 +51,11 @@ internal fun SessionFileTransferTray(
 ) {
     val localizedFileTransfers = stringResource(Res.string.ui_file_transfers_f8257d)
 
-    if (state.fileTransfers.isEmpty()) {
+    if (transfers.fileTransfers.isEmpty()) {
         LaunchedEffect(expanded) { if (expanded) onExpandedChange(false) }
         return
     }
-    val latest = state.fileTransfers.lastOrNull { !it.state.isTerminal } ?: state.fileTransfers.last()
+    val latest = transfers.fileTransfers.lastOrNull { !it.state.isTerminal } ?: transfers.fileTransfers.last()
     val status = formatFileTransferProgress(latest)
     OmarchyOutlinedButton(
         onClick = { onExpandedChange(true) },
@@ -73,7 +77,7 @@ internal fun SessionFileTransferTray(
             )
             Column(Modifier.weight(1f, fill = false)) {
                 Text(
-                    "File transfers · ${state.fileTransfers.size}",
+                    "File transfers · ${transfers.fileTransfers.size}",
                     style = MaterialTheme.typography.labelMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -90,7 +94,9 @@ internal fun SessionFileTransferTray(
             scrollContent = false,
         ) {
             SessionFileTransfers(
-                state = state,
+                connection = connection,
+                input = input,
+                transfers = transfers,
                 onCancel = onCancel,
                 onRetryUpload = onRetryUpload,
                 onRetryDownload = onRetryDownload,

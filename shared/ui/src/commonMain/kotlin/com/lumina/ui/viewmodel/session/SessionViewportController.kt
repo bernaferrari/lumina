@@ -7,11 +7,6 @@ import com.lumina.engine.protocol.VideoFrame
 import com.lumina.eventlog.InteractionLogger
 import com.lumina.ui.viewmodel.SessionSideEffect
 import com.lumina.ui.viewmodel.SessionUiState
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
 import org.orbitmvi.orbit.OrbitContainerHost
 
 /**
@@ -19,62 +14,53 @@ import org.orbitmvi.orbit.OrbitContainerHost
  * [com.lumina.ui.viewmodel.SessionViewModel] so the VM only orchestrates
  * connection lifecycle. The VM remains the single Orbit source of truth for
  * [SessionUiState]; this controller mutates that state through the shared
- * [OrbitContainerHost] reference and exposes its slice as [state].
+ * [OrbitContainerHost] reference; the view model exposes the slice as its own flow.
  */
 class SessionViewportController(
     private val host: OrbitContainerHost<SessionUiState, SessionUiState, SessionSideEffect>,
-    scope: CoroutineScope,
     private val configRepository: ConfigRepository,
     private val interactionLogger: InteractionLogger,
     private val frameProvider: () -> VideoFrame?,
     private val resetPointer: () -> Unit = {},
 ) {
-    /** The viewport / pointer-mode slice of [SessionUiState]. */
-    data class Slice(
-        val viewportPreset: ViewportPreset,
-        val viewportPresetBarVisible: Boolean,
-        val availableViewportPresets: List<ViewportPreset>,
-        val viewportZoom: Float,
-        val viewportPanX: Float,
-        val viewportPanY: Float,
-        val pointerMode: RemotePointerMode,
-    )
-
-    private val uiState: StateFlow<SessionUiState> = host.container.stateFlow
-
-    val state: StateFlow<Slice> =
-        uiState
-            .map { it.toSlice() }
-            .stateIn(scope, SharingStarted.Eagerly, uiState.value.toSlice())
-
-    private fun SessionUiState.toSlice() = Slice(
-        viewportPreset = viewportPreset,
-        viewportPresetBarVisible = viewportPresetBarVisible,
-        availableViewportPresets = availableViewportPresets,
-        viewportZoom = viewportZoom,
-        viewportPanX = viewportPanX,
-        viewportPanY = viewportPanY,
-        pointerMode = pointerMode,
-    )
 
     fun toggleViewportPresetBar() = host.intent {
-        reduce { state.copy(viewportPresetBarVisible = !state.viewportPresetBarVisible) }
+        reduce {
+            state.copy(
+                display = state.display.copy(
+                    viewportPresetBarVisible = !state.display.viewportPresetBarVisible,
+                ),
+            )
+        }
     }
 
     fun selectViewportPreset(presetId: String) = host.intent {
         val preset =
-            state.availableViewportPresets.find { it.id == presetId }
+            state.display.availableViewportPresets.find { it.id == presetId }
                 ?: ViewportPreset.byId(presetId)
-        reduce { state.copy(viewportPreset = preset) }
+        reduce {
+            state.copy(
+                display = state.display.copy(
+                    viewportPreset = preset,
+                ),
+            )
+        }
         persistViewportPreset(preset.id)
         postSideEffect(SessionSideEffect.ShowToast("${preset.label} viewport"))
     }
 
     fun cycleViewportPreset() = host.intent {
         val streamFrame = frameProvider()?.let { it.width to it.height }
-        val next = ViewportPreset.cycle(state.viewportPreset, streamFrame)
-        val resolved = state.availableViewportPresets.find { it.id == next.id } ?: next
-        reduce { state.copy(viewportPreset = resolved, viewportPresetBarVisible = true) }
+        val next = ViewportPreset.cycle(state.display.viewportPreset, streamFrame)
+        val resolved = state.display.availableViewportPresets.find { it.id == next.id } ?: next
+        reduce {
+            state.copy(
+                display = state.display.copy(
+                    viewportPreset = resolved,
+                    viewportPresetBarVisible = true,
+                ),
+            )
+        }
         persistViewportPreset(resolved.id)
         postSideEffect(SessionSideEffect.ShowToast("${resolved.label} viewport"))
     }
@@ -82,9 +68,11 @@ class SessionViewportController(
     fun updateViewportTransform(zoom: Float, panX: Float, panY: Float) = host.intent {
         reduce {
             state.copy(
-                viewportZoom = zoom.coerceIn(1f, 4f),
-                viewportPanX = panX,
-                viewportPanY = panY,
+                display = state.display.copy(
+                    viewportZoom = zoom.coerceIn(1f, 4f),
+                    viewportPanX = panX,
+                    viewportPanY = panY,
+                ),
             )
         }
     }
@@ -92,22 +80,26 @@ class SessionViewportController(
     fun resetViewportTransform() = host.intent {
         reduce {
             state.copy(
-                viewportZoom = 1f,
-                viewportPanX = 0f,
-                viewportPanY = 0f,
+                display = state.display.copy(
+                    viewportZoom = 1f,
+                    viewportPanX = 0f,
+                    viewportPanY = 0f,
+                ),
             )
         }
     }
 
     fun togglePointerMode() = host.intent {
         val next =
-            when (state.pointerMode) {
+            when (state.input.pointerMode) {
                 RemotePointerMode.TRACKPAD -> RemotePointerMode.ABSOLUTE
                 RemotePointerMode.ABSOLUTE -> RemotePointerMode.TRACKPAD
             }
         reduce {
             state.copy(
-                pointerMode = next,
+                input = state.input.copy(
+                    pointerMode = next,
+                ),
             )
         }
         resetPointer()

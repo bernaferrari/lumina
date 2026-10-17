@@ -6,6 +6,9 @@ import com.lumina.domain.security.SessionPermissions
 import com.lumina.eventlog.InteractionLogger
 import com.lumina.eventlog.JsonlEventLogWriter
 import com.lumina.plugins.DefaultPluginEventBus
+import com.lumina.ui.viewmodel.SessionConnectionState
+import com.lumina.ui.viewmodel.SessionInputState
+import com.lumina.ui.viewmodel.SessionMediaState
 import com.lumina.ui.viewmodel.SessionSideEffect
 import com.lumina.ui.viewmodel.SessionUiState
 import kotlinx.coroutines.CoroutineScope
@@ -30,14 +33,20 @@ class BrowserScreenFeaturePolicyTest {
         val host = Host(
             backgroundScope,
             SessionUiState(
-                connectionStatus = ConnectionStatus.CONNECTED,
-                browserScreenViewOnly = true,
-                watchOnlyMode = true,
-                permissions = permissions,
-                // Stale advertised capabilities must not elevate this explicit owner role.
-                audioSupported = true,
-                collaborationSupported = true,
-                recordingSupported = true,
+                connection = SessionConnectionState(
+                    connectionStatus = ConnectionStatus.CONNECTED,
+                    browserScreenViewOnly = true,
+                ),
+                input = SessionInputState(
+                    watchOnlyMode = true,
+                    permissions = permissions,
+                ),
+                media = SessionMediaState(
+                    // Stale advertised capabilities must not elevate this explicit owner role.
+                    audioSupported = true,
+                    collaborationSupported = true,
+                    recordingSupported = true,
+                ),
             ),
         )
         var sent = 0
@@ -51,7 +60,6 @@ class BrowserScreenFeaturePolicyTest {
         try {
             val controller = SessionFeatureController(
                 host,
-                backgroundScope,
                 SessionMediaServices(),
                 InteractionLogger(writer, FakeConfigRepository(LuminaConfig()), DefaultPluginEventBus(), backgroundScope),
                 { engine },
@@ -64,12 +72,12 @@ class BrowserScreenFeaturePolicyTest {
             controller.toggleReverseScroll().join()
             controller.sendWhiteboard("fixture strokes").join()
             val state = host.container.stateFlow.value
-            assertTrue(state.watchOnlyMode)
-            assertEquals(permissions, state.permissions)
-            assertFalse(state.audioEnabled)
-            assertFalse(state.collaborationEnabled)
-            assertFalse(state.recordingEnabled)
-            assertFalse(state.reverseScroll)
+            assertTrue(state.input.watchOnlyMode)
+            assertEquals(permissions, state.input.permissions)
+            assertFalse(state.media.audioEnabled)
+            assertFalse(state.media.collaborationEnabled)
+            assertFalse(state.media.recordingEnabled)
+            assertFalse(state.input.reverseScroll)
             assertEquals(0, sent)
         } finally {
             Files.deleteIfExists(path)
@@ -78,7 +86,15 @@ class BrowserScreenFeaturePolicyTest {
 
     @Test
     fun browserChatCannotSendOrOpenDespiteAConnectedTransport() = runTest {
-        val host = Host(backgroundScope, SessionUiState(connectionStatus = ConnectionStatus.CONNECTED, browserScreenViewOnly = true))
+        val host = Host(
+            backgroundScope,
+            SessionUiState(
+                connection = SessionConnectionState(
+                    connectionStatus = ConnectionStatus.CONNECTED,
+                    browserScreenViewOnly = true,
+                ),
+            ),
+        )
         val sent = mutableListOf<String>()
         val engine = SessionFeatureTestEngine().apply {
             chat = {
@@ -86,17 +102,25 @@ class BrowserScreenFeaturePolicyTest {
                 Unit
             }
         }
-        val controller = SessionChatController(host, backgroundScope) { engine }
+        val controller = SessionChatController(host) { engine }
         controller.toggleChat().join()
         assertFalse(controller.sendChatMessage("must stay local"))
-        assertFalse(host.container.stateFlow.value.chatVisible)
+        assertFalse(host.container.stateFlow.value.tools.chatVisible)
         assertTrue(sent.isEmpty())
-        assertTrue(host.container.stateFlow.value.chatMessages.isEmpty())
+        assertTrue(host.container.stateFlow.value.tools.chatMessages.isEmpty())
     }
 
     @Test
     fun browserRoleCannotOpenOrMutateNativeTunnels() = runTest {
-        val host = Host(backgroundScope, SessionUiState(connectionStatus = ConnectionStatus.CONNECTED, browserScreenViewOnly = true))
+        val host = Host(
+            backgroundScope,
+            SessionUiState(
+                connection = SessionConnectionState(
+                    connectionStatus = ConnectionStatus.CONNECTED,
+                    browserScreenViewOnly = true,
+                ),
+            ),
+        )
         var requests = 0
         val engine = SessionFeatureTestEngine().apply {
             listTunnels = {
@@ -109,12 +133,12 @@ class BrowserScreenFeaturePolicyTest {
             }
             closeTunnel = { requests++ }
         }
-        val controller = SessionTunnelController(host, backgroundScope) { engine }
+        val controller = SessionTunnelController(host) { engine }
         controller.toggleTunnelSheet().join()
         controller.refreshTunnels().join()
         controller.openTunnel(8080).join()
         controller.closeTunnel("fixture").join()
         assertEquals(0, requests)
-        assertFalse(host.container.stateFlow.value.tunnelSheetVisible)
+        assertFalse(host.container.stateFlow.value.tools.tunnelSheetVisible)
     }
 }

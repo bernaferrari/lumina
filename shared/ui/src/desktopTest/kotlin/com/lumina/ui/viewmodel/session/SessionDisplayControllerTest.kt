@@ -12,6 +12,8 @@ import com.lumina.engine.protocol.FileTransferRequest
 import com.lumina.engine.protocol.InputEvent
 import com.lumina.engine.protocol.ProtocolEngine
 import com.lumina.engine.protocol.VideoFrame
+import com.lumina.ui.viewmodel.SessionConnectionState
+import com.lumina.ui.viewmodel.SessionDisplayState
 import com.lumina.ui.viewmodel.SessionSideEffect
 import com.lumina.ui.viewmodel.SessionUiState
 import kotlinx.coroutines.CancellationException
@@ -44,11 +46,15 @@ class SessionDisplayControllerTest {
         RemoteDisplay(index = 7, width = 2560, height = 1440, name = "Studio"),
     )
     private val initial = SessionUiState(
-        hostId = "office",
-        connectionStatus = ConnectionStatus.CONNECTED,
-        displays = displays,
-        selectedDisplayIndex = 2,
-        displayPickerVisible = true,
+        connection = SessionConnectionState(
+            hostId = "office",
+            connectionStatus = ConnectionStatus.CONNECTED,
+        ),
+        display = SessionDisplayState(
+            displays = displays,
+            selectedDisplayIndex = 2,
+            displayPickerVisible = true,
+        ),
     )
     private val failure = SessionSideEffect.ShowToast("Couldn’t switch displays. Try again.")
 
@@ -111,7 +117,7 @@ class SessionDisplayControllerTest {
             host.container.sideEffectFlow.collect { effects += it }
         }
         lateinit var fixture: Fixture
-        val controller = SessionDisplayController(host, backgroundScope) { fixture.engine }
+        val controller = SessionDisplayController(host) { fixture.engine }
         fixture = Fixture(host, controller, effects, engine)
         try {
             assertions(fixture)
@@ -159,7 +165,15 @@ class SessionDisplayControllerTest {
             pending.join()
             runCurrent()
             assertEquals(listOf(7), engine.selections)
-            assertEquals(initial.copy(selectedDisplayIndex = 7, displayPickerVisible = false), fixture.host.container.stateFlow.value)
+            assertEquals(
+                initial.copy(
+                    display = initial.display.copy(
+                        selectedDisplayIndex = 7,
+                        displayPickerVisible = false,
+                    ),
+                ),
+                fixture.host.container.stateFlow.value,
+            )
             assertEquals(listOf(SessionSideEffect.ShowToast("Showing Studio")), fixture.effects)
         }
     }
@@ -191,12 +205,26 @@ class SessionDisplayControllerTest {
     @Test
     fun successfulCycleUsesDisplayIdsAndWrapsBackToMain() = runTest {
         val engine = Engine()
-        withController(state = initial.copy(displayPickerVisible = false), engine = engine) { fixture ->
+        withController(
+            state = initial.copy(
+                display = initial.display.copy(
+                    displayPickerVisible = false,
+                ),
+            ),
+            engine = engine,
+        ) { fixture ->
             fixture.controller.cycleDisplay().join()
             fixture.controller.cycleDisplay().join()
             runCurrent()
             assertEquals(listOf(7, 2), engine.selections)
-            assertEquals(initial.copy(displayPickerVisible = false), fixture.host.container.stateFlow.value)
+            assertEquals(
+                initial.copy(
+                    display = initial.display.copy(
+                        displayPickerVisible = false,
+                    ),
+                ),
+                fixture.host.container.stateFlow.value,
+            )
             assertEquals(
                 listOf(SessionSideEffect.ShowToast("Showing Studio"), SessionSideEffect.ShowToast("Showing Main")),
                 fixture.effects,
@@ -207,14 +235,23 @@ class SessionDisplayControllerTest {
     @Test
     fun cycleWithMoreThanTwoDisplaysOpensPickerWithoutSwitching() = runTest {
         val state = initial.copy(
-            displays = displays + RemoteDisplay(index = 11, width = 1920, height = 1080, name = "Portrait"),
-            displayPickerVisible = false,
+            display = initial.display.copy(
+                displays = displays + RemoteDisplay(index = 11, width = 1920, height = 1080, name = "Portrait"),
+                displayPickerVisible = false,
+            ),
         )
         val engine = Engine()
         withController(state, engine) { fixture ->
             fixture.controller.cycleDisplay().join()
             runCurrent()
-            assertEquals(state.copy(displayPickerVisible = true), fixture.host.container.stateFlow.value)
+            assertEquals(
+                state.copy(
+                    display = state.display.copy(
+                        displayPickerVisible = true,
+                    ),
+                ),
+                fixture.host.container.stateFlow.value,
+            )
             assertTrue(engine.selections.isEmpty())
             assertTrue(fixture.effects.isEmpty())
         }
@@ -240,7 +277,7 @@ class SessionDisplayControllerTest {
             runCurrent()
             assertEquals(listOf(7, 7), engine.selections)
             assertFalse(fixture.host.executions.last().job.isCancelled)
-            assertEquals(7, fixture.host.container.stateFlow.value.selectedDisplayIndex)
+            assertEquals(7, fixture.host.container.stateFlow.value.display.selectedDisplayIndex)
             assertEquals(listOf(SessionSideEffect.ShowToast("Showing Studio")), fixture.effects)
         }
     }
@@ -270,7 +307,15 @@ class SessionDisplayControllerTest {
         withController(engine = oldEngine) { fixture ->
             val pending = fixture.controller.selectDisplay(7)
             entered.await()
-            val next = initial.copy(hostId = "studio", selectedDisplayIndex = 2, displayPickerVisible = false)
+            val next = initial.copy(
+                connection = initial.connection.copy(
+                    hostId = "studio",
+                ),
+                display = initial.display.copy(
+                    selectedDisplayIndex = 2,
+                    displayPickerVisible = false,
+                ),
+            )
             fixture.engine = Engine()
             fixture.host.replaceState(next).join()
             reply.complete(Result.success(Unit))
@@ -293,7 +338,11 @@ class SessionDisplayControllerTest {
         withController(engine = engine) { fixture ->
             val pending = fixture.controller.selectDisplay(7)
             entered.await()
-            val disconnected = initial.copy(connectionStatus = ConnectionStatus.DISCONNECTED)
+            val disconnected = initial.copy(
+                connection = initial.connection.copy(
+                    connectionStatus = ConnectionStatus.DISCONNECTED,
+                ),
+            )
             engine.isConnected = false
             fixture.host.replaceState(disconnected).join()
             reply.complete(Result.success(Unit))

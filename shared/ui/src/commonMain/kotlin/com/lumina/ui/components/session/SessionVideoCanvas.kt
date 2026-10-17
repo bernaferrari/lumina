@@ -76,7 +76,6 @@ import com.lumina.ui.res.*
 import com.lumina.ui.screens.connectingMessage
 import com.lumina.ui.screens.luminaSpringViewportGestures
 import com.lumina.ui.theme.LocalLuminaExpressiveTokens
-import com.lumina.ui.viewmodel.SessionUiState
 import com.lumina.ui.viewmodel.SessionViewModel
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collect
@@ -917,35 +916,35 @@ private enum class SessionCanvasGestureState {
  * from [state] and forwards every pointer/viewport callback to [viewModel].
  */
 @Composable
-internal fun SessionVideoRegion(
-    state: SessionUiState,
-    viewModel: SessionViewModel,
-    modifier: Modifier = Modifier,
-    onPhysicalKeyDown: (() -> Unit)? = null,
-) {
+internal fun SessionVideoRegion(viewModel: SessionViewModel, modifier: Modifier = Modifier, onPhysicalKeyDown: (() -> Unit)? = null) {
+    val connection by viewModel.connectionState.collectAsState()
+    val input by viewModel.inputState.collectAsState()
+    val display by viewModel.displayState.collectAsState()
+    val media by viewModel.mediaState.collectAsState()
+    val video by viewModel.videoState.collectAsState()
     val trackpadCursor by viewModel.trackpadCursorFlow.collectAsState()
     val remoteInputEnabled =
-        state.connectionStatus == ConnectionStatus.CONNECTED &&
-            !state.watchOnlyMode &&
-            state.permissions.allowsInput() &&
-            (!state.nativeVideoSession || state.nativeVideoEnabled)
+        connection.connectionStatus == ConnectionStatus.CONNECTED &&
+            !input.watchOnlyMode &&
+            input.permissions.allowsInput() &&
+            (!connection.nativeVideoSession || video.nativeVideoEnabled)
     RemoteDesktopCanvas(
         frameFlow = viewModel.frameFlow,
-        viewportPreset = state.viewportPreset,
-        smoothScaling = state.smoothScaling,
-        viewportZoom = state.viewportZoom,
-        viewportPanX = state.viewportPanX,
-        viewportPanY = state.viewportPanY,
+        viewportPreset = display.viewportPreset,
+        smoothScaling = display.smoothScaling,
+        viewportZoom = display.viewportZoom,
+        viewportPanX = display.viewportPanX,
+        viewportPanY = display.viewportPanY,
         collaboratorCursorFlow = viewModel.collaboratorCursorFlow,
         remoteCursorFlow = viewModel.remoteCursorFlow,
-        connectionStatus = state.connectionStatus,
+        connectionStatus = connection.connectionStatus,
         remoteInputEnabled = remoteInputEnabled,
-        pointerMode = state.pointerMode,
+        pointerMode = input.pointerMode,
         trackpadCursorX = trackpadCursor.x,
         trackpadCursorY = trackpadCursor.y,
         collaborationPointerEnabled =
-        state.collaborationEnabled &&
-            state.connectionStatus == ConnectionStatus.CONNECTED,
+        media.collaborationEnabled &&
+            connection.connectionStatus == ConnectionStatus.CONNECTED,
         onPointerMove = { x, y, active -> viewModel.reportCursor(x, y, active) },
         onAbsoluteTap = { x, y -> viewModel.sendAbsoluteTap(x, y) },
         onAbsoluteMove = { x, y -> viewModel.sendAbsoluteMove(x, y) },

@@ -10,6 +10,8 @@ import com.lumina.engine.sunshine.SunshineInputEvent
 import com.lumina.eventlog.InteractionLogger
 import com.lumina.eventlog.JsonlEventLogWriter
 import com.lumina.plugins.DefaultPluginEventBus
+import com.lumina.ui.viewmodel.SessionConnectionState
+import com.lumina.ui.viewmodel.SessionInputState
 import com.lumina.ui.viewmodel.SessionSideEffect
 import com.lumina.ui.viewmodel.SessionUiState
 import kotlinx.coroutines.CompletableDeferred
@@ -28,9 +30,13 @@ class SessionOwnedFeatureRoutingTest {
     private class Host(scope: CoroutineScope) : ContainerHost<SessionUiState, SessionSideEffect> {
         override val container = scope.container<SessionUiState, SessionSideEffect>(
             SessionUiState(
-                hostId = "box",
-                connectionStatus = ConnectionStatus.CONNECTED,
-                permissions = SessionPermissions(canTunnel = true),
+                connection = SessionConnectionState(
+                    hostId = "box",
+                    connectionStatus = ConnectionStatus.CONNECTED,
+                ),
+                input = SessionInputState(
+                    permissions = SessionPermissions(canTunnel = true),
+                ),
             ),
         )
     }
@@ -47,13 +53,13 @@ class SessionOwnedFeatureRoutingTest {
                 entered.complete(Unit)
                 reply.await()
             }
-            val controller = SessionChatController(host, backgroundScope) { current }
+            val controller = SessionChatController(host) { current }
             val pending = async { controller.sendChatMessage("belongs to original") }
             entered.await()
             if (reconnectSameEngine) original.sessionGeneration++ else current = replacement
             reply.complete(Unit)
             assertFalse(pending.await())
-            assertTrue(host.container.stateFlow.value.chatMessages.isEmpty())
+            assertTrue(host.container.stateFlow.value.tools.chatMessages.isEmpty())
 
             var listEntered = CompletableDeferred<Unit>()
             var listReply = CompletableDeferred<Unit>()
@@ -63,13 +69,13 @@ class SessionOwnedFeatureRoutingTest {
                 listReply.await()
                 listOf("retired")
             }
-            val tunnels = SessionTunnelController(host, backgroundScope) { current }
+            val tunnels = SessionTunnelController(host) { current }
             val listing = tunnels.refreshTunnels()
             listEntered.await()
             owner.sessionGeneration++
             listReply.complete(Unit)
             listing.join()
-            assertTrue(host.container.stateFlow.value.tunnels.isEmpty())
+            assertTrue(host.container.stateFlow.value.tools.tunnels.isEmpty())
         }
     }
 
@@ -91,7 +97,6 @@ class SessionOwnedFeatureRoutingTest {
         try {
             val controller = SessionFeatureController(
                 host,
-                backgroundScope,
                 media,
                 InteractionLogger(
                     JsonlEventLogWriter(log.toString()),
@@ -108,8 +113,8 @@ class SessionOwnedFeatureRoutingTest {
             controller.toggleVpn().join()
             controller.toggleVpn().join()
             assertEquals(listOf("drawing:[]", "switch", "screenshot", "transfer:box:tablet", "vpn-start", "vpn-stop"), calls)
-            assertFalse(host.container.stateFlow.value.vpnTunnelActive)
-            assertFalse(host.container.stateFlow.value.screenshotBusy)
+            assertFalse(host.container.stateFlow.value.tools.vpnTunnelActive)
+            assertFalse(host.container.stateFlow.value.media.screenshotBusy)
         } finally {
             media.close()
             Files.deleteIfExists(log)
@@ -136,7 +141,6 @@ class SessionOwnedFeatureRoutingTest {
             try {
                 val features = SessionFeatureController(
                     host,
-                    backgroundScope,
                     media,
                     InteractionLogger(
                         JsonlEventLogWriter(log.toString()),
@@ -154,7 +158,7 @@ class SessionOwnedFeatureRoutingTest {
                         SunshineInputDelivery.Delivered(generation)
                     },
                     activeEngine = { engine },
-                    reverseScroll = { host.container.stateFlow.value.reverseScroll },
+                    reverseScroll = { host.container.stateFlow.value.input.reverseScroll },
                 )
                 dispatcher.dispatch(listOf(SunshineInputEvent.Scroll(0f, 1f)))
                 features.toggleReverseScroll().join()

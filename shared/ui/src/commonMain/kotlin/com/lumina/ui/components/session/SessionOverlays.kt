@@ -37,7 +37,6 @@ import com.lumina.ui.components.whiteboardClearJson
 import com.lumina.ui.res.*
 import com.lumina.ui.screens.sessionStatusLabel
 import com.lumina.ui.viewmodel.PendingPermissionRequest
-import com.lumina.ui.viewmodel.SessionUiState
 import com.lumina.ui.viewmodel.SessionViewModel
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.roundToInt
@@ -125,39 +124,44 @@ private fun PermissionSwitchRow(label: String, checked: Boolean, enabled: Boolea
 
 /** Developer metrics panel (only rendered when developer mode is on). */
 @Composable
-internal fun SessionDevMetrics(state: SessionUiState) {
+internal fun SessionDevMetrics(viewModel: SessionViewModel) {
+    val connection by viewModel.connectionState.collectAsState()
+    val input by viewModel.inputState.collectAsState()
+    val display by viewModel.displayState.collectAsState()
+    val transfers by viewModel.transferState.collectAsState()
+    val performance by viewModel.performanceState.collectAsState()
     LuminaGlassMetricsPanel(
-        latencyMs = state.metrics.latencyMs.roundToInt(),
-        fps = state.metrics.fps.roundToInt(),
-        bitrateKbps = state.metrics.bitrateKbps.roundToInt(),
-        statusLabel = sessionStatusLabel(state.connectionStatus),
-        statusActive = state.connectionStatus == ConnectionStatus.CONNECTED,
+        latencyMs = performance.metrics.latencyMs.roundToInt(),
+        fps = performance.metrics.fps.roundToInt(),
+        bitrateKbps = performance.metrics.bitrateKbps.roundToInt(),
+        statusLabel = sessionStatusLabel(connection.connectionStatus),
+        statusActive = connection.connectionStatus == ConnectionStatus.CONNECTED,
         detailLines =
         buildList {
-            add("Quality · ${state.streamQualityLabel}")
-            if (state.metrics.deliveredFps > 0.0 || state.metrics.decodedFps > 0.0 || state.metrics.presentedFps > 0.0) {
+            add("Quality · ${performance.streamQualityLabel}")
+            if (performance.metrics.deliveredFps > 0.0 || performance.metrics.decodedFps > 0.0 || performance.metrics.presentedFps > 0.0) {
                 add(
-                    "Frames · ${state.metrics.deliveredFps.roundToInt()} delivered · " +
-                        "${state.metrics.decodedFps.roundToInt()} decoded · " +
-                        "${state.metrics.presentedFps.roundToInt()} presented",
+                    "Frames · ${performance.metrics.deliveredFps.roundToInt()} delivered · " +
+                        "${performance.metrics.decodedFps.roundToInt()} decoded · " +
+                        "${performance.metrics.presentedFps.roundToInt()} presented",
                 )
             }
-            if (state.metrics.frameAgeMs > 0.0) {
-                add("Frame age · ${state.metrics.frameAgeMs.roundToInt()} ms")
+            if (performance.metrics.frameAgeMs > 0.0) {
+                add("Frame age · ${performance.metrics.frameAgeMs.roundToInt()} ms")
             }
-            if (!state.viewportPreset.isFull) {
-                add("Window size · ${state.viewportPreset.label}")
+            if (!display.viewportPreset.isFull) {
+                add("Window size · ${display.viewportPreset.label}")
             }
-            state.displays.find { it.index == state.selectedDisplayIndex }?.name?.let {
+            display.displays.find { it.index == display.selectedDisplayIndex }?.name?.let {
                 add("Showing · $it")
             }
-            if (state.clipboardSyncActive) add("Clipboard · syncing")
-            state.clipboardPreview?.let { add("Remote · ${it.take(40)}") }
-            state.fileTransfers.lastOrNull()?.let { add(com.lumina.ui.viewmodel.formatFileTransferProgress(it)) }
-            if (state.watchOnlyMode) {
+            if (transfers.clipboardSyncActive) add("Clipboard · syncing")
+            transfers.clipboardPreview?.let { add("Remote · ${it.take(40)}") }
+            transfers.fileTransfers.lastOrNull()?.let { add(com.lumina.ui.viewmodel.formatFileTransferProgress(it)) }
+            if (input.watchOnlyMode) {
                 add("Input · watch only")
             } else {
-                add("Pointer · ${state.pointerMode.label}")
+                add("Pointer · ${input.pointerMode.label}")
             }
         },
     )
@@ -165,28 +169,29 @@ internal fun SessionDevMetrics(state: SessionUiState) {
 
 /** VNC / RDP password dialogs and the host-certificate trust prompt. */
 @Composable
-internal fun SessionAuthDialogs(state: SessionUiState, viewModel: SessionViewModel) {
+internal fun SessionAuthDialogs(viewModel: SessionViewModel) {
+    val connection by viewModel.connectionState.collectAsState()
     LuminaVncPasswordDialog(
-        visible = state.pendingVncAuth != null,
-        displayName = state.pendingVncAuth?.displayName ?: state.hostDisplayName,
-        authMode = state.pendingVncAuth?.authMode ?: VncAuthMode.AUTO,
-        initialUsername = state.pendingVncAuth?.username,
+        visible = connection.pendingVncAuth != null,
+        displayName = connection.pendingVncAuth?.displayName ?: connection.hostDisplayName,
+        authMode = connection.pendingVncAuth?.authMode ?: VncAuthMode.AUTO,
+        initialUsername = connection.pendingVncAuth?.username,
         onDismiss = { viewModel.dismissVncAuth() },
         onSubmit = { password, username -> viewModel.submitVncPassword(password, username) },
     )
 
     LuminaRdpPasswordDialog(
-        visible = state.pendingRdpAuth != null,
-        displayName = state.pendingRdpAuth?.displayName ?: state.hostDisplayName,
-        initialUsername = state.pendingRdpAuth?.username,
-        initialDomain = state.pendingRdpAuth?.domain,
+        visible = connection.pendingRdpAuth != null,
+        displayName = connection.pendingRdpAuth?.displayName ?: connection.hostDisplayName,
+        initialUsername = connection.pendingRdpAuth?.username,
+        initialDomain = connection.pendingRdpAuth?.domain,
         onDismiss = { viewModel.dismissRdpAuth() },
         onSubmit = { password, username, domain ->
             viewModel.submitRdpPassword(password, username, domain)
         },
     )
 
-    state.pendingCertTrust?.let { pending ->
+    connection.pendingCertTrust?.let { pending ->
         com.lumina.ui.components.LuminaConnectionDialog(
             title = stringResource(Res.string.session_trust_host),
             onDismiss = { viewModel.rejectCertTrust() },
@@ -214,7 +219,6 @@ internal fun SessionAuthDialogs(state: SessionUiState, viewModel: SessionViewMod
  */
 @Composable
 internal fun SessionTopOverlay(
-    state: SessionUiState,
     config: LuminaConfig,
     viewModel: SessionViewModel,
     sessionTitle: String,
@@ -225,6 +229,10 @@ internal fun SessionTopOverlay(
     headerTools: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    val connection by viewModel.connectionState.collectAsState()
+    val input by viewModel.inputState.collectAsState()
+    val display by viewModel.displayState.collectAsState()
+    val companion by viewModel.companionState.collectAsState()
     var detailsVisible by remember { mutableStateOf(false) }
     var accessVisible by remember { mutableStateOf(false) }
     val windowHost = com.lumina.ui.platform.rememberSessionWindowHost()
@@ -232,26 +240,27 @@ internal fun SessionTopOverlay(
         SessionHeaderBar(
             title = sessionTitle,
             pathLabel = pathLabel,
-            connectionStatus = state.connectionStatus,
+            connectionStatus = connection.connectionStatus,
             onBack = { viewModel.disconnect() },
             onConnectionDetails = { detailsVisible = true },
-            awaitingAuthentication = state.pendingVncAuth != null || state.pendingRdpAuth != null || state.pendingCertTrust != null,
-            companionAvailable = !state.isVncSession && !state.isRdpSession && !state.browserScreenViewOnly,
+            awaitingAuthentication =
+            connection.pendingVncAuth != null || connection.pendingRdpAuth != null || connection.pendingCertTrust != null,
+            companionAvailable = !connection.isVncSession && !connection.isRdpSession && !connection.browserScreenViewOnly,
             onToggleToolbar = { viewModel.toggleToolbar() },
-            toolbarVisible = state.toolbarVisible,
-            companionMode = state.companionMode,
-            companionDeckVisible = state.companionDeckVisible,
+            toolbarVisible = display.toolbarVisible,
+            companionMode = connection.companionMode,
+            companionDeckVisible = companion.companionDeckVisible,
             onToggleCompanionDeck = { viewModel.toggleCompanionDeck() },
             tools = headerTools,
             fullscreen = windowHost.isFullscreen,
             onToggleFullscreen = if (windowHost.supportsFullscreen) windowHost::toggleFullscreen else null,
         )
 
-        if (state.watchOnlyMode &&
-            state.connectionStatus == ConnectionStatus.CONNECTED
+        if (input.watchOnlyMode &&
+            connection.connectionStatus == ConnectionStatus.CONNECTED
         ) {
             SessionModeChips(
-                watchOnlyMode = state.watchOnlyMode,
+                watchOnlyMode = input.watchOnlyMode,
             )
         }
     }
@@ -259,11 +268,11 @@ internal fun SessionTopOverlay(
         LuminaConnectionDialog(title = stringResource(Res.string.ui_connection_6512ee), onDismiss = { detailsVisible = false }) {
             Text(sessionTitle, style = MaterialTheme.typography.titleSmall)
             Text(
-                pathLabel ?: sessionStatusHint(state.connectionStatus),
+                pathLabel ?: sessionStatusHint(connection.connectionStatus),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (state.connectionStatus == ConnectionStatus.CONNECTED) {
+            if (connection.connectionStatus == ConnectionStatus.CONNECTED) {
                 OmarchyTextButton(onClick = {
                     detailsVisible = false
                     accessVisible = true
@@ -277,16 +286,16 @@ internal fun SessionTopOverlay(
                     onReconnect = onDiagnosticReconnect,
                 )
             }
-            if (config.features.developerMode && state.connectionStatus == ConnectionStatus.CONNECTED) {
-                SessionDevMetrics(state)
+            if (config.features.developerMode && connection.connectionStatus == ConnectionStatus.CONNECTED) {
+                SessionDevMetrics(viewModel)
             }
         }
     }
     if (accessVisible) {
         LuminaConnectionDialog(title = stringResource(Res.string.ui_session_access_bc9424), onDismiss = { accessVisible = false }) {
             SessionPermissionControls(
-                permissions = state.permissions,
-                annotationMode = state.annotationMode,
+                permissions = input.permissions,
+                annotationMode = input.annotationMode,
                 onToggleAnnotation = {
                     viewModel.toggleAnnotationMode()
                     accessVisible = false

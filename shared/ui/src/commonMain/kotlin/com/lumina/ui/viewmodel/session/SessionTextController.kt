@@ -59,7 +59,7 @@ internal class SessionTextController(
             return
         }
         host.intent {
-            if (!state.permissions.allowsInput()) {
+            if (!state.input.permissions.allowsInput()) {
                 onDecided("Typing is not allowed in this session right now.")
                 return@intent
             }
@@ -76,7 +76,7 @@ internal class SessionTextController(
             // one anymore, REFUSE before accepting — never silently downgrade
             // a bound draft to an unbound paste. (The "desktop" target was
             // never bound to a window; it keeps the unbound behavior.)
-            val snapshot = state.companionSnapshot
+            val snapshot = state.companion.companionSnapshot
             val focusedAddress = snapshot?.windows?.firstOrNull { it.focused }?.address
             val expectedTarget = focusedAddress?.takeIf { it == target }
             val expectedGeneration = expectedTarget?.let { snapshot.generation.takeIf { generation -> generation > 0 } }
@@ -96,10 +96,16 @@ internal class SessionTextController(
                 expectedTarget,
                 expectedGeneration,
             )
-            when (val reserved = reserveTextSubmission(state.companionTextSubmissions, target, reservation)) {
+            when (val reserved = reserveTextSubmission(state.companion.companionTextSubmissions, target, reservation)) {
                 is TextSubmissionReservation.Refused -> onDecided(reserved.reason)
                 is TextSubmissionReservation.Reserved -> {
-                    reduce { state.copy(companionTextSubmissions = reserved.records) }
+                    reduce {
+                        state.copy(
+                            companion = state.companion.copy(
+                                companionTextSubmissions = reserved.records,
+                            ),
+                        )
+                    }
                     onDecided(null)
                     if (companionRoute) {
                         deliverCompanionText(target, text, opId, expectedTarget, expectedGeneration)
@@ -125,12 +131,12 @@ internal class SessionTextController(
      */
     fun retrySessionText(target: String, opId: String, onDecided: (String?) -> Unit) {
         host.intent {
-            val record = state.companionTextSubmissions[target]?.firstOrNull { it.opId == opId }
+            val record = state.companion.companionTextSubmissions[target]?.firstOrNull { it.opId == opId }
             if (record == null) {
                 onDecided("That message is no longer in the delivery history.")
                 return@intent
             }
-            if (!state.permissions.allowsInput()) {
+            if (!state.input.permissions.allowsInput()) {
                 onDecided("Typing is not allowed in this session right now.")
                 return@intent
             }
@@ -155,11 +161,17 @@ internal class SessionTextController(
             } else {
                 SessionTextSubmission(newOpId, record.text, SessionTextRoute.LITERAL, SessionTextDeliveryState.Sending)
             }
-            val afterRemoval = dismissTextSubmission(state.companionTextSubmissions, target, opId)
+            val afterRemoval = dismissTextSubmission(state.companion.companionTextSubmissions, target, opId)
             when (val reserved = reserveTextSubmission(afterRemoval, target, replacement)) {
                 is TextSubmissionReservation.Refused -> onDecided(reserved.reason)
                 is TextSubmissionReservation.Reserved -> {
-                    reduce { state.copy(companionTextSubmissions = reserved.records) }
+                    reduce {
+                        state.copy(
+                            companion = state.companion.copy(
+                                companionTextSubmissions = reserved.records,
+                            ),
+                        )
+                    }
                     onDecided(null)
                     if (overCompanion) {
                         deliverCompanionText(target, record.text, newOpId, record.expectedTarget, record.expectedGeneration)
@@ -181,13 +193,13 @@ internal class SessionTextController(
      */
     fun sendSessionTextToCurrentFocus(target: String, opId: String, onDecided: (String?) -> Unit) {
         host.intent {
-            val record = state.companionTextSubmissions[target]?.firstOrNull { it.opId == opId }
+            val record = state.companion.companionTextSubmissions[target]?.firstOrNull { it.opId == opId }
             if (record == null) {
                 onDecided("That message is no longer in the delivery history.")
                 return@intent
             }
             val rejection = when {
-                !state.permissions.allowsInput() -> "Typing is not allowed in this session right now."
+                !state.input.permissions.allowsInput() -> "Typing is not allowed in this session right now."
                 else -> literalTextLimitReason(record.text)
             }
             if (rejection != null) {
@@ -201,11 +213,17 @@ internal class SessionTextController(
                 SessionTextRoute.LITERAL,
                 SessionTextDeliveryState.Sending,
             )
-            val afterRemoval = dismissTextSubmission(state.companionTextSubmissions, target, opId)
+            val afterRemoval = dismissTextSubmission(state.companion.companionTextSubmissions, target, opId)
             when (val reserved = reserveTextSubmission(afterRemoval, target, replacement)) {
                 is TextSubmissionReservation.Refused -> onDecided(reserved.reason)
                 is TextSubmissionReservation.Reserved -> {
-                    reduce { state.copy(companionTextSubmissions = reserved.records) }
+                    reduce {
+                        state.copy(
+                            companion = state.companion.copy(
+                                companionTextSubmissions = reserved.records,
+                            ),
+                        )
+                    }
                     onDecided(null)
                     deliverLiteralText(target, record.text, newOpId)
                 }
@@ -217,19 +235,22 @@ internal class SessionTextController(
     fun dismissSessionText(target: String, opId: String) = host.intent {
         reduce {
             state.copy(
-                companionTextSubmissions = dismissTextSubmission(state.companionTextSubmissions, target, opId),
-                // Remembered (bounded) so a settle racing this dismissal can
-                // never resurrect what the user deliberately removed.
-                dismissedTextOpIds = (state.dismissedTextOpIds + opId).toList().takeLast(32).toSet(),
+                companion = state.companion.copy(
+                    companionTextSubmissions = dismissTextSubmission(state.companion.companionTextSubmissions, target, opId),
+                    // Remembered (bounded) so a settle racing this dismissal can
+                    // never resurrect what the user deliberately removed.
+                    dismissedTextOpIds = (state.companion.dismissedTextOpIds + opId).toList().takeLast(32).toSet(),
+                ),
             )
         }
     }
 
-    private fun companionTextRouteAvailableIn(state: SessionUiState): Boolean = state.connectionStatus == ConnectionStatus.CONNECTED &&
-        !state.watchOnlyMode &&
-        state.companionErrorMessage == null &&
-        state.companionSnapshot?.supported == true &&
-        "paste_text" in state.companionSnapshot.capabilities
+    private fun companionTextRouteAvailableIn(state: SessionUiState): Boolean =
+        state.connection.connectionStatus == ConnectionStatus.CONNECTED &&
+            !state.input.watchOnlyMode &&
+            state.companion.companionErrorMessage == null &&
+            state.companion.companionSnapshot?.supported == true &&
+            "paste_text" in state.companion.companionSnapshot.capabilities
 
     private suspend fun org.orbitmvi.orbit.syntax.Syntax<SessionUiState, SessionSideEffect>.deliverCompanionText(
         target: String,
@@ -243,7 +264,7 @@ internal class SessionTextController(
             failTextDelivery(target, opId, "The session is not connected.")
             return
         }
-        fun isCurrent() = engine() === activeEngine && state.connectionStatus == ConnectionStatus.CONNECTED
+        fun isCurrent() = engine() === activeEngine && state.connection.connectionStatus == ConnectionStatus.CONNECTED
         // In-flight (reserved by the caller) before the send: the correlated
         // host response settles it as Delivered (op-id echo), quiet-sent, or Failed.
         companionRequests.action {
@@ -286,8 +307,16 @@ internal class SessionTextController(
                     if (correlated.operationId == null || correlated.operationId == opId) {
                         reduce {
                             state.copy(
-                                companionSnapshot = correlated.snapshot.withNotificationContentConsent(state.notificationContentEnabled),
-                                companionTextSubmissions = acknowledgeTextSubmission(state.companionTextSubmissions, target, opId),
+                                companion = state.companion.copy(
+                                    companionSnapshot = correlated.snapshot.withNotificationContentConsent(
+                                        state.companion.notificationContentEnabled,
+                                    ),
+                                    companionTextSubmissions = acknowledgeTextSubmission(
+                                        state.companion.companionTextSubmissions,
+                                        target,
+                                        opId,
+                                    ),
+                                ),
                             )
                         }
                     } else {
@@ -378,12 +407,14 @@ internal class SessionTextController(
         // as the only copy of the text), or respect an explicit user discard.
         reduce {
             state.copy(
-                companionTextSubmissions = settleReservedTextSubmission(
-                    state.companionTextSubmissions,
-                    state.dismissedTextOpIds,
-                    target,
-                    SessionTextSubmission(opId, text, route, delivery),
-                    delivery is SessionTextDeliveryState.SentUnacknowledged,
+                companion = state.companion.copy(
+                    companionTextSubmissions = settleReservedTextSubmission(
+                        state.companion.companionTextSubmissions,
+                        state.companion.dismissedTextOpIds,
+                        target,
+                        SessionTextSubmission(opId, text, route, delivery),
+                        delivery is SessionTextDeliveryState.SentUnacknowledged,
+                    ),
                 ),
             )
         }
@@ -396,7 +427,9 @@ internal class SessionTextController(
     ) {
         reduce {
             state.copy(
-                companionTextSubmissions = markTextSentUnacknowledged(state.companionTextSubmissions, target, opId),
+                companion = state.companion.copy(
+                    companionTextSubmissions = markTextSentUnacknowledged(state.companion.companionTextSubmissions, target, opId),
+                ),
             )
         }
     }
@@ -409,7 +442,9 @@ internal class SessionTextController(
     ) {
         reduce {
             state.copy(
-                companionTextSubmissions = failTextSubmission(state.companionTextSubmissions, target, opId, reason),
+                companion = state.companion.copy(
+                    companionTextSubmissions = failTextSubmission(state.companion.companionTextSubmissions, target, opId, reason),
+                ),
             )
         }
     }

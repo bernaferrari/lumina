@@ -7,7 +7,10 @@ import com.lumina.domain.security.SessionPermissions
 import com.lumina.eventlog.InteractionLogger
 import com.lumina.eventlog.JsonlEventLogWriter
 import com.lumina.plugins.DefaultPluginEventBus
+import com.lumina.ui.viewmodel.SessionConnectionState
+import com.lumina.ui.viewmodel.SessionInputState
 import com.lumina.ui.viewmodel.SessionSideEffect
+import com.lumina.ui.viewmodel.SessionToolsState
 import com.lumina.ui.viewmodel.SessionUiState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -52,12 +55,19 @@ class SessionActionOutcomeTest {
 
     @Test
     fun failedChatSendKeepsTheConversationUnchanged() = runTest {
-        val host = Host(backgroundScope, SessionUiState(connectionStatus = ConnectionStatus.CONNECTED))
+        val host = Host(
+            backgroundScope,
+            SessionUiState(
+                connection = SessionConnectionState(
+                    connectionStatus = ConnectionStatus.CONNECTED,
+                ),
+            ),
+        )
         val engine = SessionFeatureTestEngine().apply { chat = { throw IllegalStateException("transport failed") } }
-        val controller = SessionChatController(host, backgroundScope) { engine }
+        val controller = SessionChatController(host) { engine }
 
         assertFalse(controller.sendChatMessage("  hello  "))
-        assertTrue(host.container.stateFlow.value.chatMessages.isEmpty())
+        assertTrue(host.container.stateFlow.value.tools.chatMessages.isEmpty())
         assertEquals(
             SessionSideEffect.ShowToast("Message could not be sent. Try again."),
             host.container.sideEffectFlow.first(),
@@ -66,7 +76,14 @@ class SessionActionOutcomeTest {
 
     @Test
     fun successfulChatSendAddsOnlyTheAcceptedMessage() = runTest {
-        val host = Host(backgroundScope, SessionUiState(connectionStatus = ConnectionStatus.CONNECTED))
+        val host = Host(
+            backgroundScope,
+            SessionUiState(
+                connection = SessionConnectionState(
+                    connectionStatus = ConnectionStatus.CONNECTED,
+                ),
+            ),
+        )
         val accepted = mutableListOf<String>()
         val engine = SessionFeatureTestEngine().apply {
             chat = {
@@ -74,11 +91,11 @@ class SessionActionOutcomeTest {
                 Unit
             }
         }
-        val controller = SessionChatController(host, backgroundScope) { engine }
+        val controller = SessionChatController(host) { engine }
 
         assertTrue(controller.sendChatMessage("  hello  "))
         assertEquals(listOf("hello"), accepted)
-        assertEquals(listOf("hello"), host.container.stateFlow.value.chatMessages.map { it.text })
+        assertEquals(listOf("hello"), host.container.stateFlow.value.tools.chatMessages.map { it.text })
     }
 
     @Test
@@ -86,9 +103,15 @@ class SessionActionOutcomeTest {
         val host = Host(
             backgroundScope,
             SessionUiState(
-                connectionStatus = ConnectionStatus.CONNECTED,
-                permissions = SessionPermissions(canTunnel = true),
-                tunnels = listOf("existing"),
+                connection = SessionConnectionState(
+                    connectionStatus = ConnectionStatus.CONNECTED,
+                ),
+                input = SessionInputState(
+                    permissions = SessionPermissions(canTunnel = true),
+                ),
+                tools = SessionToolsState(
+                    tunnels = listOf("existing"),
+                ),
             ),
         )
         val engine = SessionFeatureTestEngine().apply {
@@ -96,14 +119,14 @@ class SessionActionOutcomeTest {
             openTunnel = { throw IllegalStateException("open failed") }
             closeTunnel = { throw IllegalStateException("close failed") }
         }
-        val controller = SessionTunnelController(host, backgroundScope) { engine }
+        val controller = SessionTunnelController(host) { engine }
 
         controller.refreshTunnels().join()
         controller.openTunnel(8080).join()
         controller.closeTunnel("existing").join()
         runCurrent()
 
-        assertEquals(listOf("existing"), host.container.stateFlow.value.tunnels)
+        assertEquals(listOf("existing"), host.container.stateFlow.value.tools.tunnels)
         assertEquals(
             listOf(
                 "Couldn’t load tunnels. Try again.",
@@ -118,7 +141,14 @@ class SessionActionOutcomeTest {
     fun successfulTunnelOpenRefreshesTheVisibleList() = runTest {
         val host = Host(
             backgroundScope,
-            SessionUiState(connectionStatus = ConnectionStatus.CONNECTED, permissions = SessionPermissions(canTunnel = true)),
+            SessionUiState(
+                connection = SessionConnectionState(
+                    connectionStatus = ConnectionStatus.CONNECTED,
+                ),
+                input = SessionInputState(
+                    permissions = SessionPermissions(canTunnel = true),
+                ),
+            ),
         )
         var openedPort: Int? = null
         val engine = SessionFeatureTestEngine().apply {
@@ -128,19 +158,23 @@ class SessionActionOutcomeTest {
                 "new-tunnel"
             }
         }
-        val controller = SessionTunnelController(host, backgroundScope) { engine }
+        val controller = SessionTunnelController(host) { engine }
 
         controller.openTunnel(8080).join()
         runCurrent()
 
         assertEquals(8080, openedPort)
-        assertEquals(listOf("new-tunnel"), host.container.stateFlow.value.tunnels)
+        assertEquals(listOf("new-tunnel"), host.container.stateFlow.value.tools.tunnels)
     }
 
     @Test fun disabledLocalChatAndTunnelPermissionsNeverReachTheSession() = runTest {
         val initial = SessionUiState(
-            connectionStatus = ConnectionStatus.CONNECTED,
-            permissions = SessionPermissions(canChat = false, canTunnel = false),
+            connection = SessionConnectionState(
+                connectionStatus = ConnectionStatus.CONNECTED,
+            ),
+            input = SessionInputState(
+                permissions = SessionPermissions(canChat = false, canTunnel = false),
+            ),
         )
         val host = Host(backgroundScope, initial)
         var calls = 0
@@ -156,8 +190,8 @@ class SessionActionOutcomeTest {
             }
             closeTunnel = { calls++ }
         }
-        val chat = SessionChatController(host, backgroundScope) { engine }
-        val tunnels = SessionTunnelController(host, backgroundScope) { engine }
+        val chat = SessionChatController(host) { engine }
+        val tunnels = SessionTunnelController(host) { engine }
         chat.toggleChat().join()
         assertFalse(chat.sendChatMessage("private"))
         tunnels.toggleTunnelSheet().join()
@@ -171,7 +205,17 @@ class SessionActionOutcomeTest {
     @Test fun sessionGrantsAllowChatAndTunnelActionsWithoutChangingTheBaseProfile() = runTest {
         val permissions = SessionPermissions(canChat = false, canTunnel = false)
             .withGrant(PermissionActions.CHAT, true).withGrant(PermissionActions.TUNNEL, true)
-        val host = Host(backgroundScope, SessionUiState(connectionStatus = ConnectionStatus.CONNECTED, permissions = permissions))
+        val host = Host(
+            backgroundScope,
+            SessionUiState(
+                connection = SessionConnectionState(
+                    connectionStatus = ConnectionStatus.CONNECTED,
+                ),
+                input = SessionInputState(
+                    permissions = permissions,
+                ),
+            ),
+        )
         val messages = mutableListOf<String>()
         val ports = mutableListOf<Int>()
         val engine = SessionFeatureTestEngine().apply {
@@ -185,12 +229,12 @@ class SessionActionOutcomeTest {
             }
             listTunnels = { listOf("granted") }
         }
-        assertTrue(SessionChatController(host, backgroundScope) { engine }.sendChatMessage("allowed"))
-        SessionTunnelController(host, backgroundScope) { engine }.openTunnel(8080).join()
+        assertTrue(SessionChatController(host) { engine }.sendChatMessage("allowed"))
+        SessionTunnelController(host) { engine }.openTunnel(8080).join()
         assertEquals(listOf("allowed"), messages)
         assertEquals(listOf(8080), ports)
-        assertEquals(listOf("granted"), host.container.stateFlow.value.tunnels)
-        assertFalse(host.container.stateFlow.value.permissions.canTunnel)
+        assertEquals(listOf("granted"), host.container.stateFlow.value.tools.tunnels)
+        assertFalse(host.container.stateFlow.value.input.permissions.canTunnel)
     }
 
     // Real Orbit feature-controller admission with injected host adapters. These
@@ -321,21 +365,28 @@ class SessionActionOutcomeTest {
             val pending = controller.toggleReverseScroll()
             entered.await()
             assertEquals(listOf(true), requests)
-            assertFalse(host.container.stateFlow.value.reverseScroll, "The pending request must not change the visible setting")
+            assertFalse(host.container.stateFlow.value.input.reverseScroll, "The pending request must not change the visible setting")
             decision.complete(Unit)
             pending.join()
-            assertTrue(host.container.stateFlow.value.reverseScroll)
+            assertTrue(host.container.stateFlow.value.input.reverseScroll)
             controller.toggleReverseScroll().join()
             runCurrent()
             assertEquals(listOf(true, false), requests)
-            assertFalse(host.container.stateFlow.value.reverseScroll)
+            assertFalse(host.container.stateFlow.value.input.reverseScroll)
             assertTrue(effects.isEmpty())
         }
     }
 
     @Test
     fun nativeReverseScrollDenialKeepsLastAcceptedValueAndAllowsTheNextRequest() = runTest {
-        val initial = SessionUiState(connectionStatus = ConnectionStatus.CONNECTED, reverseScroll = true)
+        val initial = SessionUiState(
+            connection = SessionConnectionState(
+                connectionStatus = ConnectionStatus.CONNECTED,
+            ),
+            input = SessionInputState(
+                reverseScroll = true,
+            ),
+        )
         val requests = mutableListOf<Boolean>()
         withNativeFeatures(initial, setReverseScroll = { enabled ->
             requests += enabled
@@ -349,14 +400,28 @@ class SessionActionOutcomeTest {
             controller.toggleReverseScroll().join()
             runCurrent()
             assertEquals(listOf(false, false), requests)
-            assertEquals(initial.copy(reverseScroll = false), host.container.stateFlow.value)
+            assertEquals(
+                initial.copy(
+                    input = initial.input.copy(
+                        reverseScroll = false,
+                    ),
+                ),
+                host.container.stateFlow.value,
+            )
             assertEquals(1, effects.size, "A successful retry must not replay the earlier failure")
         }
     }
 
     @Test
     fun nativeReverseScrollCancellationRetiresTheIntentAndKeepsTheAcceptedValue() = runTest {
-        val initial = SessionUiState(connectionStatus = ConnectionStatus.CONNECTED, reverseScroll = true)
+        val initial = SessionUiState(
+            connection = SessionConnectionState(
+                connectionStatus = ConnectionStatus.CONNECTED,
+            ),
+            input = SessionInputState(
+                reverseScroll = true,
+            ),
+        )
         val requests = mutableListOf<Boolean>()
         val cancellation = CancellationException("owner retired")
         withNativeFeatures(initial, setReverseScroll = { enabled ->
@@ -376,19 +441,30 @@ class SessionActionOutcomeTest {
             runCurrent()
             assertEquals(listOf(false, false), requests)
             assertFalse(host.executions.last().job.isCancelled, "Canceling one request must not poison the next intent")
-            assertEquals(initial.copy(reverseScroll = false), host.container.stateFlow.value)
+            assertEquals(
+                initial.copy(
+                    input = initial.input.copy(
+                        reverseScroll = false,
+                    ),
+                ),
+                host.container.stateFlow.value,
+            )
             assertTrue(effects.isEmpty())
         }
     }
 
     private suspend fun TestScope.withNativeFeatures(
-        initial: SessionUiState = SessionUiState(connectionStatus = ConnectionStatus.CONNECTED),
+        initial: SessionUiState = SessionUiState(
+            connection = SessionConnectionState(
+                connectionStatus = ConnectionStatus.CONNECTED,
+            ),
+        ),
         sendWhiteboard: (String) -> Unit = {},
         requestSwitchSides: () -> Unit = {},
         setReverseScroll: suspend (Boolean) -> Unit = {},
         assertions: suspend (Host, SessionFeatureController, List<SessionSideEffect>) -> Unit,
     ) {
-        assertFalse(initial.browserScreenViewOnly, "This fixture must exercise the non-browser controller path")
+        assertFalse(initial.connection.browserScreenViewOnly, "This fixture must exercise the non-browser controller path")
         val host = Host(backgroundScope, initial)
         val effects = mutableListOf<SessionSideEffect>()
         val collector = backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -404,7 +480,6 @@ class SessionActionOutcomeTest {
         try {
             val controller = SessionFeatureController(
                 host = host,
-                scope = backgroundScope,
                 sessionMedia = media,
                 interactionLogger = InteractionLogger(
                     JsonlEventLogWriter(log.toString()),

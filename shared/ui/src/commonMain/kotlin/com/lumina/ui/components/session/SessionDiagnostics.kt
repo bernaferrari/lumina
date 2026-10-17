@@ -77,16 +77,23 @@ import com.lumina.ui.res.session_diagnostic_route_tailnet
 import com.lumina.ui.res.session_diagnostic_route_unknown
 import com.lumina.ui.res.session_diagnostic_route_wireguard
 import com.lumina.ui.res.session_diagnostic_title
-import com.lumina.ui.viewmodel.SessionUiState
+import com.lumina.ui.viewmodel.SessionConnectionState
+import com.lumina.ui.viewmodel.SessionPerformanceState
+import com.lumina.ui.viewmodel.SessionVideoState
 import org.jetbrains.compose.resources.stringResource
 
 /**
  * Builds the customer-safe report from already typed session state. It never
  * consumes endpoint text, exception text, credentials, or stream payloads.
  */
-internal fun sessionDiagnosticReportFor(state: SessionUiState, sunshine: SunshineStreamState): SessionDiagnosticReport {
-    val route = state.connectionPath.toHostRouteKind()
-    val observedFrameAge = state.metrics.frameAgeMs.takeIf { it.isFinite() && it > 0.0 }
+internal fun sessionDiagnosticReportFor(
+    connection: SessionConnectionState,
+    performance: SessionPerformanceState,
+    video: SessionVideoState,
+    sunshine: SunshineStreamState,
+): SessionDiagnosticReport {
+    val route = connection.connectionPath.toHostRouteKind()
+    val observedFrameAge = performance.metrics.frameAgeMs.takeIf { it.isFinite() && it > 0.0 }
     sunshine.diagnosticReport?.let { report ->
         return report.copy(
             route = report.route.copy(kind = route),
@@ -102,17 +109,17 @@ internal fun sessionDiagnosticReportFor(state: SessionUiState, sunshine: Sunshin
             ),
         )
     }
-    val codec = state.sunshineSelectedCodec?.wireName()
+    val codec = video.sunshineSelectedCodec?.wireName()
     val typedFailure = sunshine.diagnostic ?: when {
-        state.sunshineErrorMessage != null && state.sunshineServerInfo == null ->
+        video.sunshineErrorMessage != null && video.sunshineServerInfo == null ->
             SunshineSessionDiagnostic(SunshineSessionDiagnosticCode.ROUTE_UNREACHABLE)
-        state.sunshineErrorMessage != null && !state.sunshineIdentityAvailable ->
+        video.sunshineErrorMessage != null && !video.sunshineIdentityAvailable ->
             SunshineSessionDiagnostic(SunshineSessionDiagnosticCode.IDENTITY_UNTRUSTED)
-        state.sunshineErrorMessage != null && state.sunshineSelectedCodec == null ->
+        video.sunshineErrorMessage != null && video.sunshineSelectedCodec == null ->
             SunshineSessionDiagnostic(SunshineSessionDiagnosticCode.DECODER_UNSUPPORTED)
-        state.sunshineErrorMessage != null ||
+        video.sunshineErrorMessage != null ||
             sunshine.phase == SunshineStreamPhase.FAILED ||
-            state.connectionStatus == ConnectionStatus.ERROR ->
+            connection.connectionStatus == ConnectionStatus.ERROR ->
             SunshineSessionDiagnostic(SunshineSessionDiagnosticCode.UNKNOWN)
         else -> null
     }

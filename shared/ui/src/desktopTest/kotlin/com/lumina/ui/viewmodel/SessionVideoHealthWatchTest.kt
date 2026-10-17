@@ -217,7 +217,7 @@ class SessionVideoHealthWatchTest {
 
     private suspend fun Harness.connectAndArm() {
         vm.connect(vncHost, vncProfile)
-        awaitState { it.connectionStatus == ConnectionStatus.CONNECTED }
+        awaitState { it.connection.connectionStatus == ConnectionStatus.CONNECTED }
         // CONNECTED is reduced just before the engine observer attaches; let
         // the Default-thread collectors come up before driving the clock.
         withContext(Dispatchers.Default) { delay(250) }
@@ -434,7 +434,7 @@ class SessionVideoHealthWatchTest {
             )
 
             harness.vm.disconnect()
-            harness.awaitState { it.connectionStatus == ConnectionStatus.DISCONNECTED }
+            harness.awaitState { it.connection.connectionStatus == ConnectionStatus.DISCONNECTED }
             harness.tick()
 
             assertEquals(
@@ -488,8 +488,8 @@ class SessionVideoHealthWatchTest {
         )
         try {
             harness.vm.connect("native-fixture", ConnectionProfile(id = "native-fixture", name = "Native", hostId = "native-fixture"))
-            harness.awaitState { it.connectionStatus == ConnectionStatus.CONNECTED && it.nativeVideoSession }
-            assertEquals(RemotePointerMode.ABSOLUTE, harness.vm.container.stateFlow.value.pointerMode)
+            harness.awaitState { it.connection.connectionStatus == ConnectionStatus.CONNECTED && it.connection.nativeVideoSession }
+            assertEquals(RemotePointerMode.ABSOLUTE, harness.vm.container.stateFlow.value.input.pointerMode)
             harness.vm.setQualityPreset(QualityPreset.LOW_BANDWIDTH)
             withContext(Dispatchers.Default) {
                 withTimeout(5_000) { while (harness.engine.streamConfigs.isEmpty()) delay(10) }
@@ -514,7 +514,7 @@ class SessionVideoHealthWatchTest {
         val harness = newHarness(native = true, streaming = StreamingSettings(frameRateLock = true))
         try {
             harness.vm.connect("native-fixture", ConnectionProfile(id = "native-fixture", name = "Native", hostId = "native-fixture"))
-            harness.awaitState { it.connectionStatus == ConnectionStatus.CONNECTED && it.nativeVideoSession }
+            harness.awaitState { it.connection.connectionStatus == ConnectionStatus.CONNECTED && it.connection.nativeVideoSession }
             assertEquals(60, harness.engine.negotiated!!.agreed.maxFps)
             harness.engine.emitMetrics(600.0)
             withContext(Dispatchers.Default) {
@@ -532,7 +532,7 @@ class SessionVideoHealthWatchTest {
         val harness = newHarness(native = true, streaming = StreamingSettings(frameRateLock = false))
         try {
             harness.vm.connect("native-fixture", ConnectionProfile(id = "native-fixture", name = "Native", hostId = "native-fixture"))
-            harness.awaitState { it.connectionStatus == ConnectionStatus.CONNECTED && it.nativeVideoSession }
+            harness.awaitState { it.connection.connectionStatus == ConnectionStatus.CONNECTED && it.connection.nativeVideoSession }
             harness.engine.emitMetrics(600.0)
             withContext(Dispatchers.Default) {
                 withTimeout(5_000) { while (harness.engine.streamConfigs.isEmpty()) delay(10) }
@@ -554,7 +554,7 @@ class SessionVideoHealthWatchTest {
             )
             try {
                 harness.vm.connect("native-fixture", ConnectionProfile(id = "native-fixture", name = "Native", hostId = "native-fixture"))
-                harness.awaitState { it.connectionStatus == ConnectionStatus.CONNECTED && it.nativeVideoSession }
+                harness.awaitState { it.connection.connectionStatus == ConnectionStatus.CONNECTED && it.connection.nativeVideoSession }
                 assertEquals(expected, harness.engine.negotiated!!.agreed.maxFps)
                 harness.engine.emitMetrics(600.0)
                 withContext(Dispatchers.Default) {
@@ -572,7 +572,7 @@ class SessionVideoHealthWatchTest {
         try {
             harness.vm.setQualityPreset(QualityPreset.LOW_BANDWIDTH)
             harness.vm.connect("native-fixture", ConnectionProfile(id = "native-fixture", name = "Native", hostId = "native-fixture"))
-            harness.awaitState { it.connectionStatus == ConnectionStatus.CONNECTED && it.nativeVideoSession }
+            harness.awaitState { it.connection.connectionStatus == ConnectionStatus.CONNECTED && it.connection.nativeVideoSession }
             withContext(Dispatchers.Default) {
                 withTimeout(5_000) { while (harness.engine.streamConfigs.isEmpty()) delay(10) }
             }
@@ -587,14 +587,14 @@ class SessionVideoHealthWatchTest {
         val harness = newHarness(native = true)
         try {
             harness.vm.connect("native-fixture", ConnectionProfile(id = "native-fixture", name = "Native", hostId = "native-fixture"))
-            harness.awaitState { it.connectionStatus == ConnectionStatus.CONNECTED && it.nativeVideoSession }
-            assertEquals(true, harness.vm.container.stateFlow.value.companionDeckVisible)
+            harness.awaitState { it.connection.connectionStatus == ConnectionStatus.CONNECTED && it.connection.nativeVideoSession }
+            assertEquals(true, harness.vm.container.stateFlow.value.companion.companionDeckVisible)
             harness.vm.setDesktopVideoEnabled(false)
-            harness.awaitState { !it.nativeVideoEnabled && !it.nativeVideoChanging }
+            harness.awaitState { !it.video.nativeVideoEnabled && !it.video.nativeVideoChanging }
             repeat((VIDEO_STARTING_GRACE_MS / VIDEO_HEALTH_WATCH_TICK_MS).toInt() + 1) { harness.tick() }
             assertEquals(VideoHealth.Unavailable, harness.vm.videoHealth.value)
             harness.vm.setDesktopVideoEnabled(true)
-            harness.awaitState { it.nativeVideoEnabled && !it.nativeVideoChanging }
+            harness.awaitState { it.video.nativeVideoEnabled && !it.video.nativeVideoChanging }
             harness.tick()
             assertEquals(VideoHealth.Starting, harness.vm.videoHealth.value)
             assertEquals(listOf(false, true), harness.engine.mediaChanges)
@@ -607,12 +607,12 @@ class SessionVideoHealthWatchTest {
         val harness = newHarness(native = true)
         try {
             harness.vm.connect("native-fixture", ConnectionProfile(id = "native-fixture", name = "Native", hostId = "native-fixture"))
-            harness.awaitState { it.connectionStatus == ConnectionStatus.CONNECTED && it.nativeVideoSession }
+            harness.awaitState { it.connection.connectionStatus == ConnectionStatus.CONNECTED && it.connection.nativeVideoSession }
             harness.engine.mediaFailure = IllegalStateException("Media acknowledgment timed out")
             harness.vm.setDesktopVideoEnabled(false)
-            val state = harness.awaitState { it.nativeVideoError != null && !it.nativeVideoChanging }
-            assertEquals(true, state.nativeVideoEnabled)
-            assertEquals(null, state.companionErrorMessage)
+            val state = harness.awaitState { it.video.nativeVideoError != null && !it.video.nativeVideoChanging }
+            assertEquals(true, state.video.nativeVideoEnabled)
+            assertEquals(null, state.companion.companionErrorMessage)
         } finally {
             harness.close()
         }

@@ -127,7 +127,7 @@ class SessionScreenFileTransferIntegrationTest {
                 fixture.await { fixture.history.entries.value.singleOrNull()?.token == fixture.authorizedToken }
                 fixture.tap(fixture.buttonNamed("More"))
                 fixture.tap(fixture.buttonText("Disconnect"))
-                fixture.await { fixture.vm.container.stateFlow.value.connectionStatus == ConnectionStatus.DISCONNECTED }
+                fixture.await { fixture.vm.container.stateFlow.value.connection.connectionStatus == ConnectionStatus.DISCONNECTED }
                 fixture.awaitNoTransientLayers()
                 fixture.await { fixture.buttonsNamed("Received files").size == 1 }
                 fixture.await { fixture.videoBoundsOrEmpty().isEmpty() }
@@ -168,7 +168,9 @@ class SessionScreenFileTransferIntegrationTest {
                 fixture.tap(fixture.buttonNamed("File transfers"))
                 fixture.awaitTransferDialog()
                 fixture.tap(fixture.transferButtonText("Cancel"))
-                fixture.await { fixture.vm.container.stateFlow.value.fileTransfers.single().state == FileTransferState.Cancelling }
+                fixture.await {
+                    fixture.vm.container.stateFlow.value.transfers.fileTransfers.single().state == FileTransferState.Cancelling
+                }
                 assertEquals(listOf("transfer-1"), fixture.engine.cancelled.toList())
                 assertTrue(fixture.transferButtonText("Cancel").config.contains(SemanticsProperties.Disabled))
                 fixture.tap(fixture.transferButtonText("Cancel"))
@@ -177,10 +179,10 @@ class SessionScreenFileTransferIntegrationTest {
                     assertEquals(it, fixture.videoBounds(), "Opening and updating transfer history reserves no native video space")
                 }
                 fixture.engine.cancelGate.complete(Unit)
-                fixture.await { fixture.vm.container.stateFlow.value.fileTransfers.single().state == FileTransferState.Cancelled }
+                fixture.await { fixture.vm.container.stateFlow.value.transfers.fileTransfers.single().state == FileTransferState.Cancelled }
                 assertTrue(fixture.texts().any { it == "notes.txt · Cancelled" })
                 fixture.tap(fixture.buttonNamed("Dismiss transfer"))
-                fixture.await { fixture.vm.container.stateFlow.value.fileTransfers.isEmpty() }
+                fixture.await { fixture.vm.container.stateFlow.value.transfers.fileTransfers.isEmpty() }
                 // StateFlow publication and the screen's next rendered frame are separate.
                 fixture.await { fixture.buttonsNamed("File transfers").isEmpty() }
                 assertTrue(fixture.buttonsNamed("File transfers").isEmpty())
@@ -206,22 +208,29 @@ class SessionScreenFileTransferIntegrationTest {
             for (status in listOf(ConnectionStatus.RECONNECTING, ConnectionStatus.ERROR, ConnectionStatus.DISCONNECTED)) {
                 fixture.update {
                     it.copy(
-                        connectionStatus = status,
-                        errorMessage = "Connection interrupted",
-                        permissions = SessionPermissions(canFileTransfer = false),
+                        connection = it.connection.copy(
+                            connectionStatus = status,
+                            errorMessage = "Connection interrupted",
+                        ),
+                        input = it.input.copy(
+                            permissions = SessionPermissions(canFileTransfer = false),
+                        ),
                     )
                 }
                 fixture.tap(fixture.buttonNamed("File transfers"))
                 fixture.awaitTransferDialog()
                 assertTrue("notes.txt · Complete" in fixture.texts())
                 assertTrue(fixture.transferButtonsText("Try again").isEmpty())
-                assertEquals("received-fixture-local-token", fixture.vm.container.stateFlow.value.fileTransfers.single().receivedFileToken)
+                assertEquals(
+                    "received-fixture-local-token",
+                    fixture.vm.container.stateFlow.value.transfers.fileTransfers.single().receivedFileToken,
+                )
                 fixture.escape()
             }
             fixture.tap(fixture.buttonNamed("File transfers"))
             fixture.awaitTransferDialog()
             fixture.tap(fixture.buttonNamed("Dismiss transfer"))
-            fixture.await { fixture.vm.container.stateFlow.value.fileTransfers.isEmpty() }
+            fixture.await { fixture.vm.container.stateFlow.value.transfers.fileTransfers.isEmpty() }
             assertTrue(fixture.buttonsNamed("File transfers").isEmpty(), "An empty history must leave no reserved panel")
         }
     }
@@ -238,15 +247,19 @@ class SessionScreenFileTransferIntegrationTest {
             assertFalse(fixture.buttonText("Send file…").config.contains(SemanticsProperties.Disabled))
             assertFalse(fixture.buttonText("Browse remote files").config.contains(SemanticsProperties.Disabled))
             fixture.tap(fixture.buttonText("Browse remote files"))
-            fixture.await { fixture.vm.container.stateFlow.value.finderVisible && fixture.engine.directoryCalls.isNotEmpty() }
+            fixture.await { fixture.vm.container.stateFlow.value.transfers.finderVisible && fixture.engine.directoryCalls.isNotEmpty() }
             runBlocking { fixture.vm.closeRemoteFinder().join() }
             fixture.awaitNoTransientLayers()
             for (status in listOf(ConnectionStatus.CONNECTED, ConnectionStatus.ERROR)) {
                 fixture.update {
                     it.copy(
-                        connectionStatus = status,
-                        errorMessage = "Connection interrupted",
-                        permissions = SessionPermissions(canFileTransfer = false),
+                        connection = it.connection.copy(
+                            connectionStatus = status,
+                            errorMessage = "Connection interrupted",
+                        ),
+                        input = it.input.copy(
+                            permissions = SessionPermissions(canFileTransfer = false),
+                        ),
                     )
                 }
                 fixture.openFileMenu()
@@ -443,7 +456,7 @@ class SessionScreenFileTransferIntegrationTest {
                 }
             }
             try {
-                await { vm.container.stateFlow.value.connectionStatus == ConnectionStatus.CONNECTED }
+                await { vm.container.stateFlow.value.connection.connectionStatus == ConnectionStatus.CONNECTED }
             } catch (failure: Throwable) {
                 close()
                 throw failure
@@ -456,19 +469,30 @@ class SessionScreenFileTransferIntegrationTest {
         }
         fun showShared(native: Boolean) = update {
             it.copy(
-                nativeVideoSession = native,
-                nativeVideoEnabled = true,
-                companionMode = !native,
-                companionDeckVisible = !native,
-                companionSnapshot = engine.snapshot,
-                companionErrorMessage = null,
-                // No endpoint is given to the optional Sunshine probe: this fixture performs no network I/O.
-                resolvedEndpoint = null,
+                connection = it.connection.copy(
+                    nativeVideoSession = native,
+                    companionMode = !native,
+                    // No endpoint is given to the optional Sunshine probe: this fixture performs no network I/O.
+                    resolvedEndpoint = null,
+                ),
+                companion = it.companion.copy(
+                    companionDeckVisible = !native,
+                    companionSnapshot = engine.snapshot,
+                    companionErrorMessage = null,
+                ),
+                video = it.video.copy(
+                    nativeVideoEnabled = true,
+                ),
             )
         }
         fun publish(transfer: FileTransferProgress) {
             engine.transfers.value = listOf(transfer)
-            await { vm.container.stateFlow.value.fileTransfers.any { it.transferId == transfer.transferId && it.state == transfer.state } }
+            await {
+                vm.container.stateFlow.value.transfers.fileTransfers.any {
+                    it.transferId == transfer.transferId &&
+                        it.state == transfer.state
+                }
+            }
         }
         fun assertReadersClosedExactlyOnce() {
             assertTrue(openedSources.size >= 2, "Validation and Save open independent receipt readers")
@@ -496,7 +520,7 @@ class SessionScreenFileTransferIntegrationTest {
             val deadline = System.nanoTime() + 10_000_000_000L
             while (!predicate()) {
                 check(System.nanoTime() < deadline) {
-                    "Timed out waiting for in-memory screen state: status=${vm.container.stateFlow.value.connectionStatus}, " +
+                    "Timed out waiting for in-memory screen state: status=${vm.container.stateFlow.value.connection.connectionStatus}, " +
                         "connections=${engine.connectionCount.get()}, text=${texts()}"
                 }
                 draw()

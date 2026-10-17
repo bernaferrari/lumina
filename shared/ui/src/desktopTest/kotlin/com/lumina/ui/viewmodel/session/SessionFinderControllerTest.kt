@@ -21,7 +21,9 @@ import com.lumina.eventlog.InteractionLogger
 import com.lumina.eventlog.JsonlEventLogWriter
 import com.lumina.plugins.DefaultPluginEventBus
 import com.lumina.ui.platform.stageTransfer
+import com.lumina.ui.viewmodel.SessionConnectionState
 import com.lumina.ui.viewmodel.SessionSideEffect
+import com.lumina.ui.viewmodel.SessionTransferState
 import com.lumina.ui.viewmodel.SessionUiState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -51,7 +53,16 @@ import kotlin.test.assertTrue
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class SessionFinderControllerTest {
     private class Host(scope: CoroutineScope) : ContainerHost<SessionUiState, SessionSideEffect> {
-        override val container = scope.container<SessionUiState, SessionSideEffect>(SessionUiState(hostId = "box", finderVisible = true))
+        override val container = scope.container<SessionUiState, SessionSideEffect>(
+            SessionUiState(
+                connection = SessionConnectionState(
+                    hostId = "box",
+                ),
+                transfers = SessionTransferState(
+                    finderVisible = true,
+                ),
+            ),
+        )
         val executions = mutableListOf<IntentExecution>()
 
         // Observe Orbit's execution job: its public tracking job completes even
@@ -129,7 +140,7 @@ class SessionFinderControllerTest {
         var current: ProtocolEngine = original
         val config = FakeConfigRepository(LuminaConfig())
         val logger = InteractionLogger(JsonlEventLogWriter("unused-test-events.jsonl"), config, DefaultPluginEventBus(), backgroundScope)
-        val controller = SessionFinderController(host, backgroundScope, SessionRemoteIo(), logger) { current }
+        val controller = SessionFinderController(host, SessionRemoteIo(), logger) { current }
         val reply = CompletableDeferred<Result<RemoteDirectoryListing>>()
         original.reads["/held"] = reply
         val pending = controller.openRemoteFinderPath("/held")
@@ -137,9 +148,12 @@ class SessionFinderControllerTest {
         current = Engine()
         reply.complete(Result.success(RemoteDirectoryListing(currentPath = "/retired")))
         pending.join()
-        assertFalse(host.container.stateFlow.value.finderLoading, "An obsolete request cannot strand the current finder in loading")
-        assertEquals("/held", host.container.stateFlow.value.finderListing?.currentPath)
-        kotlin.test.assertTrue(host.container.stateFlow.value.finderListing?.error?.contains("Connection interrupted") == true)
+        assertFalse(
+            host.container.stateFlow.value.transfers.finderLoading,
+            "An obsolete request cannot strand the current finder in loading",
+        )
+        assertEquals("/held", host.container.stateFlow.value.transfers.finderListing?.currentPath)
+        kotlin.test.assertTrue(host.container.stateFlow.value.transfers.finderListing?.error?.contains("Connection interrupted") == true)
     }
 
     @Test fun lateDirectoryCannotReplaceNewNavigationOrAuthorizeUploadToOldFolder() = runTest {
@@ -147,7 +161,7 @@ class SessionFinderControllerTest {
         val engine = Engine()
         val config = FakeConfigRepository(LuminaConfig())
         val logger = InteractionLogger(JsonlEventLogWriter("unused-test-events.jsonl"), config, DefaultPluginEventBus(), backgroundScope)
-        val controller = SessionFinderController(host, backgroundScope, SessionRemoteIo(), logger) { engine }
+        val controller = SessionFinderController(host, SessionRemoteIo(), logger) { engine }
         val old = CompletableDeferred<Result<RemoteDirectoryListing>>()
         val next = CompletableDeferred<Result<RemoteDirectoryListing>>()
         engine.reads["/old"] = old
@@ -162,7 +176,7 @@ class SessionFinderControllerTest {
         nextRequest.join()
         old.complete(Result.success(RemoteDirectoryListing(currentPath = "/old")))
         oldRequest.join()
-        assertEquals("/next", host.container.stateFlow.value.finderListing?.currentPath)
+        assertEquals("/next", host.container.stateFlow.value.transfers.finderListing?.currentPath)
         controller.uploadSelectedFile(controller.beginFileUploadSelection(), "/tmp/photo.png").join()
         assertEquals(listOf("/next"), engine.uploads)
         val late = CompletableDeferred<Result<RemoteDirectoryListing>>()
@@ -172,9 +186,9 @@ class SessionFinderControllerTest {
         controller.closeRemoteFinder().join()
         late.complete(Result.success(RemoteDirectoryListing(currentPath = "/closed")))
         lateRequest.join()
-        assertFalse(host.container.stateFlow.value.finderVisible)
-        assertFalse(host.container.stateFlow.value.finderLoading)
-        assertEquals("/next", host.container.stateFlow.value.finderListing?.currentPath)
+        assertFalse(host.container.stateFlow.value.transfers.finderVisible)
+        assertFalse(host.container.stateFlow.value.transfers.finderLoading)
+        assertEquals("/next", host.container.stateFlow.value.transfers.finderListing?.currentPath)
     }
 
     @Test fun emptyAndNativeDirectoryFailuresShowRecoveryAndRefreshThroughTheSameOwner() = runTest {
@@ -189,14 +203,18 @@ class SessionFinderControllerTest {
             reply.complete(Result.failure(error))
             pending.join()
             val failed = host.container.stateFlow.value
-            assertFalse(failed.finderLoading)
-            assertEquals("/current", failed.finderListing?.currentPath)
-            assertEquals("Couldn’t open this folder. Try again or choose another folder.", failed.finderListing?.error)
-            assertEquals(ConnectionStatus.DISCONNECTED, failed.connectionStatus, "A file failure cannot relabel the session’s connection")
+            assertFalse(failed.transfers.finderLoading)
+            assertEquals("/current", failed.transfers.finderListing?.currentPath)
+            assertEquals("Couldn’t open this folder. Try again or choose another folder.", failed.transfers.finderListing?.error)
+            assertEquals(
+                ConnectionStatus.DISCONNECTED,
+                failed.connection.connectionStatus,
+                "A file failure cannot relabel the session’s connection",
+            )
             val recovered = RemoteDirectoryListing(currentPath = "/current")
             engine.reads["/current"] = CompletableDeferred(Result.success(recovered))
             controller.refreshRemoteFinder().join()
-            assertEquals(recovered, host.container.stateFlow.value.finderListing)
+            assertEquals(recovered, host.container.stateFlow.value.transfers.finderListing)
             assertEquals(listOf("/current", "/current"), engine.directoryCalls)
             assertTrue(engine.uploads.isEmpty())
             assertTrue(engine.downloads.isEmpty())
@@ -258,9 +276,9 @@ class SessionFinderControllerTest {
         pending.join()
         assertEquals(
             raw.copy(error = "Couldn’t open this folder. Try again or choose another folder."),
-            host.container.stateFlow.value.finderListing,
+            host.container.stateFlow.value.transfers.finderListing,
         )
-        assertFalse(host.container.stateFlow.value.finderLoading)
+        assertFalse(host.container.stateFlow.value.transfers.finderLoading)
         assertEquals(listOf(raw.currentPath), engine.directoryCalls)
         assertTrue(engine.uploads.isEmpty())
         assertTrue(engine.downloads.isEmpty())
@@ -330,8 +348,16 @@ class SessionFinderControllerTest {
         val io = SessionRemoteIo()
         val config = FakeConfigRepository(LuminaConfig())
         val logger = InteractionLogger(JsonlEventLogWriter("unused-test-events.jsonl"), config, DefaultPluginEventBus(), backgroundScope)
-        val controller = SessionFinderController(host, backgroundScope, io, logger) { current }
-        host.intent { reduce { state.copy(connectionStatus = ConnectionStatus.CONNECTED) } }.join()
+        val controller = SessionFinderController(host, io, logger) { current }
+        host.intent {
+            reduce {
+                state.copy(
+                    connection = state.connection.copy(
+                        connectionStatus = ConnectionStatus.CONNECTED,
+                    ),
+                )
+            }
+        }.join()
         original.reads["/current"] = CompletableDeferred(Result.success(RemoteDirectoryListing(currentPath = "/current")))
         controller.openRemoteFinderPath("/current").join()
         val effects = mutableListOf<SessionSideEffect>()
@@ -357,7 +383,15 @@ class SessionFinderControllerTest {
                 current = replacement
             } else {
                 // Exercise the real Orbit reducer while the captured owner's admission waits.
-                host.intent { reduce { state.copy(hostId = "replacement-computer") } }.join()
+                host.intent {
+                    reduce {
+                        state.copy(
+                            connection = state.connection.copy(
+                                hostId = "replacement-computer",
+                            ),
+                        )
+                    }
+                }.join()
             }
             val replacementState = host.container.stateFlow.value
             reply.complete(
@@ -397,7 +431,7 @@ class SessionFinderControllerTest {
         val engine = Engine()
         val config = FakeConfigRepository(LuminaConfig())
         val logger = InteractionLogger(JsonlEventLogWriter("unused-test-events.jsonl"), config, DefaultPluginEventBus(), backgroundScope)
-        val controller = SessionFinderController(host, backgroundScope, SessionRemoteIo(), logger) { engine }
+        val controller = SessionFinderController(host, SessionRemoteIo(), logger) { engine }
         val entry = com.lumina.engine.protocol.RemoteFileEntry("目录", "/dest/目录", true, 0)
         engine.reads["/dest"] = CompletableDeferred(Result.success(RemoteDirectoryListing(currentPath = "/dest", entries = listOf(entry))))
         controller.openRemoteFinderPath("/dest").join()
@@ -416,7 +450,7 @@ class SessionFinderControllerTest {
         controller.openRemoteFinderPath("/dest").join()
         controller.downloadRemoteFinderFolder(entry).join()
         assertEquals(listOf(entry.path), engine.folderDownloads)
-        assertEquals("/dest", host.container.stateFlow.value.finderListing?.currentPath)
+        assertEquals("/dest", host.container.stateFlow.value.transfers.finderListing?.currentPath)
         assertEquals(listOf("/dest"), engine.reads.keys.toList(), "Folder download cannot navigate into its source")
     }
 
@@ -435,7 +469,7 @@ class SessionFinderControllerTest {
                     backgroundScope,
                 )
                 val io = SessionRemoteIo()
-                val controller = SessionFinderController(host, backgroundScope, io, logger) { current }
+                val controller = SessionFinderController(host, io, logger) { current }
                 original.reads["/dest"] = CompletableDeferred(Result.success(RemoteDirectoryListing(currentPath = "/dest")))
                 original.reads["/elsewhere"] = CompletableDeferred(Result.success(RemoteDirectoryListing(currentPath = "/elsewhere")))
                 controller.openRemoteFinderPath("/dest").join()
@@ -475,7 +509,7 @@ class SessionFinderControllerTest {
         var current: ProtocolEngine = original
         val config = FakeConfigRepository(LuminaConfig())
         val logger = InteractionLogger(JsonlEventLogWriter("unused-test-events.jsonl"), config, DefaultPluginEventBus(), backgroundScope)
-        val controller = SessionFinderController(host, backgroundScope, SessionRemoteIo(), logger) { current }
+        val controller = SessionFinderController(host, SessionRemoteIo(), logger) { current }
         original.reads["/dest"] = CompletableDeferred(
             Result.success(
                 RemoteDirectoryListing(
@@ -501,7 +535,7 @@ class SessionFinderControllerTest {
         val engine = Engine()
         val config = FakeConfigRepository(LuminaConfig())
         val logger = InteractionLogger(JsonlEventLogWriter("unused-test-events.jsonl"), config, DefaultPluginEventBus(), backgroundScope)
-        val controller = SessionFinderController(host, backgroundScope, SessionRemoteIo(), logger) { engine }
+        val controller = SessionFinderController(host, SessionRemoteIo(), logger) { engine }
         engine.reads["/dest"] = CompletableDeferred(
             Result.success(
                 RemoteDirectoryListing(
@@ -602,7 +636,7 @@ class SessionFinderControllerTest {
                     ),
                     effects,
                 )
-                assertEquals("/dest", host.container.stateFlow.value.finderListing?.currentPath)
+                assertEquals("/dest", host.container.stateFlow.value.transfers.finderListing?.currentPath)
             }
         }
     }
@@ -618,7 +652,7 @@ class SessionFinderControllerTest {
                     val config = FakeConfigRepository(LuminaConfig())
                     val logger =
                         InteractionLogger(JsonlEventLogWriter("unused-test-events.jsonl"), config, DefaultPluginEventBus(), backgroundScope)
-                    val controller = SessionFinderController(host, backgroundScope, SessionRemoteIo(), logger) { current }
+                    val controller = SessionFinderController(host, SessionRemoteIo(), logger) { current }
                     val entry = RemoteFileEntry("docs", "/dest/docs", true, 0)
                     original.reads["/dest"] = CompletableDeferred(
                         Result.success(
@@ -646,7 +680,15 @@ class SessionFinderControllerTest {
                     (if (upload) original.folderUploadEntered else original.folderDownloadEntered).await()
                     when (replacementKind) {
                         "owner" -> current = replacement
-                        "host" -> host.intent { reduce { state.copy(hostId = "replacement-computer") } }.join()
+                        "host" -> host.intent {
+                            reduce {
+                                state.copy(
+                                    connection = state.connection.copy(
+                                        hostId = "replacement-computer",
+                                    ),
+                                )
+                            }
+                        }.join()
                         "generation" -> original.generation++
                     }
                     val replacementState = host.container.stateFlow.value
@@ -676,6 +718,6 @@ class SessionFinderControllerTest {
     private fun controller(host: Host, engine: Engine, scope: CoroutineScope): SessionFinderController {
         val config = FakeConfigRepository(LuminaConfig())
         val logger = InteractionLogger(JsonlEventLogWriter("unused-test-events.jsonl"), config, DefaultPluginEventBus(), scope)
-        return SessionFinderController(host, scope, SessionRemoteIo(), logger) { engine }
+        return SessionFinderController(host, SessionRemoteIo(), logger) { engine }
     }
 }

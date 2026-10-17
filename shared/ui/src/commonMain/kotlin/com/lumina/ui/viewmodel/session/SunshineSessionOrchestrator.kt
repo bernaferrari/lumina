@@ -98,30 +98,34 @@ internal class SunshineSessionOrchestrator(
 
     /** Probe Sunshine before pairing or starting; the preview never implies a live stream. */
     fun probeSunshine() = host.intent {
-        val sunshineTarget = sunshineEndpoint(state.resolvedEndpoint, sunshineAddress = state.sunshineOnly)
-        val hostId = state.hostId
-        val endpoint = state.resolvedEndpoint
+        val sunshineTarget = sunshineEndpoint(state.connection.resolvedEndpoint, sunshineAddress = state.connection.sunshineOnly)
+        val hostId = state.connection.hostId
+        val endpoint = state.connection.resolvedEndpoint
         if (sunshineTarget == null) {
             reduce {
                 state.copy(
-                    sunshineSelectedCodec = null,
-                    sunshineErrorMessage = "This connection has no direct Sunshine address yet.",
+                    video = state.video.copy(
+                        sunshineSelectedCodec = null,
+                        sunshineErrorMessage = "This connection has no direct Sunshine address yet.",
+                    ),
                 )
             }
             return@intent
         }
         probeHost(sunshineTarget).fold(
             onSuccess = { info ->
-                val saved = credentialVault.sunshineIdentity(state.hostId) != null
+                val saved = credentialVault.sunshineIdentity(state.connection.hostId) != null
                 reduce {
-                    if (state.hostId == hostId &&
-                        state.resolvedEndpoint == endpoint
+                    if (state.connection.hostId == hostId &&
+                        state.connection.resolvedEndpoint == endpoint
                     ) {
                         state.copy(
-                            sunshineServerInfo = info,
-                            sunshineIdentityAvailable = saved,
-                            sunshineSelectedCodec = null,
-                            sunshineErrorMessage = null,
+                            video = state.video.copy(
+                                sunshineServerInfo = info,
+                                sunshineIdentityAvailable = saved,
+                                sunshineSelectedCodec = null,
+                                sunshineErrorMessage = null,
+                            ),
                         )
                     } else {
                         state
@@ -130,12 +134,14 @@ internal class SunshineSessionOrchestrator(
             },
             onFailure = { error ->
                 reduce {
-                    if (state.hostId == hostId &&
-                        state.resolvedEndpoint == endpoint
+                    if (state.connection.hostId == hostId &&
+                        state.connection.resolvedEndpoint == endpoint
                     ) {
                         state.copy(
-                            sunshineSelectedCodec = null,
-                            sunshineErrorMessage = error.message ?: "Sunshine could not be reached.",
+                            video = state.video.copy(
+                                sunshineSelectedCodec = null,
+                                sunshineErrorMessage = error.message ?: "Sunshine could not be reached.",
+                            ),
                         )
                     } else {
                         state
@@ -147,71 +153,77 @@ internal class SunshineSessionOrchestrator(
 
     /** Generates Lumina's PIN and immediately starts Sunshine's blocking pairing ladder. */
     fun beginSunshinePairing() = host.intent {
-        val sunshineTarget = sunshineEndpoint(state.resolvedEndpoint, sunshineAddress = state.sunshineOnly)
+        val sunshineTarget = sunshineEndpoint(state.connection.resolvedEndpoint, sunshineAddress = state.connection.sunshineOnly)
         if (sunshineTarget == null) {
             reduce {
                 state.copy(
-                    sunshineSelectedCodec = null,
-                    sunshineErrorMessage = "This connection has no direct Sunshine address yet.",
+                    video = state.video.copy(
+                        sunshineSelectedCodec = null,
+                        sunshineErrorMessage = "This connection has no direct Sunshine address yet.",
+                    ),
                 )
             }
             return@intent
         }
-        val hostId = state.hostId
-        val endpoint = state.resolvedEndpoint
+        val hostId = state.connection.hostId
+        val endpoint = state.connection.resolvedEndpoint
         // The name Sunshine lists this device under; the computer's own name would read backwards.
         val displayName = "Lumina"
         val pin = sunshineGeneratePairingPin()
         val sequence = ++pairingSequence
         reduce {
             state.copy(
-                sunshinePairing = true,
-                sunshinePairingPin = pin,
-                sunshineSelectedCodec = null,
-                sunshineErrorMessage = null,
+                video = state.video.copy(
+                    sunshinePairing = true,
+                    sunshinePairingPin = pin,
+                    sunshineSelectedCodec = null,
+                    sunshineErrorMessage = null,
+                ),
             )
         }
         pairingJob?.cancel()
         pairingJob = scope.launch {
             try {
                 val probe = probeHost(sunshineTarget).getOrThrow()
-                if (host.container.stateFlow.value.hostId != hostId ||
-                    host.container.stateFlow.value.resolvedEndpoint != endpoint
+                if (host.container.stateFlow.value.connection.hostId != hostId ||
+                    host.container.stateFlow.value.connection.resolvedEndpoint != endpoint
                 ) {
                     return@launch
                 }
                 val existing = credentialVault.sunshineIdentity(hostId)
                 val identity = existing ?: sunshineGenerateClientIdentity(displayName)
                 val paired = sunshinePairClient(sunshineTarget.address(), pin, identity)
-                if (host.container.stateFlow.value.hostId != hostId ||
-                    host.container.stateFlow.value.resolvedEndpoint != endpoint
+                if (host.container.stateFlow.value.connection.hostId != hostId ||
+                    host.container.stateFlow.value.connection.resolvedEndpoint != endpoint
                 ) {
                     return@launch
                 }
                 credentialVault.saveSunshineIdentity(hostId, displayName, paired)
-                if (host.container.stateFlow.value.hostId != hostId ||
-                    host.container.stateFlow.value.resolvedEndpoint != endpoint ||
+                if (host.container.stateFlow.value.connection.hostId != hostId ||
+                    host.container.stateFlow.value.connection.resolvedEndpoint != endpoint ||
                     pairingSequence != sequence
                 ) {
                     return@launch
                 }
                 host.intent {
-                    if (state.hostId == hostId && state.resolvedEndpoint == endpoint && pairingSequence == sequence) {
+                    if (state.connection.hostId == hostId && state.connection.resolvedEndpoint == endpoint && pairingSequence == sequence) {
                         reduce {
                             state.copy(
-                                sunshineServerInfo = probe,
-                                sunshineIdentityAvailable = true,
-                                sunshineErrorMessage = null,
-                                sunshinePairingPin = null,
+                                video = state.video.copy(
+                                    sunshineServerInfo = probe,
+                                    sunshineIdentityAvailable = true,
+                                    sunshineErrorMessage = null,
+                                    sunshinePairingPin = null,
+                                ),
                             )
                         }
                     }
                 }
-                if (host.container.stateFlow.value.sunshineVideoEnabled &&
+                if (host.container.stateFlow.value.video.sunshineVideoEnabled &&
                     companionSessionProvider() &&
                     pairingSequence == sequence &&
-                    host.container.stateFlow.value.hostId == hostId &&
-                    host.container.stateFlow.value.resolvedEndpoint == endpoint
+                    host.container.stateFlow.value.connection.hostId == hostId &&
+                    host.container.stateFlow.value.connection.resolvedEndpoint == endpoint
                 ) {
                     // The initial connect may have attempted before credentials existed.
                     autoStartSession = null
@@ -221,22 +233,31 @@ internal class SunshineSessionOrchestrator(
                 throw cancelled
             } catch (error: Throwable) {
                 host.intent {
-                    if (state.hostId == hostId &&
+                    if (state.connection.hostId == hostId &&
                         pairingSequence == sequence
                     ) {
                         reduce {
                             state.copy(
-                                sunshineErrorMessage =
-                                error.message ?: "Pairing with Sunshine didn’t finish. Check the PIN on the other computer and try again.",
-                                sunshinePairingPin = null,
+                                video = state.video.copy(
+                                    sunshineErrorMessage =
+                                    error.message
+                                        ?: "Pairing with Sunshine didn’t finish. Check the PIN on the other computer and try again.",
+                                    sunshinePairingPin = null,
+                                ),
                             )
                         }
                     }
                 }
             } finally {
                 host.intent {
-                    if (state.hostId == hostId && pairingSequence == sequence) {
-                        reduce { state.copy(sunshinePairing = false) }
+                    if (state.connection.hostId == hostId && pairingSequence == sequence) {
+                        reduce {
+                            state.copy(
+                                video = state.video.copy(
+                                    sunshinePairing = false,
+                                ),
+                            )
+                        }
                         pairingJob = null
                     }
                 }
@@ -252,7 +273,14 @@ internal class SunshineSessionOrchestrator(
         pairingJob?.cancel()
         pairingJob = null
         host.intent {
-            reduce { state.copy(sunshinePairing = false, sunshinePairingPin = null) }
+            reduce {
+                state.copy(
+                    video = state.video.copy(
+                        sunshinePairing = false,
+                        sunshinePairingPin = null,
+                    ),
+                )
+            }
         }
     }
 
@@ -267,12 +295,24 @@ internal class SunshineSessionOrchestrator(
     fun setSunshineVideoEnabled(enabled: Boolean) {
         startGeneration++
         host.intent {
-            reduce { state.copy(sunshineVideoEnabled = enabled) }
+            reduce {
+                state.copy(
+                    video = state.video.copy(
+                        sunshineVideoEnabled = enabled,
+                    ),
+                )
+            }
             if (enabled) {
                 autoStartSession = null
                 startStream(autoStart = true)
             } else {
-                reduce { state.copy(sunshineSelectedCodec = null) }
+                reduce {
+                    state.copy(
+                        video = state.video.copy(
+                            sunshineSelectedCodec = null,
+                        ),
+                    )
+                }
                 // Stops only the Sunshine stream; the session connection outlives it.
                 startBackend.stop()
             }
@@ -283,15 +323,15 @@ internal class SunshineSessionOrchestrator(
 
     fun startStream(autoStart: Boolean) = host.intent {
         if (backgrounded ||
-            state.connectionStatus != ConnectionStatus.CONNECTED ||
-            !state.sunshineVideoEnabled ||
+            state.connection.connectionStatus != ConnectionStatus.CONNECTED ||
+            !state.video.sunshineVideoEnabled ||
             (autoStart && !companionSessionProvider())
         ) {
             return@intent
         }
-        val hostId = state.hostId
-        val endpoint = state.resolvedEndpoint
-        val sunshineTarget = sunshineEndpoint(state.resolvedEndpoint, sunshineAddress = state.sunshineOnly)
+        val hostId = state.connection.hostId
+        val endpoint = state.connection.resolvedEndpoint
+        val sunshineTarget = sunshineEndpoint(state.connection.resolvedEndpoint, sunshineAddress = state.connection.sunshineOnly)
         val sessionKey = "$hostId|$endpoint"
         val phase = startBackend.phase
         if (autoStart &&
@@ -304,15 +344,17 @@ internal class SunshineSessionOrchestrator(
             return@intent
         }
         if (autoStart) {
-            if (!state.sunshineVideoEnabled || autoStartSession == sessionKey) return@intent
+            if (!state.video.sunshineVideoEnabled || autoStartSession == sessionKey) return@intent
             // Mark before the network probe so duplicate queued intents cannot race it.
             autoStartSession = sessionKey
         }
         if (sunshineTarget == null) {
             reduce {
                 state.copy(
-                    sunshineSelectedCodec = null,
-                    sunshineErrorMessage = "This connection has no direct Sunshine address yet.",
+                    video = state.video.copy(
+                        sunshineSelectedCodec = null,
+                        sunshineErrorMessage = "This connection has no direct Sunshine address yet.",
+                    ),
                 )
             }
             return@intent
@@ -320,16 +362,18 @@ internal class SunshineSessionOrchestrator(
         val generation = ++startGeneration
         fun ownsStart() = startGeneration == generation &&
             !backgrounded &&
-            state.connectionStatus == ConnectionStatus.CONNECTED &&
-            state.hostId == hostId &&
-            state.resolvedEndpoint == endpoint
-        val identity = credentialVault.sunshineIdentity(state.hostId)
+            state.connection.connectionStatus == ConnectionStatus.CONNECTED &&
+            state.connection.hostId == hostId &&
+            state.connection.resolvedEndpoint == endpoint
+        val identity = credentialVault.sunshineIdentity(state.connection.hostId)
         if (!ownsStart()) return@intent
         if (identity.isNullOrBlank()) {
             reduce {
                 state.copy(
-                    sunshineSelectedCodec = null,
-                    sunshineErrorMessage = "Pair Sunshine before starting screen sharing.",
+                    video = state.video.copy(
+                        sunshineSelectedCodec = null,
+                        sunshineErrorMessage = "Pair Sunshine before starting screen sharing.",
+                    ),
                 )
             }
             return@intent
@@ -338,8 +382,10 @@ internal class SunshineSessionOrchestrator(
             reduce {
                 if (ownsStart()) {
                     state.copy(
-                        sunshineSelectedCodec = null,
-                        sunshineErrorMessage = error.message ?: "Sunshine could not be reached.",
+                        video = state.video.copy(
+                            sunshineSelectedCodec = null,
+                            sunshineErrorMessage = error.message ?: "Sunshine could not be reached.",
+                        ),
                     )
                 } else {
                     state
@@ -348,7 +394,7 @@ internal class SunshineSessionOrchestrator(
             return@intent
         }
         if (!ownsStart()) return@intent
-        if (autoStart && (!state.sunshineVideoEnabled || autoStartSession != sessionKey)) return@intent
+        if (autoStart && (!state.video.sunshineVideoEnabled || autoStartSession != sessionKey)) return@intent
         val codec = sunshinePreferredCodec(
             probe.serverCodecModeSupport,
             // The stream controller performs the platform decoder check before
@@ -359,25 +405,29 @@ internal class SunshineSessionOrchestrator(
         if (codec == null) {
             reduce {
                 state.copy(
-                    sunshineServerInfo = probe,
-                    sunshineIdentityAvailable = true,
-                    sunshineSelectedCodec = null,
-                    sunshineErrorMessage = "This Sunshine host has no codec supported by this device (AV1, HEVC, or H264).",
+                    video = state.video.copy(
+                        sunshineServerInfo = probe,
+                        sunshineIdentityAvailable = true,
+                        sunshineSelectedCodec = null,
+                        sunshineErrorMessage = "This Sunshine host has no codec supported by this device (AV1, HEVC, or H264).",
+                    ),
                 )
             }
             return@intent
         }
         reduce {
             state.copy(
-                sunshineServerInfo = probe,
-                sunshineIdentityAvailable = true,
-                sunshineSelectedCodec = codec.toVideoCodec(),
-                sunshineErrorMessage = null,
+                video = state.video.copy(
+                    sunshineServerInfo = probe,
+                    sunshineIdentityAvailable = true,
+                    sunshineSelectedCodec = codec.toVideoCodec(),
+                    sunshineErrorMessage = null,
+                ),
             )
         }
         val quality = streamQualityProvider()
         currentCoroutineContext().ensureActive()
-        if (!ownsStart() || !state.sunshineVideoEnabled) return@intent
+        if (!ownsStart() || !state.video.sunshineVideoEnabled) return@intent
         // Manual recovery replaces the stale native session even when its phase
         // still says STREAMING. Automatic composition starts remain idempotent.
         if (!autoStart) startBackend.stop()
@@ -396,7 +446,7 @@ internal class SunshineSessionOrchestrator(
         if (resumeOnForeground && backgrounded) return
         val snapshot = host.container.stateFlow.value
         backgrounded = resumeOnForeground
-        backgroundSessionKey = if (resumeOnForeground) "${snapshot.hostId}|${snapshot.resolvedEndpoint}" else null
+        backgroundSessionKey = if (resumeOnForeground) "${snapshot.connection.hostId}|${snapshot.connection.resolvedEndpoint}" else null
         wasLiveOnBackground = resumeOnForeground &&
             startBackend.phase in setOf(
                 SunshineStreamPhase.WAITING_FOR_SURFACE,
@@ -405,10 +455,19 @@ internal class SunshineSessionOrchestrator(
             )
         val generation = ++startGeneration
         host.intent {
-            if (startGeneration != generation || state.hostId != snapshot.hostId || state.resolvedEndpoint != snapshot.resolvedEndpoint) {
+            if (startGeneration != generation ||
+                state.connection.hostId != snapshot.connection.hostId ||
+                state.connection.resolvedEndpoint != snapshot.connection.resolvedEndpoint
+            ) {
                 return@intent
             }
-            reduce { state.copy(sunshineSelectedCodec = null) }
+            reduce {
+                state.copy(
+                    video = state.video.copy(
+                        sunshineSelectedCodec = null,
+                    ),
+                )
+            }
             startBackend.stop()
         }
     }
@@ -422,9 +481,9 @@ internal class SunshineSessionOrchestrator(
         backgroundSessionKey = null
         val resumeWasLive = wasLiveOnBackground
         wasLiveOnBackground = false
-        if (!snapshot.sunshineVideoEnabled ||
-            snapshot.connectionStatus != ConnectionStatus.CONNECTED ||
-            sessionKey != "${snapshot.hostId}|${snapshot.resolvedEndpoint}"
+        if (!snapshot.video.sunshineVideoEnabled ||
+            snapshot.connection.connectionStatus != ConnectionStatus.CONNECTED ||
+            sessionKey != "${snapshot.connection.hostId}|${snapshot.connection.resolvedEndpoint}"
         ) {
             return
         }
@@ -441,13 +500,19 @@ internal class SunshineSessionOrchestrator(
 
     /** Saves the current decoded Sunshine surface without capturing app chrome. */
     fun takeSunshineScreenshot(copyToClipboard: Boolean = false) = host.intent {
-        if (state.connectionStatus != ConnectionStatus.CONNECTED ||
-            state.screenshotBusy ||
+        if (state.connection.connectionStatus != ConnectionStatus.CONNECTED ||
+            state.media.screenshotBusy ||
             streamController.state.value.phase != SunshineStreamPhase.STREAMING
         ) {
             return@intent
         }
-        reduce { state.copy(screenshotBusy = true) }
+        reduce {
+            state.copy(
+                media = state.media.copy(
+                    screenshotBusy = true,
+                ),
+            )
+        }
         val result = try {
             streamController.captureScreenshot()?.let { frame ->
                 if (copyToClipboard) {
@@ -461,7 +526,13 @@ internal class SunshineSessionOrchestrator(
         } catch (_: Throwable) {
             null
         }
-        reduce { state.copy(screenshotBusy = false) }
+        reduce {
+            state.copy(
+                media = state.media.copy(
+                    screenshotBusy = false,
+                ),
+            )
+        }
         postSideEffect(
             SessionSideEffect.ShowToast(
                 when {

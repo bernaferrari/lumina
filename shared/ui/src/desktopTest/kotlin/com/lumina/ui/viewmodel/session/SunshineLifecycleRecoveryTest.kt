@@ -10,8 +10,10 @@ import com.lumina.engine.sunshine.SunshineServerInfo
 import com.lumina.engine.sunshine.SunshineStreamController
 import com.lumina.engine.sunshine.SunshineStreamPhase
 import com.lumina.engine.sunshine.SunshineStreamRequest
+import com.lumina.ui.viewmodel.SessionConnectionState
 import com.lumina.ui.viewmodel.SessionSideEffect
 import com.lumina.ui.viewmodel.SessionUiState
+import com.lumina.ui.viewmodel.SessionVideoState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -35,11 +37,15 @@ import com.lumina.engine.sunshine.SunshineEndpoint as NativeSunshineEndpoint
 @OptIn(ExperimentalCoroutinesApi::class)
 class SunshineLifecycleRecoveryTest {
     private val initial = SessionUiState(
-        hostId = "box",
-        resolvedEndpoint = "box.local",
-        connectionStatus = ConnectionStatus.CONNECTED,
-        sunshineOnly = true,
-        sunshineSelectedCodec = VideoCodec.H264,
+        connection = SessionConnectionState(
+            hostId = "box",
+            resolvedEndpoint = "box.local",
+            connectionStatus = ConnectionStatus.CONNECTED,
+            sunshineOnly = true,
+        ),
+        video = SessionVideoState(
+            sunshineSelectedCodec = VideoCodec.H264,
+        ),
     )
     private val serverInfo = SunshineServerInfo("Box", "box", 1u, true)
 
@@ -133,7 +139,11 @@ class SunshineLifecycleRecoveryTest {
     fun foregroundAfterExplicitDisconnectCannotOpenAStream() = runTest {
         withOrchestrator { fixture ->
             fixture.orchestrator.stopForDisconnect()
-            val disconnected = initial.copy(connectionStatus = ConnectionStatus.DISCONNECTED)
+            val disconnected = initial.copy(
+                connection = initial.connection.copy(
+                    connectionStatus = ConnectionStatus.DISCONNECTED,
+                ),
+            )
             fixture.host.replaceState(disconnected).join()
             fixture.orchestrator.resumeSunshineStream()
             fixture.settleAllIntents()
@@ -200,8 +210,8 @@ class SunshineLifecycleRecoveryTest {
             pending.join()
             fixture.settleAllIntents()
             assertTrue(fixture.backend.requests.isEmpty())
-            assertEquals(null, fixture.host.container.stateFlow.value.sunshineErrorMessage)
-            assertEquals(ConnectionStatus.CONNECTED, fixture.host.container.stateFlow.value.connectionStatus)
+            assertEquals(null, fixture.host.container.stateFlow.value.video.sunshineErrorMessage)
+            assertEquals(ConnectionStatus.CONNECTED, fixture.host.container.stateFlow.value.connection.connectionStatus)
         }
     }
 
@@ -222,8 +232,8 @@ class SunshineLifecycleRecoveryTest {
             reply.complete(Result.success(serverInfo))
             fixture.settleAllIntents()
             assertTrue(fixture.backend.requests.isEmpty())
-            assertEquals(false, fixture.host.container.stateFlow.value.sunshineVideoEnabled)
-            assertEquals(null, fixture.host.container.stateFlow.value.sunshineErrorMessage)
+            assertEquals(false, fixture.host.container.stateFlow.value.video.sunshineVideoEnabled)
+            assertEquals(null, fixture.host.container.stateFlow.value.video.sunshineErrorMessage)
         }
     }
 
@@ -239,7 +249,15 @@ class SunshineLifecycleRecoveryTest {
             fixture.settleLatestIntent()
             fixture.orchestrator.resumeSunshineStream()
             entered.await()
-            val replacement = initial.copy(hostId = "studio", resolvedEndpoint = "studio.local", sunshineSelectedCodec = VideoCodec.AV1)
+            val replacement = initial.copy(
+                connection = initial.connection.copy(
+                    hostId = "studio",
+                    resolvedEndpoint = "studio.local",
+                ),
+                video = initial.video.copy(
+                    sunshineSelectedCodec = VideoCodec.AV1,
+                ),
+            )
             fixture.host.replaceState(replacement).join()
             reply.complete(Result.success(serverInfo))
             fixture.settleAllIntents()

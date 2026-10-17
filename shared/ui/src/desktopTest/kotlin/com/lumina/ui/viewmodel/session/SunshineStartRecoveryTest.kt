@@ -9,6 +9,7 @@ import com.lumina.engine.sunshine.SunshineServerInfo
 import com.lumina.engine.sunshine.SunshineStreamController
 import com.lumina.engine.sunshine.SunshineStreamPhase
 import com.lumina.engine.sunshine.SunshineStreamRequest
+import com.lumina.ui.viewmodel.SessionConnectionState
 import com.lumina.ui.viewmodel.SessionSideEffect
 import com.lumina.ui.viewmodel.SessionUiState
 import kotlinx.coroutines.CompletableDeferred
@@ -25,10 +26,12 @@ class SunshineStartRecoveryTest {
     private class Host(scope: CoroutineScope) : ContainerHost<SessionUiState, SessionSideEffect> {
         override val container = scope.container<SessionUiState, SessionSideEffect>(
             SessionUiState(
-                hostId = "box",
-                resolvedEndpoint = "box.local",
-                sunshineOnly = true,
-                connectionStatus = ConnectionStatus.CONNECTED,
+                connection = SessionConnectionState(
+                    hostId = "box",
+                    resolvedEndpoint = "box.local",
+                    sunshineOnly = true,
+                    connectionStatus = ConnectionStatus.CONNECTED,
+                ),
             ),
         )
     }

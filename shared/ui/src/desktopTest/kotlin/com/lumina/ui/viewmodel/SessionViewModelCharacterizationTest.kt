@@ -319,13 +319,13 @@ class SessionViewModelCharacterizationTest {
     private suspend fun Harness.connectAndPauseNativeScreen() {
         vm.connect(nativeHost, nativeProfile)
         awaitFinalState(5_000) {
-            it.connectionStatus == ConnectionStatus.CONNECTED &&
-                it.nativeVideoSession &&
-                !it.companionLoading &&
-                it.companionSnapshot?.supported == true
+            it.connection.connectionStatus == ConnectionStatus.CONNECTED &&
+                it.connection.nativeVideoSession &&
+                !it.companion.companionLoading &&
+                it.companion.companionSnapshot?.supported == true
         }
         vm.setDesktopVideoEnabled(false).join()
-        assertFalse(vm.container.stateFlow.value.nativeVideoEnabled, "Initial pause must receive its successful ACK")
+        assertFalse(vm.container.stateFlow.value.video.nativeVideoEnabled, "Initial pause must receive its successful ACK")
         assertEquals(listOf(false), engine.mediaChanges.toList())
         withContext(Dispatchers.Default) {
             withTimeout(5_000) { while (engine.connectionEvents.subscriptionCount.value == 0) delay(10) }
@@ -359,20 +359,26 @@ class SessionViewModelCharacterizationTest {
             try {
                 harness.connectAndPauseNativeScreen()
                 harness.vm.toggleReverseScroll().join()
-                assertTrue(harness.vm.container.stateFlow.value.reverseScroll)
+                assertTrue(harness.vm.container.stateFlow.value.input.reverseScroll)
                 assertTrue(harness.engine.reversed)
                 if (engineRecovery) {
                     harness.engine.connectionEvents.emit(ConnectionEvent.Reconnecting(1))
-                    harness.awaitFinalState { it.connectionStatus == ConnectionStatus.RECONNECTING }
+                    harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.RECONNECTING }
                     harness.engine.reversed = false // The recovered host session starts with normal direction.
                     harness.engine.connectionEvents.emit(ConnectionEvent.Reconnected)
-                    harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
+                    harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.CONNECTED }
                 } else {
                     harness.vm.retryConnect()
-                    harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED && harness.engine.connectCalls.get() == 2 }
+                    harness.awaitFinalState {
+                        it.connection.connectionStatus == ConnectionStatus.CONNECTED &&
+                            harness.engine.connectCalls.get() == 2
+                    }
                 }
                 assertFalse(harness.engine.reversed)
-                assertFalse(harness.vm.container.stateFlow.value.reverseScroll, "The UI cannot claim a host setting lost on reconnect")
+                assertFalse(
+                    harness.vm.container.stateFlow.value.input.reverseScroll,
+                    "The UI cannot claim a host setting lost on reconnect",
+                )
             } finally {
                 harness.retireNativeOwners(harness.engine)
             }
@@ -408,21 +414,23 @@ class SessionViewModelCharacterizationTest {
                 withTimeoutOrNull(5_000) { rejected.disconnectEntered.await() }
             }
             assertTrue(disposalEntered != null, "Failed restoration must retire its authenticated replacement")
-            assertFalse(harness.vm.container.stateFlow.value.connectionStatus == ConnectionStatus.CONNECTED)
+            assertFalse(harness.vm.container.stateFlow.value.connection.connectionStatus == ConnectionStatus.CONNECTED)
             rejected.disconnectGate!!.complete(Unit)
-            harness.awaitFinalState(5_000) { it.connectionStatus == ConnectionStatus.ERROR && it.errorMessage != null }
+            harness.awaitFinalState(5_000) {
+                it.connection.connectionStatus == ConnectionStatus.ERROR && it.connection.errorMessage != null
+            }
             assertFalse(rejected.isConnected, "ERROR must not retain an authenticated failed connection")
             assertTrue(uncaught.isEmpty(), "The ordinary ACK failure must reach Result failure policy")
             harness.vm.onSessionBackground()
             harness.vm.onSessionForeground()
             harness.settle(250)
-            assertEquals(ConnectionStatus.ERROR, harness.vm.container.stateFlow.value.connectionStatus)
+            assertEquals(ConnectionStatus.ERROR, harness.vm.container.stateFlow.value.connection.connectionStatus)
             assertEquals(1, rejected.connectCalls.get(), "Terminal protocol failure cannot rearm on foreground")
         } finally {
             println(
                 "paused_restore_terminal connects=${rejected.connectCalls.get()} " +
                     "disconnects=${rejected.disconnectCalls.get()} connected=${rejected.isConnected} " +
-                    "uncaught=${uncaught.size} status=${harness.vm.container.stateFlow.value.connectionStatus}",
+                    "uncaught=${uncaught.size} status=${harness.vm.container.stateFlow.value.connection.connectionStatus}",
             )
             harness.retireNativeOwners(harness.engine, rejected)
         }
@@ -450,24 +458,26 @@ class SessionViewModelCharacterizationTest {
             assertTrue(failed.isConnected)
             failed.mediaReply!!.complete(Result.failure(com.lumina.engine.rust.FfiException("Video ACK timed out", code = "Timeout")))
             harness.awaitFinalState(10_000) {
-                it.connectionStatus == ConnectionStatus.CONNECTED && recovered.connectCalls.get() == 1 && !it.companionLoading
+                it.connection.connectionStatus == ConnectionStatus.CONNECTED &&
+                    recovered.connectCalls.get() == 1 &&
+                    !it.companion.companionLoading
             }
             assertFalse(failed.isConnected, "Failed restoration must retire the exact connected owner")
             assertTrue(recovered.isConnected)
             assertEquals(1, failed.connectCalls.get())
             assertEquals(1, recovered.connectCalls.get(), "Existing retry policy creates one fresh owner")
             assertEquals(listOf(false), recovered.mediaChanges.toList(), "Recovery must preserve the requested pause")
-            assertFalse(harness.vm.container.stateFlow.value.nativeVideoEnabled)
-            assertEquals(null, harness.vm.container.stateFlow.value.errorMessage)
+            assertFalse(harness.vm.container.stateFlow.value.video.nativeVideoEnabled)
+            assertEquals(null, harness.vm.container.stateFlow.value.connection.errorMessage)
             failed.connectionEvents.emit(ConnectionEvent.ConnectionLost)
             harness.settle(250)
-            assertEquals(ConnectionStatus.CONNECTED, harness.vm.container.stateFlow.value.connectionStatus)
+            assertEquals(ConnectionStatus.CONNECTED, harness.vm.container.stateFlow.value.connection.connectionStatus)
             assertTrue(uncaught.isEmpty())
         } finally {
             println(
                 "paused_restore_transient failed_connects=${failed.connectCalls.get()} " +
                     "recovered_connects=${recovered.connectCalls.get()} failed_connected=${failed.isConnected} " +
-                    "uncaught=${uncaught.size} status=${harness.vm.container.stateFlow.value.connectionStatus}",
+                    "uncaught=${uncaught.size} status=${harness.vm.container.stateFlow.value.connection.connectionStatus}",
             )
             harness.retireNativeOwners(harness.engine, failed, recovered)
         }
@@ -503,7 +513,7 @@ class SessionViewModelCharacterizationTest {
             harness.vm.onSessionBackground()
             harness.vm.onSessionForeground()
             harness.settle(250)
-            assertEquals(ConnectionStatus.DISCONNECTED, harness.vm.container.stateFlow.value.connectionStatus)
+            assertEquals(ConnectionStatus.DISCONNECTED, harness.vm.container.stateFlow.value.connection.connectionStatus)
             assertEquals(0, unused.connectCalls.get())
             assertFalse(held.isConnected)
             assertTrue(uncaught.isEmpty(), "Cancellation must propagate rather than become a fault")
@@ -533,7 +543,7 @@ class SessionViewModelCharacterizationTest {
             harness.engine.connectionEvents.emit(ConnectionEvent.ConnectionLost)
             withContext(Dispatchers.Default) { withTimeout(5_000) { stale.mediaEntered.await() } }
             harness.vm.retryConnect().join()
-            harness.awaitFinalState(5_000) { it.connectionStatus == ConnectionStatus.CONNECTED && fresh.connectCalls.get() == 1 }
+            harness.awaitFinalState(5_000) { it.connection.connectionStatus == ConnectionStatus.CONNECTED && fresh.connectCalls.get() == 1 }
             withContext(Dispatchers.Default) {
                 withTimeout(5_000) {
                     while (stale.isConnected || fresh.connectionEvents.subscriptionCount.value == 0) delay(10)
@@ -544,13 +554,13 @@ class SessionViewModelCharacterizationTest {
             stale.mediaReply!!.complete(Result.failure(FailedProtocolOperation("The computer did not confirm the video change")))
             withContext(Dispatchers.Default) { withTimeout(5_000) { stale.mediaReturned.await() } }
             harness.settle(250)
-            assertEquals(ConnectionStatus.CONNECTED, harness.vm.container.stateFlow.value.connectionStatus)
+            assertEquals(ConnectionStatus.CONNECTED, harness.vm.container.stateFlow.value.connection.connectionStatus)
             assertEquals(freshDisposals, fresh.disconnectCalls.get(), "Stale ACK may retire only its captured owner")
             assertTrue(fresh.isConnected)
             assertTrue(uncaught.isEmpty())
             // A real event from the new engine must still reach its production observer.
             fresh.connectionEvents.emit(ConnectionEvent.UnrecoverableError(FailedProtocolOperation("Fresh owner terminal witness")))
-            harness.awaitFinalState(5_000) { it.connectionStatus == ConnectionStatus.ERROR }
+            harness.awaitFinalState(5_000) { it.connection.connectionStatus == ConnectionStatus.ERROR }
             assertEquals(1, fresh.connectCalls.get())
         } finally {
             harness.retireNativeOwners(harness.engine, stale, fresh)
@@ -596,7 +606,7 @@ class SessionViewModelCharacterizationTest {
         val harness = newHarness(endpointResolver = resolver, realTime = true, replacementEngine = replacement)
         try {
             harness.vm.connect(vncHost, vncProfile)
-            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
+            harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.CONNECTED }
             withContext(Dispatchers.Default) {
                 withTimeout(5_000) { while (harness.engine.connectionEvents.subscriptionCount.value == 0) delay(10) }
             }
@@ -607,15 +617,15 @@ class SessionViewModelCharacterizationTest {
             // The first real policy retry reaches the resolver and times out. Its
             // next 4s backoff must remain live; there is no manual Retry or foreground.
             harness.awaitFinalState(timeoutMs = 10_000) {
-                it.connectionStatus == ConnectionStatus.CONNECTED && replacement.connectCalls.get() == 1
+                it.connection.connectionStatus == ConnectionStatus.CONNECTED && replacement.connectCalls.get() == 1
             }
             assertEquals(3, resolutionCalls.get(), "Initial route plus failed and recovered policy attempts")
             assertEquals(1, harness.engine.connectCalls.get(), "Failed resolution cannot open another old transport")
             assertEquals(1, replacement.connectCalls.get(), "The recovered route creates one replacement connection")
-            assertEquals(null, harness.vm.container.stateFlow.value.errorMessage)
+            assertEquals(null, harness.vm.container.stateFlow.value.connection.errorMessage)
         } finally {
             println(
-                "resolver_recovery calls=${resolutionCalls.get()} old_connects=${harness.engine.connectCalls.get()} replacement_connects=${replacement.connectCalls.get()} status=${harness.vm.container.stateFlow.value.connectionStatus}",
+                "resolver_recovery calls=${resolutionCalls.get()} old_connects=${harness.engine.connectCalls.get()} replacement_connects=${replacement.connectCalls.get()} status=${harness.vm.container.stateFlow.value.connection.connectionStatus}",
             )
             harness.close()
         }
@@ -637,7 +647,7 @@ class SessionViewModelCharacterizationTest {
         try {
             harness.vm.connect(vncHost, vncProfile)
             harness.awaitFinalState(timeoutMs = 10_000) {
-                it.connectionStatus == ConnectionStatus.CONNECTED && replacement.connectCalls.get() == 1
+                it.connection.connectionStatus == ConnectionStatus.CONNECTED && replacement.connectCalls.get() == 1
             }
             assertEquals(1, harness.engine.connectCalls.get())
             assertEquals(1, replacement.connectCalls.get())
@@ -645,12 +655,12 @@ class SessionViewModelCharacterizationTest {
             // public event cannot retire the authenticated replacement owner.
             harness.engine.connectionEvents.emit(ConnectionEvent.ConnectionLost)
             harness.settle(250)
-            assertEquals(ConnectionStatus.CONNECTED, harness.vm.container.stateFlow.value.connectionStatus)
+            assertEquals(ConnectionStatus.CONNECTED, harness.vm.container.stateFlow.value.connection.connectionStatus)
             assertEquals(1, replacement.connectCalls.get())
-            assertEquals(null, harness.vm.container.stateFlow.value.errorMessage)
+            assertEquals(null, harness.vm.container.stateFlow.value.connection.errorMessage)
         } finally {
             println(
-                "engine_open_recovery category=${failure.javaClass.simpleName} old_connects=${harness.engine.connectCalls.get()} replacement_connects=${replacement.connectCalls.get()} status=${harness.vm.container.stateFlow.value.connectionStatus}",
+                "engine_open_recovery category=${failure.javaClass.simpleName} old_connects=${harness.engine.connectCalls.get()} replacement_connects=${replacement.connectCalls.get()} status=${harness.vm.container.stateFlow.value.connection.connectionStatus}",
             )
             harness.close()
         }
@@ -682,7 +692,7 @@ class SessionViewModelCharacterizationTest {
                 // InteractionLogger's public scope is intentionally separate from
                 // the real VM/Orbit scope. No container or reducer is replaced.
                 if (armed.compareAndSet(true, false)) {
-                    val status = harness.vm.container.stateFlow.value.connectionStatus
+                    val status = harness.vm.container.stateFlow.value.connection.connectionStatus
                     harness.vm.onSessionBackground()
                     if (disconnectAtBoundary) harness.vm.disconnect()
                     entered.complete(status)
@@ -707,7 +717,7 @@ class SessionViewModelCharacterizationTest {
         harness = newHarness(endpointResolver = resolver, realTime = true, replacementEngine = replacement, loggerScope = loggerScope)
         try {
             harness.vm.connect(vncHost, vncProfile)
-            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
+            harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.CONNECTED }
             withContext(Dispatchers.Default) {
                 withTimeout(5_000) { while (harness.engine.connectionEvents.subscriptionCount.value == 0) delay(10) }
             }
@@ -716,23 +726,23 @@ class SessionViewModelCharacterizationTest {
             assertEquals(ConnectionStatus.CONNECTING, boundaryStatus, "The lifecycle event must precede terminal ERROR publication")
             harness.vm.onSessionForeground()
             if (disconnectAtBoundary) {
-                harness.awaitFinalState(timeoutMs = 5_000) { it.connectionStatus == ConnectionStatus.DISCONNECTED }
+                harness.awaitFinalState(timeoutMs = 5_000) { it.connection.connectionStatus == ConnectionStatus.DISCONNECTED }
             } else {
-                val error = harness.awaitFinalState(timeoutMs = 5_000) { it.connectionStatus == ConnectionStatus.ERROR }
-                assertEquals("No common video codec", error.errorMessage)
+                val error = harness.awaitFinalState(timeoutMs = 5_000) { it.connection.connectionStatus == ConnectionStatus.ERROR }
+                assertEquals("No common video codec", error.connection.errorMessage)
             }
             harness.settle(2_500)
             assertEquals(2, calls.get(), "A terminal outcome cannot re-arm the previous interrupted-session reason")
             assertEquals(if (engineFailure) 1 else 0, replacement.connectCalls.get())
             assertEquals(
                 if (disconnectAtBoundary) ConnectionStatus.DISCONNECTED else ConnectionStatus.ERROR,
-                harness.vm.container.stateFlow.value.connectionStatus,
+                harness.vm.container.stateFlow.value.connection.connectionStatus,
             )
         } finally {
             println(
                 "terminal_background_boundary engine_failure=$engineFailure disconnect=$disconnectAtBoundary " +
                     "calls=${calls.get()} replacement_connects=${replacement.connectCalls.get()} " +
-                    "status=${harness.vm.container.stateFlow.value.connectionStatus}",
+                    "status=${harness.vm.container.stateFlow.value.connection.connectionStatus}",
             )
             harness.close()
             armed.set(false)
@@ -766,7 +776,7 @@ class SessionViewModelCharacterizationTest {
         val harness = newHarness(endpointResolver = resolver, realTime = true, replacementEngine = replacement)
         try {
             harness.vm.connect(vncHost, vncProfile)
-            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
+            harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.CONNECTED }
             withContext(Dispatchers.Default) {
                 withTimeout(5_000) { while (harness.engine.connectionEvents.subscriptionCount.value == 0) delay(10) }
             }
@@ -775,15 +785,15 @@ class SessionViewModelCharacterizationTest {
                 withTimeout(5_000) { while (calls.get() < 2) delay(10) }
             }
             harness.awaitFinalState(timeoutMs = 10_000) {
-                it.connectionStatus == ConnectionStatus.CONNECTED && replacement.connectCalls.get() == 1
+                it.connection.connectionStatus == ConnectionStatus.CONNECTED && replacement.connectCalls.get() == 1
             }
             assertEquals(3, calls.get())
             assertEquals(1, harness.engine.connectCalls.get())
             assertEquals(1, replacement.connectCalls.get())
-            assertEquals(null, harness.vm.container.stateFlow.value.errorMessage)
+            assertEquals(null, harness.vm.container.stateFlow.value.connection.errorMessage)
         } finally {
             println(
-                "typed_resolver_recovery kind=$failure calls=${calls.get()} replacement_connects=${replacement.connectCalls.get()} status=${harness.vm.container.stateFlow.value.connectionStatus}",
+                "typed_resolver_recovery kind=$failure calls=${calls.get()} replacement_connects=${replacement.connectCalls.get()} status=${harness.vm.container.stateFlow.value.connection.connectionStatus}",
             )
             harness.close()
         }
@@ -823,22 +833,22 @@ class SessionViewModelCharacterizationTest {
             val harness = newHarness(endpointResolver = resolver, realTime = true, replacementEngine = replacement)
             try {
                 harness.vm.connect(vncHost, vncProfile)
-                harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
+                harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.CONNECTED }
                 withContext(Dispatchers.Default) {
                     withTimeout(5_000) { while (harness.engine.connectionEvents.subscriptionCount.value == 0) delay(10) }
                 }
                 harness.engine.connectionEvents.emit(ConnectionEvent.ConnectionLost)
                 withContext(Dispatchers.Default) { withTimeout(5_000) { while (calls.get() < 2) delay(10) } }
-                harness.awaitFinalState { it.connectionStatus == ConnectionStatus.ERROR }
+                harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.ERROR }
                 (failure as? com.lumina.connectivity.resolver.RouteResolutionException)?.detail?.let { guidance ->
-                    assertEquals(guidance, harness.vm.container.stateFlow.value.errorMessage)
+                    assertEquals(guidance, harness.vm.container.stateFlow.value.connection.errorMessage)
                 }
                 harness.vm.onSessionBackground()
                 harness.vm.onSessionForeground()
                 harness.settle(2_500)
                 assertEquals(2, calls.get(), "Terminal failure cannot reuse the prior interrupted-session retry reason")
                 assertEquals(0, replacement.connectCalls.get())
-                assertEquals(ConnectionStatus.ERROR, harness.vm.container.stateFlow.value.connectionStatus)
+                assertEquals(ConnectionStatus.ERROR, harness.vm.container.stateFlow.value.connection.connectionStatus)
             } finally {
                 println(
                     "terminal_resolver_recovery category=${failure.javaClass.simpleName} calls=${calls.get()} replacement_connects=${replacement.connectCalls.get()}",
@@ -916,17 +926,17 @@ class SessionViewModelCharacterizationTest {
         val harness = newHarness(endpointResolver = resolver, realTime = true, config = config, native = true)
         try {
             harness.vm.connect(hostId, ConnectionProfile(id = hostId, name = "Omarchy", hostId = hostId))
-            val state = harness.awaitFinalState { it.connectionStatus == ConnectionStatus.ERROR }
-            assertEquals(NOT_PAIRED_MESSAGE, state.errorMessage)
+            val state = harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.ERROR }
+            assertEquals(NOT_PAIRED_MESSAGE, state.connection.errorMessage)
             assertTrue(harness.vm.canAskToConnect, "The discovered endpoint must offer the owner approval action")
-            assertEquals("192.0.2.169:4435", state.resolvedEndpoint)
-            assertEquals(ConnectivityPath.MDNS, state.connectionPath)
+            assertEquals("192.0.2.169:4435", state.connection.resolvedEndpoint)
+            assertEquals(ConnectivityPath.MDNS, state.connection.connectionPath)
             assertEquals(0, probeCalls.get())
             assertEquals(0, harness.engine.connectCalls.get(), "Discovery is not authorization to open a remote session")
             harness.vm.onSessionBackground()
             harness.vm.onSessionForeground()
             harness.settle(2_500)
-            assertEquals(NOT_PAIRED_MESSAGE, harness.vm.container.stateFlow.value.errorMessage)
+            assertEquals(NOT_PAIRED_MESSAGE, harness.vm.container.stateFlow.value.connection.errorMessage)
             assertEquals(0, probeCalls.get(), "Returning to the app cannot consume a retry budget before pairing")
             assertEquals(0, harness.engine.connectCalls.get())
         } finally {
@@ -1016,17 +1026,17 @@ class SessionViewModelCharacterizationTest {
         val harness = newHarness(endpointResolver = resolver, realTime = true, config = config)
         try {
             harness.vm.connect(profile.hostId, profile)
-            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.ERROR }
-            expectedMessage?.let { assertEquals(it, harness.vm.container.stateFlow.value.errorMessage) }
+            harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.ERROR }
+            expectedMessage?.let { assertEquals(it, harness.vm.container.stateFlow.value.connection.errorMessage) }
             harness.vm.onSessionBackground()
             harness.vm.onSessionForeground()
             harness.settle(2_500) // Beyond the unchanged first 2s retry slot.
             assertEquals(expectedResolutionCalls, calls.get())
             assertEquals(0, harness.engine.connectCalls.get(), "Validation failure cannot open a transport")
-            assertEquals(ConnectionStatus.ERROR, harness.vm.container.stateFlow.value.connectionStatus)
+            assertEquals(ConnectionStatus.ERROR, harness.vm.container.stateFlow.value.connection.connectionStatus)
         } finally {
             println(
-                "validation_resolver_recovery calls=${calls.get()} engine_connects=${harness.engine.connectCalls.get()} status=${harness.vm.container.stateFlow.value.connectionStatus}",
+                "validation_resolver_recovery calls=${calls.get()} engine_connects=${harness.engine.connectCalls.get()} status=${harness.vm.container.stateFlow.value.connection.connectionStatus}",
             )
             harness.close()
         }
@@ -1058,24 +1068,28 @@ class SessionViewModelCharacterizationTest {
         )
         try {
             harness.vm.connect(vncHost, vncProfile)
-            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
+            harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.CONNECTED }
             withContext(Dispatchers.Default) {
                 withTimeout(5_000) { while (harness.engine.connectionEvents.subscriptionCount.value == 0) delay(10) }
             }
             harness.engine.connectionEvents.emit(ConnectionEvent.ConnectionLost)
-            harness.awaitFinalState { it.connectionStatus != ConnectionStatus.CONNECTED }
+            harness.awaitFinalState { it.connection.connectionStatus != ConnectionStatus.CONNECTED }
             harness.settle(100)
             val interrupted = harness.vm.container.stateFlow.value
-            assertEquals(ConnectionStatus.ERROR, interrupted.connectionStatus, "Disabled recovery cannot keep a reconnect spinner")
-            assertTrue(interrupted.errorMessage.orEmpty().contains("Connection interrupted"))
-            assertFalse(interrupted.errorMessage.orEmpty().contains("Trying again"))
+            assertEquals(
+                ConnectionStatus.ERROR,
+                interrupted.connection.connectionStatus,
+                "Disabled recovery cannot keep a reconnect spinner",
+            )
+            assertTrue(interrupted.connection.errorMessage.orEmpty().contains("Connection interrupted"))
+            assertFalse(interrupted.connection.errorMessage.orEmpty().contains("Trying again"))
             harness.vm.onSessionBackground()
             harness.vm.onSessionForeground()
             harness.settle(2_500)
             assertEquals(1, harness.engine.connectCalls.get(), "Neither backoff nor foreground may open an automatic transport")
-            assertEquals(ConnectionStatus.ERROR, harness.vm.container.stateFlow.value.connectionStatus)
+            assertEquals(ConnectionStatus.ERROR, harness.vm.container.stateFlow.value.connection.connectionStatus)
             harness.vm.retryConnect().join()
-            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
+            harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.CONNECTED }
             assertEquals(2, harness.engine.connectCalls.get(), "The manual retry owns a fresh attempt")
         } finally {
             harness.close()
@@ -1089,26 +1103,26 @@ class SessionViewModelCharacterizationTest {
         val oldReply = CompletableDeferred<Result<RemoteDirectoryListing>>()
         try {
             harness.vm.connect(vncHost, vncProfile)
-            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
+            harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.CONNECTED }
             harness.engine.directoryReply = oldReply
             val pending = harness.vm.openRemoteFinder()
             withContext(Dispatchers.Default) {
                 withTimeout(5_000) { while (harness.engine.directoryCalls.isEmpty()) delay(10) }
             }
-            assertTrue(harness.vm.container.stateFlow.value.finderLoading)
+            assertTrue(harness.vm.container.stateFlow.value.transfers.finderLoading)
             harness.vm.retryConnect().join()
-            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
+            harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.CONNECTED }
             harness.settle(100)
             assertEquals(
                 listOf(""),
                 replacement.directoryCalls.toList(),
                 "Reconnect must reload the visible finder through its current owner",
             )
-            harness.awaitFinalState { !it.finderLoading && it.finderListing?.currentPath == "/current" }
+            harness.awaitFinalState { !it.transfers.finderLoading && it.transfers.finderListing?.currentPath == "/current" }
             oldReply.complete(Result.success(RemoteDirectoryListing(currentPath = "/retired")))
             pending.join()
-            assertEquals("/current", harness.vm.container.stateFlow.value.finderListing?.currentPath)
-            assertFalse(harness.vm.container.stateFlow.value.finderLoading)
+            assertEquals("/current", harness.vm.container.stateFlow.value.transfers.finderListing?.currentPath)
+            assertFalse(harness.vm.container.stateFlow.value.transfers.finderLoading)
         } finally {
             oldReply.complete(Result.success(RemoteDirectoryListing(currentPath = "/retired")))
             harness.close()
@@ -1131,20 +1145,20 @@ class SessionViewModelCharacterizationTest {
             // not the Home validator; stale callers cannot leave Connecting stuck.
             val connect = harness.vm.connect("<redacted>")
             val state = harness.awaitFinalState(timeoutMs = 5_000) {
-                it.connectionStatus == ConnectionStatus.ERROR || uncaught.isNotEmpty()
+                it.connection.connectionStatus == ConnectionStatus.ERROR || uncaught.isNotEmpty()
             }
             withContext(Dispatchers.Default) { withTimeout(5_000) { connect.join() } }
             assertEquals(
                 ConnectionStatus.ERROR,
-                state.connectionStatus,
+                state.connection.connectionStatus,
                 "An invalid probe cannot leave Connecting: ${uncaught.map { it::class.simpleName }}",
             )
-            assertEquals(ConnectionErrorMessages.GENERIC, state.errorMessage)
+            assertEquals(ConnectionErrorMessages.GENERIC, state.connection.errorMessage)
             assertEquals(1, resolveCalls.get(), "A failed optional Sunshine probe must reach the owned native resolution boundary")
             assertTrue(uncaught.isEmpty(), "No ordinary endpoint error may escape the connection intent")
             assertEquals(0, harness.engine.connectCalls.get())
             harness.vm.disconnect()
-            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.DISCONNECTED }
+            harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.DISCONNECTED }
         } finally {
             harness.close()
         }
@@ -1163,9 +1177,9 @@ class SessionViewModelCharacterizationTest {
         val harness = newHarness(endpointResolver = resolver, onUncaught = { uncaught.add(it) })
         try {
             harness.vm.connect(vncHost, vncProfile)
-            val state = harness.awaitFinalState { it.connectionStatus == ConnectionStatus.ERROR }
-            assertEquals(ConnectionErrorMessages.GENERIC, state.errorMessage)
-            assertFalse(state.errorMessage.orEmpty().contains("fixture-private-key"))
+            val state = harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.ERROR }
+            assertEquals(ConnectionErrorMessages.GENERIC, state.connection.errorMessage)
+            assertFalse(state.connection.errorMessage.orEmpty().contains("fixture-private-key"))
             assertEquals(1, resolveCalls.get())
             assertTrue(uncaught.isEmpty())
             assertEquals(0, harness.engine.connectCalls.get())
@@ -1193,13 +1207,13 @@ class SessionViewModelCharacterizationTest {
             harness.vm.connect(vncHost, vncProfile)
             harness.awaitFinalState(timeoutMs = 5_000) { entered.isCompleted }
             harness.vm.disconnect()
-            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.DISCONNECTED }
+            harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.DISCONNECTED }
             release.complete(Unit)
             harness.advanceVirtualTime(120_000)
             harness.settle(250)
             val state = harness.vm.container.stateFlow.value
-            assertEquals(ConnectionStatus.DISCONNECTED, state.connectionStatus)
-            assertEquals(null, state.errorMessage, "Owned cancellation is not an ordinary connection failure")
+            assertEquals(ConnectionStatus.DISCONNECTED, state.connection.connectionStatus)
+            assertEquals(null, state.connection.errorMessage, "Owned cancellation is not an ordinary connection failure")
             assertEquals(0, returned.get(), "The suspended resolver must observe cancellation before returning")
             assertEquals(0, harness.engine.connectCalls.get())
             assertTrue(uncaught.isEmpty())
@@ -1215,9 +1229,9 @@ class SessionViewModelCharacterizationTest {
         try {
             harness.engine.actualEndpoint = "192.168.18.205:5900"
             harness.vm.connect(vncHost, vncProfile)
-            val connected = harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
-            assertEquals("192.168.18.205:5900", connected.resolvedEndpoint)
-            assertEquals(ConnectivityPath.MANUAL, connected.connectionPath)
+            val connected = harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.CONNECTED }
+            assertEquals("192.168.18.205:5900", connected.connection.resolvedEndpoint)
+            assertEquals(ConnectivityPath.MANUAL, connected.connection.connectionPath)
         } finally {
             harness.close()
         }
@@ -1232,15 +1246,15 @@ class SessionViewModelCharacterizationTest {
                 sunshineHost,
                 ConnectionProfile(id = "sunshine_fixture", name = "Sunshine fixture", hostId = sunshineHost),
             )
-            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED && it.sunshineOnly }
+            harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.CONNECTED && it.connection.sunshineOnly }
 
             harness.vm.disconnect()
-            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.DISCONNECTED }
+            harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.DISCONNECTED }
             harness.vm.connect(vncHost, vncProfile)
             val connected = harness.awaitFinalState {
-                it.hostId == vncHost && it.connectionStatus == ConnectionStatus.CONNECTED
+                it.connection.hostId == vncHost && it.connection.connectionStatus == ConnectionStatus.CONNECTED
             }
-            assertEquals(false, connected.sunshineOnly, "The previous computer must not hide this session’s controls")
+            assertEquals(false, connected.connection.sunshineOnly, "The previous computer must not hide this session’s controls")
             assertEquals(1, harness.engine.connectCalls.get())
         } finally {
             harness.close()
@@ -1263,8 +1277,8 @@ class SessionViewModelCharacterizationTest {
         val harness = newHarness(connectError = mismatch)
         try {
             harness.vm.connect(vncHost, vncProfile)
-            val failed = harness.awaitFinalState { it.connectionStatus == ConnectionStatus.ERROR }
-            assertEquals("Update or reinstall Lumina, then try again.", failed.errorMessage)
+            val failed = harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.ERROR }
+            assertEquals("Update or reinstall Lumina, then try again.", failed.connection.errorMessage)
             harness.advanceVirtualTime(120_000)
             harness.settle(300)
             assertEquals(1, harness.engine.connectCalls.get(), "An app update cannot be repaired by network retries")
@@ -1286,7 +1300,7 @@ class SessionViewModelCharacterizationTest {
             harness.settle(100)
 
             vm.disconnect()
-            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.DISCONNECTED }
+            harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.DISCONNECTED }
 
             // Far past every backoff slot: nothing may resurrect the session —
             // not the cancelled chain, not a queued completing intent.
@@ -1294,7 +1308,7 @@ class SessionViewModelCharacterizationTest {
             harness.advanceVirtualTime(120_000)
             harness.settle(300)
 
-            assertEquals(ConnectionStatus.DISCONNECTED, vm.container.stateFlow.value.connectionStatus)
+            assertEquals(ConnectionStatus.DISCONNECTED, vm.container.stateFlow.value.connection.connectionStatus)
             assertEquals(1, harness.engine.connectCalls.get(), "The cancelled chain must not reconnect")
             assertEquals(1, harness.sideEffects().count { it == SessionSideEffect.Disconnected })
         } finally {
@@ -1307,16 +1321,16 @@ class SessionViewModelCharacterizationTest {
         val harness = newHarness(connectError = transientFailure, realTime = true)
         try {
             harness.vm.connect(vncHost, vncProfile)
-            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.RECONNECTING }
+            harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.RECONNECTING }
             harness.vm.onSessionBackground()
             harness.settle(2_500)
             assertEquals(1, harness.engine.connectCalls.get(), "Background must not consume another connection attempt")
             harness.engine.connectError = null
             harness.vm.onSessionForeground()
             harness.vm.onSessionForeground()
-            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
+            harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.CONNECTED }
             assertEquals(2, harness.engine.connectCalls.get(), "Foreground resumes the current session once")
-            assertEquals(null, harness.vm.container.stateFlow.value.errorMessage)
+            assertEquals(null, harness.vm.container.stateFlow.value.connection.errorMessage)
         } finally {
             harness.close()
         }
@@ -1327,15 +1341,15 @@ class SessionViewModelCharacterizationTest {
         val harness = newHarness(connectError = transientFailure, realTime = true)
         try {
             harness.vm.connect(vncHost, vncProfile)
-            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.RECONNECTING }
+            harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.RECONNECTING }
             harness.vm.onSessionBackground()
             harness.vm.disconnect()
-            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.DISCONNECTED }
+            harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.DISCONNECTED }
             harness.engine.connectError = null
             harness.vm.onSessionForeground()
             harness.vm.onSessionForeground()
             harness.settle(2_500)
-            assertEquals(ConnectionStatus.DISCONNECTED, harness.vm.container.stateFlow.value.connectionStatus)
+            assertEquals(ConnectionStatus.DISCONNECTED, harness.vm.container.stateFlow.value.connection.connectionStatus)
             assertEquals(1, harness.engine.connectCalls.get())
             assertEquals(1, harness.sideEffects().count { it == SessionSideEffect.Disconnected })
         } finally {
@@ -1348,7 +1362,7 @@ class SessionViewModelCharacterizationTest {
         val harness = newHarness(connectError = transientFailure, realTime = true)
         try {
             harness.vm.connect(vncHost, vncProfile)
-            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.RECONNECTING }
+            harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.RECONNECTING }
             harness.armConnectGate()
             withContext(Dispatchers.Default) {
                 withTimeout(5_000) { while (harness.engine.parked.get() == 0) delay(10) }
@@ -1357,12 +1371,12 @@ class SessionViewModelCharacterizationTest {
             withContext(Dispatchers.Default) {
                 withTimeout(5_000) { while (harness.engine.parked.get() != 0) delay(10) }
             }
-            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.RECONNECTING }
+            harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.RECONNECTING }
             assertEquals(1, harness.engine.connectCalls.get(), "The cancelled open cannot publish a connection")
             harness.engine.connectError = null
             harness.vm.onSessionForeground()
             harness.releaseParkedConnect()
-            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
+            harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.CONNECTED }
             assertEquals(2, harness.engine.connectCalls.get())
         } finally {
             harness.close()
@@ -1374,7 +1388,7 @@ class SessionViewModelCharacterizationTest {
         val harness = newHarness(realTime = true)
         try {
             harness.vm.connect(vncHost, vncProfile)
-            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
+            harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.CONNECTED }
             harness.vm.sendRemoteKeyDown(65).join()
             harness.vm.onSessionBackground()
             withContext(Dispatchers.Default) {
@@ -1400,17 +1414,17 @@ class SessionViewModelCharacterizationTest {
         val harness = newHarness(realTime = true)
         try {
             harness.vm.connect(vncHost, vncProfile)
-            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
+            harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.CONNECTED }
             withContext(Dispatchers.Default) {
                 withTimeout(5_000) { while (harness.engine.connectionEvents.subscriptionCount.value == 0) delay(10) }
             }
             harness.vm.onSessionBackground()
             harness.engine.connectionEvents.emit(ConnectionEvent.UnrecoverableError(RuntimeException("authentication denied")))
             harness.settle(100)
-            assertEquals(ConnectionStatus.CONNECTED, harness.vm.container.stateFlow.value.connectionStatus)
+            assertEquals(ConnectionStatus.CONNECTED, harness.vm.container.stateFlow.value.connection.connectionStatus)
             assertEquals(0, harness.sideEffects().count { it is SessionSideEffect.ShowToast })
             harness.vm.onSessionForeground()
-            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.ERROR }
+            harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.ERROR }
             harness.settle(2_500)
             assertEquals(1, harness.engine.connectCalls.get(), "A fatal engine error must not reuse an old network-retry reason")
             assertEquals(1, harness.sideEffects().count { it is SessionSideEffect.ShowToast })
@@ -1424,7 +1438,7 @@ class SessionViewModelCharacterizationTest {
         val harness = newHarness(realTime = true)
         try {
             harness.vm.connect(vncHost, vncProfile)
-            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
+            harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.CONNECTED }
             withContext(Dispatchers.Default) {
                 withTimeout(5_000) { while (harness.engine.connectionEvents.subscriptionCount.value == 0) delay(10) }
             }
@@ -1438,7 +1452,7 @@ class SessionViewModelCharacterizationTest {
             harness.engine.connectionEvents.emit(ConnectionEvent.UnrecoverableError(RuntimeException("authentication denied")))
             harness.settle(100)
             harness.engine.keyReleaseGate!!.complete(Unit)
-            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.ERROR }
+            harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.ERROR }
             assertEquals(1, harness.sideEffects().count { it is SessionSideEffect.ShowToast })
             assertEquals(1, harness.engine.connectCalls.get())
         } finally {
@@ -1454,16 +1468,16 @@ class SessionViewModelCharacterizationTest {
         val harness = newHarness(realTime = true)
         try {
             harness.vm.connect(vncHost, vncProfile)
-            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
+            harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.CONNECTED }
             withContext(Dispatchers.Default) {
                 withTimeout(5_000) { while (harness.engine.connectionEvents.subscriptionCount.value == 0) delay(10) }
             }
             harness.engine.connectionEvents.emit(ConnectionEvent.Reconnecting(1))
-            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.RECONNECTING }
+            harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.RECONNECTING }
             harness.vm.sendRemoteKeyDown(65).join()
             assertFalse(harness.engine.inputEvents.any { it is InputEvent.Key && it.keyCode == 65 })
             harness.engine.connectionEvents.emit(ConnectionEvent.Reconnected)
-            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED && it.errorMessage == null }
+            harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.CONNECTED && it.connection.errorMessage == null }
             harness.vm.sendRemoteKeyDown(66).join()
             assertTrue(harness.engine.inputEvents.any { it is InputEvent.Key && it.keyCode == 66 && it.pressed })
             assertEquals(1, harness.engine.connectCalls.get(), "The recovering engine already opened its transport")
@@ -1477,18 +1491,18 @@ class SessionViewModelCharacterizationTest {
         val harness = newHarness(realTime = true)
         try {
             harness.vm.connect(vncHost, vncProfile)
-            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
+            harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.CONNECTED }
             withContext(Dispatchers.Default) {
                 withTimeout(5_000) { while (harness.engine.connectionEvents.subscriptionCount.value == 0) delay(10) }
             }
             harness.engine.connectionEvents.emit(ConnectionEvent.ConnectionLost)
-            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.RECONNECTING }
+            harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.RECONNECTING }
             harness.vm.onSessionBackground()
             harness.settle(2_500)
             assertEquals(1, harness.engine.connectCalls.get(), "Background time cannot consume another reconnect attempt")
             harness.vm.onSessionForeground()
             harness.vm.onSessionForeground()
-            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
+            harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.CONNECTED }
             harness.vm.sendRemoteKeyDown(67).join()
             assertTrue(harness.engine.inputEvents.any { it is InputEvent.Key && it.keyCode == 67 && it.pressed })
             assertEquals(2, harness.engine.connectCalls.get())
@@ -1502,7 +1516,7 @@ class SessionViewModelCharacterizationTest {
         val harness = newHarness(realTime = true)
         try {
             harness.vm.connect(vncHost, vncProfile)
-            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
+            harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.CONNECTED }
             withContext(Dispatchers.Default) {
                 withTimeout(5_000) { while (harness.engine.connectionEvents.subscriptionCount.value == 0) delay(10) }
             }
@@ -1512,7 +1526,7 @@ class SessionViewModelCharacterizationTest {
             harness.vm.disconnect().join()
             harness.vm.onSessionForeground()
             harness.settle(2_500)
-            assertEquals(ConnectionStatus.DISCONNECTED, harness.vm.container.stateFlow.value.connectionStatus)
+            assertEquals(ConnectionStatus.DISCONNECTED, harness.vm.container.stateFlow.value.connection.connectionStatus)
             assertEquals(1, harness.engine.connectCalls.get())
             assertEquals(1, harness.sideEffects().count { it == SessionSideEffect.Disconnected })
         } finally {
@@ -1525,7 +1539,7 @@ class SessionViewModelCharacterizationTest {
         val harness = newHarness(realTime = true)
         try {
             harness.vm.connect(vncHost, vncProfile)
-            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
+            harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.CONNECTED }
             val uploading =
                 FileTransferProgress(
                     "owned-file",
@@ -1536,24 +1550,24 @@ class SessionViewModelCharacterizationTest {
                     canCancel = true,
                 )
             harness.engine.fileTransfers.value = listOf(uploading)
-            harness.awaitFinalState { it.fileTransfers.singleOrNull() == uploading }
+            harness.awaitFinalState { it.transfers.fileTransfers.singleOrNull() == uploading }
             assertEquals("Finishing notes.txt…", formatFileTransferProgress(uploading))
             harness.engine.cancelGate = CompletableDeferred()
             harness.vm.cancelFileTransfer(uploading.transferId).join()
-            harness.awaitFinalState { it.fileTransfers.singleOrNull()?.state == FileTransferState.Cancelling }
+            harness.awaitFinalState { it.transfers.fileTransfers.singleOrNull()?.state == FileTransferState.Cancelling }
             harness.vm.sendRemoteKeyDown(68).join()
             assertTrue(harness.engine.inputEvents.any { it is InputEvent.Key && it.keyCode == 68 && it.pressed })
             assertFalse(harness.engine.cancelGate!!.isCompleted, "Input must work while file cancellation is parked")
             harness.engine.cancelGate!!.complete(Unit)
             val cancelled = uploading.copy(state = FileTransferState.Cancelled)
             harness.engine.fileTransfers.value = listOf(cancelled)
-            harness.awaitFinalState { it.fileTransfers.singleOrNull()?.state == FileTransferState.Cancelled }
+            harness.awaitFinalState { it.transfers.fileTransfers.singleOrNull()?.state == FileTransferState.Cancelled }
             harness.vm.dismissFileTransfer(uploading.transferId).join()
-            assertTrue(harness.vm.container.stateFlow.value.fileTransfers.isEmpty())
+            assertTrue(harness.vm.container.stateFlow.value.transfers.fileTransfers.isEmpty())
             // A later retained snapshot includes the dismissed terminal task.
             val next = uploading.copy(transferId = "next-file", state = FileTransferState.Pending)
             harness.engine.fileTransfers.value = listOf(cancelled, next)
-            harness.awaitFinalState { it.fileTransfers == listOf(next) }
+            harness.awaitFinalState { it.transfers.fileTransfers == listOf(next) }
         } finally {
             harness.close()
         }
@@ -1564,7 +1578,7 @@ class SessionViewModelCharacterizationTest {
         val harness = newHarness(realTime = true)
         try {
             harness.vm.connect(vncHost, vncProfile)
-            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
+            harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.CONNECTED }
             val active = FileTransferProgress(
                 "long-running-transfer",
                 256,
@@ -1574,7 +1588,7 @@ class SessionViewModelCharacterizationTest {
                 canCancel = true,
             )
             harness.engine.fileTransfers.value = listOf(active)
-            harness.awaitFinalState { it.fileTransfers == listOf(active) }
+            harness.awaitFinalState { it.transfers.fileTransfers == listOf(active) }
             val completed = (1..16).map { index ->
                 FileTransferProgress(
                     "tiny-$index",
@@ -1588,17 +1602,17 @@ class SessionViewModelCharacterizationTest {
             for (count in 1..16) {
                 harness.engine.fileTransfers.value = listOf(active) + completed.take(count)
                 harness.awaitFinalState { state ->
-                    state.fileTransfers.any { it.transferId == "tiny-$count" }
+                    state.transfers.fileTransfers.any { it.transferId == "tiny-$count" }
                 }
             }
-            val retained = harness.vm.container.stateFlow.value.fileTransfers
+            val retained = harness.vm.container.stateFlow.value.transfers.fileTransfers
             assertTrue(active in retained, "Completed history must not hide the still-active transfer or its Cancel action")
             assertEquals(16, retained.size)
             assertEquals((2..16).map { "tiny-$it" }, retained.filter { it.state.isTerminal }.map { it.transferId })
             harness.engine.cancelGate = CompletableDeferred()
             harness.vm.cancelFileTransfer(active.transferId).join()
             harness.awaitFinalState { state ->
-                state.fileTransfers.any { it.transferId == active.transferId && it.state == FileTransferState.Cancelling }
+                state.transfers.fileTransfers.any { it.transferId == active.transferId && it.state == FileTransferState.Cancelling }
             }
             withContext(Dispatchers.Default) {
                 withTimeout(5_000) {
@@ -1619,7 +1633,7 @@ class SessionViewModelCharacterizationTest {
         var heldIntent: Job? = null
         try {
             harness.vm.connect(vncHost, vncProfile)
-            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
+            harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.CONNECTED }
             val delivered = Channel<List<FileTransferProgress>>(Channel.UNLIMITED)
             harness.engine.fileTransferDeliveries = delivered
             val progress = FileTransferProgress("busy-transfer", 0, 100, state = FileTransferState.Transferring)
@@ -1627,7 +1641,7 @@ class SessionViewModelCharacterizationTest {
             withContext(Dispatchers.Default) {
                 withTimeout(5_000) { while (delivered.receive() != listOf(progress)) Unit }
             }
-            harness.awaitFinalState { it.fileTransfers == listOf(progress) }
+            harness.awaitFinalState { it.transfers.fileTransfers == listOf(progress) }
             harness.vm.container.joinIntents()
             val dispatchEntered = CompletableDeferred<Unit>()
             heldIntent = harness.vm.intent {
@@ -1664,7 +1678,7 @@ class SessionViewModelCharacterizationTest {
                 releaseDispatch.countDown()
             }
             checkNotNull(heldIntent).join()
-            harness.awaitFinalState { it.fileTransfers == listOf(completed, next) }
+            harness.awaitFinalState { it.transfers.fileTransfers == listOf(completed, next) }
             harness.vm.sendRemoteKeyDown(68).join()
             assertTrue(harness.engine.inputEvents.any { it is InputEvent.Key && it.keyCode == 68 && it.pressed })
             assertTrue(queuedIntents <= 2, "Expected held probe plus at most one file UI intent; actual queued intents: $queuedIntents")
@@ -1680,11 +1694,11 @@ class SessionViewModelCharacterizationTest {
         val harness = newHarness(realTime = true)
         try {
             harness.vm.connect(vncHost, vncProfile)
-            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
+            harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.CONNECTED }
             val completed = FileTransferProgress("complete", 0, 0, state = FileTransferState.Completed)
             val active = FileTransferProgress("active", 20, 100, state = FileTransferState.Transferring)
             harness.engine.fileTransfers.value = listOf(completed, active)
-            harness.awaitFinalState { it.fileTransfers.size == 2 }
+            harness.awaitFinalState { it.transfers.fileTransfers.size == 2 }
             withContext(Dispatchers.Default) {
                 withTimeout(5_000) { while (harness.engine.connectionEvents.subscriptionCount.value == 0) delay(10) }
             }
@@ -1692,11 +1706,11 @@ class SessionViewModelCharacterizationTest {
             harness.engine.connectionEvents.emit(ConnectionEvent.ConnectionLost)
             harness.settle(100)
             harness.vm.onSessionForeground()
-            harness.awaitFinalState { it.fileTransfers.lastOrNull()?.state == FileTransferState.Interrupted }
+            harness.awaitFinalState { it.transfers.fileTransfers.lastOrNull()?.state == FileTransferState.Interrupted }
             harness.engine.fileTransfers.value = listOf(completed, active.copy(bytesTransferred = 30))
             harness.settle(100)
-            assertEquals(FileTransferState.Completed, harness.vm.container.stateFlow.value.fileTransfers.first().state)
-            assertEquals(FileTransferState.Interrupted, harness.vm.container.stateFlow.value.fileTransfers.last().state)
+            assertEquals(FileTransferState.Completed, harness.vm.container.stateFlow.value.transfers.fileTransfers.first().state)
+            assertEquals(FileTransferState.Interrupted, harness.vm.container.stateFlow.value.transfers.fileTransfers.last().state)
         } finally {
             harness.close()
         }
@@ -1715,8 +1729,8 @@ class SessionViewModelCharacterizationTest {
             val delays = listOf(2_000L, 4_000L, 8_000L, 16_000L, 30_000L)
             for (attempt in 0..4) {
                 harness.awaitFinalState {
-                    it.connectionStatus == ConnectionStatus.RECONNECTING &&
-                        it.errorMessage.orEmpty().contains("try ${attempt + 1} of 5")
+                    it.connection.connectionStatus == ConnectionStatus.RECONNECTING &&
+                        it.connection.errorMessage.orEmpty().contains("try ${attempt + 1} of 5")
                 }
                 // Wait for the actual backoff to admit native contact, then release that
                 // one held connect. The next hop cannot run before its status is observed.
@@ -1726,13 +1740,13 @@ class SessionViewModelCharacterizationTest {
             // The budget is spent: ERROR with the exhausted copy and toast.
             val final =
                 harness.awaitFinalState {
-                    it.connectionStatus == ConnectionStatus.ERROR &&
-                        it.errorMessage == "Couldn’t reconnect after 5 tries. Tap Retry." &&
+                    it.connection.connectionStatus == ConnectionStatus.ERROR &&
+                        it.connection.errorMessage == "Couldn’t reconnect after 5 tries. Tap Retry." &&
                         harness.sideEffects().any { effect ->
                             effect is SessionSideEffect.ShowToast && effect.message == "Couldn’t reconnect after 5 tries"
                         }
                 }
-            assertEquals(ConnectionStatus.ERROR, final.connectionStatus)
+            assertEquals(ConnectionStatus.ERROR, final.connection.connectionStatus)
             assertEquals(6, harness.engine.connectCalls.get(), "Initial connect + 5 policy attempts")
             assertEquals(
                 1,
@@ -1755,23 +1769,24 @@ class SessionViewModelCharacterizationTest {
             vm.connect(vncHost, vncProfile)
             harness.releaseParkedConnect()
             harness.awaitFinalState {
-                it.connectionStatus == ConnectionStatus.RECONNECTING && it.errorMessage.orEmpty().contains("try 1 of 5")
+                it.connection.connectionStatus == ConnectionStatus.RECONNECTING &&
+                    it.connection.errorMessage.orEmpty().contains("try 1 of 5")
             }
 
             // The host comes back mid-backoff: the pending attempt reconnects.
             harness.engine.connectError = null
             harness.releaseParkedConnect()
-            val recovered = harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
-            assertEquals(null, recovered.errorMessage)
+            val recovered = harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.CONNECTED }
+            assertEquals(null, recovered.connection.errorMessage)
             assertEquals(2, harness.engine.connectCalls.get())
 
             // After an explicit exit, retryConnect resets the budget and
             // reconnects from DISCONNECTED.
             harness.vm.disconnect()
-            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.DISCONNECTED }
+            harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.DISCONNECTED }
             harness.vm.retryConnect()
             harness.releaseParkedConnect()
-            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
+            harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.CONNECTED }
         } finally {
             harness.close()
         }
@@ -1786,11 +1801,11 @@ class SessionViewModelCharacterizationTest {
             harness.armConnectGate()
             vm.connect(vncHost, vncProfile)
             harness.releaseParkedConnect()
-            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
+            harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.CONNECTED }
             assertTrue(harness.sideEffects().none { it == SessionSideEffect.Disconnected }, "A live session posts no exit effect")
 
             vm.disconnect()
-            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.DISCONNECTED }
+            harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.DISCONNECTED }
 
             // A second back press (double disconnect) must be a no-op.
             withContext(Dispatchers.Default) { vm.disconnect().join() }
@@ -1801,7 +1816,7 @@ class SessionViewModelCharacterizationTest {
             assertEquals(1, effects.count { it == SessionSideEffect.Disconnected }, "Exactly one Disconnected side effect")
             assertEquals(0, effects.count { it is SessionSideEffect.ShowToast }, "A clean exit posts no toast")
             assertTrue(harness.engine.disconnectCalls.get() >= 1, "The engine is torn down")
-            assertEquals(ConnectionStatus.DISCONNECTED, vm.container.stateFlow.value.connectionStatus)
+            assertEquals(ConnectionStatus.DISCONNECTED, vm.container.stateFlow.value.connection.connectionStatus)
         } finally {
             harness.close()
         }
@@ -1901,7 +1916,7 @@ class SessionViewModelCharacterizationTest {
         var second: Harness? = null
         try {
             first.vm.connect(vncHost, vncProfile)
-            first.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
+            first.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.CONNECTED }
             val deliveries = Channel<List<FileTransferProgress>>(Channel.UNLIMITED)
             first.engine.fileTransferDeliveries = deliveries
             val completed = (0..19).map { index ->
@@ -1923,7 +1938,7 @@ class SessionViewModelCharacterizationTest {
                     ) { /* Await the actual observer completion. */ }
                 }
             }
-            first.awaitFinalState { it.fileTransfers.size == 16 }
+            first.awaitFinalState { it.transfers.fileTransfers.size == 16 }
             assertEquals(20, history.entries.value.size, "Capture occurs before terminal UI coalescing drops older rows")
             assertEquals((0..19).map { "receipt-$it" }, history.entries.value.map { it.token })
             assertTrue(history.entries.value.all { it.hostId == vncHost })
@@ -1941,7 +1956,7 @@ class SessionViewModelCharacterizationTest {
 
             first.vm.exportReceivedFile("receipt-19").join()
             val saveOwner = withContext(Dispatchers.Default) { withTimeout(15_000) { saveEntered.await() } }
-            first.awaitFinalState { "receipt-19" in it.exportingReceivedFileTokens }
+            first.awaitFinalState { "receipt-19" in it.transfers.exportingReceivedFileTokens }
             first.vm.close()
             first.close()
             assertTrue(saveOwner.isActive, "Save belongs to the app scope rather than the closed session factory")
@@ -1956,13 +1971,13 @@ class SessionViewModelCharacterizationTest {
             second = replacement
             val otherHost = "vnc://other.local:5900"
             replacement.vm.connect(otherHost, vncProfile.copy(hostId = otherHost, name = "Other"))
-            replacement.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
+            replacement.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.CONNECTED }
             assertTrue(
-                replacement.vm.container.stateFlow.value.fileTransfers.isEmpty(),
+                replacement.vm.container.stateFlow.value.transfers.fileTransfers.isEmpty(),
                 "Fresh session rows are not borrowed from previous owners",
             )
             replacement.engine.fileTransfers.value = listOf(completed.last().copy(receivedFileToken = "other-host-receipt"))
-            replacement.awaitFinalState { it.fileTransfers.singleOrNull()?.receivedFileToken == "other-host-receipt" }
+            replacement.awaitFinalState { it.transfers.fileTransfers.singleOrNull()?.receivedFileToken == "other-host-receipt" }
             assertEquals(21, history.entries.value.size)
             assertEquals(otherHost, history.entries.value.last().hostId, "Same wire ID does not merge independent host receipts")
             history.dismiss("receipt-19").join()

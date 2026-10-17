@@ -320,7 +320,7 @@ class SessionLiteralDispatchTest {
 
     private suspend fun Harness.connectAndAwait() {
         vm.connect(vncHost, vncProfile)
-        awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
+        awaitFinalState { it.connection.connectionStatus == ConnectionStatus.CONNECTED }
     }
 
     private fun companionFixture(focused: String = "0xabc", unfocused: String? = null, pasteText: Boolean = true) =
@@ -363,9 +363,9 @@ class SessionLiteralDispatchTest {
             assertEquals(null, harness.submitText("desktop", "hello"))
 
             val state = harness.awaitFinalState {
-                it.companionTextSubmissions["desktop"]?.singleOrNull()?.state is SessionTextDeliveryState.Failed
+                it.companion.companionTextSubmissions["desktop"]?.singleOrNull()?.state is SessionTextDeliveryState.Failed
             }
-            val record = state.companionTextSubmissions["desktop"]!!.single()
+            val record = state.companion.companionTextSubmissions["desktop"]!!.single()
             assertEquals(SessionTextRoute.LITERAL, record.route)
             assertEquals(SessionTextDeliveryState.Failed("broken pipe"), record.state)
         } finally {
@@ -389,21 +389,21 @@ class SessionLiteralDispatchTest {
             harness.engine.companionSnapshot = companionFixture(pasteText = false)
             harness.connectAndAwait()
             harness.vm.refreshDesktopCompanion()
-            harness.awaitFinalState { it.companionSnapshot?.supported == true }
+            harness.awaitFinalState { it.companion.companionSnapshot?.supported == true }
             harness.engine.desktopActionResult = Result.failure(error)
             harness.vm.invokeDesktopAction(DesktopCompanionAction("menu_action", "launch.chatgpt"))
             val failed = harness.awaitFinalState {
                 harness.engine.desktopActions.size == 1 &&
-                    !it.companionLoading &&
-                    it.companionFeedback?.failed == true
+                    !it.companion.companionLoading &&
+                    it.companion.companionFeedback?.failed == true
             }
-            assertNull(failed.companionErrorMessage, "A rejected app launch is not a disconnected companion")
+            assertNull(failed.companion.companionErrorMessage, "A rejected app launch is not a disconnected companion")
             // People see the friendly wording, never the raw protocol text.
-            assertEquals(com.lumina.ui.viewmodel.session.friendlyCompanionError(error.message), failed.companionFeedback?.message)
+            assertEquals(com.lumina.ui.viewmodel.session.friendlyCompanionError(error.message), failed.companion.companionFeedback?.message)
             val controls = sessionControlCapabilities(
-                failed.companionSnapshot,
-                failed.watchOnlyMode,
-                failed.companionErrorMessage,
+                failed.companion.companionSnapshot,
+                failed.input.watchOnlyMode,
+                failed.companion.companionErrorMessage,
                 sunshineControllerAvailable = false,
                 sunshineStreamLive = false,
                 sessionConnectionAvailable = true,
@@ -414,11 +414,11 @@ class SessionLiteralDispatchTest {
             // No metadata refresh between the refusal and the next action/input.
             harness.engine.desktopActionResult = null
             harness.vm.invokeDesktopAction(DesktopCompanionAction("focus_window", "0xabc"))
-            harness.awaitFinalState { harness.engine.desktopActions.size == 2 && !it.companionLoading }
+            harness.awaitFinalState { harness.engine.desktopActions.size == 2 && !it.companion.companionLoading }
             harness.vm.sendLiteralInput(listOf(SunshineInputEvent.Key(0x0D, true), SunshineInputEvent.Key(0x0D, false)))
             harness.awaitFinalState { harness.engine.sent.size == 2 }
             assertEquals(listOf<InputEvent>(InputEvent.Key(0x0D, true), InputEvent.Key(0x0D, false)), harness.engine.sent)
-            assertEquals(ConnectionStatus.CONNECTED, harness.vm.container.stateFlow.value.connectionStatus)
+            assertEquals(ConnectionStatus.CONNECTED, harness.vm.container.stateFlow.value.connection.connectionStatus)
         } finally {
             harness.close()
         }
@@ -430,14 +430,14 @@ class SessionLiteralDispatchTest {
             harness.engine.companionSnapshot = companionFixture()
             harness.connectAndAwait()
             harness.vm.refreshDesktopCompanion()
-            harness.awaitFinalState { it.companionSnapshot?.supported == true }
+            harness.awaitFinalState { it.companion.companionSnapshot?.supported == true }
             harness.engine.desktopActionResult = Result.failure(UnavailableProtocolOperation("Desktop controls are unavailable."))
             harness.vm.invokeDesktopAction(DesktopCompanionAction("menu_action", "launch.chatgpt"))
-            val unavailable = harness.awaitFinalState { it.companionErrorMessage != null && !it.companionLoading }
+            val unavailable = harness.awaitFinalState { it.companion.companionErrorMessage != null && !it.companion.companionLoading }
             val controls = sessionControlCapabilities(
-                unavailable.companionSnapshot,
-                unavailable.watchOnlyMode,
-                unavailable.companionErrorMessage,
+                unavailable.companion.companionSnapshot,
+                unavailable.input.watchOnlyMode,
+                unavailable.companion.companionErrorMessage,
                 sunshineControllerAvailable = true,
                 sunshineStreamLive = true,
                 sessionConnectionAvailable = true,
@@ -447,7 +447,7 @@ class SessionLiteralDispatchTest {
             assertEquals(1, harness.engine.desktopActions.size)
             harness.engine.desktopActionResult = null
             harness.vm.refreshDesktopCompanion()
-            harness.awaitFinalState { it.companionErrorMessage == null }
+            harness.awaitFinalState { it.companion.companionErrorMessage == null }
         } finally {
             harness.close()
         }
@@ -507,7 +507,7 @@ class SessionLiteralDispatchTest {
             harness.vm.sendRemoteKeyDown(17).join()
             harness.vm.sendRemoteKeyDown(65).join()
             harness.vm.toggleWatchOnlyMode().join()
-            harness.awaitFinalState { it.watchOnlyMode }
+            harness.awaitFinalState { it.input.watchOnlyMode }
             harness.awaitFinalState {
                 harness.engine.sent.contains(InputEvent.MouseButton(2, false)) && harness.engine.sent.contains(InputEvent.Key(65, false, 0))
             }
@@ -532,7 +532,7 @@ class SessionLiteralDispatchTest {
             harness.engine.inputError = IllegalStateException("Another viewer currently controls this computer")
 
             harness.vm.sendAbsoluteButtonDown(.25f, .5f, 0).join()
-            val notice = harness.vm.container.stateFlow.value.literalInputInterruption
+            val notice = harness.vm.container.stateFlow.value.input.literalInputInterruption
             assertNotNull(notice)
             assertTrue(notice.lastReason.contains("Another viewer"))
             assertEquals(1, harness.engine.sendAttempts.get(), "A rejected move must not be followed by button-down")
@@ -571,13 +571,13 @@ class SessionLiteralDispatchTest {
             }
 
             harness.awaitFinalState { _ -> harness.engine.sendAttempts.get() >= 5 }
-            assertEquals(null, harness.vm.container.stateFlow.value.literalInputInterruption)
+            assertEquals(null, harness.vm.container.stateFlow.value.input.literalInputInterruption)
             assertTrue(harness.sideEffects().none { it is SessionSideEffect.ShowToast })
 
             // The FIRST real key batch still surfaces the consolidated line.
             harness.vm.sendLiteralInput(listOf(SunshineInputEvent.Key(0x0D, true)))
-            harness.awaitFinalState { it.literalInputInterruption != null }
-            assertEquals(1, harness.vm.container.stateFlow.value.literalInputInterruption!!.failures)
+            harness.awaitFinalState { it.input.literalInputInterruption != null }
+            assertEquals(1, harness.vm.container.stateFlow.value.input.literalInputInterruption!!.failures)
         } finally {
             harness.close()
         }
@@ -593,8 +593,8 @@ class SessionLiteralDispatchTest {
                 harness.vm.sendLiteralInput(listOf(SunshineInputEvent.Key(0x0D, true), SunshineInputEvent.Key(0x0D, false)))
             }
 
-            val state = harness.awaitFinalState { it.literalInputInterruption?.failures == 3 }
-            val notice = state.literalInputInterruption
+            val state = harness.awaitFinalState { it.input.literalInputInterruption?.failures == 3 }
+            val notice = state.input.literalInputInterruption
             assertNotNull(notice, "three interrupted batches surface ONE consolidated state")
             assertEquals(3, notice.failures)
             assertEquals(3, notice.details.size, "every batch’s per-event detail stays reachable")
@@ -616,7 +616,7 @@ class SessionLiteralDispatchTest {
                 hostId,
                 ConnectionProfile(id = "sunshine-omarchy", name = "omarchy", hostId = hostId),
             )
-            harness.awaitFinalState { it.sunshineOnly && it.connectionStatus == ConnectionStatus.CONNECTED }
+            harness.awaitFinalState { it.connection.sunshineOnly && it.connection.connectionStatus == ConnectionStatus.CONNECTED }
 
             // The Sunshine-only screen is marked connected for navigation, but
             // it has no session MSG_INPUT route while video is still starting.
@@ -626,7 +626,7 @@ class SessionLiteralDispatchTest {
                 harness.vm.sendLiteralInput(listOf(SunshineInputEvent.MoveAbsolute(0.5f, 0.5f)))
             }.joinAll()
 
-            assertNull(harness.vm.container.stateFlow.value.literalInputInterruption)
+            assertNull(harness.vm.container.stateFlow.value.input.literalInputInterruption)
             assertEquals(0, harness.engine.sendAttempts.get())
         } finally {
             harness.close()
@@ -640,8 +640,10 @@ class SessionLiteralDispatchTest {
             harness.vault.saveSunshineIdentity(hostId, "omarchy", "saved-identity")
             harness.vm.connect(hostId, ConnectionProfile(id = "sunshine-omarchy", name = "omarchy", hostId = hostId))
 
-            val state = harness.awaitFinalState { it.sunshineOnly && it.connectionStatus == ConnectionStatus.CONNECTED }
-            assertTrue(state.sunshineIdentityAvailable, "A saved paired host must not briefly claim pairing is required")
+            val state = harness.awaitFinalState {
+                it.connection.sunshineOnly && it.connection.connectionStatus == ConnectionStatus.CONNECTED
+            }
+            assertTrue(state.video.sunshineIdentityAvailable, "A saved paired host must not briefly claim pairing is required")
         } finally {
             harness.close()
         }
@@ -655,10 +657,12 @@ class SessionLiteralDispatchTest {
             harness.vm.connect(hostId, ConnectionProfile(id = "sunshine-omarchy", name = "omarchy", hostId = hostId))
 
             val state = harness.awaitFinalState {
-                it.sunshineOnly && it.connectionStatus == ConnectionStatus.CONNECTED && it.sunshineErrorMessage != null
+                it.connection.sunshineOnly &&
+                    it.connection.connectionStatus == ConnectionStatus.CONNECTED &&
+                    it.video.sunshineErrorMessage != null
             }
-            assertTrue(state.sunshineIdentityAvailable)
-            assertTrue(state.sunshineErrorMessage!!.contains("Sunshine"), state.sunshineErrorMessage)
+            assertTrue(state.video.sunshineIdentityAvailable)
+            assertTrue(state.video.sunshineErrorMessage!!.contains("Sunshine"), state.video.sunshineErrorMessage)
         } finally {
             harness.close()
         }
@@ -673,8 +677,8 @@ class SessionLiteralDispatchTest {
 
             harness.vm.sendLiteralInput(listOf(SunshineInputEvent.Key(0x0D, true), SunshineInputEvent.Key(0x0D, false)))
 
-            val state = harness.awaitFinalState { it.literalInputInterruption != null }
-            val detail = state.literalInputInterruption!!.lastReason
+            val state = harness.awaitFinalState { it.input.literalInputInterruption != null }
+            val detail = state.input.literalInputInterruption!!.lastReason
             assertTrue(detail.startsWith("Input outcome is uncertain: 1 of 2 events"), detail)
             assertTrue(detail.contains("broken pipe"), detail)
             assertTrue(detail.contains("Nothing was re-sent automatically"), detail)
@@ -712,7 +716,7 @@ class SessionLiteralDispatchTest {
                 ),
                 harness.engine.sent,
             )
-            assertEquals(null, harness.vm.container.stateFlow.value.literalInputInterruption, "a delivered batch raises no notice")
+            assertEquals(null, harness.vm.container.stateFlow.value.input.literalInputInterruption, "a delivered batch raises no notice")
             assertTrue(harness.sideEffects().none { it is SessionSideEffect.ShowToast }, "A delivered batch posts no toast")
         } finally {
             harness.close()
@@ -808,7 +812,7 @@ class SessionLiteralDispatchTest {
             assertTrue(rejection != null && rejection.contains("$LITERAL_MAX_TEXT_BYTES bytes"), "reason names the limit: $rejection")
             assertTrue(harness.engine.sent.isEmpty(), "nothing was dispatched")
             harness.vm.container.stateFlow.value.let { state ->
-                assertTrue(state.companionTextSubmissions.isEmpty(), "no record was created")
+                assertTrue(state.companion.companionTextSubmissions.isEmpty(), "no record was created")
             }
         } finally {
             harness.close()
@@ -822,7 +826,7 @@ class SessionLiteralDispatchTest {
 
             repeat(MAX_TEXT_SUBMISSIONS_PER_TARGET) { index ->
                 assertEquals(null, harness.submitText("desktop", "note-$index"))
-                harness.awaitFinalState { it.companionTextSubmissions["desktop"].orEmpty().size == index + 1 }
+                harness.awaitFinalState { it.companion.companionTextSubmissions["desktop"].orEmpty().size == index + 1 }
             }
 
             // Eight unresolved (sent-quiet, never acknowledged) records fill
@@ -833,7 +837,10 @@ class SessionLiteralDispatchTest {
 
             assertTrue(rejection != null && rejection.contains("Delivery history is full"), "actionable reason: $rejection")
             assertTrue(rejection.contains("clear or resolve older messages first"), "the copy names the user action: $rejection")
-            assertEquals(MAX_TEXT_SUBMISSIONS_PER_TARGET, harness.vm.container.stateFlow.value.companionTextSubmissions["desktop"]!!.size)
+            assertEquals(
+                MAX_TEXT_SUBMISSIONS_PER_TARGET,
+                harness.vm.container.stateFlow.value.companion.companionTextSubmissions["desktop"]!!.size,
+            )
         } finally {
             harness.close()
         }
@@ -845,7 +852,7 @@ class SessionLiteralDispatchTest {
             harness.engine.companionSnapshot = companionFixture()
             harness.connectAndAwait()
             harness.vm.refreshDesktopCompanion()
-            harness.awaitFinalState { it.companionSnapshot?.supported == true }
+            harness.awaitFinalState { it.companion.companionSnapshot?.supported == true }
 
             val rejection = harness.submitText("0xabc", "x".repeat(COMPANION_MAX_TEXT_BYTES + 1))
 
@@ -872,14 +879,14 @@ class SessionLiteralDispatchTest {
             )
             harness.connectAndAwait()
             harness.vm.refreshDesktopCompanion()
-            harness.awaitFinalState { it.companionSnapshot?.supported == true }
+            harness.awaitFinalState { it.companion.companionSnapshot?.supported == true }
 
             assertEquals(null, harness.submitText("0xabc", "hello"))
 
             val state = harness.awaitFinalState {
-                it.companionTextSubmissions["0xabc"]?.singleOrNull()?.state is SessionTextDeliveryState.Failed
+                it.companion.companionTextSubmissions["0xabc"]?.singleOrNull()?.state is SessionTextDeliveryState.Failed
             }
-            val record = state.companionTextSubmissions["0xabc"]!!.single()
+            val record = state.companion.companionTextSubmissions["0xabc"]!!.single()
             val failure = record.state as SessionTextDeliveryState.Failed
             assertTrue(failure.reason.contains("0xdef"), "the failure names the current focus: ${failure.reason}")
             // The record captured the focused-window identity it was bound
@@ -898,7 +905,7 @@ class SessionLiteralDispatchTest {
             harness.engine.companionSnapshot = companionFixture(focused = "0xdef", unfocused = "0xabc")
             harness.connectAndAwait()
             harness.vm.refreshDesktopCompanion()
-            harness.awaitFinalState { it.companionSnapshot?.supported == true }
+            harness.awaitFinalState { it.companion.companionSnapshot?.supported == true }
 
             val rejection = harness.submitText("0xabc", "hello")
 
@@ -907,7 +914,7 @@ class SessionLiteralDispatchTest {
                 "the refusal names the current focus: $rejection",
             )
             assertTrue(
-                harness.vm.container.stateFlow.value.companionTextSubmissions.isEmpty(),
+                harness.vm.container.stateFlow.value.companion.companionTextSubmissions.isEmpty(),
                 "nothing was recorded — the composer keeps its draft",
             )
             assertEquals(0, harness.engine.correlatedCalls.get(), "no paste was sent")
@@ -925,18 +932,18 @@ class SessionLiteralDispatchTest {
             harness.engine.correlatedResult = Result.failure(IllegalStateException("host busy"))
             harness.connectAndAwait()
             harness.vm.refreshDesktopCompanion()
-            harness.awaitFinalState { it.companionSnapshot?.supported == true }
+            harness.awaitFinalState { it.companion.companionSnapshot?.supported == true }
             assertEquals(null, harness.submitText("0xabc", "hello"))
             val failed = harness.awaitFinalState {
-                it.companionTextSubmissions["0xabc"]?.singleOrNull()?.state is SessionTextDeliveryState.Failed
+                it.companion.companionTextSubmissions["0xabc"]?.singleOrNull()?.state is SessionTextDeliveryState.Failed
             }
-            val record = failed.companionTextSubmissions["0xabc"]!!.single()
+            val record = failed.companion.companionTextSubmissions["0xabc"]!!.single()
             assertEquals("0xabc", record.expectedTarget, "the record keeps its captured destination")
 
             // The companion route goes away (capabilities changed).
             harness.engine.companionSnapshot = companionFixture(pasteText = false)
             harness.vm.refreshDesktopCompanion()
-            harness.awaitFinalState { it.companionSnapshot?.capabilities?.contains("paste_text") != true }
+            harness.awaitFinalState { it.companion.companionSnapshot?.capabilities?.contains("paste_text") != true }
             val correlatedBefore = harness.engine.correlatedCalls.get()
 
             val refusal = harness.retryText("0xabc", record.opId)
@@ -946,7 +953,7 @@ class SessionLiteralDispatchTest {
                 "retry refuses with a clear reason: $refusal",
             )
             val after = harness.vm.container.stateFlow.value
-            val kept = after.companionTextSubmissions["0xabc"]!!.single()
+            val kept = after.companion.companionTextSubmissions["0xabc"]!!.single()
             assertEquals(record.opId, kept.opId, "the record is kept")
             assertEquals(record.state, kept.state, "the record is untouched by the refusal")
             assertEquals("host busy", (kept.state as SessionTextDeliveryState.Failed).reason)
@@ -966,23 +973,23 @@ class SessionLiteralDispatchTest {
             harness.engine.correlatedResult = Result.failure(IllegalStateException("host busy"))
             harness.connectAndAwait()
             harness.vm.refreshDesktopCompanion()
-            harness.awaitFinalState { it.companionSnapshot?.supported == true }
+            harness.awaitFinalState { it.companion.companionSnapshot?.supported == true }
             assertEquals(null, harness.submitText("0xabc", "hello"))
             val failed = harness.awaitFinalState {
-                it.companionTextSubmissions["0xabc"]?.singleOrNull()?.state is SessionTextDeliveryState.Failed
+                it.companion.companionTextSubmissions["0xabc"]?.singleOrNull()?.state is SessionTextDeliveryState.Failed
             }
-            val oldOpId = failed.companionTextSubmissions["0xabc"]!!.single().opId
+            val oldOpId = failed.companion.companionTextSubmissions["0xabc"]!!.single().opId
             harness.engine.companionSnapshot = companionFixture(pasteText = false)
             harness.vm.refreshDesktopCompanion()
-            harness.awaitFinalState { it.companionSnapshot?.capabilities?.contains("paste_text") != true }
+            harness.awaitFinalState { it.companion.companionSnapshot?.capabilities?.contains("paste_text") != true }
 
             val decision = harness.sendToCurrent("0xabc", oldOpId)
 
             assertEquals(null, decision, "the explicit opt-in is accepted")
             val state = harness.awaitFinalState {
-                it.companionTextSubmissions["0xabc"]?.singleOrNull()?.state is SessionTextDeliveryState.SentUnacknowledged
+                it.companion.companionTextSubmissions["0xabc"]?.singleOrNull()?.state is SessionTextDeliveryState.SentUnacknowledged
             }
-            val record = state.companionTextSubmissions["0xabc"]!!.single()
+            val record = state.companion.companionTextSubmissions["0xabc"]!!.single()
             assertTrue(record.opId != oldOpId, "a NEW submission is recorded")
             assertEquals(SessionTextRoute.LITERAL, record.route, "the opt-in travels the literal route")
             assertEquals(null, record.expectedTarget, "the new submission is honestly unbound")
@@ -1000,9 +1007,9 @@ class SessionLiteralDispatchTest {
             harness.connectAndAwait()
             assertEquals(null, harness.submitText("desktop", "hello"))
             val failed = harness.awaitFinalState {
-                it.companionTextSubmissions["desktop"]?.singleOrNull()?.state is SessionTextDeliveryState.Failed
+                it.companion.companionTextSubmissions["desktop"]?.singleOrNull()?.state is SessionTextDeliveryState.Failed
             }
-            val oldOpId = failed.companionTextSubmissions["desktop"]!!.single().opId
+            val oldOpId = failed.companion.companionTextSubmissions["desktop"]!!.single().opId
 
             // The transport heals; the retry re-sends as a NEW literal record.
             harness.engine.inputError = null
@@ -1010,9 +1017,9 @@ class SessionLiteralDispatchTest {
 
             assertEquals(null, decision, "a literal record retries over the literal route")
             val state = harness.awaitFinalState {
-                it.companionTextSubmissions["desktop"]?.singleOrNull()?.state is SessionTextDeliveryState.SentUnacknowledged
+                it.companion.companionTextSubmissions["desktop"]?.singleOrNull()?.state is SessionTextDeliveryState.SentUnacknowledged
             }
-            val record = state.companionTextSubmissions["desktop"]!!.single()
+            val record = state.companion.companionTextSubmissions["desktop"]!!.single()
             assertTrue(record.opId != oldOpId, "the retry replaces its record with a fresh operation id")
             assertEquals(SessionTextRoute.LITERAL, record.route)
             assertEquals("hello", record.text)
@@ -1034,7 +1041,7 @@ class SessionLiteralDispatchTest {
             )
             harness.connectAndAwait()
             harness.vm.refreshDesktopCompanion()
-            harness.awaitFinalState { it.companionSnapshot?.supported == true }
+            harness.awaitFinalState { it.companion.companionSnapshot?.supported == true }
 
             // The paste parks inside the host call; the connection drops while
             // the reserved record is in flight.
@@ -1042,17 +1049,17 @@ class SessionLiteralDispatchTest {
             harness.engine.correlatedGate = gate
             assertEquals(null, harness.submitText("0xabc", "hello"))
             harness.awaitFinalState {
-                it.companionTextSubmissions["0xabc"]?.singleOrNull()?.state == SessionTextDeliveryState.Sending
+                it.companion.companionTextSubmissions["0xabc"]?.singleOrNull()?.state == SessionTextDeliveryState.Sending
             }
             harness.vm.disconnect()
-            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.DISCONNECTED }
+            harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.DISCONNECTED }
             gate.complete(Unit)
 
             // Settled FAILED with the uncertainty named — never stuck Sending.
             val state = harness.awaitFinalState {
-                it.companionTextSubmissions["0xabc"]?.singleOrNull()?.state is SessionTextDeliveryState.Failed
+                it.companion.companionTextSubmissions["0xabc"]?.singleOrNull()?.state is SessionTextDeliveryState.Failed
             }
-            val record = state.companionTextSubmissions["0xabc"]!!.single()
+            val record = state.companion.companionTextSubmissions["0xabc"]!!.single()
             assertEquals("hello", record.text, "the user’s text survives")
             assertTrue(
                 (record.state as SessionTextDeliveryState.Failed).reason.contains("may have applied"),
@@ -1069,7 +1076,7 @@ class SessionLiteralDispatchTest {
             harness.connectAndAwait()
             repeat(MAX_TEXT_SUBMISSIONS_PER_TARGET - 1) { index ->
                 assertEquals(null, harness.submitText("desktop", "note-$index"))
-                harness.awaitFinalState { it.companionTextSubmissions["desktop"].orEmpty().size == index + 1 }
+                harness.awaitFinalState { it.companion.companionTextSubmissions["desktop"].orEmpty().size == index + 1 }
             }
 
             // Two submissions race for the last slot from independent
@@ -1088,9 +1095,9 @@ class SessionLiteralDispatchTest {
             val refused = outcomes.single { it != null }!!
 
             val state = harness.awaitFinalState {
-                it.companionTextSubmissions["desktop"].orEmpty().size == MAX_TEXT_SUBMISSIONS_PER_TARGET
+                it.companion.companionTextSubmissions["desktop"].orEmpty().size == MAX_TEXT_SUBMISSIONS_PER_TARGET
             }
-            val texts = state.companionTextSubmissions["desktop"]!!.map { it.text }
+            val texts = state.companion.companionTextSubmissions["desktop"]!!.map { it.text }
             assertEquals(MAX_TEXT_SUBMISSIONS_PER_TARGET, texts.size)
             assertTrue(
                 ("racer-a" in texts) xor ("racer-b" in texts),
@@ -1110,7 +1117,7 @@ class SessionLiteralDispatchTest {
             repeat(MAX_TEXT_SUBMISSIONS_PER_TARGET) { index ->
                 assertEquals(null, harness.submitText("desktop", "failing-$index"))
                 harness.awaitFinalState {
-                    it.companionTextSubmissions["desktop"]?.any { r ->
+                    it.companion.companionTextSubmissions["desktop"]?.any { r ->
                         r.text == "failing-$index" &&
                             r.state is SessionTextDeliveryState.Failed
                     } ==
@@ -1123,20 +1130,22 @@ class SessionLiteralDispatchTest {
             assertTrue(rejection != null && rejection.contains("clear or resolve older messages first"), "$rejection")
             assertEquals(
                 (0 until MAX_TEXT_SUBMISSIONS_PER_TARGET).map { "failing-$it" },
-                harness.vm.container.stateFlow.value.companionTextSubmissions["desktop"]!!.map { it.text },
+                harness.vm.container.stateFlow.value.companion.companionTextSubmissions["desktop"]!!.map { it.text },
                 "no failed record was silently removed",
             )
 
             // The user dismisses one record: exactly one slot frees.
-            val dismissed = harness.vm.container.stateFlow.value.companionTextSubmissions["desktop"]!!.first().opId
+            val dismissed = harness.vm.container.stateFlow.value.companion.companionTextSubmissions["desktop"]!!.first().opId
             harness.vm.dismissSessionText("desktop", dismissed)
-            harness.awaitFinalState { it.companionTextSubmissions["desktop"].orEmpty().size == MAX_TEXT_SUBMISSIONS_PER_TARGET - 1 }
+            harness.awaitFinalState {
+                it.companion.companionTextSubmissions["desktop"].orEmpty().size == MAX_TEXT_SUBMISSIONS_PER_TARGET - 1
+            }
 
             assertEquals(null, harness.submitText("desktop", "ninth"), "the freed slot admits the new submission")
-            harness.awaitFinalState { it.companionTextSubmissions["desktop"].orEmpty().size == MAX_TEXT_SUBMISSIONS_PER_TARGET }
+            harness.awaitFinalState { it.companion.companionTextSubmissions["desktop"].orEmpty().size == MAX_TEXT_SUBMISSIONS_PER_TARGET }
             assertEquals(
                 MAX_TEXT_SUBMISSIONS_PER_TARGET,
-                harness.vm.container.stateFlow.value.companionTextSubmissions["desktop"]!!.size,
+                harness.vm.container.stateFlow.value.companion.companionTextSubmissions["desktop"]!!.size,
             )
         } finally {
             harness.close()

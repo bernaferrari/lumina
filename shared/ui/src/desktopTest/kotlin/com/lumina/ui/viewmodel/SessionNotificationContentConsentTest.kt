@@ -183,13 +183,16 @@ class SessionNotificationContentConsentTest {
         try {
             harness.engine.companionSnapshot = hostSnapshot()
             harness.vm.connect(vncHost, vncProfile)
-            val state = harness.awaitState { it.connectionStatus == ConnectionStatus.CONNECTED && it.companionSnapshot != null }
+            val state = harness.awaitState {
+                it.connection.connectionStatus == ConnectionStatus.CONNECTED &&
+                    it.companion.companionSnapshot != null
+            }
 
-            val notifications = state.companionSnapshot!!.notifications
+            val notifications = state.companion.companionSnapshot!!.notifications
             assertEquals(2, notifications.size, "The count the indicator shows must survive")
             assertEquals(listOf("Ghostty", "Signal"), notifications.map { it.app })
             assertTrue(notifications.all { it.summary.isBlank() && it.body.isBlank() }, "Bodies never enter UI state without consent")
-            assertEquals(false, state.notificationContentEnabled)
+            assertEquals(false, state.companion.notificationContentEnabled)
         } finally {
             harness.close()
         }
@@ -200,24 +203,25 @@ class SessionNotificationContentConsentTest {
         try {
             harness.engine.companionSnapshot = hostSnapshot()
             harness.vm.connect(vncHost, vncProfile)
-            harness.awaitState { it.connectionStatus == ConnectionStatus.CONNECTED && it.companionSnapshot != null }
+            harness.awaitState { it.connection.connectionStatus == ConnectionStatus.CONNECTED && it.companion.companionSnapshot != null }
 
             harness.vm.setNotificationContent(true)
             harness.vm.refreshDesktopCompanion()
             val withConsent =
                 harness.awaitState {
-                    it.notificationContentEnabled && it.companionSnapshot?.notifications?.any { n -> n.body.isNotBlank() } == true
+                    it.companion.notificationContentEnabled &&
+                        it.companion.companionSnapshot?.notifications?.any { n -> n.body.isNotBlank() } == true
                 }
-            assertEquals("Tests passed in 4s", withConsent.companionSnapshot!!.notifications.first { it.id == 1L }.body)
+            assertEquals("Tests passed in 4s", withConsent.companion.companionSnapshot!!.notifications.first { it.id == 1L }.body)
 
             // Toggle off: bodies already in state leave immediately, without a refresh.
             harness.vm.setNotificationContent(false)
             val cleared =
                 harness.awaitState {
-                    !it.notificationContentEnabled &&
-                        it.companionSnapshot?.notifications?.all { n -> n.body.isBlank() && n.summary.isBlank() } == true
+                    !it.companion.notificationContentEnabled &&
+                        it.companion.companionSnapshot?.notifications?.all { n -> n.body.isBlank() && n.summary.isBlank() } == true
                 }
-            assertEquals(2, cleared.companionSnapshot!!.notifications.size, "The count survives the clear")
+            assertEquals(2, cleared.companion.companionSnapshot!!.notifications.size, "The count survives the clear")
         } finally {
             harness.close()
         }

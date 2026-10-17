@@ -30,7 +30,7 @@ internal class SessionDeckPreferences(
     }
 
     private fun update(failure: String, transform: (ViewerSettings, String) -> ViewerSettings) = host.intent {
-        val id = state.hostId
+        val id = state.connection.hostId
         if (id.isBlank()) return@intent
         try {
             config.updateConfig { current -> current.copy(viewer = transform(current.viewer, id)) }
