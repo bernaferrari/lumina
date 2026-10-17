@@ -42,7 +42,7 @@ root, jni_root, readelf = sys.argv[1:]
 expected = tuple(os.environ[name].encode() for name in
                  ("LUMINA_SOURCE_REVISION", "LUMINA_BUILD_ID", "LUMINA_ABI_ID"))
 identity = re.compile(rb"lumina-native-identity/v1\|([^|\x00]+)\|([^|\x00]+)\|([^|\x00]+)\x00")
-bindings = Path(root) / "shared/engine/generated/uniffi/uniffi/lumina_ffi/lumina_ffi.kt"
+bindings = Path(root) / "shared/engine/generated/uniffi/android/uniffi/lumina_ffi/lumina_ffi.kt"
 
 def reject(message):
     sys.exit(f"error: {message}; regenerate with scripts/build-rust-mobile.sh")

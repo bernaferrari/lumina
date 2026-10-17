@@ -10,8 +10,6 @@ import com.lumina.engine.rust.ffiJvmCall
 import com.lumina.engine.rust.guard
 import com.lumina.engine.security.DeviceKey
 
-internal expect fun prepareReceivedCatalogNative()
-
 internal actual fun openPlatformReceivedCatalog(): ReceivedCatalogSource {
     prepareReceivedCatalogNative()
     return RuntimeIdentityGate.initialize(

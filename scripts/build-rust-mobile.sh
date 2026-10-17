@@ -106,9 +106,11 @@ done
 fi
 unset OPUS_LIB_DIR OPUS_STATIC OPUS_NO_PKG VPX_LIB_DIR VPX_INCLUDE_DIR VPX_STATIC PKG_CONFIG_ALLOW_CROSS
 
-if [[ "$MOBILE_SCOPE" == "android" ]]; then
-  unset VPX_VERSION
-  echo "==> Kotlin bindings from the same Android build before stripping"
+if [[ "$MOBILE_SCOPE" != "ios" ]]; then
+  echo "==> Android Kotlin bindings from the same Android build before stripping"
+  # Android bindings live in their own directory (generated/uniffi/android):
+  # the Android library is built with different features than the desktop
+  # dylib, so sharing one output directory let the last build win.
   # UniFFI reads the regular ELF symbol table, which release JNI stripping removes.
   # Extract metadata from the same Cargo build; validate both shipped ABIs below.
   mobile_target_dir="$(cargo metadata --locked --offline --no-deps --format-version 1 | python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')"
@@ -117,10 +119,13 @@ if [[ "$MOBILE_SCOPE" == "android" ]]; then
     echo "error: missing same-build Android UniFFI metadata library: $android_metadata_library" >&2
     exit 1
   fi
-  mkdir -p ../shared/engine/generated/uniffi
-  cargo run --locked -j "$LUMINA_BUILD_JOBS" --features bindgen-cli --bin uniffi-bindgen -- generate --language kotlin --library \
-    --out-dir ../shared/engine/generated/uniffi "$android_metadata_library"
+  rm -rf ../shared/engine/generated/uniffi/android
+  mkdir -p ../shared/engine/generated/uniffi/android
+  env -u VPX_VERSION cargo run --locked -j "$LUMINA_BUILD_JOBS" --features bindgen-cli --bin uniffi-bindgen -- generate --language kotlin --library \
+    --out-dir ../shared/engine/generated/uniffi/android "$android_metadata_library"
   "$ROOT/scripts/check-android-jni.sh"
+fi
+if [[ "$MOBILE_SCOPE" == "android" ]]; then
   echo "==> iOS targets skipped (MOBILE_SCOPE=android)"
   exit 0
 fi
@@ -157,11 +162,11 @@ echo "==> Desktop dylib for Kotlin UniFFI bindings..."
 # after a Rust FFI surface changes.
 cargo "${CARGO_BUILD_ARGS[@]}" -p lumina-ffi
 
-echo "==> UniFFI bindings..."
-mkdir -p ../shared/engine/generated/uniffi
+echo "==> UniFFI bindings (desktop Kotlin + iOS Swift)..."
+mkdir -p ../shared/engine/generated/uniffi/desktop
 rm -f "$BINDINGS_DIR/lumina_ffi.swift" "$BINDINGS_DIR/lumina_ffiFFI.h" "$BINDINGS_DIR/lumina_ffiFFI.modulemap"
 cargo run --locked -j "$LUMINA_BUILD_JOBS" --features bindgen-cli --bin uniffi-bindgen -- generate --language kotlin --library \
-  --out-dir ../shared/engine/generated/uniffi \
+  --out-dir ../shared/engine/generated/uniffi/desktop \
   "target/${TARGET}/liblumina_ffi.dylib"
 
 cargo run --locked -j "$LUMINA_BUILD_JOBS" --features bindgen-cli --bin uniffi-bindgen -- generate --language swift --library \
