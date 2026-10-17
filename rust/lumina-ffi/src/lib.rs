@@ -18,6 +18,7 @@ mod present_c;
 mod present_views;
 #[cfg(feature = "software-decode")]
 mod presentation;
+mod pump_guard;
 mod pumps;
 mod rdp;
 #[cfg(feature = "vnc-sftp")]

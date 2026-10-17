@@ -3,7 +3,6 @@
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
-use std::thread;
 
 use lumina_core::capabilities::TransportKind;
 use lumina_core::control::{ControlMessage, StreamConfigPayload, MSG_DISPLAY_LIST};
@@ -342,35 +341,39 @@ pub(crate) fn spawn_moq_encoded_packet_pump(
     let receive_transport = transport.clone();
     let receive_decryptor = decryptor.clone();
 
-    thread::spawn(move || {
-        let Ok(runtime) = tokio::runtime::Runtime::new() else {
-            return;
-        };
-        runtime.block_on(async move {
-            let mut needs_keyframe = true;
-            loop {
-                let packet = recv_current_packet(&packet_rx, &receive_transport).await;
-                let Some(mut packet) = packet else {
-                    break;
-                };
-                if !admit_pump_packet(&mut packet, receive_decryptor.as_deref()) {
-                    needs_keyframe = true;
-                    continue;
+    crate::pump_guard::spawn_pump(
+        "moq-encoded-receive",
+        Some(receive_transport.clone()),
+        move || {
+            let Ok(runtime) = tokio::runtime::Runtime::new() else {
+                return;
+            };
+            runtime.block_on(async move {
+                let mut needs_keyframe = true;
+                loop {
+                    let packet = recv_current_packet(&packet_rx, &receive_transport).await;
+                    let Some(mut packet) = packet else {
+                        break;
+                    };
+                    if !admit_pump_packet(&mut packet, receive_decryptor.as_deref()) {
+                        needs_keyframe = true;
+                        continue;
+                    }
+                    if !lumina_transport::latest::accept_encoded_frame(
+                        &mut needs_keyframe,
+                        packet.keyframe,
+                    ) {
+                        continue;
+                    }
+                    if encoded_tx.send(packet).await.is_err() {
+                        break;
+                    }
                 }
-                if !lumina_transport::latest::accept_encoded_frame(
-                    &mut needs_keyframe,
-                    packet.keyframe,
-                ) {
-                    continue;
-                }
-                if encoded_tx.send(packet).await.is_err() {
-                    break;
-                }
-            }
-        });
-    });
+            });
+        },
+    );
 
-    thread::spawn(move || {
+    crate::pump_guard::spawn_pump("moq-encoded-delivery", Some(transport.clone()), move || {
         let mut sampler = StreamMetricsSampler::new(0.0);
         let mut last_timestamp = None;
         while let Some(packet) = encoded_rx.blocking_recv() {
@@ -421,7 +424,7 @@ pub(crate) fn spawn_moq_frame_pump(
     #[cfg(feature = "software-decode")]
     {
         use lumina_decode::VideoDecoder;
-        thread::spawn(move || {
+        crate::pump_guard::spawn_pump("moq-video-decode", Some(transport.clone()), move || {
             let Ok(runtime) = tokio::runtime::Runtime::new() else {
                 return;
             };
