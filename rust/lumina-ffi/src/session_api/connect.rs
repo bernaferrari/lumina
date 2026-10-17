@@ -1,0 +1,516 @@
+//! Connecting a viewer: the in-flight guard, endpoint resolution, candidate
+//! racing and the QUIC connect that publishes an authenticated session.
+
+use super::*;
+
+/// RAII in-flight-connect guard. `connect()` has many `?` early returns between
+/// the gate check and the publish block; dropping this clears
+/// the Connecting phase so one failed connect cannot permanently brick
+/// future connects with `AlreadyConnected`.
+pub(crate) struct ConnectGuard {
+    pub(super) armed: bool,
+    /// Disconnect epoch captured at gate time; if it moved by publish time the
+    /// session was torn down mid-handshake and the state must not be published.
+    pub(crate) disconnect_epoch: u64,
+    pub(crate) session: crate::engine::SessionLease,
+}
+
+impl ConnectGuard {
+    pub(crate) fn complete(mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for ConnectGuard {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let mut state = ENGINE.lock();
+        // A disconnect may already have allowed a newer attempt to start.
+        // Finishing the old attempt must not clear the newer attempt's gate.
+        state.clear_connecting_for(&self.session, self.disconnect_epoch);
+    }
+}
+
+/// Serialize connects: reject while already connected or a connect is already
+/// in flight, then arm the in-flight flag under the same lock hold. Returns the
+/// captured disconnect epoch so the late publish can detect an interleaved
+/// [`disconnect`].
+pub(crate) fn begin_connect() -> Result<ConnectGuard, LuminaFfiError> {
+    let mut state = ENGINE.lock();
+    let Some(session) = state.current_session() else {
+        if state.connection.is_busy() {
+            return Err(LuminaFfiError::AlreadyConnected);
+        }
+        let generation = state.current_generation();
+        let disconnect_epoch = state.arm_empty_connect();
+        return Ok(ConnectGuard {
+            armed: true,
+            disconnect_epoch,
+            session: crate::engine::SessionLease::detached(generation),
+        });
+    };
+    let busy = state
+        .with_session(&session, |session| session.connection.is_busy())
+        .unwrap_or(false);
+    if busy {
+        return Err(LuminaFfiError::AlreadyConnected);
+    }
+    let disconnect_epoch = state
+        .with_session_mut(&session, |session| {
+            session.connection = lumina_core::viewer_lifecycle::ConnectionPhase::Connecting;
+            session.disconnect_epoch
+        })
+        .expect("current session must remain registry-owned");
+    Ok(ConnectGuard {
+        armed: true,
+        disconnect_epoch,
+        session,
+    })
+}
+
+pub(crate) fn begin_connect_for(
+    session: crate::engine::SessionLease,
+) -> Result<ConnectGuard, LuminaFfiError> {
+    let mut state = ENGINE.lock();
+    if !state.owns_session(&session) {
+        return Err(LuminaFfiError::NotInitialized);
+    }
+    let busy = state
+        .with_session(&session, |session| session.connection.is_busy())
+        .unwrap_or(false);
+    if busy {
+        return Err(LuminaFfiError::AlreadyConnected);
+    }
+    let disconnect_epoch = state
+        .with_session_mut(&session, |session| {
+            session.connection = lumina_core::viewer_lifecycle::ConnectionPhase::Connecting;
+            session.disconnect_epoch
+        })
+        .ok_or(LuminaFfiError::NotInitialized)?;
+    Ok(ConnectGuard {
+        armed: true,
+        disconnect_epoch,
+        session,
+    })
+}
+
+pub(super) const MAX_ENDPOINT_CANDIDATES: usize = 4;
+
+pub(super) async fn resolve_host_endpoints(
+    endpoint: Option<&str>,
+) -> Result<Vec<SocketAddr>, LuminaFfiError> {
+    let Some(endpoint) = endpoint else {
+        return Ok(vec![DEFAULT_HOST]);
+    };
+    if let Ok(address) = endpoint.parse::<std::net::SocketAddr>() {
+        return Ok(vec![address]);
+    }
+    if endpoint.is_empty() || endpoint.len() > 320 || endpoint.chars().any(char::is_whitespace) {
+        return Err(LuminaFfiError::ConnectionFailed);
+    }
+    let addresses = tokio::time::timeout(
+        std::time::Duration::from_secs(3),
+        tokio::net::lookup_host(endpoint),
+    )
+    .await
+    .map_err(|_| LuminaFfiError::ConnectionFailed)?
+    .map_err(|_| LuminaFfiError::ConnectionFailed)?;
+    let mut addresses: Vec<_> = addresses.collect();
+    addresses.sort_by_key(|address| address.is_ipv6());
+    addresses.dedup();
+    addresses.truncate(MAX_ENDPOINT_CANDIDATES);
+    if addresses.is_empty() {
+        return Err(LuminaFfiError::ConnectionFailed);
+    }
+    Ok(addresses)
+}
+
+/// Routing hints never replace the trusted certificate. A stale hint cannot
+/// erase the saved endpoint, and the bounded pool limits DNS and socket work.
+pub(super) async fn resolve_host_route_candidates(
+    endpoint: Option<&str>,
+    hints: &[String],
+) -> Result<Vec<SocketAddr>, LuminaFfiError> {
+    if hints.is_empty() {
+        return resolve_host_endpoints(endpoint).await;
+    }
+    let mut routes = Vec::new();
+    // Reserve a route for the saved endpoint even with excess hints.
+    let hints = hints.iter().take(MAX_ENDPOINT_CANDIDATES - 1);
+    for hint in hints.map(String::as_str).chain(endpoint) {
+        if let Ok(addresses) = resolve_host_endpoints(Some(hint)).await {
+            for address in addresses {
+                if !routes.contains(&address) {
+                    routes.push(address);
+                    break;
+                }
+            }
+        }
+    }
+    if routes.is_empty() {
+        return Err(LuminaFfiError::ConnectionFailed);
+    }
+    Ok(routes)
+}
+
+/// Failed handshakes must not wait for an OS DNS worker during Runtime::drop.
+/// Successful publication leaves an Arc in ENGINE, whose existing lifetime
+/// management continues to own the connected reactor.
+pub(super) struct ConnectRuntime(pub(super) Option<Arc<tokio::runtime::Runtime>>);
+
+impl std::ops::Deref for ConnectRuntime {
+    type Target = Arc<tokio::runtime::Runtime>;
+    fn deref(&self) -> &Self::Target {
+        self.0
+            .as_ref()
+            .expect("connection runtime is present until drop")
+    }
+}
+
+impl Drop for ConnectRuntime {
+    fn drop(&mut self) {
+        if let Some(runtime) = self.0.take() {
+            if let Ok(runtime) = Arc::try_unwrap(runtime) {
+                runtime.shutdown_background();
+            }
+        }
+    }
+}
+
+pub(super) const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(12);
+pub(super) const CONNECT_CANCEL_POLL: std::time::Duration = std::time::Duration::from_millis(25);
+
+/// One budget covers every network stage, including peers that establish TLS
+/// but never authenticate, acknowledge the session intent, or open video.
+pub(super) async fn connection_step<T, E>(
+    deadline: tokio::time::Instant,
+    mut cancelled: impl FnMut() -> bool,
+    operation: impl std::future::Future<Output = Result<T, E>>,
+) -> Result<T, LuminaFfiError>
+where
+    E: Into<LuminaFfiError>,
+{
+    tokio::pin!(operation);
+    loop {
+        if cancelled() || tokio::time::Instant::now() >= deadline {
+            return Err(LuminaFfiError::ConnectionFailed);
+        }
+        tokio::select! {
+            biased;
+            _ = tokio::time::sleep_until(deadline) => return Err(LuminaFfiError::ConnectionFailed),
+            _ = tokio::time::sleep(CONNECT_CANCEL_POLL) => {},
+            result = &mut operation => return result.map_err(Into::into),
+        }
+    }
+}
+
+/// Race a bounded pool against one deadline. Every production attempt uses
+/// the same pinned DER; a blackholed route cannot delay a verified fast route.
+/// JoinSet aborts losing attempts on return, timeout, cancellation or drop.
+pub(super) async fn connect_endpoint_candidates<R, T, F, Fut>(
+    attempts: Vec<(SocketAddr, T)>,
+    deadline: tokio::time::Instant,
+    mut cancelled: impl FnMut() -> bool,
+    mut connect: F,
+) -> Result<(SocketAddr, R), LuminaFfiError>
+where
+    R: Send + 'static,
+    F: FnMut(SocketAddr, T) -> Fut,
+    Fut: Future<Output = Result<R, LuminaFfiError>> + Send + 'static,
+{
+    let mut pending = tokio::task::JoinSet::new();
+    for (address, resource) in attempts.into_iter().take(MAX_ENDPOINT_CANDIDATES) {
+        if cancelled() || tokio::time::Instant::now() >= deadline {
+            return Err(LuminaFfiError::ConnectionFailed);
+        }
+        let attempt = connect(address, resource);
+        pending.spawn(async move { attempt.await.map(|connected| (address, connected)) });
+    }
+    connection_step(deadline, &mut cancelled, async {
+        while let Some(attempt) = pending.join_next().await {
+            match attempt {
+                Ok(Ok(connected)) => return Ok(connected),
+                Ok(Err(LuminaFfiError::AuthFailed)) => return Err(LuminaFfiError::AuthFailed),
+                _ => {}
+            }
+        }
+        Err(LuminaFfiError::ConnectionFailed)
+    })
+    .await
+}
+
+pub(super) fn create_viewer_client(
+    runtime: &tokio::runtime::Runtime,
+    host_addr: SocketAddr,
+    cert_der: &[u8],
+) -> Result<QuicClient, LuminaFfiError> {
+    let _runtime_guard = runtime.enter();
+    QuicClient::with_trusted_cert(QuicConfig::client_for(host_addr), &cert_der.to_vec().into())
+        .map_err(|_| LuminaFfiError::ConnectionFailed)
+}
+
+pub(super) async fn connect_quic_candidates(
+    runtime: &tokio::runtime::Runtime,
+    candidates: &[SocketAddr],
+    cert_der: &[u8],
+    deadline: tokio::time::Instant,
+    mut cancelled: impl FnMut() -> bool,
+) -> Result<(SocketAddr, lumina_transport::quic::QuicConnection), LuminaFfiError> {
+    let mut attempts = Vec::with_capacity(candidates.len());
+    for address in candidates.iter().copied().take(MAX_ENDPOINT_CANDIDATES) {
+        if cancelled() {
+            return Err(LuminaFfiError::ConnectionFailed);
+        }
+        // The exact same pinned DER certificate is used for every route. A
+        // DNS/Tailscale address change changes only transport routing; it must
+        // never weaken the host identity check.
+        attempts.push((address, create_viewer_client(runtime, address, cert_der)?));
+    }
+    connect_endpoint_candidates(
+        attempts,
+        deadline,
+        &mut cancelled,
+        |address, client| async move {
+            client
+                .connect(address)
+                .await
+                .map_err(LuminaFfiError::from)
+        },
+    )
+    .await
+}
+
+#[uniffi::export]
+pub fn connect() -> Result<(), LuminaFfiError> {
+    // Arm the in-flight flag under the lock BEFORE any network work (including
+    // the MoQ delegation, which re-checks via this same flag) so concurrent
+    // connects cannot race past the `connected` check.
+    let guard = begin_connect()?;
+    connect_with_guard(guard)
+}
+
+pub(super) fn connect_for_session(
+    session: crate::engine::SessionLease,
+) -> Result<(), LuminaFfiError> {
+    connect_with_guard(begin_connect_for(session)?)
+}
+
+pub(super) fn connect_with_guard(guard: ConnectGuard) -> Result<(), LuminaFfiError> {
+    let (session_id, host_endpoint, host_route_hints, cert_path, negotiated_caps) = {
+        let state = ENGINE.lock();
+        state
+            .with_session(&guard.session, |session| {
+                (
+                    session.session_id.clone(),
+                    session.host_endpoint.clone(),
+                    session.host_candidates.clone(),
+                    session.cert_path.clone(),
+                    session.negotiated_caps.clone(),
+                )
+            })
+            .ok_or(LuminaFfiError::NotInitialized)?
+    };
+    let session_id = session_id.ok_or(LuminaFfiError::NotInitialized)?;
+
+    let runtime = ConnectRuntime(Some(Arc::new(
+        tokio::runtime::Runtime::new().map_err(|_| LuminaFfiError::ConnectionFailed)?,
+    )));
+    let deadline = tokio::time::Instant::now() + CONNECT_TIMEOUT;
+    let session = guard.session.clone();
+    let mut cancelled = || {
+        let state = ENGINE.lock();
+        !state.session_is_current(&session, guard.disconnect_epoch)
+    };
+    let host_candidates = runtime.block_on(connection_step(
+        deadline,
+        &mut cancelled,
+        resolve_host_route_candidates(host_endpoint.as_deref(), &host_route_hints),
+    ))?;
+    {
+        let mut state = ENGINE.lock();
+        if !state.session_is_current(&session, guard.disconnect_epoch) {
+            return Err(LuminaFfiError::ConnectionFailed);
+        }
+        state
+            .with_session_mut(&session, |session| {
+                session.host_addr = host_candidates.first().copied();
+            })
+            .ok_or(LuminaFfiError::ConnectionFailed)?;
+    }
+
+    if negotiated_caps.transport == TransportKind::Moq {
+        // connect_moq_viewer() arms this same in-flight gate itself, so our
+        // guard must be dropped before delegating or its begin_connect()
+        // deterministically fails with AlreadyConnected. Dropping early loses
+        // nothing: `disconnect_epoch` is only consumed by the QUIC path below.
+        drop(guard);
+        return crate::moq_transport::connect_moq_viewer_for(session);
+    }
+
+    // A disconnect that raced the handshake must win: never publish into a
+    // torn-down (or restarted) session.
+    let res = {
+        let state = ENGINE.lock();
+        !state.session_is_current(&session, guard.disconnect_epoch)
+    };
+    if res {
+        return Err(LuminaFfiError::ConnectionFailed);
+    }
+
+    let cert = tls::load_certificate(&cert_path).map_err(|_| LuminaFfiError::ConnectionFailed)?;
+    // JNI/Swift callers enter from ordinary OS threads. Quinn discovers its
+    // reactor while constructing the endpoint, before connect() is polled.
+    let (host_addr, connection) = runtime.block_on(connect_quic_candidates(
+        &runtime,
+        &host_candidates,
+        cert.as_ref(),
+        deadline,
+        &mut cancelled,
+    ))?;
+    ENGINE
+        .lock()
+        .with_session_mut(&session, |session| session.host_addr = Some(host_addr))
+        .ok_or(LuminaFfiError::ConnectionFailed)?;
+    let latency_ms = connection.rtt_ms();
+    let quic_connection = connection.clone();
+
+    let mut control_stream = runtime.block_on(connection_step(
+        deadline,
+        &mut cancelled,
+        connection.open_control_stream(),
+    ))?;
+
+    // Authenticated E2EE handshake. The host refuses control if this viewer
+    // cannot prove it knows the credential; on success the control stream is
+    // switched to AEAD-protected records and a per-session video key is derived.
+    let credential = ENGINE.lock().credential_for(&session).unwrap_or_default();
+    let video_key = runtime
+        .block_on(connection_step(
+            deadline,
+            &mut cancelled,
+            client_handshake(&mut control_stream, &credential),
+        ))?
+        .key(LABEL_VIDEO_S2C);
+    let companion_mode = ENGINE
+        .lock()
+        .with_session(&session, |session| session.companion_mode)
+        .ok_or(LuminaFfiError::ConnectionFailed)?;
+    let (selected_video_codec, cursor_negotiated) = if companion_mode {
+        runtime.block_on(connection_step(
+            deadline,
+            &mut cancelled,
+            lumina_transport::session_intent::client(&mut control_stream, false),
+        ))?;
+        (None, false)
+    } else {
+        let (codec, cursor_negotiated, profile) = runtime.block_on(connection_step(
+            deadline,
+            &mut cancelled,
+            lumina_transport::session_intent::client_with_cursor_codec_and_profile(
+                &mut control_stream,
+                lumina_core::control::StreamConfigPayload {
+                    max_width: negotiated_caps.max_width,
+                    max_height: negotiated_caps.max_height,
+                    bitrate_kbps: negotiated_caps.bitrate_kbps,
+                    max_fps: negotiated_caps.max_fps,
+                    color_space: "SRGB".into(),
+                },
+            ),
+        ))?;
+        ENGINE.lock().with_session_mut(&session, |session| {
+            session.negotiated_caps.max_width = profile.max_width;
+            session.negotiated_caps.max_height = profile.max_height;
+            session.negotiated_caps.max_fps = profile.max_fps;
+            session.negotiated_caps.bitrate_kbps = profile.bitrate_kbps;
+        });
+        #[cfg(feature = "software-decode")]
+        lumina_decode::VideoDecoder::try_new(codec).map_err(|error| {
+            LuminaFfiError::NegotiationFailed(format!(
+                "host selected {codec:?}, but this viewer cannot decode it: {error}"
+            ))
+        })?;
+        (Some(codec), cursor_negotiated)
+    };
+    #[cfg(test)]
+    connection_close_tests::observe_session_intent();
+    let video_stream = if companion_mode {
+        None
+    } else {
+        Some(runtime.block_on(connection_step(
+            deadline,
+            &mut cancelled,
+            connection.accept_video_stream(),
+        ))?)
+    };
+    // Stream configuration is a shared host mutation. The app sends its agreed
+    // profile only after explicitly acquiring this session's control lease;
+    // a viewer must not silently change the host during read-only connection.
+
+    let display_message = runtime.block_on(connection_step(deadline, &mut cancelled, async {
+        tokio::time::timeout(
+            std::time::Duration::from_secs(3),
+            control_stream.recv_message(),
+        )
+        .await
+        .map_err(|_| LuminaFfiError::ConnectionFailed)?
+        .map_err(LuminaFfiError::from)
+    }))?;
+    if display_message.kind != MSG_DISPLAY_LIST {
+        return Err(LuminaFfiError::ConnectionFailed);
+    }
+    let displays = display_message
+        .parse_display_list()
+        .map_err(|_| LuminaFfiError::ConnectionFailed)?;
+    let displays = displays.iter().map(to_lumina_display).collect::<Vec<_>>();
+    let (control_sender, control_receiver) = control_stream.into_split();
+    // The async-mutex seam: legacy dispatch sends through
+    // engine::send_control_message, which queues on this mutex as a runtime
+    // task under a bounded timeout instead of blocking FFI threads.
+    let control = Arc::new(tokio::sync::Mutex::new(control_sender));
+
+    // Publish the complete connected state atomically into the captured
+    // registry-owned session, then release the registry lock before starting
+    // any worker that may read it. `ENGINE` remains only the compatibility
+    // entry point for the legacy exported API.
+    {
+        let mut state = ENGINE.lock();
+        // Final re-validation under the same hold that publishes: a disconnect
+        // that raced the handshake must win, so drop the fresh runtime/streams
+        // (locals) instead of resurrecting a torn-down session.
+        state
+            .with_session_mut(&session, |session| {
+                if session.disconnect_epoch != guard.disconnect_epoch {
+                    return Err(LuminaFfiError::ConnectionFailed);
+                }
+                session
+                    .session_manager
+                    .set_state(&session_id, SessionState::Connected)
+                    .map_err(|_| LuminaFfiError::ConnectionFailed)?;
+                session.runtime = Some(runtime.clone());
+                session.video_stream = video_stream;
+                session.cursor_negotiated = cursor_negotiated;
+                session.control_stream = Some(control);
+                session.control_receiver = Some(control_receiver);
+                let session_lease = session.lease();
+                session.control_generation = session_lease.generation();
+                session.quic_connection = Some(quic_connection);
+                let control_transport = session
+                    .install_transport(&session_lease, NativeTransportKind::Quic)
+                    .ok_or(LuminaFfiError::ConnectionFailed)?;
+                session.control_transport = Some(control_transport);
+                session.displays = displays;
+                if let Some(codec) = selected_video_codec {
+                    session.negotiated_caps.video_codec = codec;
+                }
+                session.latency_ms = latency_ms;
+                session.decryptor = Some(Arc::new(Mutex::new(Decryptor::new(&video_key))));
+                session.connection = lumina_core::viewer_lifecycle::ConnectionPhase::Connected;
+                Ok(())
+            })
+            .ok_or(LuminaFfiError::ConnectionFailed)??;
+        guard.complete();
+    }
+    Ok(())
+}
