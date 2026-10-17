@@ -463,12 +463,11 @@ internal object PairingImportParser {
             val credential = payload.credential.trim().also { require(it.length in 1..512) }
             val deviceId = payload.deviceId?.trim()?.takeIf { it.isNotEmpty() } ?: "legacy"
             require(deviceId.length in 1..128 && deviceId.none { it.isISOControl() })
-            require(payload.permissions.isNotEmpty() && payload.permissions.size <= 8)
+            require(payload.permissions.isNotEmpty() && payload.permissions.size <= DeviceTrustPermission.entries.size)
             // Rust host exports lower-case scope names; older Kotlin payloads used
             // enum names. Accept both spellings without silently granting unknown scopes.
             val permissions = payload.permissions.map { scope ->
-                DeviceTrustPermission.entries.singleOrNull { it.name.equals(scope, ignoreCase = true) }
-                    ?: error("Unknown pairing permission")
+                DeviceTrustPermission.fromScope(scope) ?: error("Unknown pairing permission")
             }.toSet()
             ParsedPairing(
                 name, parsed?.host.orEmpty(), parsed?.port ?: 4433, cert, credential, deviceId, permissions,
@@ -509,9 +508,9 @@ internal object PairingImportParser {
         val deviceId = fields["d"]?.trim()?.takeIf { it.isNotEmpty() } ?: "legacy"
         require(deviceId.length in 1..128 && deviceId.none(Char::isISOControl))
         val scopes = fields["p"]?.split(',')?.filter { it.isNotBlank() }?.takeIf { it.isNotEmpty() } ?: listOf("view")
-        require(scopes.size <= 8)
+        require(scopes.size <= DeviceTrustPermission.entries.size)
         val permissions = scopes.map { scope ->
-            DeviceTrustPermission.entries.singleOrNull { it.name.equals(scope, ignoreCase = true) } ?: error("Unknown pairing permission")
+            DeviceTrustPermission.fromScope(scope) ?: error("Unknown pairing permission")
         }.toSet()
         return ParsedPairing(
             name = name,

@@ -19,6 +19,23 @@ enum class DeviceTrustPermission {
     APP_LAUNCH,
     SYSTEM_ACTIONS,
     ADMINISTRATION,
+    THEME,
+    TUNNELS,
+    ;
+
+    companion object {
+        /**
+         * The permission for one pairing scope. Accepts the host agent's export
+         * names (`view`, `input`, `clipboard`, `file_transfer`, `app_launch`,
+         * `theme`, `system`, `tunnels`, `admin`) and older Kotlin enum spellings;
+         * null for anything else, so an unknown scope is never silently granted.
+         */
+        fun fromScope(scope: String): DeviceTrustPermission? = when (scope.lowercase()) {
+            "system" -> SYSTEM_ACTIONS
+            "admin" -> ADMINISTRATION
+            else -> entries.singleOrNull { it.name.equals(scope, ignoreCase = true) }
+        }
+    }
 }
 
 /**
