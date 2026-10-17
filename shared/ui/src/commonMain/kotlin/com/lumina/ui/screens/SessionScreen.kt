@@ -40,15 +40,9 @@ import com.lumina.domain.security.allowsInput
 import com.lumina.engine.sunshine.SunshineStreamState
 import com.lumina.ui.components.HotCornerOverlay
 import com.lumina.ui.components.LuminaAmbientBackground
-import com.lumina.ui.components.LuminaDisplayPickerSheet
-import com.lumina.ui.components.LuminaRemoteFinderSheet
-import com.lumina.ui.components.LuminaRemoteKeyboardSheet
-import com.lumina.ui.components.LuminaTouchBarSheet
 import com.lumina.ui.components.WhiteboardOverlay
 import com.lumina.ui.components.session.NativeDeckVideo
-import com.lumina.ui.components.session.SessionAuthDialogs
 import com.lumina.ui.components.session.SessionBottomBar
-import com.lumina.ui.components.session.SessionChatSheet
 import com.lumina.ui.components.session.SessionConnectionPresentation
 import com.lumina.ui.components.session.SessionConnectionStage
 import com.lumina.ui.components.session.SessionControlDeck
@@ -56,10 +50,8 @@ import com.lumina.ui.components.session.SessionErrorOverlay
 import com.lumina.ui.components.session.SessionFileTransferTray
 import com.lumina.ui.components.session.SessionFloatingToolbar
 import com.lumina.ui.components.session.SessionPerformanceOverlay
-import com.lumina.ui.components.session.SessionPermissionDialog
 import com.lumina.ui.components.session.SessionQueueIndicator
 import com.lumina.ui.components.session.SessionTopOverlay
-import com.lumina.ui.components.session.SessionTunnelSheet
 import com.lumina.ui.components.session.SessionVideoRegion
 import com.lumina.ui.components.session.resolveHostTheme
 import com.lumina.ui.components.session.resolveSessionAppearance
@@ -243,73 +235,10 @@ fun SessionScreen(
             paths.forEach { path -> viewModel.uploadFile(path) }
         }
 
-    LuminaRemoteKeyboardSheet(
-        visible = input.keyboardSheetVisible,
-        onDismiss = { viewModel.closeKeyboardSheet() },
-        onSendText = { text, mode -> viewModel.sendRemoteText(text, mode) },
-        onReadClipboard = {
-            when (
-                val content =
-                    com.lumina.ui.platform
-                        .readClipboardContent()
-            ) {
-                is com.lumina.ui.platform.ClipboardContent.Text -> content.value
-                else -> null
-            }
-        },
-        onSendSpecialKey = { key -> viewModel.sendRemoteSpecialKey(key) },
-    )
-
-    LuminaTouchBarSheet(
-        visible = input.touchBarSheetVisible,
-        onDismiss = { viewModel.closeTouchBarSheet() },
-        onSendSpecialKey = { key -> viewModel.sendRemoteSpecialKey(key) },
-    )
-
-    SessionAuthDialogs(viewModel = viewModel)
-    SessionPermissionDialog(
-        pending = input.pendingPermissionRequest,
-        onAllowOnce = { viewModel.respondToPermissionRequest(granted = true, always = false) },
-        onAllowAlways = { viewModel.respondToPermissionRequest(granted = true, always = true) },
-        onDeny = { viewModel.respondToPermissionRequest(granted = false, always = false) },
-    )
-
-    LuminaRemoteFinderSheet(
-        visible = transfers.finderVisible,
-        loading = transfers.finderLoading,
-        listing = transfers.finderListing,
-        onDismiss = { viewModel.closeRemoteFinder() },
-        onRefresh = { viewModel.refreshRemoteFinder() },
-        onNavigateUp = { viewModel.remoteFinderNavigateUp() },
-        onOpenPath = { viewModel.openRemoteFinderPath(it) },
-        onDownloadFile = { viewModel.downloadRemoteFinderFile(it) },
-        onUploadHere = pickFileForFinder,
-        folderTransferSupported = remember { canExportReceivedFolder() },
-        onDownloadFolder = { viewModel.downloadRemoteFinderFolder(it) },
-        onUploadFolder = chooseFolderForFinder,
-    )
-
-    LuminaDisplayPickerSheet(
-        visible = display.displayPickerVisible,
-        displays = display.displays,
-        selectedIndex = display.selectedDisplayIndex,
-        onDismiss = { viewModel.dismissDisplayPicker() },
-        onSelect = { viewModel.selectDisplay(it) },
-    )
-
-    SessionChatSheet(
-        visible = tools.chatVisible,
-        messages = tools.chatMessages,
-        onSend = { viewModel.sendChatMessage(it) },
-        onDismiss = { viewModel.toggleChat() },
-    )
-
-    SessionTunnelSheet(
-        visible = tools.tunnelSheetVisible,
-        tunnels = tools.tunnels,
-        onOpen = { viewModel.openTunnel(it) },
-        onClose = { viewModel.closeTunnel(it) },
-        onDismiss = { viewModel.toggleTunnelSheet() },
+    SessionSheets(
+        viewModel = viewModel,
+        pickFileForFinder = pickFileForFinder,
+        chooseFolderForFinder = chooseFolderForFinder,
     )
 
     LaunchedEffect(hostId) {

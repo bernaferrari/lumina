@@ -50,6 +50,7 @@ import com.lumina.ui.viewmodel.session.SessionInputActions
 import com.lumina.ui.viewmodel.session.SessionInputController
 import com.lumina.ui.viewmodel.session.SessionLaunchCredential
 import com.lumina.ui.viewmodel.session.SessionMediaServices
+import com.lumina.ui.viewmodel.session.SessionProtocolOpener
 import com.lumina.ui.viewmodel.session.SessionRemoteIo
 import com.lumina.ui.viewmodel.session.SessionRuntime
 import com.lumina.ui.viewmodel.session.SessionStreamChannels
@@ -212,18 +213,16 @@ class SessionViewModel(
         input.dispatchLiteralInput(events)
     }
     private val engineObserver = sessionEngineObserver()
-    private val connectFlow =
-        SessionConnectFlow(
+    private val protocolOpener =
+        SessionProtocolOpener(
             host = this,
             runtime = runtime,
             attempts = attempts,
-            sessionConnect = sessionConnect,
             connectivity = connectivity,
             engineFactory = engineFactory,
             pluginCoordinator = pluginCoordinator,
             configRepository = configRepository,
             interactionLogger = interactionLogger,
-            rustBridge = rustBridge,
             credentialVault = credentialVault,
             engineObserver = { engineObserver },
             adaptiveQuality = adaptiveQuality,
@@ -232,9 +231,25 @@ class SessionViewModel(
             companion = { companion },
             features = { featureController },
             finder = { finderController },
+            scheduleAutoReconnect = { lifecycle.scheduleAutoReconnect(it) },
+        )
+    private val connectFlow =
+        SessionConnectFlow(
+            host = this,
+            runtime = runtime,
+            attempts = attempts,
+            sessionConnect = sessionConnect,
+            pluginCoordinator = pluginCoordinator,
+            configRepository = configRepository,
+            interactionLogger = interactionLogger,
+            rustBridge = rustBridge,
+            credentialVault = credentialVault,
+            sunshine = { sunshineOrchestrator },
+            companion = { companion },
             accessAsk = accessAsk,
             resetPointer = input.pointerController::reset,
             scheduleAutoReconnect = { lifecycle.scheduleAutoReconnect(it) },
+            opener = protocolOpener,
         )
     private val lifecycle: SessionConnectionLifecycle =
         SessionConnectionLifecycle(

@@ -17,7 +17,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -27,11 +26,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
@@ -39,7 +35,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.lumina.engine.protocol.DesktopCompanionAction
 import com.lumina.engine.protocol.DesktopCompanionSnapshot
-import com.lumina.engine.protocol.DesktopCompanionWindow
 import com.lumina.ui.components.OmarchyDropdownMenu
 import com.lumina.ui.components.OmarchyDropdownMenuItem
 import com.lumina.ui.components.OmarchyTextButton
@@ -400,205 +395,20 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
         }
         if (arrangement.arranging) {
             HorizontalDivider(color = scheme.outlineVariant)
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(stringResource(Res.string.ui_arrange_focused_window_dfe2a7), style = MaterialTheme.typography.labelLarge)
-                        Text(
-                            stringResource(Res.string.ui_drag_is_optional_buttons_below_perform_the_sa_d975e2),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = scheme.onSurfaceVariant,
-                        )
-                    }
-                    IconButton(onClick = {
-                        arrangement.arranging = false
-                        arrangement.draggingAddress = null
-                        arrangement.draggingMode = null
-                    }) {
-                        Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Close, localizedDoneArranging)
-                    }
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    OmarchyTextButton(
-                        onClick = {
-                            arrangement.arrangementMode = COMPANION_ARRANGEMENT_MODE_WORKSPACE_MOVE
-                            arrangement.gestureStatus = null
-                        },
-                        enabled = destinations.isNotEmpty(),
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    ) { Text(stringResource(Res.string.ui_workspace_87bb59)) }
-                    OmarchyTextButton(
-                        onClick = {
-                            arrangement.arrangementMode = COMPANION_ARRANGEMENT_MODE_REORDER
-                            arrangement.gestureStatus = null
-                        },
-                        enabled = windows.size > 1,
-                        modifier = Modifier.heightIn(min = 48.dp).semantics {
-                            if (!canReorder) stateDescription = "Unavailable: host tile reorder dispatch is not advertised."
-                        },
-                    ) { Text(stringResource(Res.string.ui_reorder_tiles_61a380)) }
-                    OmarchyTextButton(
-                        onClick = {
-                            arrangement.arrangementMode = COMPANION_ARRANGEMENT_MODE_RESIZE
-                            arrangement.gestureStatus = null
-                        },
-                        enabled = geometry.isNotEmpty(),
-                        modifier = Modifier.heightIn(min = 48.dp).semantics {
-                            if (!canResize) stateDescription = "Unavailable: host tile resize dispatch is not advertised."
-                        },
-                    ) { Text(stringResource(Res.string.ui_resize_tile_d42cf5)) }
-                    OmarchyTextButton(
-                        onClick = {
-                            arrangement.arrangementMode = COMPANION_ARRANGEMENT_MODE_FULLSCREEN
-                            arrangement.gestureStatus = null
-                        },
-                        enabled = windows.isNotEmpty(),
-                        modifier = Modifier.heightIn(min = 48.dp).semantics {
-                            if (!canWindowState) stateDescription = "Unavailable: host window state dispatch is not advertised."
-                        },
-                    ) { Text(stringResource(Res.string.ui_fullscreen_drop_a2db9e)) }
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    OmarchyTextButton(
-                        onClick = {
-                            companionWindowStateAction(latestSnapshot, latestEnabled, "fullscreen_window", focused.address)
-                                ?.let {
-                                    arrangement.gestureStatus = "Fullscreen toggle committed for ${focused.app.ifBlank { "window" }}."
-                                    latestInvoke(it)
-                                }
-                        },
-                        enabled = canWindowState,
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics {
-                            if (!canWindowState) stateDescription = "Unavailable: host window state dispatch is not advertised."
-                        },
-                    ) { Text(stringResource(Res.string.companion_remote_pad_fullscreen)) }
-                    OmarchyTextButton(
-                        onClick = {
-                            companionWindowStateAction(latestSnapshot, latestEnabled, "floating_window", focused.address)
-                                ?.let {
-                                    arrangement.gestureStatus = "Float/tile toggle committed for ${focused.app.ifBlank { "window" }}."
-                                    latestInvoke(it)
-                                }
-                        },
-                        enabled = canWindowState,
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics {
-                            if (!canWindowState) stateDescription = "Unavailable: host window state dispatch is not advertised."
-                        },
-                    ) { Text(stringResource(Res.string.ui_float_tile_7e132b)) }
-                }
-                when (arrangement.arrangementMode) {
-                    COMPANION_ARRANGEMENT_MODE_REORDER -> {
-                        Text(
-                            if (canReorder) {
-                                "Hold the focused tile and release over another tile, or choose a destination."
-                            } else {
-                                "Tile reorder unavailable: this host has no validated Hyprland dispatcher; no keyboard chord was guessed."
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (canReorder) scheme.onSurfaceVariant else scheme.error,
-                            modifier = Modifier.semantics {
-                                if (!canReorder) stateDescription = "Unavailable: host tile reorder dispatch is not advertised."
-                            },
-                        )
-                        windows.filter { it.address != focused.address }.forEach { targetWindow ->
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    targetWindow.app.ifBlank { targetWindow.title.ifBlank { "Window" } },
-                                    Modifier.weight(1f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    style = MaterialTheme.typography.bodySmall,
-                                )
-                                OmarchyTextButton(
-                                    onClick = {
-                                        applyGestureResult(
-                                            companionWindowReorderGesture(
-                                                latestSnapshot,
-                                                latestEnabled,
-                                                focused.address,
-                                                targetWindow.address,
-                                                CompanionWindowReorderPlacement.BEFORE,
-                                            ),
-                                        )
-                                    },
-                                    enabled = canReorder,
-                                    modifier = Modifier.heightIn(min = 48.dp),
-                                ) { Text(stringResource(Res.string.ui_before_9bb725)) }
-                                OmarchyTextButton(
-                                    onClick = {
-                                        applyGestureResult(
-                                            companionWindowReorderGesture(
-                                                latestSnapshot,
-                                                latestEnabled,
-                                                focused.address,
-                                                targetWindow.address,
-                                                CompanionWindowReorderPlacement.AFTER,
-                                            ),
-                                        )
-                                    },
-                                    enabled = canReorder,
-                                    modifier = Modifier.heightIn(min = 48.dp),
-                                ) { Text(stringResource(Res.string.ui_after_7b68fe)) }
-                            }
-                        }
-                    }
-                    COMPANION_ARRANGEMENT_MODE_RESIZE -> {
-                        Text(
-                            if (canResize) {
-                                "Hold the focused tile’s corner handle and release inside the layout, or use a size button."
-                            } else {
-                                "Tile resize unavailable: this host has no validated Hyprland dispatcher; no keyboard chord was guessed."
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (canResize) scheme.onSurfaceVariant else scheme.error,
-                            modifier = Modifier.semantics {
-                                if (!canResize) stateDescription = "Unavailable: host tile resize dispatch is not advertised."
-                            },
-                        )
-                        val currentWidth = focused.width ?: 0
-                        val currentHeight = focused.height ?: 0
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            listOf(
-                                "Wider" to (currentWidth + 80 to currentHeight),
-                                "Narrower" to ((currentWidth - 80).coerceAtLeast(1) to currentHeight),
-                                "Taller" to (currentWidth to currentHeight + 80),
-                                "Shorter" to (currentWidth to (currentHeight - 80).coerceAtLeast(1)),
-                            ).forEach { (label, dimensions) ->
-                                OmarchyTextButton(
-                                    onClick = {
-                                        applyGestureResult(
-                                            companionWindowResizeGesture(
-                                                latestSnapshot,
-                                                latestEnabled,
-                                                focused.address,
-                                                CompanionWindowResizeEdge.BOTTOM_RIGHT,
-                                                dimensions.first,
-                                                dimensions.second,
-                                            ),
-                                        )
-                                    },
-                                    enabled = canResize,
-                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                                ) { Text(label, maxLines = 1) }
-                            }
-                        }
-                    }
-                }
-                arrangement.gestureStatus?.let { status ->
-                    Text(
-                        status,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (status.contains("unavailable", ignoreCase = true) ||
-                            status.contains("no validated", ignoreCase = true)
-                        ) {
-                            scheme.error
-                        } else {
-                            scheme.onSurfaceVariant
-                        },
-                        modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
-                    )
-                }
-            }
+            CompanionArrangeControls(
+                arrangement = arrangement,
+                windows = windows,
+                destinations = destinations,
+                geometry = geometry,
+                focused = focused,
+                canReorder = canReorder,
+                canResize = canResize,
+                canWindowState = canWindowState,
+                latestSnapshot = latestSnapshot,
+                latestEnabled = latestEnabled,
+                latestInvoke = latestInvoke,
+                applyGestureResult = ::applyGestureResult,
+            )
         }
         if (arrangement.arranging &&
             arrangement.arrangementMode == COMPANION_ARRANGEMENT_MODE_WORKSPACE_MOVE &&
@@ -803,92 +613,4 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
             }
         }
     }
-}
-
-internal fun companionWindowNeighbor(snapshot: DesktopCompanionSnapshot, step: Int): DesktopCompanionWindow? {
-    val active = snapshot.workspaces.firstOrNull { it.active } ?: return null
-    val windows = snapshot.windows.filter { it.workspaceId == active.id }.distinctBy { it.address }.sortedBy { it.address }
-    if (windows.size < 2) return null
-    val index = windows.indexOfFirst { it.focused }.coerceAtLeast(0)
-    return windows[((index + step) % windows.size + windows.size) % windows.size]
-}
-
-internal fun companionMoveAction(
-    snapshot: DesktopCompanionSnapshot,
-    enabled: Boolean,
-    address: String,
-    workspaceId: Int,
-): DesktopCompanionAction? {
-    if (!enabled || !snapshot.supported || COMPANION_MOVE_WINDOW_CAPABILITY !in snapshot.capabilities) return null
-    val window = snapshot.windows.firstOrNull { it.address == address } ?: return null
-    if (!Regex("0x[0-9a-fA-F]+").matches(address) || address.length > 66) return null
-    if (workspaceId <= 0 || workspaceId == window.workspaceId || snapshot.workspaces.none { it.id == workspaceId }) return null
-    return DesktopCompanionAction(COMPANION_MOVE_WINDOW_CAPABILITY, "$address@$workspaceId")
-}
-
-internal fun companionWindowStateAction(
-    snapshot: DesktopCompanionSnapshot,
-    enabled: Boolean,
-    type: String,
-    address: String,
-): DesktopCompanionAction? {
-    if (!enabled || !snapshot.supported || COMPANION_WINDOW_STATE_CAPABILITY !in snapshot.capabilities) return null
-    if (type != "fullscreen_window" && type != "floating_window") return null
-    val activeWorkspace = snapshot.workspaces.firstOrNull { it.active }?.id ?: return null
-    val window = snapshot.windows.firstOrNull { it.address == address } ?: return null
-    if (window.workspaceId != activeWorkspace || !isCompanionWindowAddress(address)) return null
-    return DesktopCompanionAction(type, address)
-}
-
-/** Resolves a completed drag against measured workspace targets; outside releases cancel. */
-internal fun companionWindowDropTarget(
-    dragPoint: Offset,
-    dropBounds: Rect,
-    destinationIds: List<Int>,
-    destinationBounds: Map<Int, Rect>,
-): Int? {
-    if (!dropBounds.contains(dragPoint)) return null
-    return destinationIds.firstOrNull { destinationBounds[it]?.contains(dragPoint) == true }
-}
-
-internal data class CompanionWindowTile(val address: String, val left: Float, val top: Float, val width: Float, val height: Float)
-
-/** Fit compositor bounds without assuming one monitor, positive coordinates, or a particular scale. */
-internal fun companionWindowLayout(windows: List<DesktopCompanionWindow>): List<CompanionWindowTile> {
-    val valid = windows.take(256).filter { it.x != null && it.y != null && (it.width ?: 0) > 0 && (it.height ?: 0) > 0 }
-    if (valid.isEmpty()) return emptyList()
-    val left = valid.minOf { it.x!!.toDouble() }
-    val top = valid.minOf { it.y!!.toDouble() }
-    val width = valid.maxOf { it.x!!.toDouble() + it.width!! } - left
-    val height = valid.maxOf { it.y!!.toDouble() + it.height!! } - top
-    val extent = maxOf(width, height)
-    return valid.map {
-        CompanionWindowTile(
-            it.address,
-            ((it.x!!.toDouble() - left) / extent).toFloat(),
-            ((it.y!!.toDouble() - top) / extent).toFloat(),
-            (
-                it.width!! /
-                    extent
-                ).toFloat(),
-            (it.height!! / extent).toFloat(),
-        )
-    }
-}
-
-/** Hit testing uses the same letterboxed compositor geometry as the map. */
-internal fun companionWindowAt(tiles: List<CompanionWindowTile>, width: Float, height: Float, position: Offset, inset: Float): String? {
-    if (tiles.isEmpty() || width <= inset * 2 || height <= inset * 2) return null
-    val extentX = tiles.maxOf { it.left + it.width }
-    val extentY = tiles.maxOf { it.top + it.height }
-    val scale = minOf((width - inset * 2) / extentX, (height - inset * 2) / extentY)
-    val origin = Offset((width - extentX * scale) / 2, (height - extentY * scale) / 2)
-    return tiles.asReversed().firstOrNull { tile ->
-        Rect(
-            origin.x + tile.left * scale,
-            origin.y + tile.top * scale,
-            origin.x + (tile.left + tile.width) * scale,
-            origin.y + (tile.top + tile.height) * scale,
-        ).contains(position)
-    }?.address
 }

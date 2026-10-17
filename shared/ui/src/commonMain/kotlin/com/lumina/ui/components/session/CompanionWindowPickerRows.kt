@@ -1,0 +1,371 @@
+package com.lumina.ui.components.session
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.layout.LocalPinnableContainer
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.lumina.engine.protocol.*
+import com.lumina.ui.components.OmarchyDropdownMenu
+import com.lumina.ui.components.OmarchyDropdownMenuItem
+import com.lumina.ui.res.*
+import org.jetbrains.compose.resources.stringResource
+
+/**
+ * A workspace's heading: its number and name (tap to switch to it), and a map of how its
+ * windows are tiled. The whole group lights up when a dragged window would move here.
+ */
+@Composable
+internal fun WorkspaceHeader(
+    group: WindowPickerGroup,
+    mapWindows: List<DesktopCompanionWindow>,
+    snapshot: DesktopCompanionSnapshot,
+    enabled: Boolean,
+    compact: Boolean,
+    moveTarget: Boolean,
+    controller: WindowArrangeController,
+    reducedMotion: Boolean,
+    first: Boolean,
+    onSwitch: () -> Unit,
+    onFocusWindow: (String) -> Unit,
+    dragSource: @Composable Modifier.(String) -> Modifier,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val workspace = snapshot.workspaces.firstOrNull { it.id == group.workspaceId }
+    val active = workspace?.active == true
+    val border by animateColorAsState(if (moveTarget) colors.primary else colors.outlineVariant, tween(if (reducedMotion) 0 else 140))
+    val fill by animateColorAsState(
+        if (moveTarget) colors.primary.copy(alpha = 0.10f) else colors.onSurface.copy(alpha = 0.025f),
+        tween(if (reducedMotion) 0 else 140),
+    )
+    // An unnamed workspace reads by what's on it ("nvim · Alacritty"), not "Workspace" again.
+    val name = if (group.name == group.workspaceId.toString()) {
+        group.windows.map { it.app.ifBlank { it.title } }.filter { it.isNotBlank() }.distinct().joinToString(" · ")
+            .ifBlank { "Empty" }
+    } else {
+        group.name
+    }
+    Column(modifier.fillMaxWidth().padding(top = if (first) 0.dp else 12.dp).background(fill).border(1.dp, border)) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 40.dp)
+                .clickable(enabled = enabled && workspace != null, role = Role.Button, onClick = onSwitch)
+                .semantics {
+                    contentDescription = "Workspace ${group.workspaceId}, $name, ${group.windows.size} windows" +
+                        if (active) ", current" else ""
+                }
+                .padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            // "1 Code": the workspace number in the accent, as Hyprland's bar shows it; the
+            // current workspace's number is filled, like the bar's active square.
+            Box(
+                Modifier.background(
+                    if (active) colors.primary else androidx.compose.ui.graphics.Color.Transparent,
+                    RoundedCornerShape(2.dp),
+                )
+                    .padding(horizontal = 4.dp, vertical = 1.dp),
+            ) {
+                Text(
+                    group.workspaceId.toString(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (active) colors.onPrimary else colors.primary,
+                )
+            }
+            Text(
+                name,
+                Modifier.weight(1f),
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                if (moveTarget) "Move here" else group.windows.size.toString(),
+                style = MaterialTheme.typography.labelSmall,
+                color = if (moveTarget) colors.primary else colors.onSurfaceVariant,
+            )
+        }
+        if (mapWindows.isNotEmpty()) {
+            Box(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, bottom = 10.dp)) {
+                WorkspaceMiniMap(
+                    windows = mapWindows,
+                    controller = controller,
+                    isMoveTarget = moveTarget,
+                    maxHeight = if (compact) 88.dp else 112.dp,
+                    reducedMotion = reducedMotion,
+                    enabled = enabled,
+                    onFocus = onFocusWindow,
+                    dragSource = dragSource,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun PickerWindowRow(
+    window: DesktopCompanionWindow,
+    snapshot: DesktopCompanionSnapshot,
+    enabled: Boolean,
+    highlighted: Boolean,
+    pending: Boolean,
+    onFocus: () -> Unit,
+    onFocusChanged: (Boolean) -> Unit,
+    onSelect: () -> Unit,
+    invoke: (DesktopCompanionAction) -> Unit,
+    compact: Boolean,
+    groupLast: Boolean,
+    controller: WindowArrangeController,
+    moveTarget: Boolean,
+    swapEdge: CompanionWindowReorderPlacement?,
+    abilities: WindowArrangeAbilities,
+    onKey: (KeyEvent) -> Boolean,
+    onCommit: (String, WindowDropTarget) -> Unit,
+    onWindowState: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val localizedCurrentWindow = stringResource(Res.string.ui_current_window_eaa1ee)
+
+    val colors = MaterialTheme.colorScheme
+    var options by remember(window.address, snapshot.generation) { mutableStateOf(false) }
+    val title = window.title.ifBlank { window.app.ifBlank { "Untitled window" } }
+    val lifted = controller.lifted(window.address)
+    val grabbed = lifted && controller.keyboard
+    val interaction = remember { MutableInteractionSource() }
+    val hovering by interaction.collectIsHoveredAsState()
+    DisposableEffect(hovering) {
+        if (hovering) controller.hovered = window.address
+        onDispose { if (controller.hovered == window.address) controller.hovered = null }
+    }
+    val mapHover = controller.hovered == window.address && !hovering
+    val activeWorkspace = snapshot.workspaces.firstOrNull { it.active }?.id
+    val background = when {
+        grabbed -> colors.primary.copy(alpha = .16f)
+        window.focused -> colors.primary.copy(alpha = .14f)
+        moveTarget -> colors.primary.copy(alpha = .06f)
+        mapHover -> colors.onSurface.copy(alpha = .06f)
+        else -> colors.surface
+    }
+    Row(
+        modifier.fillMaxWidth()
+            .alpha(if (lifted && controller.dragging) 0.4f else 1f)
+            .background(background)
+            .drawBehind {
+                val line = if (moveTarget) colors.primary else colors.outlineVariant
+                drawLine(line, Offset.Zero, Offset(0f, size.height), 1.dp.toPx())
+                drawLine(line, Offset(size.width, 0f), Offset(size.width, size.height), 1.dp.toPx())
+                drawLine(
+                    line.copy(alpha = if (groupLast) line.alpha else .12f),
+                    Offset(if (groupLast) 0f else 46.dp.toPx(), size.height),
+                    Offset(size.width, size.height),
+                    1.dp.toPx(),
+                )
+                if (window.focused) {
+                    drawLine(
+                        colors.primary,
+                        Offset(1.dp.toPx(), 12.dp.toPx()),
+                        Offset(
+                            1.dp.toPx(),
+                            size.height - 12.dp.toPx(),
+                        ),
+                        2.dp.toPx(),
+                    )
+                }
+                // Where a swap would put the lifted window: a bar on this row's near edge.
+                swapEdge?.let { edge ->
+                    val y = if (edge == CompanionWindowReorderPlacement.BEFORE) 1.dp.toPx() else size.height - 1.dp.toPx()
+                    drawLine(colors.primary, Offset(0f, y), Offset(size.width, y), 3.dp.toPx())
+                }
+            }
+            .then(if (highlighted || grabbed) Modifier.border(1.dp, colors.primary) else Modifier),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            Modifier.weight(1f).heightIn(min = if (compact) 60.dp else 65.dp)
+                .onFocusChanged {
+                    if (it.isFocused) onFocus()
+                    onFocusChanged(it.isFocused)
+                }
+                .onPreviewKeyEvent(onKey)
+                .hoverable(interaction)
+                .windowDragSource(
+                    controller,
+                    window.address,
+                    abilities.any,
+                    200.dp,
+                    LocalPinnableContainer.current,
+                    onDrop = onCommit,
+                    onCancel = {},
+                )
+                .clickable(enabled = enabled, role = Role.Button, onClick = onSelect).padding(horizontal = 9.dp, vertical = 6.dp)
+                .semantics {
+                    contentDescription = "Open $title, ${window.app}"
+                    selected = window.focused
+                    if (pending) stateDescription = "Waiting for computer"
+                    if (grabbed) stateDescription = "Lifted"
+                    // The same arrangements as dragging, for assistive technology.
+                    customActions = buildList {
+                        if (abilities.move) {
+                            snapshot.workspaces.filter { it.id > 0 && it.id != window.workspaceId }.forEach { workspace ->
+                                add(
+                                    CustomAccessibilityAction("Move to ${workspaceLabel(snapshot, workspace.id)}") {
+                                        onCommit(window.address, WindowDropTarget.Move(workspace.id))
+                                        true
+                                    },
+                                )
+                            }
+                        }
+                        if (abilities.windowState && window.workspaceId == activeWorkspace) {
+                            add(
+                                CustomAccessibilityAction("Toggle fullscreen") {
+                                    onWindowState("fullscreen_window")
+                                    true
+                                },
+                            )
+                            add(
+                                CustomAccessibilityAction(if (window.floating) "Tile window" else "Float window") {
+                                    onWindowState("floating_window")
+                                    true
+                                },
+                            )
+                        }
+                    }
+                },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Surface(
+                color = colors.primary.copy(alpha = .07f),
+                shape = RoundedCornerShape(4.dp),
+                border = BorderStroke(1.dp, colors.primary.copy(alpha = if (mapHover || grabbed) .6f else .20f)),
+                modifier = Modifier.size(if (compact) 28.dp else 33.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) { WindowAppGlyph(window, if (compact) 18.dp else 20.dp, colors.primary) }
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    title,
+                    style = if (compact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    buildString {
+                        append(window.app.ifBlank { "Window" })
+                        if (window.floating) append(" · floating")
+                    },
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = if (compact) 10.sp else 11.sp),
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (pending) {
+                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+            } else if (grabbed) {
+                Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Drag, null, Modifier.size(16.dp), tint = colors.primary)
+            } else if (window.focused && !compact) {
+                Icon(
+                    com.lumina.ui.components.home.OmarchyHomeIcons.Check,
+                    localizedCurrentWindow,
+                    Modifier.size(16.dp),
+                    tint = colors.primary,
+                )
+            }
+        }
+        Box {
+            IconButton(onClick = {
+                options = true
+            }, enabled = enabled) { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.More, "Options for $title") }
+            OmarchyDropdownMenu(options, { options = false }) {
+                OmarchyDropdownMenuItem(text = { Text(stringResource(Res.string.ui_open_window_14fc93)) }, onClick = {
+                    options = false
+                    onSelect()
+                })
+                val displayTarget = LocalClientDisplayTarget.current
+                // The client-sized output is experimental (features.virtualDisplayLab, default off).
+                if (enabled && snapshot.supported && LocalVirtualDisplayLab.current) {
+                    OmarchyDropdownMenuItem(text = { Text(stringResource(Res.string.ui_open_on_this_device_6229d5)) }, onClick = {
+                        options = false
+                        invoke(appModeAction(snapshot, window.address, displayTarget).scopedTo(snapshot))
+                    })
+                }
+                if (abilities.move) {
+                    snapshot.workspaces.filter { it.id > 0 && it.id != window.workspaceId }.forEach { workspace ->
+                        OmarchyDropdownMenuItem(
+                            text = { Text("Move to ${workspace.name.ifBlank { "Workspace ${workspace.id}" }}") },
+                            trailingIcon = if (workspace.id in 1..9) {
+                                {
+                                    Text(
+                                        workspace.id.toString(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colors.onSurfaceVariant,
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                            onClick = {
+                                options = false
+                                onCommit(window.address, WindowDropTarget.Move(workspace.id))
+                            },
+                        )
+                    }
+                }
+                if (abilities.windowState && window.workspaceId == activeWorkspace) {
+                    OmarchyDropdownMenuItem(
+                        text = { Text(stringResource(Res.string.ui_toggle_fullscreen_c13ff7)) },
+                        trailingIcon = { Text("F", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant) },
+                        onClick = {
+                            options = false
+                            onWindowState("fullscreen_window")
+                        },
+                    )
+                    OmarchyDropdownMenuItem(
+                        text = { Text(if (window.floating) "Tile window" else "Float window") },
+                        trailingIcon = { Text("T", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant) },
+                        onClick = {
+                            options = false
+                            onWindowState("floating_window")
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** A line icon for a Hyprland window class, matched loosely ("com.mitchellh.ghostty", "Alacritty", "code-oss"). */
+internal fun windowAppIcon(app: String): androidx.compose.ui.graphics.vector.ImageVector {
+    val icons = com.lumina.ui.components.home.OmarchyHomeIcons
+    val name = app.lowercase()
+    fun has(vararg keys: String) = keys.any { it in name }
+    return when {
+        has("ghostty", "alacritty", "kitty", "foot", "wezterm", "terminal", "konsole") -> icons.Terminal
+        has("nvim", "neovim", "code", "zed", "idea", "jetbrains", "helix", "emacs") -> icons.Code
+        has("chrom", "firefox", "brave", "zen", "librewolf", "vivaldi", "browser") -> icons.Globe
+        has("nautilus", "thunar", "dolphin", "files", "yazi") -> icons.Folder
+        has("signal", "discord", "slack", "telegram", "whatsapp", "element") -> icons.Chat
+        has("obsidian", "typora", "notes", "libreoffice", "writer") -> icons.File
+        else -> icons.Square
+    }
+}

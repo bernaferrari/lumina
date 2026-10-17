@@ -1,0 +1,354 @@
+package com.lumina.ui.viewmodel.session
+
+import com.lumina.connectivity.ConnectivityManager
+import com.lumina.connectivity.rdp.isRdpSession
+import com.lumina.connectivity.vnc.isVncSession
+import com.lumina.domain.model.ConnectionProfile
+import com.lumina.domain.model.ConnectionStatus
+import com.lumina.domain.model.NegotiatedSession
+import com.lumina.domain.model.StreamQualityProfile
+import com.lumina.domain.model.StreamingSettings
+import com.lumina.domain.model.TransportType
+import com.lumina.domain.repository.ConfigRepository
+import com.lumina.domain.security.CredentialVault
+import com.lumina.engine.protocol.ProtocolEngineFactory
+import com.lumina.engine.rust.ConnectionFailureKind
+import com.lumina.engine.rust.RustBridgeErrorMapping
+import com.lumina.eventlog.InteractionLogger
+import com.lumina.plugins.SessionPluginCoordinator
+import com.lumina.ui.platform.isSessionRecordingExportSupported
+import com.lumina.ui.viewmodel.PendingVncAuth
+import com.lumina.ui.viewmodel.SessionEngineObserver
+import com.lumina.ui.viewmodel.SessionSideEffect
+import com.lumina.ui.viewmodel.classifyConnectionError
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+
+/**
+ * Brings up the protocol engine for a negotiated session and publishes the
+ * connected state, or the failure (re-prompting VNC credentials, retaining a
+ * terminal outcome, or handing a transient one to auto-reconnect). Every step
+ * re-checks that its attempt still owns the session.
+ */
+internal class SessionProtocolOpener(
+    private val host: SessionHost,
+    private val runtime: SessionRuntime,
+    private val attempts: SessionConnectionAttempts,
+    private val connectivity: ConnectivityManager,
+    private val engineFactory: ProtocolEngineFactory,
+    private val pluginCoordinator: SessionPluginCoordinator,
+    private val configRepository: ConfigRepository,
+    private val interactionLogger: InteractionLogger,
+    private val credentialVault: CredentialVault,
+    private val engineObserver: () -> SessionEngineObserver,
+    private val adaptiveQuality: SessionAdaptiveQuality,
+    private val videoHealth: SessionVideoHealthWatch,
+    private val sunshine: () -> SunshineSessionOrchestrator,
+    private val companion: () -> SessionCompanionController,
+    private val features: () -> SessionFeatureController,
+    private val finder: () -> SessionFinderController,
+    private val scheduleAutoReconnect: (String) -> Unit,
+) {
+    /** The negotiated session waiting on the person's certificate decision. */
+    var pendingNegotiated: NegotiatedSession? = null
+
+    /** The negotiated VNC session a credential re-prompt resumes. */
+    var pendingVncNegotiated: NegotiatedSession? = null
+
+    fun open(
+        hostId: String,
+        profile: ConnectionProfile,
+        negotiated: NegotiatedSession,
+        streaming: StreamingSettings,
+        qualityProfile: StreamQualityProfile,
+        automaticOwner: SessionConnectionAttempts.AutomaticReconnectOwner? = null,
+        attemptOwner: SessionConnectionAttempts.ConnectionAttemptOwner = attempts.owner,
+    ) = attempts.trackConnectJob(
+        host.intent {
+            if (!attempts.owns(attemptOwner, automaticOwner)) return@intent
+            adaptiveQuality.stop()
+            val relayEndpoint = negotiated.relayEndpoint
+            if (relayEndpoint != null) {
+                connectivity.connectViaRelay(profile.hostId, relayEndpoint)
+            } else {
+                connectivity.connectP2P(profile.hostId)
+            }
+
+            currentCoroutineContext().ensureActive()
+            if (!attempts.automaticConnectAllowed(automaticOwner)) return@intent
+            val protocolEngine =
+                engineFactory.create(
+                    transport = negotiated.agreed.transport,
+                    capabilities = negotiated.agreed,
+                )
+            // Some protocol factories reuse their engine. Its old disconnect
+            // must finish before connect can publish a new live session.
+            runtime.retiringEngine?.takeIf { it.first === protocolEngine }?.second?.join()
+            currentCoroutineContext().ensureActive()
+            runtime.engine = protocolEngine
+            protocolEngine.setAppForeground(!runtime.sessionBackgrounded)
+            currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+                if (cause is CancellationException) {
+                    runtime.teardownScope.launch { runCatching { runtime.disposeProtocolEngine(protocolEngine) } }
+                }
+            }
+            // Transmission-boundary consent (N06): the host itself omits
+            // notification content unless this computer's session opted in.
+            protocolEngine.setNotificationContentSubscription(state.companion.notificationContentEnabled)
+
+            val companionSession = runtime.companionSession
+            val vncSession = negotiated.agreed.transport == TransportType.VNC
+            val rdpSession = negotiated.agreed.transport == TransportType.RDP
+            val protocolBridgeSession = vncSession || rdpSession
+            reduce {
+                state.copy(
+                    connection = state.connection.copy(
+                        isVncSession = vncSession,
+                        isRdpSession = rdpSession,
+                        nativeVideoSession = !companionSession && negotiated.agreed.transport == TransportType.QUIC,
+                    ),
+                    transfers = state.transfers.copy(
+                        vncSftpAvailable = vncSession && negotiated.sshTunnel != null,
+                        rdpSftpAvailable = rdpSession && negotiated.sshTunnel != null,
+                    ),
+                    companion = state.companion.copy(
+                        companionDeckVisible = companionSession || (!companionSession && negotiated.agreed.transport == TransportType.QUIC),
+                    ),
+                )
+            }
+            if (!attempts.automaticConnectAllowed(automaticOwner)) {
+                runtime.teardownScope.launch { runCatching { runtime.disposeProtocolEngine(protocolEngine) } }
+                return@intent
+            }
+            val connectResult =
+                if (runtime.companionSession) {
+                    protocolEngine.connectDesktopCompanion(negotiated)
+                } else {
+                    protocolEngine.connect(negotiated)
+                }
+            currentCoroutineContext().ensureActive()
+            fun ownsConnectionAttempt() = attempts.owns(attemptOwner, automaticOwner) && runtime.engine === protocolEngine
+            if (!ownsConnectionAttempt()) return@intent
+            val readyResult = if (connectResult.isSuccess) {
+                // Retained native closure feedback must be observed before optional
+                // post-connect control operations can fail on a just-closed peer.
+                engineObserver().observeConnectionEvents(protocolEngine)
+                if (state.connection.nativeVideoSession && !state.video.nativeVideoEnabled) {
+                    try {
+                        protocolEngine.setDesktopVideoEnabled(false)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        Result.failure(error)
+                    }
+                } else {
+                    connectResult
+                }
+            } else {
+                connectResult
+            }
+            currentCoroutineContext().ensureActive()
+            if (!ownsConnectionAttempt()) return@intent
+            readyResult
+                .onSuccess {
+                    currentCoroutineContext().ensureActive()
+                    // The configuration sender captures the authenticated engine
+                    // generation, so bind it only after connect has established it.
+                    val adaptiveActive = adaptiveQuality.setup(
+                        protocolEngine = protocolEngine,
+                        ceiling = negotiated.agreed,
+                        adaptiveEnabled = streaming.adaptiveQuality && !protocolBridgeSession,
+                        lockFrameRate = streaming.frameRateLock,
+                    )
+                    reduce {
+                        state.copy(
+                            performance = state.performance.copy(
+                                adaptiveQualityActive = adaptiveActive,
+                            ),
+                        )
+                    }
+                    val connectedEndpoint = protocolEngine.connectedEndpoint
+                    interactionLogger.setSessionContext(sessionId = negotiated.sessionId, hostId = hostId)
+                    interactionLogger.state(
+                        "screen.session",
+                        "connection_status",
+                        mapOf(
+                            "status" to ConnectionStatus.CONNECTED.name,
+                            "session_id" to negotiated.sessionId,
+                            "transport" to negotiated.agreed.transport.name,
+                        ),
+                    )
+                    configRepository.updateConfig { config ->
+                        config.copy(
+                            viewer =
+                            config.viewer.copy(
+                                lastConnectedHostId = hostId,
+                                lastConnectedHostName = config.viewer.lastConnectedHostName ?: hostId,
+                            ),
+                        )
+                    }
+                    negotiated.vncPassword?.let { savedPassword ->
+                        runtime.scope.launch {
+                            runCatching {
+                                credentialVault.saveVncPassword(
+                                    hostId = hostId,
+                                    displayName = state.connection.hostDisplayName,
+                                    password = savedPassword,
+                                )
+                            }.onFailure { error ->
+                                currentCoroutineContext().ensureActive()
+                                if (error is CancellationException) throw error
+                                postSideEffect(
+                                    SessionSideEffect.ShowToast(
+                                        error.message ?: "Couldn’t save the VNC password on this device.",
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                    val bridgeRecording = protocolBridgeSession && isSessionRecordingExportSupported()
+                    if (runtime.engine !== protocolEngine || !protocolEngine.isConnected) return@onSuccess
+                    attempts.autoReconnectAttempts = 0
+                    attempts.clearAutomaticChain()
+                    reduce {
+                        state.copy(
+                            connection = state.connection.copy(
+                                connectionStatus = ConnectionStatus.CONNECTED,
+                                resolvedEndpoint = connectedEndpoint ?: state.connection.resolvedEndpoint,
+                                connectionPath = if (connectedEndpoint != null && negotiated.agreed.transport == TransportType.QUIC) {
+                                    com.lumina.connectivity.util.authenticatedEndpointPath(connectedEndpoint, negotiated.connectionPath)
+                                } else {
+                                    state.connection.connectionPath
+                                },
+                            ),
+                            input = state.input.copy(
+                                // Native direction belongs to the fresh host connection, whose default is normal.
+                                reverseScroll = if (protocolEngine.scrollDirectionHandledByHost) false else state.input.reverseScroll,
+                            ),
+                            media = state.media.copy(
+                                collaborationSupported = negotiated.agreed.collaboration && !protocolBridgeSession,
+                                collaborationEnabled = false,
+                                audioSupported = (negotiated.agreed.bidirectionalAudio && !protocolBridgeSession) ||
+                                    rdpSession,
+                                audioEnabled = false,
+                                recordingSupported = if (protocolBridgeSession) {
+                                    bridgeRecording
+                                } else {
+                                    negotiated.agreed.recording
+                                },
+                                partialRecording = protocolBridgeSession,
+                                recordingEnabled = false,
+                            ),
+                        )
+                    }
+                    currentCoroutineContext().ensureActive()
+                    // The computer's sound plays here from the start, like every other remote
+                    // desktop app; the toolbar's speaker turns it off, Settings for good.
+                    val computerSound = runCatching { configRepository.getConfig().features.sessionAudio }.getOrDefault(true)
+                    if (computerSound &&
+                        state.media.audioSupported &&
+                        !runtime.companionSession &&
+                        !state.connection.browserScreenViewOnly
+                    ) {
+                        features().toggleAudio()
+                    }
+                    // Arm the health clocks from stream start: a wanted
+                    // video path that produces neither a frame nor an
+                    // idle-healthy statement past the Starting grace is
+                    // itself an interruption.
+                    videoHealth.reset(armNow = true)
+                    if (state.video.sunshineVideoEnabled && runtime.companionSession) sunshine().startStream(autoStart = true)
+                    // The semantic deck is useful alongside video as well as in
+                    // control-only mode; fetch its snapshot whenever the session
+                    // transport exposes the companion API.
+                    if (!state.connection.browserScreenViewOnly) {
+                        companion().refreshDesktopCompanion()
+                        if (state.transfers.finderVisible) finder().refreshRemoteFinder()
+                    }
+                    pluginCoordinator.onSessionConnected(negotiated.sessionId)
+                    if (!runtime.companionSession) {
+                        engineObserver().observe(
+                            protocolEngine = protocolEngine,
+                            currentViewportPreset = { state.display.viewportPreset },
+                        )
+                    } else {
+                        // Companion sessions still need lifecycle events (Reconnecting,
+                        // UnrecoverableError); media/clipboard flows stay unsubscribed.
+                        engineObserver().observeConnectionEvents(protocolEngine)
+                    }
+                }.onFailure { error ->
+                    currentCoroutineContext().ensureActive()
+                    if (error is CancellationException) throw error
+                    if (!ownsConnectionAttempt()) return@intent
+                    if (vncSession && isVncAuthFailure(error)) {
+                        reduce {
+                            state.copy(
+                                connection = state.connection.copy(
+                                    connectionStatus = ConnectionStatus.NEGOTIATING,
+                                    errorMessage = null,
+                                    pendingVncAuth = PendingVncAuth(
+                                        hostId = hostId,
+                                        displayName = state.connection.hostDisplayName,
+                                        authMode = profile.vncAuthMode,
+                                        username = profile.vncUsername,
+                                    ),
+                                ),
+                            )
+                        }
+                        pendingVncNegotiated = negotiated
+                        return@intent
+                    }
+                    val message = classifyConnectionError(error, negotiated.agreed.transport)
+                    val retryReason = SessionLifecyclePolicy.reconnectReason(error, message)
+                    if (retryReason == null) {
+                        if (!attempts.retainTerminalOutcome(attemptOwner, hostId, protocolEngine, message)) return@intent
+                        attempts.clearAutomaticChain()
+                    }
+                    if (connectResult.isSuccess) {
+                        // A failed restoration has already opened an authenticated
+                        // connection. Retire that captured owner before publishing
+                        // failure or retrying; a replaced attempt cannot stop its observer.
+                        engineObserver().stopObserving()
+                        runtime.teardownScope.launch { runCatching { runtime.disposeProtocolEngine(protocolEngine) } }.join()
+                        currentCoroutineContext().ensureActive()
+                        if (!ownsConnectionAttempt()) return@intent
+                    }
+                    interactionLogger.state(
+                        "screen.session",
+                        "connection_status",
+                        mapOf("status" to ConnectionStatus.ERROR.name, "error" to message),
+                    )
+                    reduce {
+                        if (!ownsConnectionAttempt()) {
+                            state
+                        } else {
+                            state.copy(
+                                connection = state.connection.copy(
+                                    connectionStatus = ConnectionStatus.ERROR,
+                                    errorMessage = message,
+                                ),
+                            )
+                        }
+                    }
+                    currentCoroutineContext().ensureActive()
+                    if (!ownsConnectionAttempt()) return@intent
+                    postSideEffect(SessionSideEffect.ShowToast(message))
+                    currentCoroutineContext().ensureActive()
+                    if (!ownsConnectionAttempt()) return@intent
+                    if (retryReason != null) scheduleAutoReconnect(retryReason)
+                }
+            pendingNegotiated = null
+            pendingVncNegotiated = null
+        },
+    )
+
+    private fun isVncAuthFailure(error: Throwable): Boolean {
+        // Only positively auth-classified failures re-prompt for credentials.
+        // Bare transport classifications (FfiException "ConnectionFailed", a
+        // plain "connection failed") stay transient and go to auto-reconnect.
+        return RustBridgeErrorMapping.classify(error) is ConnectionFailureKind.Auth
+    }
+}

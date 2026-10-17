@@ -18,26 +18,25 @@ import com.lumina.domain.model.SavedHost
 import com.lumina.domain.model.StreamQualityPreset
 import com.lumina.domain.model.TransportPreference
 import com.lumina.domain.model.VncMachine
-import com.lumina.domain.model.isImplemented
 import com.lumina.domain.repository.ConfigRepository
 import com.lumina.domain.repository.HostRepository
 import com.lumina.domain.repository.SavedHostRepository
 import com.lumina.domain.repository.SessionRepository
 import com.lumina.domain.security.CredentialVault
-import com.lumina.domain.security.PinHasher
 import com.lumina.domain.usecase.GenerateInvitationUseCase
 import com.lumina.eventlog.InteractionLogger
 import com.lumina.ui.preview.HostPreviewStore
 import com.lumina.ui.relay.RelayDevicePresence
 import com.lumina.ui.viewmodel.home.HomeConnectCoordinator
 import com.lumina.ui.viewmodel.home.HomeMachinesCoordinator
+import com.lumina.ui.viewmodel.home.HomeSettingsActions
 import com.lumina.ui.viewmodel.home.HomeSettingsCoordinator
+import com.lumina.ui.viewmodel.home.HomeSharingActions
 import com.lumina.ui.viewmodel.home.withDiscoveredHosts
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -76,7 +75,6 @@ class HomeViewModel(
 
     private var autoConnectAttempted = false
     private var closed = false
-    private var pendingPairingRaw: String? = null
     private val supportCodeConnectGate = kotlinx.coroutines.sync.Mutex()
 
     /** Machine CRUD and saved-host removal, mirroring the session-side controllers. */
@@ -87,6 +85,32 @@ class HomeViewModel(
             sessionRepository = sessionRepository,
             rdpMachineStore = rdpMachineStore,
             rediscoverHosts = { discoverHosts(showErrors = false) },
+        )
+
+    /** Settings pages' actions. */
+    private val settingsActions =
+        HomeSettingsActions(
+            host = this,
+            homeSettings = homeSettings,
+            configRepository = configRepository,
+            interactionLogger = interactionLogger,
+            discoverHosts = { showErrors -> discoverHosts(showErrors = showErrors) },
+            enableTailscale = { enableTailscale() },
+        )
+
+    /** Invitation links, pairing imports and relay password rotation. */
+    private val sharingActions =
+        HomeSharingActions(
+            host = this,
+            configRepository = configRepository,
+            homeConnect = homeConnect,
+            relayDeviceRegistry = relayDeviceRegistry,
+            relayPresence = relayPresence,
+            generateInvitation = generateInvitation,
+            pairingImport = pairingImport,
+            connectToRelayWithSupportCode = { code -> connectToRelayWithSupportCode(code, inlineFeedback = false) },
+            connectToRelayDevice = { deviceId, password -> connectToRelayDevice(deviceId, password) },
+            connectToHost = { hostId -> connectToHost(hostId) },
         )
 
     /** Release every collector and poller owned by this factory-scoped model. */
@@ -444,197 +468,6 @@ class HomeViewModel(
 
     suspend fun createHostSupportCode(): String? = homeConnect.createHostSupportCode()
 
-    /**
-     * Rotates this device's relay password via `?rotate_password=true`, persists
-     * the new credential, and surfaces it once. The rotation runs under
-     * [RelayDevicePresence]'s registration mutex so a concurrent register/refresh
-     * cannot race the invalidated credential, and the new password is persisted
-     * (with retries) before this returns — the server already invalidated the old
-     * one, so losing the new one means re-registering. Returns the new plaintext
-     * password, or null on failure (an error side effect is posted in that case).
-     */
-    suspend fun rotateHostPassword(): String? {
-        val config = configRepository.getConfig()
-        val relayUrl = config.connectivity.relayUrl?.takeIf { it.isNotBlank() }
-        val deviceId = config.connectivity.relayDeviceId?.takeIf { it.isNotBlank() }
-        val password = config.connectivity.relayDevicePassword?.takeIf { it.isNotBlank() }
-        if (relayUrl == null || deviceId == null || password == null) {
-            intent { postSideEffect(HomeSideEffect.ShowMessage("Add a connection server in Settings › Connections first.")) }
-            return null
-        }
-        return try {
-            val newPassword = relayPresence.withRegistration {
-                relayDeviceRegistry.rotatePassword(relayUrl, deviceId, password)
-            }
-            if (!persistRotatedPassword(newPassword)) {
-                intent {
-                    reduce {
-                        state.copy(
-                            relayError = "password rotated but not saved — re-register required",
-                        )
-                    }
-                    postSideEffect(
-                        HomeSideEffect.ShowMessage(
-                            "Password rotated but not saved — open Settings and re-register this device with the relay.",
-                        ),
-                    )
-                }
-                null
-            } else {
-                intent { reduce { state.copy(relayDevicePassword = newPassword) } }
-                newPassword
-            }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (e: Exception) {
-            intent { postSideEffect(HomeSideEffect.ShowMessage(e.message ?: "Couldn’t rotate password.")) }
-            null
-        }
-    }
-
-    /**
-     * The relay invalidated the old password the moment it answered the rotate, so
-     * the new one must be durable before [rotateHostPassword] returns. Retries the
-     * persist a bounded number of times; false means the credential is lost and the
-     * device must re-register.
-     */
-    private suspend fun persistRotatedPassword(newPassword: String): Boolean {
-        repeat(ROTATION_PERSIST_ATTEMPTS) { attempt ->
-            try {
-                configRepository.updateConfig { current ->
-                    current.copy(
-                        connectivity = current.connectivity.copy(relayDevicePassword = newPassword),
-                    )
-                }
-                return true
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                if (attempt + 1 < ROTATION_PERSIST_ATTEMPTS) {
-                    delay(ROTATION_PERSIST_RETRY_DELAY_MS)
-                }
-            }
-        }
-        return false
-    }
-
-    /** Opens the share-invitation dialog and generates a fresh deep link from this device's relay registration. */
-    fun openInvitationDialog() = intent {
-        reduce {
-            state.copy(
-                invitationDialogVisible = true,
-                isGeneratingInvitation = true,
-                invitationUrl = null,
-                invitationWebUrl = null,
-            )
-        }
-        val result = relayDeviceRegistry.createInvitation()
-        result.fold(
-            onSuccess = { invitation ->
-                val url = generateInvitation(invitation)
-                val webUrl = generateInvitation.webUrl(invitation)
-                reduce {
-                    state.copy(
-                        invitationUrl = url,
-                        invitationWebUrl = webUrl,
-                        isGeneratingInvitation = false,
-                    )
-                }
-                if (url == null) {
-                    postSideEffect(
-                        HomeSideEffect.ShowMessage("Invitation links need a connection server. Add one in Settings › Connections."),
-                    )
-                }
-            },
-            onFailure = { error ->
-                reduce { state.copy(isGeneratingInvitation = false, invitationDialogVisible = false) }
-                // Internal registry reasons ("not registered", "missing token") mean nothing to
-                // a person; they all come down to the connection server.
-                postSideEffect(
-                    HomeSideEffect.ShowMessage(
-                        "Couldn’t create an invitation link. Check the connection server in Settings › Connections.",
-                    ),
-                )
-            },
-        )
-    }
-
-    fun closeInvitationDialog() = intent {
-        reduce { state.copy(invitationDialogVisible = false) }
-    }
-
-    /**
-     * Consumes an inbound invitation deep link (`lumina://connect?…` or
-     * `https://relay/#deviceId=…`): parses it and exposes
-     * the invitation as [HomeState.pendingInvitation] so the connect form pre-fills.
-     * Returns true when [raw] was a recognized invitation link.
-     */
-    fun consumeInvitationDeepLink(raw: String) = intent {
-        val invitation = homeConnect.parseInvitationDeepLink(raw) ?: return@intent
-        reduce { state.copy(pendingInvitation = invitation) }
-    }
-
-    fun acceptPendingInvitation() = intent {
-        val invitation = state.pendingInvitation ?: return@intent
-        val supportCode = invitation.supportCode
-        if (supportCode.isNullOrBlank() && invitation.password.isNullOrBlank()) {
-            postSideEffect(HomeSideEffect.ShowMessage("This invitation has no access code. Ask for a fresh link."))
-            return@intent
-        }
-        val accepted = try {
-            homeConnect.applyInvitation(invitation)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            postSideEffect(HomeSideEffect.ShowMessage("This invitation didn’t work. Ask for a new one."))
-            return@intent
-        }
-        reduce { state.copy(pendingInvitation = null, relayUrl = accepted.relayUrl ?: state.relayUrl) }
-        if (!supportCode.isNullOrBlank()) {
-            connectToRelayWithSupportCode(supportCode, inlineFeedback = false)
-        } else {
-            connectToRelayDevice(invitation.deviceId, invitation.password.orEmpty())
-        }
-    }
-
-    fun clearPendingInvitation() = intent {
-        reduce { state.copy(pendingInvitation = null) }
-    }
-
-    fun previewPairing(raw: String) = intent {
-        pendingPairingRaw = raw
-        reduce { state.copy(pairingPreview = null, pairingError = null, pairingBusy = true) }
-        pairingImport.previewPairing(raw).fold(
-            onSuccess = { preview ->
-                reduce { state.copy(pairingPreview = preview, pairingBusy = false) }
-            },
-            onFailure = { error ->
-                val message = error.message ?: "Invalid pairing link"
-                reduce { state.copy(pairingError = message, pairingBusy = false) }
-                postSideEffect(HomeSideEffect.ShowMessage(message))
-            },
-        )
-    }
-
-    fun confirmPairing() = intent {
-        val raw = pendingPairingRaw
-        if (raw.isNullOrBlank() || state.pairingPreview == null) return@intent
-        reduce { state.copy(pairingBusy = true, pairingError = null) }
-        pairingImport.importPairing(raw).fold(
-            onSuccess = { host ->
-                pendingPairingRaw = null
-                reduce { state.copy(pairingPreview = null, pairingBusy = false) }
-                connectToHost(host.id)
-            },
-            onFailure = { error -> reduce { state.copy(pairingError = error.message ?: "Couldn’t import pairing", pairingBusy = false) } },
-        )
-    }
-
-    fun dismissPairing() = intent {
-        pendingPairingRaw = null
-        reduce { state.copy(pairingPreview = null, pairingError = null, pairingBusy = false) }
-    }
-
     fun connectToRelayDevice(deviceId: String, password: String) = intent {
         val trimmedId = homeConnect.validateRelayDeviceId(deviceId)
         if (trimmedId == null) {
@@ -809,154 +642,59 @@ class HomeViewModel(
         reduce { state.copy(isAutoConnecting = false) }
     }
 
-    fun openSettings() = intent {
-        interactionLogger.action("screen.home", "settings.open")
-        reduce { state.copy(settingsVisible = true) }
-    }
+    // ── Sharing and pairing ─────────────────────────────────────────────────────
+    suspend fun rotateHostPassword(): String? = sharingActions.rotateHostPassword()
 
-    fun closeSettings() = intent {
-        interactionLogger.action("sheet.settings", "settings.close")
-        reduce { state.copy(settingsVisible = false) }
-    }
+    fun openInvitationDialog() = sharingActions.openInvitationDialog()
 
-    /**
-     * Dismisses the first-run onboarding wizard permanently by persisting
-     * [com.lumina.domain.model.AppSettings.onboardingCompleted]. Called both
-     * when the user finishes the wizard and when they tap Skip on any step.
-     */
-    fun completeOnboarding() = intent {
-        interactionLogger.action("screen.home", "onboarding.complete")
-        persistSetting { it.copy(app = it.app.copy(onboardingCompleted = true)) }
-    }
+    fun closeInvitationDialog() = sharingActions.closeInvitationDialog()
 
-    fun exportSettingsYaml() = intent {
-        interactionLogger.action("sheet.settings", "config.export_yaml")
-        val yaml = configRepository.exportToYaml()
-        postSideEffect(HomeSideEffect.CopyConfigYaml(yaml))
-    }
+    fun consumeInvitationDeepLink(raw: String) = sharingActions.consumeInvitationDeepLink(raw)
 
-    fun setAutoFindDevices(enabled: Boolean) = intent {
-        persistSetting { it.copy(connectivity = it.connectivity.copy(mdnsDiscovery = enabled)) }
-        if (enabled) discoverHosts(showErrors = false)
-    }
+    fun acceptPendingInvitation() = sharingActions.acceptPendingInvitation()
 
-    fun setTailscaleEnabled(enabled: Boolean) = intent {
-        if (enabled) {
-            enableTailscale()
-        } else {
-            val config = homeSettings.update { it.copy(connectivity = it.connectivity.copy(tailscaleEnabled = false)) }
-            reduce {
-                state.copy(
-                    tailscaleActive = false,
-                    settings = config.toHomeSettingsState(),
-                )
-            }
-        }
-    }
+    fun clearPendingInvitation() = sharingActions.clearPendingInvitation()
 
-    fun setStreamQualityPreset(preset: StreamQualityPreset) = intent {
-        val enableColor = state.settings.highQualityColor
-        persistSetting { config ->
-            config.copy(
-                streaming = config.streaming.copy(
-                    qualityPreset = preset,
-                    wideColorEnabled = enableColor,
-                ),
-            )
-        }
-    }
+    fun previewPairing(raw: String) = sharingActions.previewPairing(raw)
 
-    fun setRequirePin(enabled: Boolean) = intent {
-        persistSetting { config ->
-            config.copy(
-                security = config.security.copy(
-                    requirePin = enabled,
-                    pinHash = if (enabled) config.security.pinHash else null,
-                ),
-            )
-        }
-    }
+    fun confirmPairing() = sharingActions.confirmPairing()
 
-    fun setTransportPreference(preference: TransportPreference) = intent {
-        if (!preference.isImplemented()) {
-            postSideEffect(HomeSideEffect.ShowMessage("This transport is not available yet on this device."))
-            return@intent
-        }
-        persistSetting { it.copy(app = it.app.copy(transportPreference = preference)) }
-    }
+    fun dismissPairing() = sharingActions.dismissPairing()
 
-    fun removeTrustedHost(hostId: String) = intent {
-        persistSetting { config ->
-            config.copy(
-                security =
-                config.security.copy(
-                    trustedHosts =
-                    config.security.trustedHosts.filterNot {
-                        it.equals(hostId, ignoreCase = true)
-                    },
-                ),
-            )
-        }
-    }
+    // ── Settings ────────────────────────────────────────────────────────────────
+    fun openSettings() = settingsActions.openSettings()
 
-    fun trustLastConnectedHost() = intent {
-        val hostId =
-            state.settings.lastConnectedHostId
-                ?.trim()
-                .orEmpty()
-        if (hostId.isBlank()) return@intent
-        persistSetting { config ->
-            val hosts = config.security.trustedHosts
-            if (hosts.any { it.equals(hostId, ignoreCase = true) }) {
-                config
-            } else {
-                config.copy(security = config.security.copy(trustedHosts = hosts + hostId))
-            }
-        }
-    }
+    fun closeSettings() = settingsActions.closeSettings()
 
-    fun showCopiedMessage(message: String) = intent {
-        postSideEffect(HomeSideEffect.ShowMessage(message))
-    }
+    fun completeOnboarding() = settingsActions.completeOnboarding()
 
-    fun setAppPin(pin: String) = intent {
-        val hash = PinHasher.hash(pin)
-        persistSetting { it.copy(security = it.security.copy(requirePin = true, pinHash = hash)) }
-        postSideEffect(HomeSideEffect.ShowMessage("PIN saved. Lumina will lock on next launch."))
-    }
+    fun exportSettingsYaml() = settingsActions.exportSettingsYaml()
 
-    fun setAllowCidrList(value: String) = intent {
-        val ranges = value.split(',').map { it.trim() }.filter { it.isNotEmpty() }
-        persistSetting { it.copy(security = it.security.copy(allowCidrList = ranges)) }
-    }
+    fun setAutoFindDevices(enabled: Boolean) = settingsActions.setAutoFindDevices(enabled)
 
-    fun setHighQualityColor(enabled: Boolean) = intent {
-        interactionLogger.state("sheet.settings", "high_quality_color", mapOf("enabled" to enabled.toString()))
-        persistSetting { current -> current.copy(streaming = current.streaming.copy(wideColorEnabled = enabled)) }
-    }
+    fun setTailscaleEnabled(enabled: Boolean) = settingsActions.setTailscaleEnabled(enabled)
 
-    fun setSmoothScaling(enabled: Boolean) = intent {
-        interactionLogger.state("sheet.settings", "smooth_scaling", mapOf("enabled" to enabled.toString()))
-        persistSetting { config -> config.copy(viewer = config.viewer.copy(smoothScaling = enabled)) }
-    }
+    fun setStreamQualityPreset(preset: StreamQualityPreset) = settingsActions.setStreamQualityPreset(preset)
 
-    /**
-     * Single persist-and-reduce step for settings setters that need more than a plain
-     * config write: applies [persist] to the durable config (via
-     * [HomeSettingsCoordinator.update]) and re-derives [HomeSettingsState] from the
-     * updated [LuminaConfig] in the same intent.
-     */
-    private suspend fun Syntax<HomeState, HomeSideEffect>.persistSetting(persist: (LuminaConfig) -> LuminaConfig) {
-        val config = homeSettings.update(persist)
-        reduce { state.copy(settings = config.toHomeSettingsState()) }
-    }
+    fun setRequirePin(enabled: Boolean) = settingsActions.setRequirePin(enabled)
 
-    /**
-     * Settings entry point for the settings pages: persists [persist] to the durable
-     * config and re-derives [HomeSettingsState] from the result, so the projection is
-     * always the one derived from [LuminaConfig] instead of a hand-mirrored copy.
-     */
-    fun updateSetting(persist: (LuminaConfig) -> LuminaConfig) = intent { persistSetting(persist) }
+    fun setTransportPreference(preference: TransportPreference) = settingsActions.setTransportPreference(preference)
+
+    fun removeTrustedHost(hostId: String) = settingsActions.removeTrustedHost(hostId)
+
+    fun trustLastConnectedHost() = settingsActions.trustLastConnectedHost()
+
+    fun showCopiedMessage(message: String) = settingsActions.showCopiedMessage(message)
+
+    fun setAppPin(pin: String) = settingsActions.setAppPin(pin)
+
+    fun setAllowCidrList(value: String) = settingsActions.setAllowCidrList(value)
+
+    fun setHighQualityColor(enabled: Boolean) = settingsActions.setHighQualityColor(enabled)
+
+    fun setSmoothScaling(enabled: Boolean) = settingsActions.setSmoothScaling(enabled)
+
+    fun updateSetting(persist: (LuminaConfig) -> LuminaConfig) = settingsActions.updateSetting(persist)
 
     /** Ensures relay registration and heartbeat before starting desktop host sharing. */
     suspend fun ensureHostReady(): Result<Unit> = relayPresence.ensureRegistered()
@@ -977,7 +715,3 @@ class HomeViewModel(
             .toList()
     }
 }
-
-private const val ROTATION_PERSIST_ATTEMPTS = 3
-
-private const val ROTATION_PERSIST_RETRY_DELAY_MS = 250L
