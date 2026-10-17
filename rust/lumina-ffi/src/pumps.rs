@@ -161,7 +161,7 @@ pub(crate) fn start_encoded_frame_pump_for(
 ) -> Result<(), LuminaFfiError> {
     enum PumpSource {
         Moq {
-            packet_rx: Arc<Mutex<tokio::sync::mpsc::Receiver<lumina_core::protocol::VideoPacket>>>,
+            packet_rx: crate::moq_transport::MoqPacketReceiver,
             transport: TransportLease,
             decryptor: Option<Arc<Mutex<Decryptor>>>,
         },
@@ -266,7 +266,7 @@ pub(crate) fn start_frame_pump_for(
 ) -> Result<(), LuminaFfiError> {
     enum PumpSource {
         Moq {
-            packet_rx: Arc<Mutex<tokio::sync::mpsc::Receiver<lumina_core::protocol::VideoPacket>>>,
+            packet_rx: crate::moq_transport::MoqPacketReceiver,
             transport: TransportLease,
             decryptor: Option<Arc<Mutex<Decryptor>>>,
             negotiated_codec: lumina_core::capabilities::VideoCodec,

@@ -85,8 +85,7 @@ pub(crate) struct EngineState {
     pub(crate) negotiated_caps: CapabilitySet,
     pub(crate) companion_mode: bool,
     pub(crate) moq_active: bool,
-    pub(crate) moq_packet_rx:
-        Option<Arc<Mutex<tokio::sync::mpsc::Receiver<lumina_core::protocol::VideoPacket>>>>,
+    pub(crate) moq_packet_rx: Option<crate::moq_transport::MoqPacketReceiver>,
     pub(crate) decryptor: Option<Arc<Mutex<Decryptor>>>,
     /// Shared E2EE credential (device password / access code) supplied by the
     /// viewer. Empty/None => ECDHE-only (transport-authenticated direct path).

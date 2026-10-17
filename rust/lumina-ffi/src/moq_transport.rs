@@ -37,11 +37,15 @@ pub(crate) fn clear_moq_flag() {
     }
 }
 
+/// The single-consumer MoQ packet receiver. An async-aware lock: the consumer
+/// holds it across the bounded receive below.
+pub(crate) type MoqPacketReceiver = Arc<tokio::sync::Mutex<mpsc::Receiver<VideoPacket>>>;
+
 /// Receive one packet while the owning transport remains live. The bounded
 /// timeout lets disconnect/replacement invalidate the lease without relying on
 /// a process-global cancellation channel that could stop another session.
 async fn recv_current_packet(
-    packet_rx: &Arc<Mutex<mpsc::Receiver<VideoPacket>>>,
+    packet_rx: &MoqPacketReceiver,
     transport: &TransportLease,
 ) -> Option<VideoPacket> {
     loop {
@@ -49,7 +53,7 @@ async fn recv_current_packet(
             return None;
         }
         let received = {
-            let mut guard = packet_rx.lock();
+            let mut guard = packet_rx.lock().await;
             tokio::time::timeout(std::time::Duration::from_millis(100), guard.recv()).await
         };
         match received {
@@ -126,7 +130,7 @@ pub(crate) fn connect_moq_viewer_for(session: SessionLease) -> Result<(), Lumina
         ));
         (keyed_tx, keyed_rx)
     };
-    let packet_rx = Arc::new(Mutex::new(packet_rx));
+    let packet_rx: MoqPacketReceiver = Arc::new(tokio::sync::Mutex::new(packet_rx));
 
     let relay_url_spawn = relay_url.clone();
     let tls_spawn = tls;
@@ -323,7 +327,7 @@ fn admit_pump_packet(packet: &mut VideoPacket, decryptor: Option<&Mutex<Decrypto
 }
 
 pub(crate) fn spawn_moq_encoded_packet_pump(
-    packet_rx: Arc<Mutex<mpsc::Receiver<VideoPacket>>>,
+    packet_rx: MoqPacketReceiver,
     transport: TransportLease,
     decryptor: Option<Arc<Mutex<Decryptor>>>,
     metrics_callback: Option<Arc<dyn MetricsCallback>>,
@@ -407,7 +411,7 @@ pub(crate) fn spawn_moq_encoded_packet_pump(
 }
 
 pub(crate) fn spawn_moq_frame_pump(
-    packet_rx: Arc<Mutex<mpsc::Receiver<VideoPacket>>>,
+    packet_rx: MoqPacketReceiver,
     transport: TransportLease,
     decryptor: Option<Arc<Mutex<Decryptor>>>,
     negotiated_codec: lumina_core::capabilities::VideoCodec,
@@ -498,7 +502,7 @@ mod tests {
         let (probe, delivered) = std::sync::mpsc::channel();
         let key = [3; 32];
         spawn_moq_encoded_packet_pump(
-            Arc::new(Mutex::new(rx)),
+            Arc::new(tokio::sync::Mutex::new(rx)),
             transport,
             Some(Arc::new(Mutex::new(Decryptor::new(&key)))),
             None,
