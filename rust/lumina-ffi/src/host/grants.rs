@@ -56,6 +56,7 @@ impl HostLifetime {
     }
 }
 
+#[cfg(any(test, feature = "webrtc"))]
 pub(crate) fn resolve_host_grant(grant_id: &str) -> Result<HostGrantSnapshot, LuminaFfiError> {
     current_host_grant()
         .filter(|grant| grant.id == grant_id)

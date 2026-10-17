@@ -144,11 +144,14 @@ mod media;
 pub use input_admission::NativeHostInputAdmission;
 pub use media::configure_host_video;
 use media::HostVideoReady;
+#[cfg(feature = "webrtc")]
 pub(crate) use media::{host_apply_granted_stream_config, host_video_readiness};
 mod grants;
+#[cfg(any(test, feature = "webrtc"))]
+pub(crate) use grants::resolve_host_grant;
 pub use grants::{create_host_invitation, host_relay_authorization, revoke_host_invitation};
 use grants::{current_host_grant, revoke_grant_locked, HostLifetime};
-pub(crate) use grants::{host_grant_is_current, resolve_host_grant, HostGrantSnapshot};
+pub(crate) use grants::{host_grant_is_current, HostGrantSnapshot};
 
 const PACKET_QUEUE_DEPTH: usize = 4;
 
@@ -302,6 +305,7 @@ enum HostInputConnection {
         generation: u64,
         lifetime: Arc<HostLifetime>,
     },
+    #[cfg(feature = "webrtc")]
     Transport(crate::transport_registry::TransportLease),
 }
 
@@ -320,6 +324,7 @@ impl HostInputConnection {
                             && (scope != "input" || !session.switched_sides.load(Ordering::SeqCst))
                     })
             }
+            #[cfg(feature = "webrtc")]
             Self::Transport(transport) => crate::engine::transport_is_current(transport),
         }
     }
@@ -382,6 +387,7 @@ fn enqueue_host_input(json: String, authority: HostInputAuthority) {
     }
 }
 
+#[cfg(feature = "webrtc")]
 pub(crate) fn host_forward_granted_transport_input(
     json: String,
     grant: &HostGrantSnapshot,
@@ -397,6 +403,7 @@ pub(crate) fn host_forward_granted_transport_input(
     );
 }
 
+#[cfg(feature = "webrtc")]
 pub(crate) fn host_forward_granted_transport_clipboard(
     text: String,
     grant: &HostGrantSnapshot,
@@ -981,6 +988,7 @@ pub fn host_take_keyframe_request() -> bool {
     active && state.keyframe_requested.swap(false, Ordering::SeqCst)
 }
 
+#[cfg(feature = "webrtc")]
 pub(crate) fn host_request_granted_keyframe(
     grant: &HostGrantSnapshot,
 ) -> Result<(), LuminaFfiError> {
@@ -992,6 +1000,7 @@ pub(crate) fn host_request_granted_keyframe(
     Ok(())
 }
 
+#[cfg(feature = "webrtc")]
 pub(crate) fn host_apply_granted_selected_display(
     grant: &HostGrantSnapshot,
     index: usize,

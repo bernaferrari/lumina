@@ -127,6 +127,7 @@ pub struct VideoDecoder {
     reference_identity: DecoderReferenceIdentity,
     codec: VideoCodec,
     backend: Option<DecoderBackend>,
+    #[cfg(any(feature = "dav1d", feature = "vpx"))]
     rgba_buffer: Vec<u8>,
     /// Written by the VideoToolbox path; HW decode reads dimensions from the frame itself.
     #[allow(dead_code)]
@@ -154,6 +155,7 @@ impl VideoDecoder {
             },
             codec,
             backend,
+            #[cfg(any(feature = "dav1d", feature = "vpx"))]
             rgba_buffer: Vec::new(),
             vt_dimensions: None,
         })

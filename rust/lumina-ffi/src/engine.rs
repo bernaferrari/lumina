@@ -537,7 +537,7 @@ impl EngineRegistry {
 
     /// Resolve the live session lease whose configured session id matches.
     /// Returns `None` for unknown or already-closed ids.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "webrtc"))]
     pub(crate) fn session_by_id(&self, session_id: &str) -> Option<SessionLease> {
         self.sessions
             .values()
@@ -574,6 +574,7 @@ impl EngineRegistry {
         }
     }
 
+    #[cfg(any(test, feature = "webrtc"))]
     pub(crate) fn install_transport(
         &mut self,
         session: &SessionLease,
