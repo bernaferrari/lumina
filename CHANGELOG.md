@@ -71,8 +71,17 @@ The tag is cut by following the release commands in
 - Android targets API level 36. Release builds are shrunk and optimized with R8 and
   signed from credentials supplied outside the repository.
 - iOS bundle versions follow the project version.
+- The apps build on stable Compose Multiplatform 1.12.2 and Navigation 3 1.1.2;
+  Material 3 stays on a pre-release until a stable version has the menus Lumina uses.
 - Reinstalling the Omarchy host refuses to replace a running host and preserves
   pairing. Building from source is an explicit option.
+- The Omarchy installer refuses to run as root, does nothing if its download is
+  cut short, can pin a release with `LUMINA_REF=vX.Y.Z`, and never runs a partial
+  `pacman -Sy` upgrade; a stale package database asks for `sudo pacman -Syu`.
+- `lumina-omarchy remove` now removes everything Lumina installed, including the
+  automatic updater, the sharing service and, after confirmation, the input
+  permission. It also removes this computer's identity and paired devices unless
+  `--keep-pairings` is given.
 
 ### Fixed
 
