@@ -16,9 +16,7 @@
 use std::net::SocketAddr;
 
 use lumina_core::error::LuminaError;
-use lumina_crypto::{
-    LABEL_AUDIO_C2S, LABEL_AUDIO_S2C, LABEL_CTRL_C2S, LABEL_CTRL_S2C, LABEL_VIDEO_S2C,
-};
+use lumina_crypto::{LABEL_AUTH, LABEL_CTRL_C2S, LABEL_CTRL_S2C, LABEL_VIDEO_S2C};
 use lumina_transport::{client_handshake, server_handshake, QuicClient, QuicConfig, QuicServer};
 
 /// The shared credential both endpoints know (device access code). It is mixed
@@ -48,12 +46,11 @@ fn install_ring_provider() {
 /// Every per-stream AEAD label, paired with a readable name for assertion
 /// messages. Asserting across the *whole* set is what distinguishes this test
 /// from the single-video-key check in `e2e_session`.
-const ALL_CHANNELS: [(&str, &[u8]); 5] = [
+const ALL_CHANNELS: [(&str, &[u8]); 4] = [
     ("ctrl-c2s", LABEL_CTRL_C2S),
     ("ctrl-s2c", LABEL_CTRL_S2C),
     ("video-s2c", LABEL_VIDEO_S2C),
-    ("audio-s2c", LABEL_AUDIO_S2C),
-    ("audio-c2s", LABEL_AUDIO_C2S),
+    ("auth", LABEL_AUTH),
 ];
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -115,15 +112,14 @@ async fn handshake_establishes_matching_shared_secret_across_all_channels() {
         );
     }
 
-    // 2. The five channels are cryptographically independent: no two share a
+    // 2. The four labels are cryptographically independent: no two share a
     //    key, so their independent monotonic nonce counters can never collide
     //    (a per-channel key is what makes a counter restart at 0 safe).
     let viewer_keys = [
         viewer_secret.key(LABEL_CTRL_C2S),
         viewer_secret.key(LABEL_CTRL_S2C),
         viewer_secret.key(LABEL_VIDEO_S2C),
-        viewer_secret.key(LABEL_AUDIO_S2C),
-        viewer_secret.key(LABEL_AUDIO_C2S),
+        viewer_secret.key(LABEL_AUTH),
     ];
     for i in 0..viewer_keys.len() {
         assert_ne!(

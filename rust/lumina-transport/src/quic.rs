@@ -542,7 +542,10 @@ pub async fn run_tunnel_acceptor<F, P>(
             continue;
         }
         let Ok(slot) = open.clone().try_acquire_owned() else {
-            tracing::warn!("tunnel stream refused: {} tunnels already open", limits.max_open);
+            tracing::warn!(
+                "tunnel stream refused: {} tunnels already open",
+                limits.max_open
+            );
             refuse_tunnel(&mut send, &mut recv);
             continue;
         };
@@ -598,7 +601,10 @@ async fn dial_tunnel_target(
                 return None;
             }
         };
-        let Some(address) = addresses.into_iter().find(|address| permit_target(*address)) else {
+        let Some(address) = addresses
+            .into_iter()
+            .find(|address| permit_target(*address))
+        else {
             tracing::warn!("tunnel to {host}:{port} refused: target not allowed on this host");
             return None;
         };

@@ -10,8 +10,7 @@
 
 use lumina_crypto::{
     client_session_secret, server_session_secret, ClientHello, Decryptor, Encryptor, KeyPair,
-    ServerHello, SessionSecret, LABEL_AUDIO_C2S, LABEL_AUDIO_S2C, LABEL_CTRL_C2S, LABEL_CTRL_S2C,
-    LABEL_VIDEO_S2C,
+    ServerHello, SessionSecret, LABEL_AUTH, LABEL_CTRL_C2S, LABEL_CTRL_S2C, LABEL_VIDEO_S2C,
 };
 
 const CREDENTIAL: &[u8] = b"integration-test-password";
@@ -33,12 +32,11 @@ fn handshake_secrets(credential: &[u8]) -> (SessionSecret, SessionSecret) {
 }
 
 /// Every directional AEAD channel label with a readable name.
-const ALL_CHANNELS: [(&str, &[u8]); 5] = [
+const ALL_CHANNELS: [(&str, &[u8]); 4] = [
     ("ctrl-c2s", LABEL_CTRL_C2S),
     ("ctrl-s2c", LABEL_CTRL_S2C),
     ("video-s2c", LABEL_VIDEO_S2C),
-    ("audio-s2c", LABEL_AUDIO_S2C),
-    ("audio-c2s", LABEL_AUDIO_C2S),
+    ("auth", LABEL_AUTH),
 ];
 
 #[test]
@@ -57,14 +55,13 @@ fn handshake_derives_matching_keys_for_every_channel() {
         );
     }
 
-    // The five channels are cryptographically independent — no two share a
+    // The four labels are cryptographically independent — no two share a
     // key — so their independent monotonic nonce counters never collide.
     let all = [
         client.key(LABEL_CTRL_C2S),
         client.key(LABEL_CTRL_S2C),
         client.key(LABEL_VIDEO_S2C),
-        client.key(LABEL_AUDIO_S2C),
-        client.key(LABEL_AUDIO_C2S),
+        client.key(LABEL_AUTH),
     ];
     for i in 0..all.len() {
         for j in (i + 1)..all.len() {
@@ -165,7 +162,7 @@ fn wrong_key_fails_decryption() {
     let (client, _server) = handshake_secrets(CREDENTIAL);
     let video_key = client.key(LABEL_VIDEO_S2C);
     // A different channel's key is the "wrong" key for the video channel.
-    let wrong_key = client.key(LABEL_AUDIO_S2C);
+    let wrong_key = client.key(LABEL_CTRL_S2C);
     assert_ne!(
         video_key, wrong_key,
         "test precondition: the two channel keys must differ"

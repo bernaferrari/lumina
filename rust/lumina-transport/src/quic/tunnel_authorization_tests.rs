@@ -102,7 +102,10 @@ async fn a_silent_tunnel_stream_neither_blocks_others_nor_lingers() {
     ));
     // Open a stream and never send its header.
     let (mut silent_send, mut silent_recv) = viewer.open_bi_stream().await.unwrap();
-    silent_send.write_all(&[lumina_core::tunnel::TUNNEL_MAGIC]).await.unwrap();
+    silent_send
+        .write_all(&[lumina_core::tunnel::TUNNEL_MAGIC])
+        .await
+        .unwrap();
     assert!(
         tunnel_echoes(&viewer, target).await,
         "a later tunnel must not wait behind a silent header"
@@ -136,7 +139,9 @@ async fn tunnels_beyond_the_open_limit_are_refused_until_one_closes() {
     ];
     let mut pending = Vec::new();
     for (mut send, recv) in held {
-        send.write_all(&[lumina_core::tunnel::TUNNEL_MAGIC]).await.unwrap();
+        send.write_all(&[lumina_core::tunnel::TUNNEL_MAGIC])
+            .await
+            .unwrap();
         pending.push((send, recv));
     }
     time::sleep(Duration::from_millis(100)).await;

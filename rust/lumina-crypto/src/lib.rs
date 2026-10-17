@@ -23,9 +23,9 @@ pub use handshake::{
 };
 pub use keys::{
     moq_salt_prefix, password_video_key, random_session_salt, salted_password_video_key,
-    split_moq_salt_prefix, KeyPair, SessionSecret, LABEL_AUDIO_C2S, LABEL_AUDIO_S2C, LABEL_AUTH,
-    LABEL_CTRL_C2S, LABEL_CTRL_S2C, LABEL_VIDEO_S2C, MOQ_SALT_MARKER, MOQ_SALT_PREFIX_LEN,
-    MOQ_SESSION_SALT_CONTEXT, ROLE_CLIENT, ROLE_SERVER,
+    split_moq_salt_prefix, KeyPair, SessionSecret, LABEL_AUTH, LABEL_CTRL_C2S, LABEL_CTRL_S2C,
+    LABEL_VIDEO_S2C, MOQ_SALT_MARKER, MOQ_SALT_PREFIX_LEN, MOQ_SESSION_SALT_CONTEXT, ROLE_CLIENT,
+    ROLE_SERVER,
 };
 pub use session::{
     cert_fingerprint, cert_fingerprint_hex, decrypt_video_packet, decrypt_video_packet_unordered,

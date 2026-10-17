@@ -26,11 +26,11 @@ use lumina_core::error::{LuminaError, Result};
 
 /// Per-stream key labels. Each AEAD channel derives its own 32-byte key from
 /// the session secret so independent monotonic nonce counters never collide.
+/// Audio has no label of its own: audio frames are control records and use
+/// the control keys and their single nonce sequence.
 pub const LABEL_CTRL_C2S: &[u8] = b"lumina-v1/ctrl/c2s";
 pub const LABEL_CTRL_S2C: &[u8] = b"lumina-v1/ctrl/s2c";
 pub const LABEL_VIDEO_S2C: &[u8] = b"lumina-v1/video/s2c";
-pub const LABEL_AUDIO_S2C: &[u8] = b"lumina-v1/audio/s2c";
-pub const LABEL_AUDIO_C2S: &[u8] = b"lumina-v1/audio/c2s";
 pub const LABEL_AUTH: &[u8] = b"lumina-v1/auth";
 
 // Rename compatibility (LuminaFlex → Lumina). Pre-rename builds derived with
