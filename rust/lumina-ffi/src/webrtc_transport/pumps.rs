@@ -86,8 +86,7 @@ pub(crate) fn webrtc_start_encoded_frame_pump_for(
 
     // Preserve encoded packet order. Replacing a pending interframe breaks the
     // decoder's reference chain, so use bounded backpressure instead.
-    let (packet_tx, mut packet_rx) =
-        mpsc::channel(lumina_transport::latest::ENCODED_QUEUE_CAPACITY);
+    let (packet_tx, packet_rx) = mpsc::channel(lumina_transport::latest::ENCODED_QUEUE_CAPACITY);
     let metrics_connection = connection;
     let receive_transport = transport.clone();
     let consumer_stop = Arc::clone(&stop);
@@ -96,95 +95,14 @@ pub(crate) fn webrtc_start_encoded_frame_pump_for(
         "webrtc-encoded-receive",
         Some(receive_transport.clone()),
         move || {
-            let mut video_rx = video_rx;
-            // Oversized frames arrive as SCTP-sized chunks; stitch them back
-            // together before decoding so the decoder sees whole packets.
-            let mut reassembler = FrameReassembler::default();
-            let recovery = crate::reference_chain::ChainRecovery::new(
-                receive_transport.clone(),
-                lumina_core::stage_trace::owner_id(),
-            );
-            runtime.block_on(async move {
-            let mut chain = NativeWebRtcChain::new();
-            let mut last_timestamp = None;
-            loop {
-                if stop.is_stopped() {
-                    tracing::info!("webrtc encoded-frame pump stopped by request");
-                    break;
-                }
-                if !crate::engine::transport_is_current(&receive_transport) {
-                    break;
-                }
-                let encoded = tokio::select! {
-                    biased;
-                    _ = stop.cancelled() => break,
-                    bytes = video_rx.recv() => match bytes { Some(bytes) => bytes, None => break },
-                };
-                if stop.is_stopped() {
-                    break;
-                }
-                if !crate::engine::transport_is_current(&receive_transport) {
-                    break;
-                }
-                let encoded = match reassembler.push(encoded) {
-                    ReassemblyOutcome::Pending => continue,
-                    ReassemblyOutcome::Complete(frame) => frame,
-                    ReassemblyOutcome::Discontinuity { complete } => {
-                        if !chain.rejected_access_unit(&recovery) {
-                            break;
-                        }
-                        let Some(frame) = complete else {
-                            continue;
-                        };
-                        frame
-                    }
-                };
-                let mut packet = match lumina_core::protocol::VideoPacket::decode(&encoded) {
-                    Ok(packet) => packet,
-                    Err(_) => {
-                        if !chain.rejected_access_unit(&recovery) {
-                            break;
-                        }
-                        continue;
-                    }
-                };
-                if let Some(decryptor) = decryptor.as_ref() {
-                    if !viewer_pump::maybe_decrypt_packet(&mut packet, decryptor) {
-                        if !chain.rejected_access_unit(&recovery) {
-                            break;
-                        }
-                        continue;
-                    }
-                } else if packet.encrypted {
-                    if !chain.rejected_access_unit(&recovery) {
-                        break;
-                    }
-                    continue;
-                }
-                // Keep timestamp rejection at the SAME admission boundary as
-                // reference-chain state. A keyframe discarded later cannot
-                // authorize its dependents. None admits a valid initial PTS0.
-                if last_timestamp.is_some_and(|last| packet.timestamp_us <= last) {
-                    if !chain.rejected_access_unit(&recovery) {
-                        break;
-                    }
-                    continue;
-                }
-                if !chain.admit(packet.keyframe) {
-                    recovery.tick();
-                    continue;
-                }
-                let timestamp = packet.timestamp_us;
-                tokio::select! {
-                    biased;
-                    _ = stop.cancelled() => break,
-                    result = packet_tx.send(packet) => if result.is_err() { break; },
-                }
-                // Only successful ordered queue admission advances freshness;
-                // cancellation/closed consumer retires this chain instead.
-                last_timestamp = Some(timestamp);
-            }
-        });
+            let admission = EncodedAdmission::new(&receive_transport, decryptor);
+            runtime.block_on(receive_encoded_packets(
+                video_rx,
+                stop,
+                receive_transport,
+                admission,
+                packet_tx,
+            ));
         },
     );
 
@@ -192,33 +110,183 @@ pub(crate) fn webrtc_start_encoded_frame_pump_for(
         "webrtc-encoded-delivery",
         Some(transport.clone()),
         move || {
-            let mut sampler = StreamMetricsSampler::new(0.0);
-
-            while let Some(packet) = packet_rx.blocking_recv() {
-                if consumer_stop.is_stopped() || !crate::engine::transport_is_current(&transport) {
-                    break;
-                }
-                sampler.record_queue_depth(
-                    packet_rx.len(),
-                    lumina_transport::latest::ENCODED_QUEUE_CAPACITY,
-                );
-                sampler.set_latency_ms(metrics_connection.rtt_ms());
-                sampler.record_frame(packet.timestamp_us, packet.payload.len());
-                callback.on_packet(LuminaEncodedPacket {
-                    width: packet.width,
-                    height: packet.height,
-                    timestamp_us: packet.timestamp_us,
-                    keyframe: packet.keyframe,
-                    payload: packet.payload,
-                });
-
-                if let Some(snapshot) = sampler.maybe_snapshot(15) {
-                    metrics_callback.on_metrics(snapshot.into());
-                }
-            }
+            deliver_encoded_packets(
+                packet_rx,
+                &consumer_stop,
+                &transport,
+                &metrics_connection,
+                callback.as_ref(),
+                metrics_callback.as_ref(),
+            )
         },
     );
     Ok(())
+}
+
+/// Reassembles, decrypts and admits received video chunks onto the
+/// session's reference chain, rejecting anything that would break it.
+struct EncodedAdmission {
+    // Oversized frames arrive as SCTP-sized chunks; stitch them back
+    // together before decoding so the decoder sees whole packets.
+    reassembler: FrameReassembler,
+    recovery: Arc<crate::reference_chain::ChainRecovery>,
+    decryptor: Option<Arc<Mutex<Decryptor>>>,
+    chain: NativeWebRtcChain,
+    last_timestamp: Option<u64>,
+}
+
+/// The fate of one received video chunk.
+enum EncodedAdmissionOutcome {
+    Admitted(lumina_core::protocol::VideoPacket),
+    Skip,
+    Stop,
+}
+
+impl EncodedAdmission {
+    fn new(transport: &TransportLease, decryptor: Option<Arc<Mutex<Decryptor>>>) -> Self {
+        let reassembler = FrameReassembler::default();
+        let recovery = crate::reference_chain::ChainRecovery::new(
+            transport.clone(),
+            lumina_core::stage_trace::owner_id(),
+        );
+        Self {
+            reassembler,
+            recovery,
+            decryptor,
+            chain: NativeWebRtcChain::new(),
+            last_timestamp: None,
+        }
+    }
+
+    fn admit(&mut self, encoded: Vec<u8>) -> EncodedAdmissionOutcome {
+        use EncodedAdmissionOutcome::{Admitted, Skip, Stop};
+        let encoded = match self.reassembler.push(encoded) {
+            ReassemblyOutcome::Pending => return Skip,
+            ReassemblyOutcome::Complete(frame) => frame,
+            ReassemblyOutcome::Discontinuity { complete } => {
+                if !self.chain.rejected_access_unit(&self.recovery) {
+                    return Stop;
+                }
+                let Some(frame) = complete else {
+                    return Skip;
+                };
+                frame
+            }
+        };
+        let mut packet = match lumina_core::protocol::VideoPacket::decode(&encoded) {
+            Ok(packet) => packet,
+            Err(_) => return self.reject(),
+        };
+        if let Some(decryptor) = self.decryptor.as_ref() {
+            if !viewer_pump::maybe_decrypt_packet(&mut packet, decryptor) {
+                return self.reject();
+            }
+        } else if packet.encrypted {
+            return self.reject();
+        }
+        // Keep timestamp rejection at the SAME admission boundary as
+        // reference-chain state. A keyframe discarded later cannot
+        // authorize its dependents. None admits a valid initial PTS0.
+        if self
+            .last_timestamp
+            .is_some_and(|last| packet.timestamp_us <= last)
+        {
+            return self.reject();
+        }
+        if !self.chain.admit(packet.keyframe) {
+            self.recovery.tick();
+            return Skip;
+        }
+        Admitted(packet)
+    }
+
+    /// Retire the chain for a rejected access unit; stop when it cannot.
+    fn reject(&mut self) -> EncodedAdmissionOutcome {
+        if !self.chain.rejected_access_unit(&self.recovery) {
+            return EncodedAdmissionOutcome::Stop;
+        }
+        EncodedAdmissionOutcome::Skip
+    }
+}
+
+/// Receives video chunks until stopped, the transport retires or the
+/// consumer goes away, queueing admitted packets in order.
+async fn receive_encoded_packets(
+    mut video_rx: mpsc::Receiver<Vec<u8>>,
+    stop: Arc<WebRtcPumpStop>,
+    receive_transport: TransportLease,
+    mut admission: EncodedAdmission,
+    packet_tx: mpsc::Sender<lumina_core::protocol::VideoPacket>,
+) {
+    loop {
+        if stop.is_stopped() {
+            tracing::info!("webrtc encoded-frame pump stopped by request");
+            break;
+        }
+        if !crate::engine::transport_is_current(&receive_transport) {
+            break;
+        }
+        let encoded = tokio::select! {
+            biased;
+            _ = stop.cancelled() => break,
+            bytes = video_rx.recv() => match bytes { Some(bytes) => bytes, None => break },
+        };
+        if stop.is_stopped() {
+            break;
+        }
+        if !crate::engine::transport_is_current(&receive_transport) {
+            break;
+        }
+        let packet = match admission.admit(encoded) {
+            EncodedAdmissionOutcome::Admitted(packet) => packet,
+            EncodedAdmissionOutcome::Skip => continue,
+            EncodedAdmissionOutcome::Stop => break,
+        };
+        let timestamp = packet.timestamp_us;
+        tokio::select! {
+            biased;
+            _ = stop.cancelled() => break,
+            result = packet_tx.send(packet) => if result.is_err() { break; },
+        }
+        // Only successful ordered queue admission advances freshness;
+        // cancellation/closed consumer retires this chain instead.
+        admission.last_timestamp = Some(timestamp);
+    }
+}
+
+/// Hands queued packets to the app's callback with stream metrics.
+fn deliver_encoded_packets(
+    mut packet_rx: mpsc::Receiver<lumina_core::protocol::VideoPacket>,
+    consumer_stop: &WebRtcPumpStop,
+    transport: &TransportLease,
+    metrics_connection: &WebRtcConnection,
+    callback: &dyn EncodedPacketCallback,
+    metrics_callback: &dyn MetricsCallback,
+) {
+    let mut sampler = StreamMetricsSampler::new(0.0);
+
+    while let Some(packet) = packet_rx.blocking_recv() {
+        if consumer_stop.is_stopped() || !crate::engine::transport_is_current(transport) {
+            break;
+        }
+        sampler.record_queue_depth(
+            packet_rx.len(),
+            lumina_transport::latest::ENCODED_QUEUE_CAPACITY,
+        );
+        sampler.set_latency_ms(metrics_connection.rtt_ms());
+        sampler.record_frame(packet.timestamp_us, packet.payload.len());
+        callback.on_packet(LuminaEncodedPacket {
+            width: packet.width,
+            height: packet.height,
+            timestamp_us: packet.timestamp_us,
+            keyframe: packet.keyframe,
+            payload: packet.payload,
+        });
+
+        if let Some(snapshot) = sampler.maybe_snapshot(15) {
+            metrics_callback.on_metrics(snapshot.into());
+        }
+    }
 }
 
 pub(super) struct NativeWebRtcChain {
@@ -566,7 +634,7 @@ impl ControlReceiver<'_> {
     /// Delivers one control message to the session's callbacks and file
     /// tasks. `Break` ends the pump: the session state or the reply path
     /// is gone.
-    pub(super) async fn dispatch(self, message: ControlMessage) -> ControlFlow<()> {
+    pub(super) async fn dispatch(mut self, message: ControlMessage) -> ControlFlow<()> {
         let (clipboard, collab, audio, chat) = {
             let registry = WEBRTC.lock();
             let Some(state) = registry.state_for_transport(self.transport) else {
@@ -597,20 +665,7 @@ impl ControlReceiver<'_> {
                     crate::dispatch_clipboard_payload(&callback, payload);
                 }
             }
-            MSG_DISPLAY_LIST => {
-                if let Ok(displays) = message.parse_display_list() {
-                    let converted = displays.iter().map(crate::to_lumina_display).collect();
-                    let mut registry = WEBRTC.lock();
-                    let Some(state) = registry.state_for_transport_mut(self.transport) else {
-                        return ControlFlow::Break(());
-                    };
-                    state.displays = converted;
-                    // Complete a pending fetch_displays() request.
-                    if let Some(sender) = state.pending_display_response.take() {
-                        let _ = sender.send(state.displays.clone());
-                    }
-                }
-            }
+            MSG_DISPLAY_LIST => return self.record_display_list(&message),
             MSG_COLLAB_CURSOR => {
                 if let (Some(callback), Ok(payload)) = (collab, message.parse_collab_cursor()) {
                     callback.on_cursor(
@@ -628,99 +683,117 @@ impl ControlReceiver<'_> {
                     callback.on_participant(payload.participant_id, payload.name, payload.joined);
                 }
             }
-            MSG_AUDIO_FRAME => {
-                let audio_enabled = crate::ENGINE
-                    .lock()
-                    .with_session(self.session, |state| state.audio_enabled)
-                    .unwrap_or(false);
-                if audio_enabled {
-                    if let (Some(callback), Ok(payload)) = (audio, message.parse_audio_frame()) {
-                        #[cfg(feature = "audio-encode")]
-                        let samples = self
-                            .audio_decoder
-                            .decode(payload.sample_rate, payload.channels, &payload.samples)
-                            .unwrap_or(payload.samples);
-                        #[cfg(not(feature = "audio-encode"))]
-                        let samples = payload.samples.clone();
-                        callback.on_audio_frame(
-                            payload.timestamp_us,
-                            payload.sample_rate,
-                            payload.channels,
-                            samples,
-                        );
-                    }
-                }
-            }
+            MSG_AUDIO_FRAME => self.deliver_audio(&message, audio),
             MSG_CHAT => {
                 if let (Some(callback), Ok(payload)) = (chat, message.parse_chat()) {
                     callback.on_chat(payload.text, payload.from_host, payload.timestamp_us);
                 }
             }
-            MSG_FILE_START => {
-                if let (Some(sender), Ok(start)) = (self.file_sender, message.parse_file_start()) {
-                    let response = self.file_tasks.receive_start(self.transport, &start);
-                    if sender
-                        .send_async(ControlMessage::file_transfer_response(&response))
-                        .await
-                        .is_err()
-                    {
-                        return ControlFlow::Break(());
-                    }
-                }
-            }
-            MSG_FILE_CHUNK => {
-                if let (Some(sender), Ok((id, offset, eof, data))) =
-                    (self.file_sender, message.parse_file_chunk())
-                {
-                    let response =
-                        self.file_tasks
-                            .receive_chunk(self.transport, &id, offset, eof, &data);
-                    if sender
-                        .send_async(ControlMessage::file_transfer_response(&response))
-                        .await
-                        .is_err()
-                    {
-                        return ControlFlow::Break(());
-                    }
-                }
+            MSG_FILE_START | MSG_FILE_CHUNK | lumina_core::control::MSG_FILE_CANCEL => {
+                return self.answer_file_transfer(&message).await;
             }
             MSG_FILE_ACK => {
                 if let Ok(response) = message.parse_file_transfer_response() {
                     self.file_tasks.response(self.transport, response);
                 }
             }
-            lumina_core::control::MSG_FILE_CANCEL => {
-                if let (Some(sender), Ok(cancel)) =
-                    (self.file_sender, message.parse_file_transfer_cancel())
-                {
-                    let response = self
-                        .file_tasks
-                        .receive_cancel(self.transport, &cancel.transfer_id);
-                    if sender
-                        .send_async(ControlMessage::file_transfer_response(&response))
-                        .await
-                        .is_err()
-                    {
-                        return ControlFlow::Break(());
-                    }
-                }
-            }
-            MSG_DIR_LIST => {
-                if let Ok(listing) = message.parse_dir_list() {
-                    #[cfg(unix)]
-                    self.file_tasks
-                        .observe_folder_capability(self.transport, listing.folder_transfer.clone());
-                    if let Some(sender) = WEBRTC
-                        .lock()
-                        .state_for_transport_mut(self.transport)
-                        .and_then(|state| state.pending_directory_response.take())
-                    {
-                        let _ = sender.send(listing);
-                    }
-                }
-            }
+            MSG_DIR_LIST => self.complete_directory_listing(&message),
             _ => {}
         }
         ControlFlow::Continue(())
+    }
+
+    fn record_display_list(&self, message: &ControlMessage) -> ControlFlow<()> {
+        if let Ok(displays) = message.parse_display_list() {
+            let converted = displays.iter().map(crate::to_lumina_display).collect();
+            let mut registry = WEBRTC.lock();
+            let Some(state) = registry.state_for_transport_mut(self.transport) else {
+                return ControlFlow::Break(());
+            };
+            state.displays = converted;
+            // Complete a pending fetch_displays() request.
+            if let Some(sender) = state.pending_display_response.take() {
+                let _ = sender.send(state.displays.clone());
+            }
+        }
+        ControlFlow::Continue(())
+    }
+
+    fn deliver_audio(&mut self, message: &ControlMessage, audio: Option<Arc<dyn AudioCallback>>) {
+        let audio_enabled = crate::ENGINE
+            .lock()
+            .with_session(self.session, |state| state.audio_enabled)
+            .unwrap_or(false);
+        if audio_enabled {
+            if let (Some(callback), Ok(payload)) = (audio, message.parse_audio_frame()) {
+                #[cfg(feature = "audio-encode")]
+                let samples = self
+                    .audio_decoder
+                    .decode(payload.sample_rate, payload.channels, &payload.samples)
+                    .unwrap_or(payload.samples);
+                #[cfg(not(feature = "audio-encode"))]
+                let samples = payload.samples.clone();
+                callback.on_audio_frame(
+                    payload.timestamp_us,
+                    payload.sample_rate,
+                    payload.channels,
+                    samples,
+                );
+            }
+        }
+    }
+
+    /// Answers an incoming file start, chunk or cancel on the reply path.
+    async fn answer_file_transfer(&self, message: &ControlMessage) -> ControlFlow<()> {
+        let answer = match message.kind {
+            MSG_FILE_START => match (self.file_sender, message.parse_file_start()) {
+                (Some(sender), Ok(start)) => Some((
+                    sender,
+                    self.file_tasks.receive_start(self.transport, &start),
+                )),
+                _ => None,
+            },
+            MSG_FILE_CHUNK => match (self.file_sender, message.parse_file_chunk()) {
+                (Some(sender), Ok((id, offset, eof, data))) => Some((
+                    sender,
+                    self.file_tasks
+                        .receive_chunk(self.transport, &id, offset, eof, &data),
+                )),
+                _ => None,
+            },
+            _ => match (self.file_sender, message.parse_file_transfer_cancel()) {
+                (Some(sender), Ok(cancel)) => Some((
+                    sender,
+                    self.file_tasks
+                        .receive_cancel(self.transport, &cancel.transfer_id),
+                )),
+                _ => None,
+            },
+        };
+        if let Some((sender, response)) = answer {
+            if sender
+                .send_async(ControlMessage::file_transfer_response(&response))
+                .await
+                .is_err()
+            {
+                return ControlFlow::Break(());
+            }
+        }
+        ControlFlow::Continue(())
+    }
+
+    fn complete_directory_listing(&self, message: &ControlMessage) {
+        if let Ok(listing) = message.parse_dir_list() {
+            #[cfg(unix)]
+            self.file_tasks
+                .observe_folder_capability(self.transport, listing.folder_transfer.clone());
+            if let Some(sender) = WEBRTC
+                .lock()
+                .state_for_transport_mut(self.transport)
+                .and_then(|state| state.pending_directory_response.take())
+            {
+                let _ = sender.send(listing);
+            }
+        }
     }
 }
