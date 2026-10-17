@@ -140,6 +140,7 @@ fn ensure_host_input_drain_thread() {
 
 mod input_admission;
 mod media;
+pub(crate) mod private_paths;
 pub use input_admission::NativeHostInputAdmission;
 pub use media::configure_host_video;
 use media::HostVideoReady;
@@ -731,6 +732,9 @@ pub fn start_host(bind_addr: String, cert_path: String, _fps: u32) -> Result<(),
         lumina_transport::HostIdentity::new(server.identity())
             .map_err(|_| LuminaFfiError::ConnectionFailed)?,
     );
+    // Before the listener accepts anyone: viewers must never read or replace
+    // the pinned certificate or the app's credential key through file access.
+    private_paths::protect(Some(&cert_path));
     let lifetime = Arc::new(HostLifetime::default());
     #[cfg(test)]
     let _ = lifetime.listener_runtime.set(Arc::downgrade(&runtime));

@@ -545,4 +545,25 @@ mod folder_flows {
         assert!(published_preserved && cache_empty);
     }
 
+    #[tokio::test]
+    async fn folder_upload_over_the_session_budget_is_refused_at_seal_without_staging() {
+        let _serial = SERIAL.lock().await;
+        let dir = Directory::new(); let private = cache(&dir); source_tree(&dir);
+        let manifest = manifest(&dir);
+        assert!(manifest.total_bytes > 0);
+        let mut pair = Pair::new().await;
+        let limits = lumina_core::file_transfer::UploadLimits::unlimited().with_max_session_bytes(manifest.total_bytes - 1);
+        let mut files = pair.files().with_folder_cache(&private).with_upload_limits(limits);
+        let header = FolderHeader { root_name: manifest.root_name.clone(), total_entries: manifest.entries.len() as u32, total_bytes: manifest.total_bytes };
+        let prepared = operation(&mut pair, &mut files, FolderOperation::BeginUpload { destination: dir.0.join("destination").to_string_lossy().into_owned(), header }, "begin").await;
+        let FolderOutcome::Prepared { group_id, .. } = prepared else { panic!("upload prepare failed: {prepared:?}"); };
+        let page = manifest.page(0).unwrap();
+        assert_eq!(page.next_cursor, None);
+        assert_eq!(operation(&mut pair, &mut files, FolderOperation::UploadPage { group_id: group_id.clone(), cursor: 0, entries: page.entries.to_vec() }, "page").await,
+            FolderOutcome::Ready { group_id: group_id.clone() });
+        assert_eq!(operation(&mut pair, &mut files, FolderOperation::SealUpload { group_id }, "seal").await,
+            FolderOutcome::Failed { error: lumina_core::control::FolderFailure::WriteFailed });
+        assert_eq!(std::fs::read_dir(&private).unwrap().count(), 0, "nothing was staged");
+        assert_eq!(std::fs::read_dir(dir.0.join("destination")).unwrap().count(), 0);
+    }
 }

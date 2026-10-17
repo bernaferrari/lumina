@@ -596,6 +596,7 @@ fn failed_listing(path: &str, error: String) -> lumina_core::file_browser::DirLi
         entries: Vec::new(),
         shortcuts: Vec::new(),
         error: Some(error),
+        truncated: false,
     }
 }
 

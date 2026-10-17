@@ -38,7 +38,25 @@ pub struct DirListPayload {
     pub shortcuts: Vec<DirShortcut>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// More entries exist than one listing carries ([`MAX_DIR_ENTRIES`]).
+    /// Omitted when false, so older viewers see the same shape.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub truncated: bool,
 }
+
+/// Entries one listing returns at most.
+pub const MAX_DIR_ENTRIES: usize = 10_000;
+/// Directory entries one listing examines at most, hidden ones included.
+pub const MAX_DIR_SCAN: usize = 100_000;
+/// Serialized entry bytes one listing carries at most, well under the 4 MiB
+/// control payload limit.
+pub const MAX_DIR_LIST_BYTES: usize = 3 * 1024 * 1024;
+
+/// The one answer for a path that is missing, denied, protected or outside
+/// home, so a listing never reveals whether some other path exists.
+pub const LISTING_NOT_AVAILABLE: &str = "Not found or not available";
+/// An allowed path that is a file, not a folder.
+pub const LISTING_NOT_A_FOLDER: &str = "Not a folder";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ListDirPayload {
@@ -158,24 +176,49 @@ pub fn list_directory(requested_path: &str) -> DirListPayload {
                 entries: Vec::new(),
                 shortcuts,
                 error: Some("Home directory unavailable".into()),
+                truncated: false,
             };
         }
     };
+    list_directory_in(requested_path, &home, shortcuts, ListingCaps::DEFAULT)
+}
 
-    let policy = RemoteFilePolicy::new(&home);
+#[derive(Clone, Copy)]
+struct ListingCaps {
+    entries: usize,
+    scan: usize,
+    bytes: usize,
+}
+impl ListingCaps {
+    const DEFAULT: Self = Self {
+        entries: MAX_DIR_ENTRIES,
+        scan: MAX_DIR_SCAN,
+        bytes: MAX_DIR_LIST_BYTES,
+    };
+}
+
+fn list_directory_in(
+    requested_path: &str,
+    home: &Path,
+    shortcuts: Vec<DirShortcut>,
+    caps: ListingCaps,
+) -> DirListPayload {
+    let policy = RemoteFilePolicy::new(home);
     let target = if requested_path.trim().is_empty() {
-        home.clone()
+        home.to_path_buf()
     } else {
         match policy.resolve(requested_path, RemoteAccess::Read) {
             Ok(path) => path,
             Err(error) => {
+                tracing::debug!("listing refused: {error}");
                 return DirListPayload {
                     folder_transfer: None,
                     current_path: requested_path.to_string(),
                     parent_path: None,
                     entries: Vec::new(),
                     shortcuts,
-                    error: Some(error.to_string()),
+                    error: Some(LISTING_NOT_AVAILABLE.into()),
+                    truncated: false,
                 };
             }
         }
@@ -183,48 +226,76 @@ pub fn list_directory(requested_path: &str) -> DirListPayload {
 
     let current_path = target.display().to_string();
     let parent_path = target.parent().and_then(|parent| {
-        if parent.starts_with(&home) {
+        if parent.starts_with(home) {
             Some(parent.display().to_string())
         } else {
             None
         }
     });
 
-    let mut entries = match fs::read_dir(&target) {
-        Ok(read_dir) => read_dir
-            .filter_map(|entry| entry.ok())
-            .filter_map(|entry| {
-                let path = entry.path();
-                let name = entry.file_name().to_string_lossy().to_string();
-                // Hidden entries are never listed, and neither is anything the
-                // policy would refuse to open (including visible symlinks that
-                // lead into a protected or out-of-home location).
-                if name.starts_with('.') {
-                    return None;
-                }
-                policy.resolve(path.to_str()?, RemoteAccess::Read).ok()?;
-                let metadata = entry.metadata().ok()?;
-                let is_dir = metadata.is_dir();
-                let size_bytes = if is_dir { 0 } else { metadata.len() };
-                Some(DirEntry {
-                    name,
-                    path: path.display().to_string(),
-                    is_dir,
-                    size_bytes,
-                })
-            })
-            .collect::<Vec<_>>(),
+    let read_dir = match fs::read_dir(&target) {
+        Ok(read_dir) => read_dir,
         Err(error) => {
+            tracing::debug!("listing failed: {error}");
+            let message = if target.is_file() {
+                LISTING_NOT_A_FOLDER
+            } else {
+                LISTING_NOT_AVAILABLE
+            };
             return DirListPayload {
                 folder_transfer: None,
                 current_path,
                 parent_path,
                 entries: Vec::new(),
                 shortcuts,
-                error: Some(error.to_string()),
+                error: Some(message.into()),
+                truncated: false,
             };
         }
     };
+    let mut entries = Vec::new();
+    let mut entry_bytes = 0usize;
+    let mut truncated = false;
+    for (scanned, entry) in read_dir.enumerate() {
+        if scanned >= caps.scan {
+            truncated = true;
+            break;
+        }
+        let Ok(entry) = entry else {
+            continue;
+        };
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        // Hidden entries are never listed, and neither is anything the policy
+        // would refuse to open (including visible symlinks that lead into a
+        // protected or out-of-home location).
+        if name.starts_with('.') {
+            continue;
+        }
+        let Some(path_text) = path.to_str() else {
+            continue;
+        };
+        if policy.resolve(path_text, RemoteAccess::Read).is_err() {
+            continue;
+        }
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+        let is_dir = metadata.is_dir();
+        let listed = DirEntry {
+            name,
+            path: path.display().to_string(),
+            is_dir,
+            size_bytes: if is_dir { 0 } else { metadata.len() },
+        };
+        let size = serde_json::to_vec(&listed).map_or(usize::MAX, |bytes| bytes.len() + 1);
+        if entries.len() >= caps.entries || entry_bytes.saturating_add(size) > caps.bytes {
+            truncated = true;
+            break;
+        }
+        entry_bytes += size;
+        entries.push(listed);
+    }
 
     entries.sort_by(|left, right| match (left.is_dir, right.is_dir) {
         (true, false) => std::cmp::Ordering::Less,
@@ -239,6 +310,7 @@ pub fn list_directory(requested_path: &str) -> DirListPayload {
         entries,
         shortcuts,
         error: None,
+        truncated,
     }
 }
 
@@ -358,6 +430,8 @@ fn lumina_state_roots() -> Vec<PathBuf> {
     .flatten()
     .map(|base| base.join("lumina"))
     .collect();
+    // Private folder-upload staging (`PrivateReceiveDirectory::app_cache`).
+    roots.extend(dirs::cache_dir().map(|cache| cache.join("lumina-folder-receipts")));
     // A custom sharing directory can be outside the usual hidden roots.
     if let Some(sharing) = std::env::var_os("LUMINA_SHARING_DIR") {
         roots.push(PathBuf::from(sharing));
@@ -401,6 +475,32 @@ struct RemoteFilePolicy {
     home: PathBuf,
     canonical_home: PathBuf,
     lumina_roots: Vec<PathBuf>,
+    /// `~/Desktop` and the platform desktop folder (XDG_DESKTOP_DIR may be localized).
+    desktop_dirs: Vec<PathBuf>,
+    /// `~/Documents` and the platform documents folder (may be redirected, e.g. to OneDrive).
+    document_dirs: Vec<PathBuf>,
+}
+
+/// PowerShell loads `profile.ps1` from these folders under Documents at every start.
+const POWERSHELL_PROFILE_DIRS: &[&str] = &["powershell", "windowspowershell"];
+
+/// The given folders plus their canonical forms, absolute ones only.
+fn with_canonical(paths: impl IntoIterator<Item = Option<PathBuf>>) -> Vec<PathBuf> {
+    let mut paths: Vec<PathBuf> = paths
+        .into_iter()
+        .flatten()
+        .filter(|path| path.is_absolute())
+        .collect();
+    let canonical: Vec<PathBuf> = paths
+        .iter()
+        .filter_map(|path| path.canonicalize().ok())
+        .collect();
+    paths.extend(canonical);
+    paths
+}
+
+fn path_eq(left: &Path, right: &Path) -> bool {
+    left.components().count() == right.components().count() && path_has_prefix(left, right)
 }
 
 impl RemoteFilePolicy {
@@ -409,7 +509,50 @@ impl RemoteFilePolicy {
             home: home.to_path_buf(),
             canonical_home: home.canonicalize().unwrap_or_else(|_| home.to_path_buf()),
             lumina_roots: lumina_state_roots(),
+            desktop_dirs: with_canonical([Some(home.join("Desktop")), dirs::desktop_dir()]),
+            document_dirs: with_canonical([Some(home.join("Documents")), dirs::document_dir()]),
         }
+    }
+
+    /// `Documents/PowerShell` or `Documents/WindowsPowerShell` at any depth (which
+    /// covers `OneDrive/Documents` and `OneDrive - Org/Documents`), and below the
+    /// platform documents folder wherever it was redirected.
+    fn is_powershell_profile(&self, path: &Path, relative: &Path) -> bool {
+        let names: Vec<String> = relative
+            .components()
+            .filter_map(|component| match component {
+                Component::Normal(name) => Some(name.to_string_lossy().to_lowercase()),
+                _ => None,
+            })
+            .collect();
+        let nested = names.windows(2).any(|pair| {
+            pair[0] == "documents" && POWERSHELL_PROFILE_DIRS.contains(&pair[1].as_str())
+        });
+        nested
+            || self.document_dirs.iter().any(|documents| {
+                path_has_prefix(path, documents)
+                    && path
+                        .components()
+                        .nth(documents.components().count())
+                        .is_some_and(|first| {
+                            let first = first.as_os_str().to_string_lossy().to_lowercase();
+                            POWERSHELL_PROFILE_DIRS.contains(&first.as_str())
+                        })
+            })
+    }
+
+    /// A `.desktop` launcher placed directly on the desktop shows up as a
+    /// clickable icon that runs its `Exec=` line.
+    fn is_desktop_launcher(&self, path: &Path) -> bool {
+        let launcher = path
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().to_lowercase().ends_with(".desktop"));
+        launcher
+            && path.parent().is_some_and(|parent| {
+                self.desktop_dirs
+                    .iter()
+                    .any(|desktop| path_eq(parent, desktop))
+            })
     }
 
     fn relative<'a>(&self, path: &'a Path) -> Result<&'a Path> {
@@ -470,9 +613,11 @@ impl RemoteFilePolicy {
             ));
         }
         if access == RemoteAccess::Write
-            && EXECUTION_LOCATIONS
+            && (EXECUTION_LOCATIONS
                 .iter()
                 .any(|location| path_has_prefix(relative, Path::new(location)))
+                || self.is_powershell_profile(path, relative)
+                || self.is_desktop_launcher(path))
         {
             return Err(LuminaError::Transport(
                 "Uploads cannot target program or startup locations".into(),
@@ -566,9 +711,34 @@ fn open_regular_download(path: &Path) -> Result<fs::File> {
             .map_err(std::io::Error::from)?,
         )
     };
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    let file = open_windows_download(path)?;
+    #[cfg(not(any(unix, windows)))]
     let file = fs::File::open(path)?;
     if !file.metadata()?.is_file() {
+        return Err(LuminaError::Transport(
+            "only regular files can be downloaded".into(),
+        ));
+    }
+    Ok(file)
+}
+
+/// Open the leaf itself rather than whatever a symlink, junction or other
+/// reparse point names (`FILE_FLAG_OPEN_REPARSE_POINT`), then refuse the handle
+/// if it is one: Windows' equivalent of `O_NOFOLLOW` on the final component.
+#[cfg(windows)]
+fn open_windows_download(path: &Path) -> Result<fs::File> {
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    let metadata = file.metadata()?;
+    if metadata.file_type().is_symlink()
+        || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    {
         return Err(LuminaError::Transport(
             "only regular files can be downloaded".into(),
         ));
@@ -860,6 +1030,148 @@ mod tests {
             .entries
             .iter()
             .all(|entry| !entry.name.starts_with('.')));
+    }
+
+    #[test]
+    fn listing_errors_never_reveal_whether_a_path_exists() {
+        let root = scratch_dir("listing-errors");
+        let _guard = RemoveOnDrop(root.clone());
+        let outside = scratch_dir("listing-outside");
+        let _outside_guard = RemoveOnDrop(outside.clone());
+        let home = root.canonicalize().unwrap();
+        touch(&home, ".ssh/id_ed25519");
+        touch(&home, "Documents/report.pdf");
+        let list = |path: &str| list_directory_in(path, &home, Vec::new(), ListingCaps::DEFAULT);
+        let existing_outside = outside.canonicalize().unwrap();
+        let missing_outside = existing_outside.join("missing");
+        for path in [
+            existing_outside.to_str().unwrap(),
+            missing_outside.to_str().unwrap(),
+            "/",
+            "missing-inside-home",
+            ".ssh",
+            "Documents/../.ssh",
+        ] {
+            let listing = list(path);
+            assert_eq!(
+                listing.error.as_deref(),
+                Some(LISTING_NOT_AVAILABLE),
+                "{path}"
+            );
+            assert!(listing.entries.is_empty());
+            assert_eq!(
+                listing.current_path, path,
+                "only the request is echoed back"
+            );
+        }
+        assert_eq!(
+            list("Documents/report.pdf").error.as_deref(),
+            Some(LISTING_NOT_A_FOLDER)
+        );
+        let documents = list("Documents");
+        assert_eq!(documents.error, None);
+        assert!(!documents.truncated);
+    }
+
+    #[test]
+    fn listings_are_capped_and_flag_truncation() {
+        let root = scratch_dir("listing-cap");
+        let _guard = RemoveOnDrop(root.clone());
+        let home = root.canonicalize().unwrap();
+        for index in 0..12 {
+            touch(&home, &format!("big/file-{index:02}.txt"));
+        }
+        let caps = |entries, scan, bytes| ListingCaps {
+            entries,
+            scan,
+            bytes,
+        };
+        let by_entries = list_directory_in("big", &home, Vec::new(), caps(5, 100, usize::MAX));
+        assert_eq!(by_entries.entries.len(), 5);
+        assert!(by_entries.truncated);
+        let by_scan = list_directory_in("big", &home, Vec::new(), caps(100, 3, usize::MAX));
+        assert_eq!(by_scan.entries.len(), 3);
+        assert!(by_scan.truncated);
+        let by_bytes = list_directory_in("big", &home, Vec::new(), caps(100, 100, 1));
+        assert!(by_bytes.entries.is_empty());
+        assert!(by_bytes.truncated);
+        let complete = list_directory_in("big", &home, Vec::new(), caps(12, 12, usize::MAX));
+        assert_eq!(complete.entries.len(), 12);
+        assert!(!complete.truncated);
+        // The flag is optional on the wire: absent when false, readable by old parsers.
+        let wire = serde_json::to_value(&complete).unwrap();
+        assert!(wire.get("truncated").is_none());
+        let wire = serde_json::to_value(&by_entries).unwrap();
+        assert_eq!(wire["truncated"], true);
+        let mut old = wire.clone();
+        old.as_object_mut().unwrap().remove("truncated");
+        let parsed: DirListPayload = serde_json::from_value(old).unwrap();
+        assert!(!parsed.truncated);
+        assert_eq!(MAX_DIR_ENTRIES, 10_000);
+    }
+
+    #[test]
+    fn writes_are_denied_for_powershell_profiles_and_desktop_launchers() {
+        let root = scratch_dir("deny-launchers");
+        let _guard = RemoveOnDrop(root.clone());
+        let home = root.canonicalize().unwrap();
+        for relative in [
+            "Documents/WindowsPowerShell/Microsoft.PowerShell_profile.ps1",
+            "Documents/PowerShell/profile.ps1",
+            "Documents/PowerShell/Modules/Evil/Evil.psm1",
+            "OneDrive/Documents/WindowsPowerShell/profile.ps1",
+            "OneDrive - Contoso/Documents/PowerShell/profile.ps1",
+            "Desktop/launcher.desktop",
+            "Desktop/LAUNCHER.DESKTOP",
+            ".local/share/applications/evil.desktop",
+            ".config/autostart/evil.desktop",
+        ] {
+            let path = touch(&home, relative);
+            assert!(
+                validate_remote_access(&path, &home, RemoteAccess::Write).is_err(),
+                "{relative} must not be writable"
+            );
+        }
+        assert!(
+            resolve_safe_path_for("Documents/PowerShell", &home, RemoteAccess::Write).is_err(),
+            "the profile folder must not accept uploads"
+        );
+        // Reading them stays allowed, and ordinary neighbours stay writable.
+        assert!(resolve_safe_path_for(
+            "Documents/PowerShell/profile.ps1",
+            &home,
+            RemoteAccess::Read
+        )
+        .is_ok());
+        for relative in [
+            "Documents/report.ps1",
+            "Documents/PowerShell notes.txt",
+            "Desktop/notes.txt",
+            "Desktop/project/app.desktop",
+            "Downloads/app.desktop",
+        ] {
+            let path = touch(&home, relative);
+            assert!(
+                validate_remote_access(&path, &home, RemoteAccess::Write).is_ok(),
+                "{relative} must stay writable"
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_downloads_refuse_a_symlinked_leaf() {
+        let root = scratch_dir("windows-reparse");
+        let _guard = RemoveOnDrop(root.clone());
+        let target = root.join("target.txt");
+        fs::write(&target, b"secret").unwrap();
+        assert!(open_regular_download(&target).is_ok());
+        let link = root.join("link.txt");
+        if std::os::windows::fs::symlink_file(&target, &link).is_err() {
+            eprintln!("symlink creation needs Developer Mode or elevation; skipping");
+            return;
+        }
+        assert!(open_regular_download(&link).is_err());
     }
 
     #[test]

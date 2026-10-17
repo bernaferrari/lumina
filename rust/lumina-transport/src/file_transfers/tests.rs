@@ -140,6 +140,52 @@ async fn authenticated_upload_rejects_protected_final_names_before_creation() {
     );
 }
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn upload_over_the_host_limits_reaches_the_viewer_as_write_failed() {
+    let mut pair = Pair::new().await;
+    let limits = UploadLimits::unlimited()
+        .with_max_file_bytes(4)
+        .with_max_session_bytes(6);
+    let mut files = pair.files().with_upload_limits(limits);
+    let dir = Directory::new();
+    let mut large = start(&dir, "too-large");
+    large.total_bytes = 5;
+    let refused = pair
+        .request(&mut files, ControlMessage::file_start(&large), true)
+        .await;
+    assert_eq!(
+        (refused.state, refused.error),
+        (State::Failed, Some(Failure::WriteFailed))
+    );
+    assert!(std::fs::read_dir(&dir.0).unwrap().next().is_none());
+    let accepted = start(&dir, "fits");
+    assert_eq!(
+        pair.request(&mut files, ControlMessage::file_start(&accepted), true)
+            .await
+            .state,
+        State::Accepted
+    );
+    assert_eq!(
+        pair.request(
+            &mut files,
+            ControlMessage::file_chunk("fits", 0, b"data", true),
+            true
+        )
+        .await
+        .state,
+        State::Completed
+    );
+    // Four of the six session bytes are used; a second 4-byte file no longer fits.
+    let mut second = start(&dir, "second");
+    second.file_name = "second.txt".into();
+    assert_eq!(
+        pair.request(&mut files, ControlMessage::file_start(&second), true)
+            .await
+            .error,
+        Some(Failure::WriteFailed)
+    );
+    assert!(!dir.0.join("second.txt").exists());
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn real_receiver_permission_failure_and_cancel_remove_actual_partials() {
     let mut pair = Pair::new().await;
     let (mut files, completed) = audited(pair.files());

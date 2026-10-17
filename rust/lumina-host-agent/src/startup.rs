@@ -6,7 +6,7 @@ use std::sync::Arc;
 use ipnet::IpNet;
 use lumina_capture::CapturedFrame;
 use lumina_core::capabilities::VideoCodec;
-use lumina_core::file_transfer::set_incoming_directory;
+use lumina_core::file_transfer::{set_host_upload_limits, set_private_incoming_directory};
 use lumina_crypto::keys::KeyPair;
 use lumina_encode::video::{
     EncodedVideoFrame, EncoderPreference, VideoEncoderBackend, VideoEncoderConfig,
@@ -258,10 +258,21 @@ pub(crate) fn prepare_host_files(args: &Args) -> anyhow::Result<()> {
         .unwrap_or_else(|| PathBuf::from("."))
         .join(".lumina")
         .join("incoming");
-    if let Err(error) = set_incoming_directory(&incoming) {
+    if let Err(error) = set_private_incoming_directory(&incoming) {
         tracing::warn!("failed to create incoming directory: {error}");
     }
     info!("incoming files directory: {}", incoming.display());
+    let limits = args.upload_limits();
+    info!(
+        "upload limits: {} bytes per file, {} bytes per connection, free-space reserve {}",
+        limits.max_file_bytes,
+        limits.max_session_bytes,
+        limits.free_space_reserve.map_or_else(
+            || "5% (1-4 GiB)".to_owned(),
+            |bytes| format!("{bytes} bytes")
+        )
+    );
+    set_host_upload_limits(limits);
     info!(
         "Lumina host agent — bind={} codec={:?} fps={} bitrate={}kbps max={}x{} speed={}",
         args.bind,

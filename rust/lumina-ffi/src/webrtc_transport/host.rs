@@ -203,6 +203,8 @@ pub(super) async fn run_webrtc_host_control_loop(
         MSG_CLIPBOARD, MSG_INPUT, MSG_LIST_DISPLAYS, MSG_REQUEST_KEYFRAME, MSG_SELECT_DISPLAY,
         MSG_STREAM_CONFIG,
     };
+    // A relay-only embedded host may never have called `start_host`.
+    crate::host::private_paths::protect(None);
     let file_grant = grant.clone();
     let file_transport = transport.clone();
     let files = lumina_transport::file_transfers::FileTransferSession::new(
