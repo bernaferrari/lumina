@@ -597,18 +597,7 @@ pub(crate) fn webrtc_connect_viewer_for(
 ) -> Result<(), LuminaFfiError> {
     let (session, gate_epoch) = begin_connect_for(owner)?;
 
-    // The pin from the local pairing authenticates the host behind the relay:
-    // the bound handshake checks its certificate and signature and binds both
-    // DTLS fingerprints. Only a pairing without a host identity (a browser
-    // screen, whose host is a web page) passes an empty path and runs the
-    // unbound handshake; a path that cannot be read fails closed.
-    let host_pin = if cert_path.is_empty() {
-        None
-    } else {
-        Some(lumina_transport::HostPin::from_file(std::path::Path::new(
-            &cert_path,
-        ))?)
-    };
+    let host_pin = relay_host_pin(&cert_path)?;
     let credential = crate::engine::ENGINE
         .lock()
         .with_session(&session, |state| state.viewer_credential.clone())
@@ -635,74 +624,10 @@ pub(crate) fn webrtc_connect_viewer_for(
             .map_err(|_| LuminaFfiError::ConnectionFailed)?,
     );
 
-    // No static or empty-secret downgrade is permitted for a relay session.
-    // The supplied credential must come from a local pairing, not signaling.
-    let session_key = {
-        // Real client handshake over the control data channel — same wire
-        // format as the browser path (app/web/src/native-handshake.js):
-        // X25519 ECDHE + credential-bound proofs, video key from the
-        // derived session secret instead of password_video_key("").
-        let handshake = async {
-            match host_pin.as_ref() {
-                Some(pin) => {
-                    lumina_transport::client_handshake_webrtc_pinned(
-                        connection.as_ref(),
-                        &credential,
-                        pin,
-                    )
-                    .await
-                }
-                None => {
-                    let mut io = lumina_transport::WebRtcHandshakeIo {
-                        connection: connection.as_ref(),
-                    };
-                    lumina_transport::handshake::client_handshake_io(&mut io, &credential).await
-                }
-            }
-        };
-        let secret = runtime.block_on(handshake).map_err(|error| {
-            tracing::warn!("webrtc relay viewer: E2EE handshake rejected by host: {error}");
-            LuminaFfiError::from(error)
-        })?;
-        secret.key(LABEL_VIDEO_S2C)
-    };
-
-    let (codec, cursor_negotiated, profile) = {
-        let requested = crate::engine::ENGINE
-            .lock()
-            .with_session(&session, |state| {
-                let caps = &state.negotiated_caps;
-                lumina_core::control::StreamConfigPayload {
-                    max_width: caps.max_width,
-                    max_height: caps.max_height,
-                    bitrate_kbps: caps.bitrate_kbps,
-                    max_fps: caps.max_fps,
-                    color_space: "SRGB".into(),
-                }
-            })
-            .ok_or(LuminaFfiError::NotInitialized)?;
-        let mut io = lumina_transport::WebRtcHandshakeIo {
-            connection: connection.as_ref(),
-        };
-        match runtime.block_on(
-            lumina_transport::session_intent::client_with_cursor_codec_and_profile(
-                &mut io, requested,
-            ),
-        ) {
-            Ok(negotiated) => negotiated,
-            Err(error) => {
-                runtime.block_on(connection.close());
-                return Err(LuminaFfiError::NegotiationFailed(error.to_string()));
-            }
-        }
-    };
-    #[cfg(feature = "software-decode")]
-    if let Err(error) = lumina_decode::VideoDecoder::try_new(codec) {
-        runtime.block_on(connection.close());
-        return Err(LuminaFfiError::NegotiationFailed(format!(
-            "This viewer cannot decode the computer's selected {codec:?} encoder: {error}"
-        )));
-    }
+    let session_key =
+        relay_viewer_handshake(&runtime, &connection, host_pin.as_ref(), &credential)?;
+    let (codec, cursor_negotiated, profile) =
+        negotiate_relay_viewer_intent(&runtime, &connection, &session)?;
     crate::engine::ENGINE
         .lock()
         .with_session_mut(&session, |state| {
@@ -746,6 +671,108 @@ pub(crate) fn webrtc_connect_viewer_for(
     }
     guard.complete();
     Ok(())
+}
+
+/// The pin from the local pairing authenticates the host behind the relay:
+/// the bound handshake checks its certificate and signature and binds both
+/// DTLS fingerprints. Only a pairing without a host identity (a browser
+/// screen, whose host is a web page) passes an empty path and runs the
+/// unbound handshake; a path that cannot be read fails closed.
+fn relay_host_pin(cert_path: &str) -> Result<Option<lumina_transport::HostPin>, LuminaFfiError> {
+    Ok(if cert_path.is_empty() {
+        None
+    } else {
+        Some(lumina_transport::HostPin::from_file(std::path::Path::new(
+            cert_path,
+        ))?)
+    })
+}
+
+/// No static or empty-secret downgrade is permitted for a relay session.
+/// The supplied credential must come from a local pairing, not signaling.
+/// Returns the per-session video key.
+fn relay_viewer_handshake(
+    runtime: &Runtime,
+    connection: &Arc<WebRtcConnection>,
+    host_pin: Option<&lumina_transport::HostPin>,
+    credential: &[u8],
+) -> Result<[u8; 32], LuminaFfiError> {
+    // Real client handshake over the control data channel — same wire
+    // format as the browser path (app/web/src/native-handshake.js):
+    // X25519 ECDHE + credential-bound proofs, video key from the
+    // derived session secret instead of password_video_key("").
+    let handshake = async {
+        match host_pin {
+            Some(pin) => {
+                lumina_transport::client_handshake_webrtc_pinned(
+                    connection.as_ref(),
+                    credential,
+                    pin,
+                )
+                .await
+            }
+            None => {
+                let mut io = lumina_transport::WebRtcHandshakeIo {
+                    connection: connection.as_ref(),
+                };
+                lumina_transport::handshake::client_handshake_io(&mut io, credential).await
+            }
+        }
+    };
+    let secret = runtime.block_on(handshake).map_err(|error| {
+        tracing::warn!("webrtc relay viewer: E2EE handshake rejected by host: {error}");
+        LuminaFfiError::from(error)
+    })?;
+    Ok(secret.key(LABEL_VIDEO_S2C))
+}
+
+/// Agrees on codec, cursor and stream profile with the host, closing the
+/// connection when no decodable agreement is reached.
+fn negotiate_relay_viewer_intent(
+    runtime: &Runtime,
+    connection: &Arc<WebRtcConnection>,
+    session: &crate::engine::SessionLease,
+) -> Result<
+    (
+        lumina_core::capabilities::VideoCodec,
+        bool,
+        lumina_core::control::StreamConfigPayload,
+    ),
+    LuminaFfiError,
+> {
+    let requested = crate::engine::ENGINE
+        .lock()
+        .with_session(session, |state| {
+            let caps = &state.negotiated_caps;
+            lumina_core::control::StreamConfigPayload {
+                max_width: caps.max_width,
+                max_height: caps.max_height,
+                bitrate_kbps: caps.bitrate_kbps,
+                max_fps: caps.max_fps,
+                color_space: "SRGB".into(),
+            }
+        })
+        .ok_or(LuminaFfiError::NotInitialized)?;
+    let mut io = lumina_transport::WebRtcHandshakeIo {
+        connection: connection.as_ref(),
+    };
+    let (codec, cursor_negotiated, profile) = match runtime.block_on(
+        lumina_transport::session_intent::client_with_cursor_codec_and_profile(&mut io, requested),
+    ) {
+        Ok(negotiated) => negotiated,
+        Err(error) => {
+            runtime.block_on(connection.close());
+            return Err(LuminaFfiError::NegotiationFailed(error.to_string()));
+        }
+    };
+    #[cfg(feature = "software-decode")]
+    if let Err(error) = lumina_decode::VideoDecoder::try_new(codec) {
+        runtime.block_on(connection.close());
+        return Err(LuminaFfiError::NegotiationFailed(format!(
+            "This viewer cannot decode the computer's selected {codec:?} encoder: {error}"
+        )));
+    }
+    Ok((codec, cursor_negotiated, profile))
 }
 
 /// Tear down only the WebRTC state owned by one native viewer session. This is
