@@ -3,7 +3,11 @@ package com.lumina.ui.platform
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.cancel
+import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
+import org.jetbrains.compose.resources.stringResource
 import kotlinx.cinterop.ObjCAction
 import platform.AVFoundation.AVCaptureConnection
 import platform.AVFoundation.AVCaptureDevice
@@ -31,8 +35,8 @@ import platform.darwin.dispatch_get_global_queue
 import platform.darwin.dispatch_get_main_queue
 
 /** A full-screen camera that closes on the first QR code it reads. */
-@OptIn(ExperimentalForeignApi::class)
-private class CodeScannerController(private val onCode: (String) -> Unit) :
+@OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
+private class CodeScannerController(private val cancelLabel: String, private val onCode: (String) -> Unit) :
     UIViewController(nibName = null, bundle = null),
     AVCaptureMetadataOutputObjectsDelegateProtocol {
     private val session = AVCaptureSession()
@@ -42,7 +46,7 @@ private class CodeScannerController(private val onCode: (String) -> Unit) :
         super.viewDidLoad()
         view.backgroundColor = UIColor.blackColor
         val device = AVCaptureDevice.defaultDeviceWithMediaType(AVMediaTypeVideo) ?: return
-        val input = AVCaptureDeviceInput.deviceInputWithDevice(device, null) as? AVCaptureDeviceInput ?: return
+        val input = AVCaptureDeviceInput.deviceInputWithDevice(device, null) ?: return
         if (session.canAddInput(input)) session.addInput(input)
         val output = AVCaptureMetadataOutput()
         if (session.canAddOutput(output)) {
@@ -55,7 +59,7 @@ private class CodeScannerController(private val onCode: (String) -> Unit) :
         preview.setFrame(view.bounds)
         view.layer.addSublayer(preview)
         val close = UIButton.buttonWithType(UIButtonTypeSystem)
-        close.setTitle("Cancel", forState = UIControlStateNormal)
+        close.setTitle(cancelLabel, forState = UIControlStateNormal)
         close.setTitleColor(UIColor.whiteColor, forState = UIControlStateNormal)
         close.setFrame(CGRectMake(20.0, 54.0, 90.0, 44.0))
         close.addTarget(this, NSSelectorFromString("cancel"), UIControlEventTouchUpInside)
@@ -82,12 +86,13 @@ private class CodeScannerController(private val onCode: (String) -> Unit) :
 @Composable
 internal actual fun rememberCodeScanner(onScanned: (String) -> Unit): (() -> Unit)? {
     val deliver = rememberUpdatedState(onScanned)
+    val cancelLabel = stringResource(Res.string.cancel)
     if (AVCaptureDevice.defaultDeviceWithMediaType(AVMediaTypeVideo) == null) return null
-    return remember {
+    return remember(cancelLabel) {
         {
             var top = UIApplication.sharedApplication.keyWindow?.rootViewController
             while (top?.presentedViewController != null) top = top.presentedViewController
-            top?.presentViewController(CodeScannerController { deliver.value(it) }, animated = true, completion = null)
+            top?.presentViewController(CodeScannerController(cancelLabel) { deliver.value(it) }, animated = true, completion = null)
         }
     }
 }
