@@ -166,22 +166,15 @@ internal fun SessionControlDeck(
     val videoEnabled = nativeVideo?.enabled ?: sunshineVideoEnabled
     val changeVideo = nativeVideo?.onEnabledChange ?: onSunshineVideoEnabledChange
     val remoteSnapshot = snapshot ?: DesktopCompanionSnapshot(schema = 1, supported = false, videoEnabled = videoEnabled)
-    LaunchedEffect(videoOnly, fullScreen, sunshineIdentityAvailable, nativeVideo != null) {
-        // A Sunshine-only session has no companion engine to poll. Probe once
-        // when unpaired so its pairing controls know whether the host is up.
-        // A paired session starts its stream from the connection owner, where
-        // that attempt also supplies the bounded offline error.
-        if (videoOnly) {
-            if (sunshineVideoEnabled && !sunshineIdentityAvailable) onProbeSunshine()
-        } else {
-            onRefresh()
-            if (fullScreen && nativeVideo == null) onProbeSunshine()
-            while (true) {
-                delay(2_000)
-                onRefresh()
-            }
-        }
-    }
+    CompanionSnapshotPolling(
+        videoOnly = videoOnly,
+        fullScreen = fullScreen,
+        sunshineIdentityAvailable = sunshineIdentityAvailable,
+        nativeVideo = nativeVideo != null,
+        sunshineVideoEnabled = sunshineVideoEnabled,
+        onRefresh = onRefresh,
+        onProbeSunshine = onProbeSunshine,
+    )
     var pointerMode by rememberSaveable {
         mutableStateOf(if (prefersOnScreenKeyboard) SunshinePointerMode.Trackpad else SunshinePointerMode.Touch)
     }
@@ -1442,5 +1435,42 @@ private fun ToolTab(label: String, selected: Boolean, accent: Color, fg: Color, 
             style = MaterialTheme.typography.labelLarge,
             fontWeight = if (selected) androidx.compose.ui.text.font.FontWeight.Bold else androidx.compose.ui.text.font.FontWeight.Normal,
         )
+    }
+}
+
+/**
+ * Keeps the companion snapshot fresh while the deck is shown. The loop outlives
+ * recomposition, so it always calls the latest callbacks and reads the latest video
+ * switch rather than the ones it started with.
+ */
+@Composable
+internal fun CompanionSnapshotPolling(
+    videoOnly: Boolean,
+    fullScreen: Boolean,
+    sunshineIdentityAvailable: Boolean,
+    nativeVideo: Boolean,
+    sunshineVideoEnabled: Boolean,
+    onRefresh: () -> Unit,
+    onProbeSunshine: () -> Unit,
+    intervalMillis: Long = 2_000,
+) {
+    val refresh by rememberUpdatedState(onRefresh)
+    val probeSunshine by rememberUpdatedState(onProbeSunshine)
+    val videoEnabled by rememberUpdatedState(sunshineVideoEnabled)
+    LaunchedEffect(videoOnly, fullScreen, sunshineIdentityAvailable, nativeVideo, intervalMillis) {
+        // A Sunshine-only session has no companion engine to poll. Probe once
+        // when unpaired so its pairing controls know whether the host is up.
+        // A paired session starts its stream from the connection owner, where
+        // that attempt also supplies the bounded offline error.
+        if (videoOnly) {
+            if (videoEnabled && !sunshineIdentityAvailable) probeSunshine()
+        } else {
+            refresh()
+            if (fullScreen && !nativeVideo) probeSunshine()
+            while (true) {
+                delay(intervalMillis)
+                refresh()
+            }
+        }
     }
 }
