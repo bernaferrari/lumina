@@ -298,21 +298,13 @@ pub(super) fn connect_for_session(
 }
 
 pub(super) fn connect_with_guard(guard: ConnectGuard) -> Result<(), LuminaFfiError> {
-    let (session_id, host_endpoint, host_route_hints, cert_path, negotiated_caps) = {
-        let state = ENGINE.lock();
-        state
-            .with_session(&guard.session, |session| {
-                (
-                    session.session_id.clone(),
-                    session.host_endpoint.clone(),
-                    session.host_candidates.clone(),
-                    session.cert_path.clone(),
-                    session.negotiated_caps.clone(),
-                )
-            })
-            .ok_or(LuminaFfiError::NotInitialized)?
-    };
-    let session_id = session_id.ok_or(LuminaFfiError::NotInitialized)?;
+    let ConnectTarget {
+        session_id,
+        host_endpoint,
+        host_route_hints,
+        cert_path,
+        negotiated_caps,
+    } = connect_target(&guard.session)?;
 
     let runtime = ConnectRuntime(Some(Arc::new(
         tokio::runtime::Runtime::new().map_err(|_| LuminaFfiError::ConnectionFailed)?,
@@ -328,17 +320,7 @@ pub(super) fn connect_with_guard(guard: ConnectGuard) -> Result<(), LuminaFfiErr
         &mut cancelled,
         resolve_host_route_candidates(host_endpoint.as_deref(), &host_route_hints),
     ))?;
-    {
-        let mut state = ENGINE.lock();
-        if !state.session_is_current(&session, guard.disconnect_epoch) {
-            return Err(LuminaFfiError::ConnectionFailed);
-        }
-        state
-            .with_session_mut(&session, |session| {
-                session.host_addr = host_candidates.first().copied();
-            })
-            .ok_or(LuminaFfiError::ConnectionFailed)?;
-    }
+    record_first_route(&session, guard.disconnect_epoch, &host_candidates)?;
 
     if negotiated_caps.transport == TransportKind::Moq {
         // connect_moq_viewer() arms this same in-flight gate itself, so our
@@ -373,12 +355,118 @@ pub(super) fn connect_with_guard(guard: ConnectGuard) -> Result<(), LuminaFfiErr
         .lock()
         .with_session_mut(&session, |session| session.host_addr = Some(host_addr))
         .ok_or(LuminaFfiError::ConnectionFailed)?;
+    let established = establish_quic_session(
+        &runtime,
+        deadline,
+        &mut cancelled,
+        &connection,
+        cert.as_ref(),
+        &session,
+        &negotiated_caps,
+    )?;
+
+    // Publish the complete connected state atomically into the captured
+    // registry-owned session, then release the registry lock before starting
+    // any worker that may read it. `ENGINE` remains only the compatibility
+    // entry point for the legacy exported API.
+    {
+        let mut state = ENGINE.lock();
+        publish_connected(
+            &mut state,
+            &session,
+            guard.disconnect_epoch,
+            &session_id,
+            &runtime,
+            established,
+        )?;
+        guard.complete();
+    }
+    Ok(())
+}
+
+/// The session values a connect attempt reads once, up front.
+struct ConnectTarget {
+    session_id: String,
+    host_endpoint: Option<String>,
+    host_route_hints: Vec<String>,
+    cert_path: PathBuf,
+    negotiated_caps: CapabilitySet,
+}
+
+fn connect_target(session: &crate::engine::SessionLease) -> Result<ConnectTarget, LuminaFfiError> {
+    let (session_id, host_endpoint, host_route_hints, cert_path, negotiated_caps) = {
+        let state = ENGINE.lock();
+        state
+            .with_session(session, |session| {
+                (
+                    session.session_id.clone(),
+                    session.host_endpoint.clone(),
+                    session.host_candidates.clone(),
+                    session.cert_path.clone(),
+                    session.negotiated_caps.clone(),
+                )
+            })
+            .ok_or(LuminaFfiError::NotInitialized)?
+    };
+    let session_id = session_id.ok_or(LuminaFfiError::NotInitialized)?;
+    Ok(ConnectTarget {
+        session_id,
+        host_endpoint,
+        host_route_hints,
+        cert_path,
+        negotiated_caps,
+    })
+}
+
+/// Records the preferred resolved route, unless a disconnect already
+/// retired this attempt.
+fn record_first_route(
+    session: &crate::engine::SessionLease,
+    disconnect_epoch: u64,
+    host_candidates: &[SocketAddr],
+) -> Result<(), LuminaFfiError> {
+    let mut state = ENGINE.lock();
+    if !state.session_is_current(session, disconnect_epoch) {
+        return Err(LuminaFfiError::ConnectionFailed);
+    }
+    state
+        .with_session_mut(session, |session| {
+            session.host_addr = host_candidates.first().copied();
+        })
+        .ok_or(LuminaFfiError::ConnectionFailed)?;
+    Ok(())
+}
+
+/// What an authenticated QUIC session publishes into the registry.
+struct EstablishedQuic {
+    latency_ms: f64,
+    quic_connection: lumina_transport::quic::QuicConnection,
+    video_key: [u8; 32],
+    selected_video_codec: Option<VideoCodec>,
+    cursor_negotiated: bool,
+    video_stream: Option<lumina_transport::quic::VideoStream>,
+    displays: Vec<LuminaDisplay>,
+    control_receiver: lumina_transport::quic::ControlRecvHalf,
+    control: Arc<tokio::sync::Mutex<lumina_transport::quic::ControlSendHalf>>,
+}
+
+/// Opens control on a connected host, proves the credential, agrees on the
+/// session intent, accepts video and reads the host's display list.
+fn establish_quic_session<F: FnMut() -> bool>(
+    runtime: &ConnectRuntime,
+    deadline: tokio::time::Instant,
+    cancelled: &mut F,
+    connection: &lumina_transport::quic::QuicConnection,
+    cert: &[u8],
+    session: &crate::engine::SessionLease,
+    negotiated_caps: &CapabilitySet,
+) -> Result<EstablishedQuic, LuminaFfiError> {
     let latency_ms = connection.rtt_ms();
     let quic_connection = connection.clone();
 
     let mut control_stream = runtime.block_on(connection_step(
         deadline,
-        &mut cancelled,
+        &mut *cancelled,
         connection.open_control_stream(),
     ))?;
 
@@ -387,12 +475,12 @@ pub(super) fn connect_with_guard(guard: ConnectGuard) -> Result<(), LuminaFfiErr
     // switched to AEAD-protected records and a per-session video key is derived.
     // The bound handshake also checks the host's signature against the same
     // pin and binds the session to this TLS connection.
-    let credential = ENGINE.lock().credential_for(&session).unwrap_or_default();
-    let host_pin = lumina_transport::HostPin::new(cert.as_ref().to_vec())?;
+    let credential = ENGINE.lock().credential_for(session).unwrap_or_default();
+    let host_pin = lumina_transport::HostPin::new(cert.to_vec())?;
     let video_key = runtime
         .block_on(connection_step(
             deadline,
-            &mut cancelled,
+            &mut *cancelled,
             lumina_transport::client_handshake_pinned(
                 &mut control_stream,
                 &quic_connection,
@@ -403,15 +491,15 @@ pub(super) fn connect_with_guard(guard: ConnectGuard) -> Result<(), LuminaFfiErr
         .key(LABEL_VIDEO_S2C);
     let companion_mode = ENGINE
         .lock()
-        .with_session(&session, |session| session.companion_mode)
+        .with_session(session, |session| session.companion_mode)
         .ok_or(LuminaFfiError::ConnectionFailed)?;
     let (selected_video_codec, cursor_negotiated) = negotiate_session_intent(
-        &runtime,
+        runtime,
         deadline,
-        &mut cancelled,
+        cancelled,
         &mut control_stream,
-        &session,
-        &negotiated_caps,
+        session,
+        negotiated_caps,
         companion_mode,
     )?;
     #[cfg(test)]
@@ -421,7 +509,7 @@ pub(super) fn connect_with_guard(guard: ConnectGuard) -> Result<(), LuminaFfiErr
     } else {
         Some(runtime.block_on(connection_step(
             deadline,
-            &mut cancelled,
+            &mut *cancelled,
             connection.accept_video_stream(),
         ))?)
     };
@@ -429,56 +517,78 @@ pub(super) fn connect_with_guard(guard: ConnectGuard) -> Result<(), LuminaFfiErr
     // profile only after explicitly acquiring this session's control lease;
     // a viewer must not silently change the host during read-only connection.
 
-    let displays = receive_display_list(&runtime, deadline, &mut cancelled, &mut control_stream)?;
+    let displays = receive_display_list(runtime, deadline, cancelled, &mut control_stream)?;
     let (control_sender, control_receiver) = control_stream.into_split();
     // The async-mutex seam: legacy dispatch sends through
     // engine::send_control_message, which queues on this mutex as a runtime
     // task under a bounded timeout instead of blocking FFI threads.
     let control = Arc::new(tokio::sync::Mutex::new(control_sender));
+    Ok(EstablishedQuic {
+        latency_ms,
+        quic_connection,
+        video_key,
+        selected_video_codec,
+        cursor_negotiated,
+        video_stream,
+        displays,
+        control_receiver,
+        control,
+    })
+}
 
-    // Publish the complete connected state atomically into the captured
-    // registry-owned session, then release the registry lock before starting
-    // any worker that may read it. `ENGINE` remains only the compatibility
-    // entry point for the legacy exported API.
-    {
-        let mut state = ENGINE.lock();
-        // Final re-validation under the same hold that publishes: a disconnect
-        // that raced the handshake must win, so drop the fresh runtime/streams
-        // (locals) instead of resurrecting a torn-down session.
-        state
-            .with_session_mut(&session, |session| {
-                if session.disconnect_epoch != guard.disconnect_epoch {
-                    return Err(LuminaFfiError::ConnectionFailed);
-                }
-                session
-                    .session_manager
-                    .set_state(&session_id, SessionState::Connected)
-                    .map_err(|_| LuminaFfiError::ConnectionFailed)?;
-                session.runtime = Some(runtime.clone());
-                session.video_stream = video_stream;
-                session.cursor_negotiated = cursor_negotiated;
-                session.control_stream = Some(control);
-                session.control_receiver = Some(control_receiver);
-                let session_lease = session.lease();
-                session.control_generation = session_lease.generation();
-                session.quic_connection = Some(quic_connection);
-                let control_transport = session
-                    .install_transport(&session_lease, NativeTransportKind::Quic)
-                    .ok_or(LuminaFfiError::ConnectionFailed)?;
-                session.control_transport = Some(control_transport);
-                session.displays = displays;
-                if let Some(codec) = selected_video_codec {
-                    session.negotiated_caps.video_codec = codec;
-                }
-                session.latency_ms = latency_ms;
-                session.decryptor = Some(Arc::new(Mutex::new(Decryptor::new(&video_key))));
-                session.connection = lumina_core::viewer_lifecycle::ConnectionPhase::Connected;
-                Ok(())
-            })
-            .ok_or(LuminaFfiError::ConnectionFailed)??;
-        guard.complete();
-    }
-    Ok(())
+/// Final re-validation under the same hold that publishes: a disconnect
+/// that raced the handshake must win, so drop the fresh runtime/streams
+/// instead of resurrecting a torn-down session.
+fn publish_connected(
+    state: &mut crate::engine::EngineRegistry,
+    session: &crate::engine::SessionLease,
+    disconnect_epoch: u64,
+    session_id: &str,
+    runtime: &ConnectRuntime,
+    established: EstablishedQuic,
+) -> Result<(), LuminaFfiError> {
+    let EstablishedQuic {
+        latency_ms,
+        quic_connection,
+        video_key,
+        selected_video_codec,
+        cursor_negotiated,
+        video_stream,
+        displays,
+        control_receiver,
+        control,
+    } = established;
+    state
+        .with_session_mut(session, |session| {
+            if session.disconnect_epoch != disconnect_epoch {
+                return Err(LuminaFfiError::ConnectionFailed);
+            }
+            session
+                .session_manager
+                .set_state(session_id, SessionState::Connected)
+                .map_err(|_| LuminaFfiError::ConnectionFailed)?;
+            session.runtime = Some((*runtime).clone());
+            session.video_stream = video_stream;
+            session.cursor_negotiated = cursor_negotiated;
+            session.control_stream = Some(control);
+            session.control_receiver = Some(control_receiver);
+            let session_lease = session.lease();
+            session.control_generation = session_lease.generation();
+            session.quic_connection = Some(quic_connection);
+            let control_transport = session
+                .install_transport(&session_lease, NativeTransportKind::Quic)
+                .ok_or(LuminaFfiError::ConnectionFailed)?;
+            session.control_transport = Some(control_transport);
+            session.displays = displays;
+            if let Some(codec) = selected_video_codec {
+                session.negotiated_caps.video_codec = codec;
+            }
+            session.latency_ms = latency_ms;
+            session.decryptor = Some(Arc::new(Mutex::new(Decryptor::new(&video_key))));
+            session.connection = lumina_core::viewer_lifecycle::ConnectionPhase::Connected;
+            Ok(())
+        })
+        .ok_or(LuminaFfiError::ConnectionFailed)?
 }
 
 /// Agrees on session intent: a companion-only session takes no video, a
