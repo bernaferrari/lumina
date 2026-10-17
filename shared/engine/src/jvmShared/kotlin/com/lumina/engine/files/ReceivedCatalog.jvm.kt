@@ -4,8 +4,10 @@ import com.lumina.engine.platform.resolveIncomingDirectory
 import com.lumina.engine.platform.resolveReceivedCatalogRoot
 import com.lumina.engine.runtime.GeneratedRuntimeIdentity
 import com.lumina.engine.runtime.RuntimeIdentityGate
+import com.lumina.engine.rust.NativeCallbackFailures
 import com.lumina.engine.rust.NativeCallbackThreads
 import com.lumina.engine.rust.ffiJvmCall
+import com.lumina.engine.rust.guard
 import com.lumina.engine.security.DeviceKey
 
 internal expect fun prepareReceivedCatalogNative()
@@ -29,7 +31,9 @@ internal actual fun openPlatformReceivedCatalog(): ReceivedCatalogSource {
                         override fun setCallback(callback: (ReceivedCatalogSnapshot) -> Unit) = ffiJvmCall {
                             native.setCallback(object : uniffi.lumina_ffi.ReceivedCatalogCallback {
                                 override fun onReceivedFiles(snapshot: uniffi.lumina_ffi.LuminaReceivedCatalogSnapshot) =
-                                    callback(snapshot.toCommon())
+                                    NativeCallbackFailures.guard("ReceivedCatalogCallback.onReceivedFiles") {
+                                        callback(snapshot.toCommon())
+                                    }
                             })
                         }
                         override fun snapshot(): ReceivedCatalogSnapshot = ffiJvmCall { native.snapshot().toCommon() }

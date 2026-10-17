@@ -251,15 +251,16 @@ internal object UniffiBridgeCore {
         uniffi.lumina_ffi
             .vncPoll(
                 object : LuminaVncClipboardCallback {
-                    override fun onClipboard(text: String) {
+                    override fun onClipboard(text: String) = NativeCallbackFailures.guard("LuminaVncClipboardCallback.onClipboard") {
                         onClipboard(text)
                     }
 
-                    override fun onClipboardImage(mimeType: String, data: ByteArray) {
-                        if (data.isNotEmpty()) {
-                            onClipboardImage(data)
+                    override fun onClipboardImage(mimeType: String, data: ByteArray) =
+                        NativeCallbackFailures.guard("LuminaVncClipboardCallback.onClipboardImage") {
+                            if (data.isNotEmpty()) {
+                                onClipboardImage(data)
+                            }
                         }
-                    }
                 },
             )?.let(::toVideoFrame)
     }
