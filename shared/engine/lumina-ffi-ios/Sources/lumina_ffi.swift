@@ -689,7 +689,7 @@ fileprivate struct FfiConverterData: FfiConverterRustBuffer {
 
 /**
  * A question on a computer's screen. Ask with [`ComputerAccessRequest::ask`], show
- * [`ComputerAccessRequest::fingerprint_hex`] as the security code, then [`wait`](Self::wait).
+ * [`ComputerAccessRequest::security_code`] next to the computer's, then [`wait`](Self::wait).
  */
 public protocol ComputerAccessRequestProtocol: AnyObject, Sendable {
 
@@ -699,9 +699,11 @@ public protocol ComputerAccessRequestProtocol: AnyObject, Sendable {
     func cancel()
 
     /**
-     * The computer's certificate fingerprint: the security code to compare, and the pin.
+     * Six digits ("123 456") to show while the person at the computer compares them with
+     * the code on their screen. Empty when the computer refused before asking anyone;
+     * [`wait`](Self::wait) then returns that refusal at once.
      */
-    func fingerprintHex()  -> String
+    func securityCode()  -> String
 
     /**
      * Blocks until the person answers (about a minute at most). Call off the main thread.
@@ -711,7 +713,7 @@ public protocol ComputerAccessRequestProtocol: AnyObject, Sendable {
 }
 /**
  * A question on a computer's screen. Ask with [`ComputerAccessRequest::ask`], show
- * [`ComputerAccessRequest::fingerprint_hex`] as the security code, then [`wait`](Self::wait).
+ * [`ComputerAccessRequest::security_code`] next to the computer's, then [`wait`](Self::wait).
  */
 open class ComputerAccessRequest: ComputerAccessRequestProtocol, @unchecked Sendable {
     fileprivate let handle: UInt64
@@ -791,12 +793,14 @@ open func cancel()  {try! rustCall() {
 }
 
     /**
-     * The computer's certificate fingerprint: the security code to compare, and the pin.
+     * Six digits ("123 456") to show while the person at the computer compares them with
+     * the code on their screen. Empty when the computer refused before asking anyone;
+     * [`wait`](Self::wait) then returns that refusal at once.
      */
-open func fingerprintHex() -> String  {
+open func securityCode() -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
         uniffiCallStatus in
-    uniffi_lumina_ffi_fn_method_computeraccessrequest_fingerprint_hex(
+    uniffi_lumina_ffi_fn_method_computeraccessrequest_security_code(
             self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
@@ -3383,7 +3387,8 @@ public struct LuminaAccessResult: Equatable, Hashable {
      */
     public var address: String
     /**
-     * SHA-256 of the computer's certificate, hex: its security code and its pin.
+     * SHA-256 of the computer's certificate, hex: the retained pairing pin.
+     * Approval compares the pending request's security code instead.
      */
     public var fingerprintHex: String
     public var credential: String?
@@ -3400,7 +3405,8 @@ public struct LuminaAccessResult: Equatable, Hashable {
          * host:port that answered.
          */address: String,
         /**
-         * SHA-256 of the computer's certificate, hex: its security code and its pin.
+         * SHA-256 of the computer's certificate, hex: the retained pairing pin.
+         * Approval compares the pending request's security code instead.
          */fingerprintHex: String, credential: String?, deviceId: String?, scopes: [String]) {
         self.granted = granted
         self.message = message
@@ -10792,7 +10798,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_lumina_ffi_checksum_method_computeraccessrequest_cancel() != 40884) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_method_computeraccessrequest_fingerprint_hex() != 31516) {
+    if (uniffi_lumina_ffi_checksum_method_computeraccessrequest_security_code() != 37412) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_method_computeraccessrequest_wait() != 39770) {

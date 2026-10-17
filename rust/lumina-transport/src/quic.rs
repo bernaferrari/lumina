@@ -331,13 +331,15 @@ impl QuicConnection {
         }
     }
 
-    /// Fresh channel-binding value for human verification, covering this TLS transcript.
-    pub fn access_verification_hex(&self) -> Result<String> {
+    /// TLS exporter value for this connection, one input to the "Ask to connect" security
+    /// code (`lumina_crypto::access_sas`). Never shown on its own: on its own it could be
+    /// ground by whoever chooses the last handshake value.
+    pub fn access_channel_binding(&self) -> Result<[u8; 32]> {
         let mut binding = [0u8; 32];
         self.connection
-            .export_keying_material(&mut binding, b"EXPORTER-Lumina-access-v2", b"host-approval")
+            .export_keying_material(&mut binding, b"EXPORTER-Lumina-access-sas-v1", b"")
             .map_err(|_| LuminaError::Auth("Could not verify this connection".into()))?;
-        Ok(binding.iter().map(|byte| format!("{byte:02x}")).collect())
+        Ok(binding)
     }
 
     pub fn remote_address(&self) -> SocketAddr {

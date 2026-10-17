@@ -34,7 +34,8 @@ The tag is cut by following the release commands in
   pointer with direct touch or an inertial trackpad.
 - **Pairing without an account.** Pair by scanning a QR code from inside the app,
   confirm a short security code on both devices, and reconnect with the saved
-  identity. Ask-to-connect lets the owner allow viewing only, or viewing and control.
+  identity. Ask-to-connect lets the owner allow viewing only, full control, or full
+  control with file transfer.
 - **File transfer and received files.** Move files and folders in an authenticated
   session; received files stay available after the session ends.
 - **Session tools.** Clipboard sync, screenshots and recordings, computer sound,
@@ -46,9 +47,16 @@ The tag is cut by following the release commands in
 
 ### Security
 
-- Approval compares a fresh TLS session binding on both devices. Certificate
-  pinning remains required after pairing.
-- Ask-to-connect is opt-in. Approval does not grant file access or administration.
+- Ask-to-connect approval compares a six-digit code. Both devices derive it with a
+  commit-then-reveal exchange that covers each side's TLS session, so an attacker in
+  the middle gets one guess per attempt and cannot grind codes offline. Older
+  devices are told to update and never receive a weaker prompt. Certificate pinning
+  remains required after pairing.
+- Ask-to-connect is opt-in, and every prompt defaults to Decline. Owners can allow
+  viewing, full control (keyboard, mouse and clipboard), or full control with file
+  transfer. Approval never grants app launch, theme, system controls, tunnels or
+  administration. Several devices can wait at once, with per-device limits, so one
+  noisy device cannot crowd out another.
 - File browsing and folder transfers exclude hidden configuration, credentials,
   application state and startup locations.
 - Host pairing records are encrypted, and existing identities migrate without being

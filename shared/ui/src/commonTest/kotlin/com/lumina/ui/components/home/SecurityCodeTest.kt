@@ -1,5 +1,6 @@
 package com.lumina.ui.components.home
 
+import com.lumina.ui.components.session.spokenSecurityCode
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -13,5 +14,11 @@ class SecurityCodeTest {
     @Test
     fun leadingZeroesRemainVisible() {
         assertEquals("0000 0000 0100 0000", formatFingerprint("0000000001" + "0".repeat(54)))
+    }
+
+    @Test
+    fun askToConnectCodeIsReadDigitByDigit() {
+        // The baseline vector in shared/test-vectors/access-sas.json, as the engine formats it.
+        assertEquals("0 7 5 7 8 0", spokenSecurityCode("075 780"))
     }
 }

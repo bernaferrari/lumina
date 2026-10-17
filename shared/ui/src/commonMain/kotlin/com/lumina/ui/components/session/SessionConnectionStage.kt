@@ -194,8 +194,8 @@ internal fun SessionConnectDialog(
 
 /**
  * A computer this device isn't paired with: ask the person there, like AnyDesk's accept
- * prompt but with no password to read out. Both screens show the same security code, so
- * nobody in between can pose as the computer.
+ * prompt but with no password to read out. Both screens show the same six-digit code, made
+ * fresh for this request by both sides, so nobody in between can pose as the computer.
  */
 @Composable
 private fun AskToConnectDialog(
@@ -274,7 +274,7 @@ private fun AskToConnectDialog(
             )
             val code = access?.code
             if (waiting && code != null) {
-                val securityCodeDescription = stringResource(Res.string.access_security_code, code.replace(" ", ""))
+                val securityCodeDescription = stringResource(Res.string.access_security_code, spokenSecurityCode(code))
                 Text(
                     code,
                     softWrap = false,
@@ -293,6 +293,9 @@ private fun AskToConnectDialog(
         }
     }
 }
+
+/** "123 456" → "1 2 3 4 5 6": screen readers read digits to compare, not one large number. */
+internal fun spokenSecurityCode(code: String): String = code.filter(Char::isDigit).toList().joinToString(" ")
 
 /** Initial connection stays over Home until the current stream has a picture to show. */
 @Composable

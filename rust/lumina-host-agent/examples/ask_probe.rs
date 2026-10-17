@@ -25,11 +25,11 @@ async fn main() {
             .await
             .expect("ask");
     println!(
-        "verification_hex={}",
+        "security_code={}",
         pending
-            .connection()
-            .access_verification_hex()
-            .expect("TLS binding")
+            .security_code
+            .as_deref()
+            .unwrap_or("(refused before asking)")
     );
     match pending.answer(std::time::Duration::from_secs(70)).await {
         Ok(outcome) => {

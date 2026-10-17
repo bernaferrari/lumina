@@ -18,7 +18,7 @@ actual suspend fun askComputerAccess(address: String, deviceName: String): Pendi
         throw IllegalStateException(error.say(), error)
     }
     object : PendingComputerAccess {
-        override val fingerprintHex: String = request.fingerprintHex()
+        override val securityCode: String? = request.securityCode().ifEmpty { null }
 
         override suspend fun answer(): AccessAnswer = withContext(Dispatchers.IO) {
             try {

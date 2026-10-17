@@ -18,9 +18,14 @@ data class AccessAnswer(
     override fun toString(): String = "AccessAnswer(granted=$granted, host=$hostName, credential=<redacted>)"
 }
 
-/** A question on the computer's screen. Show [fingerprintHex] as the security code meanwhile. */
+/** A question on the computer's screen. Show [securityCode] meanwhile. */
 interface PendingComputerAccess {
-    val fingerprintHex: String
+    /**
+     * Six digits ("123 456") the computer shows too, made fresh for this request by both
+     * sides together. Null when the computer turned the request down before asking anyone;
+     * [answer] then returns that refusal at once.
+     */
+    val securityCode: String?
 
     /** Suspends until the person answers, about a minute at most. */
     suspend fun answer(): AccessAnswer

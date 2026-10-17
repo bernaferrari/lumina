@@ -97,6 +97,9 @@ That adds:
   - while sharing, a large QR code to scan with Lumina on a phone, drawn natively
     in the theme's text colour; it appears as soon as the panel opens
   - one address to type instead (Tailscale if you have it), with a Copy button
+  - with `--ask-to-connect`, a device that asks: the name it gave (marked unverified),
+    its address, a six-digit code to match on the device, and Decline, View only,
+    Full control or Control + files. The cursor starts on Decline.
   - Keys: `j`/`k` move, Enter acts, `t` toggles sharing, `p` makes a new code, `c`
     copies the address, `l` copies the pairing link, `n` toggles nearby, `r`
     refreshes, Esc closes.

@@ -803,7 +803,7 @@ lumina-host-agent share pair</string>
     <string name="access_waiting">Waiting for %1$s</string>
     <string name="access_ask">Ask to connect?</string>
     <string name="access_reaching">Reaching %1$s.</string>
-    <string name="access_compare">Match this code on %1$s, then choose Allow.</string>
+    <string name="access_compare">Someone at %1$s should allow this only if it shows the same code.</string>
     <string name="access_not_paired">This device isn’t paired with %1$s yet. Ask, and someone there can let you in. Or scan the code in Lumina on that computer.</string>
     <string name="access_computer">the computer</string>
     <string name="access_security_code">Security code %1$s</string>

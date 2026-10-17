@@ -35,8 +35,11 @@ Item {
   property double _pairRequestedAtMs: 0
   property double _pairExpiresAtMs: 0
 
-  // A device asking to connect right now: {id, name, from, code, expiresMs}, or null.
+  // The device asking longest right now: {id, name, from, code, expiresMs}, or null.
+  // `name` is self-reported by the device and never verified.
   property var asking: null
+  // How many devices are waiting, including `asking`.
+  property int askingCount: 0
   property string _answeredQuestionId: ""
   property var _answerQuestion: null
   readonly property bool actionBusy: actionProcess.running
@@ -165,11 +168,13 @@ Item {
     }
   }
 
-  // Answers the device asking right now; allowing pairs it for good.
-  function answer(allow, viewOnly) {
+  // Answers the device asking right now: "decline", "view", "control" or "files".
+  // Anything but decline pairs it for good, with only the chosen permissions.
+  function answer(grant) {
     if (!installed || !asking || actionProcess.running) return
+    if (["decline", "view", "control", "files"].indexOf(grant) < 0) return
     var question = asking
-    if (!runAction([agent, "share", "answer", allow ? (viewOnly ? "view" : "allow") : "decline", "--request-id", question.id], allow ? "Letting " + question.name + " in…" : "")) return
+    if (!runAction([agent, "share", "answer", grant, "--request-id", question.id], grant !== "decline" ? "Letting " + question.name + " in…" : "")) return
     _answerQuestion = question
     _answeredQuestionId = question.id
     asking = null
@@ -204,6 +209,7 @@ Item {
       fingerprint = String(status.fingerprint || "")
       var question = status.asking && status.asking.id ? status.asking : null
       asking = question && question.id !== _answeredQuestionId ? question : null
+      askingCount = question ? Math.max(1, Number(status.askingCount || 1)) : 0
       lastError = ""
     } catch (e) {
       lastError = "Couldn’t read Lumina’s status"

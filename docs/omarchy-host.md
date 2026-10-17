@@ -135,10 +135,16 @@ pair it again to extend access. Turning a capability off removes it from effecti
 permissions for every device.
 
 Unpaired requests are off by default. With `--ask-to-connect` enabled, compare the
-same four groups of hexadecimal characters on both devices. The code comes from
-the current TLS session. **Decline** is the default; **View only** grants viewing,
-and **Allow control** grants viewing, input and clipboard. Neither choice grants
-files, administration or LAN tunnels.
+six-digit security code on both devices. Both sides create the code together for
+each request, and it covers the TLS session each side sees, so a mismatch means
+someone is in between. The device's name is shown in quotes because the device
+reports it and nobody verifies it. **Decline** is the default and the first choice.
+**View only** grants viewing. **Full control** grants viewing, input and
+clipboard. **Full control + files** also grants file transfer. No choice grants app
+launch, theme, system controls, administration or LAN tunnels. Up to three devices
+can wait at once, and the panel shows them one at a time. From a terminal, answer
+with `lumina-host-agent share answer decline|view|control|files`. See
+[Security](SECURITY.md#ask-to-connect-first-contact) for the protocol.
 
 File access needs its own grant. Hidden configuration, credentials, application
 state, startup folders and Lumina's sharing directory are protected, including
