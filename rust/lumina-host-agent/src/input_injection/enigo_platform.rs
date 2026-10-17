@@ -38,19 +38,26 @@ impl InputInjector {
         if enigo.text(text).is_ok() {
             return Ok(());
         }
-        let mut last_error = None;
+        // Key errors can name the typed character, so neither the log nor the
+        // returned error carries their detail.
+        let mut failed = 0usize;
         for ch in text.chars() {
             let key = match ch {
                 '\n' | '\r' => Key::Return,
                 '\t' => Key::Tab,
                 ch => Key::Unicode(ch),
             };
-            if let Err(error) = enigo.key(key, Direction::Click) {
-                warn!("native text key failed: {error}");
-                last_error = Some(error.to_string());
+            if enigo.key(key, Direction::Click).is_err() {
+                failed += 1;
             }
         }
-        last_error.map_or(Ok(()), |error| Err(io::Error::other(error)))
+        if failed == 0 {
+            return Ok(());
+        }
+        warn!("native text input failed for {failed} key(s)");
+        Err(io::Error::other(format!(
+            "native text input failed for {failed} key(s)"
+        )))
     }
 
     fn paste_shortcut(&mut self) -> io::Result<()> {

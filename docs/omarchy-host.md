@@ -34,8 +34,11 @@ lumina-omarchy check
 
 This explicit action asks for administrator approval and adds your desktop user
 to the dedicated `lumina-input` group for `/dev/uinput`. It does not grant access
-to physical input devices or silently broaden permissions. The readiness check
-reads prerequisites; verify actual clicks and typing in a remote session too.
+to physical input devices or silently broaden permissions. It does let any program
+running as your user create virtual keyboards and mice, even while Lumina is not
+running; read [the virtual input trade-off](../omarchy/README.md#virtual-input-permission-what-it-grants-and-why)
+before approving it. The readiness check reads prerequisites; verify actual clicks
+and typing in a remote session too.
 
 See [Omarchy setup](../omarchy/README.md) for menu installation, firewall rules
 and removal, and [release updates](updates.md) for automatic-update behavior.
@@ -46,9 +49,13 @@ and removal, and [release updates](updates.md) for automatic-update behavior.
 - **Menu:** Trigger › Share › Screen, and Setup › Lumina.
 - **Firewall:** UFW rules scoped to private networks and Tailscale when UFW is installed.
 
-`lumina-omarchy remove` removes the bar, menu entries and tagged firewall rules.
-It is not a full host/data uninstall; saved pairings remain. Do not delete sharing
-state unless you intend to forget every device.
+`lumina-omarchy remove` uninstalls Lumina: sharing and the update timer, every
+Lumina user service, the bar and menu entries, the host and updater, the source
+build, and `~/.config/lumina` including this computer's identity and paired devices.
+It lists what it deletes and asks first. `--keep-pairings` keeps the identity and
+paired devices; `--yes` skips the questions. Firewall rules and the virtual input
+permission need administrator approval and are asked about separately. See
+[Remove](../omarchy/README.md#remove).
 
 ## Desktop sharing from the app or command line
 
@@ -128,10 +135,16 @@ pair it again to extend access. Turning a capability off removes it from effecti
 permissions for every device.
 
 Unpaired requests are off by default. With `--ask-to-connect` enabled, compare the
-same four groups of hexadecimal characters on both devices. The code comes from
-the current TLS session. **Decline** is the default; **View only** grants viewing,
-and **Allow control** grants viewing, input and clipboard. Neither choice grants
-files, administration or LAN tunnels.
+six-digit security code on both devices. Both sides create the code together for
+each request, and it covers the TLS session each side sees, so a mismatch means
+someone is in between. The device's name is shown in quotes because the device
+reports it and nobody verifies it. **Decline** is the default and the first choice.
+**View only** grants viewing. **Full control** grants viewing, input and
+clipboard. **Full control + files** also grants file transfer. No choice grants app
+launch, theme, system controls, administration or LAN tunnels. Up to three devices
+can wait at once, and the panel shows them one at a time. From a terminal, answer
+with `lumina-host-agent share answer decline|view|control|files`. See
+[Security](SECURITY.md#ask-to-connect-first-contact) for the protocol.
 
 File access needs its own grant. Hidden configuration, credentials, application
 state, startup folders and Lumina's sharing directory are protected, including
@@ -171,8 +184,9 @@ It changes no firewall rules; `--probe` explicitly adds one bounded UDP send.
 ## Developer and compatibility paths
 
 Before public release, testers with repository access can opt into source
-installation. This downloads/builds the selected Git branch; it is not an
-acceptance test of a versioned archive:
+installation. This downloads and builds `LUMINA_REF` (a tag, branch or full
+commit; by default the newest `vX.Y.Z` tag, else `main`); it is not an acceptance
+test of a versioned archive:
 
 ```bash
 LUMINA_INSTALL_FROM_SOURCE=1 bash omarchy/install.sh
@@ -194,6 +208,16 @@ output discovery; it does not require XWayland or a monitor chooser. Generic
 Wayland uses a separate portal/PipeWire backend that needs compositor-specific
 consent and runtime validation. See the [native engine guide](native-cpu-engine.md)
 for implementations and historical measurements.
+
+A separate screen sized for the viewer (the companion's "screen for this device"
+and app mode) is created with Hyprland's classic `output create headless` and
+`keyword monitor` IPC commands. Hyprland releases configured in Lua (newer than
+0.55) have no supported equivalent wired in yet, so on those hosts the host
+refuses the request with "this Hyprland setup doesn't support creating a screen
+for this device yet" instead of sending commands it cannot verify. Workspace,
+focus and window controls already use the Lua dispatchers there. This is a
+deliberate limitation, not a fallback path: it changes only when the `hl.*`
+output API is implemented and tested on a Lua-configured host.
 
 Sunshine has separate pairing and interoperability requirements. The older
 `scripts/setup-omarchy.sh` companion service and standalone native CPU package

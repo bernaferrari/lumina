@@ -162,10 +162,11 @@ pub fn list_directory(requested_path: &str) -> DirListPayload {
         }
     };
 
+    let policy = RemoteFilePolicy::new(&home);
     let target = if requested_path.trim().is_empty() {
         home.clone()
     } else {
-        match resolve_safe_path(requested_path, &home) {
+        match policy.resolve(requested_path, RemoteAccess::Read) {
             Ok(path) => path,
             Err(error) => {
                 return DirListPayload {
@@ -195,10 +196,13 @@ pub fn list_directory(requested_path: &str) -> DirListPayload {
             .filter_map(|entry| {
                 let path = entry.path();
                 let name = entry.file_name().to_string_lossy().to_string();
+                // Hidden entries are never listed, and neither is anything the
+                // policy would refuse to open (including visible symlinks that
+                // lead into a protected or out-of-home location).
                 if name.starts_with('.') {
                     return None;
                 }
-                resolve_safe_path(path.to_str()?, &home).ok()?;
+                policy.resolve(path.to_str()?, RemoteAccess::Read).ok()?;
                 let metadata = entry.metadata().ok()?;
                 let is_dir = metadata.is_dir();
                 let size_bytes = if is_dir { 0 } else { metadata.len() };
@@ -238,61 +242,283 @@ pub fn list_directory(requested_path: &str) -> DirListPayload {
     }
 }
 
-pub fn resolve_safe_path(requested_path: &str, home: &Path) -> Result<PathBuf> {
-    let requested = PathBuf::from(requested_path);
-    if requested
-        .components()
-        .any(|component| matches!(component, Component::ParentDir))
-    {
-        return Err(LuminaError::Transport("path traversal denied".into()));
-    }
-
-    let canonical = if requested.is_absolute() {
-        requested.canonicalize().map_err(LuminaError::Io)?
-    } else {
-        home.join(&requested)
-            .canonicalize()
-            .map_err(LuminaError::Io)?
-    };
-
-    if !canonical.starts_with(home) {
-        return Err(LuminaError::Transport("path outside home directory".into()));
-    }
-    validate_remote_file_path(&canonical, home)?;
-    Ok(canonical)
+/// What a remote (viewer-initiated) file operation does with a host path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemoteAccess {
+    /// List or download.
+    Read,
+    /// Upload, create a folder, or otherwise place bytes on the host.
+    Write,
 }
 
-/// Remote transfer is for user documents, not credentials or system/app configuration.
-pub fn validate_remote_file_path(path: &Path, home: &Path) -> Result<()> {
-    let relative = path
-        .strip_prefix(home)
-        .map_err(|_| LuminaError::Transport("path outside home directory".into()))?;
-    if relative.components().any(|component| match component {
-        Component::Normal(name) => {
-            let name = name.to_string_lossy();
-            name.starts_with('.')
-                || matches!(
-                    name.to_ascii_lowercase().as_str(),
-                    "library" | "appdata" | "applications" | "startup"
-                )
-        }
-        _ => false,
-    }) {
-        return Err(LuminaError::Transport(
-            "Private files and application configuration cannot be transferred".into(),
-        ));
-    }
-    // A custom sharing directory can be located outside the usual hidden ~/.lumina root.
-    if let Some(sharing) = std::env::var_os("LUMINA_SHARING_DIR")
-        .and_then(|path| PathBuf::from(path).canonicalize().ok())
+/// Credential and secret stores, relative to home. Never readable or
+/// writable remotely, even if a future rule stopped denying hidden paths.
+const SECRET_STORES: &[&str] = &[
+    ".ssh",
+    ".gnupg",
+    ".pki",
+    ".local/share/keyrings",
+    ".password-store",
+    ".aws",
+    ".azure",
+    ".kube",
+    ".docker",
+    ".netrc",
+    ".git-credentials",
+    ".config/gh",
+    ".config/gcloud",
+    // Browser profiles (cookies, saved passwords, session tokens).
+    ".mozilla",
+    ".config/google-chrome",
+    ".config/chromium",
+    ".config/BraveSoftware",
+    ".config/microsoft-edge",
+    ".config/vivaldi",
+    // Flatpak and Snap app sandboxes hold per-app profiles; `snap` is visible.
+    ".var/app",
+    "snap",
+    "Library",
+];
+
+/// Lumina's own identity, trust, credential, and state directories under home.
+const LUMINA_STATE: &[&str] = &[
+    ".lumina",
+    ".luminaflex",
+    ".config/lumina",
+    ".local/share/lumina",
+    ".local/state/lumina",
+    ".cache/lumina",
+    "Library/Application Support/lumina",
+    "Library/Application Support/Lumina",
+];
+
+/// Locations that run code on login, shell start, or PATH lookup. Uploads
+/// may never create or replace anything here.
+const EXECUTION_LOCATIONS: &[&str] = &[
+    "bin",
+    ".local/bin",
+    ".config/autostart",
+    ".config/systemd",
+    ".config/environment.d",
+    ".config/hypr",
+    ".config/uwsm",
+    ".config/fish",
+    ".bashrc",
+    ".bash_profile",
+    ".bash_login",
+    ".profile",
+    ".zshrc",
+    ".zprofile",
+    ".zshenv",
+    ".zlogin",
+    ".xinitrc",
+    ".xprofile",
+    "Library/LaunchAgents",
+];
+
+/// Component names denied at any depth (case-insensitive): platform
+/// application-data and startup folders that are not dot-prefixed.
+const DENIED_COMPONENTS: &[&str] = &["library", "appdata", "applications", "startup"];
+
+static PROTECTED_HOST_PATHS: parking_lot::Mutex<Vec<PathBuf>> = parking_lot::Mutex::new(Vec::new());
+
+/// Register a host-configured private path (identity dir, trust store,
+/// audit log, credential files) so remote file operations refuse it even
+/// when an operator moved it somewhere visible such as `~/lumina-identity`.
+pub fn protect_host_path(path: impl AsRef<Path>) {
+    let path = path.as_ref();
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(path))
+            .unwrap_or_else(|_| path.to_path_buf())
+    };
+    let mut protected = PROTECTED_HOST_PATHS.lock();
+    for candidate in [absolute.canonicalize().ok(), Some(absolute)]
+        .into_iter()
+        .flatten()
     {
-        if path.starts_with(sharing) {
+        if !protected.contains(&candidate) {
+            protected.push(candidate);
+        }
+    }
+}
+
+/// Lumina state roots resolved for this platform and environment.
+fn lumina_state_roots() -> Vec<PathBuf> {
+    let mut roots: Vec<PathBuf> = [
+        dirs::config_dir(),
+        dirs::data_dir(),
+        dirs::data_local_dir(),
+        dirs::state_dir(),
+        dirs::cache_dir(),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|base| base.join("lumina"))
+    .collect();
+    // A custom sharing directory can be outside the usual hidden roots.
+    if let Some(sharing) = std::env::var_os("LUMINA_SHARING_DIR") {
+        roots.push(PathBuf::from(sharing));
+    }
+    roots.extend(PROTECTED_HOST_PATHS.lock().iter().cloned());
+    // An empty or relative root would match nothing meaningful (or, if empty,
+    // everything); only absolute roots participate.
+    roots.retain(|root| root.is_absolute());
+    let canonical: Vec<PathBuf> = roots
+        .iter()
+        .filter_map(|root| root.canonicalize().ok())
+        .collect();
+    roots.extend(canonical);
+    roots
+}
+
+/// Case-insensitive on macOS/Windows (their default filesystems are), exact
+/// elsewhere.
+fn component_eq(left: &std::ffi::OsStr, right: &std::ffi::OsStr) -> bool {
+    if cfg!(any(target_os = "macos", target_os = "windows")) {
+        left.to_string_lossy().to_lowercase() == right.to_string_lossy().to_lowercase()
+    } else {
+        left == right
+    }
+}
+
+fn path_has_prefix(path: &Path, prefix: &Path) -> bool {
+    let mut path = path.components();
+    for expected in prefix.components() {
+        match path.next() {
+            Some(actual) if component_eq(actual.as_os_str(), expected.as_os_str()) => {}
+            _ => return false,
+        }
+    }
+    true
+}
+
+/// The remote file policy for one operation. Roots are resolved once, so a
+/// directory listing does not re-resolve them for every entry.
+struct RemoteFilePolicy {
+    home: PathBuf,
+    canonical_home: PathBuf,
+    lumina_roots: Vec<PathBuf>,
+}
+
+impl RemoteFilePolicy {
+    fn new(home: &Path) -> Self {
+        Self {
+            home: home.to_path_buf(),
+            canonical_home: home.canonicalize().unwrap_or_else(|_| home.to_path_buf()),
+            lumina_roots: lumina_state_roots(),
+        }
+    }
+
+    fn relative<'a>(&self, path: &'a Path) -> Result<&'a Path> {
+        path.strip_prefix(&self.home)
+            .or_else(|_| path.strip_prefix(&self.canonical_home))
+            .map_err(|_| LuminaError::Transport("path outside home directory".into()))
+    }
+
+    fn resolve(&self, requested_path: &str, access: RemoteAccess) -> Result<PathBuf> {
+        let requested = PathBuf::from(requested_path);
+        if requested
+            .components()
+            .any(|component| matches!(component, Component::ParentDir))
+        {
+            return Err(LuminaError::Transport("path traversal denied".into()));
+        }
+        let canonical = if requested.is_absolute() {
+            requested.canonicalize().map_err(LuminaError::Io)?
+        } else {
+            self.canonical_home
+                .join(&requested)
+                .canonicalize()
+                .map_err(LuminaError::Io)?
+        };
+        if !canonical.starts_with(&self.canonical_home) {
+            return Err(LuminaError::Transport("path outside home directory".into()));
+        }
+        self.check(&canonical, access)?;
+        Ok(canonical)
+    }
+
+    fn check(&self, path: &Path, access: RemoteAccess) -> Result<()> {
+        let relative = self.relative(path)?;
+        let denied_component = relative.components().any(|component| match component {
+            Component::Normal(name) => {
+                let name = name.to_string_lossy();
+                name.starts_with('.') || DENIED_COMPONENTS.contains(&name.to_lowercase().as_str())
+            }
+            Component::CurDir => false,
+            _ => true,
+        });
+        if denied_component {
             return Err(LuminaError::Transport(
-                "Lumina's private sharing files cannot be transferred".into(),
+                "Private files and application configuration cannot be transferred".into(),
             ));
         }
+        let secret = SECRET_STORES
+            .iter()
+            .chain(LUMINA_STATE)
+            .any(|store| path_has_prefix(relative, Path::new(store)));
+        let lumina_private = self
+            .lumina_roots
+            .iter()
+            .any(|root| path_has_prefix(path, root));
+        if secret || lumina_private {
+            return Err(LuminaError::Transport(
+                "Lumina's private state and credential stores cannot be transferred".into(),
+            ));
+        }
+        if access == RemoteAccess::Write
+            && EXECUTION_LOCATIONS
+                .iter()
+                .any(|location| path_has_prefix(relative, Path::new(location)))
+        {
+            return Err(LuminaError::Transport(
+                "Uploads cannot target program or startup locations".into(),
+            ));
+        }
+        Ok(())
     }
-    Ok(())
+}
+
+/// Resolve a viewer-supplied path for reading (listing and downloads).
+pub fn resolve_safe_path(requested_path: &str, home: &Path) -> Result<PathBuf> {
+    resolve_safe_path_for(requested_path, home, RemoteAccess::Read)
+}
+
+/// Resolve a viewer-supplied path and apply the remote file policy to its
+/// canonical form. `..` is refused before resolution; symlinks are judged by
+/// where they actually lead, so a visible link into `~/.ssh` or out of home
+/// is refused exactly like the target itself.
+pub fn resolve_safe_path_for(
+    requested_path: &str,
+    home: &Path,
+    access: RemoteAccess,
+) -> Result<PathBuf> {
+    RemoteFilePolicy::new(home).resolve(requested_path, access)
+}
+
+/// The strict (write) policy. Folder transfers and upload targets use it.
+pub fn validate_remote_file_path(path: &Path, home: &Path) -> Result<()> {
+    validate_remote_access(path, home, RemoteAccess::Write)
+}
+
+/// Remote transfer is for user documents, not credentials or system/app
+/// configuration. Denied for every access:
+/// * anything outside home, and any `..` component;
+/// * any hidden (dot-prefixed) component — dotfiles, `~/.config`, `~/.local`,
+///   and the hidden secret stores;
+/// * Lumina's own state (identity, trust store, credential keys, sharing
+///   state) wherever it is configured, well-known secret stores, and browser
+///   profiles — listed explicitly so they stay denied independently of the
+///   hidden-path rule;
+/// * platform application-data/startup folders (`Library`, `AppData`, …).
+///
+/// Writes are additionally refused in program and login-startup locations
+/// (`~/bin`, `~/.local/bin`, autostart, systemd units, shell rc files, …).
+pub fn validate_remote_access(path: &Path, home: &Path, access: RemoteAccess) -> Result<()> {
+    RemoteFilePolicy::new(home).check(path, access)
 }
 
 /// Resolve a download target and open it in one step.
@@ -361,14 +587,14 @@ pub fn validate_upload_destination(directory: &Path, file_name: &str) -> Result<
 pub fn resolve_upload_directory(requested_path: Option<&str>) -> Result<PathBuf> {
     let home = home_directory().ok_or_else(|| LuminaError::Transport("home unavailable".into()))?;
     let dest = match requested_path {
-        Some(path) if !path.trim().is_empty() => resolve_safe_path(path, &home)?,
-        _ => home.join("Downloads"),
+        Some(path) if !path.trim().is_empty() => path.to_owned(),
+        _ => home
+            .join("Downloads")
+            .to_str()
+            .ok_or_else(|| LuminaError::Transport("Invalid upload directory".into()))?
+            .to_owned(),
     };
-    let dest = resolve_safe_path(
-        dest.to_str()
-            .ok_or_else(|| LuminaError::Transport("Invalid upload directory".into()))?,
-        &home,
-    )?;
+    let dest = resolve_safe_path_for(&dest, &home, RemoteAccess::Write)?;
     if !dest.is_dir() {
         return Err(LuminaError::Transport(
             "upload destination is not a directory".into(),
@@ -439,6 +665,201 @@ mod tests {
         fs::create_dir_all(home.join("Downloads")).unwrap();
         fs::write(home.join("Downloads/photo.txt"), b"share").unwrap();
         assert!(resolve_safe_path("Downloads/photo.txt", &home).is_ok());
+    }
+
+    fn touch(home: &Path, relative: &str) -> PathBuf {
+        let path = home.join(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, b"private").unwrap();
+        path
+    }
+
+    #[test]
+    fn lumina_state_and_secret_stores_are_denied_for_every_access() {
+        let root = scratch_dir("deny-classes");
+        let _guard = RemoveOnDrop(root.clone());
+        let home = root.canonicalize().unwrap();
+        for relative in [
+            // Lumina's own identity, trust store, credential key, state.
+            ".config/lumina/sharing/identity/host-key.der",
+            ".config/lumina/sharing/identity/device-trust.json",
+            ".lumina/credential.key",
+            ".local/share/lumina/trust-keys/store.key",
+            ".local/state/lumina/state.json",
+            // Well-known secret stores.
+            ".ssh/authorized_keys",
+            ".gnupg/private-keys-v1.d/key",
+            ".local/share/keyrings/login.keyring",
+            ".password-store/bank.gpg",
+            ".aws/credentials",
+            ".kube/config",
+            ".docker/config.json",
+            ".netrc",
+            // Browser profiles, including the visible snap sandbox.
+            ".mozilla/firefox/profile/logins.json",
+            ".config/google-chrome/Default/Cookies",
+            "snap/chromium/common/chromium/Default/Login Data",
+            "Library/Keychains/login.keychain-db",
+        ] {
+            let path = touch(&home, relative);
+            for access in [RemoteAccess::Read, RemoteAccess::Write] {
+                assert!(
+                    resolve_safe_path_for(path.to_str().unwrap(), &home, access).is_err(),
+                    "{relative} must be denied for {access:?}"
+                );
+                assert!(
+                    validate_remote_access(&path, &home, access).is_err(),
+                    "{relative} must be denied for {access:?} without resolution"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn writes_are_denied_in_code_execution_locations() {
+        let root = scratch_dir("deny-exec");
+        let _guard = RemoveOnDrop(root.clone());
+        let home = root.canonicalize().unwrap();
+        for relative in [
+            "bin/ls",
+            ".local/bin/tool",
+            ".config/autostart/run.desktop",
+            ".config/systemd/user/evil.service",
+            ".config/hypr/hyprland.conf",
+            ".bashrc",
+            ".zshrc",
+            ".profile",
+        ] {
+            let path = touch(&home, relative);
+            assert!(
+                validate_remote_access(&path, &home, RemoteAccess::Write).is_err(),
+                "{relative} must not be writable"
+            );
+            let directory = path.parent().unwrap();
+            assert!(
+                resolve_safe_path_for(directory.to_str().unwrap(), &home, RemoteAccess::Write)
+                    .is_err()
+                    || directory == home,
+                "{relative}'s directory must not accept uploads"
+            );
+        }
+        // ~/bin is visible: it may be browsed and read, never written.
+        let tool = home.join("bin/ls");
+        assert!(resolve_safe_path_for(tool.to_str().unwrap(), &home, RemoteAccess::Read).is_ok());
+        assert!(resolve_safe_path_for("bin", &home, RemoteAccess::Write).is_err());
+    }
+
+    #[test]
+    fn visible_documents_and_downloads_remain_readable_and_writable() {
+        let root = scratch_dir("allow");
+        let _guard = RemoveOnDrop(root.clone());
+        let home = root.canonicalize().unwrap();
+        for relative in ["Documents/report.pdf", "Downloads/photo.jpg", "notes.txt"] {
+            let path = touch(&home, relative);
+            for access in [RemoteAccess::Read, RemoteAccess::Write] {
+                assert_eq!(
+                    resolve_safe_path_for(relative, &home, access).unwrap(),
+                    path,
+                    "{relative} {access:?}"
+                );
+            }
+        }
+        assert!(resolve_safe_path_for("Documents", &home, RemoteAccess::Write).is_ok());
+        assert!(validate_remote_access(
+            &home.join("Downloads/new.txt"),
+            &home,
+            RemoteAccess::Write
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn host_configured_private_paths_are_denied_even_when_visible() {
+        let root = scratch_dir("registered");
+        let _guard = RemoveOnDrop(root.clone());
+        let home = root.canonicalize().unwrap();
+        let key = touch(&home, "lumina-identity/host-key.der");
+        touch(&home, "lumina-identity-public/readme.txt");
+        assert!(resolve_safe_path(key.to_str().unwrap(), &home).is_ok());
+        protect_host_path(home.join("lumina-identity"));
+        assert!(resolve_safe_path(key.to_str().unwrap(), &home).is_err());
+        assert!(resolve_safe_path("lumina-identity", &home).is_err());
+        // Prefix matching is per component, not per character.
+        assert!(resolve_safe_path("lumina-identity-public/readme.txt", &home).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn visible_symlinks_into_protected_locations_are_refused() {
+        use std::os::unix::fs::symlink;
+
+        let root = scratch_dir("symlink-protected");
+        let _guard = RemoveOnDrop(root.clone());
+        let home = root.canonicalize().unwrap();
+        let secret = touch(&home, ".ssh/id_ed25519");
+        let state = touch(&home, ".config/lumina/sharing/identity/device-trust.json");
+        fs::create_dir_all(home.join("Documents")).unwrap();
+        symlink(&secret, home.join("Documents/key.txt")).unwrap();
+        symlink(home.join(".config/lumina"), home.join("Documents/lumina")).unwrap();
+        symlink(
+            home.join(".config/autostart"),
+            home.join("Documents/autostart"),
+        )
+        .unwrap();
+        fs::create_dir_all(home.join(".config/autostart")).unwrap();
+        for (link, access) in [
+            ("Documents/key.txt", RemoteAccess::Read),
+            ("Documents/lumina", RemoteAccess::Read),
+            ("Documents/autostart", RemoteAccess::Write),
+        ] {
+            assert!(
+                resolve_safe_path_for(link, &home, access).is_err(),
+                "{link} must be refused for {access:?}"
+            );
+        }
+        assert!(
+            resolve_safe_path_for(
+                home.join("Documents/lumina/sharing/identity/device-trust.json")
+                    .to_str()
+                    .unwrap(),
+                &home,
+                RemoteAccess::Read
+            )
+            .is_err(),
+            "{state:?} must not be reachable through a visible link"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn listings_omit_hidden_and_protected_entries() {
+        use std::os::unix::fs::symlink;
+
+        let Some((dir, _guard)) = home_scratch("listing") else {
+            return;
+        };
+        fs::write(dir.join("visible.txt"), b"ok").unwrap();
+        fs::write(dir.join(".hidden"), b"no").unwrap();
+        fs::create_dir_all(dir.join(".config")).unwrap();
+        fs::create_dir_all(dir.join("Pictures")).unwrap();
+        let home = home_directory().unwrap();
+        // A visible name that leads into a hidden secret store.
+        fs::create_dir_all(dir.join(".ssh")).unwrap();
+        symlink(dir.join(".ssh"), dir.join("keys")).unwrap();
+        let listing = list_directory(dir.to_str().unwrap());
+        assert!(listing.error.is_none(), "{:?}", listing.error);
+        let names: Vec<_> = listing
+            .entries
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect();
+        assert_eq!(names, ["Pictures", "visible.txt"], "home={home:?}");
+        // The home listing never contains dot entries either.
+        let home_listing = list_directory("");
+        assert!(home_listing
+            .entries
+            .iter()
+            .all(|entry| !entry.name.starts_with('.')));
     }
 
     #[test]

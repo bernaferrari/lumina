@@ -78,6 +78,10 @@ mod companion_channel_tests;
 #[path = "quic_authentication_tests.rs"]
 mod quic_authentication_tests;
 
+#[cfg(test)]
+#[path = "quic_listener_tests.rs"]
+mod quic_listener_tests;
+
 #[derive(Debug, Clone)]
 pub struct QuicConfig {
     pub bind_addr: SocketAddr,
@@ -119,11 +123,19 @@ impl QuicConfig {
     }
 }
 
+/// TLS handshakes run concurrently; this bounds how many may be in flight.
+const MAX_PENDING_HANDSHAKES: usize = 64;
+/// One source (IPv4 address or IPv6 /64) may hold this many of them.
+pub const MAX_HANDSHAKES_PER_SOURCE: usize = 8;
+/// A handshake that has not completed by then is abandoned.
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
+
 pub struct QuicServer {
     endpoint: Endpoint,
     identity: SelfSigned,
     video_datagrams: bool,
     handshakes: tokio::sync::Mutex<tokio::task::JoinSet<Result<QuicConnection>>>,
+    handshake_budget: crate::source_budget::SourceBudget,
     diagnostics: Option<Arc<crate::quic_diagnostics::EndpointProbe>>,
 }
 
@@ -144,6 +156,10 @@ impl QuicServer {
             identity,
             video_datagrams: config.experimental_video_datagrams,
             handshakes: tokio::sync::Mutex::new(tokio::task::JoinSet::new()),
+            handshake_budget: crate::source_budget::SourceBudget::new(
+                MAX_PENDING_HANDSHAKES,
+                MAX_HANDSHAKES_PER_SOURCE,
+            ),
             diagnostics,
         })
     }
@@ -171,16 +187,33 @@ impl QuicServer {
         let mut pending = self.handshakes.lock().await;
         loop {
             tokio::select! {
-                incoming = self.endpoint.accept(), if pending.len() < 64 => {
+                incoming = self.endpoint.accept(), if pending.len() < MAX_PENDING_HANDSHAKES => {
                     let incoming = incoming.ok_or_else(|| LuminaError::Transport("server endpoint closed".into()))?;
+                    // Stateless Retry first: no handshake state is created for
+                    // a source address until the peer proves it can receive
+                    // there, so spoofed Initials cannot fill the budget and the
+                    // per-source cap below counts real addresses.
+                    if !incoming.remote_address_validated() && incoming.may_retry() {
+                        let _ = incoming.retry();
+                        continue;
+                    }
+                    let permit = match self.handshake_budget.try_acquire(incoming.remote_address().ip()) {
+                        Ok(permit) => permit,
+                        Err(_) => {
+                            tracing::warn!("refusing QUIC handshake from {}: too many in flight", incoming.remote_address());
+                            incoming.refuse();
+                            continue;
+                        }
+                    };
                     let diagnostics = self.diagnostics.clone();
                     let video_datagrams = self.video_datagrams;
                     pending.spawn(async move {
+                        let _permit = permit;
                         let (connecting, probe) = match diagnostics {
                             Some(probe) => { let (connecting, pending) = probe.bind(|| incoming.accept()); (connecting, Some(pending)) }
                             None => (incoming.accept(), None),
                         };
-                        let connection = tokio::time::timeout(Duration::from_secs(5), connecting.map_err(|error| LuminaError::Transport(error.to_string()))?)
+                        let connection = tokio::time::timeout(HANDSHAKE_TIMEOUT, connecting.map_err(|error| LuminaError::Transport(error.to_string()))?)
                             .await.map_err(|_| LuminaError::Transport("TLS handshake timed out".into()))?
                             .map_err(|error| LuminaError::Transport(error.to_string()))?;
                         let diagnostics = probe.and_then(|pending| pending.connected(&connection));
@@ -298,13 +331,15 @@ impl QuicConnection {
         }
     }
 
-    /// Fresh channel-binding value for human verification, covering this TLS transcript.
-    pub fn access_verification_hex(&self) -> Result<String> {
+    /// TLS exporter value for this connection, one input to the "Ask to connect" security
+    /// code (`lumina_crypto::access_sas`). Never shown on its own: on its own it could be
+    /// ground by whoever chooses the last handshake value.
+    pub fn access_channel_binding(&self) -> Result<[u8; 32]> {
         let mut binding = [0u8; 32];
         self.connection
-            .export_keying_material(&mut binding, b"EXPORTER-Lumina-access-v2", b"host-approval")
+            .export_keying_material(&mut binding, b"EXPORTER-Lumina-access-sas-v1", b"")
             .map_err(|_| LuminaError::Auth("Could not verify this connection".into()))?;
-        Ok(binding.iter().map(|byte| format!("{byte:02x}")).collect())
+        Ok(binding)
     }
 
     pub fn remote_address(&self) -> SocketAddr {
@@ -460,10 +495,18 @@ enum VideoMedia {
     },
 }
 
+/// Longest one reliable video packet write may wait on peer flow control.
+/// A viewer that stops reading would otherwise park the host's video pump
+/// (and with it the session and its viewer slot) for as long as the QUIC
+/// connection stays alive. Generous enough for a large keyframe on a slow
+/// link; on expiry the video stream is reset and the send fails.
+pub const VIDEO_WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+
 pub struct VideoStream {
     media: VideoMedia,
     connection: Connection,
     frame_rate: u32,
+    write_timeout: Duration,
     trace_owner: u64,
     diagnostics: Option<Arc<crate::quic_diagnostics::ConnectionProbe>>,
 }
@@ -538,6 +581,7 @@ impl VideoStream {
             media,
             connection: connection.connection.clone(),
             frame_rate: 60,
+            write_timeout: VIDEO_WRITE_TIMEOUT,
             trace_owner,
             diagnostics: connection.diagnostics.clone(),
         })
@@ -580,6 +624,11 @@ impl VideoStream {
         {
             sender.retry_keyframe_recovery();
         }
+    }
+
+    /// Override [`VIDEO_WRITE_TIMEOUT`] for this stream.
+    pub fn set_write_timeout(&mut self, timeout: Duration) {
+        self.write_timeout = timeout;
     }
 
     pub fn set_frame_rate(&mut self, fps: u32) {
@@ -679,7 +728,21 @@ impl VideoStream {
             }
             VideoMedia::Reliable { send, feedback, .. } => {
                 let span = Span::start(Stage::VideoWrite, self.trace_owner, packet.timestamp_us);
-                let result = send.write_all(&packet.encode()).await;
+                let result =
+                    match time::timeout(self.write_timeout, send.write_all(&packet.encode())).await
+                    {
+                        Ok(result) => result.map_err(|error| error.to_string()),
+                        Err(_) => {
+                            // A partially written packet cannot be resumed: reset
+                            // the stream so the viewer observes a terminal error
+                            // instead of a truncated record.
+                            let _ = send.reset(1u32.into());
+                            Err(format!(
+                                "video write stalled for over {:?}: the viewer stopped reading",
+                                self.write_timeout
+                            ))
+                        }
+                    };
                 if span.exceeds(Duration::from_millis(40)) {
                     trace_connection_snapshot(&self.connection, self.trace_owner);
                 }
@@ -696,7 +759,7 @@ impl VideoStream {
                         0,
                     ],
                 );
-                result.map_err(|error| LuminaError::Transport(error.to_string()))?;
+                result.map_err(LuminaError::Transport)?;
                 if !matches!(feedback, crate::video_receipts::Feedback::Disabled) {
                     feedback.sender()?.sent()?;
                 }
@@ -1563,15 +1626,30 @@ impl ControlRecvHalf {
 ///
 /// Each dialed target is bridged in its own task so one slow or stalled target
 /// cannot block tunneling for the rest of the session.
-pub async fn run_tunnel_acceptor(connection: QuicConnection) {
+///
+/// `authorize` is consulted for every stream before its header is read or a
+/// socket is dialed: a session whose tunnel grant is revoked mid-session can
+/// no longer open new tunnels. Refused streams are stopped/reset.
+pub async fn run_tunnel_acceptor<F>(connection: QuicConnection, authorize: F)
+where
+    F: Fn() -> bool + Send + 'static,
+{
+    /// Application error code for a refused tunnel stream.
+    const TUNNEL_REFUSED: u32 = 0x4c55_5401;
     loop {
-        let (send, mut recv) = match connection.accept_bi_stream().await {
+        let (mut send, mut recv) = match connection.accept_bi_stream().await {
             Ok(pair) => pair,
             Err(error) => {
                 tracing::debug!("tunnel accept_bi ended: {error}");
                 break;
             }
         };
+        if !authorize() {
+            tracing::warn!("tunnel stream refused: this device has no tunnel grant");
+            let _ = recv.stop(TUNNEL_REFUSED.into());
+            let _ = send.reset(TUNNEL_REFUSED.into());
+            continue;
+        }
         let target = match lumina_core::tunnel::read_tunnel_header(&mut recv).await {
             Ok(target) => target,
             Err(error) => {
@@ -1602,6 +1680,79 @@ async fn bridge_tunnel((host, port): (String, u16), mut send: SendStream, mut re
     tokio::select! {
         _ = &mut upstream => {}
         _ = &mut downstream => {}
+    }
+}
+
+#[cfg(test)]
+mod tunnel_authorization_tests {
+    use super::*;
+    use std::sync::atomic::AtomicBool;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    async fn pair() -> (QuicServer, QuicConnection, QuicConnection) {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let config = QuicConfig {
+            bind_addr: "127.0.0.1:0".parse().unwrap(),
+            ..QuicConfig::default()
+        };
+        let server = QuicServer::new(config.clone()).unwrap();
+        let client = QuicClient::with_trusted_cert(config, &server.identity().cert()).unwrap();
+        let (host, viewer) = tokio::join!(
+            server.accept(),
+            client.connect(server.local_addr().unwrap())
+        );
+        (server, host.unwrap(), viewer.unwrap())
+    }
+
+    /// Open a tunnel stream to `target` and report whether bytes round-trip.
+    async fn tunnel_echoes(viewer: &QuicConnection, target: SocketAddr) -> bool {
+        let Ok((mut send, mut recv)) = viewer.open_bi_stream().await else {
+            return false;
+        };
+        let header = lumina_core::tunnel::encode_tunnel_header("127.0.0.1", target.port());
+        if send.write_all(&header).await.is_err() || send.write_all(b"ping").await.is_err() {
+            return false;
+        }
+        let mut reply = [0u8; 4];
+        matches!(
+            time::timeout(Duration::from_secs(2), recv.read_exact(&mut reply)).await,
+            Ok(Ok(_))
+        ) && &reply == b"ping"
+    }
+
+    #[tokio::test]
+    async fn every_tunnel_open_is_checked_against_the_live_grant() {
+        let echo = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let target = echo.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = echo.accept().await {
+                tokio::spawn(async move {
+                    let mut buffer = [0u8; 4];
+                    if socket.read_exact(&mut buffer).await.is_ok() {
+                        let _ = socket.write_all(&buffer).await;
+                    }
+                });
+            }
+        });
+        let (_server, host, viewer) = pair().await;
+        let granted = Arc::new(AtomicBool::new(true));
+        let grant = granted.clone();
+        tokio::spawn(run_tunnel_acceptor(host, move || {
+            grant.load(Ordering::SeqCst)
+        }));
+
+        assert!(tunnel_echoes(&viewer, target).await, "granted tunnel works");
+        // Revoking the grant refuses the very next open on the same session.
+        granted.store(false, Ordering::SeqCst);
+        assert!(
+            !tunnel_echoes(&viewer, target).await,
+            "revoked grant must refuse"
+        );
+        granted.store(true, Ordering::SeqCst);
+        assert!(
+            tunnel_echoes(&viewer, target).await,
+            "acceptor keeps serving"
+        );
     }
 }
 
@@ -1673,6 +1824,61 @@ mod outbound_tests {
                 .unwrap()
                 .is_err(),
             "peer must observe terminal reset rather than malformed record reuse"
+        );
+    }
+
+    #[tokio::test]
+    async fn reliable_video_write_to_a_viewer_that_stopped_reading_times_out() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let server = QuicServer::new(QuicConfig {
+            bind_addr: "127.0.0.1:0".parse().unwrap(),
+            ..QuicConfig::default()
+        })
+        .unwrap();
+        // Tiny viewer receive credit: the packet below can never be buffered.
+        let mut transport = tls::transport_config(false, 30_000);
+        Arc::get_mut(&mut transport)
+            .unwrap()
+            .stream_receive_window(1024u32.into())
+            .receive_window(2048u32.into());
+        let address = server.local_addr().unwrap();
+        let mut endpoint = quinn::Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
+        endpoint.set_default_client_config(
+            tls::client_config_from_cert_with_transport(&server.identity().cert(), transport)
+                .unwrap(),
+        );
+        let (host, viewer) = tokio::join!(
+            server.accept(),
+            endpoint.connect(address, "lumina.local").unwrap()
+        );
+        let host = host.unwrap();
+        // The viewer keeps its connection alive but never reads video.
+        let _viewer = viewer.unwrap();
+        let mut video = host.open_video_stream().await.unwrap();
+        video.set_write_timeout(Duration::from_millis(200));
+        let started = std::time::Instant::now();
+        let result = time::timeout(
+            Duration::from_secs(5),
+            video.send_packet(&VideoPacket {
+                timestamp_us: 1,
+                width: 16,
+                height: 16,
+                keyframe: true,
+                encrypted: false,
+                payload: vec![7; 256 * 1024],
+            }),
+        )
+        .await
+        .expect("a stalled video write must not hang past its write timeout");
+        let error = result.expect_err("stalled write must fail");
+        assert!(
+            error.to_string().contains("stopped reading"),
+            "unexpected error: {error}"
+        );
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(
+            !host.is_closed(),
+            "the timeout fails the video stream, not the whole connection"
         );
     }
 

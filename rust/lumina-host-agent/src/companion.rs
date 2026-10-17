@@ -1913,7 +1913,8 @@ fn parse_display_target(target: &str) -> Result<DisplayTarget, String> {
 }
 
 /// IPC commands that create (when missing) and size the client output.
-/// TODO: Lua-configured Hyprland needs the `hl.*` equivalents of `output`/`keyword monitor`.
+/// Classic IPC only: `run_ipc_commands` refuses these on Lua-configured
+/// Hyprland (a documented limitation in docs/omarchy-host.md).
 fn virtual_display_commands(target: DisplayTarget, exists: bool) -> Vec<String> {
     let mut commands = Vec::new();
     if !exists {

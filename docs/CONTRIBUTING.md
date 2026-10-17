@@ -60,8 +60,8 @@ git clone https://github.com/bernaferrari/lumina && cd lumina
 ./gradlew :app:desktop:packageDmg          # desktop installer (Msi / Deb too)
 ./scripts/build-rust-mobile.sh             # Android JNI + iOS XCFramework + Swift bindings
 ./gradlew :app:android:assembleDebug       # Android APK
-docker compose up --build                  # relay (HTTP :8080 · QUIC :4433)
-./scripts/demo-web.sh                      # web viewer → http://127.0.0.1:8080
+docker compose -f deploy/compose.yml up --build  # relay (HTTP :8080 · QUIC :4433)
+./scripts/demo-web.sh                      # web viewer → open the URL the gateway prints
 ```
 
 ### iOS application
@@ -100,7 +100,7 @@ repository's iOS shell.
 `lumina-ffi` is the Rust↔Kotlin bridge — keep `lib.rs` a thin index (logic lives in the right `lumina-*` crate or Kotlin `shared` module). Regenerate after changing any `#[uniffi::export]` surface:
 
 ```bash
-./scripts/bindgen-kotlin.sh    # → shared/engine/generated/uniffi  (debug dylib)
+./scripts/bindgen-kotlin.sh    # → shared/engine/generated/uniffi/desktop  (debug dylib; Android: build-rust-mobile.sh → …/android)
 ./scripts/build-rust-mobile.sh # also emits Swift bindings + the iOS XCFramework
 ```
 
@@ -133,6 +133,68 @@ make rust-prune-light # remove only incremental and dSYM caches
 # After assembling, verify the APK contains the Lumina and JNA runtimes
 ./scripts/check-android-apk.sh
 ```
+
+### End-to-end session loop
+
+`rust/lumina-host-agent/tests/e2e_session_loop.rs` runs the whole session on one
+machine, with no display or input devices: it pairs through
+`lumina-host-agent --export-pairing`, starts the real host binary, connects the
+real native viewer engine (`lumina-ffi`, the API the Kotlin apps call), checks that
+decoded AV1 frames carry the host's picture, sends pointer, keyboard, scroll and
+text input and checks that the host received exactly those events, then
+disconnects. It runs this twice against a host that admits one viewer, so a slot
+that disconnect fails to release breaks the second run.
+
+Two test-only seams stand in for a desktop. Both exist only with the
+`e2e-test-hooks` feature, which no shipping build enables:
+`--source test-pattern` streams synthetic frames
+(`lumina_capture::TestPatternBackend`), and `--test-input-log PATH` records
+injected input as JSON lines instead of sending it to the OS.
+
+```bash
+cd rust
+cargo test -p lumina-host-agent --features e2e-test-hooks --test e2e_session_loop
+```
+
+CI runs it in the `e2e` job. Real-desktop coverage (Hyprland capture, uinput,
+pixels changing in response to input) stays in the opt-in
+`NativeVisualInputAcceptanceTest` (`shared/engine/src/desktopTest`), which needs
+`LUMINA_ACCEPTANCE_*` to point at a disposable Linux host.
+
+### Fuzzing
+
+`rust/fuzz` holds [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) targets for
+every parser of bytes a peer, relay client or VNC server controls. It is its own
+Cargo workspace, so product builds never compile it. It needs a nightly toolchain
+and `cargo install cargo-fuzz`; CI's `fuzz` job runs each target for 40 seconds.
+
+```bash
+cd rust
+cargo +nightly fuzz list
+cargo +nightly fuzz run -a control-message -- -max_total_time=60
+# Reproduce or shrink a finding written to fuzz/artifacts/<target>/
+cargo +nightly fuzz run -a control-message fuzz/artifacts/control-message/crash-<hash>
+cargo +nightly fuzz tmin -a control-message fuzz/artifacts/control-message/crash-<hash>
+```
+
+Always pass `-a` (debug assertions): integer overflow becomes a finding, and the
+relay's password hashing stays cheap. Small hand-made seeds live in
+`fuzz/corpus/<target>/seed-*`; the fuzzer adds further inputs there, which Git
+ignores. Fix each crash in the owning crate and add a regression unit test there.
+
+| Target | Untrusted input |
+|--------|-----------------|
+| `control-message` | `LMNC` control frames, the post-AEAD record decode with bounded inflate, every typed payload parser |
+| `e2ee-record` | AEAD records under a fixed key (a modified record must never open), encrypted video packets, handshake frames |
+| `video-packet` | `LMN1` video headers and `LMF1` WebRTC fragment reassembly |
+| `video-datagram` | `LVF1` datagram geometry, Reed-Solomon repair and expiry (lossy round trips must repair exactly) |
+| `access-request` | Ask to connect commit/reveal (kinds 58-60) and decisions; honest exchanges must agree on the code |
+| `companion-request` | Companion requests, control-lease payloads, icon addresses and responses |
+| `input-wire` | `MSG_INPUT` JSON against `lumina_core::input_wire` and the host shape check |
+| `file-transfer` | Transfer start/chunk/list/download payloads; created names stay one path component, resolved paths stay in home |
+| `relay-request` | Request sequences through the relay router, plus its base32/TOTP, proxy CIDR and header parsers |
+| `vnc-rfb` | A hostile RFB server: banner, security types (VNC, ARD), ServerInit and every server message |
+| `vnc-gateway` | The VNC gateway's browser connect/authenticate JSON and Origin, the destination's RFB banner, and the SSRF address classification (IPv4-mapped and NAT64 forms judged by their IPv4 address) |
 
 ## Code style
 

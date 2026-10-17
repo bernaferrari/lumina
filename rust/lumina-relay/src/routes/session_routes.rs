@@ -12,13 +12,16 @@ use crate::state::{
     TransferActionRequest, TransferIncomingQuery, TransferRequest, TransferSessionRequest,
     RATE_MAX_CONNECT, RATE_MAX_DEFAULT, SESSION_HISTORY_DEFAULT_LIMIT,
 };
+use crate::store::TransferRecord;
 use crate::util::{
-    bearer_token, client_ip, constant_time_eq, device_online, device_token_matches,
-    ice_servers_for_user, now_epoch, promote_queued_viewer, rate_limited, relay_endpoint,
-    resolve_authed_device, validate_session_token,
+    bearer_token, client_ip, constant_time_eq, device_online, device_token_matches, forget_session,
+    ice_servers_for_user, now_epoch, persist_session, promote_queued_viewer, rate_limited,
+    relay_endpoint, reserve_session, resolve_authed_device, validate_session_token,
 };
 
-use super::PeerAddr;
+use super::{
+    check_session_token, db, record_auth_failure, refuse_exhausted_auth, try_or_respond, PeerAddr,
+};
 
 /// `POST /v1/sessions` — **deprecated** alias for opening a viewer session.
 ///
@@ -30,12 +33,9 @@ pub(in crate::routes) async fn create_session(
     peer: PeerAddr,
     Json(body): Json<CreateSessionRequest>,
 ) -> impl IntoResponse {
-    if rate_limited(&state, &client_ip(&headers, peer.0), RATE_MAX_CONNECT) {
-        return (
-            StatusCode::TOO_MANY_REQUESTS,
-            Json(json!({ "error": "rate limit exceeded" })),
-        )
-            .into_response();
+    let ip = client_ip(&headers, peer.0);
+    if rate_limited(&state, &ip, RATE_MAX_CONNECT) {
+        return super::too_many_requests();
     }
     // Password is required. Accept either `password` (preferred) or a legacy
     // body that only had hostId — the latter is always unauthorized now.
@@ -47,7 +47,8 @@ pub(in crate::routes) async fn create_session(
         )
             .into_response();
     }
-    let Some(device) = state.store.get_device(&body.host_id) else {
+    let host_id = body.host_id.clone();
+    let Some(device) = db!(state, |s| s.store.get_device(&host_id)) else {
         return (
             StatusCode::UNAUTHORIZED,
             Json(json!({ "error": "invalid device credentials" })),
@@ -55,7 +56,9 @@ pub(in crate::routes) async fn create_session(
             .into_response();
     };
     if device.password_hash.is_empty()
-        || !verify_password_off_thread(password.to_owned(), device.password_hash.clone()).await
+        || !try_or_respond!(
+            verify_password_off_thread(password.to_owned(), device.password_hash.clone()).await
+        )
     {
         return (
             StatusCode::UNAUTHORIZED,
@@ -72,25 +75,15 @@ pub(in crate::routes) async fn create_session(
     }
     let session_id = uuid::Uuid::new_v4().to_string();
     let token = uuid::Uuid::new_v4().to_string();
-    {
-        let mut e = state.ephemeral.write();
-        e.session_transports
-            .insert(session_id.clone(), "WEBRTC".into());
-        e.sessions.insert(session_id.clone(), device.id.clone());
-        e.session_tokens.insert(session_id.clone(), token.clone());
-        e.session_activity.insert(session_id.clone(), now_epoch());
-        e.session_created.insert(session_id.clone(), now_epoch());
-    }
-    state
-        .store
-        .insert_session(&session_id, &device.id, &token, "WEBRTC", now_epoch());
-    super::record_session_log(
-        &state,
-        &device.id,
+    reserve_session(
+        &mut state.ephemeral.write(),
         &session_id,
+        &device.id,
+        &token,
         "WEBRTC",
-        &client_ip(&headers, peer.0),
+        now_epoch(),
     );
+    try_or_respond!(persist_session(&state, &session_id, &device.id, &token, "WEBRTC", &ip).await);
     let relay_endpoint = relay_endpoint(&headers, peer.0, &state.public_scheme);
     (
         StatusCode::OK,
@@ -118,34 +111,46 @@ pub(in crate::routes) async fn get_session(
     Path(id): Path<String>,
     Query(query): Query<crate::state::AuthQuery>,
 ) -> impl IntoResponse {
-    if rate_limited(&state, &client_ip(&headers, peer.0), RATE_MAX_DEFAULT) {
-        return (
-            StatusCode::TOO_MANY_REQUESTS,
-            Json(json!({ "error": "rate limit exceeded" })),
-        )
-            .into_response();
+    let ip = client_ip(&headers, peer.0);
+    if rate_limited(&state, &ip, RATE_MAX_DEFAULT) {
+        return super::too_many_requests();
     }
-    let authed_via_session =
-        bearer_token(&headers).is_some_and(|tok| validate_session_token(&state, &id, tok));
-    let e = state.ephemeral.read();
-    let Some(device_id) = e.sessions.get(&id).cloned() else {
+    // Session OR device-owner credential: failures are charged only when
+    // neither kind matched, so device-token callers are never penalized.
+    if let Err(refusal) = refuse_exhausted_auth(&state, &ip) {
+        return refusal;
+    }
+    let token = bearer_token(&headers).unwrap_or_default();
+    let authed_via_session = try_or_respond!(validate_session_token(&state, &id, token).await);
+    let Some(device_id) = state.ephemeral.read().sessions.get(&id).cloned() else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let authed_via_device = resolve_authed_device(
-        &state,
-        query.device_id.as_deref(),
-        query.session_id.as_deref(),
-        bearer_token(&headers),
-    )
-    .is_some_and(|caller_device_id| caller_device_id == device_id);
+    let authed_via_device = !authed_via_session
+        && try_or_respond!(
+            resolve_authed_device(
+                &state,
+                query.device_id.as_deref(),
+                query.session_id.as_deref(),
+                bearer_token(&headers),
+            )
+            .await
+        )
+        .is_some_and(|caller_device_id| caller_device_id == device_id);
     if !authed_via_session && !authed_via_device {
+        record_auth_failure(&state, &ip);
         return (
             StatusCode::UNAUTHORIZED,
             Json(json!({ "error": "authentication required" })),
         )
             .into_response();
     }
-    let transport = e.session_transports.get(&id).cloned().unwrap_or_default();
+    let transport = state
+        .ephemeral
+        .read()
+        .session_transports
+        .get(&id)
+        .cloned()
+        .unwrap_or_default();
     // Deliberately omit the bearer token — possession was proven by the
     // Authorization header on this request.
     (
@@ -176,11 +181,14 @@ pub(in crate::routes) async fn session_history(
         )
             .into_response();
     }
-    let Some(device_id) = resolve_authed_device(
-        &state,
-        query.device_id.as_deref(),
-        query.session_id.as_deref(),
-        bearer_token(&headers),
+    let Some(device_id) = try_or_respond!(
+        resolve_authed_device(
+            &state,
+            query.device_id.as_deref(),
+            query.session_id.as_deref(),
+            bearer_token(&headers),
+        )
+        .await
     ) else {
         return (
             StatusCode::UNAUTHORIZED,
@@ -193,27 +201,27 @@ pub(in crate::routes) async fn session_history(
         .limit
         .unwrap_or(SESSION_HISTORY_DEFAULT_LIMIT)
         .min(SESSION_HISTORY_DEFAULT_LIMIT);
-    let sessions: Vec<Value> = state
+    let sessions: Vec<Value> = db!(state, |s| s
         .store
-        .recent_session_logs_for_device(&device_id, limit)
-        .iter()
-        .map(|entry| {
-            let ended = entry.ended_at.unwrap_or(now);
-            json!({
-                "timestamp": entry.timestamp,
-                "deviceId": entry.device_id,
-                "viewerIpHash": entry.viewer_ip_hash,
-                "sessionId": entry.session_id,
-                "transport": entry.transport,
-                "startedAt": entry.started_at,
-                "endedAt": entry.ended_at,
-                "durationSec": (ended - entry.started_at).max(0.0),
-                "active": entry.ended_at.is_none(),
-                "notes": entry.notes,
-                "tags": entry.tags,
-            })
+        .recent_session_logs_for_device(&device_id, limit))
+    .iter()
+    .map(|entry| {
+        let ended = entry.ended_at.unwrap_or(now);
+        json!({
+            "timestamp": entry.timestamp,
+            "deviceId": entry.device_id,
+            "viewerIpHash": entry.viewer_ip_hash,
+            "sessionId": entry.session_id,
+            "transport": entry.transport,
+            "startedAt": entry.started_at,
+            "endedAt": entry.ended_at,
+            "durationSec": (ended - entry.started_at).max(0.0),
+            "active": entry.ended_at.is_none(),
+            "notes": entry.notes,
+            "tags": entry.tags,
         })
-        .collect();
+    })
+    .collect();
     Json(json!({ "sessions": sessions, "count": sessions.len() })).into_response()
 }
 
@@ -221,17 +229,29 @@ pub(in crate::routes) async fn session_history(
 /// for a session. Authenticated by the owning device's bearer `token`.
 pub(in crate::routes) async fn update_session_notes(
     State(state): State<AppState>,
+    headers: HeaderMap,
+    peer: PeerAddr,
     Path(id): Path<String>,
     Json(body): Json<NotesUpdateRequest>,
 ) -> impl IntoResponse {
-    let Some(entry) = state.store.find_session_log(&id) else {
+    if rate_limited(&state, &client_ip(&headers, peer.0), RATE_MAX_DEFAULT) {
+        return super::too_many_requests();
+    }
+    let lookup = id.clone();
+    let found = db!(state, |s| {
+        let Some(entry) = s.store.find_session_log(&lookup)? else {
+            return Ok(None);
+        };
+        Ok(Some((entry.clone(), s.store.get_device(&entry.device_id)?)))
+    });
+    let Some((_entry, device)) = found else {
         return (
             StatusCode::NOT_FOUND,
             Json(json!({ "error": "session not found" })),
         )
             .into_response();
     };
-    let Some(device) = state.store.get_device(&entry.device_id) else {
+    let Some(device) = device else {
         return (
             StatusCode::NOT_FOUND,
             Json(json!({ "error": "device not found" })),
@@ -245,18 +265,24 @@ pub(in crate::routes) async fn update_session_notes(
         )
             .into_response();
     }
-    let updated =
-        state
+    let lookup = id.clone();
+    let (notes, tags) = (body.notes.clone(), body.tags.clone());
+    let fresh = db!(state, |s| {
+        if !s
             .store
-            .update_session_notes(&id, body.notes.as_deref(), body.tags.as_deref());
-    if !updated {
+            .update_session_notes(&lookup, notes.as_deref(), tags.as_deref())?
+        {
+            return Ok(None);
+        }
+        s.store.find_session_log(&lookup)
+    });
+    if fresh.is_none() {
         return (
             StatusCode::NOT_FOUND,
             Json(json!({ "error": "session not found" })),
         )
             .into_response();
     }
-    let fresh = state.store.find_session_log(&id);
     (
         StatusCode::OK,
         Json(json!({
@@ -273,9 +299,9 @@ pub(in crate::routes) async fn update_session_notes(
 /// `POST /v1/sessions/{id}/transfer` — hand the active session `{id}` off to
 /// another viewer device. Authenticated by the current viewer's session
 /// `token`. The current session stays alive; a fresh relay session is minted
-/// for the host so the host's pending-session poll surfaces the incoming
-/// handoff (`MSG_VIEWER_WAITING`). The target discovers the transfer via
-/// [`transfer_incoming`] and accepts/declines it.
+/// for the host and appears in the host's pending-session poll like any other
+/// connection. The target discovers the transfer via [`transfer_incoming`]
+/// and accepts/declines it.
 pub(in crate::routes) async fn transfer_session(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -283,15 +309,16 @@ pub(in crate::routes) async fn transfer_session(
     Path(id): Path<String>,
     Json(body): Json<TransferSessionRequest>,
 ) -> impl IntoResponse {
-    if rate_limited(&state, &client_ip(&headers, peer.0), RATE_MAX_DEFAULT) {
-        return (
-            StatusCode::TOO_MANY_REQUESTS,
-            Json(json!({ "error": "rate limit exceeded" })),
-        )
-            .into_response();
+    let ip = client_ip(&headers, peer.0);
+    if rate_limited(&state, &ip, RATE_MAX_DEFAULT) {
+        return super::too_many_requests();
     }
     // Auth: the caller must hold the bearer token for the session being transferred.
-    if body.token.trim().is_empty() || !validate_session_token(&state, &id, &body.token) {
+    let authorized = match check_session_token(&state, &ip, &id, body.token.trim()).await {
+        Ok(authorized) => authorized,
+        Err(refusal) => return refusal,
+    };
+    if !authorized {
         return (
             StatusCode::UNAUTHORIZED,
             Json(json!({ "error": "invalid session token" })),
@@ -308,8 +335,8 @@ pub(in crate::routes) async fn transfer_session(
             .into_response();
     };
     // The target must be a registered device (another operator/viewer).
-    if body.target_device_id.trim().is_empty() || !state.store.device_exists(&body.target_device_id)
-    {
+    let target = body.target_device_id.clone();
+    if body.target_device_id.trim().is_empty() || !db!(state, |s| s.store.device_exists(&target)) {
         return (
             StatusCode::NOT_FOUND,
             Json(json!({ "error": "target device not found" })),
@@ -338,14 +365,14 @@ pub(in crate::routes) async fn transfer_session(
         .unwrap_or_else(|| "WEBRTC".into());
     {
         let mut e = state.ephemeral.write();
-        e.session_transports
-            .insert(new_session_id.clone(), agreed.clone());
-        e.sessions
-            .insert(new_session_id.clone(), host_device_id.clone());
-        e.session_tokens
-            .insert(new_session_id.clone(), new_token.clone());
-        e.session_activity.insert(new_session_id.clone(), now);
-        e.session_created.insert(new_session_id.clone(), now);
+        reserve_session(
+            &mut e,
+            &new_session_id,
+            &host_device_id,
+            &new_token,
+            &agreed,
+            now,
+        );
         e.pending_transfers.insert(
             transfer_id.clone(),
             TransferRequest {
@@ -360,17 +387,7 @@ pub(in crate::routes) async fn transfer_session(
             },
         );
     }
-    state
-        .store
-        .insert_session(&new_session_id, &host_device_id, &new_token, &agreed, now);
-    super::record_session_log(
-        &state,
-        &host_device_id,
-        &new_session_id,
-        &agreed,
-        &client_ip(&headers, peer.0),
-    );
-    state.store.record_transfer(&crate::store::TransferRecord {
+    let record = TransferRecord {
         transfer_id: transfer_id.clone(),
         session_id: id.clone(),
         from_device: host_device_id.clone(),
@@ -380,7 +397,37 @@ pub(in crate::routes) async fn transfer_session(
         created_at: now,
         new_session_id: new_session_id.clone(),
         new_session_token: new_token.clone(),
-    });
+    };
+    let persisted = match persist_session(
+        &state,
+        &new_session_id,
+        &host_device_id,
+        &new_token,
+        &agreed,
+        &ip,
+    )
+    .await
+    {
+        Ok(()) => state.db(move |s| s.store.record_transfer(&record)).await,
+        Err(error) => Err(error),
+    };
+    if let Err(error) = persisted {
+        // Roll back the handoff so the target never sees a transfer whose
+        // durable record does not exist.
+        {
+            let mut e = state.ephemeral.write();
+            forget_session(&mut e, &new_session_id);
+            e.pending_transfers.remove(&transfer_id);
+        }
+        let ended = new_session_id.clone();
+        if let Err(cleanup) = state
+            .db(move |s| s.store.end_session(&ended, now_epoch()))
+            .await
+        {
+            tracing::error!("failed to end rolled-back transfer session: {cleanup}");
+        }
+        return error.into_response();
+    }
     tracing::info!(
         "session {} transferred by host {} to device {} (transfer {} → new session {})",
         id,
@@ -413,13 +460,10 @@ pub(in crate::routes) async fn transfer_incoming(
     Query(query): Query<TransferIncomingQuery>,
 ) -> impl IntoResponse {
     if rate_limited(&state, &client_ip(&headers, peer.0), RATE_MAX_DEFAULT) {
-        return (
-            StatusCode::TOO_MANY_REQUESTS,
-            Json(json!({ "error": "rate limit exceeded" })),
-        )
-            .into_response();
+        return super::too_many_requests();
     }
-    let Some(device) = state.store.get_device(&query.device_id) else {
+    let lookup = query.device_id.clone();
+    let Some(device) = db!(state, |s| s.store.get_device(&lookup)) else {
         return (
             StatusCode::UNAUTHORIZED,
             Json(json!({ "error": "invalid device token" })),
@@ -445,10 +489,9 @@ pub(in crate::routes) async fn transfer_incoming(
         .collect();
     let known: std::collections::HashSet<String> =
         incoming.iter().map(|req| req.transfer_id.clone()).collect();
+    let lookup = query.device_id.clone();
     incoming.extend(
-        state
-            .store
-            .pending_transfers_for(&query.device_id)
+        db!(state, |s| s.store.pending_transfers_for(&lookup))
             .into_iter()
             .filter(|row| !known.contains(&row.transfer_id))
             .map(transfer_request_from_record),
@@ -463,47 +506,52 @@ pub(in crate::routes) async fn transfer_incoming(
 
 /// Resolve a pending transfer by id, verifying the caller is the target device.
 /// Returns the transfer (cloned) on success, or an error response.
-fn load_transfer_for_target(
+#[allow(clippy::result_large_err)] // axum responses are the natural refusal type here.
+async fn load_transfer_for_target(
     state: &AppState,
     transfer_id: &str,
     token: &str,
-) -> Result<TransferRequest, (StatusCode, Value)> {
-    let req = state
+) -> Result<TransferRequest, axum::response::Response> {
+    let not_found =
+        |error: &str| (StatusCode::NOT_FOUND, Json(json!({ "error": error }))).into_response();
+    let cached = state
         .ephemeral
         .read()
         .pending_transfers
         .get(transfer_id)
-        .cloned()
-        .or_else(|| {
+        .cloned();
+    let req = match cached {
+        Some(req) => Some(req),
+        None => {
             // Rehydrate from the durable ledger if the ephemeral copy was evicted.
+            let lookup = transfer_id.to_string();
             state
-                .store
-                .get_transfer(transfer_id)
+                .db(move |s| s.store.get_transfer(&lookup))
+                .await
+                .map_err(IntoResponse::into_response)?
                 .map(transfer_request_from_record)
-        });
+        }
+    };
     let Some(req) = req else {
-        return Err((
-            StatusCode::NOT_FOUND,
-            json!({ "error": "transfer not found" }),
-        ));
+        return Err(not_found("transfer not found"));
     };
     if req.to_device_id.is_empty() {
-        return Err((
-            StatusCode::NOT_FOUND,
-            json!({ "error": "transfer not found" }),
-        ));
+        return Err(not_found("transfer not found"));
     }
-    let Some(device) = state.store.get_device(&req.to_device_id) else {
-        return Err((
-            StatusCode::NOT_FOUND,
-            json!({ "error": "target device not found" }),
-        ));
+    let target = req.to_device_id.clone();
+    let Some(device) = state
+        .db(move |s| s.store.get_device(&target))
+        .await
+        .map_err(IntoResponse::into_response)?
+    else {
+        return Err(not_found("target device not found"));
     };
     if !device_token_matches(&device.token, token) {
         return Err((
             StatusCode::UNAUTHORIZED,
-            json!({ "error": "invalid device token" }),
-        ));
+            Json(json!({ "error": "invalid device token" })),
+        )
+            .into_response());
     }
     Ok(req)
 }
@@ -517,9 +565,9 @@ pub(in crate::routes) async fn accept_transfer(
     Path(transfer_id): Path<String>,
     Json(body): Json<TransferActionRequest>,
 ) -> impl IntoResponse {
-    let req = match load_transfer_for_target(&state, &transfer_id, &body.token) {
+    let req = match load_transfer_for_target(&state, &transfer_id, &body.token).await {
         Ok(req) => req,
-        Err((status, body)) => return (status, Json(body)).into_response(),
+        Err(response) => return response,
     };
     let session_id = req.new_session_id.clone();
     let token = req.new_session_token.clone().unwrap_or_default();
@@ -530,7 +578,11 @@ pub(in crate::routes) async fn accept_transfer(
         )
             .into_response();
     }
-    if !state.store.update_transfer_status(&transfer_id, "accepted") {
+    let lookup = transfer_id.clone();
+    if !db!(state, |s| s
+        .store
+        .update_transfer_status(&lookup, "accepted"))
+    {
         return (
             StatusCode::CONFLICT,
             Json(json!({ "error": "transfer is no longer pending" })),
@@ -568,11 +620,15 @@ pub(in crate::routes) async fn decline_transfer(
     Path(transfer_id): Path<String>,
     Json(body): Json<TransferActionRequest>,
 ) -> impl IntoResponse {
-    let req = match load_transfer_for_target(&state, &transfer_id, &body.token) {
+    let req = match load_transfer_for_target(&state, &transfer_id, &body.token).await {
         Ok(req) => req,
-        Err((status, body)) => return (status, Json(body)).into_response(),
+        Err(response) => return response,
     };
-    if !state.store.update_transfer_status(&transfer_id, "declined") {
+    let lookup = transfer_id.clone();
+    if !db!(state, |s| s
+        .store
+        .update_transfer_status(&lookup, "declined"))
+    {
         return (
             StatusCode::CONFLICT,
             Json(json!({ "error": "transfer is no longer pending" })),
@@ -581,14 +637,9 @@ pub(in crate::routes) async fn decline_transfer(
     }
     // Tear down the phantom session minted for this handoff.
     if !req.new_session_id.is_empty() {
-        let mut e = state.ephemeral.write();
-        e.sessions.remove(&req.new_session_id);
-        e.session_tokens.remove(&req.new_session_id);
-        e.session_activity.remove(&req.new_session_id);
-        e.session_created.remove(&req.new_session_id);
-        e.signaled_sessions.remove(&req.new_session_id);
-        e.session_transports.remove(&req.new_session_id);
-        state.store.end_session(&req.new_session_id, now_epoch());
+        forget_session(&mut state.ephemeral.write(), &req.new_session_id);
+        let ended = req.new_session_id.clone();
+        db!(state, |s| s.store.end_session(&ended, now_epoch()));
     }
     state
         .ephemeral
@@ -619,9 +670,15 @@ pub(in crate::routes) async fn decline_transfer(
 /// already-ended session still returns 200.
 pub(in crate::routes) async fn close_session(
     State(state): State<AppState>,
+    headers: HeaderMap,
+    peer: PeerAddr,
     Path(id): Path<String>,
     Json(body): Json<CloseSessionRequest>,
 ) -> impl IntoResponse {
+    let ip = client_ip(&headers, peer.0);
+    if rate_limited(&state, &ip, RATE_MAX_DEFAULT) {
+        return super::too_many_requests();
+    }
     let supplied = body.token.trim().to_string();
     if supplied.is_empty() {
         return (
@@ -632,7 +689,8 @@ pub(in crate::routes) async fn close_session(
     }
     // Owning device: ephemeral hot index first, durable ledger second (the
     // row survives restarts and keeps close idempotent after rehydration).
-    let record = state.store.get_session(&id);
+    let lookup = id.clone();
+    let record = db!(state, |s| s.store.get_session(&lookup));
     let device_id = state
         .ephemeral
         .read()
@@ -650,15 +708,21 @@ pub(in crate::routes) async fn close_session(
     // Viewer token; the durable arm keeps an already-ended session's close
     // idempotent for the viewer too (the ephemeral cache was already torn
     // down by the first close).
-    let viewer_ok = validate_session_token(&state, &id, &supplied)
+    // Viewer OR device-owner token: failures are charged only when neither
+    // matched, so owner closes are never counted against the source.
+    if let Err(refusal) = refuse_exhausted_auth(&state, &ip) {
+        return refusal;
+    }
+    let viewer_ok = try_or_respond!(validate_session_token(&state, &id, &supplied).await)
         || record.as_ref().is_some_and(|row| {
             row.ended_at.is_some() && constant_time_eq(row.token.as_bytes(), supplied.as_bytes())
         });
-    let device_ok = state
-        .store
-        .get_device(&device_id)
-        .is_some_and(|device| device_token_matches(&device.token, &supplied));
+    let owner = device_id.clone();
+    let device_ok = !viewer_ok
+        && db!(state, |s| s.store.get_device(&owner))
+            .is_some_and(|device| device_token_matches(&device.token, &supplied));
     if !viewer_ok && !device_ok {
+        record_auth_failure(&state, &ip);
         return (
             StatusCode::UNAUTHORIZED,
             Json(json!({ "error": "invalid session or device token" })),
@@ -666,33 +730,28 @@ pub(in crate::routes) async fn close_session(
             .into_response();
     }
     let now = now_epoch();
-    {
-        // Close the session across every ephemeral map in one transactional
-        // write, then finalize the durable store outside any in-memory lock.
-        let mut e = state.ephemeral.write();
-        e.sessions.remove(&id);
-        e.session_tokens.remove(&id);
-        e.session_transports.remove(&id);
-        e.session_activity.remove(&id);
-        e.session_created.remove(&id);
-        e.signaled_sessions.remove(&id);
-        e.session_e2ee_secrets.remove(&id);
-    }
-    state.store.end_session(&id, now);
-    state
-        .store
-        .finalize_session_logs(std::slice::from_ref(&id), now);
-    // Promote the next queued viewer when this was the device's last session
-    // (multi-viewer fan-out keeps the others alive).
-    let still_active = state
-        .ephemeral
-        .read()
-        .sessions
-        .values()
-        .any(|dev| dev == &device_id);
-    if !still_active {
-        promote_queued_viewer(&state, &device_id);
-    }
+    // Close the session across every ephemeral map in one transactional
+    // write, then finalize the durable store outside any in-memory lock and
+    // promote the next queued viewer when this was the device's last session
+    // (multi-viewer fan-out keeps the others alive). A failed durable write is
+    // reported (5xx) instead of claiming a close that would revert on restart.
+    forget_session(&mut state.ephemeral.write(), &id);
+    let (closed, owner) = (id.clone(), device_id.clone());
+    db!(state, |s| {
+        s.store.end_session(&closed, now)?;
+        s.store
+            .finalize_session_logs(std::slice::from_ref(&closed), now)?;
+        let still_active = s
+            .ephemeral
+            .read()
+            .sessions
+            .values()
+            .any(|dev| dev == &owner);
+        if !still_active {
+            promote_queued_viewer(s, &owner)?;
+        }
+        Ok(())
+    });
     tracing::info!(
         "session {} closed by {}",
         id,

@@ -18,7 +18,10 @@ Boundary seams:
 - `:host-agent` is a dependency of `:app:desktop` only; `shared/ui` consumes it through the `DesktopHostLauncher` interface, installed by the desktop entry point at startup.
 - `shared:connectivity` business logic (discovery scans, onboarding journeys) is engine-free; only its `Rust*` FFI adapters and `SunshineAddComputerFailureClassifier` may import `com.lumina.engine`.
 
-### Session surface (`:shared:ui` viewmodel/session/)
+### Session surface (`:shared:ui` `viewmodel/` and `viewmodel/session/`)
+
+`SessionViewModel` and `SessionEngineObserver` live in `viewmodel/`; the
+controllers they delegate to live in `viewmodel/session/`.
 
 | Type | Responsibility |
 |------|----------------|
@@ -30,7 +33,9 @@ Boundary seams:
 | `SessionRemoteIo` | Finder listing, file transfer, clipboard send |
 | `SessionEngineObserver` | Frame/metrics/clipboard/file event pumps |
 
-### Home surface (`viewmodel/home/`)
+### Home surface (`viewmodel/` and `viewmodel/home/`)
+
+`HomeViewModel` lives in `viewmodel/`; its coordinators live in `viewmodel/home/`.
 
 | Type | Responsibility |
 |------|----------------|
@@ -71,17 +76,19 @@ Crates are split by concern (`lumina-capture`, `encode`, `transport`, `vnc`, `rd
 | `control_api.rs` | input/clipboard/collab/audio |
 | `file_api.rs` | remote FS + transfers |
 | `pumps.rs` | frame/metrics/control receive loops |
-| `webrtc_stubs.rs` / `vpx_decode.rs` | feature-gated paths |
+| `webrtc_transport.rs` / `vpx_decode.rs` / `presentation.rs` | feature-gated paths (`webrtc`, `mobile-vpx-decode`/`software-decode`) |
 | `host.rs`, `vnc.rs`, `rdp.rs`, `moq_transport.rs`, … | protocol backends |
 
 ### `lumina-relay`
 
 | Module | Responsibility |
 |--------|----------------|
-| `main.rs` | Process entry + TLS bind |
+| `main.rs` | Process entry; wires the `lumina_relay` library crate (`lib.rs`) |
+| `server.rs` | Listener hardening: connection caps, timeouts, TLS bind |
+| `rate_limit.rs` | Per-network rate-limit buckets (IPv6 /64, IPv4-mapped as IPv4) |
 | `state.rs` | `AppState`, ephemeral maps, request DTOs |
 | `auth.rs` | scrypt password hashing, device IDs, TOTP |
-| `util.rs` | ICE, rate limit, trusted proxies, token compare, eviction |
+| `util.rs` | ICE/TURN, client IP and trusted proxies, token compare, session helpers |
 | `store.rs` | SQLite device/session/support-code/history ledger |
 | `sso.rs` / `sso_store.rs` | OIDC RP + group ACL bindings |
 | `routes.rs` | Router wiring + CORS + shared helpers |
@@ -103,7 +110,7 @@ Crates are split by concern (`lumina-capture`, `encode`, `transport`, `vnc`, `rd
 
 ## Quality gates
 
-`./scripts/ship.sh` runs web unit tests, Rust clippy/tests, and Kotlin desktop/Android compile + tests.
+`./scripts/ship.sh` runs web unit tests, the Rust build, fmt/clippy/cargo-deny/tests, ktlint, and Kotlin desktop/Android tests plus an Android debug assemble. `make test` runs the same checks without the Rust build and Android assemble.
 
 ## Characterization tests (session / home connect)
 

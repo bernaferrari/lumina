@@ -12,11 +12,12 @@ use crate::util::{
     relay_endpoint, resolve_authed_device, split_ice_urls, turn_shared_secret,
 };
 
-use super::PeerAddr;
+use super::{try_or_respond, PeerAddr};
 
 /// `GET /health` — minimal liveness probe.
-pub(in crate::routes) async fn health(State(state): State<AppState>) -> Json<Value> {
-    Json(json!({ "ok": true, "web_root": state.web_root }))
+pub(in crate::routes) async fn health(State(_state): State<AppState>) -> Json<Value> {
+    // Liveness only: do not disclose filesystem layout to anonymous callers.
+    Json(json!({ "ok": true }))
 }
 
 /// `GET /v1/bootstrap` — connection bootstrap config (relay URL + ICE servers).
@@ -35,11 +36,14 @@ pub(in crate::routes) async fn relay_bootstrap(
             .into_response();
     }
     // Never hand TURN credentials (or any bootstrap config) to anonymous callers.
-    let Some(authed_device) = resolve_authed_device(
-        &state,
-        query.device_id.as_deref(),
-        query.session_id.as_deref(),
-        bearer_token(&headers),
+    let Some(authed_device) = try_or_respond!(
+        resolve_authed_device(
+            &state,
+            query.device_id.as_deref(),
+            query.session_id.as_deref(),
+            bearer_token(&headers),
+        )
+        .await
     ) else {
         return (
             StatusCode::UNAUTHORIZED,

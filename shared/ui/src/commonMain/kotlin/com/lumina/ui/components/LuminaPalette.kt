@@ -3,6 +3,7 @@ package com.lumina.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -53,12 +55,20 @@ internal fun LuminaPaletteFrame(
 ) {
     Dialog(onDismissRequest = onDismiss, properties = remember { DialogProperties(usePlatformDefaultWidth = false) }) {
         Box(
-            Modifier.fillMaxSize().clickable(interactionSource = null, indication = null, onClick = onDismiss),
+            Modifier.fillMaxSize().clickable(
+                interactionSource = null,
+                indication = null,
+                onClickLabel = stringResource(Res.string.close),
+                role = Role.Button,
+                onClick = onDismiss,
+            ),
             contentAlignment = Alignment.TopCenter,
         ) {
             Surface(
                 Modifier.padding(top = 72.dp, start = 16.dp, end = 16.dp).widthIn(max = 620.dp).fillMaxWidth()
-                    .clickable(interactionSource = null, indication = null) { }
+                    // Taps inside the palette must not reach the dismissing backdrop. A
+                    // gesture detector, not a clickable: the panel is not a button.
+                    .pointerInput(Unit) { detectTapGestures { } }
                     .onPreviewKeyEvent(onKeyEvent),
                 shape = RoundedCornerShape(4.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,

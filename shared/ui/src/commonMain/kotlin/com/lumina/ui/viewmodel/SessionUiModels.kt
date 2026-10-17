@@ -105,10 +105,6 @@ data class SessionDisplayState(
     val availableViewportPresets: List<ViewportPreset> = ViewportPreset.defaults,
     /** Bilinear filtering when scaling the stream to the viewer window. */
     val smoothScaling: Boolean = true,
-    /** Pinch-zoom scale for tablet viewport (1 = fit). */
-    val viewportZoom: Float = 1f,
-    val viewportPanX: Float = 0f,
-    val viewportPanY: Float = 0f,
 )
 
 /** Clipboard sync, file transfers and the remote file browser. */
@@ -231,7 +227,7 @@ sealed interface SessionSideEffect {
 /** "Ask to connect": what the connect dialog shows while the computer's person decides. */
 data class AccessAskUi(
     val hostName: String,
-    /** The computer's security code, once it identified itself; null while reaching it. */
+    /** Six digits ("123 456") both screens show for this request; null while reaching it. */
     val code: String? = null,
     /** Set when the answer was no, or the computer couldn't be reached. */
     val error: String? = null,

@@ -75,6 +75,34 @@ class PairingImportParserTest {
     }
 
     @Test
+    fun everyScopeTheHostExportsIsImported() {
+        // lumina-host-agent --export-pairing with --allow-app-launch --allow-theme
+        // --allow-system --pairing-allow-tunnels writes exactly these names.
+        val all = "view,input,clipboard,file_transfer,app_launch,theme,system,tunnels"
+        val parsed = PairingImportParser.parse(compact.replace("view%2Cinput", all.replace(",", "%2C"))).getOrThrow()
+        assertEquals(
+            setOf(
+                DeviceTrustPermission.VIEW,
+                DeviceTrustPermission.INPUT,
+                DeviceTrustPermission.CLIPBOARD,
+                DeviceTrustPermission.FILE_TRANSFER,
+                DeviceTrustPermission.APP_LAUNCH,
+                DeviceTrustPermission.THEME,
+                DeviceTrustPermission.SYSTEM_ACTIONS,
+                DeviceTrustPermission.TUNNELS,
+            ),
+            parsed.permissions,
+        )
+        val json = PairingImportParser.parse(pairingTestLink(permissions = "[\"view\",\"theme\",\"admin\"]")).getOrThrow()
+        assertEquals(
+            setOf(DeviceTrustPermission.VIEW, DeviceTrustPermission.THEME, DeviceTrustPermission.ADMINISTRATION),
+            json.permissions,
+        )
+        assertEquals(DeviceTrustPermission.SYSTEM_ACTIONS, DeviceTrustPermission.fromScope("SYSTEM_ACTIONS"))
+        assertEquals(null, DeviceTrustPermission.fromScope("root"))
+    }
+
+    @Test
     fun ownerInvitationCanUseOnlyARelayRouteAndExpiresWithGuidance() {
         val link = pairingTestLink(
             address = null,

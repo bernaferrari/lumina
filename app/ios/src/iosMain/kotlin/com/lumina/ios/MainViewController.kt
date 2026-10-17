@@ -5,9 +5,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.window.ComposeUIViewController
 import com.lumina.ui.LuminaApp
 import com.lumina.ui.di.startLuminaKoin
+import com.lumina.ui.navigation.HomeCommandQueue
+import com.lumina.ui.navigation.HomeToolbarCommand
+import com.lumina.ui.navigation.NativeHomeModel
 import com.lumina.ui.navigation.NativeNavigation
 import com.lumina.ui.navigation.luminaPageTitle
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import platform.UIKit.UIViewController
@@ -39,11 +41,25 @@ fun MainViewController(): UIViewController = ComposeUIViewController {
     LuminaApp(initialDeepLink = link.uri, deepLinkRevision = link.revision)
 }
 
-private val homeCommands = MutableSharedFlow<String>(extraBufferCapacity = 8)
+private val homeCommands = HomeCommandQueue()
 
-/** A tap on one of Home's system toolbar buttons (see HomeToolbarCommand). */
-fun homeCommand(name: String) {
-    homeCommands.tryEmit(name)
+/** Root Home's model, lent to every page Swift pushes over it. */
+private val nativeHome = NativeHomeModel()
+
+/**
+ * Home's system toolbar buttons, the only names Swift may send. Each is exactly one
+ * [HomeToolbarCommand], which Home handles exhaustively; Swift writes `.add`, `.settings`, ...
+ */
+enum class HomeToolbarButton(internal val command: HomeToolbarCommand) {
+    ADD(HomeToolbarCommand.ADD),
+    SETTINGS(HomeToolbarCommand.SETTINGS),
+    RECEIVED_FILES(HomeToolbarCommand.RECEIVED_FILES),
+    INVITATION(HomeToolbarCommand.INVITATION),
+}
+
+/** A tap on one of Home's system toolbar buttons; kept until Home can take it. */
+fun homeCommand(button: HomeToolbarButton) {
+    homeCommands.send(button.command)
 }
 
 /** The title the system bar shows for a page. */
@@ -57,6 +73,7 @@ fun pageTitle(route: Any): String = luminaPageTitle(route)
 fun NativeRootViewController(
     onPush: (Any) -> Unit,
     onPop: () -> Unit,
+    onPopToRoot: () -> Unit,
     onImmersive: (Boolean) -> Unit,
     onHomeExtras: (Boolean, Boolean) -> Unit,
     onAppearance: (Long, Boolean) -> Unit,
@@ -69,9 +86,11 @@ fun NativeRootViewController(
         nativeNavigation = NativeNavigation(
             push = { onPush(it) },
             pop = onPop,
+            popToRoot = onPopToRoot,
             onImmersiveChange = onImmersive,
             onHomeExtras = onHomeExtras,
-            homeCommands = homeCommands,
+            homeCommands = homeCommands.commands,
+            home = nativeHome,
         ),
         onAppearance = onAppearance,
     )
@@ -82,7 +101,7 @@ fun NativeRootViewController(
 fun PageViewController(route: Any, onPush: (Any) -> Unit, onPop: () -> Unit): UIViewController = ComposeUIViewController {
     ensureKoin()
     LuminaApp(
-        nativeNavigation = NativeNavigation(push = { onPush(it) }, pop = onPop),
+        nativeNavigation = NativeNavigation(push = { onPush(it) }, pop = onPop, home = nativeHome),
         page = route,
     )
 }

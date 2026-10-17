@@ -4,8 +4,8 @@ import com.lumina.domain.model.ConnectionProfile
 import com.lumina.engine.protocol.ProtocolEngine
 import com.lumina.ui.viewmodel.SessionSideEffect
 import com.lumina.ui.viewmodel.SessionUiState
+import com.lumina.ui.viewmodel.TeardownLane
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import org.orbitmvi.orbit.OrbitContainerHost
@@ -37,7 +37,7 @@ internal class SessionRuntime(parentScope: CoroutineScope, private val sessionRe
      * engine snapshot is captured but before engine/media teardown runs, so that
      * blocking work must live outside the cancelled tree.
      */
-    val teardownScope = CoroutineScope(SupervisorJob(parentScope.coroutineContext[Job]) + Dispatchers.Default)
+    val teardownScope = TeardownLane(parentScope.coroutineContext[Job])
 
     /**
      * The live protocol engine. Volatile: the idle-heartbeat collector also

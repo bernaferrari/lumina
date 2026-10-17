@@ -2,9 +2,9 @@
 //!
 //! Handlers are grouped by domain in this module's submodules; this file owns
 //! the router wiring plus the small set of cross-cutting helpers shared across
-//! handlers: the [`PeerAddr`] extractor, the CORS allowlist, the
-//! security-headers middleware, the session-history appender, and the
-//! in-memory [`test_state`] used by the test suite.
+//! handlers: the [`PeerAddr`] extractor, the CORS allowlist, the admission and
+//! security-headers middleware, error-to-response mapping, and the in-memory
+//! [`test_state`] used by the test suite.
 
 mod api_routes;
 mod device_routes;
@@ -17,22 +17,178 @@ mod webrtc_routes;
 use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
-use axum::extract::{ConnectInfo, FromRequestParts, Request, State};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, FromRequestParts, Request, State};
 use axum::http::request::Parts;
 use axum::http::{header, HeaderValue, Method, StatusCode};
 use axum::middleware::{from_fn_with_state, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
-use axum::Router;
+use axum::{Json, Router};
 use parking_lot::RwLock;
+use serde_json::json;
+use tokio::sync::Semaphore;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::services::ServeDir;
 
+use crate::auth::PasswordWorkError;
+use crate::rate_limit::RateLimiter;
 use crate::sso_store::SsoStore;
-use crate::state::{AppState, RelayEphemeralState, SessionLogEntry, MAX_QUEUE_SIZE_DEFAULT};
-use crate::store::RelayStore;
-use crate::util::{hash_viewer_ip, now_epoch};
+use crate::state::{
+    AppState, RelayEphemeralState, MAX_QUEUE_SIZE_DEFAULT, RATE_MAX_AUTH_FAILURES, RATE_WINDOW,
+    UNUSED_DEVICE_TTL_SEC_DEFAULT,
+};
+use crate::store::{RegistrationLimits, RelayStore, StoreError};
+use crate::util::validate_session_token;
+
+/// The one Content-Security-Policy for the browser viewer (`app/web`).
+///
+/// Sent as a header on every relay response (API and static files alike).
+/// `app/web/*.html` carry the same policy as a `<meta>` tag — minus
+/// `frame-ancestors`, which browsers ignore in meta — so the static demo
+/// server (which sends no headers) still gets it; browsers enforce both, and
+/// since they are identical the effective policy is exactly this one. A test
+/// keeps the two in lock-step.
+///
+/// - `connect-src` allows `ws:` because LAN/loopback `lumina-web-gateway`
+///   endpoints (`ws://127.0.0.1:8090`) are a supported mode, and `https:`/
+///   `wss:` for relays on other origins.
+/// - `img-src data: blob:` covers clipboard images and noVNC cursors;
+///   `media-src blob:` covers decoded media; fonts are self-hosted.
+pub const WEB_CONTENT_SECURITY_POLICY: &str = "default-src 'self'; script-src 'self'; \
+style-src 'self'; font-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; \
+connect-src 'self' https: wss: ws:; worker-src 'self'; manifest-src 'self'; \
+object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+
+/// Largest accepted request body. The biggest legitimate bodies are SDP
+/// offers and host certificates (a few KiB each).
+pub const MAX_REQUEST_BODY_BYTES: usize = 128 * 1024;
+/// Requests handled concurrently; excess requests queue briefly, then get 503.
+pub const MAX_IN_FLIGHT_REQUESTS: usize = 256;
+const ADMISSION_QUEUE_TIMEOUT: Duration = Duration::from_secs(1);
+/// End-to-end budget for reading the body and producing a response.
+pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Database failures become a typed HTTP answer: saturation is a retryable
+/// 503, anything else a 500 whose cause is logged (never sent to clients).
+impl IntoResponse for StoreError {
+    fn into_response(self) -> Response {
+        match self {
+            StoreError::Busy(reason) => {
+                tracing::warn!("relay database busy: {reason}");
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    [(header::RETRY_AFTER, HeaderValue::from_static("1"))],
+                    Json(json!({ "error": "relay is busy; retry shortly", "code": "busy" })),
+                )
+                    .into_response()
+            }
+            StoreError::Internal(error) => {
+                tracing::error!("relay database error: {error:#}");
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "error": "internal relay error", "code": "internal" })),
+                )
+                    .into_response()
+            }
+        }
+    }
+}
+
+impl IntoResponse for PasswordWorkError {
+    fn into_response(self) -> Response {
+        match self {
+            PasswordWorkError::Busy => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                [(header::RETRY_AFTER, HeaderValue::from_static("2"))],
+                Json(json!({ "error": "relay is busy; retry shortly", "code": "busy" })),
+            )
+                .into_response(),
+            PasswordWorkError::WorkerFailed => {
+                tracing::error!("password worker failed");
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "error": "internal relay error", "code": "internal" })),
+                )
+                    .into_response()
+            }
+        }
+    }
+}
+
+/// Unwrap a `Result` whose error converts into a response, or return that
+/// response from the enclosing handler.
+macro_rules! try_or_respond {
+    ($result:expr) => {
+        match $result {
+            Ok(value) => value,
+            Err(error) => return axum::response::IntoResponse::into_response(error),
+        }
+    };
+}
+pub(crate) use try_or_respond;
+
+/// Run a blocking store closure via [`AppState::db`] and unwrap it, returning
+/// a 503/500 response from the handler on failure.
+macro_rules! db {
+    ($state:expr, |$s:ident| $body:expr) => {
+        $crate::routes::try_or_respond!($state.db(move |$s| $body).await)
+    };
+}
+pub(crate) use db;
+
+fn too_many_requests() -> Response {
+    (
+        StatusCode::TOO_MANY_REQUESTS,
+        Json(json!({ "error": "rate limit exceeded" })),
+    )
+        .into_response()
+}
+
+/// Check a session bearer token for an unauthenticated caller, with a
+/// per-network failure budget: a source that already burned
+/// [`RATE_MAX_AUTH_FAILURES`] bad tokens in the window is refused before any
+/// lock or database work, and each failure is charged to it. Returns
+/// `Err(response)` for refusals; `Ok(false)` for a bad token.
+#[allow(clippy::result_large_err)] // axum responses are the natural refusal type here.
+pub(in crate::routes) async fn check_session_token(
+    state: &AppState,
+    ip: &str,
+    session_id: &str,
+    token: &str,
+) -> Result<bool, Response> {
+    refuse_exhausted_auth(state, ip)?;
+    match validate_session_token(state, session_id, token).await {
+        Ok(true) => Ok(true),
+        Ok(false) => {
+            record_auth_failure(state, ip);
+            Ok(false)
+        }
+        Err(error) => Err(error.into_response()),
+    }
+}
+
+/// Refuse a source that exhausted its failed-authentication budget, before
+/// any lock or database work. For handlers that accept several credential
+/// kinds and so charge failures themselves via [`record_auth_failure`].
+#[allow(clippy::result_large_err)] // axum responses are the natural refusal type here.
+pub(in crate::routes) fn refuse_exhausted_auth(state: &AppState, ip: &str) -> Result<(), Response> {
+    if state
+        .limiter
+        .exhausted("auth-fail", ip, RATE_MAX_AUTH_FAILURES as u64)
+    {
+        return Err(too_many_requests());
+    }
+    Ok(())
+}
+
+/// Charge one failed authentication to the source's budget.
+pub(in crate::routes) fn record_auth_failure(state: &AppState, ip: &str) {
+    state
+        .limiter
+        .record("auth-fail", ip, RATE_MAX_AUTH_FAILURES as u64, RATE_WINDOW);
+}
 
 /// Assemble the full relay [`Router`] from the domain handlers.
 pub fn build_router(state: AppState, serve_web: bool) -> Router {
@@ -87,56 +243,53 @@ pub fn build_router(state: AppState, serve_web: bool) -> Router {
     } else {
         router
     };
-    // Security headers sit OUTERMOST so they wrap API responses and the
-    // static-file fallback alike.
+    // Layer order (outermost first): security headers wrap everything,
+    // including admission refusals; admission bounds in-flight work and the
+    // end-to-end time per request; the body limit caps what a handler reads.
     router
+        .layer(DefaultBodyLimit::max(MAX_REQUEST_BODY_BYTES))
         .layer(from_fn_with_state(
-            Arc::new(tokio::sync::Semaphore::new(64)),
-            bounded_dispatch,
+            Arc::new(Semaphore::new(MAX_IN_FLIGHT_REQUESTS)),
+            admission,
         ))
         .layer(from_fn_with_state(state.clone(), security_headers))
 }
 
-/// Handlers contain synchronous SQLite calls. Run them in a bounded blocking
-/// executor; slow request bodies and outbound requests are cancelled after 15s.
-async fn bounded_dispatch(
-    State(slots): State<Arc<tokio::sync::Semaphore>>,
-    request: Request,
-    next: Next,
-) -> Response {
-    let Ok(slot) = slots.try_acquire_owned() else {
-        return (
-            StatusCode::SERVICE_UNAVAILABLE,
-            "Relay is busy. Try again shortly.",
-        )
-            .into_response();
+/// Bound concurrent requests and their duration.
+///
+/// Up to [`MAX_IN_FLIGHT_REQUESTS`] run at once; a request that cannot get a
+/// slot within a second is shed with 503 instead of queuing without bound.
+/// Each admitted request must finish reading its body and produce a response
+/// within [`REQUEST_TIMEOUT`] (slow-body / slow-upstream protection); header
+/// read time and connection count are bounded at the server (see `main.rs`).
+/// Handlers themselves stay on the async workers: blocking work (SQLite,
+/// scrypt) is dispatched by `AppState::db` and the password gate.
+async fn admission(State(slots): State<Arc<Semaphore>>, request: Request, next: Next) -> Response {
+    let slot = match tokio::time::timeout(ADMISSION_QUEUE_TIMEOUT, slots.acquire_owned()).await {
+        Ok(Ok(slot)) => slot,
+        _ => {
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                [(header::RETRY_AFTER, HeaderValue::from_static("1"))],
+                "Relay is busy. Try again shortly.",
+            )
+                .into_response()
+        }
     };
-    let runtime = tokio::runtime::Handle::current();
-    tokio::task::spawn_blocking(move || {
-        let _slot = slot;
-        runtime.block_on(async {
-            tokio::time::timeout(std::time::Duration::from_secs(15), next.run(request))
-                .await
-                .unwrap_or_else(|_| {
-                    (StatusCode::REQUEST_TIMEOUT, "Request timed out. Try again.").into_response()
-                })
-        })
-    })
-    .await
-    .unwrap_or_else(|_| {
-        (
-            StatusCode::SERVICE_UNAVAILABLE,
-            "Relay request failed. Try again shortly.",
-        )
-            .into_response()
-    })
+    let response = tokio::time::timeout(REQUEST_TIMEOUT, next.run(request))
+        .await
+        .unwrap_or_else(|_| {
+            (StatusCode::REQUEST_TIMEOUT, "Request timed out. Try again.").into_response()
+        });
+    drop(slot);
+    response
 }
 
 /// Append the standard browser-hardening headers to every response:
-/// `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, and a
-/// lock-down CSP for the served web app. `Strict-Transport-Security` is added
-/// only when the relay itself terminates TLS — behind a TLS-terminating proxy
-/// the header would pin clients to a scheme this process does not own.
+/// `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, the viewer's
+/// [`WEB_CONTENT_SECURITY_POLICY`], and a no-referrer policy.
+/// `Strict-Transport-Security` is added only when the relay itself terminates
+/// TLS — behind a TLS-terminating proxy the proxy owns that header.
 async fn security_headers(State(state): State<AppState>, request: Request, next: Next) -> Response {
     let mut response = next.run(request).await;
     let headers = response.headers_mut();
@@ -147,7 +300,11 @@ async fn security_headers(State(state): State<AppState>, request: Request, next:
     headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static("default-src 'self'; connect-src 'self' wss: https:"),
+        HeaderValue::from_static(WEB_CONTENT_SECURITY_POLICY),
+    );
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
     );
     if state.tls_enabled {
         headers.insert(
@@ -211,36 +368,14 @@ fn cors_layer_for_origins(origins: Vec<HeaderValue>) -> CorsLayer {
         .max_age(std::time::Duration::from_secs(600))
 }
 
-/// Append a session-history row. Bounded to `MAX_SESSION_HISTORY` (newest kept)
-/// by the store on insert. Shared by the session-opening handlers in
-/// [`device_routes`], [`security_routes`], and [`api_routes`].
-pub(in crate::routes) fn record_session_log(
-    state: &AppState,
-    device_id: &str,
-    session_id: &str,
-    transport: &str,
-    viewer_ip: &str,
-) {
-    let started_at = now_epoch();
-    state.store.insert_session_log(&SessionLogEntry {
-        timestamp: started_at,
-        device_id: device_id.to_string(),
-        viewer_ip_hash: hash_viewer_ip(viewer_ip),
-        session_id: session_id.to_string(),
-        transport: transport.to_string(),
-        started_at,
-        ended_at: None,
-        notes: String::new(),
-        tags: Vec::new(),
-    });
-}
-
 /// In-memory [`AppState`] for tests: an isolated SQLite registry plus empty
 /// ephemeral maps. Not gated to `cfg(test)` so the integration tests in
 /// `tests/relay_unit.rs` can build the lib and link against it.
 pub fn test_state() -> AppState {
+    let store = Arc::new(RelayStore::in_memory().expect("in-memory relay store"));
+    debug_assert_eq!(store.max_connections(), 1);
     AppState {
-        store: Arc::new(RelayStore::in_memory().expect("in-memory relay store")),
+        store,
         ephemeral: Arc::new(RwLock::new(RelayEphemeralState::default())),
         web_root: ".".into(),
         public_scheme: "http".into(),
@@ -252,6 +387,11 @@ pub fn test_state() -> AppState {
         oidc: None,
         sso_store: Arc::new(SsoStore::in_memory().expect("in-memory SSO store")),
         sso_required_groups: Vec::new(),
+        // The in-memory store has a single connection.
+        db_slots: Arc::new(Semaphore::new(1)),
+        limiter: Arc::new(RateLimiter::new()),
+        registration_limits: RegistrationLimits::default(),
+        unused_device_ttl_secs: UNUSED_DEVICE_TTL_SEC_DEFAULT,
     }
 }
 

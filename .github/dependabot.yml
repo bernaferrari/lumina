@@ -12,6 +12,12 @@ updates:
     labels:
       - dependencies
       - rust
+    ignore:
+      # libc 0.2.190 limits SYSPROTO_CONTROL and UTUN_OPT_IFNAME to macOS, but
+      # nix 0.31 (via webrtc) still uses them on iOS, which breaks the iOS build.
+      # Lift this once nix or webrtc ships a compatible release.
+      - dependency-name: libc
+        versions: [">= 0.2.190"]
 
   - package-ecosystem: gradle
     directory: /

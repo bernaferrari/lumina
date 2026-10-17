@@ -1,19 +1,83 @@
 #!/usr/bin/env bash
 # Install the latest signed stable Linux release. Source builds are an explicit opt-in.
+#
+#   curl -fsSL https://raw.githubusercontent.com/bernaferrari/lumina/main/omarchy/install.sh | bash
+#
+# Environment:
+#   LUMINA_REF=v1.2.3             install that signed release instead of the latest one
+#   LUMINA_INSTALL_FROM_SOURCE=1  build from Git instead; LUMINA_REF may then be a tag,
+#                                 branch or full commit (default: newest vX.Y.Z tag, else main)
+#
+# Everything runs inside main(), which is called on the very last line, so a
+# download cut short by the network only defines functions and changes nothing.
 set -euo pipefail
-if [[ "${LUMINA_INSTALL_FROM_SOURCE:-0}" == 1 ]]; then
-  source_installer="$(dirname "${BASH_SOURCE[0]:-}")/install-source.sh"
-  if [[ -n "${BASH_SOURCE[0]:-}" && -f "$source_installer" ]]; then
-    exec bash "$source_installer"
+
+LUMINA_REPOSITORY="bernaferrari/lumina"
+
+refuse_root() {
+  if [[ ${EUID:-$(id -u)} -eq 0 ]]; then
+    printf '%s\n' \
+      "Run the Lumina installer as your desktop user, not as root or with sudo." \
+      "Lumina installs into your home folder and runs in your desktop session;" \
+      "it asks for administrator approval itself, only for the steps that need it." >&2
+    exit 1
   fi
+}
+
+valid_ref() {
+  [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ && $1 != *..* && $1 != */ && $1 != *.lock ]]
+}
+
+# Prints the newest vX.Y.Z tag, or nothing when there is none or Git cannot reach
+# the repository.
+latest_release_tag() {
+  command -v git >/dev/null 2>&1 || return 0
+  { GIT_TERMINAL_PROMPT=0 git ls-remote --tags --refs "$1" 2>/dev/null || true; } |
+    sed -n 's#^[0-9a-f]*[[:space:]]*refs/tags/v\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$#\1#p' |
+    sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1 | sed 's/^./v&/'
+}
+
+source_ref() {
+  local ref="${LUMINA_REF:-${LUMINA_BRANCH:-}}"
+  if [[ -z $ref ]]; then
+    ref="$(latest_release_tag "${LUMINA_REPO:-https://github.com/$LUMINA_REPOSITORY.git}")"
+  fi
+  printf '%s\n' "${ref:-main}"
+}
+
+install_from_source() {
+  local here="" ref temporary
+  if [[ -n ${BASH_SOURCE[0]:-} && -f ${BASH_SOURCE[0]} ]]; then
+    here="$(dirname "${BASH_SOURCE[0]}")"
+  fi
+  # Run from a checkout: use the installer next to this script; it resolves the ref.
+  if [[ -n $here && -f $here/install-source.sh ]]; then
+    exec bash "$here/install-source.sh" "$@"
+  fi
+  ref="$(source_ref)"
+  valid_ref "$ref" || { echo "LUMINA_REF is not a valid Git tag, branch or commit: $ref" >&2; exit 1; }
   temporary="$(mktemp -d)"
   trap 'rm -rf "$temporary"' EXIT
-  curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/bernaferrari/lumina/main/omarchy/install-source.sh -o "$temporary/install-source.sh"
-  bash "$temporary/install-source.sh"
-  exit
-fi
-command -v python3 >/dev/null || { echo 'Install Python before running the installer.' >&2; exit 1; }
-command -v openssl >/dev/null || { echo 'Install OpenSSL before running the installer.' >&2; exit 1; }
+  # The source installer comes from the requested ref and builds that same ref.
+  curl --proto '=https' --tlsv1.2 -fsSL \
+    "https://raw.githubusercontent.com/$LUMINA_REPOSITORY/$ref/omarchy/install-source.sh" \
+    -o "$temporary/install-source.sh" ||
+    { echo "Could not download the source installer for $ref." >&2; exit 1; }
+  LUMINA_REF="$ref" bash "$temporary/install-source.sh" "$@"
+}
+
+main() {
+  refuse_root
+  if [[ "${LUMINA_INSTALL_FROM_SOURCE:-0}" == 1 ]]; then
+    install_from_source "$@"
+    return
+  fi
+  command -v python3 >/dev/null || { echo 'Install Python before running the installer.' >&2; exit 1; }
+  command -v openssl >/dev/null || { echo 'Install OpenSSL before running the installer.' >&2; exit 1; }
+  install_signed_release
+}
+
+install_signed_release() {
 python3 - <<'LUMINA_BOOTSTRAP'
 """Authenticate the release before executing its installer or asking for sudo."""
 import contextlib
@@ -126,13 +190,21 @@ def unpack(archive, destination):
 def main():
     if platform.system() != 'Linux' or platform.machine() not in ('x86_64', 'aarch64', 'arm64'):
         raise UpdateError('This installer supports Linux x86_64 and ARM64.')
+    # LUMINA_REF=vX.Y.Z pins one signed release; branches and commits need a source build.
+    pinned = os.environ.get('LUMINA_REF', '')
+    if pinned and not re.fullmatch(r'v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)', pinned):
+        raise UpdateError('LUMINA_REF must be a release tag such as v1.2.3. '
+                          'Use LUMINA_INSTALL_FROM_SOURCE=1 to build a branch or commit.')
+    feed = f'https://github.com/{REPOSITORY}/releases/download/{pinned}/lumina-update.json' if pinned else FEED
     with tempfile.TemporaryDirectory(prefix='lumina-install-') as directory:
         root = Path(directory)
         key = root / 'update-public.pem'
         key.write_text(PUBLIC_KEY)
-        payload = download(FEED, 128 * 1024)
-        signature = download(FEED + '.sig', 64)
+        payload = download(feed, 128 * 1024)
+        signature = download(feed + '.sig', 64)
         document = verify_manifest(payload, signature, key)
+        if pinned and document['version'] != pinned[1:]:
+            raise UpdateError(f'The signed release is not {pinned}. Nothing was installed.')
         artifact = artifact_for(document, platform.machine())
         archive = root / 'host.tar.gz'
         print(f'Downloading verified Lumina {document["version"]}…', flush=True)
@@ -158,3 +230,6 @@ if __name__ == '__main__':
     except (UpdateError, OSError, ValueError, subprocess.SubprocessError) as error:
         raise SystemExit(f'Lumina could not be installed: {error}')
 LUMINA_BOOTSTRAP
+}
+
+main "$@"

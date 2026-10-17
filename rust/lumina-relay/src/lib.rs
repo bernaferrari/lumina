@@ -11,12 +11,16 @@
 //!   `RwLock` of ephemeral maps) and the request/response DTOs.
 //! - [`store`] — durable SQLite registry (devices, sessions, support codes,
 //!   session-history log).
-//! - [`util`]  — time, rate limiting, ICE/endpoint helpers, eviction.
+//! - [`rate_limit`] — per-network (IPv4 /32, IPv6 /64 + /48) rate limiter.
+//! - [`util`]  — time, client-address resolution, ICE/endpoint helpers, eviction.
+//! - [`server`] — listener limits (connections, header timeout) and TLS policy.
 //! - [`routes`]— HTTP handlers, split by domain into submodules, plus
 //!   [`routes::build_router`].
 
 pub mod auth;
+pub mod rate_limit;
 pub mod routes;
+pub mod server;
 pub mod sso;
 pub mod sso_store;
 pub mod state;

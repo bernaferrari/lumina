@@ -17,6 +17,12 @@
 
 import { relayBaseUrl } from "./relay.js";
 import { ConnectionError, AuthenticationError } from "./errors.js";
+import {
+  HOST_DEVICE_ID_KEY,
+  HOST_DEVICE_TOKEN_KEY,
+  readSessionCredential,
+  writeSessionCredential,
+} from "./credentials.js";
 
 /** Matches a 6-digit support code. @type {RegExp} */
 export const SUPPORT_CODE_RE = /^\d{6}$/;
@@ -195,21 +201,28 @@ export async function connectSupportCode(baseUrl, code) {
   return response.json();
 }
 
+// The device token is the owner credential of a browser-hosted registration.
+// Nothing needs it across browser restarts: "Share this screen" (WebHost
+// .registerDevice) mints a fresh registration every time and keeps the token
+// in memory. So it is tab-scoped (sessionStorage, see credentials.js) rather
+// than persisted; older localStorage copies are deleted at startup.
+
 /**
- * Read a stored host registration (`deviceId` + `token`) if the web host set
- * one in localStorage. Returns `null` when either value is absent.
+ * Read a host registration (`deviceId` + `token`) the web host stored for
+ * this tab. Returns `null` when either value is absent.
  *
  * @returns {{ deviceId: string, token: string } | null}
  */
 export function getStoredHostRegistration() {
-  const deviceId = localStorage.getItem("lumina.hostDeviceId");
-  const token = localStorage.getItem("lumina.hostDeviceToken");
+  const deviceId = readSessionCredential(HOST_DEVICE_ID_KEY);
+  const token = readSessionCredential(HOST_DEVICE_TOKEN_KEY);
   if (!deviceId || !token) return null;
   return { deviceId, token };
 }
 
 /**
- * Persist a host registration so "Share this screen" works without re-entry.
+ * Remember a host registration for this tab so "Share this screen" works
+ * without re-entry until the tab closes.
  * Only writes truthy values; passing `null`/empty leaves the previous value.
  *
  * @param {string} deviceId 9-digit relay device identifier.
@@ -217,6 +230,6 @@ export function getStoredHostRegistration() {
  * @returns {void}
  */
 export function rememberHostRegistration(deviceId, token) {
-  if (deviceId) localStorage.setItem("lumina.hostDeviceId", deviceId);
-  if (token) localStorage.setItem("lumina.hostDeviceToken", token);
+  if (deviceId) writeSessionCredential(HOST_DEVICE_ID_KEY, deviceId);
+  if (token) writeSessionCredential(HOST_DEVICE_TOKEN_KEY, token);
 }

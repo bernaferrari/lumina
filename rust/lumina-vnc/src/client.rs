@@ -83,7 +83,15 @@ enum VncTransport {
     Tls(TlsVncStream),
     #[cfg(feature = "ssh-tunnel")]
     Ssh(SshTunnel),
+    /// In-memory server bytes for rust/fuzz; never constructed by products.
+    #[cfg(feature = "fuzzing")]
+    Memory(Box<dyn MemoryStream>),
 }
+
+#[cfg(feature = "fuzzing")]
+trait MemoryStream: Read + Write + Send {}
+#[cfg(feature = "fuzzing")]
+impl<T: Read + Write + Send> MemoryStream for T {}
 
 impl Read for VncTransport {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
@@ -92,6 +100,8 @@ impl Read for VncTransport {
             Self::Tls(stream) => stream.read(buf),
             #[cfg(feature = "ssh-tunnel")]
             Self::Ssh(tunnel) => tunnel.read(buf),
+            #[cfg(feature = "fuzzing")]
+            Self::Memory(stream) => stream.read(buf),
         }
     }
 }
@@ -103,6 +113,8 @@ impl Write for VncTransport {
             Self::Tls(stream) => stream.write(buf),
             #[cfg(feature = "ssh-tunnel")]
             Self::Ssh(tunnel) => tunnel.write(buf),
+            #[cfg(feature = "fuzzing")]
+            Self::Memory(stream) => stream.write(buf),
         }
     }
 
@@ -112,6 +124,8 @@ impl Write for VncTransport {
             Self::Tls(stream) => stream.flush(),
             #[cfg(feature = "ssh-tunnel")]
             Self::Ssh(tunnel) => tunnel.flush(),
+            #[cfg(feature = "fuzzing")]
+            Self::Memory(stream) => stream.flush(),
         }
     }
 }
@@ -132,8 +146,23 @@ impl VncClient {
     }
 
     pub fn connect_options(options: &VncConnectOptions) -> Result<Self> {
+        let stream = open_transport(&options.endpoint, options.ssh_tunnel.as_ref())?;
+        Self::connect_transport(stream, options)
+    }
+
+    /// Fuzzing seam: run the complete client handshake against `stream`
+    /// (server bytes in, client bytes out) instead of a TCP connection.
+    #[cfg(feature = "fuzzing")]
+    #[doc(hidden)]
+    pub fn connect_stream_for_fuzzing(
+        stream: impl Read + Write + Send + 'static,
+        options: &VncConnectOptions,
+    ) -> Result<Self> {
+        Self::connect_transport(VncTransport::Memory(Box::new(stream)), options)
+    }
+
+    fn connect_transport(stream: VncTransport, options: &VncConnectOptions) -> Result<Self> {
         let endpoint = &options.endpoint;
-        let stream = open_transport(endpoint, options.ssh_tunnel.as_ref())?;
         let mut client = Self {
             stream,
             tls_host: endpoint.host.clone(),
@@ -462,6 +491,12 @@ impl VncClient {
                 VncTransport::Tls(tls) => {
                     self.stream = VncTransport::Tls(tls);
                     return Ok(());
+                }
+                #[cfg(feature = "fuzzing")]
+                VncTransport::Memory(_) => {
+                    return Err(LuminaError::Transport(
+                        "TLS is not available on an in-memory stream".into(),
+                    ))
                 }
             };
         if let VncTransport::Tls(tls) = &self.stream {

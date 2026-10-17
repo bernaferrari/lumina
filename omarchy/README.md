@@ -15,11 +15,24 @@ is opt-in and waits for connections to end; pairing is retained. See
 From a checkout, `omarchy/bin/lumina-omarchy install` does only the Omarchy part.
 
 The installer requires a published stable Linux release; it never silently falls back
-to an unverified download or a source build. Developers can explicitly build `main`:
+to an unverified download or a source build. `LUMINA_REF=v1.2.3` installs that signed
+release instead of the latest one. Developers can explicitly build from source:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/bernaferrari/lumina/main/omarchy/install.sh | LUMINA_INSTALL_FROM_SOURCE=1 bash
 ```
+
+A source build uses the newest `vX.Y.Z` release tag, or `main` when there is no
+release yet. Set `LUMINA_REF` to a tag, branch or full 40-character commit to build
+something else; running again with a different `LUMINA_REF` switches the existing
+checkout in `~/.local/share/lumina/src`.
+
+The installer runs as your desktop user and refuses to run as root; it asks for
+administrator approval only for system packages, firewall rules and, separately,
+`setup-input`. It installs only missing packages with `pacman -S --needed` and never
+runs `pacman -Sy`, which would be a partial upgrade. If pacman cannot find or download
+a package, update the whole system with `sudo pacman -Syu` and run the installer again.
+The script does nothing until it has been downloaded completely.
 
 The installer exits with status 2 when installation completed but prerequisites still
 need attention. It does not call that a working remote session.
@@ -36,6 +49,35 @@ lumina-omarchy check
 `/dev/uinput` through the dedicated `lumina-input` group. It does not grant access
 to physical input devices. The ordinary installer does not change those permissions.
 The bar displays sharing status; it does not run the prerequisite inspector.
+
+### Virtual input permission: what it grants and why
+
+This is a deliberate trade-off; read it before running `setup-input`.
+
+- **What it grants.** A udev rule (`/etc/udev/rules.d/70-lumina-uinput.rules`) makes
+  `/dev/uinput` owned by group `lumina-input` with mode `0660`, `uinput` is loaded at
+  boot (`/etc/modules-load.d/lumina-uinput.conf`), and your user joins that group.
+  Any process running as your user can then create virtual keyboards and mice.
+- **Why Lumina needs it.** Hyprland and other Wayland compositors give ordinary
+  programs no way to type or move the pointer for another app. The host injects the
+  remote device's keys and pointer through a kernel `uinput` device, which requires
+  write access to `/dev/uinput`.
+- **The risk.** The permission belongs to your user, not to the Lumina host. Any
+  program running as you (a malicious package, a compromised browser helper) can
+  synthesize keystrokes and clicks into your session, even when Lumina is not
+  running. A same-user compromise can already read your files and talk to your
+  session, so this adds little for an attacker who already runs code as you, but it
+  is a real broadening: it makes input injection straightforward and it persists
+  after the host stops.
+- **Mitigations.** Nothing changes until you run `setup-input` and approve it. The
+  group is granted only to the user who ran it, and only `/dev/uinput` (no physical
+  keyboards, mice or `/dev/input/*`). `lumina-omarchy remove` deletes the rule, the
+  module file and the group, and re-applies the udev rules to `/dev/uinput` (it asks first). Without the
+  permission, Lumina still shares the screen; remote keyboard and mouse are off.
+- **A narrower design is not implemented.** A small privileged helper (for example a
+  socket-activated system service) could open `/dev/uinput` and hand the descriptor
+  only to a verified Lumina host process, so other programs running as you would not
+  get input injection. Lumina does not ship that today; it is considered future work.
 
 Menu edits are validated before replacement. Customized entries and comments are
 preserved across installation, update and removal. A failed refresh restores the
@@ -55,6 +97,9 @@ That adds:
   - while sharing, a large QR code to scan with Lumina on a phone, drawn natively
     in the theme's text colour; it appears as soon as the panel opens
   - one address to type instead (Tailscale if you have it), with a Copy button
+  - with `--ask-to-connect`, a device that asks: the name it gave (marked unverified),
+    its address, a six-digit code to match on the device, and Decline, View only,
+    Full control or Control + files. The cursor starts on Decline.
   - Keys: `j`/`k` move, Enter acts, `t` toggles sharing, `p` makes a new code, `c`
     copies the address, `l` copies the pairing link, `n` toggles nearby, `r`
     refreshes, Esc closes.
@@ -75,12 +120,30 @@ control (`lumina-host-agent share …`). The bar, the app and the CLI can't disa
 ## Remove
 
 ```bash
-lumina-omarchy remove
+lumina-omarchy remove                   # asks before deleting anything
+lumina-omarchy remove --keep-pairings   # keep this computer's identity and paired devices
+lumina-omarchy remove --yes             # no questions (also LUMINA_ASSUME_YES=1)
 ```
 
-Or use **Remove › Services › Lumina**. This stops sharing and removes the widget,
-the menu block and the tagged firewall rules. This computer's identity and paired
-devices stay in `~/.local/share/lumina`; delete that folder to forget them.
+Or use **Remove › Services › Lumina**. It lists what it will delete, asks, and then
+removes everything Lumina installed:
+
+- sharing and every Lumina user service: `lumina-sharing.service`, the
+  `lumina-update.timer`/`.service` updater (so nothing reinstalls Lumina later), and
+  the older `lumina-host-agent.service`
+- the bar widget and the menu block
+- `lumina-host-agent`, `lumina-update` and `lumina-omarchy` in `~/.local/bin`
+- `~/.local/share/lumina-updater`, `~/.local/share/lumina-omarchy`, the source build
+  in `~/.local/share/lumina/src`, and `~/.cache/lumina`
+- `~/.config/lumina`, including this computer's identity and paired devices; every
+  device has to pair again. With `--keep-pairings`, `~/.config/lumina/sharing` (identity,
+  trusted devices and sharing settings) is kept and everything else is removed.
+
+The tagged firewall rules and the virtual input permission (udev rule, module file
+and `lumina-input` group) need administrator approval, so it asks about those
+separately. If you decline, they stay and the exact commands to remove them are
+printed. Files received from your devices in `~/.lumina` are kept. Running `remove`
+again is safe.
 
 ## From a terminal or a keybinding
 

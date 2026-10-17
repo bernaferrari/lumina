@@ -9,7 +9,6 @@ use lumina_core::companion::CompanionResponse;
 use lumina_core::control::{ControlMessage, MAX_CONTROL_PAYLOAD_BYTES, MSG_COMPANION_RESPONSE};
 use lumina_core::error::{LuminaError, Result};
 use lumina_core::remote_cursor::RemoteCursorUpdate;
-use lumina_transport::quic::SharedControlSender;
 use tokio::sync::{mpsc, watch, OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinSet;
 
@@ -45,7 +44,7 @@ impl Drop for CompanionOutbound {
 
 impl CompanionOutbound {
     pub(super) fn new(
-        sender: SharedControlSender,
+        sender: impl Into<crate::control_transport::ControlSink>,
         video: Option<watch::Receiver<bool>>,
         desktop_idle_signal: Arc<AtomicU64>,
     ) -> Self {
@@ -55,6 +54,7 @@ impl CompanionOutbound {
         let (idle_health, mut health_updates) = watch::channel(());
         let notification_content = Arc::new(AtomicBool::new(false));
         let consent = notification_content.clone();
+        let sender = sender.into();
         let mut worker = JoinSet::new();
         worker.spawn(async move {
             let mut sent_shape = None;

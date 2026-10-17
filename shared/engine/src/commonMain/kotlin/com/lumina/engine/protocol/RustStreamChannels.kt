@@ -36,10 +36,10 @@ class RustStreamChannels(
     private var idleObservationSequence = 0L
     private val idleObservationClockOrigin = TimeSource.Monotonic.markNow()
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     private val frameLock = QualityLock()
     private var decodedGeometry: Triple<Long, Int, Int>? = null
 
+    @OptIn(ExperimentalCoroutinesApi::class) // resetReplayCache
     fun clearVideoFrames() = frameLock.withLock {
         decodedGeometry = null
         videoFrames.resetReplayCache()

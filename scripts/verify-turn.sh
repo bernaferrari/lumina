@@ -4,8 +4,13 @@ set -euo pipefail
 
 RELAY_URL="${RELAY_URL:-http://127.0.0.1:8080}"
 
+# Device enrollment is closed by default: pass the relay's RELAY_REGISTRATION_TOKEN.
+REGISTRATION_AUTH=()
+if [[ -n "${RELAY_REGISTRATION_TOKEN:-}" ]]; then
+  REGISTRATION_AUTH=(-H "Authorization: Bearer ${RELAY_REGISTRATION_TOKEN}")
+fi
 echo "==> Registering test device on ${RELAY_URL}"
-REGISTER_JSON="$(curl -fsS -X POST "${RELAY_URL}/v1/devices/register" \
+REGISTER_JSON="$(curl -fsS -X POST "${RELAY_URL}/v1/devices/register" ${REGISTRATION_AUTH[@]+"${REGISTRATION_AUTH[@]}"} \
   -H 'content-type: application/json' \
   -d '{"name":"turn-verify","platform":"test"}')"
 DEVICE_ID="$(printf '%s' "$REGISTER_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin)["deviceId"])')"
@@ -42,7 +47,8 @@ turn = next(e for e in servers if any(str(u).startswith("turn:") for u in e.get(
 if not turn.get("username") or not turn.get("credential"):
     raise SystemExit("FAIL: TURN entry missing username/credential")
 print("OK: iceServers include STUN + TURN with credentials")
-print(json.dumps(servers, indent=2))
+# Print only the URLs: username/credential are live TURN secrets.
+print(json.dumps([{"urls": e.get("urls")} for e in servers], indent=2))
 PY
 
 echo "==> TURN verify passed (device ${DEVICE_ID})"

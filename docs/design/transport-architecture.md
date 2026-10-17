@@ -25,7 +25,9 @@ Rust `lumina_core::negotiate` remains for **host-side session manager** and test
 - User does not pick this in Settings; it is automatic when the host runs the Lumina QUIC sidecar.
 
 
-### MOQ composite (LAN)
+### MOQ composite (LAN, experimental)
+
+Offered only in viewer developer mode; the host publishes only with an explicit `--moq-relay`.
 
 - **Video**: MoQT subscriber/publisher via relay (`lumina-moq`, port **4443**).
 - **Control**: Lumina QUIC on **4433** — viewer opens video+control streams; host with `--moq-relay` accepts **control only** (`moq_control.rs` / `connect_moq_viewer`).

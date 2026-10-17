@@ -170,11 +170,11 @@ internal fun SessionPerformanceGraphs(
                         Icon(OmarchyHomeIcons.Drag, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text("Performance", style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    IconButton(onClick = { about = !about }, Modifier.size(44.dp)) {
+                    IconButton(onClick = { about = !about }) {
                         Icon(OmarchyHomeIcons.Info, "About these readings", Modifier.size(18.dp))
                     }
                     Box {
-                        IconButton(onClick = { positionsOpen = true }, Modifier.size(44.dp)) {
+                        IconButton(onClick = { positionsOpen = true }) {
                             Icon(OmarchyHomeIcons.PictureInPicture, "Position performance graphs", Modifier.size(18.dp))
                         }
                         OmarchyDropdownMenu(positionsOpen, onDismissRequest = { positionsOpen = false }) {
@@ -191,7 +191,7 @@ internal fun SessionPerformanceGraphs(
                             }
                         }
                     }
-                    IconButton(onClick = onClose, Modifier.size(44.dp)) {
+                    IconButton(onClick = onClose) {
                         Icon(OmarchyHomeIcons.Close, "Close performance graphs", Modifier.size(18.dp))
                     }
                 }

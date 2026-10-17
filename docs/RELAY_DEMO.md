@@ -22,8 +22,14 @@ public TLS, TURN, external network access, or an installed sharing service.
 
 The demo binds the relay to loopback (`RELAY_BIND_IP=127.0.0.1`). The standalone
 relay accepts the same override for an explicit IPv4 or IPv6 bind address and
-rejects invalid values before opening its registry or listener. Its deployment
-default remains `0.0.0.0`; configure a different interface only when needed.
+rejects invalid values before opening its registry or listener. Without TLS
+(`RELAY_TLS_CERT` + `RELAY_TLS_KEY`) the relay binds `127.0.0.1` by default and
+refuses to start on a non-loopback address, because device passwords and
+session tokens would cross the network unencrypted. With TLS it binds `0.0.0.0`
+by default. Behind a TLS-terminating reverse proxy, opt into plain HTTP on the
+private hop explicitly with `--insecure-http` or `RELAY_INSECURE_HTTP=1` (the
+relay logs a warning), and list the proxy in `RELAY_TRUSTED_PROXIES` so rate
+limits use the forwarded client address.
 
 ## Retained state and shutdown
 

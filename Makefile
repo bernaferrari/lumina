@@ -1,4 +1,4 @@
-.PHONY: rust rust-release rust-prune rust-prune-light desktop android relay moq-relay moq-smoke docs-check test demo-m2 demo-m3 demo-m4 init-repo ship demo-relay smoke latency-bakeoff reconnect-soak codec-readiness support-bundle quality-9 wan-soak package-desktop
+.PHONY: rust rust-release rust-prune rust-prune-light desktop android relay moq-relay moq-smoke docs-check smoke test ship demo-relay latency-bakeoff reconnect-soak codec-readiness support-bundle quality-9 wan-soak package-desktop
 
 rust:
 	./scripts/build-rust.sh
@@ -22,25 +22,28 @@ android:
 	./scripts/bindgen-kotlin.sh
 	./gradlew :app:android:assembleDebug
 
+# Local development relay stack (lumina-relay + coturn); see deploy/README.md.
 relay:
-	docker compose up --build
+	docker compose -f deploy/compose.yml up --build
 
 moq-relay:
-	chmod +x scripts/start-moq-relay.sh && ./scripts/start-moq-relay.sh
+	./scripts/start-moq-relay.sh
 
 moq-smoke:
-	chmod +x scripts/moq-smoke.sh && ./scripts/moq-smoke.sh
+	./scripts/moq-smoke.sh
 
 docs-check:
 	./scripts/check-docs.sh
 
-
-
+# Needs a running relay (make relay); not part of make test.
 smoke:
-	chmod +x scripts/crd-smoke-automated.sh && ./scripts/crd-smoke-automated.sh
+	./scripts/crd-smoke-automated.sh
+
+# Mirrors CI: hermetic script gate (includes check-docs.sh), web tests, Rust and Kotlin suites.
+# check-android-jni.sh needs current JNI libraries from MOBILE_SCOPE=android ./scripts/build-rust-mobile.sh.
 test:
 	bash scripts/check-source-artifacts.sh
-	./scripts/check-docs.sh
+	python3 scripts/test-workflows.py
 	for test_file in app/web/test/*.test.mjs; do node "$$test_file" || exit $$?; done
 	./scripts/check-android-jni.sh
 	cargo fmt --all --manifest-path rust/Cargo.toml -- --check
@@ -66,45 +69,29 @@ test:
 	  :shared:plugins:testAndroidHostTest \
 	  --no-daemon
 
-demo-m2:
-	./scripts/demo-m2.sh
-
-demo-m3:
-	chmod +x scripts/demo-m3.sh
-	./scripts/demo-m3.sh
-
-init-repo:
-	chmod +x scripts/init-repo.sh && ./scripts/init-repo.sh
-
 ship:
-	chmod +x scripts/ship.sh && ./scripts/ship.sh
-
-demo-m4:
-	chmod +x scripts/demo-m4.sh
-	./scripts/demo-m4.sh
+	./scripts/ship.sh
 
 demo-relay:
-	chmod +x scripts/demo-relay.sh
 	./scripts/demo-relay.sh
 
 latency-bakeoff:
-	chmod +x scripts/latency-bakeoff.sh && ./scripts/latency-bakeoff.sh
+	./scripts/latency-bakeoff.sh
 
 reconnect-soak:
-	chmod +x scripts/reconnect-soak.sh && ./scripts/reconnect-soak.sh
+	./scripts/reconnect-soak.sh
 
 codec-readiness:
-	chmod +x scripts/codec-readiness.sh && ./scripts/codec-readiness.sh
+	./scripts/codec-readiness.sh
 
 support-bundle:
-	chmod +x scripts/support-bundle.sh && ./scripts/support-bundle.sh
+	./scripts/support-bundle.sh
 
 quality-9:
-	chmod +x scripts/quality-9.sh scripts/support-bundle.sh scripts/codec-readiness.sh scripts/reconnect-soak.sh
 	./scripts/quality-9.sh
 
 wan-soak:
-	chmod +x scripts/wan-soak.sh && ./scripts/wan-soak.sh
+	./scripts/wan-soak.sh
 
 package-desktop:
-	chmod +x scripts/package-desktop.sh && ./scripts/package-desktop.sh
+	./scripts/package-desktop.sh

@@ -2095,12 +2095,13 @@ private final class BridgeReceivedCatalogCallback: ReceivedCatalogCallback {
 /// "Ask to connect": puts the question on a computer's screen, then waits for the answer.
 @objc public final class LuminaComputerAccess: NSObject {
     private let request: ComputerAccessRequest
-    /// The computer's certificate fingerprint: the security code to compare, and the pin.
-    @objc public let fingerprintHex: String
+    /// Six digits ("123 456") to compare with the computer's screen; empty when the
+    /// computer refused before asking anyone. The certificate pin arrives with the answer.
+    @objc public let securityCode: String
 
     private init(_ request: ComputerAccessRequest) {
         self.request = request
-        self.fingerprintHex = request.fingerprintHex()
+        self.securityCode = request.securityCode()
         super.init()
     }
 

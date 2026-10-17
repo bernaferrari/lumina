@@ -15,7 +15,7 @@ use lumina_crypto::{
     Encryptor,
 };
 use lumina_encode::video::EncodedVideoFrame;
-use lumina_moq::{spawn_moq_publisher, DEFAULT_NAMESPACE, DEFAULT_RELAY_PORT};
+use lumina_moq::{spawn_moq_publisher, KeyframeRequester, DEFAULT_NAMESPACE, DEFAULT_RELAY_PORT};
 use lumina_transport::latest::accept_encoded_frame;
 use std::path::Path;
 use tokio::sync::broadcast;
@@ -89,6 +89,7 @@ pub fn spawn_if_enabled(
     cert_out: &Path,
     packet_tx: &broadcast::Sender<EncodedVideoFrame>,
     e2ee_credential: &[u8],
+    request_keyframe: KeyframeRequester,
 ) {
     let Some(relay) = moq_relay else {
         return;
@@ -109,6 +110,7 @@ pub fn spawn_if_enabled(
     });
     let (video_tx, video_rx) = broadcast::channel::<VideoPacket>(32);
     let mut encoded_rx = packet_tx.subscribe();
+    let bridge_keyframe = request_keyframe.clone();
 
     std::thread::spawn(move || {
         let rt = tokio::runtime::Runtime::new().expect("tokio");
@@ -140,13 +142,16 @@ pub fn spawn_if_enabled(
                             ) {
                                 tracing::warn!("MOQ video authentication failed: {error}");
                                 needs_keyframe = true;
+                                bridge_keyframe();
                                 continue;
                             }
                         }
                         let _ = video_tx.send(packet);
                     }
                     Err(broadcast::error::RecvError::Lagged(_)) => {
+                        // Ask the encoder for the keyframe this gate now needs.
                         needs_keyframe = true;
+                        bridge_keyframe();
                     }
                     Err(broadcast::error::RecvError::Closed) => break,
                 }
@@ -158,6 +163,7 @@ pub fn spawn_if_enabled(
         cert_out.to_path_buf(),
         DEFAULT_NAMESPACE,
         video_rx,
+        Some(request_keyframe),
     );
     tracing::info!(
         "MOQ publisher started (namespace={DEFAULT_NAMESPACE}, relay={relay}, e2ee={})",

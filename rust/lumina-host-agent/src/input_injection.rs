@@ -15,6 +15,8 @@ use crate::output_mapping;
 mod hyprland_pointer;
 #[cfg(test)]
 mod ownership_cleanup_tests;
+#[cfg(feature = "e2e-test-hooks")]
+mod recording;
 #[cfg(target_os = "linux")]
 mod uinput;
 
@@ -459,6 +461,28 @@ impl NativeOwner {
         // logged, later ones only counted.
         let unsupported_events = Arc::new(AtomicU64::new(0));
         let worker_unsupported = Arc::clone(&unsupported_events);
+        let register = |cleanup: InputCleanup| match session_id {
+            Some(session) => crate::session_media::companion_lease::global_registry()
+                .register_input_cleanup(session, cleanup, crate::now_millis())
+                .map_err(|_| InputStatus::BackendUnavailable),
+            None => Ok(()),
+        };
+        #[cfg(feature = "e2e-test-hooks")]
+        if let Some(path) = crate::e2e_hooks::input_log() {
+            return Self::start_with_result_registered(
+                256,
+                move || {
+                    recording::RecordingInput::open(&path).map_err(|error| {
+                        warn!("test input recorder unavailable: {error}");
+                        InputStatus::BackendUnavailable
+                    })
+                },
+                move |backend, command| {
+                    dispatch_backend_event(backend, command, &worker_unsupported)
+                },
+                register,
+            );
+        }
         Self::start_with_result_registered(
             256,
             || {
@@ -468,12 +492,7 @@ impl NativeOwner {
                 })
             },
             move |backend, command| dispatch_backend_event(backend, command, &worker_unsupported),
-            |cleanup| match session_id {
-                Some(session) => crate::session_media::companion_lease::global_registry()
-                    .register_input_cleanup(session, cleanup, crate::now_millis())
-                    .map_err(|_| InputStatus::BackendUnavailable),
-                None => Ok(()),
-            },
+            register,
         )
     }
 

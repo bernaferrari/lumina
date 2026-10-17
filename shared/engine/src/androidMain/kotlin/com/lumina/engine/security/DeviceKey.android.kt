@@ -6,6 +6,7 @@ import android.security.keystore.KeyProperties
 import com.lumina.engine.platform.requirePlatformContext
 import java.io.File
 import java.security.KeyStore
+import java.security.UnrecoverableKeyException
 import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -22,7 +23,8 @@ internal actual object DeviceKey {
     actual fun get(): ByteArray = key.copyOf()
 
     private fun loadOrCreateKey(): ByteArray {
-        val file = File(requirePlatformContext().filesDir, "credential-key.enc")
+        val context = requirePlatformContext()
+        val file = File(context.filesDir, "credential-key.enc")
         var wrappingKey = loadOrCreateWrappingKey()
         return WrappedDeviceKeyStore(
             file = file,
@@ -53,13 +55,23 @@ internal actual object DeviceKey {
                     wrappingKey = loadOrCreateWrappingKey()
                 }
                 android.util.Log.w("Lumina", "Saved credentials cannot be restored on this device. Pair the computers again.")
+                // Sealed pairings now fail authentication and drop out of the saved list;
+                // tell the user once instead of letting them vanish silently.
+                CredentialRecovery.notice(context).record()
             },
         ).loadOrCreate()
     }
 
     private fun loadOrCreateWrappingKey(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (store.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
+        try {
+            (store.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
+        } catch (unreadable: UnrecoverableKeyException) {
+            // A damaged Keystore entry can never unwrap the stored key; replace it so the
+            // wrapped key fails authentication once and is recovered, instead of failing forever.
+            android.util.Log.w("Lumina", "Credential wrapping key is unreadable; replacing it.", unreadable)
+            store.deleteEntry(KEY_ALIAS)
+        }
         return KeyGenerator
             .getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
             .apply {

@@ -13,9 +13,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.ApplicationScope
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowState
-import com.lumina.domain.model.LuminaConfig
 import com.lumina.domain.repository.ConfigRepository
 import com.lumina.ui.LuminaApp
+import com.lumina.ui.config.collectConfigAsState
 import org.koin.compose.koinInject
 
 @Composable
@@ -27,7 +27,7 @@ fun ApplicationScope.LuminaDesktopShell(
     deepLinkRevision: Int = 0,
 ) {
     val configRepository: ConfigRepository = koinInject()
-    val config by configRepository.observeConfig().collectAsState(initial = LuminaConfig())
+    val config by configRepository.collectConfigAsState()
     val hostSharing by DesktopHostLauncher.current.isRunning.collectAsState()
     val showTray = shouldShowDesktopTray(config.app, hostSharing)
     var windowReady by remember { mutableStateOf(false) }

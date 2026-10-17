@@ -1467,6 +1467,22 @@ fn companion_capability_flags_default_off_and_parse() {
 }
 
 #[test]
+fn tunnel_scope_is_granted_per_device_never_by_the_host_flag() {
+    let export = |extra: &[&str]| {
+        let mut argv = vec!["lumina-host-agent", "--export-pairing", "/tmp/pair.txt"];
+        argv.extend_from_slice(extra);
+        exported_pairing_scopes(&Args::parse_from(argv))
+    };
+    let tunnels = trust_store::TUNNELS_SCOPE.to_owned();
+    assert!(!export(&[]).contains(&tunnels));
+    // A host that allows tunnels still does not hand the scope to every pairing.
+    assert!(!export(&["--allow-tunnels"]).contains(&tunnels));
+    assert!(export(&["--pairing-allow-tunnels"]).contains(&tunnels));
+    // The per-device grant is only meaningful when exporting a pairing.
+    assert!(Args::try_parse_from(["lumina-host-agent", "--pairing-allow-tunnels"]).is_err());
+}
+
+#[test]
 fn pairing_export_includes_companion_scopes_only_when_enabled() {
     // Flags off (the default): the export carries only the base scopes,
     // so a paired device can never widen the disabled capabilities.

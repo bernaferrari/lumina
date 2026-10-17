@@ -25,8 +25,13 @@ if [[ -f config/host-cert.der ]]; then
   HOST_CERT_B64="$(python3 -c 'import base64, pathlib; print(base64.b64encode(pathlib.Path("config/host-cert.der").read_bytes()).decode())')"
 fi
 
+# Device enrollment is closed by default: pass the relay's RELAY_REGISTRATION_TOKEN.
+REGISTRATION_AUTH=()
+if [[ -n "${RELAY_REGISTRATION_TOKEN:-}" ]]; then
+  REGISTRATION_AUTH=(-H "Authorization: Bearer ${RELAY_REGISTRATION_TOKEN}")
+fi
 echo "==> Register device with relay at ${RELAY_URL}"
-REGISTER_JSON="$(curl -fsS -X POST "${RELAY_URL}/v1/devices/register" \
+REGISTER_JSON="$(curl -fsS -X POST "${RELAY_URL}/v1/devices/register" ${REGISTRATION_AUTH[@]+"${REGISTRATION_AUTH[@]}"} \
   -H 'content-type: application/json' \
   -d "{\"name\":\"${DEVICE_NAME}\",\"platform\":\"${PLATFORM}\",\"hostCertB64\":\"${HOST_CERT_B64}\"}")"
 

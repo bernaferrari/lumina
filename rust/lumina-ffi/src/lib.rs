@@ -1,5 +1,3 @@
-#![allow(clippy::await_holding_lock)]
-
 // Transport connect paths: `moq_transport`, `webrtc_transport`, QUIC in `session_api::connect()`.
 // See docs/design/transport-architecture.md.
 
@@ -17,8 +15,10 @@ mod host;
 mod host_packets;
 mod moq_transport;
 mod present_c;
+mod present_views;
 #[cfg(feature = "software-decode")]
 mod presentation;
+mod pump_guard;
 mod pumps;
 mod rdp;
 #[cfg(feature = "vnc-sftp")]

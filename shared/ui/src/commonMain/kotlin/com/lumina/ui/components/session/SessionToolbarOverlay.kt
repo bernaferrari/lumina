@@ -192,7 +192,7 @@ private fun SessionHeaderIcon(
     selected: Boolean = false,
 ) {
     com.lumina.ui.components.LuminaTooltip(label) {
-        IconButton(onClick = onClick, modifier = Modifier.size(44.dp)) {
+        IconButton(onClick = onClick) {
             Icon(
                 icon,
                 contentDescription = label,

@@ -309,7 +309,7 @@ internal class SessionEngineObserver(
             if (kind == ProtocolOperationFailureKind.UNSUPPORTED ||
                 kind == ProtocolOperationFailureKind.DENIED ||
                 error is UnsupportedOperationException ||
-                error is SecurityException ||
+                error?.isPlatformSecurityDenial() == true ||
                 error is IllegalArgumentException
             ) {
                 return

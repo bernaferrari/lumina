@@ -101,11 +101,22 @@ pub const SESSION_FEATURE_REMOTE_CURSOR: &str = "remote_cursor";
 /// Negotiated, AEAD-protected zlib envelope for a large companion response.
 pub const MSG_COMPANION_RESPONSE_DEFLATE: u8 = 55;
 pub const SESSION_FEATURE_COMPANION_DEFLATE: &str = "companion_deflate_v1";
-/// Viewer → host, as the first message instead of a handshake: a device that isn't paired
-/// asks the person at the computer to let it in. Payload: [`AccessRequestPayload`].
+/// Legacy (pre-commitment) access request. Hosts now refuse it with an "update Lumina"
+/// decision instead of showing a weaker code. Payload: [`AccessRequestPayload`].
 pub const MSG_ACCESS_REQUEST: u8 = 56;
-/// Host → viewer: the answer to [`MSG_ACCESS_REQUEST`]. Payload: [`AccessDecisionPayload`].
+/// Host → viewer: the answer to an access request. Payload: [`AccessDecisionPayload`].
 pub const MSG_ACCESS_DECISION: u8 = 57;
+/// Viewer → host, as the first message instead of a handshake: a device that isn't paired
+/// asks to be let in and commits to its nonce. Payload: [`AccessAskPayload`].
+/// A new kind (rather than a versioned [`MSG_ACCESS_REQUEST`]) so older hosts never put a
+/// question on screen that the viewer cannot verify.
+pub const MSG_ACCESS_ASK: u8 = 58;
+/// Host → viewer: the host's nonce for the security code. Payload: [`AccessNoncePayload`].
+pub const MSG_ACCESS_HOST_NONCE: u8 = 59;
+/// Viewer → host: the nonce committed to in [`MSG_ACCESS_ASK`]. Payload: [`AccessRevealPayload`].
+pub const MSG_ACCESS_REVEAL: u8 = 60;
+/// Largest serialized ask, nonce or reveal payload a peer accepts.
+pub const ACCESS_EXCHANGE_MAX_BYTES: usize = 1024;
 pub const SESSION_FEATURE_VIDEO_DATAGRAMS: &str = "video_datagrams_fec_v1";
 pub const SESSION_FEATURE_VIDEO_RECEIPTS: &str = "video_receipts_v1";
 
@@ -461,6 +472,32 @@ pub type PermissionAction = String;
 pub struct AccessRequestPayload {
     /// What the device calls itself ("Galaxy S25"), shown in the computer's prompt.
     pub device_name: String,
+}
+
+/// First message of a verified access request (see `lumina_crypto::access_sas`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AccessAskPayload {
+    /// Exchange version; anything but the host's own is refused with "update Lumina".
+    pub version: u32,
+    /// What the device calls itself. Self-reported: shown to the owner as unverified.
+    pub device_name: String,
+    /// SHA-256 commitment to the viewer's nonce, 64 hex digits.
+    pub commitment: String,
+}
+
+/// The host's nonce, sent only after it holds the viewer's commitment.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AccessNoncePayload {
+    pub version: u32,
+    /// 64 hex digits.
+    pub nonce: String,
+}
+
+/// The viewer's nonce, revealed only after the host's nonce arrived.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AccessRevealPayload {
+    /// 64 hex digits.
+    pub nonce: String,
 }
 
 /// The person at the computer's answer. When granted, the device is paired from now on:

@@ -8,11 +8,18 @@
 //! to call — they emit the tracing event and skip persistence, so audit call
 //! sites never need to gate on whether auditing is enabled.
 //!
-//! Persistence never runs on the caller's thread: [`record`] pushes onto an
-//! mpsc channel drained by a dedicated blocking writer thread that batches
+//! Persistence never runs on the caller's thread: [`record`] pushes onto a
+//! bounded ([`QUEUE_CAPACITY`]) channel drained by a dedicated blocking
+//! writer thread that batches
 //! INSERTs (flush every [`FLUSH_INTERVAL`] or [`BATCH_MAX_ROWS`] rows) on a
 //! WAL-mode connection with `synchronous=NORMAL`. The control loop and other
 //! latency-sensitive callers therefore never touch SQLite.
+//!
+//! If SQLite stalls (slow disk, locked database) the queue fills and new
+//! records are dropped instead of growing memory without bound. Every drop is
+//! counted ([`dropped_records`]); the count of not-yet-reported drops is
+//! attached as `audit_records_dropped` to the next record that is persisted,
+//! so the gap is visible in the database itself.
 //!
 //! Input-injection rows are coalesced to at most one persisted row per session
 //! per [`INPUT_COOALESCE_WINDOW`]: the first row of each window is kept and the
@@ -32,7 +39,8 @@ use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::path::Path;
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, TrySendError};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -91,6 +99,16 @@ const INPUT_COOALESCE_WINDOW: Duration = Duration::from_secs(1);
 /// Upper bound for answering a [`get_audit_events`] query.
 const QUERY_TIMEOUT: Duration = Duration::from_secs(2);
 
+/// Records the writer may have queued before new records are dropped. Large
+/// enough to absorb several seconds of a busy session while SQLite catches
+/// up, small enough that a wedged database cannot grow memory unboundedly.
+const QUEUE_CAPACITY: usize = 4096;
+
+/// Total records dropped because the writer queue was full (process lifetime).
+static DROPPED_RECORDS: AtomicU64 = AtomicU64::new(0);
+/// Drops not yet attached to a persisted record.
+static UNREPORTED_DROPS: AtomicU64 = AtomicU64::new(0);
+
 /// One record queued for the writer thread.
 struct PendingRecord {
     timestamp: DateTime<Utc>,
@@ -109,7 +127,7 @@ enum WriterMessage {
 
 /// Handle to the writer thread. `None` until [`init`] configures a path.
 struct WriterHandle {
-    tx: Sender<WriterMessage>,
+    tx: SyncSender<WriterMessage>,
 }
 
 static DB: Mutex<Option<Arc<WriterHandle>>> = Mutex::new(None);
@@ -126,7 +144,7 @@ pub fn init(path: &Path) -> Result<()> {
         .map_err(rusqlite_to_lumina)?;
     conn.execute_batch(SCHEMA).map_err(rusqlite_to_lumina)?;
 
-    let (tx, rx) = std::sync::mpsc::channel::<WriterMessage>();
+    let (tx, rx) = std::sync::mpsc::sync_channel::<WriterMessage>(QUEUE_CAPACITY);
     std::thread::Builder::new()
         .name("lumina-audit-writer".to_owned())
         .spawn(move || run_writer(conn, rx))
@@ -136,8 +154,16 @@ pub fn init(path: &Path) -> Result<()> {
 }
 
 /// Whether an audit database has been configured via [`init`].
+#[cfg(test)]
 pub fn is_enabled() -> bool {
     DB.lock().is_some()
+}
+
+/// Records dropped (process lifetime) because the bounded writer queue was
+/// full, e.g. while SQLite was stalled.
+#[allow(dead_code)] // operator diagnostics surface; asserted by tests
+pub fn dropped_records() -> u64 {
+    DROPPED_RECORDS.load(Ordering::Relaxed)
 }
 
 /// Record a viewer connecting to the host.
@@ -245,7 +271,9 @@ pub fn record_session_transfer(
             "from_device": from_device,
             "to_device": to_device,
             "outcome": outcome,
-            "message": message,
+            // The handoff note is free text typed by a person; record only
+            // whether one was attached, never its contents.
+            "has_message": message.is_some(),
         }),
     );
 }
@@ -275,14 +303,16 @@ pub fn record_session_timeout(session_id: &str, reason: &str) {
 /// cannot answer within [`QUERY_TIMEOUT`]). The query runs on the writer
 /// thread after flushing every pending batched row, so a caller that records
 /// and immediately queries observes its own events.
+#[allow(dead_code)] // query API for tooling and tests; never on a session path
 pub fn get_audit_events(since: DateTime<Utc>) -> Vec<AuditEvent> {
     let Some(writer) = DB.lock().as_ref().map(Arc::clone) else {
         return Vec::new();
     };
     let (reply_tx, reply_rx) = std::sync::mpsc::channel();
+    // Never block a caller behind a stalled writer: a full queue answers empty.
     if writer
         .tx
-        .send(WriterMessage::Query {
+        .try_send(WriterMessage::Query {
             since,
             reply: reply_tx,
         })
@@ -294,8 +324,9 @@ pub fn get_audit_events(since: DateTime<Utc>) -> Vec<AuditEvent> {
 }
 
 /// Emit the tracing event and hand the record to the writer thread if one is
-/// configured. Never blocks on SQLite: the channel send is non-blocking and a
-/// dead writer just drops the row (already reported by its own exit path).
+/// configured. Never blocks on SQLite: the bounded channel send is
+/// non-blocking; a full queue drops (and counts) the row, and a dead writer
+/// just drops the row (already reported by its own exit path).
 fn record(event_type: &str, details: Value) {
     let timestamp = Utc::now();
     info!(
@@ -309,11 +340,46 @@ fn record(event_type: &str, details: Value) {
     let Some(writer) = DB.lock().as_ref().map(Arc::clone) else {
         return;
     };
-    let _ = writer.tx.send(WriterMessage::Record(PendingRecord {
-        timestamp,
-        event_type: event_type.to_owned(),
-        details,
-    }));
+    enqueue_record(
+        &writer.tx,
+        PendingRecord {
+            timestamp,
+            event_type: event_type.to_owned(),
+            details,
+        },
+    );
+}
+
+/// Bounded, drop-new admission. Returns whether the record was queued.
+///
+/// Previously dropped records are reported on the next admitted record as
+/// `audit_records_dropped`; if that record is itself dropped the count is
+/// carried forward, so no drop is ever silently forgotten.
+fn enqueue_record(tx: &SyncSender<WriterMessage>, mut record: PendingRecord) -> bool {
+    let unreported = UNREPORTED_DROPS.swap(0, Ordering::AcqRel);
+    if unreported > 0 {
+        if let Some(details) = record.details.as_object_mut() {
+            details.insert("audit_records_dropped".to_owned(), Value::from(unreported));
+        }
+    }
+    match tx.try_send(WriterMessage::Record(record)) {
+        Ok(()) => true,
+        Err(TrySendError::Full(_)) => {
+            let total = DROPPED_RECORDS.fetch_add(1, Ordering::Relaxed) + 1;
+            // Log once when a stall starts, then sparsely while it continues.
+            if UNREPORTED_DROPS.fetch_add(unreported + 1, Ordering::AcqRel) == 0
+                || total.is_power_of_two()
+            {
+                warn!(
+                    target: "lumina_audit",
+                    dropped_total = total,
+                    "audit writer queue is full (database stalled?); dropping audit records"
+                );
+            }
+            false
+        }
+        Err(TrySendError::Disconnected(_)) => false,
+    }
 }
 
 /// Coalescing state for one session's input-injection stream.
@@ -629,6 +695,52 @@ mod tests {
         assert!(!is_enabled());
         record_auth_attempt("sess-uninit", false);
         assert!(get_audit_events(DateTime::UNIX_EPOCH.with_timezone(&Utc)).is_empty());
+    }
+
+    fn pending(event_type: &str) -> PendingRecord {
+        PendingRecord {
+            timestamp: Utc::now(),
+            event_type: event_type.to_owned(),
+            details: json!({ "session_id": "stalled" }),
+        }
+    }
+
+    #[test]
+    fn stalled_writer_queue_is_bounded_drops_new_records_and_reports_the_gap() {
+        let _g = isolate();
+        UNREPORTED_DROPS.store(0, Ordering::SeqCst);
+        let before = dropped_records();
+        // A writer that never drains (SQLite stalled) behind a 2-slot queue.
+        let (tx, rx) = std::sync::mpsc::sync_channel::<WriterMessage>(2);
+        assert!(enqueue_record(&tx, pending(event::AUTH_ATTEMPT)));
+        assert!(enqueue_record(&tx, pending(event::AUTH_ATTEMPT)));
+        for _ in 0..3 {
+            assert!(
+                !enqueue_record(&tx, pending(event::CLIPBOARD_SYNC)),
+                "a full queue must drop instead of growing or blocking"
+            );
+        }
+        assert_eq!(dropped_records() - before, 3);
+
+        // The writer catches up: the next admitted record carries the gap.
+        let drained: Vec<_> = rx.try_iter().collect();
+        assert_eq!(drained.len(), 2, "queue never held more than its bound");
+        assert!(enqueue_record(&tx, pending(event::VIEWER_DISCONNECTED)));
+        match rx.try_recv().expect("record admitted after drain") {
+            WriterMessage::Record(record) => {
+                assert_eq!(record.event_type, event::VIEWER_DISCONNECTED);
+                assert_eq!(record.details["audit_records_dropped"], 3);
+            }
+            WriterMessage::Query { .. } => panic!("expected a record"),
+        }
+        // Reported once: the following record carries no stale count.
+        assert!(enqueue_record(&tx, pending(event::AUTH_ATTEMPT)));
+        match rx.try_recv().unwrap() {
+            WriterMessage::Record(record) => {
+                assert!(record.details.get("audit_records_dropped").is_none())
+            }
+            WriterMessage::Query { .. } => panic!("expected a record"),
+        }
     }
 
     #[test]

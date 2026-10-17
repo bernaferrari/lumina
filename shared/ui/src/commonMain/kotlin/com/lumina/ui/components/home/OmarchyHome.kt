@@ -241,7 +241,7 @@ internal fun OmarchyHome(
                     modifier = Modifier.weight(1f),
                 )
                 if (onSearch != null) {
-                    IconButton(onClick = onSearch, modifier = Modifier.size(44.dp)) {
+                    IconButton(onClick = onSearch) {
                         Icon(
                             OmarchyHomeIcons.Search,
                             contentDescription = stringResource(Res.string.home_search_computers),

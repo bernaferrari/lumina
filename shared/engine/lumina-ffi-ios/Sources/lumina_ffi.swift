@@ -689,7 +689,7 @@ fileprivate struct FfiConverterData: FfiConverterRustBuffer {
 
 /**
  * A question on a computer's screen. Ask with [`ComputerAccessRequest::ask`], show
- * [`ComputerAccessRequest::fingerprint_hex`] as the security code, then [`wait`](Self::wait).
+ * [`ComputerAccessRequest::security_code`] next to the computer's, then [`wait`](Self::wait).
  */
 public protocol ComputerAccessRequestProtocol: AnyObject, Sendable {
 
@@ -699,9 +699,11 @@ public protocol ComputerAccessRequestProtocol: AnyObject, Sendable {
     func cancel()
 
     /**
-     * The computer's certificate fingerprint: the security code to compare, and the pin.
+     * Six digits ("123 456") to show while the person at the computer compares them with
+     * the code on their screen. Empty when the computer refused before asking anyone;
+     * [`wait`](Self::wait) then returns that refusal at once.
      */
-    func fingerprintHex()  -> String
+    func securityCode()  -> String
 
     /**
      * Blocks until the person answers (about a minute at most). Call off the main thread.
@@ -711,7 +713,7 @@ public protocol ComputerAccessRequestProtocol: AnyObject, Sendable {
 }
 /**
  * A question on a computer's screen. Ask with [`ComputerAccessRequest::ask`], show
- * [`ComputerAccessRequest::fingerprint_hex`] as the security code, then [`wait`](Self::wait).
+ * [`ComputerAccessRequest::security_code`] next to the computer's, then [`wait`](Self::wait).
  */
 open class ComputerAccessRequest: ComputerAccessRequestProtocol, @unchecked Sendable {
     fileprivate let handle: UInt64
@@ -791,12 +793,14 @@ open func cancel()  {try! rustCall() {
 }
 
     /**
-     * The computer's certificate fingerprint: the security code to compare, and the pin.
+     * Six digits ("123 456") to show while the person at the computer compares them with
+     * the code on their screen. Empty when the computer refused before asking anyone;
+     * [`wait`](Self::wait) then returns that refusal at once.
      */
-open func fingerprintHex() -> String  {
+open func securityCode() -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
         uniffiCallStatus in
-    uniffi_lumina_ffi_fn_method_computeraccessrequest_fingerprint_hex(
+    uniffi_lumina_ffi_fn_method_computeraccessrequest_security_code(
             self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
@@ -2996,8 +3000,8 @@ public protocol SunshineConnectionProtocol: AnyObject, Sendable {
     func sendText(text: String) throws
 
     /**
-     * Set or clear the UI-owned desktop view. The caller must clear it and
-     * wait for this call to return before destroying that view.
+     * Set or clear (`0`) the desktop view handle from `lumina_present_create`.
+     * Destroying the view first is safe: its handle simply stops resolving.
      */
     func setPresentationView(view: UInt64) throws
 
@@ -3223,8 +3227,8 @@ open func sendText(text: String)throws   {try rustCallWithError(FfiConverterType
 }
 
     /**
-     * Set or clear the UI-owned desktop view. The caller must clear it and
-     * wait for this call to return before destroying that view.
+     * Set or clear (`0`) the desktop view handle from `lumina_present_create`.
+     * Destroying the view first is safe: its handle simply stops resolving.
      */
 open func setPresentationView(view: UInt64)throws   {try rustCallWithError(FfiConverterTypeSunshineError_lift) {
         uniffiCallStatus in
@@ -3383,7 +3387,8 @@ public struct LuminaAccessResult: Equatable, Hashable {
      */
     public var address: String
     /**
-     * SHA-256 of the computer's certificate, hex: its security code and its pin.
+     * SHA-256 of the computer's certificate, hex: the retained pairing pin.
+     * Approval compares the pending request's security code instead.
      */
     public var fingerprintHex: String
     public var credential: String?
@@ -3400,7 +3405,8 @@ public struct LuminaAccessResult: Equatable, Hashable {
          * host:port that answered.
          */address: String,
         /**
-         * SHA-256 of the computer's certificate, hex: its security code and its pin.
+         * SHA-256 of the computer's certificate, hex: the retained pairing pin.
+         * Approval compares the pending request's security code instead.
          */fingerprintHex: String, credential: String?, deviceId: String?, scopes: [String]) {
         self.granted = granted
         self.message = message
@@ -9854,7 +9860,8 @@ public func runtimeIdentity() -> String  {
  *
  * Returns [`LuminaFfiError::Crypto`] on a bad key, a truncated blob, or any
  * authentication-tag mismatch (tampering / wrong key). The Kotlin wrapper turns
- * that into `null` so callers can fall back to a migration / plaintext path.
+ * only this authentication failure into `null`; operational failures remain
+ * retryable and new tagged records never select another cipher.
  */
 public func secretOpen(key: Data, ciphertext: Data)throws  -> Data  {
     return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
@@ -9881,6 +9888,10 @@ public func secretSeal(key: Data, plaintext: Data)throws  -> Data  {
     )
 })
 }
+/**
+ * Bind the active session's decoder output to a view handle returned by
+ * [`create_present_view`]. Unknown or destroyed handles are ignored.
+ */
 public func attachPresentSurface(handle: UInt64)  {try! rustCall() {
         uniffiCallStatus in
     uniffi_lumina_ffi_fn_func_attach_present_surface(
@@ -9888,6 +9899,13 @@ public func attachPresentSurface(handle: UInt64)  {try! rustCall() {
     )
 }
 }
+/**
+ * Host a view inside a platform parent view.
+ *
+ * `parent` is the caller's live `NSView`/`UIView` address, which must stay
+ * alive until this call returns; it is borrowed, never retained. An unknown
+ * `view` handle is rejected without touching `parent`.
+ */
 public func attachPresentViewToParent(view: UInt64, parent: UInt64) -> Bool  {
     return try!  FfiConverterBool.lift(try! rustCall() {
         uniffiCallStatus in
@@ -9918,6 +9936,10 @@ public func connectedEndpoint() -> String?  {
     )
 })
 }
+/**
+ * Create a native view and return its registry handle (never its pointer),
+ * or `0` when the platform has no native present path.
+ */
 public func createPresentView() -> UInt64  {
     return try!  FfiConverterUInt64.lift(try! rustCall() {
         uniffiCallStatus in
@@ -9925,6 +9947,9 @@ public func createPresentView() -> UInt64  {
     )
 })
 }
+/**
+ * Release a view handle. Repeated or stale destroys are no-ops.
+ */
 public func destroyPresentView(handle: UInt64)  {try! rustCall() {
         uniffiCallStatus in
     uniffi_lumina_ffi_fn_func_destroy_present_view(
@@ -10618,16 +10643,16 @@ private let initializationResult: InitializationResult = {
     if (uniffi_lumina_ffi_checksum_func_runtime_identity() != 41188) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_secret_open() != 7851) {
+    if (uniffi_lumina_ffi_checksum_func_secret_open() != 24030) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_secret_seal() != 32368) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_attach_present_surface() != 28692) {
+    if (uniffi_lumina_ffi_checksum_func_attach_present_surface() != 49410) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_attach_present_view_to_parent() != 27214) {
+    if (uniffi_lumina_ffi_checksum_func_attach_present_view_to_parent() != 63949) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_cert_fingerprint_from_path() != 58242) {
@@ -10639,10 +10664,10 @@ private let initializationResult: InitializationResult = {
     if (uniffi_lumina_ffi_checksum_func_connected_endpoint() != 26792) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_create_present_view() != 2449) {
+    if (uniffi_lumina_ffi_checksum_func_create_present_view() != 38327) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_destroy_present_view() != 15344) {
+    if (uniffi_lumina_ffi_checksum_func_destroy_present_view() != 60296) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_detach_present_surface() != 1672) {
@@ -10792,7 +10817,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_lumina_ffi_checksum_method_computeraccessrequest_cancel() != 40884) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_method_computeraccessrequest_fingerprint_hex() != 31516) {
+    if (uniffi_lumina_ffi_checksum_method_computeraccessrequest_security_code() != 37412) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_method_computeraccessrequest_wait() != 39770) {
@@ -11086,7 +11111,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_lumina_ffi_checksum_method_sunshineconnection_send_text() != 47076) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_method_sunshineconnection_set_presentation_view() != 8378) {
+    if (uniffi_lumina_ffi_checksum_method_sunshineconnection_set_presentation_view() != 11512) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_method_sunshineconnection_stop() != 20220) {

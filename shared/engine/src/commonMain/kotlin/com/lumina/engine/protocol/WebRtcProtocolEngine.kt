@@ -37,6 +37,7 @@ class WebRtcProtocolEngine internal constructor(private val bridge: RustEngineBr
     private val _remoteAudio = MutableSharedFlow<AudioFrame>(extraBufferCapacity = 8)
     private val _chat = MutableSharedFlow<ChatMessage>(extraBufferCapacity = 64)
     private val connectionGeneration = ConnectionGenerationGuard()
+    private val connectionScope = OwnedConnectionScope()
     private val connectionLossMonitor = NativeConnectionLossMonitor(
         generations = connectionGeneration,
         readIsConnected = nativeSession::isConnected,
@@ -110,6 +111,7 @@ class WebRtcProtocolEngine internal constructor(private val bridge: RustEngineBr
         pairingAuthority = session.pairingAuthority
         val generation = connectionGeneration.begin()
         connectionLossMonitor.stop()
+        val attemptScope = connectionScope.renew()
         isConnected = false
         session.relayEndpoint ?: error("WebRTC requires a relay signaling endpoint")
         val certPath = if (session.pairingAuthority == PairingAuthorityKind.BROWSER_SCREEN) {
@@ -205,7 +207,7 @@ class WebRtcProtocolEngine internal constructor(private val bridge: RustEngineBr
                 _displays.value = displays
                 // Connected only once every pump has registered.
                 isConnected = true
-                connectionLossMonitor.start(generation)
+                connectionLossMonitor.start(generation, attemptScope)
             }
         } catch (cause: Throwable) {
             // A pump failed to register: tear down the half-open session and stay disconnected.
@@ -225,6 +227,7 @@ class WebRtcProtocolEngine internal constructor(private val bridge: RustEngineBr
         // Retire even a disconnected/half-open owner before cancelling its monitor.
         connectionGeneration.retire()
         connectionLossMonitor.stop()
+        connectionScope.cancel()
         fileTransfers.interruptActive()
         if (!isConnected && !nativeSessionOpen) return@runCatching
         // Observable state is cleared FIRST so racing callbacks observe a

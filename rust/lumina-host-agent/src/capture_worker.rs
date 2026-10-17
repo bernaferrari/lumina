@@ -6,7 +6,6 @@ pub(super) fn try_open_capture_pipeline(
     request: &crate::display_selection::DisplayRequest,
     fps: u32,
     source: Source,
-    camera_index: usize,
     cursor_mode: CursorMode,
 ) -> Result<CapturePipeline, String> {
     let pipeline = match source {
@@ -17,12 +16,15 @@ pub(super) fn try_open_capture_pipeline(
             show_cursor: cursor_mode == CursorMode::Embedded,
             ..Default::default()
         }),
-        Source::Camera => CameraBackend::new(&CameraConfig {
-            device_index: camera_index,
-            target_fps: fps,
-            ..Default::default()
-        })
-        .map(|backend| CapturePipeline::with_backend(Box::new(backend))),
+        #[cfg(feature = "e2e-test-hooks")]
+        Source::TestPattern => crate::e2e_hooks::synthetic_display()
+            .ok_or_else(|| {
+                lumina_core::error::LuminaError::Capture("test pattern is not configured".into())
+            })
+            .and_then(|display| {
+                lumina_capture::TestPatternBackend::new(display.width, display.height)
+            })
+            .map(|backend| CapturePipeline::with_backend(Box::new(backend))),
     };
     pipeline.map_err(|error| error.to_string())
 }
@@ -36,18 +38,18 @@ pub(super) fn open_capture_pipeline(
     requested_display: &crate::display_selection::DisplaySelection,
     fps: u32,
     source: Source,
-    camera_index: usize,
     cursor_mode: CursorMode,
     sharing_state: &SharingState,
 ) -> (crate::display_selection::DisplayRequest, CapturePipeline) {
     retry_selected_capture(
         || requested_display.request(),
-        |request| try_open_capture_pipeline(request, fps, source, camera_index, cursor_mode),
+        |request| try_open_capture_pipeline(request, fps, source, cursor_mode),
         |failures, request, error| {
             let display_index = request.index;
             let label = match source {
                 Source::Screen => "screen",
-                Source::Camera => "camera",
+                #[cfg(feature = "e2e-test-hooks")]
+                Source::TestPattern => "test pattern",
             };
             warn!(
                 "{label} capture unavailable on display {display_index} ({error}); retrying in 1s"
@@ -85,52 +87,16 @@ fn retry_selected_capture<T>(
     }
 }
 
-#[cfg(test)]
-mod selection_tests {
-    use super::*;
-    #[test]
-    fn failed_initial_capture_observes_explicit_selection_before_retry() {
-        let requested = std::sync::atomic::AtomicUsize::new(3);
-        let mut attempted = Vec::new();
-        let mut failed = Vec::new();
-        let (selected, pipeline) = retry_selected_capture(
-            || {
-                let index = requested.load(Ordering::SeqCst);
-                crate::display_selection::DisplayRequest {
-                    index,
-                    name: None,
-                    generation: index as u64,
-                    available: true,
-                }
-            },
-            |request| {
-                attempted.push(request.index);
-                if request.index == 3 {
-                    requested.store(1, Ordering::SeqCst);
-                    Err("unplugged".into())
-                } else {
-                    Ok("working capture")
-                }
-            },
-            |count, request, _| failed.push((count, request.index)),
-        );
-        assert_eq!(attempted, [3, 1]);
-        assert_eq!(failed, [(1, 3)]);
-        assert_eq!((selected.index, pipeline), (1, "working capture"));
-    }
-}
-
 pub(super) fn run_shared_capture_loop(
     display: Arc<crate::display_selection::DisplaySelection>,
     fps: u32,
     source: Source,
-    camera_index: usize,
     cursor_mode: CursorMode,
     state: SharingState,
     fanout: Arc<capture_fanout::CaptureFanout>,
 ) -> Result<(), String> {
     let (mut active, mut pipeline) =
-        open_capture_pipeline(&display, fps, source, camera_index, cursor_mode, &state);
+        open_capture_pipeline(&display, fps, source, cursor_mode, &state);
     let interval = Duration::from_micros(1_000_000 / u64::from(fps.max(1)));
     let mut next = Instant::now();
     let mut failures = 0u32;
@@ -144,7 +110,7 @@ pub(super) fn run_shared_capture_loop(
         }
         let requested = display.request();
         if requested.generation != active.generation || requested.name != active.name {
-            match try_open_capture_pipeline(&requested, fps, source, camera_index, cursor_mode) {
+            match try_open_capture_pipeline(&requested, fps, source, cursor_mode) {
                 Ok(replacement) => {
                     pipeline = replacement;
                     active = requested;
@@ -180,14 +146,14 @@ pub(super) fn run_shared_capture_loop(
                     .last_frame_timing()
                     .map(|value| (value.source_us, value.queue_us));
                 let _ = display.with_current(&active, || {
-                    if source == Source::Screen {
-                        output_mapping::publish_capture_output_frame(
-                            pipeline.active_output_name().or(active.name.as_deref()),
-                            active.index,
-                            frame.width,
-                            frame.height,
-                        );
-                    }
+                    // Every source is an output (the synthetic test pattern
+                    // publishes a single output of its own size).
+                    output_mapping::publish_capture_output_frame(
+                        pipeline.active_output_name().or(active.name.as_deref()),
+                        active.index,
+                        frame.width,
+                        frame.height,
+                    );
                     fanout.publish(frame, Some(active.clone()), timing);
                 });
             }
@@ -828,4 +794,39 @@ pub(super) fn open_encoder(
         speed_preset,
     };
     VideoEncoderBackend::open_with_preference(config, preference)
+}
+
+#[cfg(test)]
+mod selection_tests {
+    use super::*;
+    #[test]
+    fn failed_initial_capture_observes_explicit_selection_before_retry() {
+        let requested = std::sync::atomic::AtomicUsize::new(3);
+        let mut attempted = Vec::new();
+        let mut failed = Vec::new();
+        let (selected, pipeline) = retry_selected_capture(
+            || {
+                let index = requested.load(Ordering::SeqCst);
+                crate::display_selection::DisplayRequest {
+                    index,
+                    name: None,
+                    generation: index as u64,
+                    available: true,
+                }
+            },
+            |request| {
+                attempted.push(request.index);
+                if request.index == 3 {
+                    requested.store(1, Ordering::SeqCst);
+                    Err("unplugged".into())
+                } else {
+                    Ok("working capture")
+                }
+            },
+            |count, request, _| failed.push((count, request.index)),
+        );
+        assert_eq!(attempted, [3, 1]);
+        assert_eq!(failed, [(1, 3)]);
+        assert_eq!((selected.index, pipeline), (1, "working capture"));
+    }
 }

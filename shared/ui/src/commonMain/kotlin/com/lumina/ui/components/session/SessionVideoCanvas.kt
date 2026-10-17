@@ -77,6 +77,8 @@ import com.lumina.ui.screens.connectingMessage
 import com.lumina.ui.screens.luminaSpringViewportGestures
 import com.lumina.ui.theme.LocalLuminaExpressiveTokens
 import com.lumina.ui.viewmodel.SessionViewModel
+import com.lumina.ui.viewmodel.session.FittedViewportTransform
+import com.lumina.ui.viewmodel.session.SessionViewportTransform
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.withTimeoutOrNull
@@ -102,9 +104,8 @@ internal fun RemoteDesktopCanvas(
     frameFlow: StateFlow<VideoFrame?>,
     viewportPreset: ViewportPreset,
     smoothScaling: Boolean = true,
-    viewportZoom: Float = 1f,
-    viewportPanX: Float = 0f,
-    viewportPanY: Float = 0f,
+    /** The pinch camera's owner; observed here only, so a pinch recomposes the picture alone. */
+    viewportTransform: StateFlow<SessionViewportTransform> = FittedViewportTransform,
     collaboratorCursorFlow: StateFlow<List<CollaboratorCursor>>,
     remoteCursorFlow: StateFlow<com.lumina.engine.protocol.RemoteCursor?> = EmptyRemoteCursorFlow,
     connectionStatus: ConnectionStatus,
@@ -167,6 +168,10 @@ internal fun RemoteDesktopCanvas(
     // empty-data frame deadlocks bootstrap on desktop: the decoder only emits
     // surface metadata after a presentation surface has been attached.
     val gpuSurfaceActive = remember { derivedStateOf { usesGpuVideoSurface && frameState.value != null } }
+    val transform by viewportTransform.collectAsState()
+    val viewportZoom = transform.zoom
+    val viewportPanX = transform.panX
+    val viewportPanY = transform.panY
     val phoneFrame = !viewportPreset.isFull
     val tokens = LocalLuminaExpressiveTokens.current
     val viewportHaptics = rememberLuminaHaptics()
@@ -225,9 +230,7 @@ internal fun RemoteDesktopCanvas(
             // and read the fingers outside the zoom so the picture stays under them.
             .luminaSpringViewportGestures(
                 enabled = supportsPinchZoomViewport && remoteInputEnabled,
-                initialZoom = viewportZoom,
-                initialPanX = viewportPanX,
-                initialPanY = viewportPanY,
+                transform = viewportTransform,
                 haptics = viewportHaptics,
                 onViewportTransform = onViewportTransform,
                 // In trackpad mode the camera follows the remote cursor while zoomed.
@@ -932,9 +935,7 @@ internal fun SessionVideoRegion(viewModel: SessionViewModel, modifier: Modifier 
         frameFlow = viewModel.frameFlow,
         viewportPreset = display.viewportPreset,
         smoothScaling = display.smoothScaling,
-        viewportZoom = display.viewportZoom,
-        viewportPanX = display.viewportPanX,
-        viewportPanY = display.viewportPanY,
+        viewportTransform = viewModel.viewportTransformFlow,
         collaboratorCursorFlow = viewModel.collaboratorCursorFlow,
         remoteCursorFlow = viewModel.remoteCursorFlow,
         connectionStatus = connection.connectionStatus,

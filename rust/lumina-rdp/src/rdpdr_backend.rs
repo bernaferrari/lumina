@@ -879,9 +879,10 @@ impl RdpdrBackend for LuminaRdpdrBackend {
     fn handle_scard_call(
         &mut self,
         req: DeviceControlRequest<ScardIoCtlCode>,
-        call: ScardCall,
+        _call: ScardCall,
     ) -> PduResult<()> {
-        warn!(?call, "RDPDR smartcard redirection not supported");
+        // A smart-card call can carry PIN-verify APDUs; never log its contents.
+        warn!("RDPDR smartcard redirection not supported");
         let output = LongReturn::new(ReturnCode::UnsupportedFeature);
         let response = DeviceControlResponse::new(req, NtStatus::SUCCESS, Some(Box::new(output)));
         self.pending_scard_messages
@@ -890,7 +891,8 @@ impl RdpdrBackend for LuminaRdpdrBackend {
     }
 
     fn handle_printer_io_request(&mut self, req: PrinterIoRequest) -> PduResult<Vec<SvcMessage>> {
-        warn!(?req, "RDPDR printer redirection not supported");
+        // Printer requests can carry print-job bytes; log only that one arrived.
+        warn!("RDPDR printer redirection not supported");
         let device_io_request = req.into_device_io_request();
         Ok(vec![SvcMessage::from(RdpdrPdu::DeviceCloseResponse(
             DeviceCloseResponse {

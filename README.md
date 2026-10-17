@@ -62,9 +62,16 @@ Lumina to your Omarchy bar and menu. Click the bar icon to turn sharing on and
 show your pairing code. If setup needs attention, it explains the remaining step;
 `lumina-omarchy check` checks readiness again.
 
-This command needs a public repository and a published stable host release.
-While a candidate is still a draft, testers with repository access can use the
-explicit [source installation route](omarchy/README.md).
+This command needs a public repository and a published stable host release; it
+never falls back to an unverified download. Until a stable release is published,
+build the host from `main` explicitly:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/bernaferrari/lumina/main/omarchy/install.sh | LUMINA_INSTALL_FROM_SOURCE=1 bash
+```
+
+From a checkout, `omarchy/bin/lumina-omarchy install` adds only the bar, menu and
+firewall integration.
 
 See the [Omarchy setup guide](omarchy/README.md) for input permissions, firewall
 rules, removal and command-line controls. The [host guide](docs/omarchy-host.md)
@@ -85,8 +92,11 @@ SKIP_MOBILE=1 ./scripts/build-rust.sh debug
 ./gradlew :app:desktop:run -Plumina.nativeProfile=debug --max-workers=2
 ```
 
-Use `make android` for Android, the [iOS guide](app/ios/native/README.md) for iPhone/iPad,
-or `./scripts/demo-web.sh` for the browser. Build prerequisites are listed in
+For Android, `make android` builds the native libraries, bindings and a debug APK
+(`./gradlew :app:android:installDebug` installs it on a connected device). For
+iPhone and iPad, follow the [iOS guide](app/ios/native/README.md)
+(`./scripts/build-ios-app.sh simulator` or `device`). The optional browser viewer
+runs locally with `./scripts/demo-web.sh`. Build prerequisites are listed in
 [Contributing](docs/CONTRIBUTING.md#development-environment).
 
 ### 3. Pair and connect
@@ -97,6 +107,8 @@ first-time access; Lumina remembers the pairing for subsequent connections.
 
 Use the same network or your existing **Tailscale** network. Connecting by Lumina
 ID outside those networks requires a [self-hosted connection server](docs/DISTRIBUTION.md#self-host-relay-operators).
+
+What changed in each release is recorded in the [changelog](CHANGELOG.md).
 
 ## Updates without losing your pairing
 
@@ -191,5 +203,5 @@ Report vulnerabilities through the
 [Starfire](rust/lumina-sunshine/NOTICE-STARFIRE),
 [noVNC](app/web/src/vendor/novnc-LICENSE.txt) and the packaged Sparkle framework.
 
-Release changes are recorded in the [changelog](docs/CHANGELOG.md).
+Release changes are recorded in the [changelog](CHANGELOG.md).
 Maintainers use the [release checklist](docs/RELEASE_CHECKLIST.md) before publishing.

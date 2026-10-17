@@ -7,3 +7,7 @@
 *.apk binary
 *.aab binary
 gradlew text eol=lf
+# Generated UniFFI Swift bindings stay tracked (CI verifies them) but are
+# collapsed in reviews and excluded from language statistics.
+shared/engine/lumina-ffi-ios/Sources/lumina_ffi.swift linguist-generated=true -diff
+shared/engine/lumina-ffi-ios/Sources/lumina_ffiFFI.h linguist-generated=true -diff

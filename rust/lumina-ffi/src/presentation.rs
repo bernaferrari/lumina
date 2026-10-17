@@ -3,7 +3,8 @@
 //! A native view is an external resource, so a raw pointer alone is not a
 //! safe identity for asynchronous decoder work. A presentation lease combines
 //! the owning session lease with a bounded surface generation and an identity
-//! token. Replacing or closing a surface invalidates only that lease; another
+//! token. Views are named by their [`crate::present_views`] handle, so a
+//! destroyed view can never be resolved by late decoder work. Replacing or closing a surface invalidates only that lease; another
 //! live session's surface remains usable.
 
 use std::collections::HashMap;
@@ -26,7 +27,7 @@ pub(crate) struct PresentationLease {
 
 struct SurfaceBinding {
     lease: PresentationLease,
-    view: usize,
+    view: u64,
 }
 
 #[derive(Default)]
@@ -36,7 +37,7 @@ pub(crate) struct PresentationRegistry {
 }
 
 impl PresentationRegistry {
-    pub(crate) fn open(&mut self, session: SessionLease, view: usize) -> Option<PresentationLease> {
+    pub(crate) fn open(&mut self, session: SessionLease, view: u64) -> Option<PresentationLease> {
         self.prune_inactive();
         if view == 0 || !session.is_active() {
             return None;
@@ -98,7 +99,7 @@ impl PresentationRegistry {
         true
     }
 
-    pub(crate) fn close_view(&mut self, view: usize) {
+    pub(crate) fn close_view(&mut self, view: u64) {
         self.surfaces.retain(|_, binding| {
             if binding.view == view {
                 binding.lease.active.store(false, Ordering::Release);
@@ -126,7 +127,7 @@ impl PresentationRegistry {
         self.accepts(lease)
     }
 
-    pub(crate) fn view_for(&self, lease: &PresentationLease) -> Option<usize> {
+    pub(crate) fn view_for(&self, lease: &PresentationLease) -> Option<u64> {
         self.accepts(lease)
             .then(|| {
                 self.surfaces
@@ -173,7 +174,7 @@ fn same_lease(left: &PresentationLease, right: &PresentationLease) -> bool {
 pub(crate) static PRESENTATION: std::sync::LazyLock<Mutex<PresentationRegistry>> =
     std::sync::LazyLock::new(|| Mutex::new(PresentationRegistry::default()));
 
-pub(crate) fn attach_current(view: usize) -> bool {
+pub(crate) fn attach_current(view: u64) -> bool {
     let Some(session) = ENGINE.lock().current_session() else {
         return false;
     };
@@ -190,7 +191,7 @@ pub(crate) fn detach_current() {
     let _ = PRESENTATION.lock().close(&lease);
 }
 
-pub(crate) fn close_view(view: usize) {
+pub(crate) fn close_view(view: u64) {
     PRESENTATION.lock().close_view(view);
 }
 
@@ -209,11 +210,17 @@ pub(crate) fn accepts_callback(lease: &PresentationLease) -> bool {
 }
 
 pub(crate) fn enqueue(lease: &PresentationLease, pixel_buffer: *mut c_void, pts_us: i64) -> bool {
+    // Hold the binding lock across the enqueue so a surface closed by the UI
+    // receives no frame after its detach returns. Lock order is always
+    // PRESENTATION, then the view registry; destroy never nests them.
     let registry = PRESENTATION.lock();
-    let Some(view) = registry.view_for(lease) else {
+    let Some(view) = registry
+        .view_for(lease)
+        .and_then(crate::present_views::resolve)
+    else {
         return false;
     };
-    lumina_decode::present::enqueue_for(view as *mut c_void, pixel_buffer, pts_us)
+    view.enqueue(pixel_buffer, pts_us)
 }
 
 #[cfg(test)]
@@ -315,7 +322,7 @@ mod tests {
         let leases: Vec<_> = sessions
             .iter()
             .enumerate()
-            .map(|(index, session)| registry.open(session.clone(), index + 1).unwrap())
+            .map(|(index, session)| registry.open(session.clone(), index as u64 + 1).unwrap())
             .collect();
 
         assert!(registry.open(session(99), 99).is_none());

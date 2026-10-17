@@ -515,7 +515,7 @@ internal class SessionConnectionLifecycle(
                     }.join()
                     true
                 } == true
-            if (!captured) println("engine teardown snapshot timed out")
+            if (!captured) interactionLogger.lifecycle("session.teardown_snapshot_timeout")
             runtime.lifecycleJob.cancel()
             stoppedRecording?.let { runCatching { sessionMedia.exportRecording(it) } }
             runCatching { snapshot?.stopAudio() }

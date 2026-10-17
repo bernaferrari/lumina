@@ -32,8 +32,10 @@ impl From<HostCodec> for VideoCodec {
 pub(crate) enum Source {
     /// Capture and stream the display (default).
     Screen,
-    /// Capture and stream a system camera.
-    Camera,
+    /// Deterministic synthetic frames sized --max-width x --max-height, for
+    /// the headless end-to-end test. Exists only with `e2e-test-hooks`.
+    #[cfg(feature = "e2e-test-hooks")]
+    TestPattern,
 }
 
 /// Cursor presentation is independent of the screen encoder.
@@ -144,9 +146,15 @@ pub(crate) struct Args {
     #[arg(long, default_value = "0", help_heading = "Picture and sound")]
     pub(crate) display: usize,
 
-    /// Stream source: screen (default) or camera.
-    #[arg(long, value_enum, default_value_t = Source::Screen, help_heading = "Picture and sound")]
+    /// Stream source. Shipping builds only stream the screen.
+    #[arg(long, value_enum, default_value_t = Source::Screen, hide = true)]
     pub(crate) source: Source,
+
+    /// Record injected input as JSON lines here instead of driving the OS.
+    /// Test-only: exists only with the `e2e-test-hooks` feature.
+    #[cfg(feature = "e2e-test-hooks")]
+    #[arg(long, hide = true)]
+    pub(crate) test_input_log: Option<PathBuf>,
 
     /// Cursor presentation. Local avoids a delayed video cursor on desktop
     /// viewers; embedded also shows the host pointer to touch/watch-only viewers.
@@ -157,10 +165,6 @@ pub(crate) struct Args {
     /// cpu never opens a GPU encoder; gpu reports an error if unavailable.
     #[arg(long, default_value = "auto", value_parser = ["auto", "cpu", "gpu"], help_heading = "Picture and sound")]
     pub(crate) encoder: String,
-
-    /// Camera device index when `--source camera` (0 = default camera).
-    #[arg(long, default_value = "0", help_heading = "Picture and sound")]
-    pub(crate) camera_index: usize,
 
     /// rav1e speed 0 (best quality) – 10 (fastest). Default 10 for interactive remote desktop.
     #[arg(long, default_value = "10", help_heading = "Picture and sound")]
@@ -213,6 +217,16 @@ pub(crate) struct Args {
     #[arg(long, help_heading = "Identity and pairing")]
     pub(crate) pairing_device_name: Option<String>,
 
+    /// Grant the exported device the `tunnels` scope. TCP tunnels also need
+    /// --allow-tunnels on the running host; devices without this scope can
+    /// never open tunnels.
+    #[arg(
+        long,
+        requires = "export_pairing",
+        help_heading = "Identity and pairing"
+    )]
+    pub(crate) pairing_allow_tunnels: bool,
+
     /// Revoke one device record and exit without starting the host.
     #[arg(long, help_heading = "Identity and pairing")]
     pub(crate) revoke_device: Option<String>,
@@ -221,12 +235,14 @@ pub(crate) struct Args {
     #[arg(long, help_heading = "Identity and pairing")]
     pub(crate) delete_device: Option<String>,
 
-    /// Rotate one device credential and exit. The new credential is printed
-    /// once; pass --rotation-credential-file to avoid putting it in argv.
+    /// Rotate one device credential and exit. A freshly generated credential
+    /// is printed once; one read from --rotation-credential-file never is.
     #[arg(long, help_heading = "Identity and pairing")]
     pub(crate) rotate_device: Option<String>,
 
-    /// Write the rotated credential to this file instead of printing it.
+    /// Read the new credential from this private (0600) file instead of
+    /// generating one. It must carry at least 32 bytes of random key
+    /// material, base64- or hex-encoded (e.g. `openssl rand -base64 32`).
     #[arg(long, help_heading = "Identity and pairing")]
     pub(crate) rotation_credential_file: Option<PathBuf>,
 
@@ -327,8 +343,9 @@ pub(crate) struct Args {
     #[arg(long, default_value_t = false, help_heading = "Session rules")]
     pub(crate) disable_file_transfer: bool,
 
-    /// Allow arbitrary TCP tunnel streams. Off by default because this exposes
-    /// the host's network reachability to the viewer.
+    /// Allow TCP tunnel streams. Off by default because this exposes the
+    /// host's network reachability to the viewer. Only devices paired with
+    /// the `tunnels` scope (--pairing-allow-tunnels) may open tunnels.
     #[arg(long, default_value_t = false, help_heading = "Session rules")]
     pub(crate) allow_tunnels: bool,
 

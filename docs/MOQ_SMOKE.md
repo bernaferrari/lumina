@@ -1,5 +1,7 @@
 # MoQT LAN smoke
 
+MoQ is experimental. The host publishes over MoQ only with an explicit `--moq-relay`, and the viewer offers the MoQ transport only in developer mode.
+
 Media over QUIC uses [cloudflare/moq-rs](https://github.com/cloudflare/moq-rs) (`moq-transport` + `moq-native-ietf`). Lumina carries encoded video as `VideoPacket` on namespace `lumina` / track `video`.
 
 ## Architecture (LAN)
@@ -17,14 +19,14 @@ Host with `--moq-relay` publishes video to the relay and serves **control-only**
 ```bash
 # Terminal 1 — relay (Docker)
 make moq-relay
-# or: docker compose up -d moq-relay
+# or: docker compose -f deploy/compose.yml --profile moq up -d moq-relay
 
 # Terminal 2 — host + publisher
 make moq-smoke
 # or: WITH_RELAY=0 ./scripts/moq-smoke.sh   # if relay already running
 
 # Terminal 3 — desktop viewer
-# Settings → Transport → MOQ
+# Enable developer mode, then Settings → Network → MoQ
 # Connect to host LAN IP:4433 (same cert trust as QUIC)
 ```
 
@@ -36,7 +38,7 @@ SMOKE_RESULT=Pass SMOKE_NOTES="video+input OK" ./scripts/crd-smoke-record-moq.sh
 
 ## Lumina HTTP relay + MOQ metadata
 
-`make smoke` / `docker compose up -d lumina-relay` exercises the **9-digit WebRTC** relay API. `agreedTransport: MOQ` is negotiated in metadata only; **MoQT media does not traverse** the Lumina WebRTC relay. WAN MOQ needs a **MoQT relay** or direct host reachability.
+`make smoke` / `docker compose -f deploy/compose.yml up -d lumina-relay` exercises the **9-digit WebRTC** relay API. `agreedTransport: MOQ` is negotiated in metadata only; **MoQT media does not traverse** the Lumina WebRTC relay. WAN MOQ needs a **MoQT relay** or direct host reachability.
 
 ## Interop relay (optional)
 

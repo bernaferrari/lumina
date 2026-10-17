@@ -5,15 +5,15 @@ import com.lumina.engine.access.PendingComputerAccess
 import com.lumina.engine.access.askComputerAccess
 import com.lumina.engine.access.pairingLink
 import com.lumina.engine.platform.thisDeviceName
-import com.lumina.ui.components.home.formatFingerprint
 import com.lumina.ui.viewmodel.AccessAskUi
 import com.lumina.ui.viewmodel.SessionSideEffect
 import kotlinx.coroutines.CancellationException
 import org.koin.mp.KoinPlatform
 
 /**
- * "Ask to connect": the computer's person sees this device's name and its security code,
- * and allows or declines. Allowing pairs the device exactly like scanning its code.
+ * "Ask to connect": the computer's person sees this device's name and a six-digit security
+ * code both sides derive for this request, then declines or picks what to allow. Allowing
+ * pairs the device exactly like scanning its code.
  */
 internal class SessionAccessAsk(private val host: SessionHost, private val connect: (hostId: String) -> Unit) {
     /** Where to ask, for the computer that turned out not to be paired. */
@@ -51,7 +51,7 @@ internal class SessionAccessAsk(private val host: SessionHost, private val conne
         reduce {
             state.copy(
                 connection = state.connection.copy(
-                    accessAsk = state.connection.accessAsk?.copy(code = formatFingerprint(pending.fingerprintHex)),
+                    accessAsk = state.connection.accessAsk?.copy(code = pending.securityCode),
                 ),
             )
         }

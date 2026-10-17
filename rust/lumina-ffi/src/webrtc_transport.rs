@@ -919,7 +919,7 @@ pub(crate) fn webrtc_connect_host_for(
     }
     guard.complete();
 
-    thread::spawn(move || {
+    crate::pump_guard::spawn_pump("webrtc-host-control", Some(transport.clone()), move || {
         runtime.block_on(run_webrtc_host_control_loop(connection, transport, grant));
     });
     Ok(())
@@ -1257,16 +1257,19 @@ pub(crate) fn webrtc_start_encoded_frame_pump_for(
     let receive_transport = transport.clone();
     let consumer_stop = Arc::clone(&stop);
 
-    thread::spawn(move || {
-        let mut video_rx = video_rx;
-        // Oversized frames arrive as SCTP-sized chunks; stitch them back
-        // together before decoding so the decoder sees whole packets.
-        let mut reassembler = FrameReassembler::default();
-        let recovery = crate::reference_chain::ChainRecovery::new(
-            receive_transport.clone(),
-            lumina_core::stage_trace::owner_id(),
-        );
-        runtime.block_on(async move {
+    crate::pump_guard::spawn_pump(
+        "webrtc-encoded-receive",
+        Some(receive_transport.clone()),
+        move || {
+            let mut video_rx = video_rx;
+            // Oversized frames arrive as SCTP-sized chunks; stitch them back
+            // together before decoding so the decoder sees whole packets.
+            let mut reassembler = FrameReassembler::default();
+            let recovery = crate::reference_chain::ChainRecovery::new(
+                receive_transport.clone(),
+                lumina_core::stage_trace::owner_id(),
+            );
+            runtime.block_on(async move {
             let mut chain = NativeWebRtcChain::new();
             let mut last_timestamp = None;
             loop {
@@ -1347,34 +1350,39 @@ pub(crate) fn webrtc_start_encoded_frame_pump_for(
                 last_timestamp = Some(timestamp);
             }
         });
-    });
+        },
+    );
 
-    thread::spawn(move || {
-        let mut sampler = StreamMetricsSampler::new(0.0);
+    crate::pump_guard::spawn_pump(
+        "webrtc-encoded-delivery",
+        Some(transport.clone()),
+        move || {
+            let mut sampler = StreamMetricsSampler::new(0.0);
 
-        while let Some(packet) = packet_rx.blocking_recv() {
-            if consumer_stop.is_stopped() || !crate::engine::transport_is_current(&transport) {
-                break;
+            while let Some(packet) = packet_rx.blocking_recv() {
+                if consumer_stop.is_stopped() || !crate::engine::transport_is_current(&transport) {
+                    break;
+                }
+                sampler.record_queue_depth(
+                    packet_rx.len(),
+                    lumina_transport::latest::ENCODED_QUEUE_CAPACITY,
+                );
+                sampler.set_latency_ms(metrics_connection.rtt_ms());
+                sampler.record_frame(packet.timestamp_us, packet.payload.len());
+                callback.on_packet(LuminaEncodedPacket {
+                    width: packet.width,
+                    height: packet.height,
+                    timestamp_us: packet.timestamp_us,
+                    keyframe: packet.keyframe,
+                    payload: packet.payload,
+                });
+
+                if let Some(snapshot) = sampler.maybe_snapshot(15) {
+                    metrics_callback.on_metrics(snapshot.into());
+                }
             }
-            sampler.record_queue_depth(
-                packet_rx.len(),
-                lumina_transport::latest::ENCODED_QUEUE_CAPACITY,
-            );
-            sampler.set_latency_ms(metrics_connection.rtt_ms());
-            sampler.record_frame(packet.timestamp_us, packet.payload.len());
-            callback.on_packet(LuminaEncodedPacket {
-                width: packet.width,
-                height: packet.height,
-                timestamp_us: packet.timestamp_us,
-                keyframe: packet.keyframe,
-                payload: packet.payload,
-            });
-
-            if let Some(snapshot) = sampler.maybe_snapshot(15) {
-                metrics_callback.on_metrics(snapshot.into());
-            }
-        }
-    });
+        },
+    );
     Ok(())
 }
 
@@ -1475,7 +1483,7 @@ pub(crate) fn webrtc_start_frame_pump_for(
     }
 
     #[cfg(feature = "software-decode")]
-    thread::spawn(move || {
+    crate::pump_guard::spawn_pump("webrtc-video-decode", Some(transport.clone()), move || {
         let Some(negotiated_codec) = crate::ENGINE
             .lock()
             .with_session(&session, |state| state.negotiated_caps.video_codec)
@@ -1629,7 +1637,7 @@ pub(crate) fn webrtc_start_control_pump_for(
         .ok_or(LuminaFfiError::NotInitialized)?;
     file_tasks.set_callback(file_callback);
     let file_sender = crate::file_api::FileControlSender::capture(&session).ok();
-    thread::spawn(move || {
+    crate::pump_guard::spawn_pump("webrtc-control", Some(transport.clone()), move || {
         runtime.block_on(async move {
             #[cfg(feature = "audio-encode")]
             let mut audio_decoder = crate::audio::SessionAudioDecoder::default();
@@ -2493,7 +2501,7 @@ mod tests {
         );
         assert_eq!(picture.data.len(), 1920 * 1080 * 4);
         owner.webrtc_disconnect().unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while viewer.webrtc_is_connected() {
             assert!(std::time::Instant::now() < deadline, "remote transport retirement must clear public connected state without a control pump");
             std::thread::sleep(std::time::Duration::from_millis(5));

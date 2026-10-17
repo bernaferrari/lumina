@@ -14,7 +14,9 @@ struct LuminaIOSApp: App {
                 }
             }
             .onOpenURL { url in
-                MainViewControllerKt.openInvitation(raw: url.absoluteString)
+                if let raw = InvitationURL.accepted(url) {
+                    MainViewControllerKt.openInvitation(raw: raw)
+                }
             }
         }
     }
@@ -31,31 +33,6 @@ private struct RemoteApp: UIViewControllerRepresentable {
 
 // MARK: - iOS 26: native navigation, Liquid Glass
 
-/// The system owns the navigation bar and the stack, so they wear Liquid Glass and behave
-/// like any iPhone app (edge swipe back, long-press back history). Compose draws each page.
-@available(iOS 26.0, *)
-@Observable
-final class LuminaNavigator {
-    /// A Kotlin route on the stack. Identity is per push, so the same page can appear twice.
-    struct Page: Hashable, Identifiable {
-        let id = UUID()
-        let route: AnyObject
-        static func == (lhs: Page, rhs: Page) -> Bool { lhs.id == rhs.id }
-        func hash(into hasher: inout Hasher) { hasher.combine(id) }
-    }
-
-    var path: [Page] = []
-    /// A remote session covers the window; the bar steps aside until it ends.
-    var immersive = false
-    var showsReceivedFiles = false
-    var showsInvitation = false
-    var accent: Color?
-    var dark: Bool?
-
-    func push(_ route: Any) { path.append(Page(route: route as AnyObject)) }
-    func pop() { if !path.isEmpty { path.removeLast() } }
-}
-
 @available(iOS 26.0, *)
 struct NativeNavigationRoot: View {
     @State private var navigator = LuminaNavigator()
@@ -70,16 +47,19 @@ struct NativeNavigationRoot: View {
                 .toolbar {
                     ToolbarItemGroup(placement: .topBarTrailing) {
                         if navigator.showsReceivedFiles {
-                            Button("Received files", systemImage: "tray.and.arrow.down") { send("receivedFiles") }
+                            Button("Received files", systemImage: "tray.and.arrow.down") { send(.receivedFiles) }
                         }
                         if navigator.showsInvitation {
-                            Button("Invite a device", systemImage: "person.badge.plus") { send("invitation") }
+                            Button("Invite a device", systemImage: "person.badge.plus") { send(.invitation) }
                         }
-                        Button("Add computer", systemImage: "plus") { send("add") }
-                        Button("Settings", systemImage: "gearshape") { send("settings") }
+                        Button("Add computer", systemImage: "plus") { send(.add) }
+                        Button("Settings", systemImage: "gearshape") { send(.settings) }
                     }
                 }
                 .navigationDestination(for: LuminaNavigator.Page.self) { page in
+                    // Edge to edge, so the theme background runs under the Liquid Glass bar.
+                    // Compose pads content by the view's safe area, which includes the bar,
+                    // the home indicator and the keyboard.
                     PageView(route: page.route, navigator: navigator)
                         .ignoresSafeArea()
                         .navigationTitle(MainViewControllerKt.pageTitle(route: page.route))
@@ -90,8 +70,9 @@ struct NativeNavigationRoot: View {
         .preferredColorScheme(navigator.dark.map { $0 ? .dark : .light })
     }
 
-    private func send(_ command: String) {
-        MainViewControllerKt.homeCommand(name: command)
+    /// Buttons are a Kotlin enum (HomeToolbarButton), so Swift can only send what Home handles.
+    private func send(_ button: HomeToolbarButton) {
+        MainViewControllerKt.homeCommand(button: button)
     }
 }
 
@@ -104,18 +85,15 @@ private struct HomeRoot: UIViewControllerRepresentable {
         MainViewControllerKt.NativeRootViewController(
             onPush: { route in navigator.push(route) },
             onPop: { navigator.pop() },
+            onPopToRoot: { navigator.path.removeAll() },
             onImmersive: { covered in navigator.immersive = covered.boolValue },
             onHomeExtras: { received, invitation in
                 navigator.showsReceivedFiles = received.boolValue
                 navigator.showsInvitation = invitation.boolValue
             },
             onAppearance: { argb, dark in
-                let value = UInt32(truncatingIfNeeded: argb.int64Value)
-                navigator.accent = Color(
-                    red: Double((value >> 16) & 0xFF) / 255,
-                    green: Double((value >> 8) & 0xFF) / 255,
-                    blue: Double(value & 0xFF) / 255
-                )
+                let rgb = ShellRGB(argb: argb.int64Value)
+                navigator.accent = Color(red: rgb.red, green: rgb.green, blue: rgb.blue)
                 navigator.dark = dark.boolValue
             }
         )

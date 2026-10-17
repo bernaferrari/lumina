@@ -16,9 +16,6 @@ vpx = ["dep:env-libvpx-sys"]
 audio = ["dep:opus"]
 vaapi-encode = []
 software-h264 = ["dep:openh264"]
-# Forward lumina-capture's XDamage dirty-region backend so the desktop host
-# can enable it from one place (lumina-ffi).
-xdamage = ["lumina-capture/xdamage"]
 
 [build-dependencies]
 cc = "1.7"

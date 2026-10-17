@@ -7,11 +7,10 @@
 //! * Keys come from an ephemeral X25519 ECDHE shared secret (forward secrecy).
 //! * A **credential** unknown to third parties is mixed into HKDF-Extract, so
 //!   only the two endpoints (who both know the credential) can derive the
-//!   traffic keys. For relay sessions the credential is the plaintext device
-//!   password: the relay *observes* it at connect (it verifies it against a
-//!   scrypt hash) but stores only the hash — see docs/SECURITY.md § Relay
-//!   trust model for the exact boundary. For direct LAN it is an access code;
-//!   for attended support it may be empty (ECDHE-only / TOFU).
+//!   traffic keys. The credential is the private endpoint credential from a
+//!   confirmed local pairing or an owner invitation; relay routing passwords,
+//!   support codes and tokens are never used here, so a relay cannot derive
+//!   the keys. See docs/SECURITY.md and docs/PROTOCOL.md for the boundary.
 //! * The handshake transcript binds the exchanged public keys, preventing
 //!   downgrade/reflection.
 //! * Per-stream subkeys (see [`LABEL_*`]) give every AEAD channel its own key,
@@ -44,8 +43,8 @@ pub const LABEL_AUTH: &[u8] = b"lumina-v1/auth";
 //   only add downgrade ambiguity, never recover stored data.
 // * Everything persisted at rest is rename-independent by construction: the
 //   credential vault and config secrets are AEAD-sealed under a random
-//   256-bit device key (Kotlin `SecretCipher` / FFI `secret_seal`, `lfc1:`
-//   prefix — no KDF label), the relay's device store uses a random sidecar
+//   256-bit device key (Kotlin `SecretCipher` / FFI `secret_seal`, `lfc2:`
+//   cipher-tagged prefix for new records, `lfc1:` still read — no KDF label), the relay's device store uses a random sidecar
 //   key plus self-describing `scrypt$` password records, and PIN hashes are
 //   salted PBKDF2 records. Old installs therefore recover via a filesystem
 //   migration (desktop `~/.luminaflex` → `~/.lumina`, which moves the random
@@ -102,9 +101,10 @@ impl SessionSecret {
     /// Derive a session secret from an ECDHE shared secret.
     ///
     /// `local` is this side's keypair; `remote_public` is the peer's 32-byte
-    /// X25519 public key; `credential` is the shared secret the relay must not
-    /// know (device password / access code; empty for ECDHE-only); `transcript`
-    /// is the canonical concatenation of the handshake messages.
+    /// X25519 public key; `credential` is the private endpoint credential the
+    /// relay never sees (empty only in loopback anonymous development);
+    /// `transcript` is the canonical concatenation of both
+    /// hellos (see [`crate::handshake::transcript`]).
     pub fn derive(
         local: &KeyPair,
         remote_public: &[u8],
@@ -123,6 +123,14 @@ impl SessionSecret {
         let local_secret = StaticSecret::from(local_arr);
         let remote_key = PublicKey::from(remote_arr);
         let shared = local_secret.diffie_hellman(&remote_key);
+        // A low-order (small-subgroup) peer key forces an all-zero shared
+        // secret that any observer can compute, collapsing the ECDHE half of
+        // the key schedule to the credential alone. Reject it outright.
+        if !shared.was_contributory() {
+            return Err(LuminaError::Crypto(
+                "remote public key is a low-order point".into(),
+            ));
+        }
 
         // HKDF-Extract: salt = ECDHE shared secret, IKM = credential.
         // An attacker without the credential cannot reproduce the PRK even if
@@ -171,11 +179,11 @@ impl SessionSecret {
     }
 }
 
-/// Derive a video channel key directly from a shared credential (used by
-/// relay/WebRTC paths that do not run the full ECDHE handshake over a data
-/// channel). Relay-resistant: the credential (device password) is unknown to
-/// the relay, which only ever sees its scrypt hash. NOTE: unlike the ECDHE
-/// path this provides no forward secrecy.
+/// Derive a video channel key directly from a shared credential. Used only by
+/// the experimental MoQ path (`lumina-moq`, developer mode), which has no
+/// ECDHE handshake over the media relay; relay/WebRTC sessions run the full
+/// handshake instead. NOTE: unlike the ECDHE path this provides no forward
+/// secrecy.
 pub fn password_video_key(credential: &[u8]) -> [u8; 32] {
     let salt = ring::hkdf::Salt::new(ring::hkdf::HKDF_SHA256, b"lumina-pw-v1");
     let prk = salt.extract(credential);
@@ -263,6 +271,55 @@ mod tests {
         let mut t = a.public_key.clone();
         t.extend_from_slice(&b.public_key);
         t
+    }
+
+    fn hex32(hex: &str) -> [u8; 32] {
+        let mut out = [0u8; 32];
+        for (index, byte) in out.iter_mut().enumerate() {
+            *byte = u8::from_str_radix(&hex[index * 2..index * 2 + 2], 16).unwrap();
+        }
+        out
+    }
+
+    /// Encodings of the Curve25519 points of order 1, 2, 4 and 8 and their
+    /// non-canonical aliases (the libsodium X25519 blocklist).
+    fn low_order_points() -> Vec<[u8; 32]> {
+        let base = [
+            "0000000000000000000000000000000000000000000000000000000000000000",
+            "0100000000000000000000000000000000000000000000000000000000000000",
+            "e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800",
+            "5f9c95bca3508c24b1d0b1559c83ef5b04445cc4581c8e86d8224eddd09f1157",
+            "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+            "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+            "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        ];
+        let mut points: Vec<[u8; 32]> = base.iter().map(|hex| hex32(hex)).collect();
+        // X25519 ignores bit 255, so the high-bit aliases are equally weak.
+        let aliases: Vec<[u8; 32]> = points
+            .iter()
+            .map(|point| {
+                let mut alias = *point;
+                alias[31] |= 0x80;
+                alias
+            })
+            .collect();
+        points.extend(aliases);
+        points
+    }
+
+    #[test]
+    fn low_order_remote_keys_are_rejected() {
+        let local = KeyPair::generate().unwrap();
+        for point in low_order_points() {
+            let result = SessionSecret::derive(&local, &point, b"credential", b"transcript");
+            assert!(
+                matches!(result, Err(LuminaError::Crypto(ref message)) if message.contains("low-order")),
+                "low-order point {point:02x?} must be rejected"
+            );
+        }
+        // A genuine peer key still derives.
+        let peer = KeyPair::generate().unwrap();
+        assert!(SessionSecret::derive(&local, &peer.public_key, b"c", b"t").is_ok());
     }
 
     #[test]

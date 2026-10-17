@@ -4,6 +4,7 @@ import com.lumina.domain.connectivity.TransportNegotiation
 import com.lumina.domain.model.Capability
 import com.lumina.domain.model.Resolution
 import com.lumina.domain.model.StreamQualityProfiles
+import com.lumina.domain.model.availableIn
 import com.lumina.domain.repository.ConfigRepository
 import org.koin.core.annotation.Factory
 
@@ -36,11 +37,11 @@ class NegotiateCapabilitiesUseCase(private val configRepository: ConfigRepositor
             TransportNegotiation.pickTransport(
                 hostCaps.transport,
                 clientCaps.transport,
-                config.app.transportPreference,
+                config.app.transportPreference.availableIn(config.features.developerMode),
             ) ?: throw NoOverlappingTransportException(
                 hostCaps.transport,
                 clientCaps.transport,
-                config.app.transportPreference,
+                config.app.transportPreference.availableIn(config.features.developerMode),
             ),
             videoCodec =
             pickVideoCodec(

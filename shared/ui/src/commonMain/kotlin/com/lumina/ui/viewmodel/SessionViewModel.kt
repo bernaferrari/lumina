@@ -58,6 +58,7 @@ import com.lumina.ui.viewmodel.session.SessionTransferController
 import com.lumina.ui.viewmodel.session.SessionTunnelController
 import com.lumina.ui.viewmodel.session.SessionVideoHealthWatch
 import com.lumina.ui.viewmodel.session.SessionViewportController
+import com.lumina.ui.viewmodel.session.SessionViewportTransform
 import com.lumina.ui.viewmodel.session.StreamPerformanceComparison
 import com.lumina.ui.viewmodel.session.SunshineSessionOrchestrator
 import com.lumina.ui.viewmodel.session.VideoHealth
@@ -450,6 +451,14 @@ class SessionViewModel(
     fun cycleViewportPreset() = viewportController.cycleViewportPreset()
 
     fun togglePointerMode() = viewportController.togglePointerMode()
+
+    /**
+     * Pinch-zoom camera side-channel, mirroring [frameFlow]: it changes on every
+     * pointer event of a pinch, so only the video canvas (and overlays aligned to
+     * it) observe it, never the whole session screen through [SessionUiState].
+     */
+    val viewportTransformFlow: StateFlow<SessionViewportTransform>
+        get() = viewportController.transform
 
     fun updateViewportTransform(zoom: Float, panX: Float, panY: Float) = viewportController.updateViewportTransform(zoom, panX, panY)
 

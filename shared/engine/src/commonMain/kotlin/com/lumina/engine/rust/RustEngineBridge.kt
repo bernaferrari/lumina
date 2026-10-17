@@ -2,6 +2,7 @@ package com.lumina.engine.rust
 
 import com.lumina.domain.model.Capability
 import com.lumina.domain.model.RemoteDisplay
+import com.lumina.domain.model.TransportType
 import com.lumina.engine.protocol.FileTransferProgress
 import com.lumina.engine.protocol.InputEvent
 import com.lumina.engine.protocol.RemoteDirectoryListing
@@ -212,13 +213,21 @@ data class RustStreamMetrics(
     val desktopIdleHealthy: Boolean = false,
 )
 
+/**
+ * Builds the JSON Rust parses at the FFI boundary. Both shapes are pinned by
+ * golden vectors shared with Rust (`shared/test-vectors/input-wire.json` and
+ * `capabilities.json`): Rust parses them strictly (`lumina_core::input_wire`,
+ * `CapabilitySet`) and the Kotlin tests require byte-identical output, so a
+ * rename on either side fails CI instead of silently dropping input or
+ * falling back to default capabilities.
+ */
 class RustBridgeSerializer {
     private val json = Json { ignoreUnknownKeys = true }
 
     fun capabilities(capability: Capability, hostAddress: String?, certPath: String?): String {
         val merged =
             buildJsonObject {
-                put("transport", JsonPrimitive(capability.transport.name))
+                put("transport", JsonPrimitive(capability.transport.rustWireName))
                 put("video_codec", JsonPrimitive(capability.videoCodec.name))
                 put("audio_codec", JsonPrimitive(capability.audioCodec.name))
                 put("bidirectional_audio", JsonPrimitive(capability.bidirectionalAudio))
@@ -298,6 +307,18 @@ class RustBridgeSerializer {
         },
     )
 }
+
+/** Rust `TransportKind` spelling (SCREAMING_SNAKE_CASE of its variant names). */
+private val TransportType.rustWireName: String
+    get() = when (this) {
+        TransportType.QUIC -> "QUIC"
+        TransportType.WEBRTC -> "WEB_RTC"
+        TransportType.WEBTRANSPORT -> "WEB_TRANSPORT"
+        TransportType.MOQ -> "MOQ"
+        TransportType.VNC -> "VNC"
+        TransportType.RDP -> "RDP"
+        TransportType.RELAY -> "RELAY"
+    }
 
 data class RustRemoteCursor(
     val displayIndex: Int,

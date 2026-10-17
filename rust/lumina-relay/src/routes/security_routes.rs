@@ -10,23 +10,31 @@ use serde_json::json;
 use crate::auth::{generate_support_code, generate_totp_secret, totp_provisioning_url};
 use crate::state::{
     AppState, MagicLinkRequestBody, SupportCodeConnectRequest, SupportCodeCreateRequest,
-    TwoFaActionRequest, TwoFaSetupResponse, RATE_MAX_CONNECT, SUPPORT_CODE_TTL_SEC,
+    TwoFaActionRequest, TwoFaSetupResponse, RATE_MAX_CONNECT, RATE_MAX_DEFAULT,
+    SUPPORT_CODE_TTL_SEC,
 };
+use crate::store::StoreError;
 use crate::util::{
-    client_ip, constant_time_eq, device_online, device_token_matches, ice_servers_for_user,
-    now_epoch, rate_limited, relay_endpoint,
+    client_ip, device_online, device_token_matches, ice_servers_for_user, now_epoch,
+    persist_session, rate_limited, relay_endpoint, reserve_session,
 };
 
-use super::{record_session_log, PeerAddr};
+use super::{db, try_or_respond, PeerAddr};
 
 /// `POST /v1/devices/support-code` — mint a one-time support code for a device
 /// (owner-token gated). A support code lets a helper connect without the device
 /// password.
 pub(in crate::routes) async fn create_support_code(
     State(state): State<AppState>,
+    headers: HeaderMap,
+    peer: PeerAddr,
     Json(body): Json<SupportCodeCreateRequest>,
 ) -> impl IntoResponse {
-    let Some(device) = state.store.get_device(&body.device_id) else {
+    if rate_limited(&state, &client_ip(&headers, peer.0), RATE_MAX_DEFAULT) {
+        return super::too_many_requests();
+    }
+    let device_id = body.device_id.clone();
+    let Some(device) = db!(state, |s| s.store.get_device(&device_id)) else {
         return (
             StatusCode::UNAUTHORIZED,
             Json(json!({ "error": "invalid device" })),
@@ -40,11 +48,23 @@ pub(in crate::routes) async fn create_support_code(
         )
             .into_response();
     }
-    let code = generate_support_code(|c| state.store.support_code_exists(c));
     let expires = now_epoch() + SUPPORT_CODE_TTL_SEC;
-    state
-        .store
-        .insert_support_code(&code, &device.id, &device.password_hash, expires);
+    let (owner, password_hash) = (device.id.clone(), device.password_hash.clone());
+    // Plain INSERT + retry on collision: an existing live code is never
+    // overwritten (which would silently re-point another device's code).
+    let code = db!(state, |s| {
+        for _ in 0..32 {
+            let code = generate_support_code(|_| false);
+            if s.store
+                .insert_support_code(&code, &owner, &password_hash, expires)?
+            {
+                return Ok(code);
+            }
+        }
+        Err(StoreError::internal(anyhow::anyhow!(
+            "could not allocate a free support code"
+        )))
+    });
     (
         StatusCode::OK,
         Json(json!({
@@ -60,47 +80,39 @@ pub(in crate::routes) async fn create_support_code(
 /// WEBRTC session (rate-limited; code is single-use).
 ///
 /// Mints a **per-session secret** returned to the viewer and surfaced to the
-/// host via the pending-session poll. Wormhole helpers never learn the device
-/// password; both ends encrypt video under this short-lived secret.
+/// host via the pending-session poll, so a helper never learns the device
+/// password.
 ///
 /// Trust model: the relay itself generates and knows this secret (and issues
-/// `hostCertB64`), so encryption holds only against passive observers and
-/// other relay clients — NOT against the relay operator, who can MITM the
-/// optional FS ECDHE handshake. Hence the field is named `sessionSecret`,
-/// not an E2EE guarantee.
+/// `hostCertB64`), so it is routing metadata, not key material. No client
+/// keys media with it; session keys come only from the authenticated ECDHE
+/// handshake over the endpoints' private credential (docs/PROTOCOL.md). Hence
+/// the field is named `sessionSecret`, not an E2EE guarantee.
 pub(in crate::routes) async fn connect_support_code(
     State(state): State<AppState>,
     headers: HeaderMap,
     peer: PeerAddr,
     Json(body): Json<SupportCodeConnectRequest>,
 ) -> impl IntoResponse {
-    if rate_limited(&state, &client_ip(&headers, peer.0), RATE_MAX_CONNECT) {
-        return (
-            StatusCode::TOO_MANY_REQUESTS,
-            Json(json!({ "error": "rate limit exceeded" })),
-        )
-            .into_response();
+    let ip = client_ip(&headers, peer.0);
+    if rate_limited(&state, &ip, RATE_MAX_CONNECT) {
+        return super::too_many_requests();
     }
-    let Some((device_id, _password_hash, expires)) =
-        state.store.take_support_code(body.code.trim())
-    else {
+    // Redemption and the expiry check are one atomic statement: a code can be
+    // redeemed at most once, and never after it expired.
+    let code = body.code.trim().to_string();
+    let redeemed = db!(state, |s| {
+        let Some((device_id, _password_hash, _expires)) =
+            s.store.take_support_code(&code, now_epoch())?
+        else {
+            return Ok(None);
+        };
+        s.store.get_device(&device_id)
+    });
+    let Some(device) = redeemed else {
         return (
             StatusCode::UNAUTHORIZED,
             Json(json!({ "error": "invalid or expired code" })),
-        )
-            .into_response();
-    };
-    if now_epoch() > expires {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(json!({ "error": "invalid or expired code" })),
-        )
-            .into_response();
-    }
-    let Some(device) = state.store.get_device(&device_id) else {
-        return (
-            StatusCode::NOT_FOUND,
-            Json(json!({ "error": "device offline" })),
         )
             .into_response();
     };
@@ -122,25 +134,18 @@ pub(in crate::routes) async fn connect_support_code(
     {
         // Open the session across every ephemeral map in one transactional write.
         let mut e = state.ephemeral.write();
-        e.sessions.insert(session_id.clone(), device.id.clone());
-        e.session_tokens.insert(session_id.clone(), token.clone());
-        e.session_transports
-            .insert(session_id.clone(), "WEBRTC".into());
-        e.session_activity.insert(session_id.clone(), now_epoch());
-        e.session_created.insert(session_id.clone(), now_epoch());
+        reserve_session(
+            &mut e,
+            &session_id,
+            &device.id,
+            &token,
+            "WEBRTC",
+            now_epoch(),
+        );
         e.session_e2ee_secrets
             .insert(session_id.clone(), session_secret.clone());
     }
-    state
-        .store
-        .insert_session(&session_id, &device.id, &token, "WEBRTC", now_epoch());
-    record_session_log(
-        &state,
-        &device.id,
-        &session_id,
-        "WEBRTC",
-        &client_ip(&headers, peer.0),
-    );
+    try_or_respond!(persist_session(&state, &session_id, &device.id, &token, "WEBRTC", &ip).await);
     let relay_endpoint = relay_endpoint(&headers, peer.0, &state.public_scheme);
     (
         StatusCode::OK,
@@ -164,18 +169,23 @@ pub(in crate::routes) async fn connect_support_code(
 /// provisioning. Auth-gated by the device's bearer token.
 pub(in crate::routes) async fn enable_2fa(
     State(state): State<AppState>,
+    headers: HeaderMap,
+    peer: PeerAddr,
     Path(id): Path<String>,
     Json(body): Json<TwoFaActionRequest>,
 ) -> impl IntoResponse {
-    let Some(device) = state.store.get_device(&id) else {
+    if rate_limited(&state, &client_ip(&headers, peer.0), RATE_MAX_DEFAULT) {
+        return super::too_many_requests();
+    }
+    let lookup = id.clone();
+    let Some(device) = db!(state, |s| s.store.get_device(&lookup)) else {
         return (
             StatusCode::NOT_FOUND,
             Json(json!({ "error": "device not found" })),
         )
             .into_response();
     };
-    let supplied = body.token.trim();
-    if supplied.is_empty() || !constant_time_eq(device.token.as_bytes(), supplied.as_bytes()) {
+    if !device_token_matches(&device.token, &body.token) {
         return (
             StatusCode::UNAUTHORIZED,
             Json(json!({ "error": "invalid token" })),
@@ -184,7 +194,14 @@ pub(in crate::routes) async fn enable_2fa(
     }
     let secret = generate_totp_secret();
     let otpauth_url = totp_provisioning_url(&secret, "Lumina", &device.name);
-    state.store.set_device_totp(&id, Some(&secret));
+    let stored = secret.clone();
+    if !db!(state, |s| s.store.set_device_totp(&id, Some(&stored))) {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "device not found" })),
+        )
+            .into_response();
+    }
     (
         StatusCode::OK,
         Json(TwoFaSetupResponse {
@@ -199,18 +216,23 @@ pub(in crate::routes) async fn enable_2fa(
 /// off 2FA enforcement on `/connect`. Auth-gated by the device's bearer token.
 pub(in crate::routes) async fn disable_2fa(
     State(state): State<AppState>,
+    headers: HeaderMap,
+    peer: PeerAddr,
     Path(id): Path<String>,
     Json(body): Json<TwoFaActionRequest>,
 ) -> impl IntoResponse {
-    let Some(device) = state.store.get_device(&id) else {
+    if rate_limited(&state, &client_ip(&headers, peer.0), RATE_MAX_DEFAULT) {
+        return super::too_many_requests();
+    }
+    let lookup = id.clone();
+    let Some(device) = db!(state, |s| s.store.get_device(&lookup)) else {
         return (
             StatusCode::NOT_FOUND,
             Json(json!({ "error": "device not found" })),
         )
             .into_response();
     };
-    let supplied = body.token.trim();
-    if supplied.is_empty() || !constant_time_eq(device.token.as_bytes(), supplied.as_bytes()) {
+    if !device_token_matches(&device.token, &body.token) {
         return (
             StatusCode::UNAUTHORIZED,
             Json(json!({ "error": "invalid token" })),
@@ -218,7 +240,13 @@ pub(in crate::routes) async fn disable_2fa(
             .into_response();
     }
     let was_enabled = device.totp_secret.is_some();
-    state.store.set_device_totp(&id, None);
+    if !db!(state, |s| s.store.set_device_totp(&id, None)) {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "device not found" })),
+        )
+            .into_response();
+    }
     (
         StatusCode::OK,
         Json(json!({ "ok": true, "enabled": false, "wasEnabled": was_enabled })),

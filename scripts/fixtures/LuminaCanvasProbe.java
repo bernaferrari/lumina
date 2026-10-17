@@ -9,15 +9,15 @@ import org.jetbrains.skiko.AWTKt;
 /** Integration gate for real macOS JAWT/Skiko and the packaged native exports. */
 public final class LuminaCanvasProbe {
     public interface Present extends Library {
-        Pointer lumina_present_create();
-        int lumina_present_attach_to_awt_surface(Pointer view, Pointer surface, double width, double height);
-        void lumina_present_destroy(Pointer view);
+        long lumina_present_create();
+        int lumina_present_attach_to_awt_surface(long view, Pointer surface, double width, double height);
+        int lumina_present_destroy(long view);
     }
     public static void main(String[] args) throws Exception {
         org.jetbrains.skiko.Library.INSTANCE.load();
         Present nativeView = Native.load(args[0], Present.class);
-        Pointer view = nativeView.lumina_present_create();
-        if (view == null) throw new AssertionError("Native view unavailable");
+        long view = nativeView.lumina_present_create();
+        if (view == 0) throw new AssertionError("Native view unavailable");
         try {
             SwingUtilities.invokeAndWait(() -> {
                 JFrame window = new JFrame("Lumina surface integration test");

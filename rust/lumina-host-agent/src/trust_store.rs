@@ -5,6 +5,13 @@
 //! atomically and binds records to the existing host certificate so a damaged
 //! or unexpectedly replaced identity fails closed.
 //!
+//! At rest the store is ChaCha20-Poly1305 sealed (format v3, see
+//! [`V3_PREFIX`]) under a wrapping key held by the OS secret store or, as a
+//! logged fallback, a 0600 key file in a separate directory
+//! ([`crate::trust_key`]). Plaintext and v2 stores migrate on first read. A
+//! store whose key is unavailable or wrong is reported and left untouched;
+//! it is never reset.
+//!
 //! [`LiveTrustState`] shares the current store state with admission and
 //! authenticated sessions so revocations applied by the CLI (a separate
 //! process editing this file) take effect on a running host.
@@ -20,12 +27,17 @@ use base64::Engine;
 use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
 
+use crate::trust_key::{KeySource, KeyStores, WrappingKey};
+
 pub const LEGACY_DEVICE_ID: &str = "legacy";
 const CURRENT_SCHEMA: u32 = 1;
 const MAX_RECORDS: usize = 256;
 const MAX_ID_LEN: usize = 128;
 const MAX_NAME_LEN: usize = 128;
 const MAX_CREDENTIAL_LEN: usize = 4_096;
+/// view, input, clipboard, file_transfer, app_launch, theme, system, admin,
+/// tunnels — with headroom for future scopes.
+const MAX_SCOPES: usize = 16;
 /// How long an authenticated session may keep running on the last good
 /// store snapshot once the configured store stops reading successfully:
 /// within the window the snapshot stays in effect (a transient filesystem
@@ -86,6 +98,22 @@ pub struct TrustedCredential {
     pub device_id: String,
     pub credential: Vec<u8>,
     pub scopes: Vec<String>,
+}
+
+/// Device scope required (with the host's `--allow-tunnels`) to open TCP
+/// tunnels. Never part of a default pairing; see `--pairing-allow-tunnels`.
+pub const TUNNELS_SCOPE: &str = "tunnels";
+
+impl TrustedCredential {
+    pub fn has_scope(&self, scope: &str) -> bool {
+        self.scopes.iter().any(|granted| granted == scope)
+    }
+}
+
+/// Per-stream tunnel authorization: the admitted grant must still be the
+/// device's current, unrevoked grant and must still carry `tunnels`.
+pub fn tunnel_open_permitted(live: &LiveTrustState, admitted: &TrustedCredential) -> bool {
+    admitted.has_scope(TUNNELS_SCOPE) && live.grant_current(admitted)
 }
 
 impl std::fmt::Debug for TrustedCredential {
@@ -190,7 +218,7 @@ impl DeviceTrustStore {
             bail!("reserved device identity cannot be enrolled; create a new pairing")
         }
         validate_fields(device_id, display_name, credential)?;
-        if scopes.is_empty() || scopes.len() > 8 {
+        if scopes.is_empty() || scopes.len() > MAX_SCOPES {
             bail!("device trust scopes are invalid")
         }
         self.transaction(|state| {
@@ -617,6 +645,69 @@ fn validate_fields(device_id: &str, display_name: &str, credential: &str) -> Res
     Ok(())
 }
 
+/// Minimum random key material in an operator-supplied credential. Matches
+/// the 32 bytes [`crate::generate_device_credential`] produces.
+pub(crate) const MIN_SUPPLIED_CREDENTIAL_BYTES: usize = 32;
+
+/// Reject operator-supplied credentials (`--rotation-credential-file`) that
+/// are not at least 32 bytes of encoded random key material. Passphrases and
+/// short or repetitive strings are refused: the credential is the only
+/// secret mixed into the E2EE key schedule.
+pub(crate) fn validate_supplied_credential(credential: &str) -> Result<()> {
+    const GUIDANCE: &str = "supply at least 32 random bytes encoded as base64 or hex \
+         (for example `openssl rand -base64 32`), or omit the file to generate one";
+    let material = decode_key_material(credential).ok_or_else(|| {
+        anyhow!("rotation credential is not base64 or hex key material; {GUIDANCE}")
+    })?;
+    if material.len() < MIN_SUPPLIED_CREDENTIAL_BYTES {
+        bail!(
+            "rotation credential has {} bytes of key material; {GUIDANCE}",
+            material.len()
+        );
+    }
+    // 32 uniformly random bytes have ~30 distinct values; fewer than half of
+    // that means a pattern ("AAAA…", "0101…"), not randomness.
+    let distinct = material
+        .iter()
+        .collect::<std::collections::BTreeSet<_>>()
+        .len();
+    if distinct < MIN_SUPPLIED_CREDENTIAL_BYTES / 2 {
+        bail!("rotation credential is low-entropy; {GUIDANCE}");
+    }
+    Ok(())
+}
+
+fn decode_key_material(credential: &str) -> Option<Vec<u8>> {
+    use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD};
+    let credential = credential.trim();
+    if credential.len().is_multiple_of(2) && credential.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        return (0..credential.len() / 2)
+            .map(|index| u8::from_str_radix(&credential[index * 2..index * 2 + 2], 16).ok())
+            .collect();
+    }
+    [STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD]
+        .iter()
+        .find_map(|engine| engine.decode(credential).ok())
+}
+
+/// The line `--rotate-device` prints. A credential the operator supplied from
+/// a private file is never echoed (it would leak into terminal scrollback and
+/// logs); only a freshly generated one is shown, once.
+pub(crate) fn rotation_report(
+    device_id: &str,
+    credential: &str,
+    supplied_from: Option<&PathBuf>,
+) -> String {
+    match supplied_from {
+        Some(path) => format!(
+            "Rotated device trust for {device_id} using the credential in {}.",
+            path.display()
+        ),
+        None => format!("Rotated device trust for {device_id}. New credential: {credential}"),
+    }
+}
+
 fn validate_state(state: &TrustState) -> Result<()> {
     if state.schema != CURRENT_SCHEMA || state.devices.len() > MAX_RECORDS {
         bail!("device trust store schema or capacity is invalid")
@@ -626,7 +717,10 @@ fn validate_state(state: &TrustState) -> Result<()> {
             bail!("device trust key does not match record")
         }
         validate_fields(&record.device_id, &record.display_name, &record.credential)?;
-        if record.scopes.is_empty() || record.scopes.len() > 8 || record.credential_version == 0 {
+        if record.scopes.is_empty()
+            || record.scopes.len() > MAX_SCOPES
+            || record.credential_version == 0
+        {
             bail!("device trust record is invalid")
         }
     }
@@ -675,6 +769,7 @@ fn read_state_with_recovery_locked(
             validate_candidate_identity(&state, expected_identity, allow_unbound)?;
             if legacy {
                 write_state_atomic(path, &state)?;
+                retire_legacy_key(path);
             }
             let _ = fs::remove_file(recovery_path(path));
             return Ok(Some(state));
@@ -693,10 +788,13 @@ fn read_state_with_recovery_locked(
         }
     };
     match read_json(&recovery_path(path))? {
-        Some((state, _)) => {
+        Some((state, legacy)) => {
             validate_state(&state)?;
             validate_candidate_identity(&state, expected_identity, allow_unbound)?;
             write_state_atomic(path, &state)?;
+            if legacy {
+                retire_legacy_key(path);
+            }
             Ok(Some(state))
         }
         None => {
@@ -724,25 +822,111 @@ fn validate_candidate_identity(
     Ok(())
 }
 
+/// Current on-disk format:
+/// `lumina-trust:v3:<key source>:<key id>:<base64(nonce || ChaCha20-Poly1305)>`.
+/// The header (everything before the payload) is the AEAD associated data,
+/// so a record cannot be re-labelled to point at another key.
+/// v2 (`lumina-trust:v2:` with a `.key` file beside the store) and plaintext
+/// JSON are read once and transparently rewritten as v3.
+const V3_PREFIX: &str = "lumina-trust:v3:";
+
+struct V3Header<'a> {
+    source: KeySource,
+    id: &'a str,
+    aad: &'a [u8],
+    payload: &'a [u8],
+}
+
+fn parse_v3(bytes: &[u8]) -> Option<Result<V3Header<'_>>> {
+    let rest = bytes.strip_prefix(V3_PREFIX.as_bytes())?;
+    let parse = || {
+        let mut fields = rest.splitn(3, |byte| *byte == b':');
+        let (Some(tag), Some(id), Some(payload)) = (fields.next(), fields.next(), fields.next())
+        else {
+            bail!("device trust store header is malformed");
+        };
+        let source = std::str::from_utf8(tag)
+            .ok()
+            .and_then(KeySource::from_tag)
+            .ok_or_else(|| anyhow!("device trust store names an unknown key source"))?;
+        let id = std::str::from_utf8(id)
+            .ok()
+            .filter(|id| crate::trust_key::valid_id(id))
+            .ok_or_else(|| anyhow!("device trust store names a malformed key id"))?;
+        let header_len = bytes.len() - payload.len();
+        Ok(V3Header {
+            source,
+            id,
+            aad: &bytes[..header_len],
+            payload,
+        })
+    };
+    Some(parse())
+}
+
 /// Decode only. Migration and recovery writes occur after validating the
 /// complete candidate and expected host identity under the transaction lock.
+/// The flag is true for formats that must be rewritten (v2, plaintext).
 fn read_json(path: &Path) -> Result<Option<(TrustState, bool)>> {
     if !path.exists() {
         return Ok(None);
     }
     let mut bytes = Vec::new();
     File::open(path)?.read_to_end(&mut bytes)?;
-    if let Some(record) = bytes.strip_prefix(b"lumina-trust:v2:") {
-        let ciphertext = base64::engine::general_purpose::STANDARD.decode(record)?;
-        let key = trust_key(path, false)?;
-        let plaintext = lumina_crypto::vault::open(&key, &ciphertext)?;
+    if let Some(header) = parse_v3(&bytes) {
+        let header = header?;
+        let ciphertext = base64::engine::general_purpose::STANDARD.decode(header.payload)?;
+        let key = KeyStores::for_store(&primary_path(path)).load(header.source, header.id)?;
+        let plaintext = lumina_crypto::vault::open_with_aad(key.bytes(), header.aad, &ciphertext)
+            .map_err(|_| {
+            anyhow!(
+                "device trust store {} could not be decrypted with its key {} from {} \
+                     (wrong key or damaged file). Nothing was changed: restore that key, or \
+                     move the file aside and pair your devices again.",
+                path.display(),
+                header.id,
+                header.source.describe()
+            )
+        })?;
         Ok(serde_json::from_slice(&plaintext)
             .ok()
             .map(|state| (state, false)))
+    } else if let Some(record) = bytes.strip_prefix(b"lumina-trust:v2:") {
+        let ciphertext = base64::engine::general_purpose::STANDARD.decode(record)?;
+        let key = legacy_trust_key(path)?;
+        let plaintext = lumina_crypto::vault::open(&key, &ciphertext)?;
+        Ok(serde_json::from_slice(&plaintext)
+            .ok()
+            .map(|state| (state, true)))
     } else {
         Ok(serde_json::from_slice(&bytes)
             .ok()
             .map(|state| (state, true)))
+    }
+}
+
+/// Keep the key of the committed store (or of an interrupted write being
+/// recovered); create one only for a new or migrating store.
+fn store_key(path: &Path) -> Result<WrappingKey> {
+    let stores = KeyStores::for_store(path);
+    for candidate in [path.to_owned(), recovery_path(path)] {
+        let Ok(bytes) = fs::read(&candidate) else {
+            continue;
+        };
+        if let Some(Ok(header)) = parse_v3(&bytes) {
+            if let Ok(key) = stores.load(header.source, header.id) {
+                return Ok(key);
+            }
+        }
+    }
+    stores.create()
+}
+
+fn primary_path(path: &Path) -> PathBuf {
+    if path.extension().is_some_and(|extension| extension == "tmp") {
+        path.with_extension("")
+    } else {
+        path.to_owned()
     }
 }
 
@@ -752,10 +936,15 @@ fn write_state_atomic(path: &Path, state: &TrustState) -> Result<()> {
         set_private_dir(parent)?;
     }
     let recovery = recovery_path(path);
-    let key = trust_key(path, true)?;
-    let sealed = lumina_crypto::vault::seal(&key, &serde_json::to_vec(state)?)?;
+    let key = store_key(path)?;
+    let header = format!("{V3_PREFIX}{}:{}:", key.source.tag(), key.id);
+    let sealed = lumina_crypto::vault::seal_with_aad(
+        key.bytes(),
+        header.as_bytes(),
+        &serde_json::to_vec(state)?,
+    )?;
     let bytes = format!(
-        "lumina-trust:v2:{}",
+        "{header}{}",
         base64::engine::general_purpose::STANDARD.encode(sealed)
     )
     .into_bytes();
@@ -776,37 +965,35 @@ fn write_state_atomic(path: &Path, state: &TrustState) -> Result<()> {
     Ok(())
 }
 
-fn trust_key(path: &Path, create: bool) -> Result<Vec<u8>> {
-    let primary = if path.extension().is_some_and(|extension| extension == "tmp") {
-        path.with_extension("")
-    } else {
-        path.to_owned()
-    };
-    let key_path = primary.with_extension("key");
-    if !key_path.exists() && create {
-        let key = base64::engine::general_purpose::STANDARD
-            .decode(crate::generate_device_credential()?)?;
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        match options.open(&key_path) {
-            Ok(mut file) => {
-                file.write_all(&key)?;
-                file.sync_all()?;
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(error.into()),
-        }
-    }
-    let key = fs::read(&key_path)?;
+/// The v2 key file kept beside the store (same directory, so it protected
+/// little). Read-only: v2 stores are migrated to v3 and the file retired.
+fn legacy_key_path(path: &Path) -> PathBuf {
+    primary_path(path).with_extension("key")
+}
+
+fn legacy_trust_key(path: &Path) -> Result<Vec<u8>> {
+    let key = fs::read(legacy_key_path(path))?;
     if key.len() != 32 {
         bail!("device trust encryption key is unavailable or corrupt")
     }
     Ok(key)
+}
+
+/// After a v2 store was rewritten as v3, its sibling key has no reader.
+fn retire_legacy_key(path: &Path) {
+    let legacy = legacy_key_path(path);
+    if legacy.exists() {
+        match fs::remove_file(&legacy) {
+            Ok(()) => tracing::info!(
+                "device trust store migrated to the v3 format; removed {}",
+                legacy.display()
+            ),
+            Err(error) => tracing::warn!(
+                "device trust store migrated, but the old key {} could not be removed: {error}",
+                legacy.display()
+            ),
+        }
+    }
 }
 
 fn recovery_path(path: &Path) -> PathBuf {
@@ -1172,9 +1359,107 @@ mod tests {
             migrated.active_credentials()[0].credential,
             b"must-not-appear-on-disk"
         );
-        assert!(fs::read(&path).unwrap().starts_with(b"lumina-trust:v2:"));
-        fs::remove_file(path.with_extension("key")).unwrap();
+        let sealed = fs::read(&path).unwrap();
+        assert!(sealed.starts_with(V3_PREFIX.as_bytes()));
+        assert!(!String::from_utf8_lossy(&sealed).contains("must-not-appear-on-disk"));
+        // Losing the wrapping key fails closed and leaves the store intact.
+        let header = parse_v3(&sealed).unwrap().unwrap();
+        let key_file = KeyStores::for_store(&path).file_path(header.id);
+        fs::remove_file(&key_file).unwrap();
+        crate::trust_key::forget_cached_keys();
         assert!(DeviceTrustStore::load_or_migrate(&path, &identity(), None).is_err());
+        assert_eq!(fs::read(&path).unwrap(), sealed);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    fn v3_header_of(path: &Path) -> (KeySource, String) {
+        let bytes = fs::read(path).unwrap();
+        let header = parse_v3(&bytes).unwrap().unwrap();
+        (header.source, header.id.to_owned())
+    }
+
+    #[test]
+    fn v2_stores_migrate_to_v3_and_retire_the_sibling_key() {
+        let root = std::env::temp_dir().join(format!("lumina-trust-v2-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("device-trust.json");
+        let mut devices = BTreeMap::new();
+        let mut device = legacy_device("v2-secret".into());
+        device.device_id = "phone".into();
+        devices.insert("phone".to_owned(), device);
+        let state = TrustState {
+            schema: CURRENT_SCHEMA,
+            revision: 3,
+            host_certificate_b64: base64::engine::general_purpose::STANDARD.encode(identity()),
+            devices,
+        };
+        let v2_key = [9u8; 32];
+        fs::write(path.with_extension("key"), v2_key).unwrap();
+        let sealed =
+            lumina_crypto::vault::seal(&v2_key, &serde_json::to_vec(&state).unwrap()).unwrap();
+        fs::write(
+            &path,
+            format!(
+                "lumina-trust:v2:{}",
+                base64::engine::general_purpose::STANDARD.encode(sealed)
+            ),
+        )
+        .unwrap();
+
+        let store = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+        assert_eq!(store.active_credentials()[0].credential, b"v2-secret");
+        let (source, id) = v3_header_of(&path);
+        assert_eq!(source, KeySource::File);
+        // The wrapping key lives in its own key directory, the v2 sibling is gone.
+        assert!(KeyStores::for_store(&path).file_path(&id).exists());
+        assert!(!path.with_extension("key").exists());
+        // And the migrated store keeps working across reloads and writes.
+        let mut store = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+        store
+            .enroll("laptop", "Laptop", "laptop-secret", &scopes())
+            .unwrap();
+        assert_eq!(v3_header_of(&path), (source, id));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn decrypt_failures_are_explained_and_never_reset_trust() {
+        let root =
+            std::env::temp_dir().join(format!("lumina-trust-wrongkey-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let path = root.join("device-trust.json");
+        let mut store = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+        store
+            .enroll("phone", "Phone", "kept-secret", &scopes())
+            .unwrap();
+        let committed = fs::read(&path).unwrap();
+        let (_, id) = v3_header_of(&path);
+
+        // A different key under the same id (e.g. a restored backup of the
+        // wrong machine): fresh process state, so bypass the key cache by
+        // re-labelling the record to a second, real key instead.
+        let other = KeyStores::for_store(&path).create().unwrap();
+        let relabelled = String::from_utf8(committed.clone())
+            .unwrap()
+            .replacen(&id, &other.id, 1);
+        fs::write(&path, &relabelled).unwrap();
+        let error = match DeviceTrustStore::load_or_migrate(&path, &identity(), None) {
+            Ok(_) => panic!("a store sealed under another key must not open"),
+            Err(error) => error.to_string(),
+        };
+        assert!(error.contains("could not be decrypted"), "{error}");
+        assert!(error.contains("Nothing was changed"), "{error}");
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            relabelled,
+            "store untouched"
+        );
+
+        // Restoring the original record recovers every device.
+        fs::write(&path, &committed).unwrap();
+        let store = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+        assert_eq!(store.active_credentials()[0].credential, b"kept-secret");
         let _ = fs::remove_dir_all(root);
     }
 
@@ -1581,6 +1866,94 @@ mod tests {
         assert!(live.refresh().is_err());
         assert!(!live.session_revoked("phone-a"));
 
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn supplied_rotation_credentials_need_32_bytes_of_key_material() {
+        // What the host itself generates always qualifies.
+        let generated = crate::generate_device_credential().unwrap();
+        validate_supplied_credential(&generated).unwrap();
+        // 32 random bytes as hex, url-safe base64 and padded base64.
+        let bytes: Vec<u8> = (0u8..32)
+            .map(|byte| byte.wrapping_mul(37).wrapping_add(11))
+            .collect();
+        let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+        validate_supplied_credential(&hex).unwrap();
+        validate_supplied_credential(
+            &base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&bytes),
+        )
+        .unwrap();
+        validate_supplied_credential(&base64::engine::general_purpose::STANDARD.encode(&bytes))
+            .unwrap();
+        for weak in [
+            "hunter2",
+            "correct horse battery staple, but a passphrase",
+            // 16 bytes of real randomness is still too short.
+            &base64::engine::general_purpose::STANDARD.encode(&bytes[..16]),
+            // Long but repetitive.
+            &"A".repeat(64),
+            &"01".repeat(40),
+        ] {
+            assert!(
+                validate_supplied_credential(weak).is_err(),
+                "{weak} must be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn rotation_never_prints_a_credential_read_from_a_file() {
+        let path = PathBuf::from("/private/rotation.key");
+        let supplied = rotation_report("phone", "from-file-secret", Some(&path));
+        assert!(!supplied.contains("from-file-secret"));
+        assert!(supplied.contains("/private/rotation.key"));
+        let generated = rotation_report("phone", "fresh-secret", None);
+        assert!(generated.contains("fresh-secret"));
+    }
+
+    #[test]
+    fn tunnel_opens_require_the_current_device_grant_to_carry_tunnels() {
+        let root =
+            std::env::temp_dir().join(format!("lumina-trust-tunnels-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let path = root.join("device-trust.json");
+        let mut store = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+        let mut with_tunnels = scopes();
+        with_tunnels.push(TUNNELS_SCOPE.to_owned());
+        store
+            .enroll("viewer", "Viewer", "viewer-secret", &scopes())
+            .unwrap();
+        store
+            .enroll("tunneler", "Tunneler", "tunnel-secret", &with_tunnels)
+            .unwrap();
+        let mut cli = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+        let live = LiveTrustState::new(store, None);
+        live.refresh().unwrap();
+        let grant = |id: &str| {
+            live.active_credentials()
+                .into_iter()
+                .find(|credential| credential.device_id == id)
+                .unwrap()
+        };
+        // A device paired without the scope never gets tunnels.
+        assert!(!tunnel_open_permitted(&live, &grant("viewer")));
+        let admitted = grant("tunneler");
+        assert!(tunnel_open_permitted(&live, &admitted));
+        // Dropping the scope from the record denies the next open on the
+        // already-admitted session...
+        cli.enroll("tunneler", "Tunneler", "tunnel-secret", &scopes())
+            .unwrap();
+        live.refresh().unwrap();
+        assert!(!tunnel_open_permitted(&live, &admitted));
+        // ...and so does revocation.
+        cli.enroll("tunneler", "Tunneler", "tunnel-secret", &with_tunnels)
+            .unwrap();
+        live.refresh().unwrap();
+        assert!(tunnel_open_permitted(&live, &grant("tunneler")));
+        cli.revoke("tunneler").unwrap();
+        live.refresh().unwrap();
+        assert!(!tunnel_open_permitted(&live, &admitted));
         let _ = fs::remove_dir_all(root);
     }
 }

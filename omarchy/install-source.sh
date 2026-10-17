@@ -3,76 +3,154 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/bernaferrari/lumina/main/omarchy/install.sh | LUMINA_INSTALL_FROM_SOURCE=1 bash
 #
-# Installs build packages, builds the developer host, puts it on PATH, checks
-# the machine, and adds
-# Lumina to Omarchy's bar and menu. Run it again to update.
+# Installs missing build packages, builds the developer host, puts it on PATH,
+# checks the machine, and adds Lumina to Omarchy's bar and menu. Run it again to
+# update; it is safe to repeat.
+#
+#   LUMINA_REF     tag, branch or full 40-character commit to build. Defaults to the
+#                  newest vX.Y.Z release tag, or main when there is no release yet.
+#                  (LUMINA_BRANCH is still accepted as an older name for it.)
+#   LUMINA_REPO    Git URL to build from.
+#   LUMINA_SRC     where the shallow source checkout lives.
+#
+# Everything runs inside main(), called on the last line, so a truncated download
+# does nothing.
 set -euo pipefail
 
-REPO="${LUMINA_REPO:-https://github.com/bernaferrari/lumina.git}"
-BRANCH="${LUMINA_BRANCH:-main}"
-SRC="${LUMINA_SRC:-$HOME/.local/share/lumina/src}"
-BIN="$HOME/.local/bin"
-
 say() { printf '\033[1;32m==>\033[0m %s\n' "$*"; }
-fail() { printf '\033[1;31merror:\033[0m %s\n' "$*" >&2; exit 1; }
+fail() { printf '\033[1;31merror:\033[0m %s\n' "$@" >&2; exit 1; }
 
-command -v omarchy >/dev/null 2>&1 || command -v hyprctl >/dev/null 2>&1 ||
-  fail "this installer is for Omarchy (omarchy.org) or another Hyprland desktop"
-command -v pacman >/dev/null 2>&1 || fail "pacman wasn't found; this installer expects Arch Linux"
-
-# rustup users keep their toolchain; everyone else gets Arch's Rust.
-rust=()
-command -v cargo >/dev/null 2>&1 || rust=(rust)
-say "Installing build packages (asks for your password once)"
-sudo pacman -S --needed --noconfirm ${rust[@]+"${rust[@]}"} \
-  git base-devel clang pkgconf nasm yasm wayland libxcb libxrandr dbus pipewire \
-  libvpx opus dav1d openssl mesa libglvnd alsa-lib qrencode wl-clipboard python
-
-if [[ -d "$SRC/.git" ]]; then
-  say "Updating Lumina in $SRC"
-  git -C "$SRC" fetch --depth 1 origin "$BRANCH"
-  git -C "$SRC" reset --hard "origin/$BRANCH"
-else
-  say "Downloading Lumina to $SRC"
-  mkdir -p "$(dirname "$SRC")"
-  git clone --depth 1 --branch "$BRANCH" "$REPO" "$SRC"
-fi
-
-# The graphics card encodes the screen when VA-API is there (AMD and Intel on Omarchy):
-# sharper text in motion, less delay, almost no CPU. Software H.264 stays as the fallback.
-FEATURES=linux-software-h264
-if pkg-config --exists libva libva-drm 2>/dev/null; then
-  FEATURES="$FEATURES,linux-vaapi"
-fi
-
-say "Building the host (a few minutes the first time)"
-cargo build --release --locked --jobs 2 \
-  --manifest-path "$SRC/rust/Cargo.toml" \
-  -p lumina-host-agent --features "$FEATURES"
-
-mkdir -p "$BIN"
-python3 "$SRC/omarchy/install-updater.py" --install-binary "$SRC/rust/target/release/lumina-host-agent"
-ln -sf "$SRC/omarchy/bin/lumina-omarchy" "$BIN/lumina-omarchy"
-case ":$PATH:" in
-  *":$BIN:"*) ;;
-  *) export PATH="$BIN:$PATH" ;;
-esac
-
-if command -v omarchy >/dev/null 2>&1; then
-  say "Adding Lumina to Omarchy's bar and menu"
-  lumina-omarchy install
-fi
-
-say "Checking capture, input and network"
-say "Setting up signed release updates"
-python3 "$SRC/omarchy/install-updater.py" --source "$SRC/omarchy"
-if python3 "$SRC/omarchy/check-readiness.py" "$BIN/lumina-host-agent"; then
-  if command -v omarchy >/dev/null 2>&1; then
-    say "Installed. Click Lumina in the bar to share and pair your phone."
-  else
-    say "Installed. Start sharing with: lumina-host-agent share start"
+refuse_root() {
+  if [[ ${EUID:-$(id -u)} -eq 0 ]]; then
+    fail "run the Lumina installer as your desktop user, not as root or with sudo." \
+      "Lumina installs into your home folder and runs in your desktop session;" \
+      "it asks for administrator approval itself, only for the steps that need it."
   fi
-else
-  say "Lumina is installed; finish the setup above before using remote control."
-  exit 2
-fi
+}
+
+valid_ref() {
+  [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ && $1 != *..* && $1 != */ && $1 != *.lock ]]
+}
+
+# Prints the newest vX.Y.Z tag, or nothing when there is none or Git cannot reach
+# the repository.
+latest_release_tag() {
+  { GIT_TERMINAL_PROMPT=0 git ls-remote --tags --refs "$1" 2>/dev/null || true; } |
+    sed -n 's#^[0-9a-f]*[[:space:]]*refs/tags/v\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$#\1#p' |
+    sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1 | sed 's/^./v&/'
+}
+
+# Installs only what is missing. Never refreshes the package database on its own:
+# `pacman -Sy` without upgrading is a partial upgrade, which Arch does not support.
+install_packages() {
+  local missing log
+  missing="$(pacman -T "$@" || true)"
+  [[ -n $missing ]] || return 0
+  local -a needed=()
+  read -r -d '' -a needed <<<"$missing" || true
+  say "Installing build packages: ${needed[*]} (asks for your password)"
+  log="$(mktemp)"
+  if sudo pacman -S --needed --noconfirm "${needed[@]}" 2>&1 | tee "$log"; then
+    rm -f "$log"
+    return 0
+  fi
+  if grep -Eqi 'target not found|failed retrieving file|failed to retrieve|error 404|returned error: 404' "$log"; then
+    rm -f "$log"
+    fail "pacman could not find or download some packages: this computer's package database is out of date." \
+      "Update the whole system first, then run this installer again:" \
+      "" "    sudo pacman -Syu" "" \
+      "(Lumina does not run 'pacman -Sy' for you; refreshing without upgrading is a partial upgrade.)"
+  fi
+  rm -f "$log"
+  fail "installing build packages failed; see pacman's message above."
+}
+
+# Works for a fresh checkout and for re-runs with a different LUMINA_REF: the
+# requested ref is always fetched explicitly into the shallow clone.
+checkout_source() {
+  local repo="$1" ref="$2" src="$3"
+  if [[ ! -d $src/.git ]]; then
+    if [[ -e $src ]] && [[ -n $(ls -A "$src" 2>/dev/null) ]]; then
+      fail "$src already exists and is not a Lumina checkout; move it or set LUMINA_SRC."
+    fi
+    say "Downloading Lumina $ref to $src"
+    mkdir -p "$src"
+    git -C "$src" -c init.defaultBranch=main init -q
+  else
+    say "Updating Lumina in $src to $ref"
+  fi
+  git -C "$src" remote set-url origin "$repo" 2>/dev/null || git -C "$src" remote add origin "$repo"
+  if ! git -C "$src" fetch --depth 1 origin "$ref"; then
+    if [[ $ref =~ ^[0-9a-f]{7,39}$ ]]; then
+      fail "could not fetch $ref; use the full 40-character commit hash."
+    fi
+    fail "could not fetch $ref from $repo."
+  fi
+  git -C "$src" checkout -q --force --detach FETCH_HEAD
+}
+
+main() {
+  refuse_root
+
+  local repo="${LUMINA_REPO:-https://github.com/bernaferrari/lumina.git}"
+  local src="${LUMINA_SRC:-$HOME/.local/share/lumina/src}"
+  local bin="$HOME/.local/bin"
+
+  command -v omarchy >/dev/null 2>&1 || command -v hyprctl >/dev/null 2>&1 ||
+    fail "this installer is for Omarchy (omarchy.org) or another Hyprland desktop"
+  command -v pacman >/dev/null 2>&1 || fail "pacman wasn't found; this installer expects Arch Linux"
+
+  # rustup users keep their toolchain; everyone else gets Arch's Rust.
+  local -a rust=()
+  command -v cargo >/dev/null 2>&1 || rust=(rust)
+  install_packages ${rust[@]+"${rust[@]}"} \
+    git base-devel clang pkgconf nasm yasm wayland libxcb libxrandr dbus pipewire \
+    libvpx opus dav1d openssl mesa libglvnd alsa-lib qrencode wl-clipboard python
+
+  local ref="${LUMINA_REF:-${LUMINA_BRANCH:-}}"
+  [[ -n $ref ]] || ref="$(latest_release_tag "$repo")"
+  ref="${ref:-main}"
+  valid_ref "$ref" || fail "LUMINA_REF is not a valid Git tag, branch or commit: $ref"
+  checkout_source "$repo" "$ref" "$src"
+
+  # The graphics card encodes the screen when VA-API is there (AMD and Intel on Omarchy):
+  # sharper text in motion, less delay, almost no CPU. Software H.264 stays as the fallback.
+  local features=linux-software-h264
+  if pkg-config --exists libva libva-drm 2>/dev/null; then
+    features="$features,linux-vaapi"
+  fi
+
+  say "Building the host from $ref (a few minutes the first time)"
+  cargo build --release --locked --jobs 2 \
+    --manifest-path "$src/rust/Cargo.toml" \
+    -p lumina-host-agent --features "$features"
+
+  mkdir -p "$bin"
+  python3 "$src/omarchy/install-updater.py" --install-binary "$src/rust/target/release/lumina-host-agent"
+  ln -sf "$src/omarchy/bin/lumina-omarchy" "$bin/lumina-omarchy"
+  case ":$PATH:" in
+    *":$bin:"*) ;;
+    *) export PATH="$bin:$PATH" ;;
+  esac
+
+  if command -v omarchy >/dev/null 2>&1; then
+    say "Adding Lumina to Omarchy's bar and menu"
+    lumina-omarchy install
+  fi
+
+  say "Checking capture, input and network"
+  say "Setting up signed release updates"
+  python3 "$src/omarchy/install-updater.py" --source "$src/omarchy"
+  if python3 "$src/omarchy/check-readiness.py" "$bin/lumina-host-agent"; then
+    if command -v omarchy >/dev/null 2>&1; then
+      say "Installed. Click Lumina in the bar to share and pair your phone."
+    else
+      say "Installed. Start sharing with: lumina-host-agent share start"
+    fi
+  else
+    say "Lumina is installed; finish the setup above before using remote control."
+    exit 2
+  fi
+}
+
+main "$@"

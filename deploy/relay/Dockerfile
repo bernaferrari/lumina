@@ -39,7 +39,11 @@ RUN mkdir -p /data && chown -R lumina:lumina /data /srv/web
 
 EXPOSE 4433 8080
 
+# The container listens on every interface. Without RELAY_TLS_CERT/KEY the
+# relay refuses to start on a non-loopback bind unless RELAY_INSECURE_HTTP=1
+# (only for a TLS-terminating reverse proxy or the development compose file).
 ENV RELAY_PORT=8080 \
+    RELAY_BIND_IP=0.0.0.0 \
     QUIC_PORT=4433 \
     RELAY_DEVICES_FILE=/data/devices.json \
     RELAY_DB_FILE=/data/relay.db \

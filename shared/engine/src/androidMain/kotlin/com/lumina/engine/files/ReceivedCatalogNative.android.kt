@@ -1,6 +1,6 @@
 package com.lumina.engine.files
 
-internal actual fun prepareReceivedCatalogNative() {
+internal fun prepareReceivedCatalogNative() {
     System.setProperty("jna.nounpack", "true")
     System.loadLibrary("lumina_ffi")
 }

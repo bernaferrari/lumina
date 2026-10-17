@@ -1,16 +1,19 @@
 //! Relay application state and request/response DTOs.
 
 use std::collections::{HashMap, HashSet};
+use std::future::Future;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::Duration;
 
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use tokio::sync::Semaphore;
 
+use crate::rate_limit::RateLimiter;
 use crate::sso::OidcProvider;
 use crate::sso_store::SsoStore;
-use crate::store::RelayStore;
+use crate::store::{RegistrationLimits, RelayStore, StoreError, StoreResult};
 
 /// Shared application state handed to every route handler.
 ///
@@ -47,6 +50,58 @@ pub struct AppState {
     /// `RELAY_SSO_REQUIRED_GROUPS` allowlist. When non-empty, only viewers in
     /// one of these groups may connect to an enterprise-managed host.
     pub sso_required_groups: Vec<String>,
+    /// Admission gate for blocking database work (see [`AppState::db`]). Sized
+    /// to the SQLite pool so a blocking worker almost never waits on the pool.
+    pub db_slots: Arc<Semaphore>,
+    /// Per-network rate limiter. Has its own lock, separate from `ephemeral`.
+    pub limiter: Arc<RateLimiter>,
+    /// Caps applied atomically when a new device row is minted.
+    pub registration_limits: RegistrationLimits,
+    /// Registered-but-never-used devices older than this are pruned.
+    pub unused_device_ttl_secs: f64,
+}
+
+/// How long a request may queue for a database slot before it is refused
+/// with 503 instead of piling up blocking threads.
+pub const DB_QUEUE_TIMEOUT: Duration = Duration::from_secs(2);
+
+impl AppState {
+    /// Run blocking database work off the async workers.
+    ///
+    /// SQLite calls block, so they must never run on a Tokio worker thread
+    /// (one slow query would stall every request multiplexed onto it). The
+    /// closure runs on the blocking pool after acquiring one of `db_slots`; if
+    /// no slot frees up within [`DB_QUEUE_TIMEOUT`] the call fails fast with
+    /// [`StoreError::Busy`] (HTTP 503) rather than queuing without bound. The
+    /// closure receives the whole state so it can combine store calls with
+    /// brief ephemeral-map updates, but it must not await.
+    pub fn db<T, F>(&self, work: F) -> impl Future<Output = StoreResult<T>> + Send + 'static
+    where
+        F: FnOnce(&AppState) -> StoreResult<T> + Send + 'static,
+        T: Send + 'static,
+    {
+        let state = self.clone();
+        async move {
+            let slot = match tokio::time::timeout(
+                DB_QUEUE_TIMEOUT,
+                Arc::clone(&state.db_slots).acquire_owned(),
+            )
+            .await
+            {
+                Ok(Ok(slot)) => slot,
+                Ok(Err(_closed)) => return Err(StoreError::busy("database gate closed")),
+                Err(_elapsed) => return Err(StoreError::busy("database queue is full")),
+            };
+            tokio::task::spawn_blocking(move || {
+                let _slot = slot;
+                work(&state)
+            })
+            .await
+            .map_err(|error| {
+                StoreError::internal(anyhow::anyhow!("database worker failed: {error}"))
+            })?
+        }
+    }
 }
 
 /// All of the relay's in-memory maps, grouped behind one [`RwLock`] on
@@ -71,7 +126,6 @@ pub struct RelayEphemeralState {
     /// never signaled — and must not be kept alive by host pending polls.
     pub signaled_sessions: HashSet<String>,
     pub webrtc_signals: HashMap<String, WebRtcRoom>,
-    pub rate_hits: HashMap<String, Vec<Instant>>,
     /// session_id -> agreed transport (MOQ, WEBRTC, QUIC) — ephemeral.
     pub session_transports: HashMap<String, String>,
     /// session_id -> base64url/random E2EE credential for wormhole/support
@@ -460,6 +514,18 @@ pub const ONLINE_TIMEOUT_SEC: f64 = 90.0;
 pub const RATE_WINDOW: std::time::Duration = std::time::Duration::from_secs(60);
 pub const RATE_MAX_DEFAULT: usize = 60;
 pub const RATE_MAX_CONNECT: usize = 8;
+/// New-device registrations per network source per [`RATE_REGISTER_WINDOW`]
+/// (owner refreshes of an existing device are charged to the default budget).
+pub const RATE_MAX_REGISTER: usize = 10;
+pub const RATE_REGISTER_WINDOW: std::time::Duration = std::time::Duration::from_secs(600);
+/// WebRTC signaling posts per network source per [`RATE_WINDOW`]. ICE trickle
+/// is bursty, so this is looser than the default API budget.
+pub const RATE_MAX_SIGNAL: usize = 600;
+/// Failed session-token checks per network source per [`RATE_WINDOW`] before
+/// the source is refused without any authentication work.
+pub const RATE_MAX_AUTH_FAILURES: usize = 30;
+/// Default retention for registered-but-never-used devices.
+pub const UNUSED_DEVICE_TTL_SEC_DEFAULT: f64 = 24.0 * 3600.0;
 pub const SUPPORT_CODE_TTL_SEC: f64 = 3600.0;
 /// Max ICE candidates buffered per WebRTC room (memory bound).
 pub const MAX_ICE_CANDIDATES: usize = 64;

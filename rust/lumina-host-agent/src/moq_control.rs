@@ -1,17 +1,14 @@
 //! QUIC control-only session while video is published over MoQT.
 
-use std::future::Future;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
 
-use tracing::{info, warn};
+use tracing::info;
 
-use crate::audit;
 use crate::control;
-use crate::power_action::{self, DisconnectPowerAction};
+use crate::control_transport::QuicControl;
+use crate::power_action::DisconnectPowerAction;
+use crate::session_limits::SessionLimitPolicy;
 use crate::stream_runtime::StreamRuntimeConfig;
-use crate::{check_session_timeouts, now_millis};
 
 pub struct MoqControlSession {
     pub display_index: Arc<crate::display_selection::DisplaySelection>,
@@ -19,14 +16,15 @@ pub struct MoqControlSession {
     pub on_disconnect: DisconnectPowerAction,
     pub session_id: String,
     pub audio_rx: tokio::sync::broadcast::Receiver<lumina_encode::EncodedAudioFrame>,
-    pub max_session_millis: Option<u64>,
-    pub idle_timeout_millis: Option<u64>,
+    pub limits: SessionLimitPolicy,
     pub allow_power_actions: bool,
     pub permissions: control::HostPermissions,
     pub host_policy: control::HostPermissions,
 }
 
 /// Viewer opened only the Lumina control bidi stream (MOQ video on relay).
+/// Session limits, input activity and permissions are enforced by the shared
+/// dispatcher exactly as for direct and relay viewers.
 pub async fn stream_moq_control_only(
     connection: lumina_transport::quic::QuicConnection,
     session: MoqControlSession,
@@ -37,96 +35,145 @@ pub async fn stream_moq_control_only(
         on_disconnect,
         session_id,
         audio_rx,
-        max_session_millis,
-        idle_timeout_millis,
+        limits,
         allow_power_actions,
         permissions,
         host_policy,
     } = session;
+    // The limit clocks start at connection admission, like direct sessions.
+    let limits = limits.start_now();
     let control_stream = connection.accept_control_stream().await?;
     info!(
         "MOQ control channel from {} (video on MoQT relay)",
         connection.remote_address()
     );
+    control::run_control_loop(
+        QuicControl::new(control_stream, connection),
+        control::ControlSession {
+            display_index,
+            stream_config,
+            on_disconnect,
+            session_id,
+            audio_rx,
+            limits,
+            allow_power_actions,
+            // VPN is not offered on MOQ control-only sessions.
+            enable_vpn: false,
+            permissions,
+            host_policy,
+            companion_media: None,
+            // MOQ control-only sessions carry no native video subscription on
+            // this loop; a never-set stamp means no idle statement is relayed.
+            desktop_idle_signal: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            cursor_rx: None,
+        },
+    )
+    .await
+}
 
-    let session_start_millis = now_millis();
-    // Shared with the control loop: every injected input refreshes this so the
-    // idle-timeout policy measures real viewer activity, not wall-clock alone.
-    let last_input = Arc::new(AtomicU64::new(session_start_millis));
-    let control_last_input = last_input.clone();
-    let control_session_id = session_id.clone();
+#[cfg(test)]
+mod limit_tests {
+    use super::*;
+    use lumina_core::control::ControlMessage;
+    use lumina_transport::{tls, QuicConfig, QuicServer};
 
-    // Keep a handle for the timeout path below: closing the connection makes
-    // the pinned control future's pending recv fail promptly instead of
-    // hanging until the QUIC idle timeout.
-    let control_fut = control::run_control_loop(
-        control_stream,
-        connection.clone(),
-        display_index,
-        stream_config,
-        on_disconnect,
-        control_session_id,
-        audio_rx,
-        control_last_input,
-        allow_power_actions,
-        // VPN is not offered on MOQ control-only sessions.
-        false,
-        permissions,
-        host_policy,
-        None,
-        // MOQ control-only sessions carry no native video subscription on
-        // this loop; a never-set stamp means no idle statement is relayed.
-        Arc::new(std::sync::atomic::AtomicU64::new(0)),
-        None,
-    );
-    tokio::pin!(control_fut);
-
-    // Same 1s timeout ticker as stream_to_client: poll max-session / idle clocks
-    // so MOQ control-only sessions cannot outlive the host policy.
-    let enforce_timeouts = max_session_millis.is_some() || idle_timeout_millis.is_some();
-    let mut timeout_ticker = tokio::time::interval(Duration::from_secs(1));
-    timeout_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    // The first tick fires immediately; consume it so a fresh session is not
-    // evaluated against the clocks before control has started.
-    timeout_ticker.tick().await;
-
-    loop {
-        if enforce_timeouts {
-            // Poll-once with a noop waker: drains a control future that just
-            // completed (its recv-error path already ran the disconnect
-            // action) so a simultaneous policy timeout cannot fire it twice.
-            // A Pending result is harmless — the next poll re-registers the
-            // real waker.
-            let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
-            match Future::poll(control_fut.as_mut(), &mut cx) {
-                std::task::Poll::Ready(result) => return result,
-                std::task::Poll::Pending => {}
-            }
-
-            if let Some(reason) = check_session_timeouts(
-                session_start_millis,
-                last_input.load(Ordering::Relaxed),
-                max_session_millis,
-                idle_timeout_millis,
-            ) {
-                warn!("disconnecting {session_id}: {reason}");
-                audit::record_session_timeout(&session_id, reason);
-                // Close the connection so the pinned control future's pending
-                // recv fails promptly instead of hanging until the QUIC idle
-                // timeout.
-                connection.close(0, b"session timeout");
-                power_action::execute(on_disconnect);
-                break;
-            }
-        }
-
-        tokio::select! {
-            result = &mut control_fut => return result,
-            _ = timeout_ticker.tick(), if enforce_timeouts => continue,
+    fn no_permissions() -> control::HostPermissions {
+        control::HostPermissions {
+            view: false,
+            input: false,
+            clipboard: false,
+            files: false,
+            app_launch: false,
+            theme: false,
+            system: false,
+            admin: false,
         }
     }
 
-    Ok(())
+    /// The real MoQ control-only accept path, over a real QUIC connection.
+    async fn moq_session_closes_with(limits: SessionLimitPolicy) -> quinn::ConnectionError {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let server = QuicServer::new(QuicConfig {
+            bind_addr: "127.0.0.1:0".parse().unwrap(),
+            ..QuicConfig::default()
+        })
+        .unwrap();
+        let mut endpoint = quinn::Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
+        endpoint.set_default_client_config(
+            tls::client_config_from_cert_with_transport(
+                &server.identity().cert(),
+                tls::transport_config(false, 30_000),
+            )
+            .unwrap(),
+        );
+        let (host, viewer) = tokio::join!(
+            server.accept(),
+            endpoint
+                .connect(server.local_addr().unwrap(), "lumina.local")
+                .unwrap(),
+        );
+        let (host, viewer) = (host.unwrap(), viewer.unwrap());
+        let (mut send, _recv) = viewer.open_bi().await.unwrap();
+        // Opening the control stream: a viewer notice the host ignores.
+        send.write_all(&ControlMessage::chat("moq viewer", false).encode())
+            .await
+            .unwrap();
+        let (_audio, audio_rx) = tokio::sync::broadcast::channel(1);
+        let host_session = tokio::spawn(stream_moq_control_only(
+            host,
+            MoqControlSession {
+                display_index: Arc::new(crate::display_selection::DisplaySelection::new(0)),
+                stream_config: Arc::new(StreamRuntimeConfig::viewer(640, 360, 1000, 30)),
+                on_disconnect: DisconnectPowerAction::None,
+                session_id: format!("moq-limit-{}", crate::next_session_id()),
+                audio_rx,
+                limits,
+                allow_power_actions: false,
+                permissions: no_permissions(),
+                host_policy: no_permissions(),
+            },
+        ));
+        let closed = tokio::time::timeout(std::time::Duration::from_secs(4), viewer.closed())
+            .await
+            .expect("the configured limit must end the MoQ control session");
+        tokio::time::timeout(std::time::Duration::from_secs(2), host_session)
+            .await
+            .expect("the MoQ session task unwinds after its limit")
+            .unwrap()
+            .expect("a limit close is an orderly session end");
+        closed
+    }
+
+    fn assert_limit_close(error: quinn::ConnectionError) {
+        match error {
+            quinn::ConnectionError::ApplicationClosed(close) => {
+                assert_eq!(close.reason.as_ref(), b"session_timeout")
+            }
+            other => panic!("expected the session-limit close, got {other}"),
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn moq_control_session_honors_max_session() {
+        assert_limit_close(
+            moq_session_closes_with(SessionLimitPolicy {
+                max_session_millis: Some(100),
+                idle_timeout_millis: None,
+            })
+            .await,
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn moq_control_session_honors_idle_timeout() {
+        assert_limit_close(
+            moq_session_closes_with(SessionLimitPolicy {
+                max_session_millis: None,
+                idle_timeout_millis: Some(200),
+            })
+            .await,
+        );
+    }
 }
 
 #[cfg(test)]

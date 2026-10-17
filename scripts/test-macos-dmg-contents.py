@@ -1,5 +1,12 @@
 #!/usr/bin/env python3
-"""Real ephemeral DMG contents checks; no signing, credentials or app launch."""
+"""Real ephemeral DMG contents checks; no signing, credentials or app launch.
+
+Without arguments, builds fixture disk images and checks the release gate's accept/reject
+behaviour. With --app and --dmg, verifies a real package instead (the PR-time macOS packaging
+dry run): the DMG holds exactly that app, the native host and engine are bundled, and the
+app's code signature (ad hoc with --expect-adhoc) is valid.
+"""
+import argparse
 import importlib.util
 from pathlib import Path
 import shutil
@@ -14,6 +21,35 @@ if sys.platform != "darwin" or not shutil.which("hdiutil"):
 spec = importlib.util.spec_from_file_location("macos_release", Path(__file__).with_name("macos-release.py"))
 release = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(release)
+
+
+def verify_package(app, image, expect_adhoc):
+    app, image = Path(app).resolve(), Path(image).resolve()
+    resources = app / "Contents/app/resources"
+    for name in ("lumina-host-agent", "liblumina_ffi.dylib"):
+        if not (resources / name).is_file():
+            raise AssertionError(f"The packaged app is missing {name} in {resources}")
+    release.verify_contents(app, image)
+    subprocess.run(["codesign", "--verify", "--deep", "--strict", "--verbose=2", str(app)], check=True)
+    details = subprocess.run(["codesign", "--display", "--verbose=4", str(app)], check=True,
+                             capture_output=True, text=True)
+    described = details.stdout + details.stderr
+    if expect_adhoc and "Signature=adhoc" not in described:
+        raise AssertionError("Expected an ad hoc signature for a credential-free package:\n" + described)
+    print(f"Verified {image.name}: contains {app.name} byte for byte, bundles the native host and engine, "
+          f"{'ad hoc ' if expect_adhoc else ''}signature valid")
+
+
+parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+parser.add_argument("--app", help="packaged Lumina.app to compare against the disk image")
+parser.add_argument("--dmg", help="disk image produced from --app")
+parser.add_argument("--expect-adhoc", action="store_true", help="require an ad hoc (credential-free) signature")
+arguments = parser.parse_args()
+if bool(arguments.app) != bool(arguments.dmg):
+    parser.error("--app and --dmg are used together")
+if arguments.app:
+    verify_package(arguments.app, arguments.dmg, arguments.expect_adhoc)
+    sys.exit(0)
 
 
 def create_image(source, destination):

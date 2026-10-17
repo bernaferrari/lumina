@@ -7,7 +7,20 @@ import com.lumina.engine.protocol.VideoFrame
 import com.lumina.eventlog.InteractionLogger
 import com.lumina.ui.viewmodel.SessionSideEffect
 import com.lumina.ui.viewmodel.SessionUiState
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.orbitmvi.orbit.OrbitContainerHost
+
+/**
+ * The pinch camera over the remote picture: the layer scales by [zoom] about its
+ * centre, then moves by ([panX], [panY]) pixels. 1x with no pan fits the picture.
+ */
+data class SessionViewportTransform(val zoom: Float = 1f, val panX: Float = 0f, val panY: Float = 0f)
+
+/** A camera that never moves, for pictures without a pinch owner (previews, fixtures). */
+internal val FittedViewportTransform: StateFlow<SessionViewportTransform> =
+    MutableStateFlow(SessionViewportTransform()).asStateFlow()
 
 /**
  * Viewport transform, preset bar, and pointer-mode logic, extracted from
@@ -15,6 +28,11 @@ import org.orbitmvi.orbit.OrbitContainerHost
  * connection lifecycle. The VM remains the single Orbit source of truth for
  * [SessionUiState]; this controller mutates that state through the shared
  * [OrbitContainerHost] reference; the view model exposes the slice as its own flow.
+ *
+ * The pinch transform is the exception: it changes on every pointer event of a
+ * pinch, so it lives in its own [transform] side-channel (like the video frames)
+ * instead of [SessionUiState]. It is also the single owner of zoom and pan: the
+ * gesture modifier reads and writes it, so "Fit" and the next pinch agree.
  */
 class SessionViewportController(
     private val host: OrbitContainerHost<SessionUiState, SessionUiState, SessionSideEffect>,
@@ -65,28 +83,17 @@ class SessionViewportController(
         postSideEffect(SessionSideEffect.ShowToast("${resolved.label} viewport"))
     }
 
-    fun updateViewportTransform(zoom: Float, panX: Float, panY: Float) = host.intent {
-        reduce {
-            state.copy(
-                display = state.display.copy(
-                    viewportZoom = zoom.coerceIn(1f, 4f),
-                    viewportPanX = panX,
-                    viewportPanY = panY,
-                ),
-            )
-        }
+    private val transformSink = MutableStateFlow(SessionViewportTransform())
+
+    /** Current pinch transform, updated synchronously so a gesture reads back what it wrote. */
+    val transform: StateFlow<SessionViewportTransform> = transformSink.asStateFlow()
+
+    fun updateViewportTransform(zoom: Float, panX: Float, panY: Float) {
+        transformSink.value = SessionViewportTransform(zoom.coerceIn(1f, 4f), panX, panY)
     }
 
-    fun resetViewportTransform() = host.intent {
-        reduce {
-            state.copy(
-                display = state.display.copy(
-                    viewportZoom = 1f,
-                    viewportPanX = 0f,
-                    viewportPanY = 0f,
-                ),
-            )
-        }
+    fun resetViewportTransform() {
+        transformSink.value = SessionViewportTransform()
     }
 
     fun togglePointerMode() = host.intent {

@@ -27,10 +27,15 @@ def install(bundle):
     # This gate holds the same locks and checks as regular updates. Active hosts
     # are preserved, and no sharing, trust, or input permissions are reset.
     with updater.idle_install() as installation:
-        subprocess.run(['sudo', 'pacman', '-S', '--needed', '--noconfirm',
-                        'wayland', 'libxcb', 'libxrandr', 'dbus', 'pipewire', 'libvpx',
-                        'opus', 'dav1d', 'openssl', 'mesa', 'libglvnd', 'alsa-lib',
-                        'libva', 'qrencode', 'wl-clipboard', 'python'], check=True)
+        # Never `pacman -Sy`: refreshing the database without upgrading is a partial upgrade.
+        packages = subprocess.run(['sudo', 'pacman', '-S', '--needed', '--noconfirm',
+                                   'wayland', 'libxcb', 'libxrandr', 'dbus', 'pipewire', 'libvpx',
+                                   'opus', 'dav1d', 'openssl', 'mesa', 'libglvnd', 'alsa-lib',
+                                   'libva', 'qrencode', 'wl-clipboard', 'python'])
+        if packages.returncode:
+            raise ValueError('System packages were not installed. If pacman could not find or '
+                             'download a package, your package database is out of date: run '
+                             '"sudo pacman -Syu", then run the installer again.')
         result = update.run([binary, '--version'])
         if result.returncode or result.stdout.strip() != 'lumina-host-agent ' + metadata['version']:
             raise ValueError('The release host does not match its version.')

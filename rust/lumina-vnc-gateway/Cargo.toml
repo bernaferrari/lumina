@@ -3,7 +3,10 @@ name = "lumina-vnc-gateway"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "WebSocket bridge from browsers to VNC (RFB) servers"
+description = "OPTIONAL: WebSocket bridge from the browser viewer to VNC (RFB) servers (not part of the default product build)"
+
+[lib]
+path = "src/lib.rs"
 
 [[bin]]
 name = "lumina-vnc-gateway"

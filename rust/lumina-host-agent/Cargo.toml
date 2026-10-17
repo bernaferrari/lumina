@@ -18,10 +18,14 @@ linux-software-h264 = ["lumina-encode/software-h264"]
 ## Enable VPN tunneling (TUN/TAP over QUIC). Requires the `tun` crate and
 ## root/admin privileges at runtime. Forwards to `lumina-transport/vpn`.
 vpn = ["lumina-transport/vpn"]
+## TEST ONLY. Synthetic `--source test-pattern` capture and a recording input
+## sink (`--test-input-log`) for the headless end-to-end session test
+## (tests/e2e_session_loop.rs). Never enable in shipping or packaged builds.
+e2e-test-hooks = ["lumina-capture/test-pattern"]
 
 [dependencies]
 lumina-core = { path = "../lumina-core" }
-lumina-capture = { path = "../lumina-capture", features = ["camera"] }
+lumina-capture = { path = "../lumina-capture" }
 lumina-encode = { path = "../lumina-encode" }
 lumina-moq = { path = "../lumina-moq" }
 lumina-transport = { path = "../lumina-transport", features = ["webrtc"] }
@@ -55,7 +59,21 @@ rustix = { version = "=1.1.5", features = ["event"] }
 [target.'cfg(target_os = "linux")'.dependencies]
 evdev = "0.13.2"
 libc = "0.2"
+# Device-trust wrapping key in the login keyring (Secret Service over D-Bus).
+# async-io matches the zbus runtime lumina-capture already uses; pure-Rust
+# crypto keeps the workspace free of OpenSSL.
+secret-service = { version = "5.2", default-features = false, features = ["rt-async-io-crypto-rust"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Device-trust wrapping key in the login Keychain.
+security-framework = "3.7"
+
+[[test]]
+name = "e2e_session_loop"
+required-features = ["e2e-test-hooks"]
 
 [dev-dependencies]
+# The real native viewer engine the Kotlin clients drive, for the e2e loop.
+lumina-ffi = { path = "../lumina-ffi" }
 lumina-decode = { path = "../lumina-decode", default-features = false, features = ["dav1d", "vpx", "videotoolbox"] }
 quinn = { workspace = true }

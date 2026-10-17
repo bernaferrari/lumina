@@ -83,6 +83,7 @@ if [[ -x "$DIR/bin/lumina-web-gateway" || -x "$DIR/bin/lumina-web-gateway.exe" ]
   echo "Starting web gateway on ${WS_BIND}…"
   lumina-web-gateway --pairing-file "$PAIRING_FILE" --ws-bind "$WS_BIND" &
   echo "Browser gateway: ${WS_BIND} (trusted local bridge; keep its default loopback bind)."
+  echo "Open the viewer URL the gateway prints; it carries a per-run access token."
 fi
 
 echo "Host running. Ctrl+C to stop."

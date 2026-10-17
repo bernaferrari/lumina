@@ -17,9 +17,149 @@ platforms whose distribution credentials are not configured.
 | **Relay** | Self-hosted HTTPS signaling and TURN | Operator enrollment secret, TLS, durable state key and off-site acceptance |
 
 A passing source test is not evidence that a signed package or an off-site
-connection has been validated. The [changelog](CHANGELOG.md) distinguishes
+connection has been validated. The [changelog](../CHANGELOG.md) distinguishes
 implemented changes from completed release gates.
 Use the [release checklist](RELEASE_CHECKLIST.md) to qualify a specific package.
+
+## Cutting a release
+
+A pushed `vX.Y.Z` tag drives
+[`release-host.yml`](../.github/workflows/release-host.yml). Its `prepare` job
+refuses the tag unless the tagged commit is already on `main`, the version equals
+the committed release metadata (`scripts/release-metadata.sh`) and
+`CHANGELOG.md` has a dated `## [X.Y.Z] - YYYY-MM-DD` entry
+(`scripts/check-release-version.py`). The host is then built in a digest-pinned
+Arch container against a dated Arch Linux Archive snapshot, a CycloneDX SBOM is
+generated for the shipped feature set, and the `publish` job (behind the
+`release` environment) signs the update metadata, records build-provenance and
+SBOM attestations, and creates the GitHub release with the changelog entry as
+its notes. The macOS DMG is included for tag pushes only when the repository
+variable `LUMINA_RELEASE_MACOS` is `true` and the Developer ID and notarization
+secrets exist; otherwise only the Linux host ships.
+
+The source tree is prepared for **0.1.1**: every version source reads 0.1.1
+(`lumina.version`/`lumina.versionCode=2` in `gradle.properties`, the Rust
+workspace, both podspecs and the browser extension manifest; Android and iOS
+derive theirs from `gradle.properties`). No earlier version was tagged.
+
+Prerequisites, once: a `release` environment holding the
+`LUMINA_UPDATE_PRIVATE_KEY` secret (its public half is
+`distribution/updates/update-public.pem`), and no leftover draft release named
+`v0.1.1` (a draft "Linux host candidate" exists; delete or rename it in the
+GitHub UI first, because the workflow creates the release itself).
+
+Release commands for 0.1.1, run by a maintainer from a clean checkout:
+
+```bash
+git switch main
+git pull --ff-only
+./scripts/release-metadata.sh --check
+
+# Date the entry: "## [0.1.1] - Unreleased" becomes "## [0.1.1] - $(date +%F)",
+# keeping the empty "## [Unreleased]" section above it.
+${EDITOR:-vi} CHANGELOG.md
+python3 scripts/check-release-version.py 0.1.1
+
+git add CHANGELOG.md
+git commit -m "Release 0.1.1"
+git push origin main
+# Wait for CI on this commit to pass, then tag exactly that commit:
+git tag -a v0.1.1 -m "Lumina 0.1.1"     # or git tag -s with a signing key
+git push origin v0.1.1
+```
+
+Approve the `publish` job in the `release` environment when the build jobs
+finish. Afterwards, check what was published:
+
+```bash
+gh release view v0.1.1
+gh release download v0.1.1 --pattern 'lumina-host-linux-*.tar.gz' --dir /tmp/lumina-0.1.1
+gh attestation verify /tmp/lumina-0.1.1/lumina-host-linux-x86_64-0.1.1.tar.gz --repo bernaferrari/lumina
+```
+
+To re-run a failed release without a new tag, dispatch the workflow from `main`
+with `version: 0.1.1` (the tag must not have a published release yet). For the
+next version, bump every source listed above together (`lumina.versionCode`
+increases by one), add a new `## [X.Y.Z] - Unreleased` entry, and confirm with
+`./scripts/release-metadata.sh --check`.
+
+Before a release, also refresh the pinned Arch image and archive date together in
+`release-host.yml` (`container:` digest and `ARCH_ARCHIVE_DATE`) so the host links
+against current Omarchy libraries.
+
+## Android release builds
+
+`./gradlew :app:android:assembleRelease` produces an R8-minified,
+resource-shrunk APK. `app/android/proguard-rules.pro` keeps the UniFFI bindings
+(`uniffi.lumina_ffi`) and JNA intact: JNA direct mapping finds native functions
+by method name, reads `Structure` fields by name and finds callbacks by
+reflection, so obfuscating them fails only at runtime. Keep
+`app/android/build/outputs/mapping/release/mapping.txt` for each published build
+to read crash traces.
+
+Signing material never lives in the repository. Supply it as Gradle properties
+(for example in `~/.gradle/gradle.properties`) or environment variables:
+
+| Gradle property | Environment variable |
+| --- | --- |
+| `lumina.android.signing.storeFile` | `LUMINA_ANDROID_KEYSTORE` |
+| `lumina.android.signing.storePassword` | `LUMINA_ANDROID_KEYSTORE_PASSWORD` |
+| `lumina.android.signing.keyAlias` | `LUMINA_ANDROID_KEY_ALIAS` |
+| `lumina.android.signing.keyPassword` | `LUMINA_ANDROID_KEY_PASSWORD` |
+
+Without a keystore the release APK is unsigned
+(`android-release-unsigned.apk`), which is what CI builds and checks. To install
+an R8 build on a test phone, add `-Plumina.android.signing.debugFallback=true`
+to sign it with the debug key.
+
+The app targets API 36 (Google Play's 2026 requirement). The behaviour changes
+it implies were reviewed: the app already draws edge to edge with
+`enableEdgeToEdge()` (the API 35 opt-out is gone at 36), back navigation uses
+`OnBackPressedDispatcher`/`BackHandler` rather than `onBackPressed` or
+`KEYCODE_BACK` (predictive back), no activity locks orientation or resizability
+(ignored on large screens at 36), and screen sharing runs as a
+`mediaProjection` foreground service started after consent. API 37 is not
+targeted yet because Android 17's behaviour changes, including local-network
+access restrictions relevant to LAN discovery, are unqualified.
+
+## Dependency channels
+
+Compose Multiplatform, Material 3 and Navigation 3 versions are an explicit
+decision recorded here; see the catalog in `gradle/libs.versions.toml`.
+
+- **Compose Multiplatform** (runtime, UI, foundation, animation, resources and the
+  Gradle plugin): **1.12.2**, the newest stable release. The project previously
+  used 1.13.0-alpha01; nothing in the code needs 1.13.
+- **Material 3: 1.12.0-alpha03, a pre-release kept on purpose.** JetBrains' newest
+  stable Material 3 is 1.9.0, which lacks `DropdownMenuPopup` (used by
+  `OmarchyDropdownMenu`); that API first ships in 1.11.0-alpha. 1.12.0-alpha03 is the
+  Material 3 build aligned with the stable 1.12 Compose line (it depends on runtime
+  1.12.0-beta01, which resolves to 1.12.2). Move to a stable Material 3 as soon as
+  one at 1.11 or later is published.
+- **Navigation 3: 1.1.2**, the newest stable release (previously 1.2.0-beta01).
+- `material-icons-extended` stays at 1.7.3, the last release of that artifact.
+
+These versions compile for desktop and Android (including the R8 release build).
+For the iOS simulator target the engine and lower modules compile; `shared:ui`
+currently stops on errors in the session-recording files (`use` on Okio types,
+`SecurityException` in common code) that appear identically with the previous
+pre-release versions, and no Compose, Material 3 or Navigation 3 errors were
+reported alongside them.
+
+**Gradle dependency verification is not enabled.** `gradle/verification-metadata.xml`
+must list every artifact that every CI job resolves, and several are host-specific:
+Skiko natives per OS and architecture for Compose Desktop, AAPT2 per host OS, the
+Kotlin/Native toolchain and its dependencies, and the Windows-only packaging
+inputs. Only the macOS set can be generated on a developer Mac; a file generated
+there fails the Linux and Windows jobs, and any missing entry breaks a build. The
+current safeguards are exact versions in the catalog (no dynamic or `+` versions),
+repositories limited to Google Maven, Maven Central and the Gradle Plugin Portal
+(plugins only), a pinned `distributionSha256Sum` for the Gradle wrapper with
+wrapper validation by `gradle/actions/setup-gradle`, and the dependency graph
+submitted to GitHub for vulnerability alerts. To adopt verification, run
+`./gradlew --write-verification-metadata sha256` with the full task set of each
+CI job on its own OS, merge the results into one file and commit it together with
+a CI step that fails on verification errors.
 
 ## Self-host relay (operators)
 
@@ -49,7 +189,7 @@ losing the key without migrating the database invalidates encrypted relay
 credentials. Development installs that omit it create an owner-only
 `relay.key` sidecar next to the SQLite file.
 
-**Packaged default relay:** set `LUMINA_DEFAULT_RELAY_URL=https://relay.example.com` at app launch (`LuminaConfigDefaults` in domain). Dev `config/default.yaml` ships `relayUrl: http://127.0.0.1:8080` for local `docker compose` / `demo-relay`.
+**Packaged default relay:** set `LUMINA_DEFAULT_RELAY_URL=https://relay.example.com` at app launch (`LuminaConfigDefaults` in domain). Dev `config/default.yaml` ships `relayUrl: http://127.0.0.1:8080` for local `docker compose -f deploy/compose.yml` / `demo-relay`.
 
 For the independently paired local developer demo, see [Local relay demo](RELAY_DEMO.md).
 
@@ -60,7 +200,7 @@ cargo run -p lumina-web-gateway --manifest-path rust/Cargo.toml -- \
   --pairing-file "$HOME/.lumina/quick-share/pairing.lumina"
 ```
 
-The browser connects to `ws://127.0.0.1:8090` and receives decrypted frames (`e2ee_mode: gateway-native-fs`). The gateway machine and browser hop must be trusted. An access token and allowed origin are required for remote gateway access; its default loopback bind avoids that exposure.
+The browser connects to `ws://127.0.0.1:8090` and receives decrypted frames (`e2ee_mode: gateway-native-fs`). The gateway machine and browser hop must be trusted. Every bind, loopback included, requires an access token: the gateway reads `LUMINA_GATEWAY_ACCESS_TOKEN`, then `--access-token-file` (mode 0600; a missing file receives a generated token), otherwise generates one per run. At startup it prints `<viewer-url>#gateway=<ws url>&gatewayToken=<token>` (`--viewer-url`, default `http://127.0.0.1:8080/`); open that URL. Only the viewer's origin and `--allowed-origin` entries may connect, and the Host header must be localhost, a loopback IP, the bound IP or an `--allowed-host` name. `--access-token` still works but exposes the token to other local users through `ps`.
 
 **First-run (desktop):** when no saved config exists, the app seeds connectivity from `config/default.yaml` in the working directory (relay URL, STUN/TURN). Export current settings: `ConfigRepository.exportToYaml()` (operators / future UI).
 
@@ -81,7 +221,7 @@ retain the canonical normalized source version (`0.1.0` in the first example).
 Other desktop platforms use that canonical version for packaging too.
 
 The trimmed desktop Java runtime includes the modules reported by
-`./gradlew :app:desktop:suggestModules`, including `java.sql` for startup database
+`./gradlew :app:desktop:suggestRuntimeModules`, including `java.sql` for startup database
 initialization. Re-run that check when changing JVM dependencies; successful
 tests on a full developer JDK do not prove that the packaged runtime can launch.
 
