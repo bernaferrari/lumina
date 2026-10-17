@@ -21,7 +21,6 @@ use lumina_core::control::{
 };
 use lumina_crypto::{decrypt_video_packet, Decryptor, LABEL_VIDEO_S2C};
 use lumina_encode::{pcm_i16_to_le_bytes, AudioDecoder};
-use lumina_transport::client_handshake;
 use lumina_transport::latest::accept_encoded_frame;
 use lumina_transport::quic::{QuicClient, QuicConfig};
 use parking_lot::Mutex as ParkingMutex;
@@ -286,8 +285,17 @@ async fn handle_client(
 
     // This bridge proves an independently enrolled endpoint credential; the
     // relay or WebSocket routing token is never an endpoint authority.
+    // The bound handshake also checks the host's signature against the
+    // pairing file's certificate, as the native viewer does.
     info!("running native client_handshake with host (forward-secret video path)");
-    let secret = client_handshake(&mut control_stream, context.credential.as_bytes()).await?;
+    let host_pin = lumina_transport::HostPin::new(STANDARD.decode(&context.host_cert_b64)?)?;
+    let secret = lumina_transport::client_handshake_pinned(
+        &mut control_stream,
+        &connection,
+        context.credential.as_bytes(),
+        &host_pin,
+    )
+    .await?;
     let (video_codec, _, video_profile) =
         lumina_transport::session_intent::client_with_cursor_codec_and_profile(
             &mut control_stream,

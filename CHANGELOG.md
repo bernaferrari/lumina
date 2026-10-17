@@ -39,6 +39,8 @@ published or that a release gate passed; see the
   XDamage capture backends, which were never implemented.
 - The unshipped `str0m-webrtc` build option. It had no authenticated
   handshake, so every relay session through it failed, and it no longer built.
+- The unused audio key labels (`lumina-v1/audio/s2c`, `lumina-v1/audio/c2s`).
+  Audio has always used the control keys.
 
 ### Fixed
 
@@ -72,7 +74,7 @@ published or that a release gate passed; see the
   at most 32 open relay sessions (`429 device_session_cap`). The host agent
   serves the first 128 pending sessions instead of dropping the whole list.
 - Rotating the relay password needs the device owner token
-  (`403 rotation_requires_owner` without it).
+  (`403 rotation_requires_owner` without it). The apps send it.
 - A few network sources can no longer use up the relay's global request budget:
   once it is half spent, each source is held to a fair share, so exhausting it
   takes at least 65 sources.
@@ -83,6 +85,37 @@ published or that a release gate passed; see the
   SSO state are all evicted or capped.
 - SSO `/v1/auth/sso/verify` requires a single-use nonce from the new
   `/v1/auth/sso/nonce` endpoint (`400 sso_nonce_required` without one).
+- Session handshake version 3. A viewer that holds a pin binds the handshake
+  to the TLS connection (direct) or to both DTLS fingerprints (relay) and
+  requires the host to sign it with its pinned certificate's key, so a relay that
+  rewrites fingerprints, or anyone holding a leaked pairing credential, can no
+  longer impersonate the host on relay sessions. Such a viewer never falls back
+  to the old handshake. Hosts still answer version 2 for browser peers.
+  **Upgrade hosts before viewers:** a new viewer cannot connect to an older host.
+- Before authentication the control channel carries only handshake and
+  ask-to-connect messages, at most 16 KiB each, and after it those kinds are
+  refused, in both directions. Kinds 56 to 58 can no longer be read under the
+  other phase's meaning. Handshake messages are parsed under the JSON limits,
+  and a legacy access request is refused without being parsed.
+- Viewer audio is played on the host only for sessions with input permission,
+  and changing the host's scroll direction needs input too. Session transfer
+  records need view permission and are validated before they reach the audit
+  log.
+- MoQ control-only sessions authenticate like direct sessions before any
+  control traffic and take a viewer slot only afterwards.
+- A trust store older than the last one the host wrote, or a plaintext or v2
+  file put in place of a sealed store, is refused, so restoring an earlier copy
+  cannot bring back a revoked device.
+- TCP tunnels reach only the host's loopback services unless `--tunnel-allow`
+  adds address ranges, checked against every resolved address. A tunnel must
+  send its header within 5 seconds, and a connection holds at most 16 tunnels.
+  Viewers that used the SOCKS proxy to reach other machines on the host's
+  network need `--tunnel-allow` on the host.
+- The phone and tablet host gives an invitation one viewer place: another
+  holder of the invitation can no longer take over a connected viewer, while
+  the owner can still reconnect after a network drop. A peer that connects and
+  stalls no longer delays the next viewer.
+- WebRTC control writes have the same 3-second deadline as QUIC.
 
 ## [0.1.1] - Unreleased
 
