@@ -85,13 +85,7 @@ impl SvtAv1Encoder {
             .encode(&frame_data, &options)
             .map_err(|e| LuminaError::Codec(format!("SVT-AV1 encode failed: {e}")))?;
 
-        // Drain all available output packets.
-        let mut packets = Vec::new();
-        while let Some(encoded) = self.encoder.next_frame() {
-            packets.push(encoded.data().to_vec());
-        }
-
-        Ok(packets)
+        self.drain_packets()
     }
 
     /// Force a keyframe on the next encode call.
@@ -110,12 +104,7 @@ impl SvtAv1Encoder {
             .encode(&frame_data, &options)
             .map_err(|e| LuminaError::Codec(format!("SVT-AV1 keyframe encode failed: {e}")))?;
 
-        let mut packets = Vec::new();
-        while let Some(encoded) = self.encoder.next_frame() {
-            packets.push(encoded.data().to_vec());
-        }
-
-        Ok(packets)
+        self.drain_packets()
     }
 
     /// Flush remaining packets after the last frame.
@@ -124,11 +113,57 @@ impl SvtAv1Encoder {
             .finish()
             .map_err(|e| LuminaError::Codec(format!("SVT-AV1 finish failed: {e}")))?;
 
+        self.drain_packets()
+    }
+
+    /// Drain every packet the encoder has ready. `next_frame` yields `Ok(None)`
+    /// once the queue is empty and `Err` on an encoder failure, which is
+    /// propagated instead of being mistaken for an empty queue.
+    fn drain_packets(&mut self) -> Result<Vec<Vec<u8>>> {
         let mut packets = Vec::new();
-        while let Some(encoded) = self.encoder.next_frame() {
+        while let Some(encoded) = self
+            .encoder
+            .next_frame()
+            .map_err(|e| LuminaError::Codec(format!("SVT-AV1 packet drain failed: {e}")))?
+        {
             packets.push(encoded.data().to_vec());
         }
-
         Ok(packets)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn gray_frame(width: u32, height: u32) -> Yuv420Frame {
+        let (w, h) = (width as usize, height as usize);
+        Yuv420Frame {
+            y_plane: vec![128; w * h],
+            u_plane: vec![128; (w / 2) * (h / 2)],
+            v_plane: vec![128; (w / 2) * (h / 2)],
+            y_stride: w,
+            uv_stride: w / 2,
+            width,
+            height,
+        }
+    }
+
+    #[test]
+    fn encoded_frames_drain_to_av1_packets_by_flush() {
+        let mut encoder = SvtAv1Encoder::new(64, 64, 500, 30).expect("SVT-AV1 encoder");
+        let frame = gray_frame(64, 64);
+        let mut packets = encoder.force_keyframe(&frame).expect("keyframe");
+        for _ in 0..3 {
+            packets.extend(encoder.encode(&frame).expect("encode"));
+        }
+        packets.extend(encoder.flush().expect("flush"));
+
+        assert!(
+            packets.len() >= 4,
+            "one packet per frame, got {}",
+            packets.len()
+        );
+        assert!(packets.iter().all(|packet| !packet.is_empty()));
     }
 }
