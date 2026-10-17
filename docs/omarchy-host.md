@@ -209,6 +209,16 @@ Wayland uses a separate portal/PipeWire backend that needs compositor-specific
 consent and runtime validation. See the [native engine guide](native-cpu-engine.md)
 for implementations and historical measurements.
 
+A separate screen sized for the viewer (the companion's "screen for this device"
+and app mode) is created with Hyprland's classic `output create headless` and
+`keyword monitor` IPC commands. Hyprland releases configured in Lua (newer than
+0.55) have no supported equivalent wired in yet, so on those hosts the host
+refuses the request with "this Hyprland setup doesn't support creating a screen
+for this device yet" instead of sending commands it cannot verify. Workspace,
+focus and window controls already use the Lua dispatchers there. This is a
+deliberate limitation, not a fallback path: it changes only when the `hl.*`
+output API is implemented and tested on a Lua-configured host.
+
 Sunshine has separate pairing and interoperability requirements. The older
 `scripts/setup-omarchy.sh` companion service and standalone native CPU package
 manage different services from the bar. Existing users should use their matching
