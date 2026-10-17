@@ -19,11 +19,13 @@ Routing credentials never authenticate an endpoint. A relay-provided certificate
 `sessionSecret`, routing password or connection code cannot replace a confirmed
 local pairing and its pinned certificate identity, and does not by itself
 authorize screen, input, clipboard or file access. Native paired relay
-connections require that local pairing and WebRTC. On those relay sessions the
-host is authenticated by the handshake proof over the private pairing
-credential alone: the viewer does not compare the pinned certificate or DTLS
-fingerprints there (see [PROTOCOL.md](PROTOCOL.md)). Direct QUIC sessions pin
-the certificate.
+connections require that local pairing and WebRTC. On those relay sessions, as on
+direct QUIC, the viewer authenticates the host by its pinned certificate: the
+handshake binds both DTLS fingerprints as signalled, and the host signs it with
+its certificate's key. A compromised relay that also holds a leaked pairing
+credential still cannot impersonate the host (see [PROTOCOL.md](PROTOCOL.md)).
+Browser viewers and browser-screen pairings have no pin; they authenticate the
+host by the credential alone.
 
 Relay exports may include a validated routing device code and relay address.
 `--relay-routing-password-file` reads a bounded private routing credential into
@@ -37,15 +39,29 @@ operator that controls routing but does not hold the private pairing credential.
 
 ## Authenticated session protocol
 
-Protocol version 2 runs a mutual X25519 handshake on the control channel before
-normal traffic. HKDF-SHA256 extracts with the ephemeral shared secret as salt and
-the private credential as input; each key is then expanded with its own label
-and the transcript of both hellos. Both peers prove possession of the credential
-with HMAC proofs over that derivation. Separate labels derive the
-client-to-server and server-to-client control keys, the server-to-client video
-key and the audio keys. A peer public key that yields a non-contributory
-(all-zero) shared secret, such as a small-order Curve25519 point, is rejected
-before key derivation.
+A mutual X25519 handshake runs on the control channel before normal traffic.
+HKDF-SHA256 extracts with the ephemeral shared secret as salt and the private
+credential as input; each key is then expanded with its own label and the
+transcript. Both peers prove possession of the credential with HMAC proofs over
+that derivation. Separate labels derive the client-to-server and
+server-to-client control keys and the server-to-client video key; audio travels
+on the control keys. A peer public key that yields a non-contributory (all-zero)
+shared secret, such as a small-order Curve25519 point, is rejected before key
+derivation.
+
+Protocol version 3, which every native viewer that holds a pin uses, also binds
+the transcript to the outer channel (the TLS exporter on QUIC, both DTLS
+fingerprints on WebRTC) and to the pinned host certificate, and the host signs
+the transcript with that certificate's key. A spliced channel breaks every proof,
+and only the holder of the pinned key can complete the handshake as the host.
+Such a viewer never falls back to version 2. Hosts still answer version 2, which
+browser peers and browser-screen pairings use. A viewer cannot connect to a host
+that predates version 3, so update hosts first.
+
+Before authentication only handshake and ask-to-connect messages exist on the
+control channel, at most 16 KiB each; after it, those kinds are refused. Both
+directions enforce this, so a message is never read under the other phase's
+meaning.
 
 Control records use ChaCha20-Poly1305 with independent, monotonic nonce counters
 per direction. After authentication, receive admission rejects plaintext, forged
@@ -60,7 +76,7 @@ admission. The primitives follow [RFC 8439](https://www.rfc-editor.org/rfc/rfc84
 
 Version 1 peers receive an update-required error. Authenticated paired sessions
 never fall back to empty credentials, relay credentials or password-derived
-WebRTC video keys.
+WebRTC video keys. Control writes on QUIC and WebRTC have a 3-second deadline.
 
 After authentication, QUIC and WebRTC exchange the same bounded, encrypted
 session intent. The running host reports its selected encoder codec and accepted
@@ -83,7 +99,9 @@ the full certificate fingerprint.
 
 Effective permissions intersect host policy and the device's stored scopes.
 Input, file and clipboard permissions come from the owner grant, never from a
-signaling response.
+signaling response. Viewer audio is played on the host, and the host's scroll
+direction changed, only for sessions with input permission; a view-only session
+is never heard.
 
 A dedicated host refreshes its trust store before admission and revalidates the
 exact grant after mutual proof and before session intent or media. A
@@ -167,7 +185,11 @@ owner, separate from viewer sessions. Copying an invitation creates a random
 private credential, the selected permissions and a monotonic expiry deadline.
 Expiry, explicit revocation and stopping capture close accepted connections. The
 invitation's epoch timestamp only helps the receiving UI explain expiry; the
-host's monotonic deadline is authoritative.
+host's monotonic deadline is authoritative. An invitation has one viewer place:
+another holder cannot take over a connected viewer, which is replaced only once it
+has closed or gone silent for four seconds, so the owner can reconnect after a
+network drop. Connection setup runs beside the accept loop, so a stalled peer
+delays no one.
 
 **Browser.** A browser host creates its private credential only when the owner
 requests an invitation. The credential travels in the URL fragment, which is
@@ -214,8 +236,22 @@ never replace or follow an existing file or link.
     and profile files (including fish, `.xinitrc` and `.xprofile`), and
     `~/Library/LaunchAgents`.
 
-Uploads therefore land only in visible user folders. Listings omit hidden
-entries, including in home, and omit entries the policy would refuse.
+- **Never written, additionally:** PowerShell profile folders under Documents
+  (including OneDrive-redirected ones) and `.desktop` launchers placed directly on
+  the desktop.
+
+Uploads therefore land only in visible user folders. On Unix they are created
+inside a destination folder opened without following symlinks, so a swapped
+directory cannot redirect them, and `~/.lumina/incoming` is private to its owner.
+File names lose control, right-to-left override and invisible characters. Each
+file may be at most 16 GiB and each connection may upload at most 64 GiB, counted
+on the bytes actually received, and an upload must leave free disk space (5% of
+the disk, 1 to 4 GiB); the host agent takes `--max-upload-file-size`,
+`--max-upload-session-size` and `--upload-free-space-reserve`. Listings omit
+hidden entries, including in home, and omit entries the policy would refuse. A
+listing stops at 10,000 entries, and a path that is missing, refused or outside
+home gets the same answer, so its existence is not revealed. The phone and
+tablet hosts protect their certificate and credential keys the same way.
 
 ## TCP tunnels
 
@@ -227,6 +263,12 @@ device's live, unrevoked grant for that scope on every tunnel stream before
 reading its header or dialing. Revoking the device, or re-pairing it without the
 scope, refuses the next tunnel open on a session that is already connected.
 Anonymous loopback development follows `--allow-tunnels` directly.
+
+A tunnel reaches only this host's loopback services unless `--tunnel-allow` adds
+address ranges (optionally per port); the check applies to every resolved
+address, so a name cannot resolve its way past it. A tunnel must send its header
+within five seconds, and a connection may hold at most 16 tunnels, so silent
+streams neither block other tunnels nor accumulate.
 
 ## Web viewer and gateway trust
 
@@ -273,13 +315,13 @@ encryption.
 ## MoQ (experimental)
 
 MoQ is experimental: viewers offer it only in developer mode, and the host
-publishes only with an explicit `--moq-relay`. The MoQ path uses salted
-credential-derived video keys and authenticates packet headers, but it does not
-implement the per-device mutual proof and directional encrypted control channel
-of paired QUIC/WebRTC. Its unordered packet admission allows legitimate
-reordering and does not provide their strict replay policy. The paired native
-relay journey therefore requires WebRTC and explains unsupported transport
-choices.
+publishes only with an explicit `--moq-relay`. The MoQ control stream runs the
+same authenticated handshake as a direct session before any control traffic and
+takes a viewer slot only afterwards. MoQ video uses salted credential-derived
+keys and authenticates packet headers, but it has no forward secrecy, and its
+unordered packet admission allows legitimate reordering and does not provide the
+strict replay policy of paired QUIC/WebRTC. The paired native relay journey
+therefore requires WebRTC and explains unsupported transport choices.
 
 The dedicated host rejects `--moq-relay` whenever pairing is required or a trust
 store is configured; shared MoQ publication is limited to anonymous loopback
@@ -350,7 +392,13 @@ another key.
   `LUMINA_TRUST_KEY_STORE=file` selects the file store on purpose.
 - **Migration.** Plaintext stores and v2 stores are re-sealed on first read. A
   v2 store kept its key in a `.key` file beside the store; that file is removed
-  after migration.
+  after migration. Once a store has been sealed, a plaintext or v2 file put in its
+  place is refused.
+- **Rollback.** Every write records the store's revision next to its wrapping key,
+  and the host refuses a store older than that record, even one sealed under the
+  same key. Restoring an earlier copy therefore cannot bring back a revoked
+  device. A store created after the old one was moved aside starts above the
+  record, so pairing again works.
 - **Failure handling.** A missing, locked or wrong key fails closed and admits no
   one. The error names the key source (and the key id when known), and the store
   file is left unchanged. To recover, unlock or restore the key, or move the
