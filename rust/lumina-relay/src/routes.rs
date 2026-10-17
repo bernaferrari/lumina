@@ -138,6 +138,20 @@ macro_rules! db {
 }
 pub(crate) use db;
 
+/// 429 for a device that already has [`crate::state::MAX_SESSIONS_PER_DEVICE`]
+/// open sessions. Unused sessions are reaped within two minutes.
+fn device_session_cap() -> Response {
+    (
+        StatusCode::TOO_MANY_REQUESTS,
+        [(header::RETRY_AFTER, HeaderValue::from_static("30"))],
+        Json(json!({
+            "error": "this device has too many open sessions; try again shortly",
+            "code": "device_session_cap",
+        })),
+    )
+        .into_response()
+}
+
 fn too_many_requests() -> Response {
     (
         StatusCode::TOO_MANY_REQUESTS,

@@ -365,14 +365,19 @@ pub(in crate::routes) async fn connect_device(
             }
         } else {
             // Open the session across every ephemeral map in one transactional write.
-            reserve_session(
+            if reserve_session(
                 &mut e,
                 &session_id,
                 &device.id,
                 &credentials,
                 &agreed,
                 now_epoch(),
-            );
+            )
+            .is_err()
+            {
+                drop(e);
+                return super::device_session_cap();
+            }
             Admission::Opened
         }
     };

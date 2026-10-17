@@ -588,3 +588,13 @@ pub const SESSION_UNSIGNALED_TOUCH_GRACE_SEC: f64 = 30.0;
 /// Hard age at which an unsignaled ghost session is evicted even if the
 /// device is online and polling for it.
 pub const SESSION_UNSIGNALED_EVICTION_SEC: f64 = 120.0;
+/// Open relay sessions one device may have at once (live + pending). Every
+/// open session appears in the host's pending poll, so this stays well below
+/// the host agent's `MAX_PENDING_SESSIONS` (128); new sessions beyond it are
+/// refused with 429 `device_session_cap`.
+pub const MAX_SESSIONS_PER_DEVICE: usize = 32;
+/// In-flight session handoffs relay-wide; more are refused with 503.
+pub const MAX_PENDING_TRANSFERS: usize = 1024;
+/// A handoff the target has not accepted or declined within this window
+/// expires (it also expires as soon as its minted session is evicted).
+pub const PENDING_TRANSFER_TTL_SEC: f64 = 600.0;

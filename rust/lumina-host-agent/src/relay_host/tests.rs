@@ -181,14 +181,20 @@ fn hostile_pending_envelopes_are_bounded_before_admission() {
         "sessionId": "paired-viewer-session", "sessionToken": "routing-token",
         "relayEndpoint": "https://relay.example.test", "agreedTransport": "WEBRTC"
     });
-    let rows = vec![row.clone(); 129];
-    assert!(
-        parse_pending_sessions(
-            &serde_json::to_vec(&serde_json::json!({"sessions": rows})).unwrap()
-        )
-        .is_none(),
-        "a relay must not submit an unlimited number of connection descriptors"
+    // An overlong list is cut to the cap instead of discarding every viewer.
+    let mut rows = vec![row.clone(); 130];
+    rows[0]["sessionId"] = serde_json::json!("first-viewer");
+    let capped = parse_pending_sessions(
+        &serde_json::to_vec(&serde_json::json!({"sessions": rows})).unwrap(),
+    )
+    .expect("an overlong list is truncated, not dropped");
+    assert_eq!(
+        capped.sessions.len(),
+        128,
+        "at most 128 rows are considered"
     );
+    assert_eq!(capped.overflow, 2);
+    assert_eq!(capped.sessions[0].session_id, "first-viewer");
     let mut oversized =
         serde_json::to_vec(&serde_json::json!({"sessions": [], "ignored": "x".repeat(256 * 1024)}))
             .unwrap();

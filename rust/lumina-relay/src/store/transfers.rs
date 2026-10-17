@@ -3,7 +3,7 @@
 use super::*;
 
 /// A persisted session-transfer (handoff) request. `status` is one of
-/// `"pending"`, `"accepted"`, `"declined"`, or `"superseded"`.
+/// `"pending"`, `"accepted"`, `"declined"`, `"expired"` or `"superseded"`.
 pub struct TransferRecord {
     pub transfer_id: String,
     pub session_id: String,
@@ -75,20 +75,58 @@ impl RelayStore {
             .optional()?)
     }
 
-    /// Every pending transfer targeting `to_device` (newest-first), so a viewer
-    /// can poll for incoming handoffs.
-    pub fn pending_transfers_for(&self, to_device: &str) -> StoreResult<Vec<TransferRecord>> {
+    /// Every pending transfer targeting `to_device` created after
+    /// `created_after` (newest-first), so a viewer can poll for incoming
+    /// handoffs without seeing ones that already timed out.
+    pub fn pending_transfers_for(
+        &self,
+        to_device: &str,
+        created_after: f64,
+    ) -> StoreResult<Vec<TransferRecord>> {
         let conn = self.conn.lock()?;
         let mut stmt = conn.prepare(
             "SELECT transfer_id, session_id, from_device, to_device, message, status, created_at,
                     new_session_id, new_session_token
-             FROM session_transfers WHERE to_device = ?1 AND status = 'pending'
+             FROM session_transfers
+             WHERE to_device = ?1 AND status = 'pending' AND created_at > ?2
              ORDER BY created_at DESC",
         )?;
-        let rows = stmt.query_map(params![to_device], |row| {
+        let rows = stmt.query_map(params![to_device, created_after], |row| {
             row_to_transfer(row, &self.secrets)
         })?;
         collect_decodable(rows, "transfer")
+    }
+
+    /// Whether `session_id` is tied up in an unexpired pending handoff, either
+    /// as the session being handed off or as the session a handoff minted.
+    pub fn session_in_pending_transfer(
+        &self,
+        session_id: &str,
+        created_after: f64,
+    ) -> StoreResult<bool> {
+        let conn = self.conn.lock()?;
+        Ok(conn
+            .query_row(
+                "SELECT 1 FROM session_transfers
+                 WHERE status = 'pending' AND created_at > ?2
+                   AND (session_id = ?1 OR new_session_id = ?1)
+                 LIMIT 1",
+                params![session_id, created_after],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some())
+    }
+
+    /// Mark pending transfers created at or before `created_before` as
+    /// `expired`. Returns the number of rows updated.
+    pub fn expire_pending_transfers(&self, created_before: f64) -> StoreResult<usize> {
+        let conn = self.conn.lock()?;
+        Ok(conn.execute(
+            "UPDATE session_transfers SET status = 'expired'
+             WHERE status = 'pending' AND created_at <= ?1",
+            params![created_before],
+        )?)
     }
 
     /// Advance a transfer's status. Only the first caller wins (the row must

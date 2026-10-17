@@ -1,7 +1,7 @@
 //! Session lifecycle handlers: create, fetch, and history.
 
 use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::IntoResponse;
 use axum::Json;
 use serde_json::{json, Value};
@@ -10,7 +10,8 @@ use crate::auth::verify_password_off_thread;
 use crate::state::{
     AppState, CloseSessionRequest, CreateSessionRequest, HistoryQuery, NotesUpdateRequest,
     SessionCredentials, SessionRole, TransferActionRequest, TransferIncomingQuery, TransferRequest,
-    TransferSessionRequest, RATE_MAX_CONNECT, RATE_MAX_DEFAULT, SESSION_HISTORY_DEFAULT_LIMIT,
+    TransferSessionRequest, MAX_PENDING_TRANSFERS, PENDING_TRANSFER_TTL_SEC, RATE_MAX_CONNECT,
+    RATE_MAX_DEFAULT, SESSION_HISTORY_DEFAULT_LIMIT,
 };
 use crate::store::TransferRecord;
 use crate::util::{
@@ -75,14 +76,18 @@ pub(in crate::routes) async fn create_session(
     }
     let session_id = uuid::Uuid::new_v4().to_string();
     let credentials = SessionCredentials::mint();
-    reserve_session(
+    if reserve_session(
         &mut state.ephemeral.write(),
         &session_id,
         &device.id,
         &credentials,
         "WEBRTC",
         now_epoch(),
-    );
+    )
+    .is_err()
+    {
+        return super::device_session_cap();
+    }
     try_or_respond!(
         persist_session(&state, &session_id, &device.id, &credentials, "WEBRTC", &ip).await
     );
@@ -369,6 +374,17 @@ pub(in crate::routes) async fn transfer_session(
     // Mint a fresh session for the host so the pending-session mechanism surfaces
     // the handoff. The target connects to this new session once it accepts.
     let now = now_epoch();
+    // Bounds: one outstanding handoff per session, and a session minted by a
+    // handoff cannot be handed on until its target accepted it, so a session
+    // token cannot fan out into a chain of pending sessions. The ledger is
+    // consulted too, so the rule survives a relay restart.
+    let lookup = id.clone();
+    if db!(state, |s| s.store.session_in_pending_transfer(
+        &lookup,
+        now - PENDING_TRANSFER_TTL_SEC
+    )) {
+        return transfer_conflict();
+    }
     let transfer_id = uuid::Uuid::new_v4().to_string();
     let new_session_id = uuid::Uuid::new_v4().to_string();
     let new_credentials = SessionCredentials::mint();
@@ -381,14 +397,35 @@ pub(in crate::routes) async fn transfer_session(
         .unwrap_or_else(|| "WEBRTC".into());
     {
         let mut e = state.ephemeral.write();
-        reserve_session(
+        if e.pending_transfers
+            .values()
+            .any(|t| t.session_id == id || t.new_session_id == id)
+        {
+            return transfer_conflict();
+        }
+        if e.pending_transfers.len() >= MAX_PENDING_TRANSFERS {
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                [(header::RETRY_AFTER, HeaderValue::from_static("30"))],
+                Json(json!({
+                    "error": "too many session transfers in flight; try again shortly",
+                    "code": "transfer_capacity",
+                })),
+            )
+                .into_response();
+        }
+        if reserve_session(
             &mut e,
             &new_session_id,
             &host_device_id,
             &new_credentials,
             &agreed,
             now,
-        );
+        )
+        .is_err()
+        {
+            return super::device_session_cap();
+        }
         e.pending_transfers.insert(
             transfer_id.clone(),
             TransferRequest {
@@ -507,10 +544,13 @@ pub(in crate::routes) async fn transfer_incoming(
         incoming.iter().map(|req| req.transfer_id.clone()).collect();
     let lookup = query.device_id.clone();
     incoming.extend(
-        db!(state, |s| s.store.pending_transfers_for(&lookup))
-            .into_iter()
-            .filter(|row| !known.contains(&row.transfer_id))
-            .map(transfer_request_from_record),
+        db!(state, |s| s.store.pending_transfers_for(
+            &lookup,
+            now_epoch() - PENDING_TRANSFER_TTL_SEC
+        ))
+        .into_iter()
+        .filter(|row| !known.contains(&row.transfer_id))
+        .map(transfer_request_from_record),
     );
     incoming.sort_by(|left, right| right.created_at.total_cmp(&left.created_at));
     let incoming: Vec<Value> = incoming
@@ -591,6 +631,26 @@ pub(in crate::routes) async fn accept_transfer(
         return (
             StatusCode::GONE,
             Json(json!({ "error": "transfer credentials are unavailable" })),
+        )
+            .into_response();
+    }
+    // The minted session may have been reaped (unsignaled sessions live two
+    // minutes): never hand out credentials for a session that is gone.
+    if req.created_at <= now_epoch() - PENDING_TRANSFER_TTL_SEC
+        || !try_or_respond!(validate_session_token(&state, &session_id, &token).await)
+    {
+        let lookup = transfer_id.clone();
+        db!(state, |s| s
+            .store
+            .update_transfer_status(&lookup, "expired"));
+        state
+            .ephemeral
+            .write()
+            .pending_transfers
+            .remove(&transfer_id);
+        return (
+            StatusCode::GONE,
+            Json(json!({ "error": "transfer expired", "code": "transfer_expired" })),
         )
             .into_response();
     }
@@ -776,6 +836,19 @@ pub(in crate::routes) async fn close_session(
     (
         StatusCode::OK,
         Json(json!({ "sessionId": id, "status": "closed" })),
+    )
+        .into_response()
+}
+
+/// 409 for a session that already has a handoff in flight, or that was
+/// itself minted by a handoff its target has not accepted yet.
+fn transfer_conflict() -> axum::response::Response {
+    (
+        StatusCode::CONFLICT,
+        Json(json!({
+            "error": "this session already has a transfer in progress",
+            "code": "transfer_pending",
+        })),
     )
         .into_response()
 }

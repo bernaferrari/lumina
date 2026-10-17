@@ -281,3 +281,159 @@ async fn pre_role_ledger_rows_get_a_distinct_host_token_after_restart() {
         StatusCode::OK
     );
 }
+
+// ── B. Bounded transfers and pending sessions ───────────────────────────────
+
+#[tokio::test]
+async fn a_device_cannot_accumulate_more_open_sessions_than_the_cap() {
+    use lumina_relay::state::{SessionCredentials, MAX_SESSIONS_PER_DEVICE};
+    use lumina_relay::util::{now_epoch, reserve_session};
+
+    let state = test_state();
+    let app = build_router(state.clone(), false);
+    let (device_id, password, device_token) = register_online(&app, "capped-host").await;
+    {
+        let mut e = state.ephemeral.write();
+        for index in 0..MAX_SESSIONS_PER_DEVICE {
+            reserve_session(
+                &mut e,
+                &format!("filler-{index}"),
+                &device_id,
+                &SessionCredentials::mint(),
+                "WEBRTC",
+                now_epoch(),
+            )
+            .expect("below the cap");
+        }
+    }
+    let (status, json) = post_json(
+        &app,
+        "/v1/devices/connect",
+        serde_json::json!({ "deviceId": device_id, "password": password }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(json["code"], "device_session_cap");
+    // The host's pending list stays well inside its own 128-row budget.
+    let (status, json) = get_json(
+        &app,
+        &format!("/v1/devices/pending?deviceId={device_id}&all=true"),
+        &device_token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        json["sessions"].as_array().unwrap().len(),
+        MAX_SESSIONS_PER_DEVICE
+    );
+    const { assert!(MAX_SESSIONS_PER_DEVICE * 4 <= 128) };
+}
+
+#[tokio::test]
+async fn transfers_are_one_at_a_time_and_cannot_be_chained() {
+    let state = test_state();
+    let app = build_router(state.clone(), false);
+    let (device_id, password, _device_token) = register_online(&app, "handoff-host").await;
+    let (target_id, _, target_token) = register_online(&app, "handoff-target").await;
+    let (session_id, viewer) = connect(&app, &device_id, &password).await;
+    let transfer =
+        |token: &str| serde_json::json!({ "token": token, "targetDeviceId": target_id.clone() });
+    let uri = format!("/v1/sessions/{session_id}/transfer");
+
+    let (status, first) = post_json(&app, &uri, transfer(&viewer)).await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    // A second handoff of the same session while the first is pending.
+    let (status, json) = post_json(&app, &uri, transfer(&viewer)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(json["code"], "transfer_pending");
+    // The minted session cannot be handed on before its target accepted.
+    let minted = first["newSessionId"].as_str().unwrap();
+    let minted_token = first["newSessionToken"].as_str().unwrap();
+    let (status, json) = post_json(
+        &app,
+        &format!("/v1/sessions/{minted}/transfer"),
+        transfer(minted_token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(json["code"], "transfer_pending");
+    // The rule holds from the durable ledger alone (relay restart).
+    state.ephemeral.write().pending_transfers.clear();
+    assert_eq!(
+        post_json(&app, &uri, transfer(&viewer)).await.0,
+        StatusCode::CONFLICT
+    );
+
+    // Once the target resolves the handoff, the session may transfer again.
+    let transfer_id = first["transferId"].as_str().unwrap();
+    let (status, _) = post_json(
+        &app,
+        &format!("/v1/sessions/transfer/{transfer_id}/decline"),
+        serde_json::json!({ "token": target_token }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        post_json(&app, &uri, transfer(&viewer)).await.0,
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
+async fn unanswered_transfers_expire_with_their_minted_session() {
+    use lumina_relay::util::{evict_state, forget_session};
+
+    let state = test_state();
+    let app = build_router(state.clone(), false);
+    let (device_id, password, _device_token) = register_online(&app, "expiry-host").await;
+    let (target_id, _, target_token) = register_online(&app, "expiry-target").await;
+    let (session_id, viewer) = connect(&app, &device_id, &password).await;
+    let (status, json) = post_json(
+        &app,
+        &format!("/v1/sessions/{session_id}/transfer"),
+        serde_json::json!({ "token": viewer, "targetDeviceId": target_id }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let transfer_id = json["transferId"].as_str().unwrap().to_string();
+    let minted = json["newSessionId"].as_str().unwrap().to_string();
+
+    // Accepting after the minted session was reaped is refused, not a
+    // hand-out of dead credentials.
+    forget_session(&mut state.ephemeral.write(), &minted);
+    state.store.end_session(&minted, 1.0).unwrap();
+    let (status, json) = post_json(
+        &app,
+        &format!("/v1/sessions/transfer/{transfer_id}/accept"),
+        serde_json::json!({ "token": target_token }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::GONE);
+    assert_eq!(json["code"], "transfer_expired");
+
+    // A second handoff whose minted session dies is swept by eviction.
+    let (status, json) = post_json(
+        &app,
+        &format!("/v1/sessions/{session_id}/transfer"),
+        serde_json::json!({ "token": viewer, "targetDeviceId": target_id }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    let second = json["transferId"].as_str().unwrap().to_string();
+    let minted = json["newSessionId"].as_str().unwrap().to_string();
+    forget_session(&mut state.ephemeral.write(), &minted);
+    evict_state(&state);
+    assert!(state.ephemeral.read().pending_transfers.is_empty());
+    assert_eq!(
+        state.store.get_transfer(&second).unwrap().unwrap().status,
+        "expired"
+    );
+    let (status, json) = get_json(
+        &app,
+        &format!("/v1/sessions/transfer/incoming?deviceId={target_id}"),
+        &target_token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json["count"], 0);
+}

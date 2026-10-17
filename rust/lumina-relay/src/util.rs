@@ -13,7 +13,8 @@ use serde_json::{json, Value};
 use crate::rate_limit::{canonical_ip, SourceKey};
 use crate::state::{
     AppState, PromotedSession, RelayEphemeralState, SessionCredentials, SessionLogEntry,
-    SessionRole, ONLINE_TIMEOUT_SEC, RATE_WINDOW, SESSION_UNSIGNALED_EVICTION_SEC,
+    SessionRole, TransferRequest, MAX_SESSIONS_PER_DEVICE, ONLINE_TIMEOUT_SEC,
+    PENDING_TRANSFER_TTL_SEC, RATE_WINDOW, SESSION_UNSIGNALED_EVICTION_SEC,
     SESSION_UNSIGNALED_TOUCH_GRACE_SEC, WEBRTC_SIGNAL_TTL_SEC,
 };
 use crate::store::StoreResult;
@@ -543,7 +544,20 @@ pub async fn resolve_authed_device(
     Ok(None)
 }
 
-/// Insert a freshly minted session into every ephemeral map at once.
+/// Refusal from [`reserve_session`]: the device already has
+/// [`MAX_SESSIONS_PER_DEVICE`] open sessions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SessionCapReached;
+
+/// Open sessions currently bound to `device_id`.
+pub fn device_session_count(e: &RelayEphemeralState, device_id: &str) -> usize {
+    e.sessions.values().filter(|dev| *dev == device_id).count()
+}
+
+/// Insert a freshly minted session into every ephemeral map at once, unless
+/// the device already has [`MAX_SESSIONS_PER_DEVICE`] open sessions. The cap
+/// is checked under the caller's write guard, so concurrent openers cannot
+/// overshoot it.
 pub fn reserve_session(
     e: &mut RelayEphemeralState,
     session_id: &str,
@@ -551,7 +565,10 @@ pub fn reserve_session(
     credentials: &SessionCredentials,
     transport: &str,
     now: f64,
-) {
+) -> Result<(), SessionCapReached> {
+    if device_session_count(e, device_id) >= MAX_SESSIONS_PER_DEVICE {
+        return Err(SessionCapReached);
+    }
     e.session_transports
         .insert(session_id.to_string(), transport.to_string());
     e.sessions
@@ -562,6 +579,7 @@ pub fn reserve_session(
         .insert(session_id.to_string(), credentials.host.clone());
     e.session_activity.insert(session_id.to_string(), now);
     e.session_created.insert(session_id.to_string(), now);
+    Ok(())
 }
 
 /// Remove a session from every ephemeral map at once.
@@ -769,6 +787,8 @@ pub fn evict_state(state: &AppState) {
         }
     }
 
+    expire_pending_transfers(state, now);
+
     // Idle WebRTC signaling rooms + stale rate-limit buckets.
     state
         .ephemeral
@@ -776,6 +796,52 @@ pub fn evict_state(state: &AppState) {
         .webrtc_signals
         .retain(|_, room| now - room.last_activity < WEBRTC_SIGNAL_TTL_SEC);
     state.limiter.prune();
+}
+
+/// Expire session handoffs the target never resolved: in memory when the
+/// transfer outlived [`PENDING_TRANSFER_TTL_SEC`] or its minted session is
+/// gone (ghost sessions are reaped after two minutes), durably for rows older
+/// than the TTL (including rows only the ledger still knows after a restart).
+/// The minted session of a timed-out transfer is closed with it.
+fn expire_pending_transfers(state: &AppState, now: f64) {
+    let expired: Vec<TransferRequest> = {
+        let mut e = state.ephemeral.write();
+        let ids: Vec<String> = e
+            .pending_transfers
+            .iter()
+            .filter(|(_, transfer)| {
+                now - transfer.created_at > PENDING_TRANSFER_TTL_SEC
+                    || !e.sessions.contains_key(&transfer.new_session_id)
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        let expired: Vec<TransferRequest> = ids
+            .iter()
+            .filter_map(|id| e.pending_transfers.remove(id))
+            .collect();
+        for transfer in &expired {
+            forget_session(&mut e, &transfer.new_session_id);
+        }
+        expired
+    };
+    for transfer in &expired {
+        if let Err(error) = state
+            .store
+            .update_transfer_status(&transfer.transfer_id, "expired")
+            .and_then(|_| state.store.end_session(&transfer.new_session_id, now))
+        {
+            tracing::error!(
+                "failed to expire transfer {}: {error}",
+                transfer.transfer_id
+            );
+        }
+    }
+    if let Err(error) = state
+        .store
+        .expire_pending_transfers(now - PENDING_TRANSFER_TTL_SEC)
+    {
+        tracing::error!("transfer ledger expiry failed: {error}");
+    }
 }
 
 /// When a device has no active session, promote the head of its connection
@@ -836,14 +902,25 @@ pub fn promote_queued_viewer(state: &AppState, device_id: &str) -> StoreResult<(
     let viewer_id = viewer.viewer_id.clone();
     {
         let mut e = state.ephemeral.write();
-        reserve_session(
+        if reserve_session(
             &mut e,
             &session_id,
             device_id,
             &credentials,
             &transport,
             now,
-        );
+        )
+        .is_err()
+        {
+            // Sessions were opened for the device since the queue head was
+            // taken (promotion only runs once it had none): keep waiting.
+            e.viewer_queues
+                .entry(device_id.to_string())
+                .or_default()
+                .insert(0, viewer);
+            drop(e);
+            return state.store.end_session(&session_id, now);
+        }
         e.promoted_viewers.insert(
             viewer_id.clone(),
             PromotedSession {
