@@ -28,9 +28,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
@@ -51,8 +48,11 @@ class AndroidHostService :
     private val notificationController = HostNotificationController(this)
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    /** Serializes session start/teardown so a restart can never race a draining stop. */
-    private val sessionMutex = Mutex()
+    /**
+     * Serializes session start/teardown so a restart can never race a draining
+     * stop, and lets onDestroy tear down without blocking the main thread.
+     */
+    private val lifecycle = HostSessionLifecycle(serviceScope, processTeardownScope)
     private var notificationJob: Job? = null
     private var streamConfigJob: Job? = null
     private var liveNotificationEnabled = true
@@ -80,7 +80,7 @@ class AndroidHostService :
             // finished on IO — previously it ran synchronously on main and a
             // racing restart could hit a half-torn session.
             serviceScope.launch {
-                withContext(Dispatchers.IO) { stopStreamingAndWait() }
+                withContext(Dispatchers.IO) { lifecycle.serialized { stopStreamingLocked() } }
                 stopForeground(Service.STOP_FOREGROUND_REMOVE)
                 stopSelf()
             }
@@ -144,34 +144,33 @@ class AndroidHostService :
         lockedFps = fps.coerceIn(1, 120)
         frameIntervalNs = 1_000_000_000L / lockedFps
         appliedBitrateKbps = bitrateKbps
-        serviceScope.launch(Dispatchers.IO) {
-            sessionMutex.withLock {
-                // A re-delivered start intent while already streaming must
-                // tear down the previous capture chain first, or its
-                // ImageReader/encoder/HandlerThread leak (mirrors
-                // AndroidHostAudioCapture.start's stop-first pattern). The
-                // mutex also waits out any stop still draining, so the
-                // restart can't race a running teardown.
-                if (projection != null || hostManager.state.value.running) {
-                    stopStreamingLocked()
-                }
-                startNotificationUpdates()
-                runCatching {
-                    startProjection(
-                        resultCode = resultCode,
-                        resultData = resultData,
-                        bindAddr = bindAddr,
-                        fps = fps,
-                        maxWidth = maxWidth,
-                        maxHeight = maxHeight,
-                        bitrateKbps = bitrateKbps,
-                        mdnsAdvertise = mdnsAdvertise,
-                        advertiseHostId = advertiseHostId,
-                        advertiseHostName = advertiseHostName,
-                    )
-                    startStreamConfigSync()
-                }.onFailure { failure -> abortStartup(failure) }
+        lifecycle.launchStart {
+            // A re-delivered start intent while already streaming must
+            // tear down the previous capture chain first, or its
+            // ImageReader/encoder/HandlerThread leak (mirrors
+            // AndroidHostAudioCapture.start's stop-first pattern). The
+            // lifecycle lock also waits out any stop still draining, so
+            // the restart can't race a running teardown, and a destroyed
+            // service never starts capture.
+            if (projection != null || hostManager.state.value.running) {
+                stopStreamingLocked()
             }
+            startNotificationUpdates()
+            runCatching {
+                startProjection(
+                    resultCode = resultCode,
+                    resultData = resultData,
+                    bindAddr = bindAddr,
+                    fps = fps,
+                    maxWidth = maxWidth,
+                    maxHeight = maxHeight,
+                    bitrateKbps = bitrateKbps,
+                    mdnsAdvertise = mdnsAdvertise,
+                    advertiseHostId = advertiseHostId,
+                    advertiseHostName = advertiseHostName,
+                )
+                startStreamConfigSync()
+            }.onFailure { failure -> abortStartup(failure) }
         }
         return START_STICKY
     }
@@ -179,10 +178,11 @@ class AndroidHostService :
     override fun onDestroy() {
         streamConfigJob?.cancel()
         notificationJob?.cancel()
-        // The scope dies right below, so a queued async teardown would never
-        // run: finish it synchronously like before (bounded by the capture
-        // thread join) before letting the process go away.
-        runBlocking { stopStreamingAndWait() }
+        // Never wait on the main thread: startup can hold the session lock
+        // across native start, and blocking here caused an ANR. Startup is
+        // cancelled first; teardown (which also stops the MediaProjection)
+        // runs on the process-lifetime scope as soon as the lock is free.
+        lifecycle.destroy { stopStreamingLocked() }
         serviceScope.cancel()
         notificationController.cancel(NOTIFICATION_ID)
         super.onDestroy()
@@ -301,7 +301,7 @@ class AndroidHostService :
                 override fun onStop() {
                     serviceScope.launch {
                         val stopped = withContext(Dispatchers.IO) {
-                            sessionMutex.withLock {
+                            lifecycle.serialized {
                                 if (projection !== capturedProjection) {
                                     false
                                 } else {
@@ -420,7 +420,7 @@ class AndroidHostService :
         Log.e(TAG, "Screen capture ended", failure)
         serviceScope.launch {
             val stopped = withContext(Dispatchers.IO) {
-                sessionMutex.withLock {
+                lifecycle.serialized {
                     if (projection !== failedProjection) {
                         false
                     } else {
@@ -480,7 +480,7 @@ class AndroidHostService :
      * the foreground notification and the service itself so sharing dies
      * cleanly instead of crashing the app or stranding a half session.
      * [HostSessionState] carries no error surface, so the user-visible reason
-     * is a toast and the detail goes to the log. Runs under [sessionMutex].
+     * is a toast and the detail goes to the log. Runs under the [lifecycle] lock.
      */
     private fun abortStartup(failure: Throwable) {
         Log.e(TAG, "Host start failed; stopping service", failure)
@@ -491,9 +491,6 @@ class AndroidHostService :
             Toast.makeText(applicationContext, "Screen sharing could not start.", Toast.LENGTH_LONG).show()
         }
     }
-
-    /** Serialized teardown; callers run this off the main thread. */
-    private suspend fun stopStreamingAndWait() = sessionMutex.withLock { stopStreamingLocked() }
 
     private fun stopStreamingLocked() {
         hostAudioCapture.stop()
@@ -563,6 +560,12 @@ class AndroidHostService :
         const val EXTRA_ADVERTISE_HOST_ID = "advertise_host_id"
         const val EXTRA_ADVERTISE_HOST_NAME = "advertise_host_name"
         private const val TAG = "LuminaHostService"
+
+        /**
+         * Outlives a destroyed service so its final teardown (capture thread
+         * join, host socket shutdown, MediaProjection stop) always completes.
+         */
+        private val processTeardownScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         private const val NOTIFICATION_ID = 42
 
         fun startIntent(
