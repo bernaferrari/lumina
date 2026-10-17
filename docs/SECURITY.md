@@ -17,7 +17,7 @@ The relay can observe endpoint addresses, timing, packet sizes and connection me
 
 ## Authenticated session protocol
 
-Protocol version 2 runs a mutual X25519 handshake on the control channel before normal traffic. Both peers prove possession of the private credential. HKDF-SHA256 binds the ephemeral shared secret, credential and complete handshake transcript. Separate labels derive client-to-server and server-to-client control keys and the server-to-client video key.
+Protocol version 2 runs a mutual X25519 handshake on the control channel before normal traffic. Both peers prove possession of the private credential. HKDF-SHA256 binds the ephemeral shared secret, credential and complete handshake transcript. Separate labels derive client-to-server and server-to-client control keys and the server-to-client video key. A peer public key that yields a non-contributory (all-zero) shared secret, such as one of the small-order Curve25519 points, is rejected before key derivation.
 
 Control records use ChaCha20-Poly1305 with independent, monotonic nonce counters. Receive admission rejects plaintext, forged records and replay after authentication. Closing a WebRTC connection rejects queued control records as well as future records.
 
@@ -61,12 +61,47 @@ A dedicated native host refreshes its local trust store before admission and che
 
 Direct admission revalidates the exact grant after mutual proof and before session intent or media. Its independent supervisor closes the connection when the admitted credential or permissions change, even with idle controls or a stalled video send. The check interval is one second; an unreadable store keeps only the last successfully read grant for at most five seconds. Another device's unchanged grant remains connected.
 
+### Direct listener
+
+- Unvalidated QUIC Initials receive a stateless Retry. No handshake state exists for a source address until the peer proves it can receive there, so spoofed sources cannot consume handshake capacity.
+- TLS handshakes run concurrently, so a stalled peer cannot block other viewers. At most 64 handshakes are in flight. Each must finish within 5 seconds. One source, meaning an IPv4 address or an IPv6 /64, may hold at most 8. Further attempts from that source are refused immediately.
+- A connection that has completed TLS but not Lumina authentication does not hold a viewer slot. This includes an access request waiting up to a minute for the owner. These connections draw from a separate pre-authentication budget of 32, with at most 4 per source.
+- A `--max-viewers` slot is taken only after mutual authentication and grant revalidation succeed. Unauthenticated peers therefore cannot lock paired devices out. Pre-authentication rejections are audited as `pre_auth_limit` or `pre_auth_source_limit`.
+
+### Remote file access
+
+Viewer-initiated file operations follow the policy in `lumina_core::file_browser`. This covers listing, download, upload, folder transfer and folder creation during upload. The policy is checked against the canonical path. A `..` component is refused before resolution. Symlinks are judged by the path they lead to, so a visible link into `~/.ssh`, into Lumina state or outside home is refused like its target.
+
+Downloads open the checked leaf with `O_NOFOLLOW` beneath a directory walk that does not follow symlinks. Uploads create the leaf exclusively, so they never replace or follow an existing file or link.
+
+- **Never read or written:**
+  - anything outside home;
+  - any hidden (dot-prefixed) path component;
+  - Lumina state wherever it is configured: `~/.config/lumina`, `~/.lumina`, `~/.local/share/lumina`, `~/.local/state/lumina`, `$LUMINA_SHARING_DIR`, and the host's own `--identity-dir`, `--trust-store` and its sidecars, wrapping-key directory, audit log, and credential and pairing files. These stay protected even when configured in a visible folder such as the default relative `config/host-identity`;
+  - well-known secret stores: `~/.ssh`, `~/.gnupg`, `~/.local/share/keyrings`, `~/.password-store`, `~/.aws`, `~/.kube`, `~/.docker`, `~/.netrc` and similar;
+  - browser profiles and app sandboxes: `~/.mozilla`, Chromium-family config, `~/.var/app`, `~/snap`;
+  - `Library`, `AppData`, `Applications` and `Startup`.
+- **Never written**, even though some can be listed:
+  - program and login-startup locations: `~/bin`, `~/.local/bin`, autostart entries, systemd user units, `environment.d`, Hyprland/UWSM config, shell rc and profile files, and `~/Library/LaunchAgents`.
+
+Uploads therefore land only in visible user folders. Listings omit hidden entries, including in home, and omit entries the policy would refuse.
+
+### TCP tunnels
+
+`--allow-tunnels` is required, but it is not enough on its own. A device may open TCP tunnels only if its pairing record carries the `tunnels` scope. That scope is granted per device with `--pairing-allow-tunnels` at export, and it is never part of a default pairing or an approved access request. The host re-checks the device's live, unrevoked grant for that scope on every tunnel stream before reading its header or dialing. Revoking the device, or re-pairing it without the scope, refuses the next tunnel open on a session that is already connected. Anonymous loopback development follows `--allow-tunnels` directly.
+
 ## Credential storage
 
 - Endpoint trust credentials and VNC/RDP passwords are sealed with `SecretCipher`.
 - Configuration and per-profile routing credentials are sealed at their storage boundaries; POSIX files use mode `0600` where supported.
 - Desktop custody uses a random local 32-byte key at `~/.lumina/credential.key`; Android wraps its data key with Android Keystore; iOS uses a this-device-only Keychain item.
 - Browser invitation credentials stay in current-page memory and the private fragment. They are not saved as browser recent-host metadata.
+- **Host trust store (`device-trust.json`).** This file holds every paired device's credential and is sealed with ChaCha20-Poly1305 in a versioned format: `lumina-trust:v3:<key source>:<key id>:<sealed payload>`. The header is authenticated as associated data, so the file cannot be re-labelled to point at another key.
+  - **Wrapping key location.** The key is held in the macOS login Keychain or, on Linux, in the Secret Service login keyring.
+  - **File fallback.** If neither store is reachable, the key is a `0600` file in a `0700` directory separate from the store: `$XDG_DATA_HOME/lumina/trust-keys` by default, or `LUMINA_TRUST_KEY_DIR`. The host logs this fallback explicitly. `LUMINA_TRUST_KEY_STORE=file` selects the file store on purpose.
+  - **Migration.** Plaintext stores and v2 stores are re-sealed on first read. A v2 store kept its key in a `.key` file beside the store; that file is removed after migration.
+  - **Failure handling.** A missing, locked or wrong key fails closed and admits no one. The error names the key source and id, and the store file is left unchanged. To recover, unlock or restore the key. Alternatively, move the store aside and pair the devices again.
+- **Rotation credentials.** A credential supplied to `--rotate-device` through `--rotation-credential-file` must contain at least 32 bytes of non-repetitive, base64- or hex-encoded key material. It is never printed. Only a freshly generated credential is printed, once.
 
 Private pairing exports contain credentials and must be handled as private files or clipboard content. Logs and diagnostic probes must not print them.
 
