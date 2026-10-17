@@ -21,7 +21,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -57,7 +56,7 @@ import org.koin.compose.koinInject
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, homeViewModel: HomeViewModel = koinInject()) {
-    var homeResumeToken by remember { mutableIntStateOf(0) }
+    val homeResume = remember { HomeResumeSignal() }
     var requestedSessionExit by remember { mutableStateOf<LuminaSessionRoute?>(null) }
     val backStack = rememberNavBackStack(luminaNavSavedStateConfig, LuminaHomeRoute)
     // iOS 26: pages go to the system's stack; Compose keeps Home and the session.
@@ -192,7 +191,7 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
     /** Per-route bookkeeping for anything leaving the back stack. */
     fun onRoutePopped(route: Any?) {
         if (LuminaNavigationPolicy.returnsFromSession(route)) {
-            homeResumeToken++
+            homeResume.raise()
             val hostId = (route as? LuminaSessionRoute)?.hostId
             if (hostId != null && launchCredential?.hostId == hostId) launchCredential = null
         }
@@ -291,7 +290,7 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
                 entry<LuminaHomeRoute> {
                     HomeScreen(
                         onOpenSettings = { backStack.add(LuminaSettingsRoute) },
-                        homeResumeToken = homeResumeToken,
+                        resumeSignal = homeResume,
                         onShowMessage = { message ->
                             snackbarHostState.currentSnackbarData?.dismiss()
                             snackbarHostState.showSnackbar(message)
@@ -331,11 +330,9 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
                     val overHome = establishedSession != route && !route.companionMode
                     Box(Modifier.fillMaxSize()) {
                         if (overHome) {
-                            // The same home, still visible behind the connection dialog.
-                            HomeScreen(
-                                homeResumeToken = homeResumeToken,
-                                viewModel = homeViewModel,
-                            )
+                            // The same home, still visible behind the connection dialog. It
+                            // never handles a resume: that would reset Home mid-connect.
+                            HomeScreen(viewModel = homeViewModel)
                         }
                         SessionScreen(
                             hostId = route.hostId,

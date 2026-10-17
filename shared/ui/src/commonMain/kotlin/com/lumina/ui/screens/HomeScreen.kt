@@ -100,7 +100,8 @@ private fun AndroidShareOnboarding(onDismiss: () -> Unit) {
 @Composable
 fun HomeScreen(
     onOpenSettings: () -> Unit = {},
-    homeResumeToken: Int = 0,
+    /** Returns from a session, delivered once (null: this Home never handles them). */
+    resumeSignal: com.lumina.ui.navigation.HomeResumeSignal? = null,
     onShowMessage: suspend (String) -> Unit = {},
     viewModel: HomeViewModel = koinInject(),
     previewStore: com.lumina.ui.preview.HostPreviewStore = koinInject(),
@@ -226,13 +227,10 @@ fun HomeScreen(
 
     val shareThisComputer = { if (!requestHostOnboarding()) showAndroidShareOnboarding = true }
 
-    LaunchedEffect(homeResumeToken) {
-        if (homeResumeToken > 0) {
-            viewModel.onReturnedFromSession()
-        }
-    }
+    com.lumina.ui.navigation.ConsumeHomeResume(resumeSignal) { viewModel.onReturnedFromSession() }
+    val resumeRevision = resumeSignal?.revision ?: 0
 
-    LaunchedEffect(state.settings.autoFindDevices, homeResumeToken) {
+    LaunchedEffect(state.settings.autoFindDevices, resumeRevision) {
         if (state.settings.autoFindDevices) {
             while (true) {
                 delay(30_000)
@@ -242,8 +240,8 @@ fun HomeScreen(
     }
 
     // Load saved recordings on first show and refresh whenever a session ends
-    // (homeResumeToken bumps on return), since a session may have produced a new capture.
-    LaunchedEffect(Unit, homeResumeToken) {
+    // (the resume signal is raised on return), since a session may have produced a new capture.
+    LaunchedEffect(Unit, resumeRevision) {
         recordings = withContext(Dispatchers.Default) { listSessionRecordings() }
     }
 
