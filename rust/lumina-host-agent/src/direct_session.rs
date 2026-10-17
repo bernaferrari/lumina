@@ -157,6 +157,7 @@ pub(crate) struct DirectSession {
     pub(crate) allow_power_actions: bool,
     pub(crate) enable_vpn: bool,
     pub(crate) allow_tunnels: bool,
+    pub(crate) tunnel_policy: Arc<crate::tunnel_policy::TunnelPolicy>,
     pub(crate) fallback_permissions: control::HostPermissions,
     pub(crate) video_available: bool,
     pub(crate) configured_video_codec: VideoCodec,
@@ -178,6 +179,7 @@ pub(crate) async fn stream_to_client(session: DirectSession) -> lumina_core::err
         allow_power_actions,
         enable_vpn,
         allow_tunnels,
+        tunnel_policy,
         fallback_permissions,
         video_available,
         configured_video_codec,
@@ -303,9 +305,12 @@ pub(crate) async fn stream_to_client(session: DirectSession) -> lumina_core::err
     if allow_tunnels && tunnel_grant.has_scope(trust_store::TUNNELS_SCOPE) {
         let tunnel_conn = connection.clone();
         let tunnel_trust = live_trust.clone();
+        let tunnel_targets = tunnel_policy.clone();
         tokio::spawn(lumina_transport::quic::run_tunnel_acceptor(
             tunnel_conn,
             move || trust_store::tunnel_open_permitted(&tunnel_trust, &tunnel_grant),
+            move |address| tunnel_targets.permits(address),
+            lumina_transport::quic::TunnelLimits::default(),
         ));
     }
 

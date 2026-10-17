@@ -477,22 +477,57 @@ impl QuicConnection {
     }
 }
 
-/// Host-side TCP tunnel acceptor. Repeatedly accepts QUIC bi-streams, reads a
-/// tunnel header, dials the requested target over TCP, and bridges both
-/// directions. Returns when the QUIC connection stops accepting streams.
+/// Bounds for one connection's tunnel acceptor.
+#[derive(Debug, Clone, Copy)]
+pub struct TunnelLimits {
+    /// How long a new stream may take to deliver its header.
+    pub header_timeout: Duration,
+    /// How long resolving and dialing the target may take.
+    pub dial_timeout: Duration,
+    /// Tunnels open at once on one connection, including streams still
+    /// sending their header.
+    pub max_open: usize,
+}
+
+impl Default for TunnelLimits {
+    fn default() -> Self {
+        Self {
+            header_timeout: Duration::from_secs(5),
+            dial_timeout: Duration::from_secs(10),
+            max_open: 16,
+        }
+    }
+}
+
+/// Application error code for a refused tunnel stream.
+pub const TUNNEL_REFUSED: u32 = 0x4c55_5401;
+
+/// Host-side TCP tunnel acceptor. Repeatedly accepts QUIC bi-streams and hands
+/// each to its own task, which reads the tunnel header under
+/// [`TunnelLimits::header_timeout`], checks the target, dials it and bridges
+/// both directions. Returns when the QUIC connection stops accepting streams.
 ///
-/// Each dialed target is bridged in its own task so one slow or stalled target
-/// cannot block tunneling for the rest of the session.
+/// A silent or slow stream therefore never delays later tunnels, and at most
+/// [`TunnelLimits::max_open`] tunnels exist at once; streams beyond that are
+/// refused.
 ///
 /// `authorize` is consulted for every stream before its header is read or a
 /// socket is dialed: a session whose tunnel grant is revoked mid-session can
-/// no longer open new tunnels. Refused streams are stopped/reset.
-pub async fn run_tunnel_acceptor<F>(connection: QuicConnection, authorize: F)
-where
+/// no longer open new tunnels. `permit_target` decides each resolved address;
+/// the first permitted address is dialed, and a target with none is refused,
+/// so a name cannot resolve its way past the policy. Refused streams are
+/// stopped and reset.
+pub async fn run_tunnel_acceptor<F, P>(
+    connection: QuicConnection,
+    authorize: F,
+    permit_target: P,
+    limits: TunnelLimits,
+) where
     F: Fn() -> bool + Send + 'static,
+    P: Fn(SocketAddr) -> bool + Send + Sync + 'static,
 {
-    /// Application error code for a refused tunnel stream.
-    const TUNNEL_REFUSED: u32 = 0x4c55_5401;
+    let permit_target = Arc::new(permit_target);
+    let open = Arc::new(tokio::sync::Semaphore::new(limits.max_open));
     loop {
         let (mut send, mut recv) = match connection.accept_bi_stream().await {
             Ok(pair) => pair,
@@ -503,33 +538,91 @@ where
         };
         if !authorize() {
             tracing::warn!("tunnel stream refused: this device has no tunnel grant");
-            let _ = recv.stop(TUNNEL_REFUSED.into());
-            let _ = send.reset(TUNNEL_REFUSED.into());
+            refuse_tunnel(&mut send, &mut recv);
             continue;
         }
-        let target = match lumina_core::tunnel::read_tunnel_header(&mut recv).await {
-            Ok(target) => target,
-            Err(error) => {
-                tracing::warn!("tunnel header invalid, dropping stream: {error}");
-                continue;
-            }
+        let Ok(slot) = open.clone().try_acquire_owned() else {
+            tracing::warn!("tunnel stream refused: {} tunnels already open", limits.max_open);
+            refuse_tunnel(&mut send, &mut recv);
+            continue;
         };
-        tracing::debug!("tunnel opened to {}:{}", target.0, target.1);
-        tokio::spawn(bridge_tunnel(target, send, recv));
+        let permit_target = permit_target.clone();
+        tokio::spawn(async move {
+            let _slot = slot;
+            let header = time::timeout(
+                limits.header_timeout,
+                lumina_core::tunnel::read_tunnel_header(&mut recv),
+            )
+            .await;
+            let target = match header {
+                Ok(Ok(target)) => target,
+                Ok(Err(error)) => {
+                    tracing::warn!("tunnel header invalid, dropping stream: {error}");
+                    refuse_tunnel(&mut send, &mut recv);
+                    return;
+                }
+                Err(_) => {
+                    tracing::warn!("tunnel header not received in time, dropping stream");
+                    refuse_tunnel(&mut send, &mut recv);
+                    return;
+                }
+            };
+            let Some(stream) =
+                dial_tunnel_target(&target, permit_target.as_ref(), limits.dial_timeout).await
+            else {
+                refuse_tunnel(&mut send, &mut recv);
+                return;
+            };
+            tracing::debug!("tunnel opened to {}:{}", target.0, target.1);
+            bridge_tunnel(stream, send, recv).await;
+        });
     }
 }
 
-/// Dial the tunnel target and bridge it to the QUIC stream until either side
-/// closes or errors. On dial failure the stream is simply dropped, which the
-/// viewer observes as a closed connection.
-async fn bridge_tunnel((host, port): (String, u16), mut send: SendStream, mut recv: RecvStream) {
-    let mut target = match tokio::net::TcpStream::connect((host.as_str(), port)).await {
-        Ok(stream) => stream,
-        Err(error) => {
-            tracing::warn!("tunnel dial {host}:{port} failed: {error}");
-            return;
+fn refuse_tunnel(send: &mut SendStream, recv: &mut RecvStream) {
+    let _ = recv.stop(TUNNEL_REFUSED.into());
+    let _ = send.reset(TUNNEL_REFUSED.into());
+}
+
+/// Resolve the target and dial its first address the policy permits.
+async fn dial_tunnel_target(
+    (host, port): &(String, u16),
+    permit_target: &(dyn Fn(SocketAddr) -> bool + Send + Sync),
+    dial_timeout: Duration,
+) -> Option<tokio::net::TcpStream> {
+    let dial = async {
+        let addresses = match tokio::net::lookup_host((host.as_str(), *port)).await {
+            Ok(addresses) => addresses,
+            Err(error) => {
+                tracing::warn!("tunnel target {host}:{port} did not resolve: {error}");
+                return None;
+            }
+        };
+        let Some(address) = addresses.into_iter().find(|address| permit_target(*address)) else {
+            tracing::warn!("tunnel to {host}:{port} refused: target not allowed on this host");
+            return None;
+        };
+        match tokio::net::TcpStream::connect(address).await {
+            Ok(stream) => Some(stream),
+            Err(error) => {
+                tracing::warn!("tunnel dial {host}:{port} failed: {error}");
+                None
+            }
         }
     };
+    time::timeout(dial_timeout, dial).await.unwrap_or_else(|_| {
+        tracing::warn!("tunnel dial {host}:{port} timed out");
+        None
+    })
+}
+
+/// Bridge the dialed target to the QUIC stream until either side closes or
+/// errors.
+async fn bridge_tunnel(
+    mut target: tokio::net::TcpStream,
+    mut send: SendStream,
+    mut recv: RecvStream,
+) {
     let (mut rd, mut wr) = target.split();
     let upstream = tokio::io::copy(&mut rd, &mut send);
     let downstream = tokio::io::copy(&mut recv, &mut wr);

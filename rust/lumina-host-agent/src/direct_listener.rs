@@ -57,6 +57,9 @@ pub(crate) async fn serve_direct_viewers(listener: DirectListener<'_>) -> anyhow
     // Version 3 viewers get the listener's identity signature over the TLS
     // exporter, so every direct session is bound to this certificate.
     let host_identity = Arc::new(lumina_transport::HostIdentity::new(quic_server.identity())?);
+    let tunnel_policy = Arc::new(crate::tunnel_policy::TunnelPolicy::parse(
+        &args.tunnel_allow,
+    )?);
     // Unauthenticated connections (handshake, access request) never hold a
     // viewer slot; they draw from this separate, per-source-capped budget.
     let direct_admissions = direct_viewers::pre_auth_budget();
@@ -145,6 +148,7 @@ pub(crate) async fn serve_direct_viewers(listener: DirectListener<'_>) -> anyhow
         let viewer_slots = direct_slots.clone();
         direct_sessions.spawn(run_direct_viewer(DirectViewer {
             host_identity: host_identity.clone(),
+            tunnel_policy: tunnel_policy.clone(),
             admission,
             update_guard,
             connection,
@@ -171,6 +175,7 @@ pub(crate) async fn serve_direct_viewers(listener: DirectListener<'_>) -> anyhow
 /// One admitted connection and the host policy captured at its admission.
 struct DirectViewer {
     host_identity: Arc<lumina_transport::HostIdentity>,
+    tunnel_policy: Arc<crate::tunnel_policy::TunnelPolicy>,
     admission: lumina_transport::source_budget::SourcePermit,
     update_guard: update_guard::UpdateGuard,
     connection: lumina_transport::quic::QuicConnection,
@@ -197,6 +202,7 @@ struct DirectViewer {
 async fn run_direct_viewer(viewer: DirectViewer) -> (power_action::DisconnectPowerAction, bool) {
     let DirectViewer {
         host_identity,
+        tunnel_policy,
         admission,
         update_guard,
         connection,
@@ -259,6 +265,7 @@ async fn run_direct_viewer(viewer: DirectViewer) -> (power_action::DisconnectPow
             allow_power_actions,
             enable_vpn,
             allow_tunnels,
+            tunnel_policy,
             fallback_permissions: host_permissions,
             video_available: video_available && host_permissions.view,
             configured_video_codec,

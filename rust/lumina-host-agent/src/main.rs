@@ -47,6 +47,7 @@ mod startup;
 mod stream_runtime;
 mod trust_key;
 mod trust_store;
+mod tunnel_policy;
 mod update_guard;
 mod vpn_tunnel;
 

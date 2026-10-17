@@ -380,6 +380,17 @@ pub(crate) struct Args {
     #[arg(long, default_value_t = false, help_heading = "Session rules")]
     pub(crate) allow_tunnels: bool,
 
+    /// Addresses a tunnel may reach, as an address or CIDR range with an
+    /// optional port (`10.0.0.0/8`, `192.168.1.5:22`, `[fd00::/8]:443`).
+    /// Repeatable. Without it, tunnels reach only this host's loopback
+    /// services. Checked against every resolved address.
+    #[arg(
+        long = "tunnel-allow",
+        value_name = "RANGE[:PORT]",
+        help_heading = "Session rules"
+    )]
+    pub(crate) tunnel_allow: Vec<String>,
+
     /// Allow viewers to start a VPN tunnel (TUN/TAP over QUIC). Off by default.
     /// VPN requires the `vpn` cargo feature at build time and root/admin
     /// privileges (CAP_NET_ADMIN on Linux, sudo on macOS) at runtime; when those
