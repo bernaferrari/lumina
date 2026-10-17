@@ -5,15 +5,6 @@ import SwiftUI
 // The Swift shell's own logic, kept free of `import Lumina` so the LuminaShellTests
 // bundle can compile and run it without the Kotlin framework.
 
-/// Home's system toolbar buttons. Raw values are the names Compose's
-/// `HomeToolbarCommand` (shared/ui NativeNavigation.kt) expects.
-enum HomeToolbarCommand: String, CaseIterable {
-    case receivedFiles
-    case invitation
-    case add
-    case settings
-}
-
 /// An sRGB colour split into 0...1 components; alpha is ignored.
 struct ShellRGB: Equatable {
     let red: Double

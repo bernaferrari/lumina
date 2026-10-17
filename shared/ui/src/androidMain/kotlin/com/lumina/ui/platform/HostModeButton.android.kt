@@ -34,13 +34,13 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.lumina.domain.model.LuminaConfig
 import com.lumina.domain.model.StreamQualityProfiles
 import com.lumina.domain.repository.ConfigRepository
 import com.lumina.engine.host.AndroidHostService
 import com.lumina.engine.host.HostSessionManager
 import com.lumina.engine.host.isRemoteControlAccessibilityEnabled
 import com.lumina.engine.host.openAccessibilitySettings
+import com.lumina.ui.config.collectConfigAsState
 import com.lumina.ui.res.*
 import com.lumina.ui.security.SetPinDialog
 import com.lumina.ui.viewmodel.HomeViewModel
@@ -56,7 +56,7 @@ actual fun HostModeButton(modifier: Modifier) {
     val configRepository: ConfigRepository = koinInject()
     val homeViewModel: HomeViewModel = koinInject()
     val homeState by homeViewModel.container.stateFlow.collectAsState()
-    val appConfig by configRepository.observeConfig().collectAsState(initial = LuminaConfig())
+    val appConfig by configRepository.collectConfigAsState()
     var relayUrlDraft by remember(appConfig.connectivity.relayUrl) {
         mutableStateOf(appConfig.connectivity.relayUrl.orEmpty())
     }

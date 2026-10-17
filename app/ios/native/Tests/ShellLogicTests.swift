@@ -31,17 +31,6 @@ final class ShellRGBTests: XCTestCase {
     }
 }
 
-final class HomeToolbarCommandTests: XCTestCase {
-    /// These strings are the contract with Kotlin's HomeToolbarCommand constants.
-    func testRawValuesMatchKotlinNames() {
-        XCTAssertEqual(HomeToolbarCommand.receivedFiles.rawValue, "receivedFiles")
-        XCTAssertEqual(HomeToolbarCommand.invitation.rawValue, "invitation")
-        XCTAssertEqual(HomeToolbarCommand.add.rawValue, "add")
-        XCTAssertEqual(HomeToolbarCommand.settings.rawValue, "settings")
-        XCTAssertEqual(HomeToolbarCommand.allCases.count, 4)
-    }
-}
-
 final class InvitationURLTests: XCTestCase {
     func testAcceptsDeclaredHosts() {
         for raw in [

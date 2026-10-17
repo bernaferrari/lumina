@@ -173,7 +173,9 @@ class SessionPerformanceOverlayTest {
                 val panel = scene.tag("session-performance-graphs").boundsInRoot
                 assertTrue(panel.left >= 0 && panel.right <= width && panel.bottom <= height)
                 val position = scene.action("Position performance graphs")
-                assertTrue(position.boundsInRoot.height >= 44)
+                // A 40dp icon button in a 48dp slot: its touch target is the full 48dp
+                // (TouchTargetSizeTest checks neighbours never share it).
+                assertTrue(position.boundsInRoot.height >= 40)
                 position.config[SemanticsActions.OnClick].action!!.invoke()
                 scene.draw()
                 scene.sendKeyEvent(KeyEvent(Key.Tab, KeyEventType.KeyDown))

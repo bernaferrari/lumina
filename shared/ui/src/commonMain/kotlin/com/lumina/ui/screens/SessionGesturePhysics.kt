@@ -11,11 +11,12 @@ import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.geometry.Offset
@@ -26,8 +27,14 @@ import androidx.compose.ui.unit.IntSize
 import com.lumina.ui.components.session.ViewportMath
 import com.lumina.ui.platform.LuminaHapticFeedback
 import com.lumina.ui.platform.LuminaHapticType
+import com.lumina.ui.viewmodel.session.SessionViewportTransform
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -92,17 +99,19 @@ internal fun followPan(point: Offset, pan: Offset, zoom: Float, size: IntSize, f
  * - Only two or more fingers zoom and pan; one finger stays with the remote pointer.
  * - The scale follows the pinch around the fingers' centroid, so what you pinch stays
  *   under your fingers, and settles onto a snap point on release.
- * - The picture can never be dragged past its edges.
+ * - The picture can never be dragged past its edges, including after the area or the
+ *   remote resolution changes.
  * - While zoomed in, [follow] (the remote cursor, normalized to the frame) keeps the camera
  *   on the pointer: it moves only when the cursor nears an edge.
  *
- * Changes are reported through [onViewportTransform].
+ * [transform] is the single owner of zoom and pan (the session's viewport controller):
+ * this modifier keeps no copy of its own, reading [transform] on every event and writing
+ * through [onViewportTransform], which must update [transform] synchronously. A reset
+ * elsewhere ("Fit") is therefore exactly where the next pinch starts.
  */
 fun Modifier.luminaSpringViewportGestures(
     enabled: Boolean,
-    initialZoom: Float,
-    initialPanX: Float,
-    initialPanY: Float,
+    transform: StateFlow<SessionViewportTransform>,
     haptics: LuminaHapticFeedback,
     onViewportTransform: (zoom: Float, panX: Float, panY: Float) -> Unit,
     follow: Offset? = null,
@@ -110,38 +119,53 @@ fun Modifier.luminaSpringViewportGestures(
     frameHeight: Int = 0,
 ): Modifier = composed {
     val scope = rememberCoroutineScope()
-    var zoom by remember { mutableFloatStateOf(initialZoom) }
-    var pan by remember { mutableStateOf(Offset(initialPanX, initialPanY)) }
+    val currentHaptics by rememberUpdatedState(haptics)
+    val write by rememberUpdatedState(onViewportTransform)
+    // The pointer coroutine outlives recomposition: read the picture's current
+    // resolution, never the one it started with.
+    val frame by rememberUpdatedState(IntSize(frameWidth, frameHeight))
     var size by remember { mutableStateOf(IntSize.Zero) }
     var pinching by remember { mutableStateOf(false) }
     var settleJob by remember { mutableStateOf<Job?>(null) }
 
-    LaunchedEffect(enabled, zoom, pan) {
-        if (enabled) onViewportTransform(zoom, pan.x, pan.y)
+    fun zoom() = transform.value.zoom
+    fun pan() = transform.value.let { Offset(it.panX, it.panY) }
+    fun commit(zoom: Float, pan: Offset) = write(zoom, pan.x, pan.y)
+
+    // A new area or remote resolution changes where the picture's edges are.
+    LaunchedEffect(enabled, transform, size, frameWidth, frameHeight) {
+        if (!enabled || size == IntSize.Zero) return@LaunchedEffect
+        val current = pan()
+        val clamped = clampPan(current, zoom(), size, frameWidth, frameHeight)
+        if (clamped != current) commit(zoom(), clamped)
     }
 
     // Follow the cursor while zoomed, unless the fingers are steering the view.
-    LaunchedEffect(enabled, follow, zoom, size, pinching) {
-        if (!enabled || pinching || follow == null || zoom <= MIN_ZOOM + SNAP_EPSILON || size == IntSize.Zero) return@LaunchedEffect
+    LaunchedEffect(enabled, transform, follow, size, frameWidth, frameHeight) {
+        if (!enabled || follow == null || size == IntSize.Zero) return@LaunchedEffect
         if (frameWidth <= 0 || frameHeight <= 0) return@LaunchedEffect
-        val scale = minOf(size.width / frameWidth.toFloat(), size.height / frameHeight.toFloat())
-        val drawWidth = frameWidth * scale
-        val drawHeight = frameHeight * scale
-        val point = Offset(
-            (size.width - drawWidth) / 2f + follow.x * drawWidth,
-            (size.height - drawHeight) / 2f + follow.y * drawHeight,
-        )
-        val target = followPan(point, pan, zoom, size, frameWidth, frameHeight)
-        if (target == pan) return@LaunchedEffect
-        Animatable(pan, Offset.VectorConverter).animateTo(
-            target,
-            spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
-        ) { pan = value }
+        combine(transform.map { it.zoom }.distinctUntilChanged(), snapshotFlow { pinching }) { zoom, held -> zoom to held }
+            .collectLatest { (zoom, held) ->
+                if (held || zoom <= MIN_ZOOM + SNAP_EPSILON) return@collectLatest
+                val scale = minOf(size.width / frameWidth.toFloat(), size.height / frameHeight.toFloat())
+                val drawWidth = frameWidth * scale
+                val drawHeight = frameHeight * scale
+                val point = Offset(
+                    (size.width - drawWidth) / 2f + follow.x * drawWidth,
+                    (size.height - drawHeight) / 2f + follow.y * drawHeight,
+                )
+                val target = followPan(point, pan(), zoom, size, frameWidth, frameHeight)
+                if (target == pan()) return@collectLatest
+                Animatable(pan(), Offset.VectorConverter).animateTo(
+                    target,
+                    spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
+                ) { commit(zoom(), value) }
+            }
     }
 
     if (!enabled) return@composed this
 
-    onSizeChanged { size = it }.pointerInput(Unit) {
+    onSizeChanged { size = it }.pointerInput(transform) {
         awaitEachGesture {
             awaitFirstDown(requireUnconsumed = false)
             var transformed = false
@@ -156,6 +180,8 @@ fun Modifier.luminaSpringViewportGestures(
                     }
                     // Like a photo viewer: the picture scales exactly with the fingers' spread,
                     // the spot between them stays under them, and moving them pans one to one.
+                    val zoom = zoom()
+                    val pan = pan()
                     val centroid = event.calculateCentroid(useCurrent = true)
                     val newZoom = (zoom * event.calculateZoom()).coerceIn(MIN_ZOOM, MAX_ZOOM)
                     val center = Offset(size.width / 2f, size.height / 2f)
@@ -164,33 +190,32 @@ fun Modifier.luminaSpringViewportGestures(
                     // Holding p under the centroid while zoom changes gives this pan:
                     val fromCenter = centroid - center
                     val anchored = fromCenter - (fromCenter - pan) * (newZoom / zoom)
-                    pan = clampPan(anchored + event.calculatePan(), newZoom, size, frameWidth, frameHeight)
-                    zoom = newZoom
+                    commit(newZoom, clampPan(anchored + event.calculatePan(), newZoom, size, frame.width, frame.height))
                     event.changes.forEach { if (it.positionChanged()) it.consume() }
                 }
             } while (event.changes.any { it.pressed })
 
             if (transformed) {
                 pinching = false
-                val fromZoom = zoom
+                val fromZoom = zoom()
                 val snapTarget = nearestSnap(fromZoom)
-                val fromPan = pan
+                val fromPan = pan()
                 settleJob = scope.launch {
                     coroutineScope {
                         if (abs(snapTarget - fromZoom) > SNAP_EPSILON) {
-                            haptics.perform(LuminaHapticType.ZoomSnap)
+                            currentHaptics.perform(LuminaHapticType.ZoomSnap)
                             launch {
                                 Animatable(fromZoom).animateTo(
                                     snapTarget,
                                     spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow),
-                                ) { zoom = value }
+                                ) { commit(value, pan()) }
                             }
                         }
                         launch {
                             Animatable(fromPan, Offset.VectorConverter).animateTo(
-                                clampPan(fromPan, snapTarget, size, frameWidth, frameHeight),
+                                clampPan(fromPan, snapTarget, size, frame.width, frame.height),
                                 spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium),
-                            ) { pan = value }
+                            ) { commit(zoom(), value) }
                         }
                     }
                 }

@@ -6,6 +6,7 @@ import kotlinx.serialization.json.put
 import okio.FileSystem
 import okio.Path.Companion.toPath
 import okio.buffer
+import okio.use
 import kotlin.random.Random
 
 /** Lossless portable iOS export; one frame/audio block in memory, with explicit timing and format. */

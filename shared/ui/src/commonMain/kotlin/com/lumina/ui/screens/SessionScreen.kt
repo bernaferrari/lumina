@@ -34,7 +34,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.lumina.domain.model.ConnectionStatus
 import com.lumina.domain.model.HotCornerAction
-import com.lumina.domain.model.LuminaConfig
 import com.lumina.domain.repository.ConfigRepository
 import com.lumina.domain.security.SessionPermissionPolicy
 import com.lumina.domain.security.allowsInput
@@ -66,6 +65,7 @@ import com.lumina.ui.components.session.resolveHostTheme
 import com.lumina.ui.components.session.resolveSessionAppearance
 import com.lumina.ui.components.session.sessionControlUnavailableReason
 import com.lumina.ui.components.session.sessionDiagnosticReportFor
+import com.lumina.ui.config.collectConfigAsState
 import com.lumina.ui.platform.CompanionSystemBars
 import com.lumina.ui.platform.FILE_PICKER_UNAVAILABLE
 import com.lumina.ui.platform.FILE_STAGING_FAILED
@@ -152,7 +152,7 @@ fun SessionScreen(
         onForeground = { viewModel.onSessionForeground() },
     )
     val configRepository: ConfigRepository = koinInject()
-    val config by configRepository.observeConfig().collectAsState(initial = LuminaConfig())
+    val config by configRepository.collectConfigAsState()
     TrackInteractionSurface(
         surface = "screen.session",
         attrs = mapOf("host_id" to hostId),
@@ -403,9 +403,7 @@ fun SessionScreen(
             surface = { onPhysicalKeyDown ->
                 SessionVideoRegion(state, viewModel, Modifier.fillMaxSize(), onPhysicalKeyDown)
             },
-            zoom = state.viewportZoom,
-            panX = state.viewportPanX,
-            panY = state.viewportPanY,
+            viewportTransform = viewModel.viewportTransformFlow,
         )
     } else {
         null

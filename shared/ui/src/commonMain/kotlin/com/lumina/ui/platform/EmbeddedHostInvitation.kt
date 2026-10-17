@@ -19,7 +19,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.lumina.connectivity.util.parseProtocolComputerAddress
-import com.lumina.domain.model.LuminaConfig
 import com.lumina.domain.repository.ConfigRepository
 import com.lumina.engine.rust.RustEngineBridge
 import com.lumina.ui.components.ConnectionFormField
@@ -27,6 +26,7 @@ import com.lumina.ui.components.LuminaConnectionDialog
 import com.lumina.ui.components.LuminaDialogText
 import com.lumina.ui.components.OmarchyButton
 import com.lumina.ui.components.OmarchyTextButton
+import com.lumina.ui.config.collectConfigAsState
 import com.lumina.ui.relay.RelayHostSessionWatcher
 import com.lumina.ui.res.*
 import kotlinx.coroutines.CancellationException
@@ -50,7 +50,7 @@ internal fun EmbeddedHostInvitationButton(viewOnly: Boolean = false) {
     val configRepository: ConfigRepository = koinInject()
     val bridge: RustEngineBridge = koinInject()
     val watcher: RelayHostSessionWatcher = koinInject()
-    val config by configRepository.observeConfig().collectAsState(initial = LuminaConfig())
+    val config by configRepository.collectConfigAsState()
     val relayError by watcher.lastError.collectAsState()
     var visible by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }

@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.lumina.domain.model.StreamQualityProfiles
 import com.lumina.domain.repository.ConfigRepository
+import com.lumina.ui.config.collectConfigAsState
 import com.lumina.ui.res.*
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
@@ -23,9 +24,7 @@ import org.koin.compose.koinInject
 @Composable
 actual fun HostModeButton(modifier: Modifier) {
     val configRepository: ConfigRepository = koinInject()
-    val appConfig by configRepository.observeConfig().collectAsState(
-        initial = com.lumina.domain.model.LuminaConfig(),
-    )
+    val appConfig by configRepository.collectConfigAsState()
     val streaming = appConfig.streaming
     val profile = StreamQualityProfiles.resolve(streaming)
     val running by DesktopHostLauncher.current.isRunning.collectAsState()

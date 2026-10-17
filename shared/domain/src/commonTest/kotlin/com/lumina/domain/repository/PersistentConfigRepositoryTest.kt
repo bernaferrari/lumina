@@ -7,6 +7,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class PersistentConfigRepositoryTest {
@@ -26,6 +27,14 @@ class PersistentConfigRepositoryTest {
             quarantined += 1
             content = null
         }
+    }
+
+    @Test
+    fun observeConfigReturnsOneStableFlow() {
+        val repository = PersistentConfigRepository(FakeStorage())
+        // A fresh wrapper per call made every `observeConfig().collectAsState()`
+        // restart its collector on each recomposition.
+        assertSame(repository.observeConfig(), repository.observeConfig())
     }
 
     @Test

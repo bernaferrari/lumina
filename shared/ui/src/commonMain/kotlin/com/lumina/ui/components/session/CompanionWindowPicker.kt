@@ -289,7 +289,7 @@ internal fun CompanionWindowPicker(
                 )
                 Spacer(Modifier.weight(1f))
                 if (onPinToggle != null) {
-                    IconButton(onClick = onPinToggle, Modifier.size(40.dp)) {
+                    IconButton(onClick = onPinToggle) {
                         Icon(
                             with(com.lumina.ui.components.home.OmarchyHomeIcons) { if (pinned) PinFilled else Pin },
                             if (pinned) "Unpin Windows panel" else "Pin Windows panel to left",
@@ -299,7 +299,7 @@ internal fun CompanionWindowPicker(
                         )
                     }
                 }
-                IconButton(onClick = onClose, Modifier.size(40.dp)) {
+                IconButton(onClick = onClose) {
                     Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Close, fineCloseWindows, Modifier.size(20.dp))
                 }
             }

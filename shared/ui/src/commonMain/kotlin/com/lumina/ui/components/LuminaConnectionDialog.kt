@@ -336,7 +336,8 @@ private inline fun FormFieldFrame(
                 label,
                 style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp, letterSpacing = 0.sp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.clickable(enabled = enabled) { focus.requestFocus() },
+                // Activating the caption moves focus into its field.
+                modifier = Modifier.clickable(enabled = enabled, role = Role.Button) { focus.requestFocus() },
             )
         }
         // Never toggle `enabled`: disabling a focused field crashes Compose's style engine.
