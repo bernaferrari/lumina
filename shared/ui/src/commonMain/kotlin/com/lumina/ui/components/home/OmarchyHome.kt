@@ -295,6 +295,7 @@ private fun LuminaHostRow(
     onSetTransport: ((TransportPreference) -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
+    val l10nSunshine = stringResource(Res.string.home_sunshine)
     val nearby = host.presence.discoverySighting == DiscoverySighting.MDNS
     val available = nearby || host.online || status?.online == true
     val lastSeen = status?.lastSeenEpochMs.takeUnless { available }
@@ -313,7 +314,7 @@ private fun LuminaHostRow(
         } else {
             "${friendlyPlatformLabel(host)} · $where"
         },
-        badge = if (sunshine) "Sunshine" else null,
+        badge = if (sunshine) l10nSunshine else null,
         tone = if (available) ComputerRowTone.Ready else ComputerRowTone.Quiet,
         desktopLayout = desktopLayout,
         modifier = modifier,

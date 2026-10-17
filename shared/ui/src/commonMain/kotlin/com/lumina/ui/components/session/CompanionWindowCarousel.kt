@@ -115,6 +115,8 @@ internal fun CompanionWindowCarousel(
     unavailableReason: String? = null,
     onOverview: () -> Unit = {},
 ) {
+    val l10nChooseAWindow = stringResource(Res.string.session_choose_a_window)
+    val l10nNoWindowsInThis = stringResource(Res.string.session_no_windows_in_this_workspace)
     val localizedChooseAWindow = stringResource(Res.string.ui_choose_a_window_b69776)
     val localizedPreviousWindowInThisWorkspace = stringResource(Res.string.ui_previous_window_in_this_workspace_95f59f)
     val localizedNextWindowInThisWorkspace = stringResource(Res.string.ui_next_window_in_this_workspace_ba7330)
@@ -186,13 +188,13 @@ internal fun CompanionWindowCarousel(
             ) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        focused?.title?.ifBlank { focused.app } ?: "Choose a window",
+                        focused?.title?.ifBlank { focused.app } ?: l10nChooseAWindow,
                         style = MaterialTheme.typography.bodyMedium,
                         maxLines = 1,
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     )
                     Text(
-                        focused?.app ?: if (windows.isEmpty()) "No windows in this workspace" else "${windows.size} windows",
+                        focused?.app ?: if (windows.isEmpty()) l10nNoWindowsInThis else "${windows.size} windows",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,

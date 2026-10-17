@@ -19,6 +19,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.lumina.ui.res.*
+import com.lumina.ui.text.fill
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
@@ -30,6 +31,7 @@ fun LuminaRelayConnectCard(
     modifier: Modifier = Modifier,
     embedded: Boolean = false,
 ) {
+    val l10nPassword = stringResource(Res.string.common_password)
     var deviceId by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
 
@@ -61,7 +63,7 @@ fun LuminaRelayConnectCard(
                     )
                     if (!myDevicePassword.isNullOrBlank()) {
                         Text(
-                            text = "Password: $myDevicePassword",
+                            text = l10nPassword.fill(myDevicePassword),
                             style = MaterialTheme.typography.bodyMedium,
                             fontFamily = MaterialTheme.typography.bodyMedium.fontFamily,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,

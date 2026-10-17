@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lumina.domain.model.RemotePointerMode
 import com.lumina.ui.res.*
+import com.lumina.ui.text.fill
 import org.jetbrains.compose.resources.stringResource
 
 private enum class SessionToolGroup(val title: String) {
@@ -125,6 +126,28 @@ fun LuminaSessionFloatingToolbar(
     placement: SessionToolbarPlacement = SessionToolbarPlacement.Dock,
     modifier: Modifier = Modifier,
 ) {
+    val l10nEnableControl = stringResource(Res.string.common_enable_control)
+    val l10nViewOnly = stringResource(Res.string.common_view_only)
+    val l10nTrackpadPointer = stringResource(Res.string.common_trackpad_pointer)
+    val l10nKeyboard = stringResource(Res.string.common_keyboard)
+    val l10nTouchBar = stringResource(Res.string.common_touch_bar)
+    val l10nNaturalScrolling = stringResource(Res.string.common_natural_scrolling)
+    val l10nSwitchDisplay = stringResource(Res.string.common_switch_display)
+    val l10nScreenSize = stringResource(Res.string.common_screen_size)
+    val l10nScreenshot = stringResource(Res.string.common_screenshot)
+    val l10nRecordSession = stringResource(Res.string.common_record_session)
+    val l10nSound = stringResource(Res.string.common_sound)
+    val l10nWhiteboard = stringResource(Res.string.common_whiteboard)
+    val l10nRemoteFiles = stringResource(Res.string.common_remote_files)
+    val l10nChat = stringResource(Res.string.common_chat)
+    val l10nShareControl = stringResource(Res.string.common_share_control)
+    val l10nSwitchSides = stringResource(Res.string.common_switch_sides)
+    val l10nTransferSession = stringResource(Res.string.common_transfer_session)
+    val l10nTunnels = stringResource(Res.string.common_tunnels)
+    val l10nVpnTunnel = stringResource(Res.string.common_vpn_tunnel)
+    val l10nPower = stringResource(Res.string.common_power)
+    val l10nDisconnect = stringResource(Res.string.common_disconnect)
+    val l10nMore = stringResource(Res.string.common_more)
     val localizedKeyboard = stringResource(Res.string.ui_keyboard_6662c4)
     val localizedFiles = stringResource(Res.string.ui_files_6ce6c5)
     val localizedMore = stringResource(Res.string.ux_more)
@@ -137,7 +160,7 @@ fun LuminaSessionFloatingToolbar(
             // Input
             add(
                 SessionOverflowAction(
-                    if (watchOnlyMode) "Enable control" else "View only",
+                    if (watchOnlyMode) l10nEnableControl else l10nViewOnly,
                     icons.Eye,
                     watchOnlyMode,
                     onToggleWatchOnly,
@@ -148,7 +171,7 @@ fun LuminaSessionFloatingToolbar(
             if (com.lumina.ui.platform.prefersOnScreenKeyboard) {
                 add(
                     SessionOverflowAction(
-                        "Trackpad pointer",
+                        l10nTrackpadPointer,
                         icons.Pointer,
                         pointerMode == RemotePointerMode.TRACKPAD,
                         onTogglePointerMode,
@@ -159,7 +182,7 @@ fun LuminaSessionFloatingToolbar(
             if (keyboardSupported) {
                 add(
                     SessionOverflowAction(
-                        "Keyboard",
+                        l10nKeyboard,
                         icons.Keyboard,
                         keyboardVisible,
                         onToggleKeyboard ?: {
@@ -173,7 +196,7 @@ fun LuminaSessionFloatingToolbar(
             if (touchBarSupported) {
                 add(
                     SessionOverflowAction(
-                        "Touch Bar",
+                        l10nTouchBar,
                         icons.Command,
                         touchBarVisible,
                         onToggleTouchBar ?: {
@@ -186,7 +209,7 @@ fun LuminaSessionFloatingToolbar(
             }
             add(
                 SessionOverflowAction(
-                    "Natural scrolling",
+                    l10nNaturalScrolling,
                     icons.Scroll,
                     reverseScroll,
                     onToggleReverseScroll,
@@ -199,12 +222,12 @@ fun LuminaSessionFloatingToolbar(
                 displayCount >
                 1
             ) {
-                add(SessionOverflowAction("Switch display", icons.Monitor, onClick = onCycleDisplay, group = SessionToolGroup.Screen))
+                add(SessionOverflowAction(l10nSwitchDisplay, icons.Monitor, onClick = onCycleDisplay, group = SessionToolGroup.Screen))
             }
-            add(SessionOverflowAction("Screen size", icons.Phone, viewportBarVisible, onToggleViewport, group = SessionToolGroup.Screen))
+            add(SessionOverflowAction(l10nScreenSize, icons.Phone, viewportBarVisible, onToggleViewport, group = SessionToolGroup.Screen))
             add(
                 SessionOverflowAction(
-                    "Screenshot",
+                    l10nScreenshot,
                     icons.Camera,
                     onClick = onScreenshot,
                     enabled = screenshotEnabled,
@@ -215,7 +238,7 @@ fun LuminaSessionFloatingToolbar(
             if (!browserScreenViewOnly && recordingSupported && onToggleRecording != null) {
                 add(
                     SessionOverflowAction(
-                        "Record session",
+                        l10nRecordSession,
                         icons.Record,
                         recordingEnabled,
                         onToggleRecording,
@@ -226,7 +249,7 @@ fun LuminaSessionFloatingToolbar(
             if (!browserScreenViewOnly && audioSupported) {
                 add(
                     SessionOverflowAction(
-                        "Sound",
+                        l10nSound,
                         if (audioEnabled) icons.Volume else icons.Mute,
                         audioEnabled,
                         onToggleAudio,
@@ -234,7 +257,7 @@ fun LuminaSessionFloatingToolbar(
                     ),
                 )
             }
-            add(SessionOverflowAction("Whiteboard", icons.Edit, annotationMode, onToggleAnnotation, group = SessionToolGroup.Screen))
+            add(SessionOverflowAction(l10nWhiteboard, icons.Edit, annotationMode, onToggleAnnotation, group = SessionToolGroup.Screen))
             // Files and sharing
             add(
                 SessionOverflowAction(
@@ -248,7 +271,7 @@ fun LuminaSessionFloatingToolbar(
             )
             add(
                 SessionOverflowAction(
-                    "Remote files",
+                    l10nRemoteFiles,
                     icons.Folder,
                     onClick = onRemoteFinder,
                     enabled = remoteFinderEnabled,
@@ -266,11 +289,11 @@ fun LuminaSessionFloatingToolbar(
                     group = SessionToolGroup.Files,
                 ),
             )
-            add(SessionOverflowAction("Chat", icons.Chat, chatVisible, onChat, group = SessionToolGroup.Files))
+            add(SessionOverflowAction(l10nChat, icons.Chat, chatVisible, onChat, group = SessionToolGroup.Files))
             if (collaborationSupported) {
                 add(
                     SessionOverflowAction(
-                        "Share control",
+                        l10nShareControl,
                         icons.Users,
                         collaborationEnabled,
                         onToggleCollab,
@@ -279,13 +302,13 @@ fun LuminaSessionFloatingToolbar(
                 )
             }
             // Advanced
-            add(SessionOverflowAction("Switch sides", icons.Swap, onClick = onSwitchSides, group = SessionToolGroup.Advanced))
+            add(SessionOverflowAction(l10nSwitchSides, icons.Swap, onClick = onSwitchSides, group = SessionToolGroup.Advanced))
             if (onTransferSession !=
                 null
             ) {
                 add(
                     SessionOverflowAction(
-                        "Transfer session",
+                        l10nTransferSession,
                         icons.Send,
                         onClick = onTransferSession,
                         group = SessionToolGroup.Advanced,
@@ -293,12 +316,24 @@ fun LuminaSessionFloatingToolbar(
                 )
             }
             if (developerMode) {
-                add(SessionOverflowAction("Tunnels", icons.Key, onClick = onTunnels, group = SessionToolGroup.Advanced))
-                add(SessionOverflowAction("VPN tunnel", icons.Lock, vpnActive, onToggleVpn, group = SessionToolGroup.Advanced))
+                add(SessionOverflowAction(l10nTunnels, icons.Key, onClick = onTunnels, group = SessionToolGroup.Advanced))
+                add(SessionOverflowAction(l10nVpnTunnel, icons.Lock, vpnActive, onToggleVpn, group = SessionToolGroup.Advanced))
             }
-            if (powerActionsSupported) add(SessionOverflowAction("Power", icons.Bolt, onClick = onPower, group = SessionToolGroup.Advanced))
+            if (powerActionsSupported) {
+                add(
+                    SessionOverflowAction(l10nPower, icons.Bolt, onClick = onPower, group = SessionToolGroup.Advanced),
+                )
+            }
             // End
-            add(SessionOverflowAction("Disconnect", icons.Power, onClick = onDisconnect, group = SessionToolGroup.End, destructive = true))
+            add(
+                SessionOverflowAction(
+                    l10nDisconnect,
+                    icons.Power,
+                    onClick = onDisconnect,
+                    group = SessionToolGroup.End,
+                    destructive = true,
+                ),
+            )
         }.filter { !browserScreenViewOnly || it.group in setOf(SessionToolGroup.Screen, SessionToolGroup.End) }
 
     if (placement == SessionToolbarPlacement.Header) {
@@ -321,14 +356,14 @@ fun LuminaSessionFloatingToolbar(
                 )
             }
             SessionHeaderTool(
-                "Screenshot",
+                l10nScreenshot,
                 icons.Camera,
                 onScreenshot,
                 enabled = screenshotEnabled,
                 disabledReason = screenshotDisabledReason,
                 showLabel = false,
             )
-            SessionHeaderTool("More", icons.More, { overflowOpen = true }, selected = overflowOpen)
+            SessionHeaderTool(l10nMore, icons.More, { overflowOpen = true }, selected = overflowOpen)
         }
         if (overflowOpen) SessionToolsPanel(overflowActions, onDismiss = { overflowOpen = false })
         return
@@ -408,6 +443,7 @@ fun LuminaSessionFloatingToolbar(
 /** "More": every session tool, grouped, in the shared dialog frame. Disconnect sits apart at the end. */
 @Composable
 private fun SessionToolsPanel(actions: List<SessionOverflowAction>, onDismiss: () -> Unit) {
+    val l10nCtrlAltEnterToggles = stringResource(Res.string.common_ctrl_alt_enter_toggles_full_screen)
     val groups = actions.groupBy { it.group }.entries.sortedBy { it.key }.map { it.key to it.value }
     DialogHostConstraints { hostWidth, _ ->
         val twoColumns = hostWidth >= 760.dp
@@ -445,7 +481,7 @@ private fun SessionToolsPanel(actions: List<SessionOverflowAction>, onDismiss: (
             }
             if (!com.lumina.ui.platform.prefersOnScreenKeyboard) {
                 FormFieldHint(
-                    "Ctrl+Alt+Enter toggles full screen. Ctrl+Alt+End sends Ctrl+Alt+Delete. Every other key goes to the remote computer.",
+                    l10nCtrlAltEnterToggles,
                 )
             }
         }
@@ -454,6 +490,8 @@ private fun SessionToolsPanel(actions: List<SessionOverflowAction>, onDismiss: (
 
 @Composable
 private fun SessionToolGroupSection(group: SessionToolGroup, items: List<SessionOverflowAction>, onDismiss: () -> Unit) {
+    val l10nOn = stringResource(Res.string.common_on)
+    val l10nUnavailable = stringResource(Res.string.common_unavailable)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (group.title.isNotEmpty()) {
             LuminaSectionLabel(group.title, Modifier.padding(start = 2.dp))
@@ -473,8 +511,8 @@ private fun SessionToolGroupSection(group: SessionToolGroup, items: List<Session
                             action.onClick()
                         }
                         .semantics {
-                            if (action.selected) stateDescription = "On"
-                            if (!action.enabled) action.disabledReason?.let { stateDescription = "Unavailable: $it" }
+                            if (action.selected) stateDescription = l10nOn
+                            if (!action.enabled) action.disabledReason?.let { stateDescription = l10nUnavailable.fill(it) }
                         }
                         .padding(horizontal = 14.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -523,6 +561,8 @@ private fun SessionDockAction(
     disabledReason: String? = null,
     inline: Boolean = true,
 ) {
+    val l10nOn = stringResource(Res.string.common_on)
+    val l10nUnavailable = stringResource(Res.string.common_unavailable)
     val tint = when {
         !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
         selected -> MaterialTheme.colorScheme.primary
@@ -534,8 +574,8 @@ private fun SessionDockAction(
             .background(if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f) else Color.Transparent)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics {
-                if (selected) stateDescription = "On"
-                if (!enabled) disabledReason?.let { stateDescription = "Unavailable: $it" }
+                if (selected) stateDescription = l10nOn
+                if (!enabled) disabledReason?.let { stateDescription = l10nUnavailable.fill(it) }
             },
         contentAlignment = Alignment.Center,
     ) {
@@ -598,12 +638,13 @@ private fun SessionHeaderToolBody(
     tint: androidx.compose.ui.graphics.Color,
     showLabel: Boolean,
 ) {
+    val l10nUnavailable = stringResource(Res.string.common_unavailable)
     Row(
         Modifier.clip(RoundedCornerShape(3.dp))
             .clickable(enabled = enabled, role = Role.Button, onClickLabel = label, onClick = onClick)
             .semantics {
                 if (!showLabel) contentDescription = label
-                if (!enabled) disabledReason?.let { stateDescription = "Unavailable: $it" }
+                if (!enabled) disabledReason?.let { stateDescription = l10nUnavailable.fill(it) }
             }
             .heightIn(min = 36.dp)
             .padding(horizontal = 10.dp),

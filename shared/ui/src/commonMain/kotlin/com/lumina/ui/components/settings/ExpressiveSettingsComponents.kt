@@ -63,6 +63,12 @@ import androidx.compose.ui.unit.sp
 import com.lumina.ui.components.OmarchyDropdownMenu
 import com.lumina.ui.components.OmarchyDropdownMenuItem
 import com.lumina.ui.components.home.OmarchyHomeIcons
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.settings_collapsed
+import com.lumina.ui.res.settings_expanded
+import com.lumina.ui.res.settings_off
+import com.lumina.ui.res.settings_on
+import org.jetbrains.compose.resources.stringResource
 
 // ── Layout ──────────────────────────────────────────────────────────────────
 //
@@ -256,6 +262,8 @@ internal fun LuminaSwitchRow(
     enabled: Boolean = true,
     contentPadding: PaddingValues = PaddingValues(vertical = 6.dp),
 ) {
+    val l10nOn = stringResource(Res.string.settings_on)
+    val l10nOff = stringResource(Res.string.settings_off)
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -263,7 +271,7 @@ internal fun LuminaSwitchRow(
             .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange)
             .semantics(mergeDescendants = true) {
                 contentDescription = title
-                stateDescription = if (checked) "On" else "Off"
+                stateDescription = if (checked) l10nOn else l10nOff
             }
             .padding(contentPadding),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -451,10 +459,12 @@ internal fun <T> SettingsSegmentedRow(
 /** A quiet "show more" control aligned with section text; the chevron shows its state. */
 @Composable
 internal fun SettingsDisclosure(label: String, expanded: Boolean, onToggle: () -> Unit) {
+    val l10nExpanded = stringResource(Res.string.settings_expanded)
+    val l10nCollapsed = stringResource(Res.string.settings_collapsed)
     val rotation by androidx.compose.animation.core.animateFloatAsState(if (expanded) 180f else 0f, tween(160))
     Row(
         Modifier.clip(SettingsShape).clickable(role = Role.Button, onClick = onToggle)
-            .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
+            .semantics { stateDescription = if (expanded) l10nExpanded else l10nCollapsed }
             .heightIn(min = 40.dp).padding(start = 2.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),

@@ -47,6 +47,12 @@ import kotlin.time.Clock
 /** Owner consent creates the native grant; routing data cannot create this authority. */
 @Composable
 internal fun EmbeddedHostInvitationButton(viewOnly: Boolean = false) {
+    val l10nSharedDevice = stringResource(Res.string.platform_shared_device)
+    val l10nCouldnTCopyAn = stringResource(Res.string.platform_couldn_t_copy_an_invitation_check)
+    val l10nPreparing = stringResource(Res.string.platform_preparing)
+    val l10nCopyInvitation = stringResource(Res.string.platform_copy_invitation)
+    val l10nThisDeviceSAddress = stringResource(Res.string.platform_this_device_s_address)
+    val l10nCouldnTRevokeAccess = stringResource(Res.string.platform_couldn_t_revoke_access_stop_sharing)
     val configRepository: ConfigRepository = koinInject()
     val bridge: RustEngineBridge = koinInject()
     val watcher: RelayHostSessionWatcher = koinInject()
@@ -95,7 +101,7 @@ internal fun EmbeddedHostInvitationButton(viewOnly: Boolean = false) {
                             val nativeInvitation = withContext(Dispatchers.Default) { bridge.createHostInvitation(300, permissions) }
                             val link = buildEmbeddedHostInvitation(
                                 nativeInvitation,
-                                config.connectivity.relayDeviceName?.takeIf { it.isNotBlank() } ?: "Shared device",
+                                config.connectivity.relayDeviceName?.takeIf { it.isNotBlank() } ?: l10nSharedDevice,
                                 address.trim().takeIf { it.isNotEmpty() },
                                 relayId,
                                 config.connectivity.relayUrl,
@@ -107,7 +113,7 @@ internal fun EmbeddedHostInvitationButton(viewOnly: Boolean = false) {
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (failure: Exception) {
-                            error = "Couldn’t copy an invitation. Check that sharing is still on, then try again."
+                            error = l10nCouldnTCopyAn
                         } finally {
                             if (invitationMayExist && !delivered) {
                                 // Native work can finish just as the composition is cancelled.
@@ -118,7 +124,7 @@ internal fun EmbeddedHostInvitationButton(viewOnly: Boolean = false) {
                         }
                     }
                 },
-            ) { Text(if (busy) "Preparing…" else "Copy invitation") }
+            ) { Text(if (busy) l10nPreparing else l10nCopyInvitation) }
         },
     ) {
         LuminaDialogText(stringResource(Res.string.ui_on_the_other_device_choose_add_computer_address__584132))
@@ -140,7 +146,7 @@ internal fun EmbeddedHostInvitationButton(viewOnly: Boolean = false) {
             ConnectionFormField(address, {
                 address = it
                 copied = false
-            }, "This device’s address", enabled = !busy)
+            }, l10nThisDeviceSAddress, enabled = !busy)
         }
         LuminaDialogText(stringResource(Res.string.ui_anyone_with_this_private_invitation_can_connect__14943b))
         OmarchyTextButton(onClick = {
@@ -150,7 +156,7 @@ internal fun EmbeddedHostInvitationButton(viewOnly: Boolean = false) {
                         copied = false
                         error = null
                     },
-                    onFailure = { error = "Couldn’t revoke access. Stop sharing to disconnect everyone." },
+                    onFailure = { error = l10nCouldnTRevokeAccess },
                 )
             }
         }, enabled = !busy) { Text(stringResource(Res.string.ui_revoke_access_ab292d)) }

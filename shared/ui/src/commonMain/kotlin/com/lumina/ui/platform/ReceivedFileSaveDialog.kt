@@ -19,9 +19,11 @@ import org.jetbrains.compose.resources.stringResource
 /** Shared dialog chrome while the OS-selected destination receives its copy. */
 @Composable
 internal fun ReceivedFileSaveDialog(name: String, progress: Float, cancelling: Boolean, onCancel: () -> Unit) {
+    val l10nCancelling = stringResource(Res.string.platform_cancelling)
+    val l10nSavingFile = stringResource(Res.string.platform_saving_file)
     OmarchyAlertDialog(
         onDismissRequest = { if (!cancelling) onCancel() },
-        title = { Text(if (cancelling) "Cancelling…" else "Saving file") },
+        title = { Text(if (cancelling) l10nCancelling else l10nSavingFile) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(name)

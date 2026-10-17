@@ -54,6 +54,7 @@ import com.lumina.ui.components.FormFieldHint
 import com.lumina.ui.components.OmarchyButton
 import com.lumina.ui.components.home.OmarchyHomeIcons
 import com.lumina.ui.res.*
+import com.lumina.ui.text.fill
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.stringResource
 
@@ -71,6 +72,9 @@ internal fun CompanionLockScreen(
     modifier: Modifier = Modifier,
     allowPasswordEntry: Boolean = false,
 ) {
+    val l10nPasswordFor = stringResource(Res.string.session_password_for)
+    val l10nUnlocking = stringResource(Res.string.session_unlocking)
+    val l10nTypedIntoTheLock = stringResource(Res.string.session_typed_into_the_lock_screen_then)
     var password by remember { mutableStateOf("") }
     var sent by remember { mutableStateOf(false) }
     LaunchedEffect(sent) {
@@ -117,12 +121,12 @@ internal fun CompanionLockScreen(
                     ConnectionFormField(
                         value = password,
                         onValueChange = { password = it },
-                        label = "Password for $hostName",
+                        label = l10nPasswordFor.fill(hostName),
                         visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
                         onSubmit = ::unlock,
                         autoFocus = true,
-                        supportingText = { FormFieldHint(if (sent) "Unlocking…" else "Typed into the lock screen, then Enter.") },
+                        supportingText = { FormFieldHint(if (sent) l10nUnlocking else l10nTypedIntoTheLock) },
                     )
                     OmarchyButton(
                         onClick = ::unlock,
@@ -226,6 +230,8 @@ internal fun CompanionNotifications(
 
 @Composable
 private fun CompanionNotificationIndicator(count: Int, available: Boolean, onToggle: () -> Unit) {
+    val l10nNotifications = stringResource(Res.string.session_notifications)
+    val l10nNotificationsUnavailable = stringResource(Res.string.session_notifications_unavailable)
     val quiet = available && count == 0
     Surface(
         // The click area is the 48dp minimum; the chip itself stays compact inside it.
@@ -242,7 +248,7 @@ private fun CompanionNotificationIndicator(count: Int, available: Boolean, onTog
         ) {
             Icon(
                 if (available) OmarchyHomeIcons.Bell else OmarchyHomeIcons.Warning,
-                if (available) "Notifications" else "Notifications unavailable",
+                if (available) l10nNotifications else l10nNotificationsUnavailable,
                 Modifier.size(15.dp),
                 tint = when {
                     !available -> MaterialTheme.colorScheme.error
@@ -275,6 +281,8 @@ private fun CompanionNotificationInbox(
     contentEnabled: Boolean,
     onContentEnabledChange: (Boolean) -> Unit,
 ) {
+    val l10nShowMessageText = stringResource(Res.string.session_show_message_text)
+    val l10nPopUpNewOnes = stringResource(Res.string.session_pop_up_new_ones)
     Surface(
         Modifier.width(320.dp),
         shape = RoundedCornerShape(4.dp),
@@ -312,14 +320,15 @@ private fun CompanionNotificationInbox(
                 }
             }
             HorizontalDivider()
-            com.lumina.ui.components.settings.LuminaSwitchRow("Show message text", null, contentEnabled, onContentEnabledChange)
-            com.lumina.ui.components.settings.LuminaSwitchRow("Pop up new ones", null, bannersEnabled, onBannersEnabledChange)
+            com.lumina.ui.components.settings.LuminaSwitchRow(l10nShowMessageText, null, contentEnabled, onContentEnabledChange)
+            com.lumina.ui.components.settings.LuminaSwitchRow(l10nPopUpNewOnes, null, bannersEnabled, onBannersEnabledChange)
         }
     }
 }
 
 @Composable
 private fun NotificationCard(notification: DesktopCompanionNotification) {
+    val l10nNotification = stringResource(Res.string.session_notification)
     Surface(
         Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(4.dp),
@@ -338,7 +347,7 @@ private fun NotificationCard(notification: DesktopCompanionNotification) {
                 }
                 Text(
                     notification.summary.ifBlank {
-                        "Notification"
+                        l10nNotification
                     },
                     style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
                     maxLines = 2,
@@ -367,14 +376,17 @@ internal fun CompanionNotificationBell(
     onToggle: () -> Unit,
     tint: androidx.compose.ui.graphics.Color,
 ) {
+    val l10nNotificationsUnavailable = stringResource(Res.string.session_notifications_unavailable)
+    val l10nNotifications = stringResource(Res.string.session_notifications_2)
+    val l10nNotifications2 = stringResource(Res.string.session_notifications)
     androidx.compose.material3.IconButton(onClick = onToggle) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
                 if (available) OmarchyHomeIcons.Bell else OmarchyHomeIcons.Warning,
                 when {
-                    !available -> "Notifications unavailable"
-                    count > 0 -> "Notifications, $count"
-                    else -> "Notifications"
+                    !available -> l10nNotificationsUnavailable
+                    count > 0 -> l10nNotifications.fill(count)
+                    else -> l10nNotifications2
                 },
                 Modifier.size(20.dp),
                 tint = when {

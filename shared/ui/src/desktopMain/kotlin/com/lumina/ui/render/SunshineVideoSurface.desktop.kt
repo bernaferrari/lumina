@@ -22,9 +22,12 @@ import com.lumina.engine.sunshine.SunshineScreenshot
 import com.lumina.engine.sunshine.SunshineStreamController
 import com.lumina.engine.sunshine.SunshineStreamPhase
 import com.lumina.engine.sunshine.captureScreenshot
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.app_sunshine_remote_desktop
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.ImageInfo
@@ -79,6 +82,7 @@ private fun NativeSunshineSurface(
     hasDecodedFrame: Boolean,
     surroundColor: Color,
 ) {
+    val l10nSunshineRemoteDesktop = stringResource(Res.string.app_sunshine_remote_desktop)
     var viewHandle by remember(controller) { mutableStateOf(0L) }
     var useRasterFallback by remember(controller) { mutableStateOf(false) }
     var lastNativeScreenshot by remember(controller) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
@@ -129,7 +133,7 @@ private fun NativeSunshineSurface(
         if (image == null) {
             androidx.compose.foundation.layout.Box(modifier.background(surroundColor))
         } else {
-            Image(image, "Sunshine remote desktop", modifier, contentScale = ContentScale.FillBounds)
+            Image(image, l10nSunshineRemoteDesktop, modifier, contentScale = ContentScale.FillBounds)
         }
         return
     }
@@ -138,7 +142,7 @@ private fun NativeSunshineSurface(
         if (fallbackBitmap == null) {
             androidx.compose.foundation.layout.Box(modifier.background(surroundColor))
         } else {
-            Image(fallbackBitmap, "Sunshine remote desktop", modifier, contentScale = ContentScale.FillBounds)
+            Image(fallbackBitmap, l10nSunshineRemoteDesktop, modifier, contentScale = ContentScale.FillBounds)
         }
         return
     }

@@ -88,6 +88,11 @@ internal fun ComputerSearchDialog(
     /** What the person had already typed on the home screen. */
     initialQuery: String = "",
 ) {
+    val l10nMoveEnterOpenEsc = stringResource(Res.string.home_move_enter_open_esc_close_type)
+    val l10nCurrent = stringResource(Res.string.home_current)
+    val l10nComputer = stringResource(Res.string.home_computer)
+    val l10nTheme = stringResource(Res.string.home_theme)
+    val l10nAction = stringResource(Res.string.home_action)
     val searchLabel = stringResource(Res.string.home_launcher_title)
     var query by remember { mutableStateOf(initialQuery) }
     var selectedId by remember { mutableStateOf<String?>(null) }
@@ -102,7 +107,7 @@ internal fun ComputerSearchDialog(
     LaunchedEffect(selectedIndex) { if (selectedIndex >= 0) listState.animateScrollToItem(selectedIndex) }
     LuminaPaletteFrame(
         onDismiss = onDismiss,
-        footer = "↑↓ move · Enter open · Esc close · type anywhere on Home to search",
+        footer = l10nMoveEnterOpenEsc,
         onKeyEvent = { event ->
             if (event.type != KeyEventType.KeyDown) return@LuminaPaletteFrame false
             when (event.key) {
@@ -168,10 +173,10 @@ internal fun ComputerSearchDialog(
                         highlight = query,
                         detail = entry.detail,
                         trailing = entry.kindLabel ?: when {
-                            entry.current -> "Current"
-                            entry.kind == LauncherKind.Computer -> "Computer"
-                            entry.kind == LauncherKind.Theme -> "Theme"
-                            else -> "Action"
+                            entry.current -> l10nCurrent
+                            entry.kind == LauncherKind.Computer -> l10nComputer
+                            entry.kind == LauncherKind.Theme -> l10nTheme
+                            else -> l10nAction
                         },
                         trailingAccent = entry.current,
                         selected = index == shown,

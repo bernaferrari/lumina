@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import com.lumina.engine.protocol.RemoteDirectoryListing
 import com.lumina.engine.protocol.RemoteFileEntry
 import com.lumina.ui.res.*
+import com.lumina.ui.text.fill
 import org.jetbrains.compose.resources.stringResource
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
@@ -48,6 +49,13 @@ fun LuminaRemoteFinderSheet(
     onDownloadFolder: (RemoteFileEntry) -> Unit = {},
     onUploadFolder: () -> Unit = {},
 ) {
+    val l10nHome = stringResource(Res.string.common_home)
+    val l10nConnecting = stringResource(Res.string.common_connecting)
+    val l10nCouldnTOpenFolder = stringResource(Res.string.common_couldn_t_open_folder)
+    val l10nFolder = stringResource(Res.string.common_folder)
+    val l10nOpenFolder = stringResource(Res.string.common_open_folder)
+    val l10nDownloadFile = stringResource(Res.string.common_download_file)
+    val l10nDownloadFolder = stringResource(Res.string.common_download_folder)
     val localizedLoadingRemoteFolder = stringResource(Res.string.ui_loading_remote_folder_5006f5)
     val localizedUploadFolderHere = stringResource(Res.string.ui_upload_folder_here_482b95)
 
@@ -65,7 +73,7 @@ fun LuminaRemoteFinderSheet(
                 }
             }
             Text(
-                text = listing?.currentPath?.ifBlank { "Home" } ?: "Connecting…",
+                text = listing?.currentPath?.ifBlank { l10nHome } ?: l10nConnecting,
                 modifier = Modifier.weight(1f),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -132,7 +140,7 @@ fun LuminaRemoteFinderSheet(
                 }
                 listing?.error != null -> {
                     LuminaErrorCard(
-                        message = listing.error ?: "Couldn’t open folder",
+                        message = listing.error ?: l10nCouldnTOpenFolder,
                         title = stringResource(Res.string.ui_couldn_t_open_folder_b9332a),
                         supportingText = null,
                         retryEnabled = !loading,
@@ -152,14 +160,14 @@ fun LuminaRemoteFinderSheet(
                         LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
                             itemsIndexed(listing.entries, key = { _, entry -> entry.path }) { index, entry ->
                                 if (index > 0) LuminaChoiceDivider()
-                                val detail = if (entry.isDirectory) "Folder" else formatRemoteFileSize(entry.sizeBytes)
+                                val detail = if (entry.isDirectory) l10nFolder else formatRemoteFileSize(entry.sizeBytes)
                                 LuminaChoiceRow(
                                     title = entry.name,
                                     enabled = !loading,
                                     detail = detail,
                                     modifier = Modifier.semantics {
                                         contentDescription = "${entry.name}, $detail"
-                                        onClick(label = if (entry.isDirectory) "Open folder" else "Download file", action = null)
+                                        onClick(label = if (entry.isDirectory) l10nOpenFolder else l10nDownloadFile, action = null)
                                     },
                                     icon =
                                     if (entry.isDirectory) {
@@ -180,7 +188,7 @@ fun LuminaRemoteFinderSheet(
                                             ) {
                                                 Icon(
                                                     com.lumina.ui.components.home.OmarchyHomeIcons.Download,
-                                                    "Download folder ${entry.name}",
+                                                    l10nDownloadFolder.fill(entry.name),
                                                     Modifier.size(18.dp),
                                                 )
                                             }

@@ -9,6 +9,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.home_lumina
+import org.jetbrains.compose.resources.stringResource
 import kotlin.math.floor
 
 // Original 5×7 lettering; no Omarchy logo asset is bundled with Lumina.
@@ -24,7 +27,8 @@ private val luminaLetters = listOf(
 /** The LUMINA pixel wordmark: whole-pixel cells in one accent, like a terminal font. */
 @Composable
 internal fun LuminaPixelWordmark(modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.primary) {
-    Canvas(modifier.semantics { contentDescription = "Lumina" }) {
+    val l10nLumina = stringResource(Res.string.home_lumina)
+    Canvas(modifier.semantics { contentDescription = l10nLumina }) {
         // Snap cells to whole pixels so the letters stay crisp at every size.
         val cell = floor(minOf(size.width / 35f, size.height / 7f) + 0.001f).coerceAtLeast(1f)
         val left = floor((size.width - cell * 35f) / 2f)

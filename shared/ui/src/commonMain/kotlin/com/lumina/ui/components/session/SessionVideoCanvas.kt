@@ -108,6 +108,7 @@ internal fun RemoteDesktopCanvas(
     onPhysicalKeyDown: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    val l10nControlsFloatOverThe = stringResource(Res.string.session_controls_float_over_the_video_once)
     val localizedRemoteDesktopVideo = stringResource(Res.string.ui_remote_desktop_video_3d41ec)
 
     val physicalTypingObserver = if (onPhysicalKeyDown != null) {
@@ -324,7 +325,7 @@ internal fun RemoteDesktopCanvas(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    text = "Controls float over the video once connected.",
+                    text = l10nControlsFloatOverThe,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.outline,
                     textAlign = TextAlign.Center,

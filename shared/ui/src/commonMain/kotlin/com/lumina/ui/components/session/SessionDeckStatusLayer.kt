@@ -48,6 +48,7 @@ internal fun BoxScope.SessionDeckStatusLayer(
     sendLiteral: (List<SunshineInputEvent>) -> Unit,
     onStatusOverlayHeight: (Dp) -> Unit,
 ) {
+    val l10nThisComputer = stringResource(Res.string.session_this_computer)
     val scheme = MaterialTheme.colorScheme
     val accent = scheme.primary
     val bg = scheme.background
@@ -82,7 +83,7 @@ internal fun BoxScope.SessionDeckStatusLayer(
             contentAlignment = Alignment.Center,
         ) {
             CompanionLockScreen(
-                hostName = hostName ?: "This computer",
+                hostName = hostName ?: l10nThisComputer,
                 onUnlock = literalGate.takeIf { it.enabled && !watchOnly }?.let {
                     { password -> sendLiteral(streamTextSubmission(password) + streamKeyChord(0x0D)) }
                 },

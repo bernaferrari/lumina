@@ -40,6 +40,9 @@ import com.lumina.ui.platform.LuminaBackHandler
 import com.lumina.ui.platform.ReceivedFilesHistory
 import com.lumina.ui.platform.luminaPlatformBackShortcuts
 import com.lumina.ui.platform.writeClipboardText
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.app_connectivity_settings_copied
+import com.lumina.ui.res.app_couldn_t_open_this_computer_try
 import com.lumina.ui.screens.AddressBookScreen
 import com.lumina.ui.screens.HomeScreen
 import com.lumina.ui.screens.SessionScreen
@@ -51,11 +54,14 @@ import com.lumina.ui.viewmodel.session.SessionCredentialKind
 import com.lumina.ui.viewmodel.session.SessionLaunchCredential
 import com.lumina.ui.viewmodel.session.requiredSessionCredential
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, homeViewModel: HomeViewModel = koinInject()) {
+    val l10nCouldnTOpenThis = stringResource(Res.string.app_couldn_t_open_this_computer_try)
+    val l10nConnectivitySettingsCopied = stringResource(Res.string.app_connectivity_settings_copied)
     val homeResume = remember { HomeResumeSignal() }
     var requestedSessionExit by remember { mutableStateOf<LuminaSessionRoute?>(null) }
     val backStack = rememberNavBackStack(luminaNavSavedStateConfig, LuminaHomeRoute)
@@ -99,7 +105,7 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
                 // Messages/stacks may carry credentials or endpoints; only record the type.
                 println("WARN [SessionLaunchPreflight] ${failure::class.simpleName ?: "Exception"}")
                 homeViewModel.cancelSessionLaunch()
-                snackbarHostState.showSnackbar("Couldn’t open this computer. Try again.")
+                snackbarHostState.showSnackbar(l10nCouldnTOpenThis)
             },
         )
     }
@@ -231,7 +237,7 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
                 }
                 is HomeSideEffect.CopyConfigYaml -> {
                     writeClipboardText(effect.yaml)
-                    snackbarScope.launch { snackbarHostState.showSnackbar("Connectivity settings copied") }
+                    snackbarScope.launch { snackbarHostState.showSnackbar(l10nConnectivitySettingsCopied) }
                 }
                 is HomeSideEffect.ShowMessage -> snackbarScope.launch { snackbarHostState.showSnackbar(effect.message) }
             }

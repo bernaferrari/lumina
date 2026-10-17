@@ -35,6 +35,14 @@ internal fun CompanionArrangeControls(
     latestInvoke: (DesktopCompanionAction) -> Unit,
     applyGestureResult: (CompanionWindowGestureResult) -> Unit,
 ) {
+    val l10nUnavailableHostTileReorder = stringResource(Res.string.session_unavailable_host_tile_reorder_dispatch_is)
+    val l10nUnavailableHostTileResize = stringResource(Res.string.session_unavailable_host_tile_resize_dispatch_is)
+    val l10nUnavailableHostWindowState = stringResource(Res.string.session_unavailable_host_window_state_dispatch_is)
+    val l10nHoldTheFocusedTile = stringResource(Res.string.session_hold_the_focused_tile_and_release)
+    val l10nTileReorderUnavailableThis = stringResource(Res.string.session_tile_reorder_unavailable_this_host_has)
+    val l10nWindow = stringResource(Res.string.session_window)
+    val l10nHoldTheFocusedTile2 = stringResource(Res.string.session_hold_the_focused_tile_s_corner)
+    val l10nTileResizeUnavailableThis = stringResource(Res.string.session_tile_resize_unavailable_this_host_has)
     val scheme = MaterialTheme.colorScheme
     val localizedDoneArranging = stringResource(Res.string.ui_done_arranging_a1016e)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -71,7 +79,7 @@ internal fun CompanionArrangeControls(
                 },
                 enabled = windows.size > 1,
                 modifier = Modifier.heightIn(min = 48.dp).semantics {
-                    if (!canReorder) stateDescription = "Unavailable: host tile reorder dispatch is not advertised."
+                    if (!canReorder) stateDescription = l10nUnavailableHostTileReorder
                 },
             ) { Text(stringResource(Res.string.ui_reorder_tiles_61a380)) }
             OmarchyTextButton(
@@ -81,7 +89,7 @@ internal fun CompanionArrangeControls(
                 },
                 enabled = geometry.isNotEmpty(),
                 modifier = Modifier.heightIn(min = 48.dp).semantics {
-                    if (!canResize) stateDescription = "Unavailable: host tile resize dispatch is not advertised."
+                    if (!canResize) stateDescription = l10nUnavailableHostTileResize
                 },
             ) { Text(stringResource(Res.string.ui_resize_tile_d42cf5)) }
             OmarchyTextButton(
@@ -91,7 +99,7 @@ internal fun CompanionArrangeControls(
                 },
                 enabled = windows.isNotEmpty(),
                 modifier = Modifier.heightIn(min = 48.dp).semantics {
-                    if (!canWindowState) stateDescription = "Unavailable: host window state dispatch is not advertised."
+                    if (!canWindowState) stateDescription = l10nUnavailableHostWindowState
                 },
             ) { Text(stringResource(Res.string.ui_fullscreen_drop_a2db9e)) }
         }
@@ -106,7 +114,7 @@ internal fun CompanionArrangeControls(
                 },
                 enabled = canWindowState,
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics {
-                    if (!canWindowState) stateDescription = "Unavailable: host window state dispatch is not advertised."
+                    if (!canWindowState) stateDescription = l10nUnavailableHostWindowState
                 },
             ) { Text(stringResource(Res.string.companion_remote_pad_fullscreen)) }
             OmarchyTextButton(
@@ -119,7 +127,7 @@ internal fun CompanionArrangeControls(
                 },
                 enabled = canWindowState,
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics {
-                    if (!canWindowState) stateDescription = "Unavailable: host window state dispatch is not advertised."
+                    if (!canWindowState) stateDescription = l10nUnavailableHostWindowState
                 },
             ) { Text(stringResource(Res.string.ui_float_tile_7e132b)) }
         }
@@ -127,20 +135,20 @@ internal fun CompanionArrangeControls(
             COMPANION_ARRANGEMENT_MODE_REORDER -> {
                 Text(
                     if (canReorder) {
-                        "Hold the focused tile and release over another tile, or choose a destination."
+                        l10nHoldTheFocusedTile
                     } else {
-                        "Tile reorder unavailable: this host has no validated Hyprland dispatcher; no keyboard chord was guessed."
+                        l10nTileReorderUnavailableThis
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = if (canReorder) scheme.onSurfaceVariant else scheme.error,
                     modifier = Modifier.semantics {
-                        if (!canReorder) stateDescription = "Unavailable: host tile reorder dispatch is not advertised."
+                        if (!canReorder) stateDescription = l10nUnavailableHostTileReorder
                     },
                 )
                 windows.filter { it.address != focused.address }.forEach { targetWindow ->
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            targetWindow.app.ifBlank { targetWindow.title.ifBlank { "Window" } },
+                            targetWindow.app.ifBlank { targetWindow.title.ifBlank { l10nWindow } },
                             Modifier.weight(1f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -182,14 +190,14 @@ internal fun CompanionArrangeControls(
             COMPANION_ARRANGEMENT_MODE_RESIZE -> {
                 Text(
                     if (canResize) {
-                        "Hold the focused tile’s corner handle and release inside the layout, or use a size button."
+                        l10nHoldTheFocusedTile2
                     } else {
-                        "Tile resize unavailable: this host has no validated Hyprland dispatcher; no keyboard chord was guessed."
+                        l10nTileResizeUnavailableThis
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = if (canResize) scheme.onSurfaceVariant else scheme.error,
                     modifier = Modifier.semantics {
-                        if (!canResize) stateDescription = "Unavailable: host tile resize dispatch is not advertised."
+                        if (!canResize) stateDescription = l10nUnavailableHostTileResize
                     },
                 )
                 val currentWidth = focused.width ?: 0

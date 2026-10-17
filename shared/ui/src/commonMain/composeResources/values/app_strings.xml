@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_couldn_t_open_this_computer_try">Couldn’t open this computer. Try again.</string>
+    <string name="app_connectivity_settings_copied">Connectivity settings copied</string>
+    <string name="app_unlock_lumina">Unlock Lumina</string>
+    <string name="app_pin_must_be_at_least_4">PIN must be at least 4 digits</string>
+    <string name="app_enter_the_pin_again">Enter the PIN again</string>
+    <string name="app_pins_do_not_match">PINs do not match</string>
+    <string name="app_save">Save</string>
+    <string name="app_sunshine_remote_desktop">Sunshine remote desktop</string>
+</resources>

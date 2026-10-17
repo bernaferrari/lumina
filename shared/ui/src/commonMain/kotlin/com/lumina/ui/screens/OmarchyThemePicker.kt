@@ -17,6 +17,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lumina.ui.res.*
+import com.lumina.ui.text.fill
 import com.lumina.ui.theme.OmarchyWebsiteTheme
 import com.lumina.ui.theme.defaultOmarchyWebsiteTheme
 import com.lumina.ui.theme.isAutomaticAppearance
@@ -32,9 +33,11 @@ internal fun OmarchyThemePicker(
     selectedMode: String = "",
     localTheme: OmarchyWebsiteTheme? = rememberLocalOmarchyTheme(),
 ) {
+    val l10nOmarchyThemes = stringResource(Res.string.screens_omarchy_themes)
+    val l10nEachThemeSetsIts = stringResource(Res.string.screens_each_theme_sets_its_own_colors)
     val automatic = isAutomaticAppearance(selectedAccent, selectedMode)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        com.lumina.ui.components.settings.SettingsSectionHeader("Omarchy themes", "Each theme sets its own colors and mode.")
+        com.lumina.ui.components.settings.SettingsSectionHeader(l10nOmarchyThemes, l10nEachThemeSetsIts)
         BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup()) {
             val columns = if (maxWidth >= 560.dp) 3 else 2
             // Automatic leads the grid: it is the default, and on Omarchy it is "my theme".
@@ -73,6 +76,8 @@ internal fun OmarchyThemePicker(
  */
 @Composable
 private fun AutomaticThemePreview(localTheme: OmarchyWebsiteTheme?, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val l10nFollows = stringResource(Res.string.screens_follows)
+    val l10nFollowsLightAndDark = stringResource(Res.string.screens_follows_light_and_dark_mode)
     val localizedCompanionDeckLayoutSelected = stringResource(Res.string.companion_deck_layout_selected)
 
     // On Omarchy this card is the computer's own theme; elsewhere it is the light and
@@ -81,7 +86,7 @@ private fun AutomaticThemePreview(localTheme: OmarchyWebsiteTheme?, selected: Bo
     val ground = faces.first()
     Surface(
         modifier = modifier.selectable(selected, role = Role.RadioButton, onClick = onClick)
-            .semantics { stateDescription = localTheme?.let { "Follows ${it.name}" } ?: "Follows light and dark mode" },
+            .semantics { stateDescription = localTheme?.let { l10nFollows.fill(it.name) } ?: l10nFollowsLightAndDark },
         shape = MaterialTheme.shapes.large,
         color = ground.background,
         contentColor = ground.foreground,

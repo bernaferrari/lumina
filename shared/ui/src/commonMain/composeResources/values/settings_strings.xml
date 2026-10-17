@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_lumina_ids_use_this_server">Lumina IDs use this server.</string>
+    <string name="settings_needed_for_lumina_ids">Needed for Lumina IDs.</string>
+    <string name="settings_enter_an_http_or_https_address">Enter an http:// or https:// address.</string>
+    <string name="settings_couldn_t_reach_this_server">Couldn’t reach this server: %1$s</string>
+    <string name="settings_save">Save</string>
+    <string name="settings_remove">Remove</string>
+    <string name="settings_on">On</string>
+    <string name="settings_off">Off</string>
+    <string name="settings_expanded">Expanded</string>
+    <string name="settings_collapsed">Collapsed</string>
+    <string name="settings_copy">Copy</string>
+    <string name="settings_runtime_health">Runtime health: %1$s</string>
+    <string name="settings_interaction_log">Interaction log: %1$s</string>
+    <string name="settings_light">Light</string>
+    <string name="settings_dark">Dark</string>
+    <string name="settings_auto">Auto</string>
+    <string name="settings_custom_appearance">Custom appearance</string>
+    <string name="settings_choose_a_display_mode_and_accent">Choose a display mode and accent instead of a theme.</string>
+    <string name="settings_selected">Selected</string>
+    <string name="settings_not_selected">Not selected</string>
+    <string name="settings_quic">QUIC</string>
+    <string name="settings_webrtc">WebRTC</string>
+    <string name="settings_moq">MoQ</string>
+    <string name="settings_developer_tools_are_listed_above">Developer tools are listed above.</string>
+    <string name="settings_show_diagnostics_logs_and_experimental_features">Show diagnostics, logs, and experimental features.</string>
+    <string name="settings_addresses_names_and_colors">Addresses, names, and colors.</string>
+    <string name="settings_nothing">Nothing</string>
+    <string name="settings_lock">Lock</string>
+    <string name="settings_sleep">Sleep</string>
+    <string name="settings_shut_down">Shut down</string>
+    <string name="settings_try_each_mode_for_a_few">Try each mode for a few seconds, then keep your favorite.</string>
+    <string name="settings_remove_2">Remove %1$s?</string>
+    <string name="settings_only_these_computers">Only these computers</string>
+    <string name="settings_any_computer">Any computer</string>
+    <string name="settings_lumina_refuses_to_connect_to_computers">Lumina refuses to connect to computers that aren’t on this list.</string>
+    <string name="settings_lumina_connects_to_any_computer_you">Lumina connects to any computer you add. Allow one here and it connects only to the computers on this list.</string>
+    <string name="settings_allow">Allow %1$s</string>
+    <string name="settings_the_computer_you_connected_to_last">The computer you connected to last.</string>
+    <string name="settings_the_computer_you_connected_to_last_2">The computer you connected to last. Others will be refused.</string>
+    <string name="settings_allow_2">Allow</string>
+</resources>

@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.sp
 import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.ui.components.home.OmarchyHomeIcons
 import com.lumina.ui.res.*
+import com.lumina.ui.text.fill
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.stringResource
 
@@ -76,6 +77,13 @@ internal fun CompanionPhoneBar(
     onCycleWindow: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val l10nTapForAllWorkspaces = stringResource(Res.string.session_tap_for_all_workspaces_swipe_to)
+    val l10nNextWorkspace = stringResource(Res.string.session_next_workspace)
+    val l10nPreviousWorkspace = stringResource(Res.string.session_previous_workspace)
+    val l10nOpenWindows = stringResource(Res.string.session_open_windows)
+    val l10nWindows = stringResource(Res.string.session_windows)
+    val l10nNoWindow = stringResource(Res.string.session_no_window)
+    val l10nTapForWindows = stringResource(Res.string.session_tap_for_windows)
     val localizedOmarchyMenu = stringResource(Res.string.ui_omarchy_menu_794f83)
 
     val workspaces = snapshot.workspaces.filter { it.id > 0 }.distinctBy { it.id }.sortedBy { it.id }
@@ -140,13 +148,13 @@ internal fun CompanionPhoneBar(
                         }
                         .semantics {
                             contentDescription = "Workspace ${active?.id ?: ""} of ${workspaces.size}"
-                            stateDescription = "Tap for all workspaces, swipe to switch"
+                            stateDescription = l10nTapForAllWorkspaces
                             customActions = listOf(
-                                CustomAccessibilityAction("Next workspace") {
+                                CustomAccessibilityAction(l10nNextWorkspace) {
                                     step.value(1)
                                     true
                                 },
-                                CustomAccessibilityAction("Previous workspace") {
+                                CustomAccessibilityAction(l10nPreviousWorkspace) {
                                     step.value(-1)
                                     true
                                 },
@@ -175,7 +183,7 @@ internal fun CompanionPhoneBar(
                     ) { _, dx -> travel += dx }
                 }
                 .semantics(mergeDescendants = true) {
-                    contentDescription = focused?.let { "${it.title}, open windows" } ?: "Windows"
+                    contentDescription = focused?.let { l10nOpenWindows.fill(it.title) } ?: l10nWindows
                 },
             verticalArrangement = Arrangement.Center,
         ) {
@@ -186,7 +194,7 @@ internal fun CompanionPhoneBar(
             ) { _ ->
                 Column {
                     Text(
-                        focused?.title?.ifBlank { focused.app } ?: "No window",
+                        focused?.title?.ifBlank { focused.app } ?: l10nNoWindow,
                         style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium),
                         color = fg,
                         maxLines = 1,
@@ -196,7 +204,7 @@ internal fun CompanionPhoneBar(
                     Text(
                         listOfNotNull(focused?.app?.takeIf { it.isNotBlank() }, "$count on this workspace".takeIf { count > 1 })
                             .joinToString(" · ")
-                            .ifBlank { "Tap for windows" },
+                            .ifBlank { l10nTapForWindows },
                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                         color = fg.copy(alpha = 0.6f),
                         maxLines = 1,
@@ -273,12 +281,13 @@ private fun WorkspaceCell(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
+    val l10nWorkspace = stringResource(Res.string.session_workspace)
     Box(
         modifier
             .size(44.dp)
             .semantics {
                 selected = active
-                contentDescription = "Workspace $label"
+                contentDescription = l10nWorkspace.fill(label)
             }
             .background(if (active) accent else Color.Transparent, RoundedCornerShape(4.dp))
             .border(1.dp, if (active) accent else fg.copy(alpha = 0.25f), RoundedCornerShape(4.dp))

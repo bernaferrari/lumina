@@ -32,6 +32,7 @@ import com.lumina.ui.components.OmarchyDropdownMenuItem
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.render.SunshineVideoSurface
 import com.lumina.ui.res.*
+import com.lumina.ui.text.fill
 import org.jetbrains.compose.resources.stringResource
 
 /** A persistent desktop viewport. Enlarging never removes the remote below it. */
@@ -63,6 +64,24 @@ internal fun CompanionPreviewViewport(
     onLiveTransform: (SunshineViewportTransform) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val l10nYourComputer = stringResource(Res.string.session_your_computer)
+    val l10nPreparingLiveScreen = stringResource(Res.string.session_preparing_live_screen)
+    val l10nConnectingToSunshine = stringResource(Res.string.session_connecting_to_sunshine)
+    val l10nStillPreviewOf = stringResource(Res.string.session_still_preview_of)
+    val l10nLoadingPreview = stringResource(Res.string.session_loading_preview)
+    val l10nControlsWithoutVideo = stringResource(Res.string.session_controls_without_video)
+    val l10nPreviewUnavailableMoreRefresh = stringResource(Res.string.session_preview_unavailable_more_refresh_preview)
+    val l10nNoWindowPreview = stringResource(Res.string.session_no_window_preview)
+    val l10nLive = stringResource(Res.string.session_live)
+    val l10nConnecting = stringResource(Res.string.session_connecting)
+    val l10nStop = stringResource(Res.string.session_stop)
+    val l10nGoLive = stringResource(Res.string.session_go_live)
+    val l10nSmallerPreview = stringResource(Res.string.session_smaller_preview)
+    val l10nLargerPreview = stringResource(Res.string.session_larger_preview)
+    val l10nLuminaWillCreateA = stringResource(Res.string.session_lumina_will_create_a_pin_and)
+    val l10nEnterThisPinIn = stringResource(Res.string.session_enter_this_pin_in_sunshine_at)
+    val l10nPairing = stringResource(Res.string.session_pairing)
+    val l10nBeginPairing = stringResource(Res.string.session_begin_pairing)
     val localizedPreviewOptions = stringResource(Res.string.ui_preview_options_25285f)
 
     val colors = MaterialTheme.colorScheme
@@ -77,7 +96,7 @@ internal fun CompanionPreviewViewport(
     )
     var previewOptions by remember { mutableStateOf(false) }
     var pairingDialog by rememberSaveable { mutableStateOf(false) }
-    val pairingHost = sunshineHost?.let(::displaySunshineHost) ?: "your computer"
+    val pairingHost = sunshineHost?.let(::displaySunshineHost) ?: l10nYourComputer
     LaunchedEffect(sunshineIdentityAvailable) {
         if (sunshineIdentityAvailable) pairingDialog = false
     }
@@ -132,9 +151,9 @@ internal fun CompanionPreviewViewport(
                         if (sunshineState.phase ==
                             SunshineStreamPhase.WAITING_FOR_SURFACE
                         ) {
-                            "Preparing live screen…"
+                            l10nPreparingLiveScreen
                         } else {
-                            "Connecting to Sunshine…"
+                            l10nConnectingToSunshine
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.onSurface,
@@ -144,7 +163,7 @@ internal fun CompanionPreviewViewport(
             } else if (current && image != null) {
                 Image(
                     image,
-                    "Still preview of ${focused.app}",
+                    l10nStillPreviewOf.fill(focused.app),
                     contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxSize().pointerInput(expanded, focused.address) {
                         if (expanded) {
@@ -169,10 +188,10 @@ internal fun CompanionPreviewViewport(
                     Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Monitor, null, Modifier.size(24.dp), tint = colors.primary)
                     Text(
                         when {
-                            loading -> "Loading preview…"
-                            !available -> "Controls without video"
-                            error != null -> "Preview unavailable · More → Refresh preview"
-                            else -> "No window preview"
+                            loading -> l10nLoadingPreview
+                            !available -> l10nControlsWithoutVideo
+                            error != null -> l10nPreviewUnavailableMoreRefresh
+                            else -> l10nNoWindowPreview
                         },
                         style = MaterialTheme.typography.bodySmall,
                     )
@@ -194,7 +213,7 @@ internal fun CompanionPreviewViewport(
                     ) {
                     }
                     Text(
-                        if (streaming) "Live" else "Connecting…",
+                        if (streaming) l10nLive else l10nConnecting,
                         style = MaterialTheme.typography.labelSmall,
                         color = colors.onSurfaceVariant,
                     )
@@ -225,7 +244,7 @@ internal fun CompanionPreviewViewport(
                         Modifier.size(18.dp),
                     )
                     Spacer(Modifier.width(4.dp))
-                    Text(if (live) "Stop" else "Go live", style = MaterialTheme.typography.labelMedium)
+                    Text(if (live) l10nStop else l10nGoLive, style = MaterialTheme.typography.labelMedium)
                 }
             } else {
                 OmarchyTextButton(onClick = {
@@ -253,7 +272,7 @@ internal fun CompanionPreviewViewport(
                         }
                         if (!inputEnabled) {
                             OmarchyDropdownMenuItem(
-                                text = { Text(if (expanded) "Smaller preview" else "Larger preview") },
+                                text = { Text(if (expanded) l10nSmallerPreview else l10nLargerPreview) },
                                 onClick = {
                                     previewOptions = false
                                     onExpand()
@@ -321,9 +340,9 @@ internal fun CompanionPreviewViewport(
                         if (sunshinePairingPin ==
                             null
                         ) {
-                            "Lumina will create a PIN and begin pairing. Enter it in Sunshine at https://$pairingHost:47990."
+                            l10nLuminaWillCreateA.fill(pairingHost)
                         } else {
-                            "Enter this PIN in Sunshine at https://$pairingHost:47990."
+                            l10nEnterThisPinIn.fill(pairingHost)
                         },
                     )
                     sunshinePairingPin?.let { Text(it, style = MaterialTheme.typography.displaySmall, color = colors.primary) }
@@ -332,7 +351,7 @@ internal fun CompanionPreviewViewport(
             },
             confirmButton = {
                 OmarchyTextButton(onClick = onBeginSunshinePairing, enabled = !sunshinePairing && sunshinePairingPin == null) {
-                    Text(if (sunshinePairing) "Pairing…" else "Begin pairing")
+                    Text(if (sunshinePairing) l10nPairing else l10nBeginPairing)
                 }
             },
             dismissButton = {

@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.sp
 import com.lumina.domain.model.ConnectionStatus
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.res.*
+import com.lumina.ui.text.fill
 import org.jetbrains.compose.resources.stringResource
 
 /** A connection has no desktop controls until there is a session to control. */
@@ -30,6 +31,14 @@ internal fun SessionConnectionStage(
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val l10nWaitingForSignIn = stringResource(Res.string.session_waiting_for_sign_in)
+    val l10nReconnecting = stringResource(Res.string.session_reconnecting)
+    val l10nSessionEnded = stringResource(Res.string.session_session_ended)
+    val l10nConnecting = stringResource(Res.string.session_connecting)
+    val l10nReturnToYourComputers = stringResource(Res.string.session_return_to_your_computers_to_connect)
+    val l10nYourDesktopWillAppear = stringResource(Res.string.session_your_desktop_will_appear_here_when)
+    val l10nBackToComputers = stringResource(Res.string.session_back_to_computers)
+    val l10nCancelConnection = stringResource(Res.string.session_cancel_connection)
     Box(modifier, contentAlignment = Alignment.Center) {
         Column(
             Modifier.widthIn(max = 360.dp).padding(24.dp).semantics { liveRegion = LiveRegionMode.Polite },
@@ -44,10 +53,10 @@ internal fun SessionConnectionStage(
             )
             Text(
                 when {
-                    awaitingAuthentication -> "Waiting for sign-in"
-                    status == ConnectionStatus.RECONNECTING -> "Reconnecting…"
-                    status == ConnectionStatus.DISCONNECTED -> "Session ended"
-                    else -> "Connecting…"
+                    awaitingAuthentication -> l10nWaitingForSignIn
+                    status == ConnectionStatus.RECONNECTING -> l10nReconnecting
+                    status == ConnectionStatus.DISCONNECTED -> l10nSessionEnded
+                    else -> l10nConnecting
                 },
                 style = MaterialTheme.typography.titleMedium,
                 textAlign = TextAlign.Center,
@@ -57,9 +66,9 @@ internal fun SessionConnectionStage(
                     if (status ==
                         ConnectionStatus.DISCONNECTED
                     ) {
-                        "Return to your computers to connect again."
+                        l10nReturnToYourComputers
                     } else {
-                        "Your desktop will appear here when it’s ready."
+                        l10nYourDesktopWillAppear
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -73,9 +82,9 @@ internal fun SessionConnectionStage(
                         if (status ==
                             ConnectionStatus.DISCONNECTED
                         ) {
-                            "Back to computers"
+                            l10nBackToComputers
                         } else {
-                            "Cancel connection"
+                            l10nCancelConnection
                         },
                     )
                 }
@@ -102,6 +111,16 @@ internal fun SessionConnectDialog(
     onAsk: (() -> Unit)? = null,
     onCancelAsk: () -> Unit = {},
 ) {
+    val l10nScreenSharingUnavailable = stringResource(Res.string.session_screen_sharing_unavailable)
+    val l10nPairWithThisComputer = stringResource(Res.string.session_pair_with_this_computer_first)
+    val l10nStartingScreenSharing = stringResource(Res.string.session_starting_screen_sharing)
+    val l10nSecuringTheConnection = stringResource(Res.string.session_securing_the_connection)
+    val l10nReconnecting = stringResource(Res.string.session_reconnecting)
+    val l10nConnecting = stringResource(Res.string.session_connecting)
+    val l10nCheckThatTheComputer = stringResource(Res.string.session_check_that_the_computer_is_awake)
+    val l10nConnectedWaitingForThe = stringResource(Res.string.session_connected_waiting_for_the_computer_s)
+    val l10nStillTryingCheckThe = stringResource(Res.string.session_still_trying_check_the_address_and)
+    val l10nReaching = stringResource(Res.string.session_reaching)
     val failed = status == ConnectionStatus.ERROR
     // Not an error so much as a first step: say what to do, and don't offer a retry that can't work.
     val unpaired = failed && errorMessage == com.lumina.ui.viewmodel.NOT_PAIRED_MESSAGE
@@ -162,24 +181,24 @@ internal fun SessionConnectDialog(
             )
             Text(
                 when {
-                    pictureUnavailable -> "Screen sharing unavailable"
-                    unpaired -> "Pair with this computer first"
+                    pictureUnavailable -> l10nScreenSharingUnavailable
+                    unpaired -> l10nPairWithThisComputer
                     failed -> stringResource(Res.string.access_could_not_connect)
-                    waitingForPicture -> "Starting screen sharing…"
-                    status == ConnectionStatus.NEGOTIATING -> "Securing the connection…"
-                    status == ConnectionStatus.RECONNECTING -> "Reconnecting…"
-                    else -> "Connecting…"
+                    waitingForPicture -> l10nStartingScreenSharing
+                    status == ConnectionStatus.NEGOTIATING -> l10nSecuringTheConnection
+                    status == ConnectionStatus.RECONNECTING -> l10nReconnecting
+                    else -> l10nConnecting
                 },
                 style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp, letterSpacing = 0.sp),
                 textAlign = TextAlign.Center,
             )
             Text(
                 when {
-                    failed -> errorMessage ?: "Check that the computer is awake and sharing is on."
-                    waitingForPicture -> "Connected. Waiting for the computer’s screen."
-                    slow -> "Still trying. Check the address, and that the computer is on and sharing."
+                    failed -> errorMessage ?: l10nCheckThatTheComputer
+                    waitingForPicture -> l10nConnectedWaitingForThe
+                    slow -> l10nStillTryingCheckThe
                     pathLabel != null -> pathLabel
-                    else -> "Reaching $title…"
+                    else -> l10nReaching.fill(title)
                 },
                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, letterSpacing = 0.sp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -205,6 +224,8 @@ private fun AskToConnectDialog(
     onCancelAsk: () -> Unit,
     onBack: () -> Unit,
 ) {
+    val l10nAskAgain = stringResource(Res.string.session_ask_again)
+    val l10nAskToConnect = stringResource(Res.string.session_ask_to_connect)
     val waiting = access != null && access.error == null
     val refused = access?.error != null
     // A typed address isn't a name; say "the computer" rather than "Waiting for 192.168.0.169:4435".
@@ -228,7 +249,7 @@ private fun AskToConnectDialog(
                 } else {
                     OmarchyTextButton(onClick = onBack) { Text(stringResource(Res.string.ab_back_cd)) }
                     com.lumina.ui.components.OmarchyButton(onClick = onAsk, modifier = Modifier.heightIn(min = 40.dp)) {
-                        Text(if (refused) "Ask again" else "Ask to connect")
+                        Text(if (refused) l10nAskAgain else l10nAskToConnect)
                     }
                 }
             }

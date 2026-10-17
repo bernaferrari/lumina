@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="screens_options_for">Options for %1$s</string>
+    <string name="screens_done">Done</string>
+    <string name="screens_couldn_t_open_received_files_check">Couldn’t open received files. Check your file manager and try again.</string>
+    <string name="screens_remove">Remove %1$s?</string>
+    <string name="screens_remove_2">Remove</string>
+    <string name="screens_connect_to">Connect to %1$s?</string>
+    <string name="screens_connect">Connect</string>
+    <string name="screens_copied">Copied</string>
+    <string name="screens_invitation_link_copied">Invitation link copied</string>
+    <string name="screens_vnc">VNC · %1$s:%2$s</string>
+    <string name="screens_rdp">RDP · %1$s:%2$s</string>
+    <string name="screens_omarchy_themes">Omarchy themes</string>
+    <string name="screens_each_theme_sets_its_own_colors">Each theme sets its own colors and mode.</string>
+    <string name="screens_follows">Follows %1$s</string>
+    <string name="screens_follows_light_and_dark_mode">Follows light and dark mode</string>
+    <string name="screens_finish_the_update_in_lumina_before">Finish the update in Lumina before connecting.</string>
+    <string name="screens_couldn_t_receive_the_computer_s">Couldn’t receive the computer’s screen. Try again.</string>
+    <string name="screens_connect_with_the_native_engine_to">Connect with the native engine to compare modes.</string>
+    <string name="screens_control_access_is_needed_to_compare">Control access is needed to compare modes.</string>
+    <string name="screens_update_lumina_on_your_computer_to">Update Lumina on your computer to compare modes.</string>
+    <string name="screens_hide_performance_graphs">Hide performance graphs</string>
+    <string name="screens_show_performance_graphs">Show performance graphs</string>
+    <string name="screens_back">Back</string>
+    <string name="screens_back_to_settings">Back to settings</string>
+</resources>

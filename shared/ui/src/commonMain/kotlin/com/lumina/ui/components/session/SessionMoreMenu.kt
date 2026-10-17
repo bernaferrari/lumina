@@ -32,6 +32,7 @@ import com.lumina.ui.components.OmarchyDropdownMenu
 import com.lumina.ui.components.OmarchyDropdownMenuItem
 import com.lumina.ui.components.home.OmarchyHomeIcons
 import com.lumina.ui.res.*
+import com.lumina.ui.text.fill
 import org.jetbrains.compose.resources.stringResource
 
 internal data class SessionMenuAction(
@@ -58,6 +59,7 @@ internal fun SessionMoreMenu(
     modifier: Modifier = Modifier,
     content: @Composable (open: () -> Unit) -> Unit,
 ) {
+    val l10nBackToSessionMenu = stringResource(Res.string.session_back_to_session_menu)
     var expanded by remember { mutableStateOf(false) }
     var section by remember { mutableStateOf<String?>(null) }
     val menuFocus = remember { FocusRequester() }
@@ -126,7 +128,7 @@ internal fun SessionMoreMenu(
             OmarchyDropdownMenuItem(
                 text = { Text(group.title, color = MaterialTheme.colorScheme.primary) },
                 leadingIcon = { Icon(OmarchyHomeIcons.Back, null, Modifier.size(20.dp)) },
-                modifier = Modifier.semantics { stateDescription = "Back to session menu" },
+                modifier = Modifier.semantics { stateDescription = l10nBackToSessionMenu },
                 onClick = { section = null },
             )
             HorizontalDivider()
@@ -145,6 +147,7 @@ private fun SessionMenuActionRow(
     /** Submenu rows line their text up with the section title above them. */
     indent: Boolean = false,
 ) {
+    val l10nUnavailable = stringResource(Res.string.session_unavailable)
     val tint = if (destructive) MaterialTheme.colorScheme.error else androidx.compose.ui.graphics.Color.Unspecified
     OmarchyDropdownMenuItem(
         text = {
@@ -160,7 +163,7 @@ private fun SessionMenuActionRow(
             ?: if (indent) ({ androidx.compose.foundation.layout.Spacer(Modifier.size(20.dp)) }) else null,
         modifier = (action.id?.let { Modifier.testTag(it) } ?: Modifier).semantics {
             action.selected?.let { selected = it }
-            action.unavailableReason?.let { stateDescription = "Unavailable: $it" }
+            action.unavailableReason?.let { stateDescription = l10nUnavailable.fill(it) }
         },
         trailingIcon = {
             if (action.selected == true) Icon(OmarchyHomeIcons.Check, null, Modifier.size(20.dp))

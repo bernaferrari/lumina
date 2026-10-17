@@ -101,6 +101,12 @@ internal fun SessionHeaderBar(
     onToggleFullscreen: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    val l10nSignInRequired = stringResource(Res.string.session_sign_in_required)
+    val l10nConnectionDetails = stringResource(Res.string.session_connection_details)
+    val l10nHideControlDeck = stringResource(Res.string.session_hide_control_deck)
+    val l10nShowControlDeck = stringResource(Res.string.session_show_control_deck)
+    val l10nExitFullScreenCtrl = stringResource(Res.string.session_exit_full_screen_ctrl_alt_enter)
+    val l10nFullScreenCtrlAlt = stringResource(Res.string.session_full_screen_ctrl_alt_enter)
     val colors = MaterialTheme.colorScheme
     val connected = connectionStatus == ConnectionStatus.CONNECTED
     // A slim edge-to-edge bar, like a window title bar: identity on the left, tools on the right.
@@ -133,7 +139,7 @@ internal fun SessionHeaderBar(
                     ),
                 )
                 Text(
-                    text = if (awaitingAuthentication) "Sign-in required" else pathLabel ?: sessionStatusHint(connectionStatus),
+                    text = if (awaitingAuthentication) l10nSignInRequired else pathLabel ?: sessionStatusHint(connectionStatus),
                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, lineHeight = 14.sp),
                     color = colors.onSurfaceVariant,
                     maxLines = 1,
@@ -145,12 +151,12 @@ internal fun SessionHeaderBar(
             tools()
             Box(Modifier.padding(horizontal = 6.dp).size(width = 1.dp, height = 20.dp).background(colors.outlineVariant))
         }
-        SessionHeaderIcon(com.lumina.ui.components.home.OmarchyHomeIcons.Info, "Connection details", onConnectionDetails)
+        SessionHeaderIcon(com.lumina.ui.components.home.OmarchyHomeIcons.Info, l10nConnectionDetails, onConnectionDetails)
         if (connected) {
             if (companionAvailable) {
                 SessionHeaderIcon(
                     com.lumina.ui.components.home.OmarchyHomeIcons.Grid,
-                    if (companionDeckVisible) "Hide control deck" else "Show control deck",
+                    if (companionDeckVisible) l10nHideControlDeck else l10nShowControlDeck,
                     onToggleCompanionDeck,
                     selected = companionDeckVisible,
                 )
@@ -163,7 +169,7 @@ internal fun SessionHeaderBar(
                     } else {
                         com.lumina.ui.components.home.OmarchyHomeIcons.Fullscreen
                     },
-                    if (fullscreen) "Exit full screen · Ctrl+Alt+Enter" else "Full screen · Ctrl+Alt+Enter",
+                    if (fullscreen) l10nExitFullScreenCtrl else l10nFullScreenCtrlAlt,
                     onToggleFullscreen,
                 )
             } else {
@@ -264,6 +270,10 @@ internal fun SessionFloatingToolbar(
     placement: com.lumina.ui.components.SessionToolbarPlacement = com.lumina.ui.components.SessionToolbarPlacement.Dock,
     modifier: Modifier = Modifier,
 ) {
+    val l10nSessionIsNotConnected = stringResource(Res.string.session_session_is_not_connected)
+    val l10nAScreenshotIsAlready = stringResource(Res.string.session_a_screenshot_is_already_being_captured)
+    val l10nOnScreenKeyboardIs = stringResource(Res.string.session_on_screen_keyboard_is_unavailable_on)
+    val l10nTouchBarIsUnavailable = stringResource(Res.string.session_touch_bar_is_unavailable_for_this)
     val connection by viewModel.connectionState.collectAsState()
     val input by viewModel.inputState.collectAsState()
     val display by viewModel.displayState.collectAsState()
@@ -285,8 +295,8 @@ internal fun SessionFloatingToolbar(
         SessionPermissionPolicy.checkInput(input.permissions),
     )
     val screenshotReason = when {
-        !connected -> "Session is not connected."
-        media.screenshotBusy -> "A screenshot is already being captured."
+        !connected -> l10nSessionIsNotConnected
+        media.screenshotBusy -> l10nAScreenshotIsAlready
         else -> null
     }
     val keyboardSupported = prefersOnScreenKeyboard
@@ -355,7 +365,7 @@ internal fun SessionFloatingToolbar(
             },
             keyboardSupported = keyboardSupported,
             keyboardEnabled = keyboardEnabled,
-            keyboardDisabledReason = inputReason ?: "On-screen keyboard is unavailable on this device.",
+            keyboardDisabledReason = inputReason ?: l10nOnScreenKeyboardIs,
             touchBarSupported = connection.macVncTarget,
             touchBarVisible = input.touchBarSheetVisible,
             onToggleTouchBar =
@@ -365,7 +375,7 @@ internal fun SessionFloatingToolbar(
                 null
             },
             touchBarEnabled = touchBarEnabled,
-            touchBarDisabledReason = inputReason ?: "Touch Bar is unavailable for this session.",
+            touchBarDisabledReason = inputReason ?: l10nTouchBarIsUnavailable,
             onChat = { viewModel.toggleChat() },
             chatVisible = tools.chatVisible,
             onScreenshot = { viewModel.takeScreenshot() },
@@ -485,6 +495,11 @@ internal fun SessionFileTransfers(
     folderSaveSupported: Boolean = false,
     onRetrySavingDownloads: (() -> Unit)? = null,
 ) {
+    val l10nOpenRemoteFiles = stringResource(Res.string.session_open_remote_files)
+    val l10nTryAgain = stringResource(Res.string.session_try_again_2)
+    val l10nPreparing = stringResource(Res.string.session_preparing)
+    val l10nSaveFolder = stringResource(Res.string.session_save_folder)
+    val l10nSaveFile = stringResource(Res.string.session_save_file)
     LazyColumn(Modifier.widthIn(max = 640.dp).fillMaxWidth().heightIn(max = 240.dp)) {
         if (onShowReceivedFiles != null &&
             transfers.fileTransfers.any {
@@ -552,9 +567,9 @@ internal fun SessionFileTransfers(
                                 if (transfer.itemKind ==
                                     com.lumina.engine.protocol.TransferItemKind.Folder
                                 ) {
-                                    "Open remote files"
+                                    l10nOpenRemoteFiles
                                 } else {
-                                    "Try again"
+                                    l10nTryAgain
                                 },
                             )
                         }
@@ -575,11 +590,11 @@ internal fun SessionFileTransfers(
                         ) {
                             Text(
                                 if (preparing) {
-                                    "Preparing…"
+                                    l10nPreparing
                                 } else if (folder) {
-                                    "Save folder…"
+                                    l10nSaveFolder
                                 } else {
-                                    "Save file…"
+                                    l10nSaveFile
                                 },
                             )
                         }

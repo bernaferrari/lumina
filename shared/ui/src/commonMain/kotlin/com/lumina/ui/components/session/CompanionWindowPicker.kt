@@ -31,6 +31,7 @@ import com.lumina.ui.components.LuminaSearchField
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.platform.reducedMotionRequested
 import com.lumina.ui.res.*
+import com.lumina.ui.text.fill
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
@@ -72,6 +73,17 @@ internal fun CompanionWindowPicker(
     pinned: Boolean = false,
     onPinToggle: (() -> Unit)? = null,
 ) {
+    val l10nTheComputerCanT = stringResource(Res.string.session_the_computer_can_t_do_that)
+    val l10nFullscreenAndFloatWork = stringResource(Res.string.session_fullscreen_and_float_work_on_the)
+    val l10nTheComputerDidnT = stringResource(Res.string.session_the_computer_didn_t_apply_that)
+    val l10nThereSNoWorkspace = stringResource(Res.string.session_there_s_no_workspace)
+    val l10nWaitingForTheComputer = stringResource(Res.string.session_waiting_for_the_computer)
+    val l10nSpaceMove = stringResource(Res.string.session_space_move)
+    val l10n19Send = stringResource(Res.string.session_1_9_send)
+    val l10nFFullTFloat = stringResource(Res.string.session_f_full_t_float)
+    val l10nUnpinWindowsPanel = stringResource(Res.string.session_unpin_windows_panel)
+    val l10nPinWindowsPanelTo = stringResource(Res.string.session_pin_windows_panel_to_left)
+    val l10nDropToMoveIt = stringResource(Res.string.session_drop_to_move_it_here)
     val fineWindowGone = stringResource(Res.string.fine_window_gone)
     val fineControlsUnavailable = stringResource(Res.string.fine_controls_unavailable)
     val fineUnconfirmed = stringResource(Res.string.fine_unconfirmed)
@@ -125,7 +137,7 @@ internal fun CompanionWindowPicker(
     fun commit(address: String, target: WindowDropTarget) {
         val action = windowArrangeAction(latestSnapshot, latestEnabled, address, target)
         if (action == null) {
-            arrangeFeedback = "The computer can’t do that right now"
+            arrangeFeedback = l10nTheComputerCanT
             return
         }
         val source = latestSnapshot.windows.firstOrNull { it.address == address }
@@ -137,7 +149,7 @@ internal fun CompanionWindowPicker(
     fun windowState(address: String, type: String): Boolean {
         val action = companionWindowStateAction(latestSnapshot, latestEnabled, type, address)?.scopedTo(latestSnapshot)
         if (action == null) {
-            arrangeFeedback = "Fullscreen and float work on the current workspace"
+            arrangeFeedback = l10nFullscreenAndFloatWork
         } else {
             arrangeFeedback = null
             latestInvoke(action)
@@ -156,7 +168,7 @@ internal fun CompanionWindowPicker(
         delay(PENDING_ARRANGEMENT_TIMEOUT_MILLIS)
         if (arrange.pending != null) {
             arrange.pending = null
-            arrangeFeedback = "The computer didn’t apply that change"
+            arrangeFeedback = l10nTheComputerDidnT
         }
     }
     // Hold a dragged window near the list's edge and the list scrolls to reach the rest.
@@ -229,7 +241,7 @@ internal fun CompanionWindowPicker(
                     if (window.workspaceId != number && latestSnapshot.workspaces.any { it.id == number }) {
                         commit(window.address, target)
                     } else if (window.workspaceId != number) {
-                        arrangeFeedback = "There’s no workspace $number"
+                        arrangeFeedback = l10nThereSNoWorkspace.fill(number)
                     }
                 }
                 true
@@ -255,11 +267,11 @@ internal fun CompanionWindowPicker(
         lifted != null -> windowDropTargetLabel(snapshot, arrange.target, dragging = arrange.dragging) to false
         selectionFeedback != null -> selectionFeedback to true
         arrangeFeedback != null -> arrangeFeedback!! to true
-        arrange.pending != null -> "Waiting for the computer…" to false
+        arrange.pending != null -> l10nWaitingForTheComputer to false
         rowFocused && abilities.any -> buildList {
-            add("Space move")
-            if (abilities.move) add("1–9 send")
-            if (abilities.windowState) add("F full · T float")
+            add(l10nSpaceMove)
+            if (abilities.move) add(l10n19Send)
+            if (abilities.windowState) add(l10nFFullTFloat)
         }.joinToString(" · ") to false
         else -> null
     }
@@ -285,7 +297,7 @@ internal fun CompanionWindowPicker(
                     IconButton(onClick = onPinToggle) {
                         Icon(
                             with(com.lumina.ui.components.home.OmarchyHomeIcons) { if (pinned) PinFilled else Pin },
-                            if (pinned) "Unpin Windows panel" else "Pin Windows panel to left",
+                            if (pinned) l10nUnpinWindowsPanel else l10nPinWindowsPanelTo,
                             // Upright and solid when pinned, tilted outline when loose: the usual pin convention.
                             Modifier.size(18.dp).rotate(if (pinned) 0f else 45f),
                             tint = if (pinned) colors.primary else colors.onSurfaceVariant,
@@ -419,7 +431,7 @@ internal fun CompanionWindowPicker(
                         // The workspace exists; it just has nothing in it (RVW-S).
                         item(key = "workspace-empty:${group.workspaceId}") {
                             Text(
-                                if (moveTarget) "Drop to move it here" else fineWorkspaceEmpty,
+                                if (moveTarget) l10nDropToMoveIt else fineWorkspaceEmpty,
                                 Modifier.fillMaxWidth()
                                     .windowArrangeRegion(arrange, "workspace-empty:${group.workspaceId}", group.workspaceId, null)
                                     .background(if (moveTarget) colors.primary.copy(alpha = 0.06f) else colors.surface)

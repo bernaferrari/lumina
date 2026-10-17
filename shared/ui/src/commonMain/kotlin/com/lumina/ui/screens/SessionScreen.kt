@@ -106,6 +106,13 @@ fun SessionScreen(
     onConnected: () -> Unit = {},
     viewModel: SessionViewModel = koinInject(),
 ) {
+    val l10nFinishTheUpdateIn = stringResource(Res.string.screens_finish_the_update_in_lumina_before)
+    val l10nCouldnTReceiveThe = stringResource(Res.string.screens_couldn_t_receive_the_computer_s)
+    val l10nConnectWithTheNative = stringResource(Res.string.screens_connect_with_the_native_engine_to)
+    val l10nControlAccessIsNeeded = stringResource(Res.string.screens_control_access_is_needed_to_compare)
+    val l10nUpdateLuminaOnYour = stringResource(Res.string.screens_update_lumina_on_your_computer_to)
+    val l10nHidePerformanceGraphs = stringResource(Res.string.screens_hide_performance_graphs)
+    val l10nShowPerformanceGraphs = stringResource(Res.string.screens_show_performance_graphs)
     val connection by viewModel.connectionState.collectAsState()
     val input by viewModel.inputState.collectAsState()
     val display by viewModel.displayState.collectAsState()
@@ -244,7 +251,7 @@ fun SessionScreen(
     LaunchedEffect(hostId) {
         val updateLease = com.lumina.ui.platform.acquireUpdateSession()
         if (updateLease == null) {
-            snackbarHostState.showSnackbar("Finish the update in Lumina before connecting.")
+            snackbarHostState.showSnackbar(l10nFinishTheUpdateIn)
             onDisconnect()
             return@LaunchedEffect
         }
@@ -366,7 +373,7 @@ fun SessionScreen(
         // Retry/disconnect clear frameFlow. Check its current value too, so an older Compose
         // size observation cannot establish a replacement connection after that clear.
         pictureAvailable = nativePictureSize != null && viewModel.frameFlow.value != null,
-        pictureError = video.nativeVideoError ?: if (videoStalled) "Couldn’t receive the computer’s screen. Try again." else null,
+        pictureError = video.nativeVideoError ?: if (videoStalled) l10nCouldnTReceiveThe else null,
         onCancel = { viewModel.disconnect() },
         onRetry = { viewModel.retryConnect() },
         onReady = onConnected,
@@ -591,10 +598,10 @@ fun SessionScreen(
                                     comparisonOpen = true
                                 },
                                 performanceUnavailableReason = when {
-                                    !connection.nativeVideoSession -> "Connect with the native engine to compare modes."
-                                    !sessionInputAvailable -> "Control access is needed to compare modes."
+                                    !connection.nativeVideoSession -> l10nConnectWithTheNative
+                                    !sessionInputAvailable -> l10nControlAccessIsNeeded
                                     companion.companionSnapshot?.streamPerformance == null ->
-                                        "Update Lumina on your computer to compare modes."
+                                        l10nUpdateLuminaOnYour
                                     else -> null
                                 },
                             )
@@ -642,7 +649,7 @@ fun SessionScreen(
                                         IconButton(onClick = { performanceGraphsVisible = !performanceGraphsVisible }) {
                                             Icon(
                                                 com.lumina.ui.components.home.OmarchyHomeIcons.Performance,
-                                                if (performanceGraphsVisible) "Hide performance graphs" else "Show performance graphs",
+                                                if (performanceGraphsVisible) l10nHidePerformanceGraphs else l10nShowPerformanceGraphs,
                                                 Modifier.size(19.dp),
                                                 tint = if (performanceGraphsVisible) {
                                                     MaterialTheme.colorScheme.primary

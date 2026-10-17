@@ -23,19 +23,21 @@ fun LuminaTouchBarSheet(
     onSendSpecialKey: (RemoteSpecialKey) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val l10nSystem = stringResource(Res.string.common_system)
+    val l10nFunctionKeys = stringResource(Res.string.common_function_keys)
     if (!visible) return
 
     LuminaToolSheet(title = stringResource(Res.string.ui_touch_bar_32a915), onDismiss = onDismiss, modifier = modifier) {
         LuminaDialogText(stringResource(Res.string.ui_brightness_volume_media_and_function_keys_for_th_2db3ba))
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            LuminaSectionLabel("System")
+            LuminaSectionLabel(l10nSystem)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 TouchBarChip(touchBarEscapeKey, onSendSpecialKey)
                 touchBarMediaKeys.forEach { key -> TouchBarChip(key, onSendSpecialKey) }
             }
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            LuminaSectionLabel("Function keys")
+            LuminaSectionLabel(l10nFunctionKeys)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 touchBarFunctionKeys.forEach { key -> TouchBarChip(key, onSendSpecialKey) }
             }

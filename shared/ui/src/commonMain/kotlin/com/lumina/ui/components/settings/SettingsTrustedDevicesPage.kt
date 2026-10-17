@@ -22,6 +22,7 @@ import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.components.home.OmarchyHomeIcons
 import com.lumina.ui.res.*
 import com.lumina.ui.security.TrustedDeviceRemovalPolicy
+import com.lumina.ui.text.fill
 import com.lumina.ui.viewmodel.HomeSettingsState
 import org.jetbrains.compose.resources.stringResource
 
@@ -33,6 +34,15 @@ internal fun SettingsTrustedDevicesPage(
     onTrustLastConnectedHost: () -> Unit,
     onRemoveTrustedHost: (String) -> Unit,
 ) {
+    val l10nRemove = stringResource(Res.string.settings_remove_2)
+    val l10nOnlyTheseComputers = stringResource(Res.string.settings_only_these_computers)
+    val l10nAnyComputer = stringResource(Res.string.settings_any_computer)
+    val l10nLuminaRefusesToConnect = stringResource(Res.string.settings_lumina_refuses_to_connect_to_computers)
+    val l10nLuminaConnectsToAny = stringResource(Res.string.settings_lumina_connects_to_any_computer_you)
+    val l10nAllow = stringResource(Res.string.settings_allow)
+    val l10nTheComputerYouConnected = stringResource(Res.string.settings_the_computer_you_connected_to_last)
+    val l10nTheComputerYouConnected2 = stringResource(Res.string.settings_the_computer_you_connected_to_last_2)
+    val l10nAllow2 = stringResource(Res.string.settings_allow_2)
     var pendingRemoval by remember { mutableStateOf<String?>(null) }
     val lastHost = settings.lastConnectedHostId?.trim()?.takeIf { it.isNotEmpty() }
     val lastHostIsTrusted = lastHost != null && settings.trustedHosts.any { it.equals(lastHost, ignoreCase = true) }
@@ -44,7 +54,7 @@ internal fun SettingsTrustedDevicesPage(
         LuminaExpressiveDialog(
             visible = true,
             onDismiss = { pendingRemoval = null },
-            title = "Remove ${nameOf(hostId)}?",
+            title = l10nRemove.fill(nameOf(hostId)),
             confirmLabel = stringResource(Res.string.remove),
             destructive = true,
             onConfirm = {
@@ -62,11 +72,11 @@ internal fun SettingsTrustedDevicesPage(
 
     val restricted = settings.trustedHosts.isNotEmpty()
     SettingsSectionHeader(
-        title = if (restricted) "Only these computers" else "Any computer",
+        title = if (restricted) l10nOnlyTheseComputers else l10nAnyComputer,
         subtitle = if (restricted) {
-            "Lumina refuses to connect to computers that aren’t on this list."
+            l10nLuminaRefusesToConnect
         } else {
-            "Lumina connects to any computer you add. Allow one here and it connects only to the computers on this list."
+            l10nLuminaConnectsToAny
         },
     )
     if (restricted) {
@@ -107,15 +117,15 @@ internal fun SettingsTrustedDevicesPage(
 
     if (lastHost != null && !lastHostIsTrusted) {
         SettingsActionRow(
-            title = "Allow ${nameOf(lastHost)}",
+            title = l10nAllow.fill(nameOf(lastHost)),
             description = if (restricted) {
-                "The computer you connected to last."
+                l10nTheComputerYouConnected
             } else {
-                "The computer you connected to last. Others will be refused."
+                l10nTheComputerYouConnected2
             },
             onClick = onTrustLastConnectedHost,
             shape = settingsGroupShape(index = 0, count = 1),
-            actionLabel = "Allow",
+            actionLabel = l10nAllow2,
         )
     } else if (lastHost == null && !restricted) {
         SettingsGroupItem {

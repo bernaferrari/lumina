@@ -24,6 +24,7 @@ import com.lumina.ui.components.OmarchyButton
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.components.settings.ConnectedChoiceRow
 import com.lumina.ui.res.*
+import com.lumina.ui.text.fill
 import com.lumina.ui.viewmodel.session.StreamPerformancePhase
 import com.lumina.ui.viewmodel.session.StreamPerformanceState
 import org.jetbrains.compose.resources.stringResource
@@ -38,6 +39,24 @@ internal fun StreamPerformanceComparisonDialog(
     onApply: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val l10nCancelTest = stringResource(Res.string.session_cancel_test)
+    val l10nClose = stringResource(Res.string.session_close)
+    val l10nTestCpuAndGpu = stringResource(Res.string.session_test_cpu_and_gpu_to_compare)
+    val l10nTestCpuToMeasure = stringResource(Res.string.session_test_cpu_to_measure_speed_and)
+    val l10nAboutSeconds = stringResource(Res.string.session_about_seconds)
+    val l10nTestingOf = stringResource(Res.string.session_testing_of)
+    val l10nPreparingTheTest = stringResource(Res.string.session_preparing_the_test)
+    val l10nFinishingTheTest = stringResource(Res.string.session_finishing_the_test)
+    val l10nChooseTheModeYou = stringResource(Res.string.session_choose_the_mode_you_d_like)
+    val l10nApplyingSelectedMode = stringResource(Res.string.session_applying_selected_mode)
+    val l10nModeApplied = stringResource(Res.string.session_mode_applied)
+    val l10nTestCancelled = stringResource(Res.string.session_test_cancelled)
+    val l10nMs = stringResource(Res.string.session_ms)
+    val l10nFps = stringResource(Res.string.session_fps)
+    val l10nMbS = stringResource(Res.string.session_mb_s)
+    val l10nHideDetails = stringResource(Res.string.session_hide_details)
+    val l10nDetails = stringResource(Res.string.session_details)
+    val l10nMbEncoded = stringResource(Res.string.session_mb_encoded)
     var selected by remember(state.results) { mutableStateOf(state.results.firstOrNull { it.error == null }?.mode?.id) }
     var detailsShown by remember { mutableStateOf(false) }
     val restoring = state.phase == StreamPerformancePhase.Restoring
@@ -48,7 +67,7 @@ internal fun StreamPerformanceComparisonDialog(
             OmarchyTextButton(
                 onClick = { if (state.busy) onCancel() else onDismiss() },
                 enabled = !restoring,
-            ) { Text(if (state.busy) "Cancel test" else "Close") }
+            ) { Text(if (state.busy) l10nCancelTest else l10nClose) }
         },
         confirmButton = {
             when (state.phase) {
@@ -71,13 +90,13 @@ internal fun StreamPerformanceComparisonDialog(
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
                     if ("gpu" in advertisedModes) {
-                        "Test CPU and GPU to compare speed and video data."
+                        l10nTestCpuAndGpu
                     } else {
-                        "Test CPU to measure speed and video data."
+                        l10nTestCpuToMeasure
                     },
                 )
                 Text(
-                    "About ${advertisedModes.distinct().size * 6} seconds",
+                    l10nAboutSeconds.fill(advertisedModes.distinct().size * 6),
                     style = MaterialTheme.typography.bodySmall,
                 )
                 if ("gpu" !in advertisedModes) {
@@ -88,14 +107,14 @@ internal fun StreamPerformanceComparisonDialog(
                 }
                 val status = when (state.phase) {
                     StreamPerformancePhase.Running -> state.currentMode?.let {
-                        "Testing ${it.label} · ${state.completed + 1} of ${state.total}"
+                        l10nTestingOf.fill(it.label, state.completed + 1, state.total)
                     }
-                        ?: "Preparing the test…"
-                    StreamPerformancePhase.Restoring -> "Finishing the test…"
-                    StreamPerformancePhase.Ready -> "Choose the mode you’d like to use."
-                    StreamPerformancePhase.Applying -> "Applying selected mode…"
-                    StreamPerformancePhase.Applied -> "${state.appliedMode?.uppercase()} mode applied."
-                    StreamPerformancePhase.Cancelled -> "Test cancelled."
+                        ?: l10nPreparingTheTest
+                    StreamPerformancePhase.Restoring -> l10nFinishingTheTest
+                    StreamPerformancePhase.Ready -> l10nChooseTheModeYou
+                    StreamPerformancePhase.Applying -> l10nApplyingSelectedMode
+                    StreamPerformancePhase.Applied -> l10nModeApplied.fill(state.appliedMode?.uppercase())
+                    StreamPerformancePhase.Cancelled -> l10nTestCancelled
                     else -> null
                 }
                 status?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
@@ -140,11 +159,11 @@ internal fun StreamPerformanceComparisonDialog(
                                     style = MaterialTheme.typography.bodySmall,
                                 )
                             } else {
-                                Text("${comparisonNumber(result.encodeMs ?: 0.0)} ms", Modifier.weight(1f))
-                                Text("${comparisonNumber(result.framesPerSecond ?: 0.0)} fps", Modifier.weight(.95f))
+                                Text(l10nMs.fill(comparisonNumber(result.encodeMs ?: 0.0)), Modifier.weight(1f))
+                                Text(l10nFps.fill(comparisonNumber(result.framesPerSecond ?: 0.0)), Modifier.weight(.95f))
                                 val duration = result.durationSeconds
                                 val videoRate = if (duration != null && duration > 0 && result.videoBytes != null) {
-                                    "${comparisonNumber(result.videoBytes / 1_000_000.0 / duration)} MB/s"
+                                    l10nMbS.fill(comparisonNumber(result.videoBytes / 1_000_000.0 / duration))
                                 } else {
                                     "—"
                                 }
@@ -161,7 +180,7 @@ internal fun StreamPerformanceComparisonDialog(
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                OmarchyTextButton(onClick = { detailsShown = !detailsShown }) { Text(if (detailsShown) "Hide details" else "Details") }
+                OmarchyTextButton(onClick = { detailsShown = !detailsShown }) { Text(if (detailsShown) l10nHideDetails else l10nDetails) }
                 if (detailsShown) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
@@ -182,7 +201,7 @@ internal fun StreamPerformanceComparisonDialog(
                             if (result.error == null && result.durationSeconds != null && result.videoBytes != null) {
                                 Text(
                                     "${result.mode.label}: ${comparisonNumber(result.durationSeconds)} s · " +
-                                        "${comparisonNumber(result.videoBytes / 1_000_000.0)} MB encoded",
+                                        l10nMbEncoded.fill(comparisonNumber(result.videoBytes / 1_000_000.0)),
                                     style = MaterialTheme.typography.bodySmall,
                                 )
                             }

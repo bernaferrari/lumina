@@ -2,6 +2,7 @@ package com.lumina.ui.components.settings
 
 import androidx.compose.runtime.Composable
 import com.lumina.ui.res.*
+import com.lumina.ui.text.fill
 import com.lumina.ui.viewmodel.home.HomeConnectValidation
 import org.jetbrains.compose.resources.stringResource
 
@@ -15,6 +16,12 @@ internal fun ConnectionServerSettings(
     onRemove: () -> Unit,
     relayError: String? = null,
 ) {
+    val l10nLuminaIdsUseThis = stringResource(Res.string.settings_lumina_ids_use_this_server)
+    val l10nNeededForLuminaIds = stringResource(Res.string.settings_needed_for_lumina_ids)
+    val l10nEnterAnHttpOr = stringResource(Res.string.settings_enter_an_http_or_https_address)
+    val l10nCouldnTReachThis = stringResource(Res.string.settings_couldn_t_reach_this_server)
+    val l10nSave = stringResource(Res.string.settings_save)
+    val l10nRemove = stringResource(Res.string.settings_remove)
     val localizedSettingsRelayPlaceholder = stringResource(Res.string.settings_relay_placeholder)
 
     val hasSavedRelay = savedAddress.isNotBlank()
@@ -22,19 +29,19 @@ internal fun ConnectionServerSettings(
     val relayChanged = normalizedRelay != null && normalizedRelay != savedAddress.trimEnd('/')
     SettingsInputRow(
         label = stringResource(Res.string.ui_connection_server_d15504),
-        description = if (hasSavedRelay && !relayChanged) "Lumina IDs use this server." else "Needed for Lumina IDs.",
+        description = if (hasSavedRelay && !relayChanged) l10nLuminaIdsUseThis else l10nNeededForLuminaIds,
         value = address,
         onValueChange = onAddressChanged,
         placeholder = localizedSettingsRelayPlaceholder,
         error = when {
-            address.isNotBlank() && normalizedRelay == null -> "Enter an http:// or https:// address."
-            hasSavedRelay && !relayChanged && relayError != null -> "Couldn’t reach this server: $relayError"
+            address.isNotBlank() && normalizedRelay == null -> l10nEnterAnHttpOr
+            hasSavedRelay && !relayChanged && relayError != null -> l10nCouldnTReachThis.fill(relayError)
             else -> null
         },
         onSubmit = { if (relayChanged) onSave() },
         trailing = when {
-            relayChanged -> ({ SettingsRowAction("Save", onSave) })
-            hasSavedRelay && address.isNotBlank() -> ({ SettingsRowAction("Remove", onRemove, destructive = true) })
+            relayChanged -> ({ SettingsRowAction(l10nSave, onSave) })
+            hasSavedRelay && address.isNotBlank() -> ({ SettingsRowAction(l10nRemove, onRemove, destructive = true) })
             else -> null
         },
     )

@@ -26,6 +26,7 @@ import com.lumina.engine.sunshine.SunshineStreamState
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.platform.prefersOnScreenKeyboard
 import com.lumina.ui.res.*
+import com.lumina.ui.text.fill
 import org.jetbrains.compose.resources.stringResource
 
 /** The deck's top bar: workspaces or the phone bar, the stream sub-state, search, Windows and the ⋯ menu. */
@@ -56,6 +57,13 @@ internal fun SessionDeckHeader(
     onDismiss: () -> Unit,
     moreMenu: @Composable () -> Unit,
 ) {
+    val l10nComputer = stringResource(Res.string.session_computer)
+    val l10nWorkspace = stringResource(Res.string.session_workspace)
+    val l10nWorkspaces = stringResource(Res.string.session_workspaces)
+    val l10nOmarchyMenu = stringResource(Res.string.session_omarchy_menu)
+    val l10nSearchWindowsAndActions = stringResource(Res.string.session_search_windows_and_actions)
+    val l10nWindows = stringResource(Res.string.session_windows)
+    val l10nFullScreen = stringResource(Res.string.session_full_screen)
     var toolPage by toolPageState
     var immersive by immersiveState
     var paletteOpen by paletteOpenState
@@ -95,7 +103,7 @@ internal fun SessionDeckHeader(
                 // headers that have nothing else on the left.
                 if (compactHeader || snapshot == null) {
                     Text(
-                        hostName ?: "Computer",
+                        hostName ?: l10nComputer,
                         Modifier.widthIn(max = if (compactHeader) 120.dp else 180.dp),
                         style = MaterialTheme.typography.titleSmall,
                         maxLines = 1,
@@ -114,12 +122,12 @@ internal fun SessionDeckHeader(
                         val activeWorkspace = snapshot?.workspaces?.firstOrNull { it.active && it.id > 0 }
                         val workspaceLabel = activeWorkspace?.let { workspace ->
                             workspace.name.takeIf { it.isNotBlank() && it != workspace.id.toString() }
-                                ?: "Workspace ${workspace.id}"
-                        } ?: "Workspaces"
+                                ?: l10nWorkspace.fill(workspace.id)
+                        } ?: l10nWorkspaces
                         IconButton(onClick = { openToolSection("menu") }) {
                             Icon(
                                 com.lumina.ui.components.home.OmarchyHomeIcons.Apps,
-                                "Omarchy menu",
+                                l10nOmarchyMenu,
                                 Modifier.size(18.dp),
                                 tint = accent,
                             )
@@ -204,7 +212,7 @@ internal fun SessionDeckHeader(
                 IconButton(onClick = { paletteOpen = true }) {
                     Icon(
                         com.lumina.ui.components.home.OmarchyHomeIcons.Search,
-                        "Search windows and actions",
+                        l10nSearchWindowsAndActions,
                         Modifier.size(20.dp),
                         tint = fg,
                     )
@@ -217,7 +225,7 @@ internal fun SessionDeckHeader(
                 IconButton(onClick = openWindows, modifier = Modifier.testTag("session-windows")) {
                     Icon(
                         com.lumina.ui.components.home.OmarchyHomeIcons.Grid,
-                        "Windows",
+                        l10nWindows,
                         Modifier.size(20.dp),
                         tint = fg,
                     )
@@ -248,7 +256,7 @@ internal fun SessionDeckHeader(
                 IconButton(onClick = { immersive = true }) {
                     Icon(
                         com.lumina.ui.components.home.OmarchyHomeIcons.Fullscreen,
-                        "Full screen",
+                        l10nFullScreen,
                         Modifier.size(20.dp),
                         tint = fg,
                     )
@@ -303,6 +311,15 @@ internal fun SessionDeckMoreMenu(
     onDisconnect: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val l10nPerformanceGraphs = stringResource(Res.string.session_performance_graphs)
+    val l10nTurnVideoOff = stringResource(Res.string.session_turn_video_off)
+    val l10nTurnVideoOn = stringResource(Res.string.session_turn_video_on)
+    val l10nMuteComputerAudio = stringResource(Res.string.session_mute_computer_audio)
+    val l10nPlayComputerAudio = stringResource(Res.string.session_play_computer_audio)
+    val l10nMakeAScreenFor = stringResource(Res.string.session_make_a_screen_for_this_device)
+    val l10nBackToTheComputer = stringResource(Res.string.session_back_to_the_computer_s_screen)
+    val l10nFileTransferIsDisabled = stringResource(Res.string.session_file_transfer_is_disabled)
+    val l10nMode = stringResource(Res.string.session_mode)
     var immersive by immersiveState
     var paletteOpen by paletteOpenState
     var notificationsOpen by notificationsOpenState
@@ -316,7 +333,7 @@ internal fun SessionDeckMoreMenu(
         onPerformanceGraphsChange?.let { change ->
             add(
                 SessionMenuAction(
-                    "Performance graphs",
+                    l10nPerformanceGraphs,
                     selected = performanceGraphsVisible,
                     id = "session-performance-toggle",
                     onClick = { change(!performanceGraphsVisible) },
@@ -350,7 +367,7 @@ internal fun SessionDeckMoreMenu(
         )
         add(
             SessionMenuAction(
-                label = if (videoEnabled) "Turn video off" else "Turn video on",
+                label = if (videoEnabled) l10nTurnVideoOff else l10nTurnVideoOn,
                 id = "session-video-toggle",
                 enabled = nativeVideo?.let {
                     it.connected && !it.changing
@@ -362,9 +379,9 @@ internal fun SessionDeckMoreMenu(
             add(
                 SessionMenuAction(
                     label = if (nativeVideo.audioEnabled) {
-                        "Mute computer audio"
+                        l10nMuteComputerAudio
                     } else {
-                        "Play computer audio"
+                        l10nPlayComputerAudio
                     },
                     enabled = nativeVideo.connected && videoEnabled,
                     onClick = nativeVideo.onToggleAudio,
@@ -377,9 +394,9 @@ internal fun SessionDeckMoreMenu(
                     label = if (snapshot.virtualDisplay ==
                         null
                     ) {
-                        "Make a screen for this device"
+                        l10nMakeAScreenFor
                     } else {
-                        "Back to the computer’s screen"
+                        l10nBackToTheComputer
                     },
                     onClick = {
                         val action = if (snapshot.virtualDisplay == null) {
@@ -394,7 +411,7 @@ internal fun SessionDeckMoreMenu(
         }
     }
     val sendImageReason = when {
-        !fileTransferEnabled -> fileTransferUnavailableReason ?: "File transfer is disabled."
+        !fileTransferEnabled -> fileTransferUnavailableReason ?: l10nFileTransferIsDisabled
         else -> null
     }
     val captureActions = listOf(
@@ -420,7 +437,7 @@ internal fun SessionDeckMoreMenu(
         val remoteFileReason = if (fileTransferEnabled) {
             null
         } else {
-            fileTransferUnavailableReason ?: "File transfer is disabled."
+            fileTransferUnavailableReason ?: l10nFileTransferIsDisabled
         }
         onSendFile?.let { send ->
             add(
@@ -477,7 +494,7 @@ internal fun SessionDeckMoreMenu(
                         com.lumina.ui.components.home.OmarchyHomeIcons.Pointer,
                         SunshinePointerMode.entries.map { mode ->
                             SessionMenuAction(
-                                "${mode.name} mode",
+                                l10nMode.fill(mode.name),
                                 selected =
                                 selectedPointerMode == mode,
                             ) {

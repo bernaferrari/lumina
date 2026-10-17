@@ -32,6 +32,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lumina.ui.res.*
+import com.lumina.ui.text.fill
 import org.jetbrains.compose.resources.stringResource
 
 /** "482913076" → "482 913 076", the way the ID is read aloud. */
@@ -58,6 +59,11 @@ fun LuminaInvitationSheet(
     deviceId: String? = null,
     password: String? = null,
 ) {
+    val l10nLuminaIdNpassword = stringResource(Res.string.common_lumina_id_npassword)
+    val l10nCopyId = stringResource(Res.string.common_copy_id)
+    val l10nCopyIdAndPassword = stringResource(Res.string.common_copy_id_and_password)
+    val l10nId = stringResource(Res.string.common_id)
+    val l10nQrCode = stringResource(Res.string.common_qr_code)
     if (!visible) return
     val link = webUrl ?: url
     val hasId = !deviceId.isNullOrBlank()
@@ -74,10 +80,10 @@ fun LuminaInvitationSheet(
             ) {
                 when {
                     !showLink && idText != null -> OmarchyButton(
-                        onClick = { onCopy(if (password.isNullOrBlank()) idText else "Lumina ID: $idText\nPassword: $password") },
+                        onClick = { onCopy(if (password.isNullOrBlank()) idText else l10nLuminaIdNpassword.fill(idText, password)) },
                         modifier = Modifier.heightIn(min = 48.dp),
                         shape = RoundedCornerShape(4.dp),
-                    ) { Text(if (password.isNullOrBlank()) "Copy ID" else "Copy ID and password") }
+                    ) { Text(if (password.isNullOrBlank()) l10nCopyId else l10nCopyIdAndPassword) }
                     // One link: the web link opens Lumina where it's installed and the browser app where it isn't.
                     showLink && link != null -> OmarchyButton(
                         onClick = { onCopy(link) },
@@ -97,8 +103,8 @@ fun LuminaInvitationSheet(
     ) {
         if (hasId) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                InviteTab("ID", selected = !showLink) { showLink = false }
-                InviteTab("QR code", selected = showLink) { showLink = true }
+                InviteTab(l10nId, selected = !showLink) { showLink = false }
+                InviteTab(l10nQrCode, selected = showLink) { showLink = true }
             }
         }
         if (!showLink && idText != null) {

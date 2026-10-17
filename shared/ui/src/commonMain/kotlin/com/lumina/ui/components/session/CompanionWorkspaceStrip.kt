@@ -61,6 +61,7 @@ internal fun CompanionWorkspaceStrip(
     /** Opens the host's Omarchy menu; leads the strip as the menu button leads Waybar. */
     onMenu: (() -> Unit)? = null,
 ) {
+    val l10nOmarchyMenu = stringResource(Res.string.session_omarchy_menu)
     val workspaces = snapshot?.workspaces.orEmpty().filter { it.id > 0 }.distinctBy { it.id }.sortedBy { it.id }
     if (workspaces.isEmpty()) return
     Row(
@@ -69,7 +70,7 @@ internal fun CompanionWorkspaceStrip(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (onMenu != null && snapshot?.menu?.isNotEmpty() == true) {
-            LuminaTooltip("Omarchy menu") { MenuCell(enabled, touch, onMenu) }
+            LuminaTooltip(l10nOmarchyMenu) { MenuCell(enabled, touch, onMenu) }
             // Waybar keeps a little air between the menu and the workspaces.
             Box(Modifier.size(if (touch) 4.dp else 2.dp))
         }
@@ -93,6 +94,9 @@ private fun WorkspaceCell(
     touch: Boolean,
     onClick: () -> Unit,
 ) {
+    val l10nCurrent = stringResource(Res.string.session_current)
+    val l10nHasWindows = stringResource(Res.string.session_has_windows)
+    val l10nEmpty = stringResource(Res.string.session_empty)
     val colors = MaterialTheme.colorScheme
     val fill by animateColorAsState(if (active) colors.primary else colors.surfaceContainerHigh.copy(alpha = 0f), tween(160))
     val ink by animateColorAsState(
@@ -111,11 +115,11 @@ private fun WorkspaceCell(
             .semantics {
                 contentDescription = label
                 stateDescription = if (active) {
-                    "Current"
+                    l10nCurrent
                 } else if (occupied) {
-                    "Has windows"
+                    l10nHasWindows
                 } else {
-                    "Empty"
+                    l10nEmpty
                 }
             }
             .padding(horizontal = 8.dp),

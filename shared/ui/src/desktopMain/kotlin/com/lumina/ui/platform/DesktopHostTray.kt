@@ -16,10 +16,26 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.ApplicationScope
 import androidx.compose.ui.window.Tray
 import androidx.compose.ui.window.rememberTrayState
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.platform_lumina
+import com.lumina.ui.res.platform_lumina_sharing_screen
+import com.lumina.ui.res.platform_open_lumina
+import com.lumina.ui.res.platform_quit
+import com.lumina.ui.res.platform_sharing_screen
+import com.lumina.ui.res.platform_start_sharing
+import com.lumina.ui.res.platform_stop_sharing
+import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.skia.Image
 
 @Composable
 fun ApplicationScope.DesktopHostTray(onOpenApp: () -> Unit, onQuit: () -> Unit) {
+    val l10nLuminaSharingScreen = stringResource(Res.string.platform_lumina_sharing_screen)
+    val l10nLumina = stringResource(Res.string.platform_lumina)
+    val l10nSharingScreen = stringResource(Res.string.platform_sharing_screen)
+    val l10nStopSharing = stringResource(Res.string.platform_stop_sharing)
+    val l10nStartSharing = stringResource(Res.string.platform_start_sharing)
+    val l10nOpenLumina = stringResource(Res.string.platform_open_lumina)
+    val l10nQuit = stringResource(Res.string.platform_quit)
     val running by DesktopHostLauncher.current.isRunning.collectAsState()
     val trayState = rememberTrayState()
     val icon = if (System.getProperty("os.name").orEmpty().contains("mac", ignoreCase = true)) {
@@ -31,32 +47,32 @@ fun ApplicationScope.DesktopHostTray(onOpenApp: () -> Unit, onQuit: () -> Unit) 
     Tray(
         icon = icon,
         state = trayState,
-        tooltip = if (running) "Lumina — sharing screen" else "Lumina",
+        tooltip = if (running) l10nLuminaSharingScreen else l10nLumina,
         menu = {
             if (running) {
                 Item(
-                    text = "Sharing screen",
+                    text = l10nSharingScreen,
                     enabled = false,
                     onClick = {},
                 )
                 Item(
-                    text = "Stop sharing",
+                    text = l10nStopSharing,
                     onClick = { DesktopHostLauncher.current.stop() },
                 )
             } else {
                 Item(
-                    text = "Start sharing…",
+                    text = l10nStartSharing,
                     onClick = { DesktopHostSharingUi.openOnboarding() },
                 )
             }
             Separator()
             Item(
-                text = "Open Lumina",
+                text = l10nOpenLumina,
                 onClick = onOpenApp,
             )
             Separator()
             Item(
-                text = "Quit",
+                text = l10nQuit,
                 onClick = onQuit,
             )
         },

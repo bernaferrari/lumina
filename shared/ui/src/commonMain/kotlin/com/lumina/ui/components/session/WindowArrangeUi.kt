@@ -61,6 +61,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.lumina.engine.protocol.DesktopCompanionWindow
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.session_tile
+import com.lumina.ui.res.session_window
+import com.lumina.ui.text.fill
+import org.jetbrains.compose.resources.stringResource
 import kotlin.math.roundToInt
 
 /**
@@ -206,6 +211,7 @@ internal fun Modifier.windowDragSource(
 /** The lifted window, following the pointer above the list. */
 @Composable
 internal fun WindowDragGhost(controller: WindowArrangeController, window: DesktopCompanionWindow, reducedMotion: Boolean) {
+    val l10nWindow = stringResource(Res.string.session_window)
     val colors = MaterialTheme.colorScheme
     val lift by animateFloatAsState(
         if (controller.dragging) 1f else 0f,
@@ -233,7 +239,7 @@ internal fun WindowDragGhost(controller: WindowArrangeController, window: Deskto
     ) {
         WindowAppGlyph(window, 18.dp, colors.primary)
         Text(
-            window.title.ifBlank { window.app.ifBlank { "Window" } },
+            window.title.ifBlank { window.app.ifBlank { l10nWindow } },
             Modifier.weight(1f),
             style = MaterialTheme.typography.bodySmall,
             color = colors.onSurface,
@@ -342,6 +348,7 @@ private fun MiniMapTile(
     onFocus: () -> Unit,
     dragSource: @Composable Modifier.(String) -> Modifier,
 ) {
+    val l10nTile = stringResource(Res.string.session_tile)
     val colors = MaterialTheme.colorScheme
     val motion = if (reducedMotion) tween<Dp>(0) else spring(stiffness = Spring.StiffnessMediumLow)
     val ax by animateDpAsState(x, motion)
@@ -379,7 +386,7 @@ private fun MiniMapTile(
             .hoverable(interaction)
             .dragSource(window.address)
             .clickable(enabled = enabled, role = Role.Button, onClick = onFocus)
-            .semantics { contentDescription = "${window.title.ifBlank { window.app }} tile" },
+            .semantics { contentDescription = l10nTile.fill(window.title.ifBlank { window.app }) },
         contentAlignment = Alignment.Center,
     ) {
         val glyph = minOf(aw, ah) - 8.dp

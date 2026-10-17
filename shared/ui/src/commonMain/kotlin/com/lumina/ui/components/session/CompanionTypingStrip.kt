@@ -64,6 +64,10 @@ internal fun CompanionTypingStrip(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val l10nEsc = stringResource(Res.string.session_esc)
+    val l10nTab = stringResource(Res.string.session_tab)
+    val l10nUseThePhoneS = stringResource(Res.string.session_use_the_phone_s_keyboard)
+    val l10nUseLuminaSKeyboard = stringResource(Res.string.session_use_lumina_s_keyboard)
     val localizedCompanionPointerTrackpad = stringResource(Res.string.companion_pointer_trackpad)
     val localizedHideKeyboard = stringResource(Res.string.ui_hide_keyboard_a4f903)
 
@@ -131,8 +135,8 @@ internal fun CompanionTypingStrip(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    StripKey("Esc", enabled) { key(KEY_ESCAPE) }
-                    StripKey("Tab", enabled) { key(KEY_TAB) }
+                    StripKey(l10nEsc, enabled) { key(KEY_ESCAPE) }
+                    StripKey(l10nTab, enabled) { key(KEY_TAB) }
                     // Lumina's keyboard has Ctrl, Super and Alt on its bottom row; the phone's doesn't.
                     if (!luminaKeys) {
                         listOf(
@@ -152,7 +156,7 @@ internal fun CompanionTypingStrip(
                 IconButton(onClick = { luminaKeys = !luminaKeys }) {
                     Icon(
                         if (luminaKeys) OmarchyHomeIcons.Keyboard else OmarchyHomeIcons.Grid,
-                        if (luminaKeys) "Use the phone’s keyboard" else "Use Lumina’s keyboard",
+                        if (luminaKeys) l10nUseThePhoneS else l10nUseLuminaSKeyboard,
                         Modifier.size(20.dp),
                     )
                 }

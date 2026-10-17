@@ -51,6 +51,7 @@ import com.lumina.engine.protocol.DesktopCompanionAction
 import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.engine.protocol.DesktopCompanionWindow
 import com.lumina.ui.res.*
+import com.lumina.ui.text.fill
 import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.roundToInt
@@ -345,6 +346,10 @@ internal fun WindowLiftOverlay(
     zones: LiftZones,
     modifier: Modifier = Modifier,
 ) {
+    val l10nReleaseToClose = stringResource(Res.string.session_release_to_close)
+    val l10nClose = stringResource(Res.string.session_close)
+    val l10nSwap = stringResource(Res.string.session_swap)
+    val l10nMoveTo = stringResource(Res.string.session_move_to)
     val colors = MaterialTheme.colorScheme
     val density = LocalDensity.current
     AnimatedVisibility(state.lifting, modifier.fillMaxSize(), enter = fadeIn(), exit = fadeOut()) {
@@ -434,7 +439,7 @@ internal fun WindowLiftOverlay(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        if (hot) "Release to close" else "Close",
+                        if (hot) l10nReleaseToClose else l10nClose,
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                         color = if (hot) colors.onError else Color.White,
                     )
@@ -443,10 +448,10 @@ internal fun WindowLiftOverlay(
 
             // What letting go would do, on the window itself.
             val label = when (target) {
-                is LiftTarget.Swap -> "Swap"
-                is LiftTarget.Workspace -> "Move to ${workspaceLabel(snapshot, target.id)}"
+                is LiftTarget.Swap -> l10nSwap
+                is LiftTarget.Workspace -> l10nMoveTo.fill(workspaceLabel(snapshot, target.id))
                 is LiftTarget.Resize -> "${target.width} × ${target.height}"
-                LiftTarget.Close -> "Close"
+                LiftTarget.Close -> l10nClose
                 null -> source.title.ifBlank { source.app }
             }
             // On Close the pill says it already.

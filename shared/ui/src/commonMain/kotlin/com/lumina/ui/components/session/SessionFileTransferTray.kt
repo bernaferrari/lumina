@@ -25,6 +25,7 @@ import com.lumina.ui.components.LuminaDialogFrame
 import com.lumina.ui.components.OmarchyOutlinedButton
 import com.lumina.ui.components.home.OmarchyHomeIcons
 import com.lumina.ui.res.*
+import com.lumina.ui.text.fill
 import com.lumina.ui.viewmodel.SessionConnectionState
 import com.lumina.ui.viewmodel.SessionInputState
 import com.lumina.ui.viewmodel.SessionTransferState
@@ -49,6 +50,7 @@ internal fun SessionFileTransferTray(
     onRetrySavingDownloads: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    val l10nFileTransfers = stringResource(Res.string.session_file_transfers)
     val localizedFileTransfers = stringResource(Res.string.ui_file_transfers_f8257d)
 
     if (transfers.fileTransfers.isEmpty()) {
@@ -77,7 +79,7 @@ internal fun SessionFileTransferTray(
             )
             Column(Modifier.weight(1f, fill = false)) {
                 Text(
-                    "File transfers · ${transfers.fileTransfers.size}",
+                    l10nFileTransfers.fill(transfers.fileTransfers.size),
                     style = MaterialTheme.typography.labelMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

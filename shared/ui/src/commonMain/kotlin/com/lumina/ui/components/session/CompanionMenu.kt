@@ -49,6 +49,7 @@ import com.lumina.ui.components.OmarchyAlertDialog
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.platform.LuminaBackHandler
 import com.lumina.ui.res.*
+import com.lumina.ui.text.fill
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
@@ -68,6 +69,14 @@ internal fun CompanionMenu(
     onLoadIcons: CompanionIconLoader? = null,
     onDismiss: () -> Unit,
 ) {
+    val l10nClearMenuSearch = stringResource(Res.string.session_clear_menu_search)
+    val l10nSearchTheOmarchyMenu = stringResource(Res.string.session_search_the_omarchy_menu)
+    val l10nSearch = stringResource(Res.string.session_search)
+    val l10nLoadingAppsAndCommands = stringResource(Res.string.session_loading_apps_and_commands)
+    val l10nNoMenuItemsMatch = stringResource(Res.string.session_no_menu_items_match)
+    val l10nThisHostHasNo = stringResource(Res.string.session_this_host_has_no_menu_items)
+    val l10nBrowse = stringResource(Res.string.session_browse)
+    val l10nRun = stringResource(Res.string.session_run)
     val localizedSearchMenu = stringResource(Res.string.ui_search_menu_13a91d)
 
     var folderId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -127,7 +136,7 @@ internal fun CompanionMenu(
                     Icon(
                         com.lumina.ui.components.home.OmarchyHomeIcons.Back,
                         contentDescription = if (query.isNotEmpty()) {
-                            "Clear menu search"
+                            l10nClearMenuSearch
                         } else {
                             "Back to ${menu.folder(folder.parentId)?.label ?: "Omarchy menu"}"
                         },
@@ -148,7 +157,7 @@ internal fun CompanionMenu(
                 query = query,
                 onQueryChange = { query = it },
                 label = localizedSearchMenu,
-                placeholder = if (folder == null) "Search the Omarchy menu…" else "Search ${folder.label.lowercase()}…",
+                placeholder = if (folder == null) l10nSearchTheOmarchyMenu else l10nSearch.fill(folder.label.lowercase()),
                 onSubmit = { visible.firstOrNull { it.id == highlighted }?.let(::activate) ?: visible.firstOrNull()?.let(::activate) },
                 fieldModifier = Modifier.onPreviewKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -188,9 +197,9 @@ internal fun CompanionMenu(
             if (visible.isEmpty()) {
                 Text(
                     when {
-                        loading && items.isEmpty() -> "Loading apps and commands…"
-                        query.isNotBlank() -> "No menu items match “${query.take(80)}”."
-                        else -> "This host has no menu items available here."
+                        loading && items.isEmpty() -> l10nLoadingAppsAndCommands
+                        query.isNotBlank() -> l10nNoMenuItemsMatch.fill(query.take(80))
+                        else -> l10nThisHostHasNo
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.padding(16.dp).semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite },
@@ -220,7 +229,7 @@ internal fun CompanionMenu(
                             )
                             .background(if (highlighted == item.id) accent.copy(alpha = .12f) else Color.Transparent)
                             .semantics {
-                                contentDescription = if (isFolder) "Browse ${item.label}" else "Run ${item.label}"
+                                contentDescription = if (isFolder) l10nBrowse.fill(item.label) else l10nRun.fill(item.label)
                                 selected = highlighted == item.id
                                 if (operationBlocked) {
                                     stateDescription = companionOperationUnavailableReason(operation)

@@ -9,12 +9,18 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import com.lumina.domain.repository.ConfigRepository
 import com.lumina.ui.config.collectConfigAsState
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.platform_couldn_t_start_screen_sharing
+import com.lumina.ui.res.platform_ios_can_share_your_screen_controlling
 import com.lumina.ui.viewmodel.HomeViewModel
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
 
 @Composable
 fun IosHostSharingOverlay() {
+    val l10nCouldnTStartScreen = stringResource(Res.string.platform_couldn_t_start_screen_sharing)
+    val l10nIosCanShareYour = stringResource(Res.string.platform_ios_can_share_your_screen_controlling)
     val configRepository: ConfigRepository = koinInject()
     val homeViewModel: HomeViewModel = koinInject()
     val homeState by homeViewModel.container.stateFlow.collectAsState()
@@ -36,7 +42,7 @@ fun IosHostSharingOverlay() {
                 homeViewModel.ensureHostReady().getOrThrow()
                 IosHostLauncher.startFromSettings(appConfig.streaming)
                 check(IosHostLauncher.isRunning.value) {
-                    IosHostLauncher.lastError.value ?: "Couldn’t start screen sharing"
+                    IosHostLauncher.lastError.value ?: l10nCouldnTStartScreen
                 }
             }
         },
@@ -44,6 +50,6 @@ fun IosHostSharingOverlay() {
         relayDeviceId = appConfig.connectivity.relayDeviceId,
         relayDevicePassword = appConfig.connectivity.relayDevicePassword,
         isRegisteringRelay = homeState.isRegisteringRelayDevice,
-        remoteControlHint = "iOS can share your screen. Controlling this iPhone from another device is limited by platform policy.",
+        remoteControlHint = l10nIosCanShareYour,
     )
 }

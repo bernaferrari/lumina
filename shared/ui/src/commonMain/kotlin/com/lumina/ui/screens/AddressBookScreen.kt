@@ -58,6 +58,7 @@ import com.lumina.ui.components.OmarchyDropdownMenu
 import com.lumina.ui.components.OmarchyDropdownMenuItem
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.res.*
+import com.lumina.ui.text.fill
 import com.lumina.ui.viewmodel.HomeViewModel
 import com.lumina.ui.viewmodel.friendlyPlatformLabel
 import org.jetbrains.compose.resources.stringResource
@@ -249,6 +250,7 @@ fun AddressBookScreen(onBack: () -> Unit, viewModel: HomeViewModel) {
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun SavedHostRow(host: SavedHost, onConnect: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
+    val l10nOptionsFor = stringResource(Res.string.screens_options_for)
     val accent = host.colorHex?.let(::parseHexColor) ?: MaterialTheme.colorScheme.primary
     var menuOpen by remember { mutableStateOf(false) }
     Surface(
@@ -285,7 +287,7 @@ private fun SavedHostRow(host: SavedHost, onConnect: () -> Unit, onEdit: () -> U
             Box {
                 IconButton(onClick = {
                     menuOpen = true
-                }) { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.More, "Options for ${host.displayName}") }
+                }) { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.More, l10nOptionsFor.fill(host.displayName)) }
                 OmarchyDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                     OmarchyDropdownMenuItem(text = { Text(stringResource(Res.string.ab_edit_title)) }, onClick = {
                         menuOpen = false

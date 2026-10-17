@@ -18,9 +18,10 @@ internal fun VncMachineRow(
     onRemove: () -> Unit,
     desktopLayout: Boolean,
 ) {
+    val l10nVnc = stringResource(Res.string.home_vnc)
     ComputerConnectionRow(
         title = machine.name,
-        badge = "VNC",
+        badge = l10nVnc,
         subtitle = buildString {
             append(machine.hostEndpointId().removePrefix("vnc://"))
             if (machine.useTls) append(" · TLS")
@@ -43,9 +44,10 @@ internal fun RdpMachineRow(
     onRemove: () -> Unit,
     desktopLayout: Boolean,
 ) {
+    val l10nRdp = stringResource(Res.string.home_rdp)
     ComputerConnectionRow(
         title = machine.name,
-        badge = "RDP",
+        badge = l10nRdp,
         subtitle = machine.hostEndpointId().removePrefix("rdp://"),
         onConnect = onConnect,
         onWake = onWake,

@@ -63,6 +63,7 @@ import com.lumina.ui.platform.requestHostOnboarding
 import com.lumina.ui.platform.showReceivedFiles
 import com.lumina.ui.platform.writeClipboardText
 import com.lumina.ui.res.*
+import com.lumina.ui.text.fill
 import com.lumina.ui.viewmodel.HomeViewModel
 import com.lumina.ui.viewmodel.homeComputers
 import com.lumina.ui.viewmodel.isTailnetCandidate
@@ -75,13 +76,14 @@ import org.koin.compose.koinInject
 
 @Composable
 private fun AndroidShareOnboarding(onDismiss: () -> Unit) {
+    val l10nDone = stringResource(Res.string.screens_done)
     val localizedShareThisDevice = stringResource(Res.string.ui_share_this_device_c0377b)
 
     LuminaExpressiveDialog(
         visible = true,
         onDismiss = onDismiss,
         title = localizedShareThisDevice,
-        confirmLabel = "Done",
+        confirmLabel = l10nDone,
         onConfirm = onDismiss,
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -102,6 +104,15 @@ fun HomeScreen(
     previewStore: com.lumina.ui.preview.HostPreviewStore = koinInject(),
     receivedFilesHistory: ReceivedFilesHistory = koinInject(),
 ) {
+    val l10nCouldnTOpenReceived = stringResource(Res.string.screens_couldn_t_open_received_files_check)
+    val l10nRemove = stringResource(Res.string.screens_remove)
+    val l10nRemove2 = stringResource(Res.string.screens_remove_2)
+    val l10nConnectTo = stringResource(Res.string.screens_connect_to)
+    val l10nConnect = stringResource(Res.string.screens_connect)
+    val l10nCopied = stringResource(Res.string.screens_copied)
+    val l10nInvitationLinkCopied = stringResource(Res.string.screens_invitation_link_copied)
+    val l10nVnc = stringResource(Res.string.screens_vnc)
+    val l10nRdp = stringResource(Res.string.screens_rdp)
     val state by viewModel.container.stateFlow.collectAsState()
     val receivedFiles by receivedFilesHistory.entries.collectAsState()
     val exportingReceivedFiles by receivedFilesHistory.exportingTokens.collectAsState()
@@ -142,7 +153,7 @@ fun HomeScreen(
                 {
                     scope.launch {
                         showReceivedFiles().onFailure {
-                            onShowMessage("Couldn’t open received files. Check your file manager and try again.")
+                            onShowMessage(l10nCouldnTOpenReceived)
                         }
                     }
                 }
@@ -296,8 +307,8 @@ fun HomeScreen(
         LuminaExpressiveDialog(
             visible = true,
             onDismiss = { pendingDeleteVncId = null },
-            title = "Remove ${machine.name}?",
-            confirmLabel = "Remove",
+            title = l10nRemove.fill(machine.name),
+            confirmLabel = l10nRemove2,
             destructive = true,
             onConfirm = {
                 viewModel.deleteVncMachine(machine)
@@ -312,8 +323,8 @@ fun HomeScreen(
         LuminaExpressiveDialog(
             visible = true,
             onDismiss = { pendingDeleteRdpId = null },
-            title = "Remove ${machine.name}?",
-            confirmLabel = "Remove",
+            title = l10nRemove.fill(machine.name),
+            confirmLabel = l10nRemove2,
             destructive = true,
             onConfirm = {
                 viewModel.deleteRdpMachine(machine)
@@ -328,8 +339,8 @@ fun HomeScreen(
         LuminaExpressiveDialog(
             visible = true,
             onDismiss = { pendingDeleteHostId = null },
-            title = "Remove ${host.displayName}?",
-            confirmLabel = "Remove",
+            title = l10nRemove.fill(host.displayName),
+            confirmLabel = l10nRemove2,
             destructive = true,
             onConfirm = {
                 viewModel.removeSavedHost(host.id)
@@ -343,8 +354,8 @@ fun HomeScreen(
     state.pendingInvitation?.let { invitation ->
         LuminaExpressiveDialog(
             visible = true,
-            title = "Connect to ${invitation.deviceId}?",
-            confirmLabel = "Connect",
+            title = l10nConnectTo.fill(invitation.deviceId),
+            confirmLabel = l10nConnect,
             onConfirm = { viewModel.acceptPendingInvitation() },
             onDismiss = { viewModel.clearPendingInvitation() },
         ) {
@@ -365,9 +376,9 @@ fun HomeScreen(
                     if (link.startsWith("Lumina ID") ||
                         link.first().isDigit()
                     ) {
-                        "Copied"
+                        l10nCopied
                     } else {
-                        "Invitation link copied"
+                        l10nInvitationLinkCopied
                     },
                 )
             }
@@ -457,14 +468,14 @@ fun HomeScreen(
             ComputerSearchEntry(
                 "vnc:${machine.id}",
                 machine.name,
-                "VNC · ${machine.host}:${machine.port}",
+                l10nVnc.fill(machine.host, machine.port),
                 onConnect = { viewModel.connectToVncMachine(machine) },
             )
         } + state.rdpMachines.map { machine ->
             ComputerSearchEntry(
                 "rdp:${machine.id}",
                 machine.name,
-                "RDP · ${machine.host}:${machine.port}",
+                l10nRdp.fill(machine.host, machine.port),
                 onConnect = { viewModel.connectToRdpMachine(machine) },
             )
         } + homeLauncherActions(

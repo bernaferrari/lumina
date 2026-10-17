@@ -60,6 +60,7 @@ import com.lumina.ui.platform.SessionRecordingLrecReader
 import com.lumina.ui.platform.rememberLuminaSafePadding
 import com.lumina.ui.render.VideoFrameRenderer
 import com.lumina.ui.res.*
+import com.lumina.ui.text.fill
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.stringResource
@@ -138,6 +139,7 @@ fun SessionRecordingPlayer(recordingDir: String, onDismiss: () -> Unit, title: S
 
 @Composable
 private fun PlayerBody(recordingDir: String, frames: List<LrecFrameIndex>, modifier: Modifier = Modifier) {
+    val l10nRecordedFrameOf = stringResource(Res.string.session_recorded_frame_of)
     val renderer = remember { VideoFrameRenderer() }
     var currentIndex by remember(frames) { mutableIntStateOf(0) }
     var isPlaying by remember(frames) { mutableStateOf(false) }
@@ -210,7 +212,7 @@ private fun PlayerBody(recordingDir: String, frames: List<LrecFrameIndex>, modif
                 ) {
                     Image(
                         bitmap = bmp,
-                        contentDescription = "Recorded frame ${currentIndex + 1} of ${frames.size}",
+                        contentDescription = l10nRecordedFrameOf.fill(currentIndex + 1, frames.size),
                         modifier = Modifier.fillMaxWidth(),
                         contentScale = ContentScale.Fit,
                     )
@@ -255,6 +257,8 @@ private fun Controls(
     onTogglePlay: () -> Unit,
     onSpeedChanged: (Float) -> Unit,
 ) {
+    val l10nPause = stringResource(Res.string.session_pause)
+    val l10nPlay = stringResource(Res.string.session_play)
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -302,7 +306,7 @@ private fun Controls(
                         }
                     Icon(
                         imageVector = icon,
-                        contentDescription = if (isPlaying) "Pause" else "Play",
+                        contentDescription = if (isPlaying) l10nPause else l10nPlay,
                         tint = MaterialTheme.colorScheme.onPrimary,
                     )
                 }
@@ -371,6 +375,7 @@ fun SessionRecordingsSheet(
     onPlay: (SessionRecording) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val l10nPlay = stringResource(Res.string.session_play)
     if (!visible) return
     LuminaToolSheet(title = stringResource(Res.string.ui_recordings_38adb0), onDismiss = onDismiss, maxPanelWidth = 480.dp) {
         if (recordings.isEmpty()) {
@@ -386,7 +391,7 @@ fun SessionRecordingsSheet(
                         trailing = {
                             Icon(
                                 com.lumina.ui.components.home.OmarchyHomeIcons.Play,
-                                "Play",
+                                l10nPlay,
                                 Modifier.size(16.dp),
                                 tint = MaterialTheme.colorScheme.primary,
                             )

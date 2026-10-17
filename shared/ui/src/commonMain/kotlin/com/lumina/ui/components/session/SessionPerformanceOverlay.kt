@@ -32,9 +32,28 @@ import com.lumina.engine.protocol.DesktopCompanionStreamPerformance
 import com.lumina.ui.components.OmarchyDropdownMenu
 import com.lumina.ui.components.OmarchyDropdownMenuItem
 import com.lumina.ui.components.home.OmarchyHomeIcons
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.session_about_these_readings
+import com.lumina.ui.res.session_close_performance_graphs
+import com.lumina.ui.res.session_disconnected_readings_paused
+import com.lumina.ui.res.session_display_fps_avg
+import com.lumina.ui.res.session_drag_performance_graphs
+import com.lumina.ui.res.session_encode_queue
+import com.lumina.ui.res.session_fps_and_encoding_time_are_averages
+import com.lumina.ui.res.session_frame_age
+import com.lumina.ui.res.session_last_30_seconds_no_clear_bottleneck
+import com.lumina.ui.res.session_network_round_trip
+import com.lumina.ui.res.session_no_recent_measurements
+import com.lumina.ui.res.session_over_the_last_30_seconds
+import com.lumina.ui.res.session_performance
+import com.lumina.ui.res.session_position_performance_graphs
+import com.lumina.ui.res.session_readings_paused
+import com.lumina.ui.res.session_received_fps_avg
+import com.lumina.ui.text.fill
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.drop
+import org.jetbrains.compose.resources.stringResource
 import kotlin.math.roundToInt
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
@@ -102,6 +121,21 @@ internal fun SessionPerformanceGraphs(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val l10nDragPerformanceGraphs = stringResource(Res.string.session_drag_performance_graphs)
+    val l10nPerformance = stringResource(Res.string.session_performance)
+    val l10nAboutTheseReadings = stringResource(Res.string.session_about_these_readings)
+    val l10nPositionPerformanceGraphs = stringResource(Res.string.session_position_performance_graphs)
+    val l10nClosePerformanceGraphs = stringResource(Res.string.session_close_performance_graphs)
+    val l10nDisplayFpsAvg = stringResource(Res.string.session_display_fps_avg)
+    val l10nReceivedFpsAvg = stringResource(Res.string.session_received_fps_avg)
+    val l10nNetworkRoundTrip = stringResource(Res.string.session_network_round_trip)
+    val l10nFrameAge = stringResource(Res.string.session_frame_age)
+    val l10nEncodeQueue = stringResource(Res.string.session_encode_queue)
+    val l10nDisconnectedReadingsPaused = stringResource(Res.string.session_disconnected_readings_paused)
+    val l10nReadingsPaused = stringResource(Res.string.session_readings_paused)
+    val l10nNoRecentMeasurements = stringResource(Res.string.session_no_recent_measurements)
+    val l10nLast30SecondsNo = stringResource(Res.string.session_last_30_seconds_no_clear_bottleneck)
+    val l10nFpsAndEncodingTime = stringResource(Res.string.session_fps_and_encoding_time_are_averages)
     var placement by remember { mutableStateOf(PerformanceOverlayPlacement.TopRight) }
     var panelSize by remember { mutableStateOf(IntSize.Zero) }
     var dragging by remember { mutableStateOf<IntOffset?>(null) }
@@ -136,7 +170,7 @@ internal fun SessionPerformanceGraphs(
                 Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                     Row(
                         Modifier.weight(1f).heightIn(min = 44.dp)
-                            .semantics { contentDescription = "Drag performance graphs" }
+                            .semantics { contentDescription = l10nDragPerformanceGraphs }
                             .testTag("session-performance-drag")
                             .pointerInput(viewport, panelSize, placement) {
                                 awaitEachGesture {
@@ -168,14 +202,14 @@ internal fun SessionPerformanceGraphs(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Icon(OmarchyHomeIcons.Drag, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("Performance", style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(l10nPerformance, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     IconButton(onClick = { about = !about }) {
-                        Icon(OmarchyHomeIcons.Info, "About these readings", Modifier.size(18.dp))
+                        Icon(OmarchyHomeIcons.Info, l10nAboutTheseReadings, Modifier.size(18.dp))
                     }
                     Box {
                         IconButton(onClick = { positionsOpen = true }) {
-                            Icon(OmarchyHomeIcons.PictureInPicture, "Position performance graphs", Modifier.size(18.dp))
+                            Icon(OmarchyHomeIcons.PictureInPicture, l10nPositionPerformanceGraphs, Modifier.size(18.dp))
                         }
                         OmarchyDropdownMenu(positionsOpen, onDismissRequest = { positionsOpen = false }) {
                             PerformanceOverlayPlacement.entries.forEach { target ->
@@ -192,16 +226,16 @@ internal fun SessionPerformanceGraphs(
                         }
                     }
                     IconButton(onClick = onClose) {
-                        Icon(OmarchyHomeIcons.Close, "Close performance graphs", Modifier.size(18.dp))
+                        Icon(OmarchyHomeIcons.Close, l10nClosePerformanceGraphs, Modifier.size(18.dp))
                     }
                 }
                 PerformanceGraph(
                     if (latest?.presented ==
                         true
                     ) {
-                        "Display FPS · avg"
+                        l10nDisplayFpsAvg
                     } else {
-                        "Received FPS · avg"
+                        l10nReceivedFpsAvg
                     },
                     samples,
                     { it.fps },
@@ -209,23 +243,23 @@ internal fun SessionPerformanceGraphs(
                     60.0,
                     "",
                 )
-                PerformanceGraph("Network round-trip", samples, { it.roundTripMs }, latest?.roundTripMs, 100.0, " ms")
-                PerformanceGraph("Frame age", samples, { it.frameAgeMs }, latest?.frameAgeMs, 100.0, " ms")
+                PerformanceGraph(l10nNetworkRoundTrip, samples, { it.roundTripMs }, latest?.roundTripMs, 100.0, " ms")
+                PerformanceGraph(l10nFrameAge, samples, { it.frameAgeMs }, latest?.frameAgeMs, 100.0, " ms")
                 val encode = performanceMetricValue(latest?.encodeMs, " ms")
                 val queue = latest?.queuedFrames?.let { "$it/${latest.queueCapacity}" } ?: "—"
                 Text(
-                    "Encode $encode · Queue $queue",
+                    l10nEncodeQueue.fill(encode, queue),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 4.dp),
                 )
                 val observation = when {
-                    !connected -> "Disconnected · readings paused"
-                    !active -> "Readings paused"
+                    !connected -> l10nDisconnectedReadingsPaused
+                    !active -> l10nReadingsPaused
                     latest == null || (latest.fps == null && latest.roundTripMs == null && latest.encodeMs == null) ->
-                        "No recent measurements"
+                        l10nNoRecentMeasurements
                     latest.observations().isNotEmpty() -> latest.observations().first()
-                    else -> "Last 30 seconds · no clear bottleneck"
+                    else -> l10nLast30SecondsNo
                 }
                 Text(
                     observation,
@@ -238,7 +272,7 @@ internal fun SessionPerformanceGraphs(
                 )
                 if (about) {
                     Text(
-                        "FPS and encoding time are averages; an unchanged desktop sends fewer frames. Round-trip measures the network. Frame age is the latest video-stage reading and can include clock differences; it isn’t click-to-screen delay. — means no recent measurement. These readings cannot always identify the cause of a slowdown.",
+                        l10nFpsAndEncodingTime,
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(bottom = 8.dp),
                     )
@@ -257,6 +291,7 @@ private fun PerformanceGraph(
     floor: Double,
     suffix: String,
 ) {
+    val l10nOverTheLast30 = stringResource(Res.string.session_over_the_last_30_seconds)
     val colors = MaterialTheme.colorScheme
     Column(Modifier.padding(vertical = 3.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
@@ -267,7 +302,7 @@ private fun PerformanceGraph(
                 modifier = Modifier.widthIn(min = 44.dp),
             )
         }
-        Canvas(Modifier.fillMaxWidth().height(22.dp).semantics { contentDescription = "$label over the last 30 seconds" }) {
+        Canvas(Modifier.fillMaxWidth().height(22.dp).semantics { contentDescription = l10nOverTheLast30.fill(label) }) {
             drawLine(colors.outlineVariant, Offset(0f, size.height), Offset(size.width, size.height), 1f)
             val end = samples.lastOrNull()?.timeMs ?: return@Canvas
             val maximum = maxOf(floor, samples.mapNotNull(value).maxOrNull() ?: floor)

@@ -39,6 +39,28 @@ import com.lumina.ui.components.home.MonoBlock
 import com.lumina.ui.components.home.OmarchyHomeIcons
 import com.lumina.ui.components.home.formatFingerprint
 import com.lumina.ui.components.settings.LuminaSwitch
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.platform_connected
+import com.lumina.ui.res.platform_copy
+import com.lumina.ui.res.platform_devices_connecting_for_the_first_time
+import com.lumina.ui.res.platform_lumina_id
+import com.lumina.ui.res.platform_off
+import com.lumina.ui.res.platform_on
+import com.lumina.ui.res.platform_pair_a_device
+import com.lumina.ui.res.platform_password
+import com.lumina.ui.res.platform_set_up
+import com.lumina.ui.res.platform_share_this_computer
+import com.lumina.ui.res.platform_sharing_is_off
+import com.lumina.ui.res.platform_sharing_is_on
+import com.lumina.ui.res.platform_show_security_code
+import com.lumina.ui.res.platform_start_sharing_2
+import com.lumina.ui.res.platform_starting
+import com.lumina.ui.res.platform_stop_sharing
+import com.lumina.ui.res.platform_stopping
+import com.lumina.ui.res.platform_tailscale
+import com.lumina.ui.res.platform_type_this_id_in_add_computer
+import com.lumina.ui.res.platform_visible_nearby
+import org.jetbrains.compose.resources.stringResource
 
 /**
  * Desktop's sharing panel. It only shows what can be acted on right now:
@@ -64,9 +86,24 @@ internal fun DesktopSharingPanel(
     onCopyCode: () -> Unit,
     onStartStop: () -> Unit,
 ) {
+    val l10nShareThisComputer = stringResource(Res.string.platform_share_this_computer)
+    val l10nStopping = stringResource(Res.string.platform_stopping)
+    val l10nStopSharing = stringResource(Res.string.platform_stop_sharing)
+    val l10nPairADevice = stringResource(Res.string.platform_pair_a_device)
+    val l10nStarting = stringResource(Res.string.platform_starting)
+    val l10nStartSharing = stringResource(Res.string.platform_start_sharing_2)
+    val l10nVisibleNearby = stringResource(Res.string.platform_visible_nearby)
+    val l10nOn = stringResource(Res.string.platform_on)
+    val l10nOff = stringResource(Res.string.platform_off)
+    val l10nTailscale = stringResource(Res.string.platform_tailscale)
+    val l10nCopy = stringResource(Res.string.platform_copy)
+    val l10nConnected = stringResource(Res.string.platform_connected)
+    val l10nSetUp = stringResource(Res.string.platform_set_up)
+    val l10nDevicesConnectingForThe = stringResource(Res.string.platform_devices_connecting_for_the_first_time)
+    val l10nShowSecurityCode = stringResource(Res.string.platform_show_security_code)
     var showFingerprint by remember { mutableStateOf(false) }
     LuminaConnectionDialog(
-        title = "Share this computer",
+        title = l10nShareThisComputer,
         onDismiss = onDismiss,
         busy = busy,
         maxPanelWidth = 460.dp,
@@ -74,23 +111,23 @@ internal fun DesktopSharingPanel(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (running) {
                     OmarchyTextButton(onClick = onStartStop, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text(if (busy) "Stopping…" else "Stop sharing")
+                        Text(if (busy) l10nStopping else l10nStopSharing)
                     }
                     if (onPairDevice != null) {
                         OmarchyButton(onClick = onPairDevice, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
                             Icon(OmarchyHomeIcons.Add, null, Modifier.size(16.dp))
-                            Text("Pair a device", Modifier.padding(start = 8.dp))
+                            Text(l10nPairADevice, Modifier.padding(start = 8.dp))
                         }
                     }
                 } else {
                     if (onPairDevice != null) {
                         OmarchyTextButton(onClick = onPairDevice, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
-                            Text("Pair a device")
+                            Text(l10nPairADevice)
                         }
                     }
                     OmarchyButton(onClick = onStartStop, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
                         Icon(OmarchyHomeIcons.ScreenShare, null, Modifier.size(16.dp))
-                        Text(if (busy) "Starting…" else "Start sharing", Modifier.padding(start = 8.dp))
+                        Text(if (busy) l10nStarting else l10nStartSharing, Modifier.padding(start = 8.dp))
                     }
                 }
             }
@@ -112,34 +149,34 @@ internal fun DesktopSharingPanel(
                     Modifier.fillMaxWidth().heightIn(min = 52.dp)
                         .toggleable(value = nearbyEnabled, enabled = !busy, role = Role.Switch, onValueChange = onNearbyChange)
                         .semantics(mergeDescendants = true) {
-                            contentDescription = "Visible nearby"
-                            stateDescription = if (nearbyEnabled) "On" else "Off"
+                            contentDescription = l10nVisibleNearby
+                            stateDescription = if (nearbyEnabled) l10nOn else l10nOff
                         }
                         .padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    RowLabel("Visible nearby", Modifier.weight(1f))
+                    RowLabel(l10nVisibleNearby, Modifier.weight(1f))
                     LuminaSwitch(checked = nearbyEnabled, enabled = !busy)
                 }
             } else {
-                ValueRow("Visible nearby", if (nearbyEnabled) "On" else "Off")
+                ValueRow(l10nVisibleNearby, if (nearbyEnabled) l10nOn else l10nOff)
             }
             LuminaChoiceDivider()
             when {
-                running && tailscaleAddress != null -> ValueRow("Tailscale", tailscaleAddress, mono = true) {
-                    SmallAction("Copy", onCopyAddress)
+                running && tailscaleAddress != null -> ValueRow(l10nTailscale, tailscaleAddress, mono = true) {
+                    SmallAction(l10nCopy, onCopyAddress)
                 }
-                tailscaleConnected -> ValueRow("Tailscale", "Connected")
-                onSetupTailscale != null -> ValueRow("Tailscale", "Off") { SmallAction("Set up", onSetupTailscale) }
-                else -> ValueRow("Tailscale", "Off")
+                tailscaleConnected -> ValueRow(l10nTailscale, l10nConnected)
+                onSetupTailscale != null -> ValueRow(l10nTailscale, l10nOff) { SmallAction(l10nSetUp, onSetupTailscale) }
+                else -> ValueRow(l10nTailscale, l10nOff)
             }
         }
         if (running && fingerprint != null) {
             if (showFingerprint) {
                 SelectionContainer { MonoBlock(formatFingerprint(fingerprint)) }
-                Note("Devices connecting for the first time show this code. It should match.")
+                Note(l10nDevicesConnectingForThe)
             } else {
-                com.lumina.ui.components.settings.SettingsDisclosure("Show security code", expanded = false) { showFingerprint = true }
+                com.lumina.ui.components.settings.SettingsDisclosure(l10nShowSecurityCode, expanded = false) { showFingerprint = true }
             }
         }
         error?.let {
@@ -157,6 +194,10 @@ internal fun DesktopSharingPanel(
 
 @Composable
 private fun LuminaIdHero(id: String, password: String?, onCopy: () -> Unit) {
+    val l10nLuminaId = stringResource(Res.string.platform_lumina_id)
+    val l10nCopy = stringResource(Res.string.platform_copy)
+    val l10nPassword = stringResource(Res.string.platform_password)
+    val l10nTypeThisIdIn = stringResource(Res.string.platform_type_this_id_in_add_computer)
     Column(
         Modifier
             .fillMaxWidth()
@@ -167,7 +208,7 @@ private fun LuminaIdHero(id: String, password: String?, onCopy: () -> Unit) {
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                SectionLabel("Lumina ID")
+                SectionLabel(l10nLuminaId)
                 SelectionContainer {
                     Text(
                         id,
@@ -179,11 +220,11 @@ private fun LuminaIdHero(id: String, password: String?, onCopy: () -> Unit) {
                     )
                 }
             }
-            SmallAction("Copy", onCopy)
+            SmallAction(l10nCopy, onCopy)
         }
         if (password != null) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                SectionLabel("Password")
+                SectionLabel(l10nPassword)
                 SelectionContainer {
                     Text(
                         password,
@@ -194,12 +235,14 @@ private fun LuminaIdHero(id: String, password: String?, onCopy: () -> Unit) {
                 }
             }
         }
-        Note("Type this ID in Add computer on the other device.")
+        Note(l10nTypeThisIdIn)
     }
 }
 
 @Composable
 private fun SharingStatus(running: Boolean) {
+    val l10nSharingIsOn = stringResource(Res.string.platform_sharing_is_on)
+    val l10nSharingIsOff = stringResource(Res.string.platform_sharing_is_off)
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(
             Modifier.size(10.dp).background(
@@ -208,7 +251,7 @@ private fun SharingStatus(running: Boolean) {
             ),
         )
         Text(
-            if (running) "Sharing is on" else "Sharing is off",
+            if (running) l10nSharingIsOn else l10nSharingIsOff,
             style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp),
         )
     }

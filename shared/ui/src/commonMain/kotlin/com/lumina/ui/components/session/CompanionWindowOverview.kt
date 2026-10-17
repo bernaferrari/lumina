@@ -39,11 +39,32 @@ import com.lumina.ui.components.OmarchyDropdownMenu
 import com.lumina.ui.components.OmarchyDropdownMenuItem
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.res.*
+import com.lumina.ui.text.fill
 import org.jetbrains.compose.resources.stringResource
 
 /** A geometry preview and discrete gestures; no screenshot or continuous input stream is implied. */
 @Composable
 internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled: Boolean, invoke: (DesktopCompanionAction) -> Unit) {
+    val l10nGestureCancelledNoDesktop = stringResource(Res.string.session_gesture_cancelled_no_desktop_change_was)
+    val l10nMoveCancelledReleaseOver = stringResource(Res.string.session_move_cancelled_release_over_a_workspace)
+    val l10nReleaseOverAnotherTile = stringResource(Res.string.session_release_over_another_tile_to_reorder)
+    val l10nReleaseInsideTheLayout = stringResource(Res.string.session_release_inside_the_layout_to_resize)
+    val l10nReleaseInTheCenter = stringResource(Res.string.session_release_in_the_center_target_to)
+    val l10nReleaseOverAWorkspace = stringResource(Res.string.session_release_over_a_workspace_to_move)
+    val l10nViewOnly = stringResource(Res.string.session_view_only)
+    val l10nTapToFocusHold = stringResource(Res.string.session_tap_to_focus_hold_a_tile)
+    val l10nTapToFocusHold2 = stringResource(Res.string.session_tap_to_focus_hold_the_corner)
+    val l10nTapToFocusHold3 = stringResource(Res.string.session_tap_to_focus_hold_a_tile_2)
+    val l10nTapToFocusHold4 = stringResource(Res.string.session_tap_to_focus_hold_to_move)
+    val l10nTapAWindowTo = stringResource(Res.string.session_tap_a_window_to_focus)
+    val l10nMoveWindowToWorkspace = stringResource(Res.string.session_move_window_to_workspace)
+    val l10nReleaseToMoveTo = stringResource(Res.string.session_release_to_move_to_workspace)
+    val l10nMoveCancelledReleaseOver2 = stringResource(Res.string.session_move_cancelled_release_over_a_workspace_2)
+    val l10nMoveKeepsYourCurrent = stringResource(Res.string.session_move_keeps_your_current_workspace_open)
+    val l10nApplication = stringResource(Res.string.session_application)
+    val l10nOfSwipeToSwitch = stringResource(Res.string.session_of_swipe_to_switch)
+    val l10nDropOnAWorkspace = stringResource(Res.string.session_drop_on_a_workspace)
+    val l10nHoldToMove = stringResource(Res.string.session_hold_to_move)
     val localizedWorkspaceLayoutTapAWindowToFocusInArrange =
         stringResource(Res.string.ui_workspace_layout_tap_a_window_to_focus_in_arrange__c06100)
     val localizedMoveFocusedWindowHoldAndDragToAWorkspaceO =
@@ -161,7 +182,7 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                                     if (arrangement.draggingAddress != null) arrangement.moveCancelled = true
                                     arrangement.draggingAddress = null
                                     arrangement.draggingMode = null
-                                    arrangement.gestureStatus = "Gesture cancelled; no desktop change was sent."
+                                    arrangement.gestureStatus = l10nGestureCancelledNoDesktop
                                 },
                                 onDragEnd = {
                                     val address = arrangement.draggingAddress
@@ -245,7 +266,7 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                                                 move(address, target)
                                             } else {
                                                 arrangement.moveCancelled = true
-                                                arrangement.gestureStatus = "Move cancelled; release over a workspace to commit."
+                                                arrangement.gestureStatus = l10nMoveCancelledReleaseOver
                                             }
                                         }
                                     }
@@ -364,25 +385,25 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                 when {
                     arrangement.draggingAddress != null &&
                         arrangement.draggingMode == COMPANION_ARRANGEMENT_MODE_REORDER ->
-                        "Release over another tile to reorder; outside cancels"
+                        l10nReleaseOverAnotherTile
                     arrangement.draggingAddress != null &&
                         arrangement.draggingMode == COMPANION_ARRANGEMENT_MODE_RESIZE ->
-                        "Release inside the layout to resize; outside cancels"
+                        l10nReleaseInsideTheLayout
                     arrangement.draggingAddress != null &&
                         arrangement.draggingMode == COMPANION_ARRANGEMENT_MODE_FULLSCREEN ->
-                        "Release in the center target to fullscreen; outside cancels"
-                    arrangement.draggingAddress != null -> "Release over a workspace to move"
-                    !enabled -> "View only"
+                        l10nReleaseInTheCenter
+                    arrangement.draggingAddress != null -> l10nReleaseOverAWorkspace
+                    !enabled -> l10nViewOnly
                     arrangement.arrangementMode == COMPANION_ARRANGEMENT_MODE_REORDER &&
                         canReorder ->
-                        "Tap to focus · hold a tile to reorder"
+                        l10nTapToFocusHold
                     arrangement.arrangementMode == COMPANION_ARRANGEMENT_MODE_RESIZE &&
                         canResize ->
-                        "Tap to focus · hold the corner handle to resize"
+                        l10nTapToFocusHold2
                     arrangement.arrangementMode == COMPANION_ARRANGEMENT_MODE_FULLSCREEN && canWindowState ->
-                        "Tap to focus · hold a tile and drop it in the center to fullscreen"
-                    canMove -> "Tap to focus · hold to move"
-                    else -> "Tap a window to focus"
+                        l10nTapToFocusHold3
+                    canMove -> l10nTapToFocusHold4
+                    else -> l10nTapAWindowTo
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = scheme.onSurfaceVariant,
@@ -433,7 +454,7 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                     ) {
                         Box(
                             Modifier.heightIn(min = 56.dp).widthIn(min = 72.dp).padding(horizontal = 12.dp).semantics {
-                                contentDescription = "Move window to workspace ${workspace.id}, ${workspace.name}"
+                                contentDescription = l10nMoveWindowToWorkspace.fill(workspace.id, workspace.name)
                             },
                             contentAlignment = Alignment.Center,
                         ) {
@@ -446,11 +467,11 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                 if (arrangement.draggingAddress != null &&
                     hovered != null
                 ) {
-                    "Release to move to workspace $hovered"
+                    l10nReleaseToMoveTo.fill(hovered)
                 } else if (arrangement.moveCancelled) {
-                    "Move cancelled · release over a workspace to commit"
+                    l10nMoveCancelledReleaseOver2
                 } else {
-                    "Move keeps your current workspace open"
+                    l10nMoveKeepsYourCurrent
                 },
                 style = MaterialTheme.typography.labelSmall,
                 color = scheme.onSurfaceVariant,
@@ -495,7 +516,7 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                         Icon(com.lumina.ui.components.home.OmarchyHomeIcons.ChevronLeft, localizedFocusPreviousWindow)
                     }
                     Column(Modifier.weight(1f).padding(vertical = 12.dp)) {
-                        Text(focused.app.ifBlank { "Application" }, style = MaterialTheme.typography.labelSmall, color = scheme.primary)
+                        Text(focused.app.ifBlank { l10nApplication }, style = MaterialTheme.typography.labelSmall, color = scheme.primary)
                         Text(
                             focused.title.ifBlank {
                                 focused.app
@@ -505,7 +526,7 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            "${windows.indexOf(focused) + 1} of ${windows.size} · swipe to switch",
+                            l10nOfSwipeToSwitch.fill(windows.indexOf(focused) + 1, windows.size),
                             style = MaterialTheme.typography.labelSmall,
                             color = scheme.onSurfaceVariant,
                         )
@@ -575,9 +596,9 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                                 if (arrangement.draggingAddress !=
                                     null
                                 ) {
-                                    "Drop on a workspace"
+                                    l10nDropOnAWorkspace
                                 } else {
-                                    "Hold to move"
+                                    l10nHoldToMove
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                             )

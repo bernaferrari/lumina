@@ -50,6 +50,8 @@ internal fun LiteralInputInterruptionLine(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val l10nHideDetails = stringResource(Res.string.session_hide_details)
+    val l10nDetails = stringResource(Res.string.session_details)
     val localizedDismissInputInterruptionNotice = stringResource(Res.string.ui_dismiss_input_interruption_notice_928648)
 
     val colors = MaterialTheme.colorScheme
@@ -72,7 +74,7 @@ internal fun LiteralInputInterruptionLine(
                     color = colors.error,
                 )
                 OmarchyTextButton(onClick = { detailsOpen = !detailsOpen }) {
-                    Text(if (detailsOpen) "Hide details" else "Details")
+                    Text(if (detailsOpen) l10nHideDetails else l10nDetails)
                 }
                 IconButton(onClick = onDismiss) {
                     Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Close, localizedDismissInputInterruptionNotice)
@@ -251,6 +253,9 @@ internal fun CompanionRemoteDock(
     openKeyboard: () -> Unit,
     onHideControls: () -> Unit,
 ) {
+    val l10nWindows = stringResource(Res.string.session_windows)
+    val l10nKeyboard = stringResource(Res.string.session_keyboard)
+    val l10nHide = stringResource(Res.string.session_hide)
     val colors = MaterialTheme.colorScheme
     val localizedWindows = stringResource(Res.string.ux_windows)
     val localizedHideWindowControls = stringResource(Res.string.ui_hide_window_controls_4a7782)
@@ -296,7 +301,7 @@ internal fun CompanionRemoteDock(
             ) {
                 if (!videoOnly) {
                     FineControlDockButton(
-                        "Windows",
+                        l10nWindows,
                         com.lumina.ui.components.home.OmarchyHomeIcons.Grid,
                         onOverview,
                         Modifier.weight(1f).semantics { contentDescription = localizedWindows },
@@ -304,7 +309,7 @@ internal fun CompanionRemoteDock(
                     )
                 }
                 FineControlDockButton(
-                    "Keyboard",
+                    l10nKeyboard,
                     com.lumina.ui.components.home.OmarchyHomeIcons.Keyboard,
                     openKeyboard,
                     Modifier.weight(1f).semantics {
@@ -318,7 +323,7 @@ internal fun CompanionRemoteDock(
                 // Closing the overlaid controls returns to the same full-screen view (RVW-T).
                 if (immersive) {
                     FineControlDockButton(
-                        "Hide",
+                        l10nHide,
                         com.lumina.ui.components.home.OmarchyHomeIcons.ChevronDown,
                         onHideControls,
                         Modifier.weight(1f).semantics { contentDescription = localizedHideWindowControls },

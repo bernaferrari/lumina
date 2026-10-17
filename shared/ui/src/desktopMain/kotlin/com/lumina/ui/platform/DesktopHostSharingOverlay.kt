@@ -14,14 +14,22 @@ import com.lumina.connectivity.tailscale.TailscaleSetupState
 import com.lumina.connectivity.tailscale.TailscaleStatus
 import com.lumina.domain.repository.ConfigRepository
 import com.lumina.ui.config.collectConfigAsState
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.platform_couldn_t_change_nearby_visibility
+import com.lumina.ui.res.platform_couldn_t_open_the_setup_guide
+import com.lumina.ui.res.platform_couldn_t_start_sharing
 import com.lumina.ui.viewmodel.HomeViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
 
 @Composable
 fun DesktopHostSharingOverlay() {
+    val l10nCouldnTStartSharing = stringResource(Res.string.platform_couldn_t_start_sharing)
+    val l10nCouldnTOpenThe = stringResource(Res.string.platform_couldn_t_open_the_setup_guide)
+    val l10nCouldnTChangeNearby = stringResource(Res.string.platform_couldn_t_change_nearby_visibility)
     val configRepository: ConfigRepository = koinInject()
     val homeViewModel: HomeViewModel = koinInject()
     val tailscaleProbe: TailscaleProbe = koinInject()
@@ -86,7 +94,7 @@ fun DesktopHostSharingOverlay() {
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (failure: Exception) {
-                        error = failure.message ?: "Couldn’t start sharing."
+                        error = failure.message ?: l10nCouldnTStartSharing
                     } finally {
                         busy = false
                     }
@@ -101,7 +109,7 @@ fun DesktopHostSharingOverlay() {
         ) {
             {
                 runCatching { uriHandler.openUri("https://tailscale.com/kb/1017/install") }
-                    .onFailure { error = "Couldn’t open the setup guide. Visit tailscale.com/download." }
+                    .onFailure { error = l10nCouldnTOpenThe }
             }
         } else {
             null
@@ -116,7 +124,7 @@ fun DesktopHostSharingOverlay() {
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (failure: Exception) {
-                    error = failure.message ?: "Couldn’t change nearby visibility."
+                    error = failure.message ?: l10nCouldnTChangeNearby
                 } finally {
                     busy = false
                 }
@@ -145,7 +153,7 @@ fun DesktopHostSharingOverlay() {
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (failure: Exception) {
-                    error = failure.message ?: "Couldn’t start sharing."
+                    error = failure.message ?: l10nCouldnTStartSharing
                 } finally {
                     busy = false
                 }

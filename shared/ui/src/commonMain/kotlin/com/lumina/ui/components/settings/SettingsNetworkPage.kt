@@ -24,6 +24,10 @@ internal fun SettingsNetworkPage(
     onTransportPreferenceChanged: (TransportPreference) -> Unit,
     updateSetting: ((LuminaConfig) -> LuminaConfig) -> Unit,
 ) {
+    val l10nAuto = stringResource(Res.string.settings_auto)
+    val l10nQuic = stringResource(Res.string.settings_quic)
+    val l10nWebrtc = stringResource(Res.string.settings_webrtc)
+    val l10nMoq = stringResource(Res.string.settings_moq)
     SettingsSectionHeader(
         title = stringResource(Res.string.ui_remote_access_66354a),
         subtitle = stringResource(Res.string.ui_reach_your_computers_beyond_the_local_ne_298ad0),
@@ -76,10 +80,10 @@ internal fun SettingsNetworkPage(
             title = stringResource(Res.string.settings_transport),
             description = transportSummary(settings.transportPreference),
             options = buildList {
-                add(TransportPreference.AUTO to "Auto")
-                add(TransportPreference.QUIC to "QUIC")
-                add(TransportPreference.WEBRTC to "WebRTC")
-                if (settings.developerMode) add(TransportPreference.MOQ to "MoQ")
+                add(TransportPreference.AUTO to l10nAuto)
+                add(TransportPreference.QUIC to l10nQuic)
+                add(TransportPreference.WEBRTC to l10nWebrtc)
+                if (settings.developerMode) add(TransportPreference.MOQ to l10nMoq)
             },
             selected = if (!settings.developerMode && settings.transportPreference == TransportPreference.MOQ) {
                 TransportPreference.AUTO

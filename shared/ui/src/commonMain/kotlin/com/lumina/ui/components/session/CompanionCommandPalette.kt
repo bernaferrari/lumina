@@ -31,6 +31,7 @@ import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.ui.components.LuminaSearchField
 import com.lumina.ui.components.home.OmarchyHomeIcons
 import com.lumina.ui.res.*
+import com.lumina.ui.text.fill
 import org.jetbrains.compose.resources.stringResource
 
 /** One thing the palette can do on the remote desktop. */
@@ -223,6 +224,10 @@ internal fun CompanionCommandPalette(
     /** Presses key bindings on the remote; null while there's no live input to send them through. */
     onChord: ((List<com.lumina.engine.sunshine.SunshineInputEvent>) -> Unit)? = null,
 ) {
+    val l10nMoveEnterRunEsc = stringResource(Res.string.session_move_enter_run_esc_close_ctrl)
+    val l10nNothingMatches = stringResource(Res.string.session_nothing_matches)
+    val l10nCanTBePressed = stringResource(Res.string.session_can_t_be_pressed_from_here)
+    val l10nNeedsScreenViewing = stringResource(Res.string.session_needs_screen_viewing)
     val localizedGoTo = stringResource(Res.string.ui_go_to_b7d991)
     val localizedSearchWindowsWorkspacesAndActions = stringResource(Res.string.ui_search_windows_workspaces_and_actions_3c42f3)
 
@@ -245,7 +250,7 @@ internal fun CompanionCommandPalette(
     }
     com.lumina.ui.components.LuminaPaletteFrame(
         onDismiss = onDismiss,
-        footer = "↑↓ move · Enter run · Esc close · Ctrl+Alt+1–9 workspaces · Ctrl+Alt+W windows",
+        footer = l10nMoveEnterRunEsc,
         onKeyEvent = { event ->
             if (event.type != KeyEventType.KeyDown) return@LuminaPaletteFrame false
             when (event.key) {
@@ -282,7 +287,7 @@ internal fun CompanionCommandPalette(
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
         if (results.isEmpty()) {
             Text(
-                "Nothing matches “${query.take(60)}”.",
+                l10nNothingMatches.fill(query.take(60)),
                 Modifier.padding(20.dp),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -292,8 +297,8 @@ internal fun CompanionCommandPalette(
                 itemsIndexed(results, key = { _, entry -> entry.key }) { index, entry ->
                     val note = when {
                         entry.kind != PaletteKind.Keybind -> null
-                        entry.chord == null -> "Can’t be pressed from here"
-                        onChord == null -> "Needs screen viewing"
+                        entry.chord == null -> l10nCanTBePressed
+                        onChord == null -> l10nNeedsScreenViewing
                         else -> null
                     }
                     PaletteRow(entry, index == selected, runnable(entry), note, query) { run(entry) }
@@ -305,12 +310,13 @@ internal fun CompanionCommandPalette(
 
 @Composable
 private fun PaletteRow(entry: PaletteEntry, selected: Boolean, enabled: Boolean, note: String?, query: String, onClick: () -> Unit) {
+    val l10nCurrent = stringResource(Res.string.session_current)
     val colors = MaterialTheme.colorScheme
     com.lumina.ui.components.LuminaPaletteRow(
         title = entry.title,
         highlight = query,
         detail = entry.detail,
-        trailing = note ?: if (entry.current) "Current" else entry.kind.label,
+        trailing = note ?: if (entry.current) l10nCurrent else entry.kind.label,
         trailingAccent = entry.current && note == null,
         selected = selected,
         enabled = enabled,

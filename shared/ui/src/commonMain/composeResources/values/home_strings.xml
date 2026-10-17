@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_password">Password</string>
+    <string name="home_opens_in_nconnection_server">Opens in: %1$s\nConnection server: %2$s</string>
+    <string name="home_move_enter_open_esc_close_type">↑↓ move · Enter open · Esc close · type anywhere on Home to search</string>
+    <string name="home_current">Current</string>
+    <string name="home_computer">Computer</string>
+    <string name="home_theme">Theme</string>
+    <string name="home_action">Action</string>
+    <string name="home_lumina">Lumina</string>
+    <string name="home_sunshine">Sunshine</string>
+    <string name="home_vnc">VNC</string>
+    <string name="home_rdp">RDP</string>
+</resources>

@@ -43,6 +43,8 @@ internal fun SettingsOverviewPage(
     onAutoFindDevicesChanged: (Boolean) -> Unit,
     updateSetting: ((LuminaConfig) -> LuminaConfig) -> Unit,
 ) {
+    val l10nDeveloperToolsAreListed = stringResource(Res.string.settings_developer_tools_are_listed_above)
+    val l10nShowDiagnosticsLogsAnd = stringResource(Res.string.settings_show_diagnostics_logs_and_experimental_features)
     SettingsDirectory(
         onOpenPage = onPageChanged,
         onOpenSavedComputers = onOpenSavedComputers,
@@ -82,9 +84,9 @@ internal fun SettingsOverviewPage(
     SettingsToggle(
         title = stringResource(Res.string.settings_dev_mode),
         description = if (settings.developerMode) {
-            "Developer tools are listed above."
+            l10nDeveloperToolsAreListed
         } else {
-            "Show diagnostics, logs, and experimental features."
+            l10nShowDiagnosticsLogsAnd
         },
         checked = settings.developerMode,
         onCheckedChange = { enabled ->
@@ -96,6 +98,7 @@ internal fun SettingsOverviewPage(
 
 @Composable
 private fun SettingsDirectory(onOpenPage: (SettingsPage) -> Unit, onOpenSavedComputers: (() -> Unit)?, developerMode: Boolean) {
+    val l10nAddressesNamesAndColors = stringResource(Res.string.settings_addresses_names_and_colors)
     val destinations = listOfNotNull(
         SettingsPage.App,
         SettingsPage.Network,
@@ -115,7 +118,7 @@ private fun SettingsDirectory(onOpenPage: (SettingsPage) -> Unit, onOpenSavedCom
             SettingsDestinationRow(
                 icon = OmarchyHomeIcons.Computer,
                 title = stringResource(Res.string.ui_saved_computers_206ac1),
-                summary = "Addresses, names, and colors.",
+                summary = l10nAddressesNamesAndColors,
                 onClick = onOpenSavedComputers,
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))

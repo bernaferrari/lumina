@@ -149,6 +149,14 @@ internal fun SessionControlDeck(
     onWindowsDockingTransitionChange: (Boolean) -> Unit = {},
     reduceMotion: Boolean = reducedMotionRequested(),
 ) {
+    val l10nAScreenshotIsAlready = stringResource(Res.string.session_a_screenshot_is_already_being_captured)
+    val l10nVideoIsTurnedOff = stringResource(Res.string.session_video_is_turned_off)
+    val l10nLiveVideoIsNot = stringResource(Res.string.session_live_video_is_not_streaming)
+    val l10nLiveVideoIsUnavailable = stringResource(Res.string.session_live_video_is_unavailable)
+    val l10nConnectingToYourComputer = stringResource(Res.string.session_connecting_to_your_computer)
+    val l10nViewOnly = stringResource(Res.string.session_view_only)
+    val l10nPinnedWindowsPanel = stringResource(Res.string.session_pinned_windows_panel)
+    val l10nFloatingWindowsPanel = stringResource(Res.string.session_floating_windows_panel)
     if (!visible) return
     val videoEnabled = nativeVideo?.enabled ?: sunshineVideoEnabled
     val changeVideo = nativeVideo?.onEnabledChange ?: onSunshineVideoEnabledChange
@@ -238,15 +246,15 @@ internal fun SessionControlDeck(
     val sendLiteral: (List<SunshineInputEvent>) -> Unit = onSessionInput
     val controlsUnavailableReason = companionControlsUnavailableReason(snapshot, watchOnly, errorMessage)
     val screenshotUnavailableReason = when {
-        screenshotBusy -> "A screenshot is already being captured."
+        screenshotBusy -> l10nAScreenshotIsAlready
         nativeVideo != null -> when {
-            !nativeVideo.enabled -> "Video is turned off."
-            !nativeVideo.live -> "Live video is not streaming."
+            !nativeVideo.enabled -> l10nVideoIsTurnedOff
+            !nativeVideo.live -> l10nLiveVideoIsNot
             else -> null
         }
-        sunshineController == null -> "Live video is unavailable."
-        !sunshineVideoEnabled -> "Video is turned off."
-        sunshineState.phase != com.lumina.engine.sunshine.SunshineStreamPhase.STREAMING -> "Live video is not streaming."
+        sunshineController == null -> l10nLiveVideoIsUnavailable
+        !sunshineVideoEnabled -> l10nVideoIsTurnedOff
+        sunshineState.phase != com.lumina.engine.sunshine.SunshineStreamPhase.STREAMING -> l10nLiveVideoIsNot
         else -> null
     }
     fun goToWorkspace(id: Int) {
@@ -551,7 +559,7 @@ internal fun SessionControlDeck(
                                         ) {
                                             if (loading) CircularProgressIndicator(Modifier.size(24.dp))
                                             Text(
-                                                errorMessage ?: snapshot?.message ?: "Connecting to your computer…",
+                                                errorMessage ?: snapshot?.message ?: l10nConnectingToYourComputer,
                                                 style = MaterialTheme.typography.bodyMedium,
                                             )
                                             if (!loading) {
@@ -597,7 +605,7 @@ internal fun SessionControlDeck(
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         Text(
-                                            errorMessage ?: "View only",
+                                            errorMessage ?: l10nViewOnly,
                                             Modifier.weight(1f, fill = false),
                                             style = MaterialTheme.typography.bodySmall,
                                             color = if (errorMessage != null) scheme.error else scheme.onSurfaceVariant,
@@ -661,9 +669,9 @@ internal fun SessionControlDeck(
                                                     .width(docking.width).height(docking.height)
                                                     .semantics {
                                                         contentDescription = if (pinnedWindows) {
-                                                            "Pinned Windows panel"
+                                                            l10nPinnedWindowsPanel
                                                         } else {
-                                                            "Floating Windows panel"
+                                                            l10nFloatingWindowsPanel
                                                         }
                                                     },
                                             )

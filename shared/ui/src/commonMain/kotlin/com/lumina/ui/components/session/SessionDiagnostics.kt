@@ -37,6 +37,13 @@ import com.lumina.engine.sunshine.sunshineDiagnosticReport
 import com.lumina.ui.components.OmarchyButton
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.res.Res
+import com.lumina.ui.res.session_audio
+import com.lumina.ui.res.session_audio_device_failures
+import com.lumina.ui.res.session_audio_jitter_drops
+import com.lumina.ui.res.session_audio_malformed_packets
+import com.lumina.ui.res.session_audio_playback_drops
+import com.lumina.ui.res.session_audio_recovery
+import com.lumina.ui.res.session_audio_transport_drops
 import com.lumina.ui.res.session_diagnostic_codec_available
 import com.lumina.ui.res.session_diagnostic_codec_fallback
 import com.lumina.ui.res.session_diagnostic_codec_unavailable
@@ -77,6 +84,9 @@ import com.lumina.ui.res.session_diagnostic_route_tailnet
 import com.lumina.ui.res.session_diagnostic_route_unknown
 import com.lumina.ui.res.session_diagnostic_route_wireguard
 import com.lumina.ui.res.session_diagnostic_title
+import com.lumina.ui.res.session_playback_available
+import com.lumina.ui.res.session_recovered_parity_packets
+import com.lumina.ui.text.fill
 import com.lumina.ui.viewmodel.SessionConnectionState
 import com.lumina.ui.viewmodel.SessionPerformanceState
 import com.lumina.ui.viewmodel.SessionVideoState
@@ -160,6 +170,15 @@ internal fun SessionDiagnosticsPanel(
     audioHealth: com.lumina.engine.sunshine.SunshineAudioHealth? = null,
     modifier: Modifier = Modifier,
 ) {
+    val l10nAudio = stringResource(Res.string.session_audio)
+    val l10nPlaybackAvailable = stringResource(Res.string.session_playback_available)
+    val l10nAudioTransportDrops = stringResource(Res.string.session_audio_transport_drops)
+    val l10nAudioRecovery = stringResource(Res.string.session_audio_recovery)
+    val l10nRecoveredParityPackets = stringResource(Res.string.session_recovered_parity_packets)
+    val l10nAudioMalformedPackets = stringResource(Res.string.session_audio_malformed_packets)
+    val l10nAudioJitterDrops = stringResource(Res.string.session_audio_jitter_drops)
+    val l10nAudioPlaybackDrops = stringResource(Res.string.session_audio_playback_drops)
+    val l10nAudioDeviceFailures = stringResource(Res.string.session_audio_device_failures)
     if (!advanced && !report.isActionable()) return
     val remedy = report.recovery.remedies.firstOrNull()
     val hasFailure = report.recovery.code != DiagnosticFailureCode.NONE
@@ -185,13 +204,13 @@ internal fun SessionDiagnosticsPanel(
         ) {
             Text(stringResource(Res.string.session_diagnostic_title), style = MaterialTheme.typography.titleSmall)
             audioHealth?.takeIf { advanced && it.available }?.let { audio ->
-                DiagnosticRow("Audio", audio.error ?: "Playback available")
-                DiagnosticRow("Audio transport drops", audio.transportDrops.toString())
-                DiagnosticRow("Audio recovery", "${audio.recoveredPackets} recovered · ${audio.fecPackets} parity packets")
-                DiagnosticRow("Audio malformed packets", audio.malformedPackets.toString())
-                DiagnosticRow("Audio jitter drops", audio.jitterDrops.toString())
-                DiagnosticRow("Audio playback drops", audio.playbackDrops.toString())
-                DiagnosticRow("Audio device failures", audio.sinkFailures.toString())
+                DiagnosticRow(l10nAudio, audio.error ?: l10nPlaybackAvailable)
+                DiagnosticRow(l10nAudioTransportDrops, audio.transportDrops.toString())
+                DiagnosticRow(l10nAudioRecovery, l10nRecoveredParityPackets.fill(audio.recoveredPackets, audio.fecPackets))
+                DiagnosticRow(l10nAudioMalformedPackets, audio.malformedPackets.toString())
+                DiagnosticRow(l10nAudioJitterDrops, audio.jitterDrops.toString())
+                DiagnosticRow(l10nAudioPlaybackDrops, audio.playbackDrops.toString())
+                DiagnosticRow(l10nAudioDeviceFailures, audio.sinkFailures.toString())
             }
             DiagnosticRow(
                 stringResource(Res.string.session_diagnostic_label_route),

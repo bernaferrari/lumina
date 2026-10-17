@@ -36,6 +36,7 @@ import com.lumina.ui.components.sessionStatusHint
 import com.lumina.ui.components.whiteboardClearJson
 import com.lumina.ui.res.*
 import com.lumina.ui.screens.sessionStatusLabel
+import com.lumina.ui.text.fill
 import com.lumina.ui.viewmodel.PendingPermissionRequest
 import com.lumina.ui.viewmodel.SessionViewModel
 import org.jetbrains.compose.resources.stringResource
@@ -125,6 +126,15 @@ private fun PermissionSwitchRow(label: String, checked: Boolean, enabled: Boolea
 /** Developer metrics panel (only rendered when developer mode is on). */
 @Composable
 internal fun SessionDevMetrics(viewModel: SessionViewModel) {
+    val l10nQuality = stringResource(Res.string.session_quality)
+    val l10nPresented = stringResource(Res.string.session_presented)
+    val l10nFrameAgeMs = stringResource(Res.string.session_frame_age_ms)
+    val l10nWindowSize = stringResource(Res.string.session_window_size)
+    val l10nShowing = stringResource(Res.string.session_showing)
+    val l10nClipboardSyncing = stringResource(Res.string.session_clipboard_syncing)
+    val l10nRemote = stringResource(Res.string.session_remote)
+    val l10nInputWatchOnly = stringResource(Res.string.session_input_watch_only)
+    val l10nPointer = stringResource(Res.string.session_pointer)
     val connection by viewModel.connectionState.collectAsState()
     val input by viewModel.inputState.collectAsState()
     val display by viewModel.displayState.collectAsState()
@@ -138,30 +148,30 @@ internal fun SessionDevMetrics(viewModel: SessionViewModel) {
         statusActive = connection.connectionStatus == ConnectionStatus.CONNECTED,
         detailLines =
         buildList {
-            add("Quality · ${performance.streamQualityLabel}")
+            add(l10nQuality.fill(performance.streamQualityLabel))
             if (performance.metrics.deliveredFps > 0.0 || performance.metrics.decodedFps > 0.0 || performance.metrics.presentedFps > 0.0) {
                 add(
                     "Frames · ${performance.metrics.deliveredFps.roundToInt()} delivered · " +
                         "${performance.metrics.decodedFps.roundToInt()} decoded · " +
-                        "${performance.metrics.presentedFps.roundToInt()} presented",
+                        l10nPresented.fill(performance.metrics.presentedFps.roundToInt()),
                 )
             }
             if (performance.metrics.frameAgeMs > 0.0) {
-                add("Frame age · ${performance.metrics.frameAgeMs.roundToInt()} ms")
+                add(l10nFrameAgeMs.fill(performance.metrics.frameAgeMs.roundToInt()))
             }
             if (!display.viewportPreset.isFull) {
-                add("Window size · ${display.viewportPreset.label}")
+                add(l10nWindowSize.fill(display.viewportPreset.label))
             }
             display.displays.find { it.index == display.selectedDisplayIndex }?.name?.let {
-                add("Showing · $it")
+                add(l10nShowing.fill(it))
             }
-            if (transfers.clipboardSyncActive) add("Clipboard · syncing")
-            transfers.clipboardPreview?.let { add("Remote · ${it.take(40)}") }
+            if (transfers.clipboardSyncActive) add(l10nClipboardSyncing)
+            transfers.clipboardPreview?.let { add(l10nRemote.fill(it.take(40))) }
             transfers.fileTransfers.lastOrNull()?.let { add(com.lumina.ui.viewmodel.formatFileTransferProgress(it)) }
             if (input.watchOnlyMode) {
-                add("Input · watch only")
+                add(l10nInputWatchOnly)
             } else {
-                add("Pointer · ${input.pointerMode.label}")
+                add(l10nPointer.fill(input.pointerMode.label))
             }
         },
     )
@@ -363,6 +373,7 @@ internal fun SessionPermissionDialog(
  */
 @Composable
 internal fun SessionQueueIndicator(position: Int?, modifier: Modifier = Modifier) {
+    val l10nQueuedPosition = stringResource(Res.string.session_queued_position)
     val pos = position ?: return
     Surface(
         modifier = modifier,
@@ -371,7 +382,7 @@ internal fun SessionQueueIndicator(position: Int?, modifier: Modifier = Modifier
         contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
     ) {
         Text(
-            "Queued — position $pos",
+            l10nQueuedPosition.fill(pos),
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             style = MaterialTheme.typography.labelLarge,
         )

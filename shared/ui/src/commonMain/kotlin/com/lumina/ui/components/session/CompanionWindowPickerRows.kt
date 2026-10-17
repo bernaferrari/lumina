@@ -26,6 +26,7 @@ import com.lumina.engine.protocol.*
 import com.lumina.ui.components.OmarchyDropdownMenu
 import com.lumina.ui.components.OmarchyDropdownMenuItem
 import com.lumina.ui.res.*
+import com.lumina.ui.text.fill
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -48,6 +49,8 @@ internal fun WorkspaceHeader(
     dragSource: @Composable Modifier.(String) -> Modifier,
     modifier: Modifier = Modifier,
 ) {
+    val l10nEmpty = stringResource(Res.string.session_empty)
+    val l10nMoveHere = stringResource(Res.string.session_move_here)
     val colors = MaterialTheme.colorScheme
     val workspace = snapshot.workspaces.firstOrNull { it.id == group.workspaceId }
     val active = workspace?.active == true
@@ -59,7 +62,7 @@ internal fun WorkspaceHeader(
     // An unnamed workspace reads by what's on it ("nvim · Alacritty"), not "Workspace" again.
     val name = if (group.name == group.workspaceId.toString()) {
         group.windows.map { it.app.ifBlank { it.title } }.filter { it.isNotBlank() }.distinct().joinToString(" · ")
-            .ifBlank { "Empty" }
+            .ifBlank { l10nEmpty }
     } else {
         group.name
     }
@@ -99,7 +102,7 @@ internal fun WorkspaceHeader(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                if (moveTarget) "Move here" else group.windows.size.toString(),
+                if (moveTarget) l10nMoveHere else group.windows.size.toString(),
                 style = MaterialTheme.typography.labelSmall,
                 color = if (moveTarget) colors.primary else colors.onSurfaceVariant,
             )
@@ -143,11 +146,21 @@ internal fun PickerWindowRow(
     onWindowState: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val l10nUntitledWindow = stringResource(Res.string.session_untitled_window)
+    val l10nOpen = stringResource(Res.string.session_open)
+    val l10nWaitingForComputer = stringResource(Res.string.session_waiting_for_computer)
+    val l10nLifted = stringResource(Res.string.session_lifted)
+    val l10nMoveTo = stringResource(Res.string.session_move_to)
+    val l10nToggleFullscreen = stringResource(Res.string.session_toggle_fullscreen)
+    val l10nTileWindow = stringResource(Res.string.session_tile_window)
+    val l10nFloatWindow = stringResource(Res.string.session_float_window)
+    val l10nWindow = stringResource(Res.string.session_window)
+    val l10nOptionsFor = stringResource(Res.string.session_options_for)
     val localizedCurrentWindow = stringResource(Res.string.ui_current_window_eaa1ee)
 
     val colors = MaterialTheme.colorScheme
     var options by remember(window.address, snapshot.generation) { mutableStateOf(false) }
-    val title = window.title.ifBlank { window.app.ifBlank { "Untitled window" } }
+    val title = window.title.ifBlank { window.app.ifBlank { l10nUntitledWindow } }
     val lifted = controller.lifted(window.address)
     val grabbed = lifted && controller.keyboard
     val interaction = remember { MutableInteractionSource() }
@@ -218,16 +231,16 @@ internal fun PickerWindowRow(
                 )
                 .clickable(enabled = enabled, role = Role.Button, onClick = onSelect).padding(horizontal = 9.dp, vertical = 6.dp)
                 .semantics {
-                    contentDescription = "Open $title, ${window.app}"
+                    contentDescription = l10nOpen.fill(title, window.app)
                     selected = window.focused
-                    if (pending) stateDescription = "Waiting for computer"
-                    if (grabbed) stateDescription = "Lifted"
+                    if (pending) stateDescription = l10nWaitingForComputer
+                    if (grabbed) stateDescription = l10nLifted
                     // The same arrangements as dragging, for assistive technology.
                     customActions = buildList {
                         if (abilities.move) {
                             snapshot.workspaces.filter { it.id > 0 && it.id != window.workspaceId }.forEach { workspace ->
                                 add(
-                                    CustomAccessibilityAction("Move to ${workspaceLabel(snapshot, workspace.id)}") {
+                                    CustomAccessibilityAction(l10nMoveTo.fill(workspaceLabel(snapshot, workspace.id))) {
                                         onCommit(window.address, WindowDropTarget.Move(workspace.id))
                                         true
                                     },
@@ -236,13 +249,13 @@ internal fun PickerWindowRow(
                         }
                         if (abilities.windowState && window.workspaceId == activeWorkspace) {
                             add(
-                                CustomAccessibilityAction("Toggle fullscreen") {
+                                CustomAccessibilityAction(l10nToggleFullscreen) {
                                     onWindowState("fullscreen_window")
                                     true
                                 },
                             )
                             add(
-                                CustomAccessibilityAction(if (window.floating) "Tile window" else "Float window") {
+                                CustomAccessibilityAction(if (window.floating) l10nTileWindow else l10nFloatWindow) {
                                     onWindowState("floating_window")
                                     true
                                 },
@@ -270,7 +283,7 @@ internal fun PickerWindowRow(
                 )
                 Text(
                     buildString {
-                        append(window.app.ifBlank { "Window" })
+                        append(window.app.ifBlank { l10nWindow })
                         if (window.floating) append(" · floating")
                     },
                     style = MaterialTheme.typography.bodySmall.copy(fontSize = if (compact) 10.sp else 11.sp),
@@ -295,7 +308,7 @@ internal fun PickerWindowRow(
         Box {
             IconButton(onClick = {
                 options = true
-            }, enabled = enabled) { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.More, "Options for $title") }
+            }, enabled = enabled) { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.More, l10nOptionsFor.fill(title)) }
             OmarchyDropdownMenu(options, { options = false }) {
                 OmarchyDropdownMenuItem(text = { Text(stringResource(Res.string.ui_open_window_14fc93)) }, onClick = {
                     options = false
@@ -341,7 +354,7 @@ internal fun PickerWindowRow(
                         },
                     )
                     OmarchyDropdownMenuItem(
-                        text = { Text(if (window.floating) "Tile window" else "Float window") },
+                        text = { Text(if (window.floating) l10nTileWindow else l10nFloatWindow) },
                         trailingIcon = { Text("T", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant) },
                         onClick = {
                             options = false

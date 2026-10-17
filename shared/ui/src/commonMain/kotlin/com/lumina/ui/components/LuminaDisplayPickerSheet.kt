@@ -21,6 +21,7 @@ fun LuminaDisplayPickerSheet(
     onDismiss: () -> Unit,
     onSelect: (Int) -> Unit,
 ) {
+    val l10nShowing = stringResource(Res.string.common_showing)
     if (!visible || displays.isEmpty()) return
     LuminaToolSheet(title = stringResource(Res.string.ui_displays_98d152), onDismiss = onDismiss, maxPanelWidth = 440.dp) {
         LuminaChoiceGroup(Modifier.selectableGroup()) {
@@ -44,7 +45,7 @@ fun LuminaDisplayPickerSheet(
                         {
                             Icon(
                                 com.lumina.ui.components.home.OmarchyHomeIcons.Check,
-                                "Showing",
+                                l10nShowing,
                                 Modifier.size(16.dp),
                                 tint = MaterialTheme.colorScheme.primary,
                             )

@@ -23,6 +23,7 @@ import com.lumina.ui.components.OmarchyDropdownMenu
 import com.lumina.ui.components.OmarchyDropdownMenuItem
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.res.*
+import com.lumina.ui.text.fill
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
@@ -40,6 +41,8 @@ internal fun CompanionDesktopPage(
     onPreview: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val l10nShow = stringResource(Res.string.session_show)
+    val l10nApp = stringResource(Res.string.session_app)
     val localizedWindowCarouselSwipeToSwitchWindows = stringResource(Res.string.ui_window_carousel_swipe_to_switch_windows_23373d)
 
     val active = snapshot.workspaces.firstOrNull { it.active }
@@ -151,7 +154,7 @@ internal fun CompanionDesktopPage(
                                         },
                                     ),
                                     modifier = Modifier.size(60.dp).semantics {
-                                        contentDescription = "Show ${window.app}: ${window.title}"
+                                        contentDescription = l10nShow.fill(window.app, window.title)
                                         this.selected = pager.currentPage == page
                                     },
                                 ) {
@@ -161,7 +164,7 @@ internal fun CompanionDesktopPage(
                                 }
                                 Text(
                                     window.app.ifBlank {
-                                        "App"
+                                        l10nApp
                                     },
                                     style = MaterialTheme.typography.labelSmall,
                                     maxLines = 1,
@@ -202,6 +205,10 @@ private fun WindowStoryStage(
     canPreview: Boolean,
     modifier: Modifier,
 ) {
+    val l10nPreviewOf = stringResource(Res.string.session_preview_of)
+    val l10nLoadingPreview = stringResource(Res.string.session_loading_preview)
+    val l10nWaitingForWindowPreview = stringResource(Res.string.session_waiting_for_window_preview)
+    val l10nPreviewUnavailable = stringResource(Res.string.session_preview_unavailable)
     val colors = MaterialTheme.colorScheme
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Box(
@@ -209,7 +216,7 @@ private fun WindowStoryStage(
             contentAlignment = Alignment.Center,
         ) {
             if (image != null) {
-                Image(image, "Preview of ${window.app}", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                Image(image, l10nPreviewOf.fill(window.app), Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
             } else {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -219,11 +226,11 @@ private fun WindowStoryStage(
                     WindowStoryIcon(window, Modifier.size(40.dp))
                     Text(
                         if (loading) {
-                            "Loading preview…"
+                            l10nLoadingPreview
                         } else if (canPreview) {
-                            "Waiting for window preview"
+                            l10nWaitingForWindowPreview
                         } else {
-                            "Preview unavailable"
+                            l10nPreviewUnavailable
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.onSurfaceVariant,
@@ -274,11 +281,12 @@ internal fun WindowStoryIcon(window: DesktopCompanionWindow, modifier: Modifier)
 
 @Composable
 private fun WorkspacePicker(snapshot: DesktopCompanionSnapshot, enabled: Boolean, invoke: (DesktopCompanionAction) -> Unit) {
+    val l10nWorkspaces = stringResource(Res.string.session_workspaces)
     var expanded by remember { mutableStateOf(false) }
     val active = snapshot.workspaces.firstOrNull { it.active }
     Box {
         OmarchyTextButton(onClick = { expanded = true }) {
-            Text(active?.let(::workspaceLabel) ?: "Workspaces", style = MaterialTheme.typography.labelMedium)
+            Text(active?.let(::workspaceLabel) ?: l10nWorkspaces, style = MaterialTheme.typography.labelMedium)
             Icon(com.lumina.ui.components.home.OmarchyHomeIcons.ChevronDown, null, Modifier.size(18.dp))
         }
         OmarchyDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
@@ -316,6 +324,7 @@ private fun WindowStoryActions(
     invoke: (DesktopCompanionAction) -> Unit,
     onPreview: () -> Unit,
 ) {
+    val l10nMoveTo = stringResource(Res.string.session_move_to)
     val localizedWindowActions = stringResource(Res.string.ui_window_actions_fe0e3a)
 
     var expanded by remember(window.address) { mutableStateOf(false) }
@@ -350,7 +359,7 @@ private fun WindowStoryActions(
                 snapshot.workspaces.filter { it.id > 0 && it.id != window.workspaceId }.distinctBy { it.id }.forEach { destination ->
                     OmarchyDropdownMenuItem(
                         text = {
-                            Text("Move to ${workspaceLabel(destination).replaceFirstChar { it.lowercase() }}")
+                            Text(l10nMoveTo.fill(workspaceLabel(destination).replaceFirstChar { it.lowercase() }))
                         },
                         enabled = enabled,
                         onClick = {

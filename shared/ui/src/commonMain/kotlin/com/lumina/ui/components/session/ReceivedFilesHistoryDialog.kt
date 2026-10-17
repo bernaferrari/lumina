@@ -57,6 +57,8 @@ internal fun ReceivedFilesHistoryDialog(
     onRetryFinishing: (() -> Unit)? = null,
     onClose: () -> Unit,
 ) {
+    val l10nTryAgain = stringResource(Res.string.session_try_again_2)
+    val l10nSomeFilesCouldnT = stringResource(Res.string.session_some_files_couldn_t_be_listed)
     val localizedSomeDownloadsDidnTFinish = stringResource(Res.string.ui_some_downloads_didn_t_finish_8084f8)
     val localizedTryAgainToFinishThem = stringResource(Res.string.ui_try_again_to_finish_them_47bf96)
     val localizedNoReceivedFiles = stringResource(Res.string.ui_no_received_files_260dc5)
@@ -97,13 +99,13 @@ internal fun ReceivedFilesHistoryDialog(
                         icon = OmarchyHomeIcons.Warning,
                         title = localizedSomeDownloadsDidnTFinish,
                         body = localizedTryAgainToFinishThem,
-                        action = retry?.let { "Try again" to it },
+                        action = retry?.let { l10nTryAgain to it },
                     )
                     recoveryError != null -> CenteredState(
                         icon = OmarchyHomeIcons.Warning,
                         title = stringResource(Res.string.received_files_load_failed),
                         body = stringResource(Res.string.received_files_retry_loading),
-                        action = onRecover?.let { "Try again" to it },
+                        action = onRecover?.let { l10nTryAgain to it },
                     )
                     recovery.pendingCount > 0 -> CenteredState(
                         icon = OmarchyHomeIcons.Download,
@@ -118,11 +120,11 @@ internal fun ReceivedFilesHistoryDialog(
                     )
                 }
             } else {
-                val retryNotice = retry?.let { "Try again" to it }
+                val retryNotice = retry?.let { l10nTryAgain to it }
                 when {
                     recovery.loading -> Notice(stringResource(Res.string.received_files_loading), progress = true)
                     recoveryError != null -> Notice(
-                        "Some files couldn’t be listed. They’re safe in the received folder.",
+                        l10nSomeFilesCouldnT,
                         action = retryNotice,
                     )
                     recovery.retryableCount > 0 -> Notice(
@@ -216,6 +218,11 @@ private fun ReceivedFileRow(
     onCancelSave: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val l10nSaveDidnTFinish = stringResource(Res.string.session_save_didn_t_finish)
+    val l10nSaving = stringResource(Res.string.session_saving)
+    val l10nRetrySave = stringResource(Res.string.session_retry_save)
+    val l10nSaveFolder = stringResource(Res.string.session_save_folder)
+    val l10nSaveFile = stringResource(Res.string.session_save_file)
     val localizedRemoveFromHistory = stringResource(Res.string.ui_remove_from_history_5c3f6c)
 
     val colors = MaterialTheme.colorScheme
@@ -227,7 +234,7 @@ private fun ReceivedFileRow(
                 Text(entry.fileName, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(
                     "${entry.hostName.ifBlank { "Computer" }} · " +
-                        if (entry.receiptUnavailable) "Save didn’t finish" else receivedFileSize(entry.size),
+                        if (entry.receiptUnavailable) l10nSaveDidnTFinish else receivedFileSize(entry.size),
                     style = MaterialTheme.typography.bodySmall,
                     color = if (entry.receiptUnavailable) colors.error else colors.onSurfaceVariant,
                     maxLines = 1,
@@ -246,10 +253,10 @@ private fun ReceivedFileRow(
             OmarchyTextButton(onClick = onSave, enabled = !saving, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text(
                     when {
-                        saving -> "Saving…"
-                        entry.receiptUnavailable -> "Retry save…"
-                        folder -> "Save folder…"
-                        else -> "Save file…"
+                        saving -> l10nSaving
+                        entry.receiptUnavailable -> l10nRetrySave
+                        folder -> l10nSaveFolder
+                        else -> l10nSaveFile
                     },
                 )
             }

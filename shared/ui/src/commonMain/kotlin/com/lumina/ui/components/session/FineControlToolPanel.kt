@@ -25,6 +25,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.lumina.ui.platform.reducedMotionRequested
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.session_session_tools
+import org.jetbrains.compose.resources.stringResource
 
 /**
  * Modal tools share the session's available bounds, rather than the dialog's
@@ -40,6 +43,7 @@ internal fun FineControlToolPanel(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
+    val l10nSessionTools = stringResource(Res.string.session_session_tools)
     val reduceMotion = reducedMotionRequested()
     var entered by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { entered = true }
@@ -69,7 +73,7 @@ internal fun FineControlToolPanel(
                 } else {
                     false
                 }
-            }.semantics { paneTitle = "Session tools" },
+            }.semantics { paneTitle = l10nSessionTools },
             shape = RoundedCornerShape(4.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             contentColor = MaterialTheme.colorScheme.onSurface,

@@ -42,6 +42,7 @@ import com.lumina.ui.platform.rememberCodeScanner
 import com.lumina.ui.platform.supportsMdnsDiscovery
 import com.lumina.ui.platform.writeClipboardText
 import com.lumina.ui.res.*
+import com.lumina.ui.text.fill
 import com.lumina.ui.viewmodel.home.HomeConnectValidation
 import org.jetbrains.compose.resources.stringResource
 
@@ -95,6 +96,7 @@ internal fun OmarchySetupSheet(
     supportCodeError: String? = null,
     codeScanner: @Composable ((String) -> Unit) -> (() -> Unit)? = { rememberCodeScanner(it) },
 ) {
+    val l10nPassword = stringResource(Res.string.home_password)
     val startPage = when {
         startWithNearby -> AddComputerPage.Nearby
         startWithServices -> AddComputerPage.Other
@@ -325,7 +327,7 @@ internal fun OmarchySetupSheet(
                         ConnectionFormField(
                             value = idPassword,
                             onValueChange = { idPassword = it.take(32) },
-                            label = "Password",
+                            label = l10nPassword,
                             placeholder = { Text(stringResource(Res.string.ui_shown_under_the_id_f36f75)) },
                             modifier = Modifier.fillMaxWidth(),
                             enabled = !busy,
@@ -543,6 +545,7 @@ private fun SetupStep(number: Int, title: String, body: String, last: Boolean = 
 
 @Composable
 private fun ConfirmComputer(preview: PairingPreview) {
+    val l10nOpensInNconnectionServer = stringResource(Res.string.home_opens_in_nconnection_server)
     var showIdentity by remember { mutableStateOf(false) }
     Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(
@@ -571,7 +574,7 @@ private fun ConfirmComputer(preview: PairingPreview) {
     }
     if (preview.authority == com.lumina.domain.model.PairingAuthorityKind.BROWSER_SCREEN) {
         LuminaDialogText(stringResource(Res.string.ui_view_this_browser_s_shared_screen_keyboard_mouse_d941d3))
-        LuminaDialogText("Opens in: ${preview.applicationOrigin}\nConnection server: ${preview.relayOrigin}")
+        LuminaDialogText(l10nOpensInNconnectionServer.fill(preview.applicationOrigin, preview.relayOrigin))
         return
     }
     LuminaDialogText(stringResource(Res.string.add_confirm_body))

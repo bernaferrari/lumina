@@ -27,6 +27,7 @@ internal fun SettingsStreamingPage(
     onComparePerformance: (() -> Unit)? = null,
     performanceUnavailableReason: String? = null,
 ) {
+    val l10nTryEachModeFor = stringResource(Res.string.settings_try_each_mode_for_a_few)
     PictureQualitySettingsGroup(
         settings = settings,
         onStreamQualityChanged = onStreamQualityChanged,
@@ -121,7 +122,7 @@ internal fun SettingsStreamingPage(
         )
         SettingsActionRow(
             title = stringResource(Res.string.ui_compare_modes_195e36),
-            description = performanceUnavailableReason ?: "Try each mode for a few seconds, then keep your favorite.",
+            description = performanceUnavailableReason ?: l10nTryEachModeFor,
             enabled = performanceUnavailableReason == null,
             onClick = onComparePerformance,
         )

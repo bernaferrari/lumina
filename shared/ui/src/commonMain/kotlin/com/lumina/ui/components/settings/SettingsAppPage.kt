@@ -151,6 +151,11 @@ internal fun SettingsAppPage(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ThemePicker(selected: String, selectedAccent: String, onSelected: (String) -> Unit, onAccentSelected: (String) -> Unit) {
+    val l10nLight = stringResource(Res.string.settings_light)
+    val l10nDark = stringResource(Res.string.settings_dark)
+    val l10nAuto = stringResource(Res.string.settings_auto)
+    val l10nCustomAppearance = stringResource(Res.string.settings_custom_appearance)
+    val l10nChooseADisplayMode = stringResource(Res.string.settings_choose_a_display_mode_and_accent)
     fun selectMode(mode: String) {
         // A named website palette owns its light/dark mode. Returning to an
         // explicit mode makes that choice clear and restores the base Omarchy accent.
@@ -159,9 +164,9 @@ private fun ThemePicker(selected: String, selectedAccent: String, onSelected: (S
     }
     val modes =
         listOf(
-            Triple("light", "Light", com.lumina.ui.components.home.OmarchyHomeIcons.Sun),
-            Triple("dark", "Dark", com.lumina.ui.components.home.OmarchyHomeIcons.Moon),
-            Triple("system", "Auto", com.lumina.ui.components.home.OmarchyHomeIcons.Theme),
+            Triple("light", l10nLight, com.lumina.ui.components.home.OmarchyHomeIcons.Sun),
+            Triple("dark", l10nDark, com.lumina.ui.components.home.OmarchyHomeIcons.Moon),
+            Triple("system", l10nAuto, com.lumina.ui.components.home.OmarchyHomeIcons.Theme),
         )
     val dynamicAccentAvailable = supportsDynamicAccent()
     val accents =
@@ -171,7 +176,7 @@ private fun ThemePicker(selected: String, selectedAccent: String, onSelected: (S
         }
     val effectiveSelectedAccent = if (!dynamicAccentAvailable && selectedAccent == "dynamic") "cobalt" else selectedAccent
 
-    SettingsSectionHeader("Custom appearance", "Choose a display mode and accent instead of a theme.")
+    SettingsSectionHeader(l10nCustomAppearance, l10nChooseADisplayMode)
     SettingsGroup {
         SettingsSegmentedRow(
             title = stringResource(Res.string.ui_display_mode_8e84f0),
@@ -210,11 +215,13 @@ private fun ThemePicker(selected: String, selectedAccent: String, onSelected: (S
 
 @Composable
 private fun ThemeSwatch(theme: String, seedColor: Color?, isSelected: Boolean, dynamicColor: Color, onClick: () -> Unit) {
+    val l10nSelected = stringResource(Res.string.settings_selected)
+    val l10nNotSelected = stringResource(Res.string.settings_not_selected)
     val displayColor = seedColor ?: dynamicColor
     Column(
         modifier = Modifier.widthIn(min = 64.dp).clip(RoundedCornerShape(4.dp))
             .clickable(role = Role.RadioButton, onClick = onClick)
-            .semantics { stateDescription = if (isSelected) "Selected" else "Not selected" }
+            .semantics { stateDescription = if (isSelected) l10nSelected else l10nNotSelected }
             .padding(horizontal = 8.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp),

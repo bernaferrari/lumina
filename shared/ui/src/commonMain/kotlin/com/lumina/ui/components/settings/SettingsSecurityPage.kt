@@ -32,6 +32,10 @@ internal fun SettingsSecurityPage(
     onRequirePinChanged: (Boolean) -> Unit,
     onSetPinRequested: () -> Unit,
 ) {
+    val l10nNothing = stringResource(Res.string.settings_nothing)
+    val l10nLock = stringResource(Res.string.settings_lock)
+    val l10nSleep = stringResource(Res.string.settings_sleep)
+    val l10nShutDown = stringResource(Res.string.settings_shut_down)
     if (supportsHostAccessPolicies) {
         val cidrError = HostAccessPolicyValidation.error(settings.allowCidrList)
         // Ranges save themselves once they are valid and typing pauses, like every other
@@ -164,10 +168,10 @@ internal fun SettingsSecurityPage(
             description = null,
             options = HostPowerAction.entries.map { action ->
                 action to when (action) {
-                    HostPowerAction.NONE -> "Nothing"
-                    HostPowerAction.LOCK -> "Lock"
-                    HostPowerAction.SLEEP -> "Sleep"
-                    HostPowerAction.SHUTDOWN -> "Shut down"
+                    HostPowerAction.NONE -> l10nNothing
+                    HostPowerAction.LOCK -> l10nLock
+                    HostPowerAction.SLEEP -> l10nSleep
+                    HostPowerAction.SHUTDOWN -> l10nShutDown
                 }
             },
             selected = settings.onDisconnectAction,

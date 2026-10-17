@@ -59,6 +59,10 @@ fun HostOnboardingSheet(
     hasPinSet: Boolean = false,
     onSetPinRequested: (() -> Unit)? = null,
 ) {
+    val l10nCouldnTReachThat = stringResource(Res.string.platform_couldn_t_reach_that_connection_server)
+    val l10nCouldnTStartSharing = stringResource(Res.string.platform_couldn_t_start_sharing)
+    val l10nEnterAnHttpOr = stringResource(Res.string.platform_enter_an_http_or_https_address)
+    val l10nYouCanRevokeAccess = stringResource(Res.string.platform_you_can_revoke_access_or_stop)
     if (!visible) return
     var currentStep by remember { mutableStateOf<HostOnboardingStep?>(null) }
     var relayApplyBusy by remember { mutableStateOf(false) }
@@ -89,7 +93,7 @@ fun HostOnboardingSheet(
                 // Applying the URL removes RelayUrlSetup from the dynamic list.
                 // Advance by step identity so that recomposition cannot skip Relay.
                 onSuccess = { currentStep = HostOnboardingStep.Relay },
-                onFailure = { relayApplyError = it.message ?: "Couldn’t reach that connection server." },
+                onFailure = { relayApplyError = it.message ?: l10nCouldnTReachThat },
             )
             relayApplyBusy = false
         }
@@ -194,7 +198,7 @@ fun HostOnboardingSheet(
                                 startError = null
                                 onStartSharing().fold(
                                     onSuccess = { onSharingStarted() },
-                                    onFailure = { startError = it.message ?: "Couldn’t start sharing." },
+                                    onFailure = { startError = it.message ?: l10nCouldnTStartSharing },
                                 )
                                 startBusy = false
                             }
@@ -225,7 +229,7 @@ fun HostOnboardingSheet(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 if (onRelayUrlDraftChange != null && onApplyRelayUrl != null) {
-                    val fieldError = if (relayIsInvalid) "Enter an http:// or https:// address." else relayApplyError
+                    val fieldError = if (relayIsInvalid) l10nEnterAnHttpOr else relayApplyError
                     ConnectionFormField(
                         autoFocus = true,
                         value = relayUrlDraft,
@@ -268,7 +272,7 @@ fun HostOnboardingSheet(
                 Text(
                     text =
                     stringResource(Res.string.ui_start_sharing_then_copy_a_private_invitation_for_86bb10) +
-                        "You can revoke access or stop sharing anytime from the home screen.",
+                        l10nYouCanRevokeAccess,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -352,7 +356,8 @@ private fun RelayStepContent(relayDeviceId: String?, relayDevicePassword: String
 
 @Composable
 private fun PermissionStepContent(step: HostOnboardingPermissionStep?, remoteControlHint: String?) {
-    Text(step?.title ?: "Device permissions", style = MaterialTheme.typography.titleMedium)
+    val l10nDevicePermissions = stringResource(Res.string.platform_device_permissions)
+    Text(step?.title ?: l10nDevicePermissions, style = MaterialTheme.typography.titleMedium)
     Text(
         text = listOfNotNull(step?.body, remoteControlHint).distinct().joinToString("\n\n"),
         style = MaterialTheme.typography.bodySmall,

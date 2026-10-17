@@ -61,6 +61,11 @@ internal fun RemoteKeyAccessory(
     state: RemoteKeyAccessoryState = remember(resetKey) { RemoteKeyAccessoryState() },
     onTypingFocus: () -> Unit = {},
 ) {
+    val l10nEsc = stringResource(Res.string.session_esc)
+    val l10nEscape = stringResource(Res.string.session_escape)
+    val l10nTab = stringResource(Res.string.session_tab)
+    val l10nFn = stringResource(Res.string.session_fn)
+    val l10nFunctionAndNavigationKeys = stringResource(Res.string.session_function_and_navigation_keys)
     val fineModifierOptions = stringResource(Res.string.fine_modifier_options)
     val fineKeepModifiers = stringResource(Res.string.fine_keep_modifiers)
     val fineModifierHint = stringResource(Res.string.fine_modifier_hint)
@@ -86,11 +91,11 @@ internal fun RemoteKeyAccessory(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                            RemoteAccessoryKey("Esc", "Escape", enabled, modifier = Modifier.weight(1f)) { send(0x1B) }
-                            RemoteAccessoryKey("Tab", "Tab", enabled, modifier = Modifier.weight(1f), repeatable = {
+                            RemoteAccessoryKey(l10nEsc, l10nEscape, enabled, modifier = Modifier.weight(1f)) { send(0x1B) }
+                            RemoteAccessoryKey(l10nTab, l10nTab, enabled, modifier = Modifier.weight(1f), repeatable = {
                                 selection.modifiers.isEmpty()
                             }, resetKey = resetKey) { send(0x09) }
-                            RemoteAccessoryKey("Fn", "Function and navigation keys", enabled, functions, Modifier.weight(1f)) {
+                            RemoteAccessoryKey(l10nFn, l10nFunctionAndNavigationKeys, enabled, functions, Modifier.weight(1f)) {
                                 functions =
                                     !functions
                             }
@@ -120,11 +125,11 @@ internal fun RemoteKeyAccessory(
                                 onTypingFocus()
                             }
                         }
-                        RemoteAccessoryKey("Esc", "Escape", enabled) { send(0x1B) }
-                        RemoteAccessoryKey("Tab", "Tab", enabled, repeatable = {
+                        RemoteAccessoryKey(l10nEsc, l10nEscape, enabled) { send(0x1B) }
+                        RemoteAccessoryKey(l10nTab, l10nTab, enabled, repeatable = {
                             selection.modifiers.isEmpty()
                         }, resetKey = resetKey) { send(0x09) }
-                        RemoteAccessoryKey("Fn", "Function and navigation keys", enabled, functions) { functions = !functions }
+                        RemoteAccessoryKey(l10nFn, l10nFunctionAndNavigationKeys, enabled, functions) { functions = !functions }
                     }
                     // Navigation keeps the same shape on phones and narrow windows.
                     // Only the modifiers wrap above it; arrows never become a flat row.
@@ -168,16 +173,22 @@ private fun RemoteNavigationKeys(
     onKey: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val l10nArrowUp = stringResource(Res.string.session_arrow_up)
+    val l10nArrowLeft = stringResource(Res.string.session_arrow_left)
+    val l10nArrowDown = stringResource(Res.string.session_arrow_down)
+    val l10nArrowRight = stringResource(Res.string.session_arrow_right)
+    val l10nBackspace = stringResource(Res.string.session_backspace)
+    val l10nEnter = stringResource(Res.string.session_enter)
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            RemoteAccessoryKey("↑", "Arrow up", enabled, modifier = Modifier.width(48.dp), repeatable = repeatable, resetKey = resetKey) {
+            RemoteAccessoryKey("↑", l10nArrowUp, enabled, modifier = Modifier.width(48.dp), repeatable = repeatable, resetKey = resetKey) {
                 onKey(0x26)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 listOf(
-                    Triple("←", "Arrow left", 0x25),
-                    Triple("↓", "Arrow down", 0x28),
-                    Triple("→", "Arrow right", 0x27),
+                    Triple("←", l10nArrowLeft, 0x25),
+                    Triple("↓", l10nArrowDown, 0x28),
+                    Triple("→", l10nArrowRight, 0x27),
                 ).forEach { (label, name, code) ->
                     RemoteAccessoryKey(
                         label,
@@ -193,10 +204,17 @@ private fun RemoteNavigationKeys(
             }
         }
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            RemoteAccessoryKey("⌫", "Backspace", enabled, modifier = Modifier.width(48.dp), repeatable = repeatable, resetKey = resetKey) {
+            RemoteAccessoryKey(
+                "⌫",
+                l10nBackspace,
+                enabled,
+                modifier = Modifier.width(48.dp),
+                repeatable = repeatable,
+                resetKey = resetKey,
+            ) {
                 onKey(0x08)
             }
-            RemoteAccessoryKey("↵", "Enter", enabled, modifier = Modifier.width(48.dp)) { onKey(0x0D) }
+            RemoteAccessoryKey("↵", l10nEnter, enabled, modifier = Modifier.width(48.dp)) { onKey(0x0D) }
         }
     }
 }

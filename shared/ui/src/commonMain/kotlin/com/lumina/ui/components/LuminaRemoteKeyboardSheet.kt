@@ -45,6 +45,13 @@ fun LuminaRemoteKeyboardSheet(
     onSendSpecialKey: (RemoteSpecialKey) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val l10nPasteText = stringResource(Res.string.common_paste_text)
+    val l10nTypeText = stringResource(Res.string.common_type_text)
+    val l10nPastesTheWholeBlock = stringResource(Res.string.common_pastes_the_whole_block_at_once)
+    val l10nTypesEachCharacterAs = stringResource(Res.string.common_types_each_character_as_a_keystroke)
+    val l10nSpecialKeys = stringResource(Res.string.common_special_keys)
+    val l10nHideFunctionKeys = stringResource(Res.string.common_hide_function_keys)
+    val l10nFunctionKeys = stringResource(Res.string.common_function_keys)
     if (!visible) return
 
     var draft by remember(visible) { mutableStateOf("") }
@@ -69,7 +76,7 @@ fun LuminaRemoteKeyboardSheet(
                     Text(stringResource(Res.string.ui_from_clipboard_03d901), Modifier.padding(start = 6.dp))
                 }
                 OmarchyButton(onClick = ::send, enabled = draft.isNotEmpty(), modifier = Modifier.heightIn(min = 44.dp)) {
-                    Text(if (deliveryMode == RemoteTextDeliveryMode.PASTE) "Paste text" else "Type text")
+                    Text(if (deliveryMode == RemoteTextDeliveryMode.PASTE) l10nPasteText else l10nTypeText)
                 }
             }
         },
@@ -91,15 +98,15 @@ fun LuminaRemoteKeyboardSheet(
             supportingText = {
                 FormFieldHint(
                     if (deliveryMode == RemoteTextDeliveryMode.PASTE) {
-                        "Pastes the whole block at once, line breaks included."
+                        l10nPastesTheWholeBlock
                     } else {
-                        "Types each character as a keystroke."
+                        l10nTypesEachCharacterAs
                     },
                 )
             },
         )
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            LuminaSectionLabel("Special keys")
+            LuminaSectionLabel(l10nSpecialKeys)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 (remoteModifierKeys + remoteNavigationKeys + remoteArrowKeys).forEach { key ->
                     LuminaKeyCap(key.label, onClick = { onSendSpecialKey(key) })
@@ -108,7 +115,7 @@ fun LuminaRemoteKeyboardSheet(
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             com.lumina.ui.components.settings.SettingsDisclosure(
-                if (showFunctionKeys) "Hide function keys" else "Function keys",
+                if (showFunctionKeys) l10nHideFunctionKeys else l10nFunctionKeys,
                 showFunctionKeys,
             ) { showFunctionKeys = !showFunctionKeys }
             if (showFunctionKeys) {

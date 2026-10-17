@@ -60,6 +60,8 @@ fun SettingsScreen(
     onOpenSavedComputers: (() -> Unit)? = null,
     viewModel: HomeViewModel,
 ) {
+    val l10nBack = stringResource(Res.string.screens_back)
+    val l10nBackToSettings = stringResource(Res.string.screens_back_to_settings)
     val page = SettingsPage.fromRoute(section)
 
     TrackInteractionSurface(surface = "screen.settings")
@@ -83,7 +85,7 @@ fun SettingsScreen(
                         IconButton(onClick = onBack) {
                             Icon(
                                 imageVector = OmarchyHomeIcons.Back,
-                                contentDescription = if (page == SettingsPage.Overview) "Back" else "Back to settings",
+                                contentDescription = if (page == SettingsPage.Overview) l10nBack else l10nBackToSettings,
                                 modifier = Modifier.size(20.dp),
                             )
                         }
@@ -131,6 +133,7 @@ internal fun SettingsBody(
     onComparePerformance: (() -> Unit)? = null,
     performanceUnavailableReason: String? = null,
 ) {
+    val l10nRemove = stringResource(Res.string.screens_remove_2)
     val state by viewModel.container.stateFlow.collectAsState()
     var relayUrlDraft by remember(state.relayUrl) { mutableStateOf(state.relayUrl.orEmpty()) }
     var allowCidrDraft by remember(state.settings.allowCidrList) { mutableStateOf(state.settings.allowCidrList) }
@@ -149,7 +152,7 @@ internal fun SettingsBody(
         visible = confirmRelayRemoval,
         onDismiss = { confirmRelayRemoval = false },
         title = stringResource(Res.string.ui_remove_connection_server_13ba81),
-        confirmLabel = "Remove",
+        confirmLabel = l10nRemove,
         destructive = true,
         onConfirm = {
             relayUrlDraft = ""

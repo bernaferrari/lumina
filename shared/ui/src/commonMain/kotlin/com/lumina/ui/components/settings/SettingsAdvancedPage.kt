@@ -12,6 +12,7 @@ import com.lumina.domain.model.LuminaConfig
 import com.lumina.eventlog.InteractionLogger
 import com.lumina.eventlog.RuntimeHealthRecorder
 import com.lumina.ui.res.*
+import com.lumina.ui.text.fill
 import com.lumina.ui.viewmodel.HomeSettingsState
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
@@ -23,6 +24,7 @@ internal fun SettingsAdvancedPage(
     updateSetting: ((LuminaConfig) -> LuminaConfig) -> Unit,
     onExportConfigYaml: () -> Unit,
 ) {
+    val l10nCopy = stringResource(Res.string.settings_copy)
     if (!settings.developerMode) {
         // Reached by a link while developer mode is off: offer the switch rather than an empty page.
         SettingsToggle(
@@ -55,7 +57,7 @@ internal fun SettingsAdvancedPage(
                 description = stringResource(Res.string.ui_copy_a_yaml_snapshot_for_troubleshooting_a1f6bc),
                 onClick = onExportConfigYaml,
                 shape = settingsGroupShape(index = 1, count = 2),
-                actionLabel = "Copy",
+                actionLabel = l10nCopy,
             )
         }
         SettingsGroupItem {
@@ -130,16 +132,18 @@ internal fun SettingsAdvancedPage(
 
 @Composable
 private fun DeveloperLogPath(modifier: Modifier = Modifier) {
+    val l10nRuntimeHealth = stringResource(Res.string.settings_runtime_health)
+    val l10nInteractionLog = stringResource(Res.string.settings_interaction_log)
     val logger: InteractionLogger = koinInject()
     val healthRecorder: RuntimeHealthRecorder = koinInject()
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(
-            text = "Runtime health: ${healthRecorder.healthFilePath()}",
+            text = l10nRuntimeHealth.fill(healthRecorder.healthFilePath()),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.outline,
         )
         Text(
-            text = "Interaction log: ${logger.logFilePath()}",
+            text = l10nInteractionLog.fill(logger.logFilePath()),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.outline,
         )

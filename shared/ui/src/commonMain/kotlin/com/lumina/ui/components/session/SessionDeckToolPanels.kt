@@ -65,6 +65,9 @@ internal fun SessionDeckToolPanels(
     onDeckLayoutChange: (CompanionDeckLayout) -> Unit,
     onLoadIcons: (suspend (List<String>) -> Result<List<DesktopCompanionAsset>>)?,
 ) {
+    val l10nCloseMenu = stringResource(Res.string.session_close_menu)
+    val l10nBackToWindows = stringResource(Res.string.session_back_to_windows)
+    val l10nClose = stringResource(Res.string.session_close)
     var toolPage by toolPageState
     val scheme = MaterialTheme.colorScheme
     val fg = scheme.onSurface
@@ -108,7 +111,7 @@ internal fun SessionDeckToolPanels(
                     IconButton(onClick = { toolPage = null }) {
                         Icon(
                             com.lumina.ui.components.home.OmarchyHomeIcons.Close,
-                            "Close menu",
+                            l10nCloseMenu,
                             Modifier.size(20.dp),
                             tint = fg,
                         )
@@ -216,7 +219,7 @@ internal fun SessionDeckToolPanels(
                     IconButton(onClick = { toolPage = "overview" }) {
                         Icon(
                             com.lumina.ui.components.home.OmarchyHomeIcons.Back,
-                            "Back to windows",
+                            l10nBackToWindows,
                             Modifier.size(20.dp),
                             tint = fg,
                         )
@@ -229,7 +232,7 @@ internal fun SessionDeckToolPanels(
                     IconButton(onClick = { toolPage = null }) {
                         Icon(
                             com.lumina.ui.components.home.OmarchyHomeIcons.Close,
-                            "Close",
+                            l10nClose,
                             Modifier.size(20.dp),
                             tint = fg,
                         )

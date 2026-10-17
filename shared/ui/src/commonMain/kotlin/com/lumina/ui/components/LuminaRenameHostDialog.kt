@@ -12,6 +12,7 @@ import org.jetbrains.compose.resources.stringResource
 
 @Composable
 fun LuminaRenameHostDialog(visible: Boolean, currentName: String, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
+    val l10nSave = stringResource(Res.string.common_save)
     if (!visible) return
     var name by remember(currentName) { mutableStateOf(TextFieldValue(currentName, TextRange(0, currentName.length))) }
     val focus = remember { FocusRequester() }
@@ -27,7 +28,7 @@ fun LuminaRenameHostDialog(visible: Boolean, currentName: String, onDismiss: () 
         visible = true,
         onDismiss = onDismiss,
         title = stringResource(Res.string.ui_rename_computer_aac9ae),
-        confirmLabel = "Save",
+        confirmLabel = l10nSave,
         confirmEnabled = name.text.isNotBlank() && !submitted,
         onConfirm = ::save,
     ) {

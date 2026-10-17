@@ -10,11 +10,22 @@ import com.lumina.ui.components.ConnectionFormField
 import com.lumina.ui.components.LuminaConnectionDialog
 import com.lumina.ui.components.OmarchyButton
 import com.lumina.ui.components.OmarchyTextButton
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.platform_anyone_with_this_invitation_can_connect
+import com.lumina.ui.res.platform_computer_address
+import com.lumina.ui.res.platform_copy_invitation
+import com.lumina.ui.res.platform_couldn_t_save_pairing_file
+import com.lumina.ui.res.platform_invitation_copied
+import com.lumina.ui.res.platform_on_the_other_device_choose_add
+import com.lumina.ui.res.platform_pair_a_device
+import com.lumina.ui.res.platform_preparing
+import com.lumina.ui.res.platform_save_as_file
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import org.jetbrains.compose.resources.stringResource
 import java.awt.EventQueue
 import java.awt.FileDialog
 import java.awt.Frame
@@ -26,6 +37,15 @@ import kotlin.coroutines.resume
 
 @Composable
 internal fun DesktopPairingDialog(tailscaleAddress: String?, port: Int, onDismiss: () -> Unit) {
+    val l10nPairADevice = stringResource(Res.string.platform_pair_a_device)
+    val l10nCouldnTSavePairing = stringResource(Res.string.platform_couldn_t_save_pairing_file)
+    val l10nPreparing = stringResource(Res.string.platform_preparing)
+    val l10nCopyInvitation = stringResource(Res.string.platform_copy_invitation)
+    val l10nOnTheOtherDevice = stringResource(Res.string.platform_on_the_other_device_choose_add)
+    val l10nComputerAddress = stringResource(Res.string.platform_computer_address)
+    val l10nAnyoneWithThisInvitation = stringResource(Res.string.platform_anyone_with_this_invitation_can_connect)
+    val l10nSaveAsFile = stringResource(Res.string.platform_save_as_file)
+    val l10nInvitationCopied = stringResource(Res.string.platform_invitation_copied)
     var address by remember { mutableStateOf(tailscaleAddress?.let { pairingEndpoint(it, port) }.orEmpty()) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -46,7 +66,7 @@ internal fun DesktopPairingDialog(tailscaleAddress: String?, port: Int, onDismis
         }
     }
     LuminaConnectionDialog(
-        title = "Pair a device",
+        title = l10nPairADevice,
         onDismiss = onDismiss,
         busy = busy,
         footer = {
@@ -72,7 +92,7 @@ internal fun DesktopPairingDialog(tailscaleAddress: String?, port: Int, onDismis
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (failure: Exception) {
-                            error = failure.message ?: "Couldn’t save pairing file."
+                            error = failure.message ?: l10nCouldnTSavePairing
                         } finally {
                             busy = false
                         }
@@ -80,17 +100,17 @@ internal fun DesktopPairingDialog(tailscaleAddress: String?, port: Int, onDismis
                 },
                 enabled = !busy && address.isNotBlank(),
                 modifier = Modifier.heightIn(min = 48.dp),
-            ) { Text(if (busy) "Preparing…" else "Copy invitation") }
+            ) { Text(if (busy) l10nPreparing else l10nCopyInvitation) }
         },
     ) {
         com.lumina.ui.components.LuminaDialogText(
-            "On the other device, choose Add computer → Address or invitation, then paste the invitation.",
+            l10nOnTheOtherDevice,
         )
         ConnectionFormField(address, {
             address = it
             saved = false
-        }, "Computer address", enabled = !busy)
-        com.lumina.ui.components.LuminaDialogText("Anyone with this invitation can connect. Send it privately.")
+        }, l10nComputerAddress, enabled = !busy)
+        com.lumina.ui.components.LuminaDialogText(l10nAnyoneWithThisInvitation)
         OmarchyTextButton(onClick = {
             scope.launch {
                 busy = true
@@ -100,13 +120,13 @@ internal fun DesktopPairingDialog(tailscaleAddress: String?, port: Int, onDismis
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (failure: Exception) {
-                    error = failure.message ?: "Couldn’t save pairing file."
+                    error = failure.message ?: l10nCouldnTSavePairing
                 } finally {
                     busy = false
                 }
             }
-        }, enabled = !busy && address.isNotBlank()) { Text("Save as file…") }
-        if (saved) Text("Invitation copied", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+        }, enabled = !busy && address.isNotBlank()) { Text(l10nSaveAsFile) }
+        if (saved) Text(l10nInvitationCopied, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     }
 }

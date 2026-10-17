@@ -120,6 +120,26 @@ internal fun CompanionLiveRemote(
     /** True when recovery requires a full session reconnect — the label must say so. */
     retryVideoReconnectsSession: Boolean = false,
 ) {
+    val l10nVideoIsTurnedOff = stringResource(Res.string.session_video_is_turned_off)
+    val l10nLiveVideoIsNot = stringResource(Res.string.session_live_video_is_not_streaming)
+    val l10nDesktopInputIsDisabled = stringResource(Res.string.session_desktop_input_is_disabled)
+    val l10nTrackpad = stringResource(Res.string.session_trackpad)
+    val l10nKeyboard = stringResource(Res.string.session_keyboard)
+    val l10nConnectionInterrupted = stringResource(Res.string.session_connection_interrupted)
+    val l10nVideoIsTurnedOff2 = stringResource(Res.string.session_video_is_turned_off_2)
+    val l10nVideoInterrupted = stringResource(Res.string.session_video_interrupted)
+    val l10nUpdatingVideo = stringResource(Res.string.session_updating_video)
+    val l10nTurnVideoOn = stringResource(Res.string.session_turn_video_on)
+    val l10nThePictureStoppedUpdating = stringResource(Res.string.session_the_picture_stopped_updating_controls_still)
+    val l10nThePictureStoppedUpdating2 = stringResource(Res.string.session_the_picture_stopped_updating_but_every)
+    val l10nReconnect = stringResource(Res.string.session_reconnect)
+    val l10nRetryVideo = stringResource(Res.string.session_retry_video)
+    val l10nScreenConnectionUnavailable = stringResource(Res.string.session_screen_connection_unavailable)
+    val l10nTheStreamStopped = stringResource(Res.string.session_the_stream_stopped)
+    val l10nPairWithSunshine = stringResource(Res.string.session_pair_with_sunshine)
+    val l10nOnceSoThisDevice = stringResource(Res.string.session_once_so_this_device_can_see)
+    val l10nShowWindowControls = stringResource(Res.string.session_show_window_controls)
+    val l10nExitFullScreen = stringResource(Res.string.session_exit_full_screen)
     val localizedRemoteDesktopVideo = stringResource(Res.string.ui_remote_desktop_video_3d41ec)
     val localizedWindows = stringResource(Res.string.ux_windows)
     val localizedHideWindowControls = stringResource(Res.string.ui_hide_window_controls_4a7782)
@@ -287,9 +307,9 @@ internal fun CompanionLiveRemote(
                         contentDescription = localizedRemoteDesktopVideo
                         if (!inputEnabled) {
                             stateDescription = unavailableReason ?: when {
-                                !videoWanted -> "Video is turned off."
-                                !live -> "Live video is not streaming."
-                                else -> "Desktop input is disabled."
+                                !videoWanted -> l10nVideoIsTurnedOff
+                                !live -> l10nLiveVideoIsNot
+                                else -> l10nDesktopInputIsDisabled
                             }
                         }
                     }
@@ -340,13 +360,13 @@ internal fun CompanionLiveRemote(
                     ) {
                         ThumbButton(
                             com.lumina.ui.components.home.OmarchyHomeIcons.Trackpad,
-                            "Trackpad",
+                            l10nTrackpad,
                             enabled = !interactionsBlocked,
                             onClick = ::openTrackpad,
                         )
                         ThumbButton(
                             com.lumina.ui.components.home.OmarchyHomeIcons.Keyboard,
-                            "Keyboard",
+                            l10nKeyboard,
                             enabled = phoneKeyboardEnabled && !interactionsBlocked,
                             onClick = ::openKeyboard,
                         )
@@ -361,9 +381,9 @@ internal fun CompanionLiveRemote(
                         ) {
                             Text(
                                 when {
-                                    !nativeVideo.connected -> "Connection interrupted"
-                                    !nativeVideo.enabled -> "Video is turned off"
-                                    else -> "Video interrupted"
+                                    !nativeVideo.connected -> l10nConnectionInterrupted
+                                    !nativeVideo.enabled -> l10nVideoIsTurnedOff2
+                                    else -> l10nVideoInterrupted
                                 },
                                 style = MaterialTheme.typography.titleMedium,
                             )
@@ -373,7 +393,7 @@ internal fun CompanionLiveRemote(
                                     textAlign = TextAlign.Center,
                                 )
                                 OmarchyButton(onClick = onEnableVideo, enabled = !nativeVideo.changing) {
-                                    Text(if (nativeVideo.changing) "Updating video…" else "Turn video on")
+                                    Text(if (nativeVideo.changing) l10nUpdatingVideo else l10nTurnVideoOn)
                                 }
                             } else {
                                 OmarchyButton(onClick = onRetryVideo ?: onRetry) {
@@ -401,9 +421,9 @@ internal fun CompanionLiveRemote(
                                     )
                                     Text(
                                         if (retryVideoReconnectsSession) {
-                                            "The picture stopped updating. Controls still work; this reconnects the whole session."
+                                            l10nThePictureStoppedUpdating
                                         } else {
-                                            "The picture stopped updating, but every control still works."
+                                            l10nThePictureStoppedUpdating2
                                         },
                                         modifier = Modifier.widthIn(max = 300.dp),
                                         style = MaterialTheme.typography.bodyMedium,
@@ -412,7 +432,7 @@ internal fun CompanionLiveRemote(
                                     )
                                     onRetryVideo?.let { retry ->
                                         OmarchyTextButton(onClick = retry) {
-                                            Text(if (retryVideoReconnectsSession) "Reconnect" else "Retry video")
+                                            Text(if (retryVideoReconnectsSession) l10nReconnect else l10nRetryVideo)
                                         }
                                     }
                                 }
@@ -433,12 +453,12 @@ internal fun CompanionLiveRemote(
                                 failure != null || stream.phase == SunshineStreamPhase.FAILED -> {
                                     Icon(com.lumina.ui.components.home.OmarchyHomeIcons.WifiOff, null, Modifier.size(28.dp))
                                     Text(
-                                        if (videoOnly) "Screen connection unavailable" else "Video interrupted",
+                                        if (videoOnly) l10nScreenConnectionUnavailable else l10nVideoInterrupted,
                                         style = MaterialTheme.typography.titleMedium,
                                         textAlign = TextAlign.Center,
                                     )
                                     Text(
-                                        failure ?: "The stream stopped.",
+                                        failure ?: l10nTheStreamStopped,
                                         modifier = Modifier.widthIn(max = 300.dp),
                                         style = MaterialTheme.typography.bodyMedium,
                                         textAlign = TextAlign.Center,
@@ -455,12 +475,12 @@ internal fun CompanionLiveRemote(
                                 !paired -> {
                                     Icon(com.lumina.ui.components.home.OmarchyHomeIcons.ScreenShare, null, Modifier.size(28.dp))
                                     Text(
-                                        if (videoOnly) "Pair with Sunshine" else stringResource(Res.string.ux_screen_setup),
+                                        if (videoOnly) l10nPairWithSunshine else stringResource(Res.string.ux_screen_setup),
                                         style = MaterialTheme.typography.titleMedium,
                                     )
                                     Text(
                                         if (videoOnly) {
-                                            "Once, so this device can see and control the screen."
+                                            l10nOnceSoThisDevice
                                         } else {
                                             stringResource(
                                                 Res.string.ux_screen_setup_body,
@@ -510,7 +530,7 @@ internal fun CompanionLiveRemote(
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     com.lumina.ui.components.home.OmarchyHomeIcons.ChevronUp,
-                                    "Show window controls",
+                                    l10nShowWindowControls,
                                     Modifier.size(22.dp),
                                 )
                             }
@@ -526,7 +546,7 @@ internal fun CompanionLiveRemote(
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         com.lumina.ui.components.home.OmarchyHomeIcons.FullscreenExit,
-                                        "Exit full screen",
+                                        l10nExitFullScreen,
                                         Modifier.size(22.dp),
                                     )
                                 }
@@ -621,7 +641,7 @@ internal fun CompanionLiveRemote(
                                     border = BorderStroke(Dp.Hairline, colors.outlineVariant),
                                 ) {
                                     FineControlDockButton(
-                                        "Keyboard",
+                                        l10nKeyboard,
                                         com.lumina.ui.components.home.OmarchyHomeIcons.Keyboard,
                                         ::openKeyboard,
                                         Modifier.width(124.dp),

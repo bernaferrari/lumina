@@ -7,8 +7,8 @@ import com.lumina.ui.res.Res
 import com.lumina.ui.res.cancel
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
-import org.jetbrains.compose.resources.stringResource
 import kotlinx.cinterop.ObjCAction
+import org.jetbrains.compose.resources.stringResource
 import platform.AVFoundation.AVCaptureConnection
 import platform.AVFoundation.AVCaptureDevice
 import platform.AVFoundation.AVCaptureDeviceInput

@@ -28,6 +28,10 @@ import org.jetbrains.compose.resources.stringResource
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun SetPinDialog(visible: Boolean, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
+    val l10nPinMustBeAt = stringResource(Res.string.app_pin_must_be_at_least_4)
+    val l10nEnterThePinAgain = stringResource(Res.string.app_enter_the_pin_again)
+    val l10nPinsDoNotMatch = stringResource(Res.string.app_pins_do_not_match)
+    val l10nSave = stringResource(Res.string.app_save)
     var pin by remember(visible) { mutableStateOf("") }
     var confirm by remember(visible) { mutableStateOf("") }
     var validationRequested by remember(visible) { mutableStateOf(false) }
@@ -38,9 +42,9 @@ fun SetPinDialog(visible: Boolean, onDismiss: () -> Unit, onConfirm: (String) ->
             null
         } else {
             when {
-                pin.length < 4 -> "PIN must be at least 4 digits"
-                confirm.isBlank() -> "Enter the PIN again"
-                pin != confirm -> "PINs do not match"
+                pin.length < 4 -> l10nPinMustBeAt
+                confirm.isBlank() -> l10nEnterThePinAgain
+                pin != confirm -> l10nPinsDoNotMatch
                 else -> null
             }
         }
@@ -48,9 +52,9 @@ fun SetPinDialog(visible: Boolean, onDismiss: () -> Unit, onConfirm: (String) ->
     fun submit() {
         validationRequested = true
         val nextError = when {
-            pin.length < 4 -> "PIN must be at least 4 digits"
-            confirm.isBlank() -> "Enter the PIN again"
-            pin != confirm -> "PINs do not match"
+            pin.length < 4 -> l10nPinMustBeAt
+            confirm.isBlank() -> l10nEnterThePinAgain
+            pin != confirm -> l10nPinsDoNotMatch
             else -> null
         }
         if (nextError == null) {
@@ -65,7 +69,7 @@ fun SetPinDialog(visible: Boolean, onDismiss: () -> Unit, onConfirm: (String) ->
         onDismiss = onDismiss,
         title = stringResource(Res.string.ui_create_a_pin_20c3e3),
         modifier = Modifier.widthIn(max = 420.dp),
-        confirmLabel = "Save",
+        confirmLabel = l10nSave,
         confirmEnabled = true,
         onConfirm = ::submit,
     ) {
