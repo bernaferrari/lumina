@@ -247,7 +247,6 @@ impl EngineState {
         self.transport_registry.accepts(lease)
     }
 
-    #[cfg(feature = "webrtc")]
     pub(crate) fn close_transport(&mut self, lease: &TransportLease) {
         let _ = self.transport_registry.close(lease);
         self.transport_leases
