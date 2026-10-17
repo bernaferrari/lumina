@@ -332,11 +332,50 @@ impl EngineState {
         self.moq_active = false;
         self.moq_packet_rx = None;
         self.decryptor = None;
-        self.runtime = None;
+        // Never Runtime::drop here: it waits for blocking tasks while the
+        // caller holds ENGINE. shutdown_background returns immediately.
+        retire_runtime(self.runtime.take());
         self.viewer_credential = None;
         self.credential_generation = None;
         self.switched_sides = false;
         self.transport_leases.clear();
+    }
+}
+
+/// Release a session runtime without blocking: the last owner shuts it down
+/// in the background (Runtime::drop would wait for every blocking task, which
+/// stalls disconnect when it runs under the ENGINE lock); shared owners just
+/// drop their reference.
+pub(crate) fn retire_runtime(runtime: Option<Arc<tokio::runtime::Runtime>>) {
+    if let Some(runtime) = runtime {
+        if let Ok(runtime) = Arc::try_unwrap(runtime) {
+            runtime.shutdown_background();
+        }
+    }
+}
+
+#[cfg(test)]
+mod runtime_retire_tests {
+    use super::*;
+
+    #[test]
+    fn retiring_a_runtime_never_waits_for_its_blocking_tasks() {
+        let runtime = Arc::new(tokio::runtime::Runtime::new().unwrap());
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        runtime.spawn_blocking(move || {
+            started_tx.send(()).unwrap();
+            // Parked until the test releases it (a stuck DNS/IO worker).
+            let _ = release_rx.recv();
+        });
+        started_rx.recv().unwrap();
+        let started = std::time::Instant::now();
+        retire_runtime(Some(runtime));
+        assert!(
+            started.elapsed() < std::time::Duration::from_millis(500),
+            "retiring must not wait for a parked blocking task"
+        );
+        drop(release_tx);
     }
 }
 
