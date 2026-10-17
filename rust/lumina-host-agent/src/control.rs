@@ -219,7 +219,7 @@ async fn run_control_loop_with_file_session<T: ControlTransport>(
         stream_config,
         on_disconnect,
         session_id,
-        mut audio_rx,
+        audio_rx,
         limits,
         allow_power_actions,
         enable_vpn,
@@ -234,338 +234,556 @@ async fn run_control_loop_with_file_session<T: ControlTransport>(
     // closer, so they fire even while this loop is parked in a handler.
     let _limits = limits.supervise(&session_id, transport.closer());
     let result = async {
-    // The guard is intentionally created before the first fallible send so a
-    // disconnect/cancellation on any exit path releases only this session's
-    // companion control lease.
-    let _lease_guard = companion_lease::SessionLeaseGuard::new(&session_id);
-    let lease_registry = companion_lease::global_registry();
+        // The guard is intentionally created before the first fallible send so a
+        // disconnect/cancellation on any exit path releases only this session's
+        // companion control lease.
+        let _lease_guard = companion_lease::SessionLeaseGuard::new(&session_id);
+        let lease_registry = companion_lease::global_registry();
 
-    if permissions.view {
-        let displays = list_displays().unwrap_or_default();
-        transport
-            .send_now(&ControlMessage::display_list(&displays))
-            .await?;
-        info!("sent {} display(s) to viewer", displays.len());
+        if permissions.view {
+            let displays = list_displays().unwrap_or_default();
+            transport
+                .send_now(&ControlMessage::display_list(&displays))
+                .await?;
+            info!("sent {} display(s) to viewer", displays.len());
+        }
+
+        let mut session_loop = SessionLoop::start(
+            &mut transport,
+            &session_id,
+            permissions,
+            &stream_config,
+            companion_media.as_ref(),
+            &desktop_idle_signal,
+            audio_rx,
+        );
+        let context = DispatchContext {
+            display_index: &display_index,
+            stream_config: &stream_config,
+            session_id: &session_id,
+            allow_power_actions,
+            enable_vpn,
+            permissions,
+            host_policy,
+            limits: &limits,
+            lease_registry,
+            companion_media: companion_media.as_ref(),
+            on_disconnect,
+            desktop_idle_signal: &desktop_idle_signal,
+        };
+        session_loop
+            .run(
+                &context,
+                &mut transport,
+                files.as_mut(),
+                &mut snapshot_replies,
+                &mut cursor_rx,
+            )
+            .await
     }
+    .await;
+    let cleanup = match files {
+        Some(mut files) => files.shutdown().await,
+        None => Ok(()),
+    };
+    result.and(cleanup)
+}
 
-    // Host clipboard reads and PNG encoding run on this session's own
-    // clipboard thread; the loop only receives changes.
-    let mut clipboard = permissions.clipboard.then(ClipboardWorker::spawn);
-    // Blocking filesystem work (directory listings) runs on the blocking
-    // pool; its replies are enqueued from here as they complete.
-    let mut background: tokio::task::JoinSet<ControlMessage> = tokio::task::JoinSet::new();
-    // Lease and input-failure housekeeping runs on its own short tick so a
-    // lost lease releases held keys promptly on every transport.
-    let mut input_status_poll = time::interval(INPUT_STATUS_INTERVAL);
-    input_status_poll.set_missed_tick_behavior(time::MissedTickBehavior::Delay);
-    // Relay gate for the capture loop's deliberate-skip signal: only sessions
-    // whose viewer currently subscribes to video may carry the idle-but-
-    // healthy statement. The watch mirrors the session-intent media policy
-    // (and MSG_VIEWER_VIDEO toggles), exactly like the video pump's own
-    // subscription.
-    let mut media_watch = companion_media
-        .as_ref()
-        .map(|(sender, _)| sender.subscribe());
-    // One idle statement per 2 s per subscribed session — well inside the
-    // viewer-side idle-freshness budget while never approaching frame cadence.
-    let mut idle_heartbeat = time::interval(Duration::from_secs(2));
-    idle_heartbeat.set_missed_tick_behavior(time::MissedTickBehavior::Delay);
-
-    // Active VPN tunnel handle, if the viewer has started one. Teared down on
-    // MSG_VPN_STOP or when the control loop exits (handle dropped).
-    let mut vpn: Option<crate::vpn_tunnel::VpnHandle> = None;
-    // One native input handle per session. Drop releases held state on
-    // cancellation or disconnect, in the task that owns the handle.
-    let mut input = input_injection::InputInjector::new_for_session(&session_id);
-    stream_config.request_keyframe();
-    // Control-only sessions still need the companion protocol for snapshots
-    // and lease handoff. This sender is not connected to video; it only keeps
-    // the existing session-media API uniform when no video sender exists.
-    let (fallback_media, _fallback_media_rx) = tokio::sync::watch::channel(false);
-    // Request replay protection is scoped to this authenticated control
-    // process. Reconnects receive a new session id and a fresh cache.
-    let mut companion_replay = crate::companion_replay::CompanionReplayCache::new(&session_id);
+/// The workers and per-session state one control loop owns while it runs.
+///
+/// Field order is drop order: it mirrors the reverse of the order in which
+/// [`SessionLoop::start`] creates them, so teardown (audio relay, outbound
+/// replies, the input owner, the VPN tunnel, background listings, the
+/// clipboard worker) happens in the same sequence as when they were locals.
+struct SessionLoop {
+    cursor_logged: bool,
+    cursor_initial: bool,
+    cursor_tick: time::Interval,
+    // At most one clipboard-image payload may be writing at a time; while one
+    // is in flight a newer poll result is skipped (superseded), never queued.
+    clipboard_image_in_flight: Arc<AtomicBool>,
+    _audio_task: crate::session_media::SessionTask,
+    companion_outbound: companion_outbound::CompanionOutbound,
+    reply_sink: crate::control_transport::ControlSink,
     // This connection's notification-content subscription. Every companion
     // request restates it (legacy absence = unsubscribed); that session's
     // snapshot responses carry titles/bodies/summaries only while true.
-    let mut notification_content_subscribed = false;
-    let reply_sink = transport.reply_sink();
-    let mut companion_outbound = companion_outbound::CompanionOutbound::new(
-        reply_sink.clone(),
-        media_watch.clone(),
-        desktop_idle_signal.clone(),
-    );
-    // Audio is latency-tolerant bulk traffic on the SAME control channel
-    // (MSG_AUDIO_FRAME records — a dedicated audio stream would be a
-    // coordinated wire-protocol bump across every consumer: the browser
-    // viewer via the web gateway, the Android FFI pumps, and the WebRTC
-    // path all parse audio as control messages and drain only the control
-    // channel). Isolation inside that wire: frames are enqueued — never
-    // awaited — on the transport's bounded, drop-oldest audio lane, so a
-    // stalled consumer can only drop audio frames while queued control
-    // messages (responses, lease acks) keep flowing.
-    //
-    // Session ownership cancels this relay even when the control loop is
-    // aborted. Otherwise its receiver keeps speaker capture alive forever.
-    let _audio_task = {
-        let audio_outbound = transport.audio_lane();
-        let audio_media = companion_media.as_ref().map(|(media, _)| media.clone());
-        let view = permissions.view;
-        crate::session_media::SessionTask(tokio::spawn(async move {
-            loop {
-                match audio_rx.recv().await {
-                    Ok(frame) => {
-                        if !view || audio_media.as_ref().is_some_and(|media| !*media.borrow()) {
-                            continue;
-                        }
-                        audio_outbound.try_send(ControlMessage::audio_frame(
-                            &lumina_core::control::AudioFramePayload {
-                                timestamp_us: frame.timestamp_us,
-                                sample_rate: frame.sample_rate,
-                                channels: frame.channels,
-                                samples: frame.data,
-                            },
-                        ));
-                    }
-                    Err(broadcast::error::RecvError::Lagged(_)) => {}
-                    Err(broadcast::error::RecvError::Closed) => break,
-                }
-            }
-        }))
-    };
+    notification_content_subscribed: bool,
+    companion_replay: crate::companion_replay::CompanionReplayCache,
+    _fallback_media_rx: tokio::sync::watch::Receiver<bool>,
+    fallback_media: tokio::sync::watch::Sender<bool>,
+    // One native input handle per session. Drop releases held state on
+    // cancellation or disconnect, in the task that owns the handle.
+    input: input_injection::InputInjector,
+    // Active VPN tunnel handle, if the viewer has started one. Teared down on
+    // MSG_VPN_STOP or when the control loop exits (handle dropped).
+    vpn: Option<crate::vpn_tunnel::VpnHandle>,
+    idle_heartbeat: time::Interval,
+    media_watch: Option<tokio::sync::watch::Receiver<bool>>,
+    input_status_poll: time::Interval,
+    background: tokio::task::JoinSet<ControlMessage>,
+    clipboard: Option<ClipboardWorker>,
+}
 
-    // At most one clipboard-image payload may be writing at a time; while one
-    // is in flight a newer poll result is skipped (superseded), never queued.
-    let clipboard_image_in_flight = Arc::new(AtomicBool::new(false));
+impl SessionLoop {
+    /// Starts this session's workers, in the order the dispatcher has always
+    /// created them.
+    fn start<T: ControlTransport>(
+        transport: &mut T,
+        session_id: &str,
+        permissions: HostPermissions,
+        stream_config: &StreamRuntimeConfig,
+        companion_media: Option<&(tokio::sync::watch::Sender<bool>, bool)>,
+        desktop_idle_signal: &Arc<AtomicU64>,
+        audio_rx: broadcast::Receiver<EncodedAudioFrame>,
+    ) -> Self {
+        // Host clipboard reads and PNG encoding run on this session's own
+        // clipboard thread; the loop only receives changes.
+        let clipboard = permissions.clipboard.then(ClipboardWorker::spawn);
+        // Blocking filesystem work (directory listings) runs on the blocking
+        // pool; its replies are enqueued from here as they complete.
+        let background: tokio::task::JoinSet<ControlMessage> = tokio::task::JoinSet::new();
+        // Lease and input-failure housekeeping runs on its own short tick so a
+        // lost lease releases held keys promptly on every transport.
+        let mut input_status_poll = time::interval(INPUT_STATUS_INTERVAL);
+        input_status_poll.set_missed_tick_behavior(time::MissedTickBehavior::Delay);
+        // Relay gate for the capture loop's deliberate-skip signal: only sessions
+        // whose viewer currently subscribes to video may carry the idle-but-
+        // healthy statement. The watch mirrors the session-intent media policy
+        // (and MSG_VIEWER_VIDEO toggles), exactly like the video pump's own
+        // subscription.
+        let media_watch = companion_media.map(|(sender, _)| sender.subscribe());
+        // One idle statement per 2 s per subscribed session — well inside the
+        // viewer-side idle-freshness budget while never approaching frame cadence.
+        let mut idle_heartbeat = time::interval(Duration::from_secs(2));
+        idle_heartbeat.set_missed_tick_behavior(time::MissedTickBehavior::Delay);
 
-    // A watch retains one latest state, including its complete image for late subscribers.
-    let mut cursor_tick = time::interval(Duration::from_millis(16));
-    cursor_tick.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
-    let mut cursor_initial = true;
-    let mut cursor_logged = false;
-    let context = DispatchContext {
-        display_index: &display_index,
-        stream_config: &stream_config,
-        session_id: &session_id,
-        allow_power_actions,
-        enable_vpn,
-        permissions,
-    };
-    loop {
-        tokio::select! {
-                result = async {
-                    match files.as_mut() {
-                        Some(files) => files.wait_finished().await,
-                        None => std::future::pending().await,
-                    }
-                } => { result?; break; }
-                failure = companion_outbound.failed() => {
+        let vpn: Option<crate::vpn_tunnel::VpnHandle> = None;
+        let input = input_injection::InputInjector::new_for_session(session_id);
+        stream_config.request_keyframe();
+        // Control-only sessions still need the companion protocol for snapshots
+        // and lease handoff. This sender is not connected to video; it only keeps
+        // the existing session-media API uniform when no video sender exists.
+        let (fallback_media, _fallback_media_rx) = tokio::sync::watch::channel(false);
+        // Request replay protection is scoped to this authenticated control
+        // process. Reconnects receive a new session id and a fresh cache.
+        let companion_replay = crate::companion_replay::CompanionReplayCache::new(session_id);
+        let notification_content_subscribed = false;
+        let reply_sink = transport.reply_sink();
+        let companion_outbound = companion_outbound::CompanionOutbound::new(
+            reply_sink.clone(),
+            media_watch.clone(),
+            desktop_idle_signal.clone(),
+        );
+        let _audio_task = spawn_audio_relay(
+            transport.audio_lane(),
+            companion_media.map(|(media, _)| media.clone()),
+            permissions.view,
+            audio_rx,
+        );
+
+        let clipboard_image_in_flight = Arc::new(AtomicBool::new(false));
+
+        // A watch retains one latest state, including its complete image for late subscribers.
+        let mut cursor_tick = time::interval(Duration::from_millis(16));
+        cursor_tick.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
+        Self {
+            cursor_logged: false,
+            cursor_initial: true,
+            cursor_tick,
+            clipboard_image_in_flight,
+            _audio_task,
+            companion_outbound,
+            reply_sink,
+            notification_content_subscribed,
+            companion_replay,
+            _fallback_media_rx,
+            fallback_media,
+            input,
+            vpn,
+            idle_heartbeat,
+            media_watch,
+            input_status_poll,
+            background,
+            clipboard,
+        }
+    }
+
+    /// The dispatcher proper: one `select!` over every event source of the
+    /// session until the viewer disconnects or a file transfer ends it.
+    async fn run<T: ControlTransport>(
+        &mut self,
+        context: &DispatchContext<'_>,
+        transport: &mut T,
+        mut files: Option<&mut lumina_transport::file_transfers::FileTransferActor>,
+        snapshot_replies: &mut crate::companion_snapshots::SnapshotReplies,
+        cursor_rx: &mut Option<
+            tokio::sync::watch::Receiver<Option<lumina_core::remote_cursor::RemoteCursorUpdate>>,
+        >,
+    ) -> Result<()> {
+        loop {
+            tokio::select! {
+                result = wait_files_finished(files.as_deref_mut()) => { result?; break; }
+                failure = self.companion_outbound.failed() => {
                     failure?;
                 }
                 response = snapshot_replies.next() => {
                     if let Some(response) = response {
-                        companion_outbound.enqueue(response)?;
+                        self.companion_outbound.enqueue(response)?;
                     }
                 }
-                _ = cursor_tick.tick(), if cursor_rx.is_some() => {
+                _ = self.cursor_tick.tick(), if cursor_rx.is_some() => {
                     let rx = cursor_rx.as_mut().expect("guarded cursor receiver");
-                    if !cursor_initial && !rx.has_changed().unwrap_or(false) { continue; }
-                    cursor_initial = false;
-                    let update = rx.borrow_and_update().clone();
-                    let video_subscribed = media_watch.as_ref().is_some_and(|media| *media.borrow());
-                    if !cursor_logged {
-                        cursor_logged = true;
-                        tracing::info!(video_subscribed, has_watch = media_watch.is_some(), "cursor stream: first tick");
-                    }
-                    if !video_subscribed { cursor_initial = true; continue; }
-                    let update = update.unwrap_or(lumina_core::remote_cursor::RemoteCursorUpdate { display_index: display_index.index() as u32, visible: false, x: 0.0, y: 0.0, shape: None, reset: true });
-                    companion_outbound.update_cursor(update);
+                    self.relay_cursor(rx, context.display_index);
                 }
                 message_result = transport.recv_message() => {
                     let message = match message_result {
                         Ok(message) => message,
                         Err(error) => {
                             warn!("control channel closed: {error}");
-                            power_action::execute(on_disconnect);
+                            power_action::execute(context.on_disconnect);
                             break;
                         }
                     };
-                    if message.kind == lumina_core::control::MSG_COMPANION_REQUEST {
-                        let (media, video_available) = companion_media
-                            .as_ref()
-                            .map(|(media, video_available)| (media, *video_available))
-                            .unwrap_or((&fallback_media, false));
-                        if let Some(queued) = snapshot_replies.try_queue(&message,
-                            crate::companion_snapshots::SnapshotContext {
-                                media: media.clone(), permissions, host_policy,
-                                video_available, session_id: session_id.clone(),
-                            }) {
-                            notification_content_subscribed = queued.notification_content;
-                            companion_outbound.set_notification_content(notification_content_subscribed);
-                            if let Some(response) = queued.immediate_response {
-                                companion_outbound.enqueue(response)?;
-                            }
-                            release_input_if_control_lease_lost(&mut input, lease_registry, &session_id);
-                            continue;
-                        }
-                        let response = crate::session_media::handle_companion(
-                            &message,
-                            media,
-                            permissions,
-                            host_policy,
-                            video_available,
-                            &session_id,
-                            lease_registry,
-                            &mut companion_replay,
-                            &mut input,
-                            &mut notification_content_subscribed,
-                        )
-                        .await;
-                        companion_outbound.set_notification_content(notification_content_subscribed);
-                        if let Some(response) = response {
-                            if response.error.is_none() && permissions.input
-                                && serde_json::from_slice::<lumina_core::companion::CompanionRequest>(&message.payload)
-                                    .is_ok_and(|request| {
-                                        request.action.kind() != CompanionActionKind::Snapshot
-                                            && request.action.policy().permission.requires_input_lease()
-                                    }) {
-                                limits.record_input();
-                            }
-                            companion_outbound.enqueue(response)?;
-                        }
-                        if let Some(event) = take_input_failure_message(&mut input) {
-                            companion_outbound.enqueue_message(event)?;
-                        }
-                        release_input_if_control_lease_lost(
-                            &mut input,
-                            lease_registry,
-                            &session_id,
-                        );
-                        continue;
-                    }
-                    if !admit_control_message(
-                        &message,
-                        permissions,
-                        &stream_config,
-                        lease_registry,
-                        &session_id,
-                        &mut input,
-                    ) {
-                        continue;
-                    }
-                    // Any admitted injected input refreshes the idle-timeout clock.
-                    if message.kind == MSG_INPUT {
-                        limits.record_input();
-                    }
-                    handle_control_message(
-                        files.as_mut(),
-                        &mut transport,
-                        &companion_outbound,
+                    self.dispatch_message(
+                        context,
+                        transport,
+                        files.as_deref_mut(),
+                        snapshot_replies,
                         message,
-                        &context,
-                        clipboard.as_ref(),
-                        &mut background,
-                        &mut vpn,
-                        &mut input,
                     )
                     .await?;
                 }
-                _ = input_status_poll.tick() => {
-                    if display_index.current_output().is_none() { input.release_owner(); }
-                    release_input_if_control_lease_lost(
-                        &mut input,
-                        lease_registry,
-                        &session_id,
-                    );
-                    if let Some(event) = take_input_failure_message(&mut input) {
-                        companion_outbound.enqueue_message(event)?;
-                    }
+                _ = self.input_status_poll.tick() => self.poll_input_status(context)?,
+                change = next_clipboard_change(&mut self.clipboard) => {
+                    self.forward_clipboard_change(change, context.session_id)?;
                 }
-                change = async {
-                    match clipboard.as_mut() {
-                        Some(worker) => worker.next_change().await,
-                        None => std::future::pending().await,
-                    }
-                } => match change {
-                    None => {
-                        warn!("host clipboard worker stopped; clipboard sync to the viewer is off");
-                        clipboard = None;
-                    }
-                    Some(HostClipboardChange::Text(text)) => {
-                        let length = text.len();
-                        companion_outbound.enqueue_message(ControlMessage::clipboard(text))?;
-                        info!("clipboard queued to viewer ({length} chars)");
-                        audit::record_clipboard_sync(&session_id, "to_viewer");
-                    }
-                    Some(HostClipboardChange::Image(image_payload)) => {
-                        let byte_count = image_payload.image_bytes().map(|bytes| bytes.len()).unwrap_or(0);
-                        // Clipboard images can be megabytes. Forward them on a
-                        // spawned task and allow at most one payload in
-                        // flight: while one is still writing, a newer change
-                        // supersedes it and is skipped instead of queueing
-                        // behind the control loop.
-                        if clipboard_image_in_flight
-                            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-                            .is_ok()
-                        {
-                            let sender = reply_sink.clone();
-                            let in_flight = clipboard_image_in_flight.clone();
-                            let audit_session = session_id.clone();
-                            tokio::spawn(async move {
-                                let result = sender
-                                    .send_message(&ControlMessage::clipboard_payload(&image_payload))
-                                    .await;
-                                in_flight.store(false, Ordering::Release);
-                                match result {
-                                    Ok(()) => {
-                                        info!("clipboard image synced to viewer ({byte_count} bytes)");
-                                        audit::record_clipboard_sync(&audit_session, "to_viewer");
-                                    }
-                                    Err(error) => {
-                                        warn!("failed to push host clipboard image to viewer: {error}")
-                                    }
-                                }
-                            });
-                        } else {
-                            info!("clipboard image update skipped: previous payload still in flight");
-                        }
-                    }
-                },
-                listing = background.join_next(), if !background.is_empty() => {
+                listing = self.background.join_next(), if !self.background.is_empty() => {
                     match listing {
-                        Some(Ok(reply)) => companion_outbound.enqueue_message(reply)?,
+                        Some(Ok(reply)) => self.companion_outbound.enqueue_message(reply)?,
                         Some(Err(error)) => warn!("directory listing task failed: {error}"),
                         None => {}
                     }
                 }
-                _ = idle_heartbeat.tick() => {
-                    // Idle-but-healthy relay (static-desktop skip): the
-                    // statement is host-originated production evidence, not
-                    // connection activity — it is sent ONLY when the
-                    // capture loop is actively taking deliberate-skip
-                    // branches and this viewer subscribes to video.
-                    let video_subscribed = media_watch
-                        .as_mut()
-                        .map(|watch| *watch.borrow_and_update())
-                        .unwrap_or(false);
-                    if should_relay_desktop_idle(
-                        video_subscribed,
-                        desktop_idle_signal.load(Ordering::Relaxed),
-                        now_millis(),
-                    ) {
-                        companion_outbound.update_idle_health();
+                _ = self.idle_heartbeat.tick() => self.relay_idle_health(context.desktop_idle_signal),
+            }
+        }
+        Ok(())
+    }
+
+    /// Forward the latest host cursor state to a video-subscribed viewer.
+    fn relay_cursor(
+        &mut self,
+        rx: &mut tokio::sync::watch::Receiver<
+            Option<lumina_core::remote_cursor::RemoteCursorUpdate>,
+        >,
+        display_index: &crate::display_selection::DisplaySelection,
+    ) {
+        if !self.cursor_initial && !rx.has_changed().unwrap_or(false) {
+            return;
+        }
+        self.cursor_initial = false;
+        let update = rx.borrow_and_update().clone();
+        let video_subscribed = self
+            .media_watch
+            .as_ref()
+            .is_some_and(|media| *media.borrow());
+        if !self.cursor_logged {
+            self.cursor_logged = true;
+            tracing::info!(
+                video_subscribed,
+                has_watch = self.media_watch.is_some(),
+                "cursor stream: first tick"
+            );
+        }
+        if !video_subscribed {
+            self.cursor_initial = true;
+            return;
+        }
+        let update = update.unwrap_or(lumina_core::remote_cursor::RemoteCursorUpdate {
+            display_index: display_index.index() as u32,
+            visible: false,
+            x: 0.0,
+            y: 0.0,
+            shape: None,
+            reset: true,
+        });
+        self.companion_outbound.update_cursor(update);
+    }
+
+    /// Route one received message: companion requests go to the companion
+    /// protocol, everything else through the admission gate to its handler.
+    async fn dispatch_message<T: ControlTransport>(
+        &mut self,
+        context: &DispatchContext<'_>,
+        transport: &mut T,
+        files: Option<&mut lumina_transport::file_transfers::FileTransferActor>,
+        snapshot_replies: &mut crate::companion_snapshots::SnapshotReplies,
+        message: ControlMessage,
+    ) -> Result<()> {
+        if message.kind == lumina_core::control::MSG_COMPANION_REQUEST {
+            return self
+                .handle_companion_request(context, snapshot_replies, &message)
+                .await;
+        }
+        if !admit_control_message(
+            &message,
+            context.permissions,
+            context.stream_config,
+            context.lease_registry,
+            context.session_id,
+            &mut self.input,
+        ) {
+            return Ok(());
+        }
+        // Any admitted injected input refreshes the idle-timeout clock.
+        if message.kind == MSG_INPUT {
+            context.limits.record_input();
+        }
+        if let Some(files) = files {
+            if files.try_submit(&message, context.permissions.files)? {
+                return Ok(());
+            }
+        }
+        self.handle_control_message(context, transport, message)
+            .await
+    }
+
+    async fn handle_companion_request(
+        &mut self,
+        context: &DispatchContext<'_>,
+        snapshot_replies: &mut crate::companion_snapshots::SnapshotReplies,
+        message: &ControlMessage,
+    ) -> Result<()> {
+        let DispatchContext {
+            session_id,
+            permissions,
+            host_policy,
+            lease_registry,
+            ..
+        } = *context;
+        let (media, video_available) = context
+            .companion_media
+            .map(|(media, video_available)| (media, *video_available))
+            .unwrap_or((&self.fallback_media, false));
+        if let Some(queued) = snapshot_replies.try_queue(
+            message,
+            crate::companion_snapshots::SnapshotContext {
+                media: media.clone(),
+                permissions,
+                host_policy,
+                video_available,
+                session_id: session_id.to_owned(),
+            },
+        ) {
+            self.notification_content_subscribed = queued.notification_content;
+            self.companion_outbound
+                .set_notification_content(self.notification_content_subscribed);
+            if let Some(response) = queued.immediate_response {
+                self.companion_outbound.enqueue(response)?;
+            }
+            release_input_if_control_lease_lost(&mut self.input, lease_registry, session_id);
+            return Ok(());
+        }
+        let response = crate::session_media::handle_companion(
+            message,
+            media,
+            permissions,
+            host_policy,
+            video_available,
+            session_id,
+            lease_registry,
+            &mut self.companion_replay,
+            &mut self.input,
+            &mut self.notification_content_subscribed,
+        )
+        .await;
+        self.companion_outbound
+            .set_notification_content(self.notification_content_subscribed);
+        if let Some(response) = response {
+            if response.error.is_none()
+                && permissions.input
+                && serde_json::from_slice::<lumina_core::companion::CompanionRequest>(
+                    &message.payload,
+                )
+                .is_ok_and(|request| {
+                    request.action.kind() != CompanionActionKind::Snapshot
+                        && request.action.policy().permission.requires_input_lease()
+                })
+            {
+                context.limits.record_input();
+            }
+            self.companion_outbound.enqueue(response)?;
+        }
+        if let Some(event) = take_input_failure_message(&mut self.input) {
+            self.companion_outbound.enqueue_message(event)?;
+        }
+        release_input_if_control_lease_lost(&mut self.input, lease_registry, session_id);
+        Ok(())
+    }
+
+    /// Lease and input-failure housekeeping on its own short tick.
+    fn poll_input_status(&mut self, context: &DispatchContext<'_>) -> Result<()> {
+        if context.display_index.current_output().is_none() {
+            self.input.release_owner();
+        }
+        release_input_if_control_lease_lost(
+            &mut self.input,
+            context.lease_registry,
+            context.session_id,
+        );
+        if let Some(event) = take_input_failure_message(&mut self.input) {
+            self.companion_outbound.enqueue_message(event)?;
+        }
+        Ok(())
+    }
+
+    fn forward_clipboard_change(
+        &mut self,
+        change: Option<HostClipboardChange>,
+        session_id: &str,
+    ) -> Result<()> {
+        match change {
+            None => {
+                warn!("host clipboard worker stopped; clipboard sync to the viewer is off");
+                self.clipboard = None;
+            }
+            Some(HostClipboardChange::Text(text)) => {
+                let length = text.len();
+                self.companion_outbound
+                    .enqueue_message(ControlMessage::clipboard(text))?;
+                info!("clipboard queued to viewer ({length} chars)");
+                audit::record_clipboard_sync(session_id, "to_viewer");
+            }
+            Some(HostClipboardChange::Image(image_payload)) => {
+                self.forward_clipboard_image(image_payload, session_id)
+            }
+        }
+        Ok(())
+    }
+
+    fn forward_clipboard_image(
+        &self,
+        image_payload: lumina_core::control::ClipboardPayload,
+        session_id: &str,
+    ) {
+        let byte_count = image_payload
+            .image_bytes()
+            .map(|bytes| bytes.len())
+            .unwrap_or(0);
+        // Clipboard images can be megabytes. Forward them on a
+        // spawned task and allow at most one payload in
+        // flight: while one is still writing, a newer change
+        // supersedes it and is skipped instead of queueing
+        // behind the control loop.
+        if self
+            .clipboard_image_in_flight
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+        {
+            let sender = self.reply_sink.clone();
+            let in_flight = self.clipboard_image_in_flight.clone();
+            let audit_session = session_id.to_owned();
+            tokio::spawn(async move {
+                let result = sender
+                    .send_message(&ControlMessage::clipboard_payload(&image_payload))
+                    .await;
+                in_flight.store(false, Ordering::Release);
+                match result {
+                    Ok(()) => {
+                        info!("clipboard image synced to viewer ({byte_count} bytes)");
+                        audit::record_clipboard_sync(&audit_session, "to_viewer");
+                    }
+                    Err(error) => {
+                        warn!("failed to push host clipboard image to viewer: {error}")
                     }
                 }
+            });
+        } else {
+            info!("clipboard image update skipped: previous payload still in flight");
         }
     }
 
-        Ok(())
-    }.await;
-    let cleanup = match files {
-        Some(mut files) => files.shutdown().await,
-        None => Ok(()),
-    };
-    result.and(cleanup)
+    fn relay_idle_health(&mut self, desktop_idle_signal: &AtomicU64) {
+        // Idle-but-healthy relay (static-desktop skip): the
+        // statement is host-originated production evidence, not
+        // connection activity — it is sent ONLY when the
+        // capture loop is actively taking deliberate-skip
+        // branches and this viewer subscribes to video.
+        let video_subscribed = self
+            .media_watch
+            .as_mut()
+            .map(|watch| *watch.borrow_and_update())
+            .unwrap_or(false);
+        if should_relay_desktop_idle(
+            video_subscribed,
+            desktop_idle_signal.load(Ordering::Relaxed),
+            now_millis(),
+        ) {
+            self.companion_outbound.update_idle_health();
+        }
+    }
+}
+
+/// Audio is latency-tolerant bulk traffic on the SAME control channel
+/// (MSG_AUDIO_FRAME records — a dedicated audio stream would be a
+/// coordinated wire-protocol bump across every consumer: the browser
+/// viewer via the web gateway, the Android FFI pumps, and the WebRTC
+/// path all parse audio as control messages and drain only the control
+/// channel). Isolation inside that wire: frames are enqueued — never
+/// awaited — on the transport's bounded, drop-oldest audio lane, so a
+/// stalled consumer can only drop audio frames while queued control
+/// messages (responses, lease acks) keep flowing.
+///
+/// Session ownership cancels this relay even when the control loop is
+/// aborted. Otherwise its receiver keeps speaker capture alive forever.
+fn spawn_audio_relay(
+    audio_outbound: crate::control_transport::AudioLane,
+    audio_media: Option<tokio::sync::watch::Sender<bool>>,
+    view: bool,
+    mut audio_rx: broadcast::Receiver<EncodedAudioFrame>,
+) -> crate::session_media::SessionTask {
+    crate::session_media::SessionTask(tokio::spawn(async move {
+        loop {
+            match audio_rx.recv().await {
+                Ok(frame) => {
+                    if !view || audio_media.as_ref().is_some_and(|media| !*media.borrow()) {
+                        continue;
+                    }
+                    audio_outbound.try_send(ControlMessage::audio_frame(
+                        &lumina_core::control::AudioFramePayload {
+                            timestamp_us: frame.timestamp_us,
+                            sample_rate: frame.sample_rate,
+                            channels: frame.channels,
+                            samples: frame.data,
+                        },
+                    ));
+                }
+                Err(broadcast::error::RecvError::Lagged(_)) => {}
+                Err(broadcast::error::RecvError::Closed) => break,
+            }
+        }
+    }))
+}
+
+/// Resolves when the session's file-transfer actor finishes; never without one.
+async fn wait_files_finished(
+    files: Option<&mut lumina_transport::file_transfers::FileTransferActor>,
+) -> Result<()> {
+    match files {
+        Some(files) => files.wait_finished().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// The next host clipboard change; never resolves once the worker is gone.
+async fn next_clipboard_change(
+    clipboard: &mut Option<ClipboardWorker>,
+) -> Option<HostClipboardChange> {
+    match clipboard.as_mut() {
+        Some(worker) => worker.next_change().await,
+        None => std::future::pending().await,
+    }
 }
 
 /// Directory listings one session may have running on the blocking pool.
@@ -630,6 +848,13 @@ struct DispatchContext<'a> {
     allow_power_actions: bool,
     enable_vpn: bool,
     permissions: HostPermissions,
+    host_policy: HostPermissions,
+    limits: &'a SessionLimits,
+    lease_registry: &'a companion_lease::CompanionLeaseRegistry,
+    /// This session's video subscription and whether video is available.
+    companion_media: Option<&'a (tokio::sync::watch::Sender<bool>, bool)>,
+    on_disconnect: DisconnectPowerAction,
+    desktop_idle_signal: &'a AtomicU64,
 }
 
 /// The admission gate every non-companion message passes, on every
@@ -738,383 +963,489 @@ pub(crate) fn release_input_if_control_lease_lost(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn handle_control_message<T: ControlTransport>(
-    files: Option<&mut lumina_transport::file_transfers::FileTransferActor>,
-    transport: &mut T,
-    companion_outbound: &companion_outbound::CompanionOutbound,
-    message: ControlMessage,
-    context: &DispatchContext<'_>,
-    clipboard: Option<&ClipboardWorker>,
-    background: &mut tokio::task::JoinSet<ControlMessage>,
-    vpn: &mut Option<crate::vpn_tunnel::VpnHandle>,
-    input: &mut input_injection::InputInjector,
-) -> Result<()> {
-    let DispatchContext {
-        display_index,
-        stream_config,
-        session_id,
-        allow_power_actions,
-        enable_vpn,
-        permissions,
-    } = *context;
-    if let Some(files) = files {
-        if files.try_submit(&message, permissions.files)? {
-            return Ok(());
-        }
-    }
-    match message.kind {
-        MSG_LIST_DISPLAYS if permissions.view => {
-            let displays = list_displays().unwrap_or_default();
-            companion_outbound.enqueue_message(ControlMessage::display_list(&displays))?;
-        }
-        MSG_CLIPBOARD if permissions.clipboard => match message.parse_clipboard() {
-            Ok(payload) => {
-                if !payload.text.is_empty() {
-                    info!(
-                        "clipboard updated from viewer ({} chars)",
-                        payload.text.len()
-                    );
-                }
-                if payload.has_image() {
-                    let byte_count = payload.image_bytes().map(|bytes| bytes.len()).unwrap_or(0);
-                    info!("clipboard image updated from viewer ({byte_count} bytes)");
-                }
-                // Decoding and the clipboard write happen on the worker,
-                // which also remembers the update so it is not echoed back.
-                if let Some(worker) = clipboard {
-                    worker.apply_from_viewer(payload);
-                }
-                audit::record_clipboard_sync(session_id, "to_host");
-            }
-            Err(error) => warn!("invalid clipboard payload: {error}"),
-        },
-        MSG_SELECT_DISPLAY if permissions.view => match message.parse_select_display_index() {
-            Ok(index) => {
+impl SessionLoop {
+    /// Handle one admitted, non-companion control message by its family.
+    async fn handle_control_message<T: ControlTransport>(
+        &mut self,
+        context: &DispatchContext<'_>,
+        transport: &mut T,
+        message: ControlMessage,
+    ) -> Result<()> {
+        let permissions = context.permissions;
+        let session_id = context.session_id;
+        match message.kind {
+            MSG_LIST_DISPLAYS if permissions.view => {
                 let displays = list_displays().unwrap_or_default();
-                if display_index.select(index, &displays) {
-                    input.release_owner();
-                    stream_config.request_keyframe();
-                    info!("viewer selected display {index}");
-                } else {
-                    warn!("rejecting unavailable display selection {index}");
-                }
+                self.companion_outbound
+                    .enqueue_message(ControlMessage::display_list(&displays))?;
             }
-            Err(error) => warn!("invalid display selection: {error}"),
-        },
-        MSG_REQUEST_KEYFRAME if permissions.view && message.payload.is_empty() => {
-            stream_config.request_keyframe();
-        }
-        MSG_STREAM_CONFIG if permissions.view => match message.parse_stream_config() {
-            Ok(config) => {
-                stream_config.apply(
-                    config.max_width,
-                    config.max_height,
-                    config.bitrate_kbps,
-                    config.max_fps,
-                    &config.color_space,
-                );
-                info!(
-                    "viewer stream config: {}x{} {}kbps {}fps {}",
-                    config.max_width,
-                    config.max_height,
-                    config.bitrate_kbps,
-                    config.max_fps,
-                    config.color_space
-                );
+            MSG_CLIPBOARD if permissions.clipboard => {
+                apply_viewer_clipboard(&message, self.clipboard.as_ref(), session_id)
             }
-            Err(error) => warn!("invalid stream config: {error}"),
-        },
-        MSG_LIST_DIR if permissions.files => match message.parse_list_dir() {
-            // Listing a directory is blocking filesystem work (slow disks,
-            // network mounts): run it on the blocking pool, never here.
-            Ok(request) if background.len() < MAX_PENDING_DIR_LISTINGS => {
-                background.spawn(async move {
-                    let path = request.path.clone();
-                    let listing =
-                        tokio::task::spawn_blocking(move || list_directory_blocking(&path))
-                            .await
-                            .unwrap_or_else(|error| {
-                                failed_listing(&request.path, format!("Listing failed: {error}"))
-                            });
-                    ControlMessage::dir_list(&listing)
-                });
+            MSG_SELECT_DISPLAY if permissions.view => {
+                select_display(&message, context, &mut self.input)
             }
-            Ok(request) => {
-                warn!("directory listing rejected: too many listings in flight");
-                companion_outbound.enqueue_message(ControlMessage::dir_list(&failed_listing(
-                    &request.path,
-                    "The computer is still listing other folders. Try again.".into(),
-                )))?;
+            MSG_REQUEST_KEYFRAME if permissions.view && message.payload.is_empty() => {
+                context.stream_config.request_keyframe();
             }
-            Err(error) => warn!("invalid list dir request: {error}"),
-        },
-        MSG_COLLAB_CURSOR => match message.parse_collab_cursor() {
-            Ok(cursor) => {
-                info!(
-                    "collab cursor {} ({}, {}) active={}",
-                    cursor.name, cursor.x, cursor.y, cursor.active
-                );
-                companion_outbound.enqueue_message(ControlMessage::collab_cursor(&cursor))?;
+            MSG_STREAM_CONFIG if permissions.view => {
+                apply_stream_config(&message, context.stream_config)
             }
-            Err(error) => warn!("invalid collab cursor: {error}"),
-        },
-        MSG_COLLAB_PARTICIPANT => match message.parse_collab_participant() {
-            Ok(participant) => {
-                info!(
-                    "collab participant {} joined={}",
-                    participant.name, participant.joined
-                );
-                companion_outbound
-                    .enqueue_message(ControlMessage::collab_participant(&participant))?;
+            MSG_LIST_DIR if permissions.files => {
+                list_directory_in_background(
+                    &message,
+                    &mut self.background,
+                    &self.companion_outbound,
+                )?;
             }
-            Err(error) => warn!("invalid collab participant: {error}"),
-        },
-        // Viewer audio plays on the host's speakers: it acts on the host like
-        // input does, so a view-only session is never heard.
-        MSG_AUDIO_FRAME if permissions.input => match message.parse_audio_frame() {
-            Ok(frame) => play_viewer_audio(frame),
-            Err(error) => warn!("invalid audio frame: {error}"),
-        },
-        MSG_AUDIO_FRAME => {
-            tracing::debug!("viewer audio dropped: input permission is not granted");
-        }
-        MSG_VIEWER_VIDEO => match message.parse_viewer_video() {
-            Ok(video) => info!(
-                "viewer video {}x{} keyframe={} ({} bytes)",
-                video.width,
-                video.height,
-                video.keyframe,
-                video.payload.len()
-            ),
-            Err(error) => warn!("invalid viewer video: {error}"),
-        },
-        // Coordinate contract: a `mouse_move` payload may carry its own
-        // reference frame (`ref_width`/`ref_height`); the injector maps the
-        // position FROM that carried frame into the selected display, and
-        // falls back to the stream-config interpretation below only for
-        // legacy payloads without the reference fields. The golden vectors
-        // pinning both interpretations live in input_injection.rs tests.
-        MSG_INPUT if permissions.input => match message.parse_input_json() {
-            Ok(json) => {
-                let Some(display) = display_index.current_output() else {
-                    input.release_owner();
-                    return Ok(());
-                };
-                let (stream_w, stream_h, _, _, _) = stream_config.snapshot();
-                let (display_w, display_h, display_name) =
-                    (display.width, display.height, display.name);
-                let _ = input.inject_input_for_output(
-                    &json,
-                    stream_w,
-                    stream_h,
-                    display_w,
-                    display_h,
-                    &display_name,
-                );
-                if let Some(event) = take_input_failure_message(input) {
-                    companion_outbound.enqueue_message(event)?;
-                }
-                audit::record_input_injection(session_id, classify_input_kind(&json));
-            }
-            Err(error) => warn!("invalid input payload: {error}"),
-        },
-        MSG_SET_SCROLL_DIR if permissions.input => match message.parse_scroll_dir() {
-            Ok(reversed) => {
-                input.set_reverse_scroll(reversed);
-                if reversed {
-                    info!("reverse scroll enabled — viewer scroll inverted on host");
-                } else {
-                    info!("reverse scroll disabled");
-                }
-            }
-            Err(error) => warn!("invalid scroll-direction payload: {error}"),
-        },
-        MSG_FILE_ACK | MSG_DISPLAY_LIST | MSG_DIR_LIST => {}
-        MSG_CHAT => match message.parse_chat() {
-            // Chat is free text (people paste secrets); log only its size.
-            Ok(chat) => info!(
-                "chat from {}: {} chars",
-                if chat.from_host { "host" } else { "viewer" },
-                chat.text.chars().count()
-            ),
-            Err(error) => warn!("invalid chat payload: {error}"),
-        },
-        MSG_WHITEBOARD => match message.parse_whiteboard() {
-            Ok(paths) => {
-                if paths.iter().any(|path| path.clear) {
-                    info!("whiteboard cleared by viewer");
-                } else {
-                    let strokes = paths.len();
-                    let points: usize = paths.iter().map(|path| path.points.len()).sum();
-                    info!("whiteboard annotation: {strokes} stroke(s), {points} point(s)");
-                }
-            }
-            Err(error) => warn!("invalid whiteboard payload: {error}"),
-        },
-        MSG_POWER_ACTION if permissions.admin => match message.parse_power_action() {
-            Ok(payload) => match RemotePowerAction::parse(&payload.action) {
-                Some(action) => {
-                    if !allow_power_actions {
-                        warn!(
-                            "power action {} requested but power actions are disabled",
-                            action.as_str()
-                        );
-                        audit::record_power_action(
-                            session_id,
-                            action.as_str(),
-                            false,
-                            "denied: power actions disabled",
-                        );
-                        companion_outbound.enqueue_message(ControlMessage::chat(
-                                    format!(
-                                        "Power action '{}' denied — remote power actions are disabled on the host.",
-                                        action.as_str()
-                                    ),
-                                    true,
-                                ))?;
-                    } else {
-                        info!("viewer requested power action: {}", action.as_str());
-                        // Send the confirmation before executing reboot/shutdown,
-                        // which terminate the process before a later send could land.
-                        let outcome = execute_confirmed_power_action(
-                            transport,
-                            action,
-                            power_action::execute_remote,
-                        )
-                        .await?;
-                        match outcome {
-                            Ok(()) => {
-                                audit::record_power_action(
-                                    session_id,
-                                    action.as_str(),
-                                    true,
-                                    "executed",
-                                );
-                            }
-                            Err(error) => {
-                                warn!("power action {} failed: {error}", action.as_str());
-                                audit::record_power_action(
-                                    session_id,
-                                    action.as_str(),
-                                    false,
-                                    &error,
-                                );
-                                companion_outbound.enqueue_message(ControlMessage::chat(
-                                    format!("Power action '{}' failed: {error}", action.as_str()),
-                                    true,
-                                ))?;
-                            }
-                        }
-                    }
-                }
-                None => warn!("unknown power action requested: {}", payload.action),
+            MSG_COLLAB_CURSOR => relay_collab_cursor(&message, &self.companion_outbound)?,
+            MSG_COLLAB_PARTICIPANT => relay_collab_participant(&message, &self.companion_outbound)?,
+            // Viewer audio plays on the host's speakers: it acts on the host like
+            // input does, so a view-only session is never heard.
+            MSG_AUDIO_FRAME if permissions.input => match message.parse_audio_frame() {
+                Ok(frame) => play_viewer_audio(frame),
+                Err(error) => warn!("invalid audio frame: {error}"),
             },
-            Err(error) => warn!("invalid power action payload: {error}"),
-        },
-        MSG_POWER_ACTION => {
-            warn!("remote power action rejected: administration permission is not granted");
-            audit::record_connection_rejected(session_id, "power_permission_denied");
-        }
-        MSG_SESSION_TRANSFER if permissions.view => match message.parse_session_transfer() {
-            Ok(payload) => {
-                // The handoff note is free text; it is not logged.
-                info!(
-                    "session transfer initiated: {} → {} (transfer {}{})",
-                    payload.from_device,
-                    payload.to_device,
-                    payload.transfer_id,
-                    if payload.message.is_some() {
-                        ", with note"
-                    } else {
-                        ""
-                    }
-                );
-                audit::record_session_transfer(
-                    session_id,
-                    &payload.transfer_id,
-                    &payload.from_device,
-                    &payload.to_device,
-                    "initiated",
-                    payload.message.as_deref(),
+            MSG_AUDIO_FRAME => {
+                tracing::debug!("viewer audio dropped: input permission is not granted");
+            }
+            MSG_VIEWER_VIDEO => log_viewer_video(&message),
+            // Coordinate contract: see `inject_viewer_input`.
+            MSG_INPUT if permissions.input => {
+                inject_viewer_input(&message, context, &mut self.input, &self.companion_outbound)?
+            }
+            MSG_SET_SCROLL_DIR if permissions.input => {
+                set_scroll_direction(&message, &mut self.input)
+            }
+            MSG_FILE_ACK | MSG_DISPLAY_LIST | MSG_DIR_LIST => {}
+            MSG_CHAT => log_chat(&message),
+            MSG_WHITEBOARD => log_whiteboard(&message),
+            MSG_POWER_ACTION if permissions.admin => {
+                handle_power_action(&message, context, transport, &self.companion_outbound).await?
+            }
+            MSG_POWER_ACTION => {
+                warn!("remote power action rejected: administration permission is not granted");
+                audit::record_connection_rejected(session_id, "power_permission_denied");
+            }
+            MSG_SESSION_TRANSFER if permissions.view => {
+                record_session_transfer(&message, session_id)
+            }
+            MSG_SET_SCROLL_DIR | MSG_SESSION_TRANSFER => {
+                warn!(
+                    "control message {} rejected: permission is not granted",
+                    message.kind
                 );
             }
-            Err(error) => warn!("invalid session-transfer payload: {error}"),
-        },
-        MSG_SET_SCROLL_DIR | MSG_SESSION_TRANSFER => {
-            warn!(
-                "control message {} rejected: permission is not granted",
-                message.kind
+            MSG_VPN_START if permissions.admin => {
+                start_vpn(
+                    &message,
+                    context,
+                    transport,
+                    &mut self.vpn,
+                    &self.companion_outbound,
+                )
+                .await?
+            }
+            MSG_VPN_START => {
+                warn!("VPN start rejected: administration permission is not granted");
+                audit::record_connection_rejected(session_id, "vpn_permission_denied");
+            }
+            MSG_VPN_STOP if permissions.admin => stop_vpn(&mut self.vpn, session_id),
+            MSG_VPN_STOP => {
+                warn!("VPN stop rejected: administration permission is not granted");
+            }
+            other => warn!("unexpected control message type: {other}"),
+        }
+        Ok(())
+    }
+}
+
+fn stop_vpn(vpn: &mut Option<crate::vpn_tunnel::VpnHandle>, session_id: &str) {
+    if let Some(handle) = vpn.take() {
+        handle.stop();
+        info!("VPN tunnel torn down for {session_id}");
+    }
+}
+
+fn apply_viewer_clipboard(
+    message: &ControlMessage,
+    clipboard: Option<&ClipboardWorker>,
+    session_id: &str,
+) {
+    match message.parse_clipboard() {
+        Ok(payload) => {
+            if !payload.text.is_empty() {
+                info!(
+                    "clipboard updated from viewer ({} chars)",
+                    payload.text.len()
+                );
+            }
+            if payload.has_image() {
+                let byte_count = payload.image_bytes().map(|bytes| bytes.len()).unwrap_or(0);
+                info!("clipboard image updated from viewer ({byte_count} bytes)");
+            }
+            // Decoding and the clipboard write happen on the worker,
+            // which also remembers the update so it is not echoed back.
+            if let Some(worker) = clipboard {
+                worker.apply_from_viewer(payload);
+            }
+            audit::record_clipboard_sync(session_id, "to_host");
+        }
+        Err(error) => warn!("invalid clipboard payload: {error}"),
+    }
+}
+
+fn select_display(
+    message: &ControlMessage,
+    context: &DispatchContext<'_>,
+    input: &mut input_injection::InputInjector,
+) {
+    match message.parse_select_display_index() {
+        Ok(index) => {
+            let displays = list_displays().unwrap_or_default();
+            if context.display_index.select(index, &displays) {
+                input.release_owner();
+                context.stream_config.request_keyframe();
+                info!("viewer selected display {index}");
+            } else {
+                warn!("rejecting unavailable display selection {index}");
+            }
+        }
+        Err(error) => warn!("invalid display selection: {error}"),
+    }
+}
+
+fn apply_stream_config(message: &ControlMessage, stream_config: &StreamRuntimeConfig) {
+    match message.parse_stream_config() {
+        Ok(config) => {
+            stream_config.apply(
+                config.max_width,
+                config.max_height,
+                config.bitrate_kbps,
+                config.max_fps,
+                &config.color_space,
+            );
+            info!(
+                "viewer stream config: {}x{} {}kbps {}fps {}",
+                config.max_width,
+                config.max_height,
+                config.bitrate_kbps,
+                config.max_fps,
+                config.color_space
             );
         }
-        MSG_VPN_START if permissions.admin => match message.parse_vpn_config() {
-            Ok(config) => {
-                if !enable_vpn {
-                    warn!("VPN start requested for {session_id} but --enable-vpn is not set");
-                    audit::record_connection_rejected(session_id, "vpn_disabled");
+        Err(error) => warn!("invalid stream config: {error}"),
+    }
+}
+
+fn list_directory_in_background(
+    message: &ControlMessage,
+    background: &mut tokio::task::JoinSet<ControlMessage>,
+    companion_outbound: &companion_outbound::CompanionOutbound,
+) -> Result<()> {
+    match message.parse_list_dir() {
+        // Listing a directory is blocking filesystem work (slow disks,
+        // network mounts): run it on the blocking pool, never here.
+        Ok(request) if background.len() < MAX_PENDING_DIR_LISTINGS => {
+            background.spawn(async move {
+                let path = request.path.clone();
+                let listing = tokio::task::spawn_blocking(move || list_directory_blocking(&path))
+                    .await
+                    .unwrap_or_else(|error| {
+                        failed_listing(&request.path, format!("Listing failed: {error}"))
+                    });
+                ControlMessage::dir_list(&listing)
+            });
+        }
+        Ok(request) => {
+            warn!("directory listing rejected: too many listings in flight");
+            companion_outbound.enqueue_message(ControlMessage::dir_list(&failed_listing(
+                &request.path,
+                "The computer is still listing other folders. Try again.".into(),
+            )))?;
+        }
+        Err(error) => warn!("invalid list dir request: {error}"),
+    }
+    Ok(())
+}
+
+fn relay_collab_cursor(
+    message: &ControlMessage,
+    companion_outbound: &companion_outbound::CompanionOutbound,
+) -> Result<()> {
+    match message.parse_collab_cursor() {
+        Ok(cursor) => {
+            info!(
+                "collab cursor {} ({}, {}) active={}",
+                cursor.name, cursor.x, cursor.y, cursor.active
+            );
+            companion_outbound.enqueue_message(ControlMessage::collab_cursor(&cursor))?;
+        }
+        Err(error) => warn!("invalid collab cursor: {error}"),
+    }
+    Ok(())
+}
+
+fn relay_collab_participant(
+    message: &ControlMessage,
+    companion_outbound: &companion_outbound::CompanionOutbound,
+) -> Result<()> {
+    match message.parse_collab_participant() {
+        Ok(participant) => {
+            info!(
+                "collab participant {} joined={}",
+                participant.name, participant.joined
+            );
+            companion_outbound.enqueue_message(ControlMessage::collab_participant(&participant))?;
+        }
+        Err(error) => warn!("invalid collab participant: {error}"),
+    }
+    Ok(())
+}
+
+fn log_viewer_video(message: &ControlMessage) {
+    match message.parse_viewer_video() {
+        Ok(video) => info!(
+            "viewer video {}x{} keyframe={} ({} bytes)",
+            video.width,
+            video.height,
+            video.keyframe,
+            video.payload.len()
+        ),
+        Err(error) => warn!("invalid viewer video: {error}"),
+    }
+}
+
+/// Coordinate contract: a `mouse_move` payload may carry its own
+/// reference frame (`ref_width`/`ref_height`); the injector maps the
+/// position FROM that carried frame into the selected display, and
+/// falls back to the stream-config interpretation below only for
+/// legacy payloads without the reference fields. The golden vectors
+/// pinning both interpretations live in input_injection.rs tests.
+fn inject_viewer_input(
+    message: &ControlMessage,
+    context: &DispatchContext<'_>,
+    input: &mut input_injection::InputInjector,
+    companion_outbound: &companion_outbound::CompanionOutbound,
+) -> Result<()> {
+    match message.parse_input_json() {
+        Ok(json) => {
+            let Some(display) = context.display_index.current_output() else {
+                input.release_owner();
+                return Ok(());
+            };
+            let (stream_w, stream_h, _, _, _) = context.stream_config.snapshot();
+            let (display_w, display_h, display_name) =
+                (display.width, display.height, display.name);
+            let _ = input.inject_input_for_output(
+                &json,
+                stream_w,
+                stream_h,
+                display_w,
+                display_h,
+                &display_name,
+            );
+            if let Some(event) = take_input_failure_message(input) {
+                companion_outbound.enqueue_message(event)?;
+            }
+            audit::record_input_injection(context.session_id, classify_input_kind(&json));
+        }
+        Err(error) => warn!("invalid input payload: {error}"),
+    }
+    Ok(())
+}
+
+fn set_scroll_direction(message: &ControlMessage, input: &mut input_injection::InputInjector) {
+    match message.parse_scroll_dir() {
+        Ok(reversed) => {
+            input.set_reverse_scroll(reversed);
+            if reversed {
+                info!("reverse scroll enabled — viewer scroll inverted on host");
+            } else {
+                info!("reverse scroll disabled");
+            }
+        }
+        Err(error) => warn!("invalid scroll-direction payload: {error}"),
+    }
+}
+
+fn log_chat(message: &ControlMessage) {
+    match message.parse_chat() {
+        // Chat is free text (people paste secrets); log only its size.
+        Ok(chat) => info!(
+            "chat from {}: {} chars",
+            if chat.from_host { "host" } else { "viewer" },
+            chat.text.chars().count()
+        ),
+        Err(error) => warn!("invalid chat payload: {error}"),
+    }
+}
+
+fn log_whiteboard(message: &ControlMessage) {
+    match message.parse_whiteboard() {
+        Ok(paths) => {
+            if paths.iter().any(|path| path.clear) {
+                info!("whiteboard cleared by viewer");
+            } else {
+                let strokes = paths.len();
+                let points: usize = paths.iter().map(|path| path.points.len()).sum();
+                info!("whiteboard annotation: {strokes} stroke(s), {points} point(s)");
+            }
+        }
+        Err(error) => warn!("invalid whiteboard payload: {error}"),
+    }
+}
+
+async fn handle_power_action<T: ControlTransport>(
+    message: &ControlMessage,
+    context: &DispatchContext<'_>,
+    transport: &mut T,
+    companion_outbound: &companion_outbound::CompanionOutbound,
+) -> Result<()> {
+    let session_id = context.session_id;
+    match message.parse_power_action() {
+        Ok(payload) => match RemotePowerAction::parse(&payload.action) {
+            Some(action) => {
+                if !context.allow_power_actions {
+                    warn!(
+                        "power action {} requested but power actions are disabled",
+                        action.as_str()
+                    );
+                    audit::record_power_action(
+                        session_id,
+                        action.as_str(),
+                        false,
+                        "denied: power actions disabled",
+                    );
                     companion_outbound.enqueue_message(ControlMessage::chat(
-                        "VPN tunneling is disabled on this host (requires --enable-vpn).",
+                        format!(
+                            "Power action '{}' denied — remote power actions are disabled on the host.",
+                            action.as_str()
+                        ),
                         true,
                     ))?;
                 } else {
-                    #[cfg(feature = "vpn")]
-                    if let Some(connection) = transport.vpn_connection() {
-                        match crate::vpn_tunnel::start_vpn(connection, config.clone(), session_id)
-                            .await
-                        {
-                            Some(handle) => {
-                                *vpn = Some(handle);
-                                info!("VPN tunnel started for {session_id} on {}", config.subnet);
-                                companion_outbound.enqueue_message(ControlMessage::chat(
-                                    format!(
-                                        "VPN tunnel up on {} (mtu {}).",
-                                        config.subnet, config.mtu
-                                    ),
-                                    true,
-                                ))?;
-                            }
-                            None => {
-                                companion_outbound.enqueue_message(ControlMessage::chat(
-                                            "VPN tunnel could not be created — the host needs root/admin privileges and the vpn feature.",
-                                            true,
-                                        ))?;
-                            }
+                    info!("viewer requested power action: {}", action.as_str());
+                    // Send the confirmation before executing reboot/shutdown,
+                    // which terminate the process before a later send could land.
+                    let outcome = execute_confirmed_power_action(
+                        transport,
+                        action,
+                        power_action::execute_remote,
+                    )
+                    .await?;
+                    match outcome {
+                        Ok(()) => {
+                            audit::record_power_action(
+                                session_id,
+                                action.as_str(),
+                                true,
+                                "executed",
+                            );
                         }
-                    } else {
-                        companion_outbound.enqueue_message(ControlMessage::chat(
-                            "VPN tunneling is not available on this connection type.",
-                            true,
-                        ))?;
-                    }
-                    #[cfg(not(feature = "vpn"))]
-                    {
-                        let _ = (&config, &vpn);
-                        warn!(
-                            "VPN start requested for {session_id} but the vpn feature is not compiled in"
-                        );
-                        companion_outbound.enqueue_message(ControlMessage::chat(
-                            "VPN tunneling is not available in this host build.",
-                            true,
-                        ))?;
+                        Err(error) => {
+                            warn!("power action {} failed: {error}", action.as_str());
+                            audit::record_power_action(session_id, action.as_str(), false, &error);
+                            companion_outbound.enqueue_message(ControlMessage::chat(
+                                format!("Power action '{}' failed: {error}", action.as_str()),
+                                true,
+                            ))?;
+                        }
                     }
                 }
             }
-            Err(error) => warn!("invalid VPN config payload: {error}"),
+            None => warn!("unknown power action requested: {}", payload.action),
         },
-        MSG_VPN_START => {
-            warn!("VPN start rejected: administration permission is not granted");
-            audit::record_connection_rejected(session_id, "vpn_permission_denied");
+        Err(error) => warn!("invalid power action payload: {error}"),
+    }
+    Ok(())
+}
+
+fn record_session_transfer(message: &ControlMessage, session_id: &str) {
+    match message.parse_session_transfer() {
+        Ok(payload) => {
+            // The handoff note is free text; it is not logged.
+            info!(
+                "session transfer initiated: {} → {} (transfer {}{})",
+                payload.from_device,
+                payload.to_device,
+                payload.transfer_id,
+                if payload.message.is_some() {
+                    ", with note"
+                } else {
+                    ""
+                }
+            );
+            audit::record_session_transfer(
+                session_id,
+                &payload.transfer_id,
+                &payload.from_device,
+                &payload.to_device,
+                "initiated",
+                payload.message.as_deref(),
+            );
         }
-        MSG_VPN_STOP if permissions.admin => {
-            if let Some(handle) = vpn.take() {
-                handle.stop();
-                info!("VPN tunnel torn down for {session_id}");
+        Err(error) => warn!("invalid session-transfer payload: {error}"),
+    }
+}
+
+async fn start_vpn<T: ControlTransport>(
+    message: &ControlMessage,
+    context: &DispatchContext<'_>,
+    transport: &mut T,
+    vpn: &mut Option<crate::vpn_tunnel::VpnHandle>,
+    companion_outbound: &companion_outbound::CompanionOutbound,
+) -> Result<()> {
+    let session_id = context.session_id;
+    match message.parse_vpn_config() {
+        Ok(config) => {
+            if !context.enable_vpn {
+                warn!("VPN start requested for {session_id} but --enable-vpn is not set");
+                audit::record_connection_rejected(session_id, "vpn_disabled");
+                companion_outbound.enqueue_message(ControlMessage::chat(
+                    "VPN tunneling is disabled on this host (requires --enable-vpn).",
+                    true,
+                ))?;
+            } else {
+                #[cfg(feature = "vpn")]
+                if let Some(connection) = transport.vpn_connection() {
+                    match crate::vpn_tunnel::start_vpn(connection, config.clone(), session_id).await
+                    {
+                        Some(handle) => {
+                            *vpn = Some(handle);
+                            info!("VPN tunnel started for {session_id} on {}", config.subnet);
+                            companion_outbound.enqueue_message(ControlMessage::chat(
+                                format!("VPN tunnel up on {} (mtu {}).", config.subnet, config.mtu),
+                                true,
+                            ))?;
+                        }
+                        None => {
+                            companion_outbound.enqueue_message(ControlMessage::chat(
+                                        "VPN tunnel could not be created — the host needs root/admin privileges and the vpn feature.",
+                                        true,
+                                    ))?;
+                        }
+                    }
+                } else {
+                    companion_outbound.enqueue_message(ControlMessage::chat(
+                        "VPN tunneling is not available on this connection type.",
+                        true,
+                    ))?;
+                }
+                #[cfg(not(feature = "vpn"))]
+                {
+                    let _ = (&config, &vpn, &transport);
+                    warn!(
+                        "VPN start requested for {session_id} but the vpn feature is not compiled in"
+                    );
+                    companion_outbound.enqueue_message(ControlMessage::chat(
+                        "VPN tunneling is not available in this host build.",
+                        true,
+                    ))?;
+                }
             }
         }
-        MSG_VPN_STOP => {
-            warn!("VPN stop rejected: administration permission is not granted");
-        }
-        other => warn!("unexpected control message type: {other}"),
+        Err(error) => warn!("invalid VPN config payload: {error}"),
     }
     Ok(())
 }
