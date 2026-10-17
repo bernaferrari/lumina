@@ -6,6 +6,7 @@ import okio.BufferedSource
 import okio.FileSystem
 import okio.Path.Companion.toPath
 import okio.buffer
+import okio.use
 
 internal data class LrecTimedVideoFrame(val timestampUs: Long, val width: Int, val height: Int, val rgba: ByteArray)
 internal data class LrecAudio(val pcm: ByteArray, val sampleRate: Int, val channels: Int)
