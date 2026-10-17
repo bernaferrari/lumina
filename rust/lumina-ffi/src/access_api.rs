@@ -15,7 +15,7 @@ pub struct LuminaAccessResult {
     /// host:port that answered.
     pub address: String,
     /// SHA-256 of the computer's certificate, hex: the retained pairing pin.
-    /// Approval uses the fresh TLS binding exposed by the pending request instead.
+    /// Approval compares the pending request's security code instead.
     pub fingerprint_hex: String,
     pub credential: Option<String>,
     pub device_id: Option<String>,
@@ -25,13 +25,13 @@ pub struct LuminaAccessResult {
 const ANSWER_WAIT: Duration = Duration::from_secs(70);
 
 /// A question on a computer's screen. Ask with [`ComputerAccessRequest::ask`], show
-/// [`ComputerAccessRequest::fingerprint_hex`] as the security code, then [`wait`](Self::wait).
+/// [`ComputerAccessRequest::security_code`] next to the computer's, then [`wait`](Self::wait).
 #[derive(uniffi::Object)]
 pub struct ComputerAccessRequest {
     runtime: tokio::runtime::Runtime,
     pending: parking_lot::Mutex<Option<lumina_transport::access::PendingAccess>>,
     fingerprint_hex: String,
-    verification_hex: String,
+    security_code: String,
     address: String,
     connection: lumina_transport::quic::QuicConnection,
 }
@@ -58,7 +58,7 @@ impl ComputerAccessRequest {
                     })?,
             };
             let pending = tokio::time::timeout(
-                Duration::from_secs(10),
+                Duration::from_secs(15),
                 lumina_transport::access::begin_access(remote, &device_name, ANSWER_WAIT),
             )
             .await
@@ -67,19 +67,22 @@ impl ComputerAccessRequest {
                     "That computer didn't answer. Check that it's on and sharing.".into(),
                 )
             })?
-            .map_err(|_| {
-                LuminaFfiError::Timeout(
+            .map_err(|error| match error {
+                // Words for people from the exchange, such as "Update Lumina on it".
+                lumina_core::error::LuminaError::Other(message) => LuminaFfiError::Timeout(message),
+                _ => LuminaFfiError::Timeout(
                     "That computer didn't answer. Check that it's on and sharing.".into(),
-                )
+                ),
             })?;
             Ok::<_, LuminaFfiError>((pending, remote))
         })?;
         Ok(std::sync::Arc::new(Self {
             fingerprint_hex: lumina_crypto::cert_fingerprint_hex(&pending.certificate),
-            verification_hex: pending
-                .connection()
-                .access_verification_hex()
-                .map_err(|_| LuminaFfiError::ConnectionFailed)?,
+            security_code: pending
+                .security_code
+                .as_deref()
+                .map(lumina_crypto::access_sas::format_security_code)
+                .unwrap_or_default(),
             connection: pending.connection(),
             pending: parking_lot::Mutex::new(Some(pending)),
             runtime,
@@ -87,9 +90,11 @@ impl ComputerAccessRequest {
         }))
     }
 
-    /// Live TLS channel-binding value to compare. This is not the certificate pin.
-    pub fn fingerprint_hex(&self) -> String {
-        self.verification_hex.clone()
+    /// Six digits ("123 456") to show while the person at the computer compares them with
+    /// the code on their screen. Empty when the computer refused before asking anyone;
+    /// [`wait`](Self::wait) then returns that refusal at once.
+    pub fn security_code(&self) -> String {
+        self.security_code.clone()
     }
 
     /// Blocks until the person answers (about a minute at most). Call off the main thread.

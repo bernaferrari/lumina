@@ -157,8 +157,8 @@ async fn stalled_tls_peer_does_not_block_another_viewer_and_codes_bind_the_conne
         .unwrap()
         .unwrap();
     assert_eq!(
-        viewer.access_verification_hex().unwrap(),
-        host.access_verification_hex().unwrap()
+        viewer.access_channel_binding().unwrap(),
+        host.access_channel_binding().unwrap()
     );
     let other_accept = tokio::spawn(async move {
         let connection = server.accept().await.unwrap();
@@ -171,12 +171,12 @@ async fn stalled_tls_peer_does_not_block_another_viewer_and_codes_bind_the_conne
         .unwrap();
     let (_server, other_host) = other_accept.await.unwrap();
     assert_ne!(
-        viewer.access_verification_hex().unwrap(),
-        other.access_verification_hex().unwrap()
+        viewer.access_channel_binding().unwrap(),
+        other.access_channel_binding().unwrap()
     );
     assert_eq!(
-        other.access_verification_hex().unwrap(),
-        other_host.access_verification_hex().unwrap()
+        other.access_channel_binding().unwrap(),
+        other_host.access_channel_binding().unwrap()
     );
     drop(stalled);
 }

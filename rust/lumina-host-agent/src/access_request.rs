@@ -1,21 +1,28 @@
 //! "Ask to connect": a device that isn't paired asks, the person at this computer answers.
 //!
-//! Like AnyDesk's accept prompt, without a password to read out. One question at a time,
-//! a bounded number per minute, and a short cool-down for a device someone declined, so a
-//! stranger on the network can't bury the screen in prompts. Allowing pairs the device for
-//! good, exactly as a pairing link would.
+//! Like AnyDesk's accept prompt, without a password to read out. Before anything reaches
+//! the screen the device and this computer run a commit-then-reveal exchange
+//! (`lumina_transport::access`) that yields a six-digit security code bound to both TLS
+//! sessions and fresh nonces from both sides; the owner compares it with the device's
+//! screen. Every prompt defaults to Decline, and the owner picks what an approval grants:
+//! view only, full control (view, input, clipboard), or full control with files. Nothing
+//! else (apps, theme, system, tunnels) can be granted from here.
+//!
+//! A few prompts can wait at once, each requester (source address, claimed device name)
+//! holds at most one of them and has its own per-minute budget, so one noisy device can't
+//! crowd out the one the owner is expecting. A device someone declined cools down briefly.
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::net::{IpAddr, SocketAddr};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use lumina_core::control::{
-    AccessDecisionPayload, AccessRequestPayload, ControlMessage, MSG_ACCESS_DECISION,
-};
+use lumina_core::control::{AccessDecisionPayload, ControlMessage, MSG_ACCESS_DECISION};
 use lumina_core::error::Result;
+use lumina_crypto::access_sas::format_security_code;
+use lumina_transport::access::{parse_ask, ExchangeFailure};
 use lumina_transport::handshake::HandshakeIo;
 use lumina_transport::quic::ControlStream;
 use parking_lot::Mutex;
@@ -23,21 +30,25 @@ use tracing::{info, warn};
 
 /// How long the question stays on the screen.
 pub const ANSWER_WINDOW: Duration = Duration::from_secs(60);
-const MAX_PER_MINUTE: usize = 4;
+/// Prompts that can wait for the owner at the same time.
+const MAX_PENDING: usize = 3;
+/// All requests per minute, from everyone.
+const MAX_PER_MINUTE: usize = 12;
+/// Requests per minute from one source address (an IPv6 /64 counts as one source).
+const MAX_PER_SOURCE_PER_MINUTE: usize = 3;
+/// Requests per minute under one claimed device name.
+const MAX_PER_NAME_PER_MINUTE: usize = 3;
 const DECLINED_COOL_DOWN: Duration = Duration::from_secs(30);
+/// Commitments remembered so a replayed ask is refused outright.
+const REMEMBERED_COMMITMENTS: usize = 256;
+const COMMITMENT_MEMORY: Duration = Duration::from_secs(10 * 60);
 
 struct Settings {
     trust_store: PathBuf,
     certificate: Vec<u8>,
     host_name: String,
+    /// The most an approval can ever grant on this host.
     scopes: Vec<String>,
-}
-
-#[derive(Default)]
-struct Gate {
-    asking: bool,
-    recent: VecDeque<Instant>,
-    declined: HashMap<IpAddr, Instant>,
 }
 
 static SETTINGS: OnceLock<Settings> = OnceLock::new();
@@ -56,6 +67,46 @@ pub fn configure(
         host_name,
         scopes,
     });
+    // Questions left behind by a previous run can never be answered.
+    if let Some(sharing) = sharing_dir() {
+        for question in list_question_files(&sharing) {
+            let _ = std::fs::remove_file(question);
+        }
+    }
+}
+
+/// What the owner can choose. Decline comes first and is the default everywhere.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Grant {
+    Decline,
+    View,
+    Control,
+    ControlAndFiles,
+}
+
+impl Grant {
+    /// The words `share answer` and the prompts use. `allow` is the older name of control.
+    pub fn parse(word: &str) -> Option<Self> {
+        match word.trim() {
+            "decline" => Some(Self::Decline),
+            "view" => Some(Self::View),
+            "control" | "allow" => Some(Self::Control),
+            "files" => Some(Self::ControlAndFiles),
+            _ => None,
+        }
+    }
+
+    /// Never app launch, theme, system or tunnels: those need a pairing link or settings.
+    pub fn scopes(self) -> Vec<String> {
+        let scopes: &[&str] = match self {
+            Self::Decline => &[],
+            Self::View => &["view"],
+            Self::Control => &["view", "input", "clipboard"],
+            Self::ControlAndFiles => &["view", "input", "clipboard", "file_transfer"],
+        };
+        scopes.iter().map(|scope| (*scope).to_owned()).collect()
+    }
 }
 
 /// Replays the message read to tell an access request from a handshake.
@@ -86,39 +137,142 @@ impl HandshakeIo for Peeked<'_> {
     }
 }
 
-enum Admission {
-    Ask,
-    Refuse(&'static str),
+/// One source: an IPv4 address, or an IPv6 /64 (one host usually owns the whole prefix).
+fn source_key(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V4(_) => ip,
+        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => IpAddr::V4(v4),
+            None => {
+                let mut segments = v6.segments();
+                segments[4..].fill(0);
+                IpAddr::V6(segments.into())
+            }
+        },
+    }
 }
 
-fn admit(remote: IpAddr) -> Admission {
-    let mut guard = GATE.lock();
-    let gate = guard.get_or_insert_with(Gate::default);
-    let now = Instant::now();
-    gate.recent
-        .retain(|at| now.duration_since(*at) < Duration::from_secs(60));
-    gate.declined
-        .retain(|_, at| now.duration_since(*at) < DECLINED_COOL_DOWN);
-    if gate.asking {
-        return Admission::Refuse("Someone else is asking right now. Try again in a minute.");
-    }
-    if gate.declined.contains_key(&remote) {
-        return Admission::Refuse("Declined on that computer. Try again later.");
-    }
-    if gate.recent.len() >= MAX_PER_MINUTE {
-        return Admission::Refuse("Too many requests. Try again in a minute.");
-    }
-    gate.recent.push_back(now);
-    gate.asking = true;
-    Admission::Ask
+struct Holder {
+    ticket: u64,
+    source: IpAddr,
+    name: String,
 }
 
-fn finished(remote: IpAddr, declined: bool) {
-    let mut guard = GATE.lock();
-    let gate = guard.get_or_insert_with(Gate::default);
-    gate.asking = false;
-    if declined {
-        gate.declined.insert(remote, Instant::now());
+/// Who may put a question on screen right now.
+#[derive(Default)]
+struct Gate {
+    next_ticket: u64,
+    pending: Vec<Holder>,
+    recent: VecDeque<(Instant, IpAddr, String)>,
+    declined: HashMap<IpAddr, Instant>,
+    commitments: VecDeque<(Instant, [u8; 32])>,
+}
+
+impl Gate {
+    fn admit(
+        &mut self,
+        now: Instant,
+        remote: IpAddr,
+        name: &str,
+        commitment: &[u8; 32],
+    ) -> std::result::Result<u64, &'static str> {
+        let source = source_key(remote);
+        let name = name.to_lowercase();
+        let minute = Duration::from_secs(60);
+        self.recent
+            .retain(|(at, _, _)| now.duration_since(*at) < minute);
+        self.declined
+            .retain(|_, at| now.duration_since(*at) < DECLINED_COOL_DOWN);
+        self.commitments
+            .retain(|(at, _)| now.duration_since(*at) < COMMITMENT_MEMORY);
+        if self
+            .commitments
+            .iter()
+            .any(|(_, seen)| lumina_crypto::access_sas::constant_time_eq(seen, commitment))
+        {
+            return Err("That request was already used. Ask again.");
+        }
+        if self.declined.contains_key(&source) {
+            return Err("Declined on that computer. Try again later.");
+        }
+        if self.pending.iter().any(|held| held.source == source) {
+            return Err("This device is already asking. Wait for that answer first.");
+        }
+        if self.pending.iter().any(|held| held.name == name) {
+            return Err("A device with that name is already asking. Try again in a minute.");
+        }
+        if self.pending.len() >= MAX_PENDING {
+            return Err("Other devices are asking right now. Try again in a minute.");
+        }
+        let from_source = self
+            .recent
+            .iter()
+            .filter(|(_, at, _)| *at == source)
+            .count();
+        let under_name = self.recent.iter().filter(|(_, _, n)| *n == name).count();
+        if from_source >= MAX_PER_SOURCE_PER_MINUTE || under_name >= MAX_PER_NAME_PER_MINUTE {
+            return Err("Too many requests from this device. Try again in a minute.");
+        }
+        if self.recent.len() >= MAX_PER_MINUTE {
+            return Err("Too many requests. Try again in a minute.");
+        }
+        if self.commitments.len() >= REMEMBERED_COMMITMENTS {
+            self.commitments.pop_front();
+        }
+        self.commitments.push_back((now, *commitment));
+        self.recent.push_back((now, source, name.clone()));
+        self.next_ticket += 1;
+        let ticket = self.next_ticket;
+        self.pending.push(Holder {
+            ticket,
+            source,
+            name,
+        });
+        Ok(ticket)
+    }
+
+    fn finish(&mut self, ticket: u64, now: Instant, declined: bool) {
+        let Some(index) = self.pending.iter().position(|held| held.ticket == ticket) else {
+            return;
+        };
+        let held = self.pending.remove(index);
+        if declined {
+            self.declined.insert(held.source, now);
+        }
+    }
+}
+
+/// A held prompt slot; released (and the outcome recorded) when dropped.
+struct Slot {
+    ticket: u64,
+    declined: bool,
+}
+
+impl Slot {
+    fn admit(
+        remote: IpAddr,
+        name: &str,
+        commitment: &[u8; 32],
+    ) -> std::result::Result<Self, &'static str> {
+        let mut guard = GATE.lock();
+        let ticket = guard.get_or_insert_with(Gate::default).admit(
+            Instant::now(),
+            remote,
+            name,
+            commitment,
+        )?;
+        Ok(Self {
+            ticket,
+            declined: false,
+        })
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        if let Some(gate) = GATE.lock().as_mut() {
+            gate.finish(self.ticket, Instant::now(), self.declined);
+        }
     }
 }
 
@@ -128,7 +282,7 @@ pub async fn handle(
     control: &mut ControlStream,
     message: ControlMessage,
     remote: SocketAddr,
-    verification_hex: &str,
+    channel_binding: [u8; 32],
 ) -> Result<()> {
     let refuse = |host_name: String, message: &str| AccessDecisionPayload {
         granted: false,
@@ -148,70 +302,85 @@ pub async fn handle(
         )
         .await;
     };
-    let request: AccessRequestPayload = match serde_json::from_slice(&message.payload) {
-        Ok(request) => request,
-        Err(_) => {
-            return reply(
-                control,
-                &refuse(settings.host_name.clone(), "That request couldn't be read."),
-            )
-            .await
+    let ask = match parse_ask(&message) {
+        Ok(ask) => ask,
+        Err(why) => return reply(control, &refuse(settings.host_name.clone(), why)).await,
+    };
+    let name = clean(&ask.device_name).unwrap_or_else(|| "Unnamed device".to_owned());
+    let mut slot = match Slot::admit(remote.ip(), &name, &ask.commitment) {
+        Ok(slot) => slot,
+        Err(why) => return reply(control, &refuse(settings.host_name.clone(), why)).await,
+    };
+    let code = match ask
+        .verify(control, &settings.certificate, &channel_binding)
+        .await
+    {
+        Ok(code) => format_security_code(&code),
+        Err(failure) => {
+            if matches!(failure, ExchangeFailure::Mismatch) {
+                warn!(
+                    "a request from {} didn't open its commitment; refusing it",
+                    remote.ip()
+                );
+                slot.declined = true;
+            }
+            return match failure.message() {
+                Some(why) => reply(control, &refuse(settings.host_name.clone(), why)).await,
+                None => Ok(()),
+            };
         }
     };
-    let name = clean(&request.device_name).unwrap_or_else(|| "A device".to_owned());
-    if let Admission::Refuse(why) = admit(remote.ip()) {
-        return reply(control, &refuse(settings.host_name.clone(), why)).await;
-    }
-    info!("{name} at {} asks to connect", remote.ip());
-    let code = verification_hex[..16]
-        .to_uppercase()
-        .as_bytes()
-        .chunks(4)
-        .map(|chunk| std::str::from_utf8(chunk).unwrap())
-        .collect::<Vec<_>>()
-        .join(" ");
+    info!(
+        "a device calling itself {name} at {} asks to connect",
+        remote.ip()
+    );
+    let question = PendingQuestion {
+        id: question_id(),
+        name: name.clone(),
+        from: remote.ip().to_string(),
+        code,
+        expires_ms: crate::now_millis() + ANSWER_WINDOW.as_millis() as u64,
+    };
     // The device can withdraw the question (or vanish); then it leaves the screen at once.
     let mut withdrew = false;
     let answer = tokio::select! {
-        answer = ask_person(&name, remote.ip(), &code) => answer,
+        answer = ask_person(&question) => answer,
         _ = control.recv_message() => {
             withdrew = true;
             None
         }
     };
-    // Killing notify-send only ends its waiter: it does not dismiss the toast.
-    // Keep admission closed until the old prompt has gone, so cleanup cannot
-    // accidentally dismiss a subsequent request from a device with the same name.
-    dismiss_prompt(&name).await;
+    // Killing notify-send only ends its waiter: it does not dismiss the toast. One name
+    // holds at most one slot, so dismissing by title cannot hit another request.
+    dismiss_prompt(&question.name).await;
     if let Some(sharing) = sharing_dir() {
-        let _ = std::fs::remove_file(question_path(&sharing));
-        let _ = std::fs::remove_file(answer_path(&sharing));
+        let _ = std::fs::remove_file(question_path(&sharing, &question.id));
+        let _ = std::fs::remove_file(answer_path(&sharing, &question.id));
     }
-    finished(remote.ip(), answer.as_ref().is_some_and(Vec::is_empty));
+    slot.declined = answer == Some(Grant::Decline);
+    drop(slot);
     if withdrew {
         info!("{name} withdrew its request");
         return Ok(());
     }
     let decision = match answer {
-        Some(ref approved_scopes) if !approved_scopes.is_empty() => {
-            match enroll(settings, &name, approved_scopes) {
-                Ok((device_id, credential, scopes)) => AccessDecisionPayload {
-                    granted: true,
-                    credential: Some(credential),
-                    device_id: Some(device_id),
-                    scopes,
-                    host_name: settings.host_name.clone(),
-                    message: None,
-                },
-                Err(error) => {
-                    warn!("couldn't pair {name}: {error}");
-                    refuse(
-                        settings.host_name.clone(),
-                        "Allowed, but this computer couldn't save the pairing.",
-                    )
-                }
+        Some(grant) if grant != Grant::Decline => match enroll(settings, &name, grant) {
+            Ok((device_id, credential, scopes)) => AccessDecisionPayload {
+                granted: true,
+                credential: Some(credential),
+                device_id: Some(device_id),
+                scopes,
+                host_name: settings.host_name.clone(),
+                message: None,
+            },
+            Err(error) => {
+                warn!("couldn't pair {name}: {error}");
+                refuse(
+                    settings.host_name.clone(),
+                    "Allowed, but this computer couldn't save the pairing.",
+                )
             }
-        }
+        },
         Some(_) => refuse(
             settings.host_name.clone(),
             &format!("Declined on {}.", settings.host_name),
@@ -241,11 +410,23 @@ async fn reply(control: &mut ControlStream, decision: &AccessDecisionPayload) ->
     Ok(())
 }
 
+/// The approved scopes, within what this host allows at all.
+fn granted_scopes(ceiling: &[String], grant: Grant) -> Vec<String> {
+    let approved = grant.scopes();
+    ceiling
+        .iter()
+        .filter(|scope| approved.contains(scope))
+        .cloned()
+        .collect()
+}
+
 fn enroll(
     settings: &Settings,
     name: &str,
-    approved: &[String],
+    grant: Grant,
 ) -> anyhow::Result<(String, String, Vec<String>)> {
+    let scopes = granted_scopes(&settings.scopes, grant);
+    anyhow::ensure!(!scopes.is_empty(), "nothing to grant");
     let credential = crate::generate_device_credential()?;
     let device_id = format!(
         "viewer-{}",
@@ -256,22 +437,34 @@ fn enroll(
         &settings.certificate,
         None,
     )?;
-    let scopes: Vec<_> = settings
-        .scopes
-        .iter()
-        .filter(|scope| approved.contains(scope))
-        .cloned()
-        .collect();
     store.enroll(&device_id, name, &credential, &scopes)?;
     crate::device_activity::name_device(&settings.trust_store, &device_id, name);
     Ok((device_id, credential, scopes))
 }
 
-/// Printable, single line, bounded, and safe inside a notification or an AppleScript string.
+/// Printable, single line, bounded, and safe inside a notification or an AppleScript
+/// string. Invisible and direction-changing characters go too, so a name cannot pose as
+/// prompt text it isn't.
 fn clean(raw: &str) -> Option<String> {
     let name: String = raw
         .chars()
-        .filter(|c| !c.is_control() && !matches!(c, '"' | '\\' | '<' | '>' | '&'))
+        .filter(|c| {
+            !c.is_control()
+                && !matches!(
+                    c,
+                    '"' | '\\'
+                        | '<'
+                        | '>'
+                        | '&'
+                        | '“'
+                        | '”'
+                        | '\u{061C}'
+                        | '\u{200B}'..='\u{200F}'
+                        | '\u{202A}'..='\u{202E}'
+                        | '\u{2060}'..='\u{206F}'
+                        | '\u{FEFF}'
+                )
+        })
         .take(48)
         .collect::<String>()
         .trim()
@@ -279,7 +472,8 @@ fn clean(raw: &str) -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
-/// The question waiting for an answer, for the Lumina panel and `share answer`.
+/// A question waiting for an answer, for the Lumina panel and `share answer`.
+/// `name` is what the device said about itself; nothing has verified it.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct PendingQuestion {
@@ -293,25 +487,95 @@ pub struct PendingQuestion {
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Answer {
     pub id: String,
-    pub allow: bool,
-    #[serde(default)]
-    pub view_only: bool,
+    pub grant: Grant,
 }
 
-/// Next to the trust store's folder: `<sharing>/access-question.json` and `access-answer.json`.
-pub fn question_path(sharing: &std::path::Path) -> PathBuf {
-    sharing.join("access-question.json")
+const QUESTION_PREFIX: &str = "access-question-";
+const ANSWER_PREFIX: &str = "access-answer-";
+
+/// Ids are 16 random alphanumerics; anything else never becomes part of a path.
+fn valid_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 32 && id.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
-pub fn answer_path(sharing: &std::path::Path) -> PathBuf {
-    sharing.join("access-answer.json")
+fn question_id() -> String {
+    loop {
+        let id: String = crate::generate_device_credential()
+            .unwrap_or_default()
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .take(16)
+            .collect();
+        if id.len() == 16 {
+            return id;
+        }
+    }
 }
 
-/// The question on screen right now, if it hasn't expired.
-pub fn pending_question(sharing: &std::path::Path) -> Option<PendingQuestion> {
-    let question: PendingQuestion =
-        serde_json::from_slice(&std::fs::read(question_path(sharing)).ok()?).ok()?;
-    (question.expires_ms > crate::now_millis()).then_some(question)
+/// Next to the trust store's folder: `<sharing>/access-question-<id>.json`.
+pub fn question_path(sharing: &Path, id: &str) -> PathBuf {
+    debug_assert!(valid_id(id));
+    sharing.join(format!("{QUESTION_PREFIX}{id}.json"))
+}
+
+/// `<sharing>/access-answer-<id>.json`, written by `share answer`.
+pub fn answer_path(sharing: &Path, id: &str) -> PathBuf {
+    debug_assert!(valid_id(id));
+    sharing.join(format!("{ANSWER_PREFIX}{id}.json"))
+}
+
+fn list_question_files(sharing: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(sharing) else {
+        return Vec::new();
+    };
+    entries
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| {
+                    (name.starts_with(QUESTION_PREFIX) || name.starts_with(ANSWER_PREFIX))
+                        && name.ends_with(".json")
+                })
+        })
+        .collect()
+}
+
+/// Questions on screen right now, oldest first (the one the panel shows).
+pub fn pending_questions(sharing: &Path) -> Vec<PendingQuestion> {
+    let now = crate::now_millis();
+    let mut questions: Vec<PendingQuestion> = list_question_files(sharing)
+        .into_iter()
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with(QUESTION_PREFIX))
+        })
+        .filter_map(|path| serde_json::from_slice(&std::fs::read(path).ok()?).ok())
+        .filter(|question: &PendingQuestion| valid_id(&question.id) && question.expires_ms > now)
+        .collect();
+    questions.sort_by_key(|question| question.expires_ms);
+    questions.truncate(MAX_PENDING);
+    questions
+}
+
+/// The question the panel shows first, if any.
+pub fn pending_question(sharing: &Path) -> Option<PendingQuestion> {
+    pending_questions(sharing).into_iter().next()
+}
+
+/// Writes the owner's answer for one question.
+pub fn write_answer(sharing: &Path, id: &str, grant: Grant) -> anyhow::Result<()> {
+    anyhow::ensure!(valid_id(id), "That request id isn't valid.");
+    std::fs::write(
+        answer_path(sharing, id),
+        serde_json::to_vec(&Answer {
+            id: id.to_owned(),
+            grant,
+        })?,
+    )?;
+    Ok(())
 }
 
 fn sharing_dir() -> Option<PathBuf> {
@@ -324,58 +588,34 @@ fn sharing_dir() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// Some(true) allowed, Some(false) declined, None when nobody answered in time.
+/// Some(grant) once someone answered, None when nobody did in time.
 /// Every way to answer races: the Lumina panel (and `share answer`), and the system prompt.
-fn approval_scopes(allow: bool, view_only: bool) -> Vec<String> {
-    if !allow {
-        return Vec::new();
-    }
-    if view_only {
-        return vec!["view".into()];
-    }
-    ["view", "input", "clipboard"]
-        .into_iter()
-        .map(String::from)
-        .collect()
-}
-
-async fn ask_person(name: &str, from: IpAddr, code: &str) -> Option<Vec<String>> {
+async fn ask_person(question: &PendingQuestion) -> Option<Grant> {
     let sharing = sharing_dir()?;
-    let id = crate::generate_device_credential()
-        .ok()?
-        .chars()
-        .filter(char::is_ascii_alphanumeric)
-        .take(16)
-        .collect::<String>();
-    let question = PendingQuestion {
-        id: id.clone(),
-        name: name.to_owned(),
-        from: from.to_string(),
-        code: code.to_owned(),
-        expires_ms: crate::now_millis() + ANSWER_WINDOW.as_millis() as u64,
-    };
-    let _ = std::fs::remove_file(answer_path(&sharing));
-    std::fs::write(question_path(&sharing), serde_json::to_vec(&question).ok()?).ok()?;
+    let question_file = question_path(&sharing, &question.id);
+    let answer_file = answer_path(&sharing, &question.id);
+    let _ = std::fs::remove_file(&answer_file);
+    std::fs::write(&question_file, serde_json::to_vec(question).ok()?).ok()?;
     let panel_opened = open_panel().await;
     let poll = async {
         loop {
             tokio::time::sleep(Duration::from_millis(250)).await;
-            if let Some(answer) = std::fs::read(answer_path(&sharing))
+            if let Some(answer) = std::fs::read(&answer_file)
                 .ok()
                 .and_then(|bytes| serde_json::from_slice::<Answer>(&bytes).ok())
-                .filter(|answer| answer.id == id)
+                .filter(|answer| answer.id == question.id)
             {
-                return approval_scopes(answer.allow, answer.view_only);
+                return answer.grant;
             }
         }
     };
     let prompt = async {
-        // The panel already presents Allow/Decline with the verification code.
+        // The panel already presents the choices with the security code.
         // A second toast would cover it and ask the same question twice.
         if panel_opened {
             return std::future::pending().await;
         }
-        match system_prompt(name, code).await {
+        match system_prompt(question).await {
             Some(answer) => answer,
             // A closed or buttonless notification isn't an answer; the panel may still give one.
             None => std::future::pending().await,
@@ -389,12 +629,12 @@ async fn ask_person(name: &str, from: IpAddr, code: &str) -> Option<Vec<String>>
     })
     .await
     .ok();
-    let _ = std::fs::remove_file(question_path(&sharing));
-    let _ = std::fs::remove_file(answer_path(&sharing));
+    let _ = std::fs::remove_file(&question_file);
+    let _ = std::fs::remove_file(&answer_file);
     result
 }
 
-/// Omarchy: open Lumina's bar panel, where the question shows with Allow and Decline.
+/// Omarchy: open Lumina's bar panel, where the question shows with its choices.
 async fn open_panel() -> bool {
     #[cfg(target_os = "linux")]
     {
@@ -417,7 +657,7 @@ async fn open_panel() -> bool {
 async fn dismiss_prompt(name: &str) {
     #[cfg(target_os = "linux")]
     {
-        let title = format!("{name} wants to connect");
+        let title = prompt_title(name);
         let mut command = tokio::process::Command::new("/usr/share/omarchy/bin/omarchy-shell");
         command
             .env("OMARCHY_PATH", "/usr/share/omarchy")
@@ -443,42 +683,94 @@ async fn run_shell_command(mut command: tokio::process::Command) -> bool {
     )
 }
 
-async fn system_prompt(name: &str, code: &str) -> Option<Vec<String>> {
-    let title = format!("{name} wants to connect");
-    let body = format!("Code: {code}\nAllow only if it matches your device.");
+/// The device named itself; quoting marks the name as its claim, not a verified fact.
+fn prompt_title(name: &str) -> String {
+    format!("“{name}” wants to connect")
+}
+
+fn prompt_body(question: &PendingQuestion) -> String {
+    format!(
+        "Name sent by the device, not verified. From {}.\nSecurity code: {}\nAllow only if your device shows the same code.",
+        question.from, question.code
+    )
+}
+
+/// The choices in every system prompt, Decline first. (key, label)
+const CHOICES: [(&str, &str); 4] = [
+    ("decline", "Decline"),
+    ("view", "View only"),
+    ("control", "Full control"),
+    ("files", "Full control + files"),
+];
+
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+fn notify_send_args(question: &PendingQuestion) -> Vec<String> {
+    let mut args = vec![
+        "--app-name=Lumina".to_owned(),
+        // Critical notifications never expire in Omarchy and are restored
+        // indefinitely on shell restart. The panel owns the full answer
+        // window; its toast is a normal, bounded reminder.
+        "--urgency=normal".to_owned(),
+        "--transient".to_owned(),
+        format!("--expire-time={}", ANSWER_WINDOW.as_millis()),
+        "--wait".to_owned(),
+    ];
+    // No action is named "default": clicking the toast itself answers nothing.
+    args.extend(
+        CHOICES
+            .iter()
+            .map(|(key, label)| format!("--action={key}={label}")),
+    );
+    args.push(prompt_title(&question.name));
+    args.push(prompt_body(question));
+    args
+}
+
+/// A list rather than buttons: AppleScript dialogs hold three buttons and there are four
+/// choices. Decline is preselected, and Return or Cancel both decline.
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+fn macos_script(question: &PendingQuestion) -> String {
+    let items = CHOICES
+        .iter()
+        .map(|(_, label)| format!("\"{label}\""))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "choose from list {{{items}}} with title \"{}\" with prompt \"{}\" default items {{\"Decline\"}} OK button name \"Choose\" cancel button name \"Decline\"",
+        prompt_title(&question.name),
+        prompt_body(question).replace('\n', "\" & return & \""),
+    )
+}
+
+/// What a prompt printed, as an answer. Anything unrecognised is no answer at all.
+fn parse_prompt_output(said: &str) -> Option<Grant> {
+    let said = said.trim();
+    // `choose from list` prints `false` for its cancel button, which is Decline.
+    if said == "false" {
+        return Some(Grant::Decline);
+    }
+    CHOICES
+        .iter()
+        .find(|(key, label)| said == *key || said == *label)
+        .and_then(|(key, _)| Grant::parse(key))
+}
+
+async fn system_prompt(question: &PendingQuestion) -> Option<Grant> {
     #[cfg(target_os = "linux")]
     let command = {
         let mut command = tokio::process::Command::new("notify-send");
-        command.args([
-            "--app-name=Lumina",
-            // Critical notifications never expire in Omarchy and are restored
-            // indefinitely on shell restart. The panel owns the full answer
-            // window; its toast is a normal, bounded reminder.
-            "--urgency=normal",
-            "--transient",
-            &format!("--expire-time={}", ANSWER_WINDOW.as_millis()),
-            "--wait",
-            "--action=view=View only",
-            "--action=allow=Allow control",
-            "--action=deny=Decline",
-            &title,
-            &body,
-        ]);
+        command.args(notify_send_args(question));
         command
     };
     #[cfg(target_os = "macos")]
     let command = {
-        let script = format!(
-            "display dialog \"{body}\" with title \"{title}\" buttons {{\"Decline\", \"View only\", \"Allow control\"}} default button \"Decline\" giving up after {}",
-            ANSWER_WINDOW.as_secs()
-        );
         let mut command = tokio::process::Command::new("osascript");
-        command.args(["-e", &script]);
+        command.args(["-e", &macos_script(question)]);
         command
     };
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
-        let _ = (title, body);
+        let _ = question;
         return None;
     }
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -489,74 +781,10 @@ async fn system_prompt(name: &str, code: &str) -> Option<Vec<String>> {
             .stdin(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());
         let output = command.output().await.ok()?;
-        let said = String::from_utf8_lossy(&output.stdout);
-        if said.contains("view") || said.contains("button returned:View only") {
-            return Some(approval_scopes(true, true));
-        }
-        if said.contains("allow") || said.contains("button returned:Allow") {
-            Some(approval_scopes(true, false))
-        } else if said.contains("deny") || said.contains("button returned:Decline") {
-            Some(Vec::new())
-        } else {
-            None
-        }
+        parse_prompt_output(&String::from_utf8_lossy(&output.stdout))
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn approval_grants_only_the_selected_control_permissions() {
-        assert!(approval_scopes(false, false).is_empty());
-        assert_eq!(approval_scopes(true, true), vec!["view"]);
-        assert_eq!(
-            approval_scopes(true, false),
-            vec!["view", "input", "clipboard"]
-        );
-    }
-
-    #[test]
-    fn names_cannot_break_out_of_prompts() {
-        assert_eq!(
-            clean("Phone\" & do shell script \"x"),
-            Some("Phone  do shell script x".into())
-        );
-        assert_eq!(clean("\n"), None);
-    }
-
-    #[tokio::test]
-    async fn dismissal_finishes_before_the_next_request_can_be_admitted() {
-        let path =
-            std::env::temp_dir().join(format!("lumina-prompt-dismiss-{}", std::process::id()));
-        let mut command = tokio::process::Command::new("sh");
-        command.args(["-c", "sleep 0.05; printf dismissed > \"$1\"", "test"]);
-        command.arg(&path);
-        assert!(run_shell_command(command).await);
-        assert_eq!(std::fs::read(&path).unwrap(), b"dismissed");
-        std::fs::remove_file(path).unwrap();
-    }
-
-    #[tokio::test]
-    async fn an_unresponsive_shell_cannot_hold_up_the_access_decision() {
-        let mut command = tokio::process::Command::new("sh");
-        command.args(["-c", "exec sleep 30"]);
-        let start = tokio::time::Instant::now();
-        assert!(!run_shell_command(command).await);
-        assert!(start.elapsed() < Duration::from_secs(3));
-    }
-
-    #[test]
-    fn one_question_at_a_time_and_cool_down_after_decline() {
-        *GATE.lock() = None;
-        let a: IpAddr = "10.0.0.2".parse().unwrap();
-        let b: IpAddr = "10.0.0.3".parse().unwrap();
-        assert!(matches!(admit(a), Admission::Ask));
-        assert!(matches!(admit(b), Admission::Refuse(_)));
-        finished(a, true);
-        assert!(matches!(admit(a), Admission::Refuse(_)));
-        assert!(matches!(admit(b), Admission::Ask));
-        finished(b, false);
-    }
-}
+#[path = "access_request_tests.rs"]
+mod tests;

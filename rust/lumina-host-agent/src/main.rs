@@ -1104,14 +1104,10 @@ async fn main() -> anyhow::Result<()> {
     };
     device_activity::configure(&args.trust_store);
     if args.require_pairing && args.ask_to_connect {
-        let mut scopes: Vec<String> = ["view", "input", "clipboard", "file_transfer"]
+        // The most an owner's approval can grant; apps, theme and system need a pairing link.
+        let scopes: Vec<String> = ["view", "input", "clipboard", "file_transfer"]
             .map(String::from)
             .to_vec();
-        scopes.extend(pairing_companion_scopes(
-            args.allow_app_launch,
-            args.allow_theme,
-            args.allow_system,
-        ));
         access_request::configure(
             args.trust_store.clone(),
             identity.cert().as_ref().to_vec(),
@@ -1634,12 +1630,15 @@ async fn stream_to_client(
         .map_err(|_| {
             lumina_core::error::LuminaError::Transport("viewer handshake timed out".into())
         })??;
-    if first.kind == lumina_core::control::MSG_ACCESS_REQUEST {
+    if matches!(
+        first.kind,
+        lumina_core::control::MSG_ACCESS_ASK | lumina_core::control::MSG_ACCESS_REQUEST
+    ) {
         access_request::handle(
             &mut control_stream,
             first,
             connection.remote_address(),
-            &connection.access_verification_hex()?,
+            connection.access_channel_binding()?,
         )
         .await?;
         let _ = live_trust.refresh();

@@ -1,0 +1,46 @@
+[
+  {
+    "description": "Baseline exchange.",
+    "channelBinding": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "hostCertificate": "3082010a686f7374206365727469666963617465",
+    "deviceName": "Galaxy S25",
+    "viewerNonce": "1111111111111111111111111111111111111111111111111111111111111111",
+    "hostNonce": "2222222222222222222222222222222222222222222222222222222222222222",
+    "commitment": "11ebd64a4e1344aa112550537119bf56c0a57cc54129c66fb769ed5168f0dc5d",
+    "code": "075780",
+    "formatted": "075 780"
+  },
+  {
+    "description": "Non-ASCII device name, longer certificate.",
+    "channelBinding": "d0f5b82072bec185bb09e82a0ac2e6b5a114802614a71994b85c88aeb3a1425b",
+    "hostCertificate": "5a89cf119d079c2b59dfb4a1af0a8ec7274a9727d89a859018d4cbca024c58f35a89cf119d079c2b59dfb4a1af0a8ec7274a9727d89a859018d4cbca024c58f35a89cf119d079c2b59dfb4a1af0a8ec7274a9727d89a859018d4cbca024c58f3",
+    "deviceName": "Bernardo’s iPhone",
+    "viewerNonce": "82a08606fcb26bb88c9aeb622d0de86ef310c6e093e3ff9b4266161f35d5ade6",
+    "hostNonce": "1a3aac766774c0acc8d3abe4c24a3e00efcf2c403d7235e0b5f7d23bb15c8279",
+    "commitment": "1331a5b6a9dde01a9ec5fd35c9fda890150ccab2c007dd739faa9a1659bd981d",
+    "code": "438483",
+    "formatted": "438 483"
+  },
+  {
+    "description": "Empty device name, one-byte certificate.",
+    "channelBinding": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    "hostCertificate": "01",
+    "deviceName": "",
+    "viewerNonce": "00ab4a838d727d3feeaab53906b0a074d590cb35e72144ca92731295d6398c3d",
+    "hostNonce": "8d322d40ce741de03c6d7e93f1a8cfa8f6473b13715ad6d2069790c3a27ab010",
+    "commitment": "50b042bbd2f770a4d8ace29e02e13d4080a33ea11b95dd1f2339d045e90e8af4",
+    "code": "351807",
+    "formatted": "351 807"
+  },
+  {
+    "description": "Baseline session values with a different host certificate, as a man in the middle would present.",
+    "channelBinding": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "hostCertificate": "3082010a61747461636b6572206365727469666963617465",
+    "deviceName": "Galaxy S25",
+    "viewerNonce": "1111111111111111111111111111111111111111111111111111111111111111",
+    "hostNonce": "2222222222222222222222222222222222222222222222222222222222222222",
+    "commitment": "11ebd64a4e1344aa112550537119bf56c0a57cc54129c66fb769ed5168f0dc5d",
+    "code": "344304",
+    "formatted": "344 304"
+  }
+]

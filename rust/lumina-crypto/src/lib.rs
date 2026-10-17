@@ -4,6 +4,7 @@
 //! handshake ([`handshake`]), then every control/video/audio channel is sealed
 //! with a per-stream ChaCha20-Poly1305 key derived from the [`SessionSecret`].
 
+pub mod access_sas;
 pub mod cipher;
 pub mod handshake;
 pub mod keys;

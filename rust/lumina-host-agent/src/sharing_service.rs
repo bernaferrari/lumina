@@ -77,9 +77,10 @@ enum Action {
         #[arg(long)]
         json: bool,
     },
-    /// Answer the device asking to connect right now.
+    /// Answer the device asking to connect: decline, view (view only), control (view,
+    /// keyboard, mouse, clipboard) or files (control plus file transfer).
     Answer {
-        #[arg(value_parser = ["allow", "view", "decline"])]
+        #[arg(value_parser = ["decline", "view", "control", "files", "allow"])]
         answer: String,
         /// Only answer this displayed request, even if another device asks later.
         #[arg(long)]
@@ -410,8 +411,9 @@ pub fn dispatch() -> Result<bool> {
                     "fingerprint": state.as_ref().filter(|_| running).and_then(|v| v["fingerprint"].as_str()),
                     "viewers": state.as_ref().filter(|_| running).and_then(|v| v["viewers"].as_u64()).unwrap_or(0),
                     "videoState": state.as_ref().filter(|_| running).and_then(|v| v["videoState"].as_str()),
-                    // A device waiting for an answer, for the bar panel.
+                    // The device waiting longest, for the bar panel; it answers one at a time.
                     "asking": super::access_request::pending_question(&base).filter(|_| running),
+                    "askingCount": if running { super::access_request::pending_questions(&base).len() } else { 0 },
                 })
             );
         }
@@ -550,20 +552,24 @@ pub fn dispatch() -> Result<bool> {
             }
         }
         Action::Answer { answer, request_id } => {
-            let question = super::access_request::pending_question(&base)
-                .ok_or_else(|| anyhow::anyhow!("No device is asking to connect right now."))?;
-            if request_id.as_deref().is_some_and(|id| id != question.id) {
-                bail!("That request has ended. Check the new device before answering.");
-            }
-            let reply = super::access_request::Answer {
-                id: question.id,
-                allow: answer != "decline",
-                view_only: answer == "view",
+            let grant = super::access_request::Grant::parse(&answer)
+                .ok_or_else(|| anyhow::anyhow!("Answer decline, view, control or files."))?;
+            let questions = super::access_request::pending_questions(&base);
+            let question = match request_id.as_deref() {
+                Some(id) => questions
+                    .into_iter()
+                    .find(|question| question.id == id)
+                    .ok_or_else(|| {
+                        anyhow::anyhow!(
+                            "That request has ended. Check the new device before answering."
+                        )
+                    })?,
+                None => questions
+                    .into_iter()
+                    .next()
+                    .ok_or_else(|| anyhow::anyhow!("No device is asking to connect right now."))?,
             };
-            fs::write(
-                super::access_request::answer_path(&base),
-                serde_json::to_vec(&reply)?,
-            )?;
+            super::access_request::write_answer(&base, &question.id, grant)?;
         }
         Action::Forget { device } => {
             let status = Command::new(std::env::current_exe()?)
