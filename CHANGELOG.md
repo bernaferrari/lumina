@@ -33,6 +33,8 @@ published or that a release gate passed; see the
 
 - The standalone `lumina-viewer` demo, and the camera (`--source camera`) and
   XDamage capture backends, which were never implemented.
+- The unshipped `str0m-webrtc` build option. It had no authenticated
+  handshake, so every relay session through it failed, and it no longer built.
 
 ### Fixed
 

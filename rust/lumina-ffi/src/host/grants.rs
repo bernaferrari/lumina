@@ -56,6 +56,7 @@ impl HostLifetime {
     }
 }
 
+#[cfg(any(test, feature = "webrtc"))]
 pub(crate) fn resolve_host_grant(grant_id: &str) -> Result<HostGrantSnapshot, LuminaFfiError> {
     current_host_grant()
         .filter(|grant| grant.id == grant_id)
@@ -64,6 +65,7 @@ pub(crate) fn resolve_host_grant(grant_id: &str) -> Result<HostGrantSnapshot, Lu
 
 /// The running listener's identity, which also signs relay handshakes. The
 /// invitation's certificate is this identity's certificate.
+#[cfg(feature = "webrtc")]
 pub(crate) fn host_identity() -> Option<Arc<lumina_transport::HostIdentity>> {
     let state = HOST.lock();
     state

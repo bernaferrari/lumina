@@ -18,7 +18,6 @@ mobile-openssl = ["lumina-vnc/vendored-openssl"]
 vnc-sftp = ["lumina-vnc/sftp"]
 audio-encode = ["lumina-encode/audio"]
 webrtc = ["lumina-transport/webrtc"]
-str0m-webrtc = ["lumina-transport/str0m-webrtc"]
 vaapi-encode = ["lumina-encode/vaapi-encode"]
 ## VPN tunneling (TUN/TAP over QUIC). Requires root/admin at runtime.
 vpn = ["lumina-transport/vpn"]

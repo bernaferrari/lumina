@@ -667,8 +667,7 @@ are in [PAIRED_RELAY_PROTOCOL.md](PAIRED_RELAY_PROTOCOL.md). Verified properties
   `rust/lumina-ffi/src/webrtc_transport.rs`).
 - Confidentiality and integrity rest on the inner handshake
   ([section 5](#5-authenticated-session-handshake)) with the local pairing credential.
-  The viewer refuses an empty credential (`AuthFailed`). The str0m backend has no
-  inner handshake and fails closed.
+  The viewer refuses an empty credential (`AuthFailed`).
 - The host polls `GET /v1/devices/pending` every 2 s (backing off to 60 s). Each
   envelope is at most 256 KiB and 128 sessions, with at most 8 connecting at once
   (`MAX_PENDING_RESPONSE_BYTES`, `MAX_PENDING_SESSIONS`, `MAX_CONNECTING_SESSIONS`,
