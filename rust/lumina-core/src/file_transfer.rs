@@ -161,14 +161,16 @@ impl IncomingFileTransfers {
         let path = canonical_dir.join(&unique_name);
         // Exclusive creation refuses existing files and symlinks atomically. Never
         // truncate a chosen destination or follow its symlink before validating it.
-        let mut options = OpenOptions::new();
-        options.create_new(true).write(true).read(true);
+        // A viewer-chosen folder was resolved before this point, so an ancestor
+        // swapped for a symlink in between must not redirect the create.
         #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let file = options.open(&path)?;
+        let file = if custom_dir {
+            create_exclusive_in(&canonical_dir, &unique_name)?
+        } else {
+            create_exclusive(&path)?
+        };
+        #[cfg(not(unix))]
+        let file = create_exclusive(&path)?;
         let destination = AuthenticDestination::capture(path.clone(), &file)?;
 
         transfers.insert(
@@ -359,6 +361,36 @@ impl IncomingFileTransfers {
         )
         .ok()
     }
+}
+
+/// Exclusive creation refuses an existing file or symlink at the leaf.
+fn create_exclusive(path: &Path) -> std::io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.create_new(true).write(true).read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)
+}
+
+/// Create `name` exclusively inside the already-resolved `directory` without
+/// following a symlink anywhere on the way. Every component is opened with
+/// `O_NOFOLLOW | O_DIRECTORY` from `/` (as downloads do), and the leaf is
+/// created relative to the final directory descriptor, so swapping any
+/// ancestor for a symlink after resolution fails instead of redirecting.
+#[cfg(unix)]
+fn create_exclusive_in(directory: &Path, name: &str) -> std::io::Result<File> {
+    use rustix::fs::{openat, Mode, OFlags};
+    let parent = crate::folder_transfer::open_anchor(directory)?;
+    let file = openat(
+        &parent,
+        name,
+        OFlags::CREATE | OFlags::EXCL | OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::from_raw_mode(0o600),
+    )?;
+    Ok(File::from(file))
 }
 
 pub fn register_incoming_transfer_to(
@@ -651,6 +683,46 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         assert!(result.is_err(), "a destination symlink must be refused");
         assert_eq!(original.unwrap(), b"keep original content");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn upload_creation_refuses_an_ancestor_swapped_for_a_symlink() {
+        let root = scratch_incoming_dir();
+        fs::create_dir_all(root.join("home/Documents/inbox")).unwrap();
+        fs::create_dir_all(root.join("elsewhere/inbox")).unwrap();
+        let root = root.canonicalize().unwrap();
+        let _cleanup = RemoveOnDrop(root.clone());
+        // The destination as the upload policy resolved it.
+        let resolved = root.join("home/Documents/inbox");
+        drop(create_exclusive_in(&resolved, "before.txt").unwrap());
+        assert!(resolved.join("before.txt").is_file());
+
+        // A local process swaps a component after resolution, before creation.
+        fs::rename(root.join("home/Documents"), root.join("home/moved")).unwrap();
+        std::os::unix::fs::symlink(root.join("elsewhere"), root.join("home/Documents")).unwrap();
+        let error = create_exclusive_in(&resolved, "after.txt").unwrap_err();
+        assert_ne!(error.kind(), std::io::ErrorKind::AlreadyExists, "{error}");
+        assert!(!root.join("elsewhere/inbox/after.txt").exists());
+        assert!(!root.join("home/moved/inbox/after.txt").exists());
+
+        // The final directory itself swapped for a symlink is refused as well.
+        fs::remove_file(root.join("home/Documents")).unwrap();
+        fs::rename(root.join("home/moved"), root.join("home/Documents")).unwrap();
+        fs::rename(&resolved, root.join("home/Documents/old-inbox")).unwrap();
+        std::os::unix::fs::symlink(root.join("elsewhere/inbox"), &resolved).unwrap();
+        assert!(create_exclusive_in(&resolved, "after.txt").is_err());
+        assert!(!root.join("elsewhere/inbox/after.txt").exists());
+    }
+
+    #[cfg(unix)]
+    struct RemoveOnDrop(PathBuf);
+
+    #[cfg(unix)]
+    impl Drop for RemoveOnDrop {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
     }
 
     #[test]
