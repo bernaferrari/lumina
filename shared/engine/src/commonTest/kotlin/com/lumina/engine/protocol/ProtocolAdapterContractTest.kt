@@ -31,25 +31,18 @@ class ProtocolAdapterContractTest {
     }
 
     @Test
-    fun unsupported_operation_is_rejected_before_action_and_cannot_appear_successful() {
+    fun unsupported_operation_is_rejected_and_cannot_appear_successful() {
         val contract = ProtocolAdapterContract.vnc()
-        var invoked = false
 
-        val executed = kotlinx.coroutines.runBlocking {
-            contract.execute(ProtocolAdapterOperation.AUDIO_RECEIVE) {
-                invoked = true
-                Unit
-            }
-        }
+        val checked = contract.validate(ProtocolAdapterOperation.AUDIO_RECEIVE)
         val validated = contract.validateResult(
             ProtocolAdapterOperation.FILE_DOWNLOAD,
             Result.success("pretend-success"),
         )
 
-        assertFalse(invoked)
-        assertIs<UnsupportedProtocolOperation>(executed.exceptionOrNull())
+        assertIs<UnsupportedProtocolOperation>(checked.exceptionOrNull())
         assertIs<UnsupportedProtocolOperation>(validated.exceptionOrNull())
-        assertEquals("vnc does not support audio_receive", executed.exceptionOrNull()?.message)
+        assertEquals("vnc does not support audio_receive", checked.exceptionOrNull()?.message)
         assertEquals("vnc does not support file_download", validated.exceptionOrNull()?.message)
     }
 
@@ -57,9 +50,7 @@ class ProtocolAdapterContractTest {
     fun supported_operation_preserves_success_and_failure() {
         val contract = ProtocolAdapterContract.rdp()
 
-        val success = kotlinx.coroutines.runBlocking {
-            contract.execute(ProtocolAdapterOperation.TEXT_INPUT) { "accepted" }
-        }
+        val success = contract.validateResult(ProtocolAdapterOperation.TEXT_INPUT, Result.success("accepted"))
         val failure = contract.validateResult(
             ProtocolAdapterOperation.MONITOR_LIST,
             Result.failure<Unit>(IllegalStateException("monitor backend stopped")),

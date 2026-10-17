@@ -2,6 +2,10 @@ package com.lumina.engine.protocol
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -19,7 +23,7 @@ class NativeConnectionLossMonitorTest {
     @Test
     fun explicitNativeCloseEmitsOnceAndRetiresCurrentCallbacks() = fixture {
         val generation = generations.begin()
-        monitor.start(generation)
+        monitor.start(generation, scope)
         nextProbe().complete(false)
         assertEquals(ConnectionEvent.ConnectionLost, nextEvent())
         assertFalse(generations.isCurrent(generation))
@@ -31,7 +35,7 @@ class NativeConnectionLossMonitorTest {
     @Test
     fun liveEndpointWithoutAnyFramesDoesNotEmitLoss() = fixture {
         val generation = generations.begin()
-        monitor.start(generation)
+        monitor.start(generation, scope)
         repeat(3) { nextProbe().complete(true) }
         assertTrue(generations.isCurrent(generation))
         assertNull(withTimeoutOrNull(100) { monitor.events.first() })
@@ -41,7 +45,7 @@ class NativeConnectionLossMonitorTest {
     fun backgroundDoesNotPollAndRepeatedForegroundStartsOnlyOneWorker() = fixture {
         val generation = generations.begin()
         monitor.setAppForeground(false)
-        monitor.start(generation)
+        monitor.start(generation, scope)
         assertNull(withTimeoutOrNull(600) { probes.receive() })
         monitor.setAppForeground(true)
         monitor.setAppForeground(true)
@@ -55,7 +59,7 @@ class NativeConnectionLossMonitorTest {
     @Test
     fun backgroundDuringHeldProbeDefersLossUntilFreshForegroundProbe() = fixture {
         val generation = generations.begin()
-        monitor.start(generation)
+        monitor.start(generation, scope)
         val admitted = nextProbe()
         monitor.setAppForeground(false)
         admitted.complete(false)
@@ -70,7 +74,7 @@ class NativeConnectionLossMonitorTest {
     @Test
     fun explicitRetirementRejectsHeldProbeAndForegroundCannotResurrectIt() = fixture {
         val generation = generations.begin()
-        monitor.start(generation)
+        monitor.start(generation, scope)
         val admitted = nextProbe()
         generations.retire()
         monitor.stop()
@@ -84,10 +88,10 @@ class NativeConnectionLossMonitorTest {
     @Test
     fun oldHeldProbeCannotRetireNewConnection() = fixture {
         val oldGeneration = generations.begin()
-        monitor.start(oldGeneration)
+        monitor.start(oldGeneration, scope)
         val oldProbe = nextProbe()
         val currentGeneration = generations.begin()
-        monitor.start(currentGeneration)
+        monitor.start(currentGeneration, scope)
         oldProbe.complete(false)
         val currentProbe = nextProbe()
         assertTrue(generations.isCurrent(currentGeneration))
@@ -100,7 +104,7 @@ class NativeConnectionLossMonitorTest {
 
     @Test
     fun closureBeforeObserverAttachesRemainsObservable() = fixture {
-        val started = monitor.start(generations.begin())
+        val started = monitor.start(generations.begin(), scope)
         nextProbe().complete(false)
         withTimeout(2_000) { started.join() }
         // Attach only after the actual monitor has retired the session and published feedback.
@@ -109,11 +113,11 @@ class NativeConnectionLossMonitorTest {
 
     @Test
     fun newConnectionAndExplicitExitClearRetainedTerminalFeedback() = fixture {
-        monitor.start(generations.begin())
+        monitor.start(generations.begin(), scope)
         nextProbe().complete(false)
         assertEquals(ConnectionEvent.ConnectionLost, nextEvent())
         val replacement = generations.begin()
-        monitor.start(replacement)
+        monitor.start(replacement, scope)
         val currentProbe = nextProbe()
         assertNull(withTimeoutOrNull(100) { monitor.events.first() })
         currentProbe.complete(false)
@@ -127,7 +131,7 @@ class NativeConnectionLossMonitorTest {
     fun getterExceptionReportsOwnedFatalFeedbackInsteadOfConnectionLoss() = fixture {
         val generation = generations.begin()
         val cause = IllegalStateException("native getter failed")
-        monitor.start(generation)
+        monitor.start(generation, scope)
         nextProbe().completeExceptionally(cause)
         val reported = assertIs<IllegalStateException>(assertIs<ConnectionEvent.UnrecoverableError>(nextEvent()).cause)
         assertEquals(cause.message, reported.message)
@@ -145,7 +149,7 @@ class NativeConnectionLossMonitorTest {
     fun getterExceptionDuringBackgroundDefersOwnedFatalFeedback() = fixture {
         val generation = generations.begin()
         val cause = IllegalStateException("native getter failed")
-        monitor.start(generation)
+        monitor.start(generation, scope)
         val admitted = nextProbe()
         monitor.setAppForeground(false)
         admitted.completeExceptionally(cause)
@@ -166,7 +170,7 @@ class NativeConnectionLossMonitorTest {
     @Test
     fun getterCancellationDoesNotPublishFeedbackOrRetireConnection() = fixture {
         val generation = generations.begin()
-        monitor.start(generation)
+        monitor.start(generation, scope)
         nextProbe().completeExceptionally(CancellationException("probe owner retired"))
         assertNull(withTimeoutOrNull(600) { monitor.events.first() })
         assertTrue(generations.isCurrent(generation))
@@ -186,6 +190,19 @@ class NativeConnectionLossMonitorTest {
         assertFalse(generations.isCurrent(current))
     }
 
+    @Test
+    fun cancellingTheOwningConnectionScopeStopsPolling() = fixture {
+        val generation = generations.begin()
+        val connectionScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val worker = monitor.start(generation, connectionScope)
+        nextProbe().complete(true)
+        connectionScope.cancel()
+        worker.join()
+        assertNull(withTimeoutOrNull(600) { probes.receive() }, "a cancelled connection must not keep polling")
+        assertTrue(generations.isCurrent(generation))
+        assertEquals(0, retirements.value)
+    }
+
     private fun fixture(block: suspend Fixture.() -> Unit) = runBlocking {
         val fixture = Fixture()
         try {
@@ -193,10 +210,12 @@ class NativeConnectionLossMonitorTest {
         } finally {
             fixture.generations.retire()
             fixture.monitor.stop()
+            fixture.scope.cancel()
         }
     }
 
     private class Fixture {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val generations = ConnectionGenerationGuard()
         val probes = Channel<CompletableDeferred<Boolean>>(Channel.UNLIMITED)
         val retirements = MutableStateFlow(0)

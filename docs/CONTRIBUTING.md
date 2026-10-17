@@ -100,7 +100,7 @@ repository's iOS shell.
 `lumina-ffi` is the Rust↔Kotlin bridge — keep `lib.rs` a thin index (logic lives in the right `lumina-*` crate or Kotlin `shared` module). Regenerate after changing any `#[uniffi::export]` surface:
 
 ```bash
-./scripts/bindgen-kotlin.sh    # → shared/engine/generated/uniffi  (debug dylib)
+./scripts/bindgen-kotlin.sh    # → shared/engine/generated/uniffi/desktop  (debug dylib; Android: build-rust-mobile.sh → …/android)
 ./scripts/build-rust-mobile.sh # also emits Swift bindings + the iOS XCFramework
 ```
 

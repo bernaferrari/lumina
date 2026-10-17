@@ -44,7 +44,12 @@ struct CapabilityJson {
 }
 
 fn parse_capabilities(capabilities_json: &str) -> (CapabilitySet, CapabilityJson) {
-    let caps: CapabilitySet = serde_json::from_str(capabilities_json).unwrap_or_default();
+    // shared/test-vectors/capabilities.json pins the Kotlin producer to this
+    // schema; a mismatch must at least be visible rather than silently default.
+    let caps: CapabilitySet = serde_json::from_str(capabilities_json).unwrap_or_else(|error| {
+        tracing::warn!("capabilities JSON did not match CapabilitySet ({error}); using defaults");
+        CapabilitySet::default()
+    });
     let json: CapabilityJson = serde_json::from_str(capabilities_json).unwrap_or(CapabilityJson {
         host_addr: None,
         host_candidates: Vec::new(),
@@ -899,11 +904,15 @@ pub(crate) fn begin_connect_for(
     })
 }
 
+/// Bind the active session's decoder output to a view handle returned by
+/// [`create_present_view`]. Unknown or destroyed handles are ignored.
 #[uniffi::export]
 pub fn attach_present_surface(handle: u64) {
     #[cfg(feature = "software-decode")]
     {
-        crate::presentation::attach_current(handle as usize);
+        if crate::present_views::resolve(handle).is_some() {
+            crate::presentation::attach_current(handle);
+        }
     }
     #[cfg(not(feature = "software-decode"))]
     {
@@ -919,45 +928,38 @@ pub fn detach_present_surface() {
     }
 }
 
+/// Create a native view and return its registry handle (never its pointer),
+/// or `0` when the platform has no native present path.
 #[uniffi::export]
 pub fn create_present_view() -> u64 {
-    #[cfg(feature = "software-decode")]
-    {
-        lumina_decode::present::create() as u64
-    }
-    #[cfg(not(feature = "software-decode"))]
-    {
-        0
-    }
+    crate::present_views::create_native()
 }
 
+/// Release a view handle. Repeated or stale destroys are no-ops.
 #[uniffi::export]
 pub fn destroy_present_view(handle: u64) {
-    #[cfg(feature = "software-decode")]
-    {
-        crate::presentation::close_view(handle as usize);
-        lumina_decode::present::destroy(handle as *mut std::ffi::c_void);
-    }
-    #[cfg(not(feature = "software-decode"))]
-    {
-        let _ = handle;
-    }
+    crate::present_views::destroy(handle);
 }
 
+/// Host a view inside a platform parent view.
+///
+/// `parent` is the caller's live `NSView`/`UIView` address, which must stay
+/// alive until this call returns; it is borrowed, never retained. An unknown
+/// `view` handle is rejected without touching `parent`.
 #[uniffi::export]
 pub fn attach_present_view_to_parent(view: u64, parent: u64) -> bool {
-    #[cfg(feature = "software-decode")]
-    {
-        lumina_decode::present::attach_to_parent(
-            view as *mut std::ffi::c_void,
-            parent as *mut std::ffi::c_void,
-        )
+    let Ok(parent) = usize::try_from(parent) else {
+        return false;
+    };
+    if parent == 0 {
+        return false;
     }
-    #[cfg(not(feature = "software-decode"))]
-    {
-        let _ = (view, parent);
-        false
-    }
+    let Some(target) = crate::present_views::resolve(view) else {
+        return false;
+    };
+    // SAFETY: this UniFFI entry point's contract requires a live parent view
+    // for the duration of the call.
+    unsafe { target.attach_to_parent(parent as *mut std::ffi::c_void) }
 }
 
 const MAX_ENDPOINT_CANDIDATES: usize = 4;
@@ -2293,3 +2295,7 @@ mod tests {
 #[cfg(test)]
 #[path = "session_api/connection_close_tests.rs"]
 mod connection_close_tests;
+
+#[cfg(test)]
+#[path = "session_api/capability_fixture_tests.rs"]
+mod capability_fixture_tests;

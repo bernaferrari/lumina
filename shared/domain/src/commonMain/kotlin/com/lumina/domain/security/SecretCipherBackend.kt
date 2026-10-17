@@ -9,9 +9,10 @@ package com.lumina.domain.security
  *
  * This deliberately bypasses dependency injection: Koin strict mode forbids an
  * engine module from binding a domain-owned interface, so a plain callback
- * registration is the clean seam. JVM targets retain a local AES-GCM backend for
- * isolated domain tests; iOS requires the engine backend so key custody stays in
- * Keychain rather than duplicated Kotlin/Native crypto code.
+ * registration is the clean seam. Only desktop JVM retains a local AES-GCM
+ * fallback, for isolated domain tests, and logs every fallback seal; Android and
+ * iOS fail closed without the engine backend so key custody stays with the
+ * platform `DeviceKey` (see docs/UNIFFI_CREDENTIAL_AEAD.md).
  *
  * Contract — engine-side registrars MUST honor this:
  * - [seal] takes plaintext bytes and returns `nonce(12) || ciphertext + tag(16)`.

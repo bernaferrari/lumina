@@ -44,8 +44,8 @@ fi
 
 if [[ "$TARGET" == "release" ]]; then
   echo "==> Generating UniFFI Kotlin bindings (release)..."
-  mkdir -p ../shared/engine/generated/uniffi
-  BINDGEN_ARGS=(--features bindgen-cli --bin uniffi-bindgen -- generate --language kotlin --library --out-dir ../shared/engine/generated/uniffi)
+  mkdir -p ../shared/engine/generated/uniffi/desktop
+  BINDGEN_ARGS=(--features bindgen-cli --bin uniffi-bindgen -- generate --language kotlin --library --out-dir ../shared/engine/generated/uniffi/desktop)
   FFI_LIBRARY=""
   for candidate in \
     target/release/liblumina_ffi.dylib \

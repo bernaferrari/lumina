@@ -257,11 +257,12 @@ pub struct SunshineConnection {
     codec: String,
     #[cfg(feature = "software-decode")]
     video_decoder: Mutex<Option<SunshineVideoDecoder>>,
-    /// A view is borrowed from the desktop UI. This lock is held through
-    /// decoding and enqueue, so clearing it completes before the UI destroys
-    /// the view. No connection owns or frees the view itself.
+    /// Registry handle of the desktop UI's view (`0` = none). The handle is
+    /// resolved per frame, so a view the UI already destroyed is skipped
+    /// instead of dereferenced. This lock is held through decoding and
+    /// enqueue, so clearing it also orders before any later frame.
     #[cfg(feature = "software-decode")]
-    presentation_view: Mutex<usize>,
+    presentation_view: Mutex<u64>,
     audio_decoder: Mutex<Option<SunshineOpusDecoder>>,
     input_tx: Mutex<Option<SyncSender<InputCommand>>>,
     input_thread: Mutex<Option<JoinHandle<()>>>,
@@ -394,13 +395,12 @@ impl SunshineConnection {
             .map_err(map_stream_poll_error)
     }
 
-    /// Set or clear the UI-owned desktop view. The caller must clear it and
-    /// wait for this call to return before destroying that view.
+    /// Set or clear (`0`) the desktop view handle from `lumina_present_create`.
+    /// Destroying the view first is safe: its handle simply stops resolving.
     pub fn set_presentation_view(&self, view: u64) -> Result<(), SunshineError> {
         #[cfg(feature = "software-decode")]
         {
-            let value = usize::try_from(view).map_err(|_| SunshineError::InvalidInput)?;
-            *self.presentation_view.lock() = value;
+            *self.presentation_view.lock() = view;
             Ok(())
         }
         #[cfg(not(feature = "software-decode"))]
@@ -447,7 +447,10 @@ impl SunshineConnection {
                 _ => return Err(SunshineError::UnsupportedCodec),
             };
             let presentation_view = self.presentation_view.lock();
-            let view = *presentation_view;
+            let view = match *presentation_view {
+                0 => None,
+                handle => crate::present_views::resolve(handle),
+            };
             let mut decoder = self.video_decoder.lock();
             if decoder.is_none() {
                 *decoder = lumina_decode::VideoDecoder::try_new(codec)
@@ -460,7 +463,7 @@ impl SunshineConnection {
                     });
             }
             let decoder = decoder.as_mut().ok_or(SunshineError::UnsupportedCodec)?;
-            if view != 0 {
+            if let Some(view) = view {
                 match decoder.decoder.decode_zero_copy(
                     &packet.payload,
                     packet.timestamp_us,
@@ -471,11 +474,9 @@ impl SunshineConnection {
                     Ok(Some(decoded)) => {
                         decoder.consecutive_no_output = 0;
                         let ptr = decoded.pixel_buffer_ptr();
-                        if !lumina_decode::present::enqueue_for(
-                            view as *mut std::ffi::c_void,
-                            ptr,
-                            i64::try_from(decoded.timestamp_us).unwrap_or(i64::MAX),
-                        ) {
+                        if !view
+                            .enqueue(ptr, i64::try_from(decoded.timestamp_us).unwrap_or(i64::MAX))
+                        {
                             return Err(SunshineError::Session);
                         }
                         let now = Instant::now();

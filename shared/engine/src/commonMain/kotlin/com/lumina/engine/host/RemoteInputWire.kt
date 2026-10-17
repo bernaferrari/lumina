@@ -1,0 +1,43 @@
+package com.lumina.engine.host
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonPrimitive
+
+/**
+ * Input the Android host can inject, parsed from the client input wire
+ * (`MSG_INPUT` JSON). The wire shape is owned by Rust
+ * (`lumina_core::input_wire`) and pinned by `shared/test-vectors/input-wire.json`;
+ * this parser is tested against the same vectors.
+ */
+sealed interface RemoteInputCommand {
+    /** Position in the capture frame's pixel space. */
+    data class PointerMove(val x: Int, val y: Int) : RemoteInputCommand
+
+    data class PointerButton(val button: Int, val pressed: Boolean) : RemoteInputCommand
+
+    data class Scroll(val dy: Int) : RemoteInputCommand
+
+    data class Key(val code: Int, val pressed: Boolean) : RemoteInputCommand
+
+    /** Normalized (0..1) touch position; [action] is the `TouchAction` name. */
+    data class Touch(val x: Float, val y: Float, val action: String?) : RemoteInputCommand
+}
+
+/** Parse one wire event, or null for malformed JSON and kinds the Android host does not inject. */
+fun parseRemoteInput(json: String): RemoteInputCommand? {
+    val root = runCatching { Json.parseToJsonElement(json) as? JsonObject }.getOrNull() ?: return null
+    fun int(key: String) = root[key]?.jsonPrimitive?.intOrNull
+    fun bool(key: String) = root[key]?.jsonPrimitive?.booleanOrNull
+    fun float(key: String) = root[key]?.jsonPrimitive?.content?.toFloatOrNull()
+    return when (root["type"]?.jsonPrimitive?.content) {
+        "mouse_move" -> RemoteInputCommand.PointerMove(int("x") ?: return null, int("y") ?: return null)
+        "mouse_button" -> RemoteInputCommand.PointerButton(int("button") ?: 0, bool("pressed") ?: return null)
+        "mouse_scroll" -> RemoteInputCommand.Scroll(int("dy") ?: return null)
+        "key" -> RemoteInputCommand.Key(int("code") ?: return null, bool("pressed") ?: return null)
+        "touch" -> RemoteInputCommand.Touch(float("x") ?: 0f, float("y") ?: 0f, root["action"]?.jsonPrimitive?.content)
+        else -> null
+    }
+}

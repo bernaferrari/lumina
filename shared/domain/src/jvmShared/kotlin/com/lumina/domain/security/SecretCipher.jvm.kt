@@ -2,7 +2,6 @@ package com.lumina.domain.security
 
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermission
 import java.security.SecureRandom
@@ -14,15 +13,22 @@ import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
 /**
- * JVM/desktop actual for [SecretCipher].
+ * JVM/Android actual for [SecretCipher].
  *
- * Uses AES-256-GCM. The primary key is a **random 32-byte** value stored under
- * the user config directory (`~/.lumina/credential.key`, mode 0600 when the
- * filesystem supports POSIX permissions). Copying the SQLDelight DB alone is
- * insufficient without that key file.
+ * New records are sealed by the Rust ChaCha20-Poly1305 backend that the engine
+ * registers through [SecretCipherBackend] and carry `lfc2:chacha20:`.
  *
- * When the engine registers a Rust AEAD via [SecretCipherBackend], that path is
- * preferred for seal/open (explicitly tagged `lfc2:chacha20:` envelopes).
+ * Without a registered backend, behaviour is explicit per platform
+ * ([PlatformCredentialKey]):
+ * - Desktop seals with the JVM AES-256-GCM fallback, tags the record
+ *   `lfc2:aesgcm:` and logs every such seal. Its random 32-byte key lives in
+ *   `~/.lumina/credential.key` (mode 0600 where POSIX permissions exist).
+ * - Android fails closed with [CredentialCipherUnavailable]; the Rust cipher
+ *   always ships there. Its key location is the app files directory and only
+ *   serves reading older AES-GCM records.
+ *
+ * Untagged `lfc1:` records predate the tags and may come from either cipher:
+ * the fallback key is tried first (only if its file exists), then Rust.
  */
 @OptIn(ExperimentalEncodingApi::class)
 internal actual object SecretCipher {
@@ -32,7 +38,11 @@ internal actual object SecretCipher {
     private const val TRANSFORMATION = "AES/GCM/NoPadding"
 
     private val secureRandom = SecureRandom()
-    private val key: SecretKeySpec by lazy { loadOrCreateKey() }
+    private val keyLock = Any()
+    private var cachedKey: Pair<Path, SecretKeySpec>? = null
+
+    /** Receives a line for every fallback seal; tests may capture it. */
+    internal var fallbackNotice: (String) -> Unit = { message -> System.err.println(message) }
 
     actual fun encrypt(plaintext: String): String {
         val backend = SecretCipherBackend.seal
@@ -40,7 +50,14 @@ internal actual object SecretCipher {
             // A registered backend fault must be visible; never change cipher/key silently.
             return SECRET_CIPHER_RUST_PREFIX + Base64.encode(backend(plaintext.encodeToByteArray()))
         }
-        return sealWithKey(key, plaintext)
+        if (!PlatformCredentialKey.sealsWithFallback) throw CredentialCipherUnavailable()
+        val keyFile = PlatformCredentialKey.file() ?: throw CredentialCipherUnavailable()
+        val sealed = sealWithKey(fallbackKey(keyFile, create = true)!!, plaintext)
+        fallbackNotice(
+            "WARN [SecretCipher] Rust credential cipher is not registered; sealed with the JVM " +
+                "AES-256-GCM fallback ($SECRET_CIPHER_PLATFORM_PREFIX) using $keyFile",
+        )
+        return sealed
     }
 
     actual fun decrypt(ciphertext: String): String? {
@@ -52,17 +69,24 @@ internal actual object SecretCipher {
         }
         val blob = runCatching { Base64.decode(ciphertext.removePrefix(prefix)) }.getOrNull() ?: return null
         return when (prefix) {
-            SECRET_CIPHER_RUST_PREFIX -> {
-                val open = SecretCipherBackend.open ?: throw CredentialCipherUnavailable()
-                open(blob)?.decodeToString()
+            SECRET_CIPHER_RUST_PREFIX -> rustOpen(blob)
+            SECRET_CIPHER_PLATFORM_PREFIX -> {
+                val keyFile = PlatformCredentialKey.file() ?: throw CredentialCipherUnavailable()
+                // No key file means the key is gone; the record can never authenticate.
+                fallbackKey(keyFile, create = false)?.let { platformDecrypt(blob, it) }
             }
-            SECRET_CIPHER_PLATFORM_PREFIX -> platformDecrypt(blob, key)
             // Read-only compatibility for old untagged records; authentication decides.
-            else -> platformDecrypt(blob, key) ?: run {
-                val open = SecretCipherBackend.open ?: throw CredentialCipherUnavailable()
-                open(blob)?.decodeToString()
-            }
+            else ->
+                PlatformCredentialKey.file()
+                    ?.let { fallbackKey(it, create = false) }
+                    ?.let { platformDecrypt(blob, it) }
+                    ?: rustOpen(blob)
         }
+    }
+
+    private fun rustOpen(blob: ByteArray): String? {
+        val open = SecretCipherBackend.open ?: throw CredentialCipherUnavailable()
+        return open(blob)?.decodeToString()
     }
 
     private fun sealWithKey(secret: SecretKeySpec, plaintext: String): String {
@@ -92,15 +116,23 @@ internal actual object SecretCipher {
         value.startsWith(SECRET_CIPHER_RUST_PREFIX) ||
         value.startsWith(SECRET_CIPHER_PLATFORM_PREFIX)
 
-    private fun loadOrCreateKey(): SecretKeySpec {
-        val path = credentialKeyPath()
-        if (Files.isRegularFile(path)) {
-            val bytes = Files.readAllBytes(path)
-            if (bytes.size == KEY_BYTES) {
-                return SecretKeySpec(bytes, "AES")
-            }
-            quarantineCorruptKey(path, bytes.size)
-        }
+    /** The fallback key at [path]; created only for sealing, never for reading. */
+    private fun fallbackKey(path: Path, create: Boolean): SecretKeySpec? = synchronized(keyLock) {
+        cachedKey?.takeIf { it.first == path }?.let { return it.second }
+        val loaded = loadKey(path) ?: if (create) createKey(path) else return null
+        cachedKey = path to loaded
+        loaded
+    }
+
+    private fun loadKey(path: Path): SecretKeySpec? {
+        if (!Files.isRegularFile(path)) return null
+        val bytes = Files.readAllBytes(path)
+        if (bytes.size == KEY_BYTES) return SecretKeySpec(bytes, "AES")
+        quarantineCorruptKey(path, bytes.size)
+        return null
+    }
+
+    private fun createKey(path: Path): SecretKeySpec {
         val fresh = ByteArray(KEY_BYTES).also { secureRandom.nextBytes(it) }
         Files.createDirectories(path.parent)
         val temporary = Files.createTempFile(path.parent, "credential-key-", ".tmp")
@@ -122,13 +154,8 @@ internal actual object SecretCipher {
             "ERROR [SecretCipher] Credential key at $path is malformed (size=$actualBytes, expected " +
                 "$KEY_BYTES bytes). " +
                 (if (moved) "Renamed to $quarantined." else "Could not rename it aside.") +
-                " Generating a fresh key; previously sealed credentials will no longer decrypt.",
+                " A fresh key is generated on the next fallback seal; credentials sealed with the old key no longer decrypt.",
         )
-    }
-
-    private fun credentialKeyPath(): Path {
-        val home = System.getProperty("user.home").orEmpty().ifEmpty { "." }
-        return Paths.get(home, ".lumina", "credential.key")
     }
 
     private fun restrictOwnerOnly(path: Path) {

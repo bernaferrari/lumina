@@ -46,6 +46,22 @@ val generateRuntimeIdentity = tasks.register<Sync>("generateRuntimeIdentity") {
     inputs.property("abiId", runtimeIdentityAbiIdLiteral)
 }
 
+/**
+ * UniFFI Kotlin bindings generated from [target]'s own native library. A
+ * checkout that still has only the old shared `generated/uniffi/uniffi` output
+ * keeps building (with a warning) until the build scripts are re-run.
+ */
+fun uniffiBindingsFor(target: String): File {
+    val perTarget = file("generated/uniffi/$target/uniffi/lumina_ffi")
+    val legacy = file("generated/uniffi/uniffi/lumina_ffi")
+    if (perTarget.isDirectory || !legacy.isDirectory) return perTarget
+    logger.warn(
+        "w: using legacy shared UniFFI bindings for $target; regenerate per-target bindings " +
+            "(scripts/bindgen-kotlin.sh or scripts/build-rust-mobile.sh) to avoid checksum mismatches",
+    )
+    return legacy
+}
+
 kotlin {
     applyDefaultHierarchyTemplate()
     jvmToolchain(17)
@@ -122,16 +138,14 @@ kotlin {
         commonTest.dependencies {
             implementation(libs.kotlin.test)
         }
-        val jvmShared = create("jvmShared") {
-            dependsOn(commonMain.get())
-            dependencies {
-                compileOnly(libs.jna)
-                implementation(libs.okio)
-            }
-        }
+        // src/jvmShared is compiled into each JVM target together with that
+        // target's own UniFFI bindings (see below), never as a shared source
+        // set: Android and desktop libraries are built with different Cargo
+        // features, so their generated bindings and checksums may differ.
         androidMain {
-            dependsOn(jvmShared)
+            kotlin.srcDir("src/jvmShared/kotlin")
             dependencies {
+                implementation(libs.okio)
                 implementation("net.java.dev.jna:jna:${libs.versions.jna.get()}@aar")
                 implementation(libs.androidx.core.ktx)
                 implementation(libs.ktor.client.okhttp)
@@ -139,8 +153,9 @@ kotlin {
             }
         }
         getByName("desktopMain") {
-            dependsOn(jvmShared)
+            kotlin.srcDir("src/jvmShared/kotlin")
             dependencies {
+                implementation(libs.okio)
                 implementation(libs.jna)
                 implementation(libs.ktor.client.cio)
             }
@@ -160,9 +175,17 @@ kotlin.sourceSets {
     named("desktopTest") {
         dependencies { implementation(libs.kotlinx.coroutines.test) }
         resources.srcDir(rootProject.file("docs/protocol/fixtures"))
+        resources.srcDir(rootProject.file("shared/test-vectors"))
     }
-    named("jvmShared") {
-        kotlin.srcDir("generated/uniffi/uniffi/lumina_ffi")
+    // Each JVM target compiles the bindings generated from its own native
+    // library (scripts/build-rust.sh -> desktop, scripts/build-rust-mobile.sh
+    // -> android). Sharing one directory let the last build win and caused
+    // UniFFI checksum mismatches at startup when the surfaces diverged.
+    named("desktopMain") {
+        kotlin.srcDir(uniffiBindingsFor("desktop"))
+    }
+    named("androidMain") {
+        kotlin.srcDir(uniffiBindingsFor("android"))
     }
 }
 

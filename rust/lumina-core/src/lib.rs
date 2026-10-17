@@ -3,11 +3,13 @@ pub mod companion;
 pub mod control;
 pub mod encoder_state;
 pub mod error;
+pub mod ffi_boundary;
 pub mod file_browser;
 pub mod file_transfer;
 #[cfg(unix)]
 pub mod folder_transfer;
 pub mod frame_layout;
+pub mod input_wire;
 pub mod pipeline_latency;
 pub mod protocol;
 pub mod received_download;

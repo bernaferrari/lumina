@@ -10,9 +10,13 @@ import uniffi.lumina_ffi.AudioCallback
 import uniffi.lumina_ffi.ChatCallback
 import uniffi.lumina_ffi.ClipboardCallback
 import uniffi.lumina_ffi.CollabCallback
+import uniffi.lumina_ffi.CursorCallback
+import uniffi.lumina_ffi.EncodedPacketCallback
 import uniffi.lumina_ffi.FileTransferCallback
 import uniffi.lumina_ffi.FrameCallback
 import uniffi.lumina_ffi.LuminaEncodedPacket
+import uniffi.lumina_ffi.LuminaRemoteCursor
+import uniffi.lumina_ffi.LuminaStreamMetrics
 import uniffi.lumina_ffi.LuminaVideoFrame
 import uniffi.lumina_ffi.MetricsCallback
 import uniffi.lumina_ffi.NativeViewerSession
@@ -20,12 +24,24 @@ import uniffi.lumina_ffi.NativeViewerSession
 /**
  * Callback conversion and commands for one explicit native viewer handle.
  * Platform bridges own lifecycle; calls never resolve an active-session facade.
+ *
+ * Every callback handed to Rust is guarded: a throwing Kotlin consumer is
+ * reported to [failures] and its event dropped, never rethrown into the
+ * native pump thread (where UniFFI would turn it into a panic).
  */
-internal class NativeViewerSessionAdapter private constructor(private val native: NativeViewerSession) {
+internal class NativeViewerSessionAdapter private constructor(
+    private val native: NativeViewerSession,
+    private val failures: NativeCallbackFailureSink,
+) {
     val generation: Long = native.generation().toLong()
     companion object {
-        fun open(sessionId: String, relayEndpoint: String?, capabilitiesJson: String): NativeViewerSessionAdapter =
-            NativeViewerSessionAdapter(NativeViewerSession.open(sessionId, relayEndpoint, capabilitiesJson))
+        fun open(
+            sessionId: String,
+            relayEndpoint: String?,
+            capabilitiesJson: String,
+            failures: NativeCallbackFailureSink = NativeCallbackFailures,
+        ): NativeViewerSessionAdapter =
+            NativeViewerSessionAdapter(NativeViewerSession.open(sessionId, relayEndpoint, capabilitiesJson), failures)
     }
 
     fun negotiatedVideoCodec(): String? = native.negotiatedVideoCodec()
@@ -66,46 +82,20 @@ internal class NativeViewerSessionAdapter private constructor(private val native
     fun tcpTunnelList(): List<String> = native.tcpTunnelList()
 
     fun startEncodedFramePump(callback: (LuminaEncodedPacket) -> Unit) {
-        native.startEncodedFramePump(object : uniffi.lumina_ffi.EncodedPacketCallback {
-            override fun onPacket(packet: LuminaEncodedPacket) = callback(packet)
-        })
+        native.startEncodedFramePump(guardedEncodedPacketCallback(failures, callback))
     }
 
     fun startWebrtcEncodedFramePump(callback: (LuminaEncodedPacket) -> Unit, metricsCallback: (RustStreamMetrics) -> Unit) {
         native.webrtcStartEncodedFramePump(
-            object : uniffi.lumina_ffi.EncodedPacketCallback {
-                override fun onPacket(packet: LuminaEncodedPacket) = callback(packet)
-            },
-            object : MetricsCallback {
-                override fun onMetrics(metrics: uniffi.lumina_ffi.LuminaStreamMetrics) {
-                    metricsCallback(metrics.toRustMetrics())
-                }
-            },
+            guardedEncodedPacketCallback(failures, callback),
+            guardedMetricsCallback(failures, metricsCallback),
         )
     }
 
     fun startWebrtcFramePump(callback: (RustVideoFrame) -> Unit, metricsCallback: (RustStreamMetrics) -> Unit) {
-        val ownerGeneration = generation
         native.webrtcStartFramePump(
-            object : FrameCallback {
-                override fun onFrame(frame: LuminaVideoFrame) {
-                    callback(
-                        RustVideoFrame(
-                            width = frame.width.toInt(),
-                            height = frame.height.toInt(),
-                            timestampUs = frame.timestampUs.toLong(),
-                            data = frame.data,
-                            stride = frame.stride.toInt(),
-                            nativeSessionGeneration = ownerGeneration,
-                        ),
-                    )
-                }
-            },
-            object : MetricsCallback {
-                override fun onMetrics(metrics: uniffi.lumina_ffi.LuminaStreamMetrics) {
-                    metricsCallback(metrics.toRustMetrics())
-                }
-            },
+            guardedFrameCallback(generation, failures, callback),
+            guardedMetricsCallback(failures, metricsCallback),
         )
     }
 
@@ -187,61 +177,15 @@ internal class NativeViewerSessionAdapter private constructor(private val native
     fun selectDisplay(index: Int) = native.selectDisplay(index.toUInt())
 
     fun startFramePump(callback: (RustVideoFrame) -> Unit) {
-        val ownerGeneration = native.generation().toLong()
-        native.startFramePump(
-            object : FrameCallback {
-                override fun onFrame(frame: LuminaVideoFrame) {
-                    callback(
-                        RustVideoFrame(
-                            width = frame.width.toInt(),
-                            height = frame.height.toInt(),
-                            timestampUs = frame.timestampUs.toLong(),
-                            data = frame.data,
-                            stride = frame.stride.toInt(),
-                            nativeSessionGeneration = ownerGeneration,
-                        ),
-                    )
-                }
-            },
-        )
+        native.startFramePump(guardedFrameCallback(native.generation().toLong(), failures, callback))
     }
 
     fun startMetricsPump(callback: (RustStreamMetrics) -> Unit) {
-        native.startMetricsPump(
-            object : MetricsCallback {
-                override fun onMetrics(metrics: uniffi.lumina_ffi.LuminaStreamMetrics) {
-                    callback(
-                        RustStreamMetrics(
-                            latencyMs = metrics.latencyMs,
-                            fps = metrics.fps,
-                            bitrateKbps = metrics.bitrateKbps,
-                            packetLoss = metrics.packetLoss,
-                            jitterMs = metrics.jitterMs,
-                            deliveredFrames = metrics.deliveredFrames.toLong(),
-                            deliveredFps = metrics.deliveredFps,
-                            decodedFrames = metrics.decodedFrames.toLong(),
-                            decodedFps = metrics.decodedFps,
-                            presentedFrames = metrics.presentedFrames.toLong(),
-                            presentedFps = metrics.presentedFps,
-                            frameAgeMs = metrics.frameAgeMs,
-                            queueDepth = metrics.queueDepth.toInt(),
-                            queueCapacity = metrics.queueCapacity.toInt(),
-                            backpressureMs = metrics.backpressureMs,
-                            backpressureEvents = metrics.backpressureEvents.toLong(),
-                            desktopIdleHealthy = metrics.desktopIdleHealthy,
-                        ),
-                    )
-                }
-            },
-        )
+        native.startMetricsPump(guardedMetricsCallback(failures, callback))
     }
 
     fun startCursorPump(callback: (RustRemoteCursor) -> Unit) {
-        native.startCursorPump(object : uniffi.lumina_ffi.CursorCallback {
-            override fun onRemoteCursor(cursor: uniffi.lumina_ffi.LuminaRemoteCursor) {
-                callback(cursor.toRustCursor())
-            }
-        })
+        native.startCursorPump(guardedCursorCallback(failures, callback))
     }
 
     fun startControlPump(
@@ -253,40 +197,22 @@ internal class NativeViewerSessionAdapter private constructor(private val native
         audioCallback: (Long, Int, Int, ByteArray) -> Unit,
         chatCallback: (String, Boolean, Long) -> Unit,
     ) {
+        val callbacks = GuardedControlCallbacks(
+            failures,
+            clipboardTextCallback,
+            clipboardImageCallback,
+            fileProgressCallback,
+            collabCursorCallback,
+            collabParticipantCallback,
+            audioCallback,
+            chatCallback,
+        )
         native.startControlPump(
-            clipboardCallback = object : ClipboardCallback {
-                override fun onClipboard(text: String) {
-                    clipboardTextCallback(text)
-                }
-
-                override fun onClipboardImage(mimeType: String, data: ByteArray) {
-                    clipboardImageCallback(mimeType, data)
-                }
-            },
-            fileCallback = object : FileTransferCallback {
-                override fun onTransfersChanged(transfers: List<uniffi.lumina_ffi.LuminaFileTransfer>) {
-                    fileProgressCallback(transfers.map { it.toFileProgress() })
-                }
-            },
-            collabCallback = object : CollabCallback {
-                override fun onCursor(participantId: String, name: String, x: Float, y: Float, active: Boolean) {
-                    collabCursorCallback(participantId, name, x, y, active)
-                }
-
-                override fun onParticipant(participantId: String, name: String, joined: Boolean) {
-                    collabParticipantCallback(participantId, name, joined)
-                }
-            },
-            audioCallback = object : AudioCallback {
-                override fun onAudioFrame(timestampUs: ULong, sampleRate: UInt, channels: UByte, samples: ByteArray) {
-                    audioCallback(timestampUs.toLong(), sampleRate.toInt(), channels.toInt(), samples)
-                }
-            },
-            chatCallback = object : ChatCallback {
-                override fun onChat(text: String, fromHost: Boolean, timestampUs: ULong) {
-                    chatCallback(text, fromHost, timestampUs.toLong())
-                }
-            },
+            clipboardCallback = callbacks.clipboard,
+            fileCallback = callbacks.files,
+            collabCallback = callbacks.collab,
+            audioCallback = callbacks.audio,
+            chatCallback = callbacks.chat,
         )
     }
 
@@ -299,45 +225,111 @@ internal class NativeViewerSessionAdapter private constructor(private val native
         audioCallback: (Long, Int, Int, ByteArray) -> Unit,
         chatCallback: (String, Boolean, Long) -> Unit,
     ) {
+        val callbacks = GuardedControlCallbacks(
+            failures,
+            clipboardTextCallback,
+            clipboardImageCallback,
+            fileProgressCallback,
+            collabCursorCallback,
+            collabParticipantCallback,
+            audioCallback,
+            chatCallback,
+        )
         native.webrtcStartControlPump(
-            clipboardCallback = object : ClipboardCallback {
-                override fun onClipboard(text: String) {
-                    clipboardTextCallback(text)
-                }
-
-                override fun onClipboardImage(mimeType: String, data: ByteArray) {
-                    clipboardImageCallback(mimeType, data)
-                }
-            },
-            fileCallback = object : FileTransferCallback {
-                override fun onTransfersChanged(transfers: List<uniffi.lumina_ffi.LuminaFileTransfer>) {
-                    fileProgressCallback(transfers.map { it.toFileProgress() })
-                }
-            },
-            collabCallback = object : CollabCallback {
-                override fun onCursor(participantId: String, name: String, x: Float, y: Float, active: Boolean) {
-                    collabCursorCallback(participantId, name, x, y, active)
-                }
-
-                override fun onParticipant(participantId: String, name: String, joined: Boolean) {
-                    collabParticipantCallback(participantId, name, joined)
-                }
-            },
-            audioCallback = object : AudioCallback {
-                override fun onAudioFrame(timestampUs: ULong, sampleRate: UInt, channels: UByte, samples: ByteArray) {
-                    audioCallback(timestampUs.toLong(), sampleRate.toInt(), channels.toInt(), samples)
-                }
-            },
-            chatCallback = object : ChatCallback {
-                override fun onChat(text: String, fromHost: Boolean, timestampUs: ULong) {
-                    chatCallback(text, fromHost, timestampUs.toLong())
-                }
-            },
+            clipboardCallback = callbacks.clipboard,
+            fileCallback = callbacks.files,
+            collabCallback = callbacks.collab,
+            audioCallback = callbacks.audio,
+            chatCallback = callbacks.chat,
         )
     }
 }
 
-private fun uniffi.lumina_ffi.LuminaRemoteCursor.toRustCursor() = RustRemoteCursor(
+internal fun guardedEncodedPacketCallback(
+    failures: NativeCallbackFailureSink,
+    consumer: (LuminaEncodedPacket) -> Unit,
+): EncodedPacketCallback = object : EncodedPacketCallback {
+    override fun onPacket(packet: LuminaEncodedPacket) = failures.guard("EncodedPacketCallback.onPacket") { consumer(packet) }
+}
+
+internal fun guardedFrameCallback(
+    ownerGeneration: Long,
+    failures: NativeCallbackFailureSink,
+    consumer: (RustVideoFrame) -> Unit,
+): FrameCallback = object : FrameCallback {
+    override fun onFrame(frame: LuminaVideoFrame) = failures.guard("FrameCallback.onFrame") {
+        consumer(
+            RustVideoFrame(
+                width = frame.width.toInt(),
+                height = frame.height.toInt(),
+                timestampUs = frame.timestampUs.toLong(),
+                data = frame.data,
+                stride = frame.stride.toInt(),
+                nativeSessionGeneration = ownerGeneration,
+            ),
+        )
+    }
+}
+
+internal fun guardedMetricsCallback(failures: NativeCallbackFailureSink, consumer: (RustStreamMetrics) -> Unit): MetricsCallback =
+    object : MetricsCallback {
+        override fun onMetrics(metrics: LuminaStreamMetrics) = failures.guard("MetricsCallback.onMetrics") {
+            consumer(metrics.toRustMetrics())
+        }
+    }
+
+internal fun guardedCursorCallback(failures: NativeCallbackFailureSink, consumer: (RustRemoteCursor) -> Unit): CursorCallback =
+    object : CursorCallback {
+        override fun onRemoteCursor(cursor: LuminaRemoteCursor) = failures.guard("CursorCallback.onRemoteCursor") {
+            consumer(cursor.toRustCursor())
+        }
+    }
+
+/** Control-channel callbacks shared by the QUIC and WebRTC control pumps. */
+internal class GuardedControlCallbacks(
+    failures: NativeCallbackFailureSink,
+    clipboardTextCallback: (String) -> Unit,
+    clipboardImageCallback: (String, ByteArray) -> Unit,
+    fileProgressCallback: (List<FileTransferProgress>) -> Unit,
+    collabCursorCallback: (String, String, Float, Float, Boolean) -> Unit,
+    collabParticipantCallback: (String, String, Boolean) -> Unit,
+    audioCallback: (Long, Int, Int, ByteArray) -> Unit,
+    chatCallback: (String, Boolean, Long) -> Unit,
+) {
+    val clipboard: ClipboardCallback = object : ClipboardCallback {
+        override fun onClipboard(text: String) = failures.guard("ClipboardCallback.onClipboard") { clipboardTextCallback(text) }
+
+        override fun onClipboardImage(mimeType: String, data: ByteArray) =
+            failures.guard("ClipboardCallback.onClipboardImage") { clipboardImageCallback(mimeType, data) }
+    }
+
+    val files: FileTransferCallback = object : FileTransferCallback {
+        override fun onTransfersChanged(transfers: List<uniffi.lumina_ffi.LuminaFileTransfer>) =
+            failures.guard("FileTransferCallback.onTransfersChanged") { fileProgressCallback(transfers.map { it.toFileProgress() }) }
+    }
+
+    val collab: CollabCallback = object : CollabCallback {
+        override fun onCursor(participantId: String, name: String, x: Float, y: Float, active: Boolean) =
+            failures.guard("CollabCallback.onCursor") { collabCursorCallback(participantId, name, x, y, active) }
+
+        override fun onParticipant(participantId: String, name: String, joined: Boolean) =
+            failures.guard("CollabCallback.onParticipant") { collabParticipantCallback(participantId, name, joined) }
+    }
+
+    val audio: AudioCallback = object : AudioCallback {
+        override fun onAudioFrame(timestampUs: ULong, sampleRate: UInt, channels: UByte, samples: ByteArray) =
+            failures.guard("AudioCallback.onAudioFrame") {
+                audioCallback(timestampUs.toLong(), sampleRate.toInt(), channels.toInt(), samples)
+            }
+    }
+
+    val chat: ChatCallback = object : ChatCallback {
+        override fun onChat(text: String, fromHost: Boolean, timestampUs: ULong) =
+            failures.guard("ChatCallback.onChat") { chatCallback(text, fromHost, timestampUs.toLong()) }
+    }
+}
+
+private fun LuminaRemoteCursor.toRustCursor() = RustRemoteCursor(
     displayIndex = displayIndex.toInt(),
     visible = visible,
     x = x,
@@ -350,7 +342,7 @@ private fun uniffi.lumina_ffi.LuminaRemoteCursor.toRustCursor() = RustRemoteCurs
     reset = reset,
 )
 
-private fun uniffi.lumina_ffi.LuminaStreamMetrics.toRustMetrics(): RustStreamMetrics = RustStreamMetrics(
+private fun LuminaStreamMetrics.toRustMetrics(): RustStreamMetrics = RustStreamMetrics(
     latencyMs = latencyMs,
     fps = fps,
     bitrateKbps = bitrateKbps,
