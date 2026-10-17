@@ -35,6 +35,27 @@ async fn post_json(app: &axum::Router, uri: &str, body: Value) -> (StatusCode, V
     .await
 }
 
+/// POST as if from the TCP peer `peer` (no trusted proxy is configured, so
+/// the relay keys rate limits by this address).
+async fn post_json_from(
+    app: &axum::Router,
+    uri: &str,
+    peer: &str,
+    body: Value,
+) -> (StatusCode, Value) {
+    let peer: std::net::SocketAddr = format!("{peer}:40000").parse().unwrap();
+    let mut request = Request::builder()
+        .method("POST")
+        .uri(uri)
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    request
+        .extensions_mut()
+        .insert(axum::extract::ConnectInfo(peer));
+    send(app, request).await
+}
+
 async fn get_json(app: &axum::Router, uri: &str, token: &str) -> (StatusCode, Value) {
     send(
         app,
@@ -495,4 +516,134 @@ async fn a_viewer_that_knows_the_password_cannot_rotate_it() {
     let device = state.store.get_device(&device_id).unwrap().unwrap();
     assert!(verify_password(fresh, &device.password_hash));
     assert!(!verify_password(&password, &device.password_hash));
+}
+
+// ── E. Support-code guessing ────────────────────────────────────────────────
+
+async fn mint_code(app: &axum::Router, device_id: &str, device_token: &str) -> String {
+    let (status, json) = post_json(
+        app,
+        "/v1/devices/support-code",
+        serde_json::json!({ "deviceId": device_id, "token": device_token }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["expiresInSec"], 600, "support codes live ten minutes");
+    json["code"].as_str().unwrap().to_string()
+}
+
+fn wrong_code(code: &str) -> String {
+    // Any other 6-digit value.
+    let n: u32 = code.parse().unwrap();
+    format!("{:06}", (n + 1) % 1_000_000)
+}
+
+#[tokio::test]
+async fn failed_redemptions_spend_the_source_failure_budget() {
+    use lumina_relay::state::RATE_MAX_AUTH_FAILURES;
+
+    let state = test_state();
+    let app = build_router(state.clone(), false);
+    let (device_id, _password, device_token) = register_online(&app, "support-host").await;
+    let code = mint_code(&app, &device_id, &device_token).await;
+    // Bring the source to one failure short of its budget with bad session
+    // tokens, then fail one redemption.
+    for _ in 0..RATE_MAX_AUTH_FAILURES - 1 {
+        let (status, _) = post_json(
+            &app,
+            "/v1/webrtc/signal",
+            signal("no-such-session", "wrong", "offer", "v=0"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+    let (status, _) = post_json(
+        &app,
+        "/v1/devices/support-connect",
+        serde_json::json!({ "code": wrong_code(&code) }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    // The failed redemption was counted: now even the right code is refused
+    // before it is looked at (and so is not consumed).
+    let (status, _) = post_json(
+        &app,
+        "/v1/devices/support-connect",
+        serde_json::json!({ "code": code }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    let (status, json) = post_json_from(
+        &app,
+        "/v1/devices/support-connect",
+        "198.51.100.77",
+        serde_json::json!({ "code": code }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+}
+
+#[tokio::test]
+async fn distributed_guessing_is_bounded_relay_wide() {
+    use lumina_relay::state::GLOBAL_SUPPORT_FAILURE_BUDGET;
+
+    let state = test_state();
+    let app = build_router(state.clone(), false);
+    let (device_id, _password, device_token) = register_online(&app, "support-host").await;
+    let code = mint_code(&app, &device_id, &device_token).await;
+    // One guess from each of many sources: no per-source budget trips...
+    for index in 0..GLOBAL_SUPPORT_FAILURE_BUDGET {
+        let (status, _) = post_json_from(
+            &app,
+            "/v1/devices/support-connect",
+            &format!("203.0.{}.{}", index / 200, 1 + index % 200),
+            serde_json::json!({ "code": wrong_code(&code) }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+    // ...but the relay-wide failure budget does, for every source.
+    let (status, json) = post_json_from(
+        &app,
+        "/v1/devices/support-connect",
+        "192.0.2.10",
+        serde_json::json!({ "code": code }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(json["code"], "support_code_throttled");
+    // The refused attempt did not consume the code.
+    assert!(state.store.support_code_exists(&code).unwrap());
+}
+
+#[tokio::test]
+async fn minting_a_code_revokes_the_oldest_beyond_the_per_device_cap() {
+    use lumina_relay::state::MAX_LIVE_SUPPORT_CODES_PER_DEVICE;
+
+    let app = build_router(test_state(), false);
+    let (device_id, _password, device_token) = register_online(&app, "support-host").await;
+    let mut codes = Vec::new();
+    for _ in 0..=MAX_LIVE_SUPPORT_CODES_PER_DEVICE {
+        codes.push(mint_code(&app, &device_id, &device_token).await);
+        // Distinct expiry instants keep "oldest" well defined.
+        tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+    }
+    let (status, _) = post_json(
+        &app,
+        "/v1/devices/support-connect",
+        serde_json::json!({ "code": codes[0] }),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNAUTHORIZED,
+        "the oldest code is revoked"
+    );
+    let (status, json) = post_json(
+        &app,
+        "/v1/devices/support-connect",
+        serde_json::json!({ "code": codes.last().unwrap() }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
 }

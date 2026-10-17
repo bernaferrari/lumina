@@ -257,6 +257,32 @@ impl RateLimiter {
         entry.0.current += 1;
     }
 
+    /// Relay-wide (not per-source) counterpart of [`RateLimiter::exhausted`]:
+    /// `true` when `scope` already recorded `max` events in its window.
+    pub fn global_exhausted(&self, scope: &str, max: u64) -> bool {
+        let now = Instant::now();
+        let mut buckets = self.buckets.lock();
+        match buckets.get_mut(&format!("{scope}/all")) {
+            Some((bucket, window)) => {
+                bucket.roll(now, *window);
+                bucket.estimate(now, *window) + 1.0 > max as f64
+            }
+            None => false,
+        }
+    }
+
+    /// Relay-wide counterpart of [`RateLimiter::record`]. The single bucket
+    /// is always kept, even when the table is full.
+    pub fn record_global(&self, scope: &str, window: Duration) {
+        let now = Instant::now();
+        let mut buckets = self.buckets.lock();
+        let entry = buckets
+            .entry(format!("{scope}/all"))
+            .or_insert_with(|| (Bucket::new(now), window));
+        entry.0.roll(now, entry.1);
+        entry.0.current += 1;
+    }
+
     /// Drop idle buckets (called from the eviction loop).
     pub fn prune(&self) {
         let now = Instant::now();

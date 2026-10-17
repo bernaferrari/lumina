@@ -570,7 +570,18 @@ pub const RATE_MAX_SIGNAL: usize = 600;
 pub const RATE_MAX_AUTH_FAILURES: usize = 30;
 /// Default retention for registered-but-never-used devices.
 pub const UNUSED_DEVICE_TTL_SEC_DEFAULT: f64 = 24.0 * 3600.0;
-pub const SUPPORT_CODE_TTL_SEC: f64 = 3600.0;
+/// Lifetime of a support code. Ten minutes covers reading a code out over
+/// the phone; the browser invitation it is minted for lives at most five.
+pub const SUPPORT_CODE_TTL_SEC: f64 = 600.0;
+/// Live support codes per device. Minting another revokes the oldest, which
+/// bounds how many codes a guesser can hit at once.
+pub const MAX_LIVE_SUPPORT_CODES_PER_DEVICE: usize = 4;
+/// Failed support-code redemptions relay-wide per [`RATE_WINDOW`]. Once spent,
+/// every redemption is refused (429) until the window slides, so distributed
+/// guessing of the 10^6 code space is bounded no matter how many sources
+/// take part. Each failure also counts against the source's
+/// [`RATE_MAX_AUTH_FAILURES`].
+pub const GLOBAL_SUPPORT_FAILURE_BUDGET: u64 = 60;
 /// Max ICE candidates buffered per WebRTC room (memory bound).
 pub const MAX_ICE_CANDIDATES: usize = 64;
 pub const WEBRTC_SIGNAL_TTL_SEC: f64 = 600.0;

@@ -251,6 +251,20 @@ impl RelayStore {
         }
     }
 
+    /// Revoke all but the `keep` newest support codes of `device_id` (codes
+    /// share one TTL, so the latest expiry is the newest code). Returns the
+    /// number of codes removed.
+    pub fn retain_newest_support_codes(&self, device_id: &str, keep: usize) -> StoreResult<usize> {
+        let conn = self.conn.lock()?;
+        Ok(conn.execute(
+            "DELETE FROM support_codes WHERE device_id = ?1 AND code NOT IN (
+                 SELECT code FROM support_codes WHERE device_id = ?1
+                 ORDER BY expires DESC LIMIT ?2
+             )",
+            params![device_id, keep as i64],
+        )?)
+    }
+
     pub fn support_code_exists(&self, code: &str) -> StoreResult<bool> {
         let conn = self.conn.lock()?;
         Ok(conn
