@@ -4,8 +4,8 @@
 
 ### Security
 
-- Approval compares a fresh TLS session binding on both devices. Certificate pinning remains required after pairing.
-- Ask-to-connect is opt-in. Owners can decline, allow viewing, or allow keyboard, mouse and clipboard control. Approval does not grant file access or administration.
+- Ask-to-connect approval compares a six-digit code. Both devices derive it with a commit-then-reveal exchange that covers each side's TLS session, so an attacker in the middle gets one guess per attempt and cannot grind codes offline. Older devices are told to update and never receive a weaker prompt. Certificate pinning remains required after pairing.
+- Ask-to-connect is opt-in, and every prompt defaults to Decline. Owners can allow viewing, full control (keyboard, mouse and clipboard), or full control with file transfer. Approval never grants app launch, theme, system controls or administration. Several devices can wait at once, with per-device limits, so one noisy device cannot crowd out another.
 - File browsing and folder transfers exclude hidden configuration, credentials, application state and startup locations.
 - Host pairing records are encrypted and existing identities migrate without being recreated.
 - Concurrent TLS handshakes have bounded admission budgets; authenticated sessions have a separate viewer limit.

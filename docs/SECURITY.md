@@ -35,6 +35,18 @@ A browser host creates its private credential only when the owner requests an in
 
 Send invitations privately. Anyone holding one can exercise its permissions during its lifetime. A support code's relay expiry does not extend the owner's grant.
 
+## Ask to connect (first contact)
+
+`--ask-to-connect` lets a device that has no pairing ask the person at the host. It is off by default. The device has no certificate pin yet, so it accepts the certificate it is shown. The owner then compares a six-digit security code on both screens.
+
+The code comes from a commit-then-reveal exchange, as in ZRTP or Bluetooth numeric comparison. The device sends a SHA-256 commitment to a random 32-byte nonce. The host replies with its own nonce. Only then does the device reveal its nonce. The host checks the commitment in constant time, and both sides hash a domain label with the following inputs: the TLS exporter value of the connection as each side sees it, the SHA-256 of the host certificate as each side sees it, the device name as sent, the commitment and both nonces. The code is the first eight bytes of that hash, taken modulo 10⁶. An attacker in the middle runs two TLS sessions, and each one's code depends on a nonce the attacker had to fix before seeing the honest side's nonce. Each attempt therefore has a one-in-a-million chance and cannot be computed in advance. A failed attempt shows mismatching codes to the owner. Shared vectors live in `shared/test-vectors/access-sas.json`.
+
+The exchange is versioned (`MSG_ACCESS_ASK`, version 1). A host refuses a legacy request or a different version with an explanation to update Lumina. A device never falls back to the legacy request. An older host does not recognize the new message and never puts a question on screen. Messages are size-bounded. Each connection runs the exchange at most once, and the host rejects a reused commitment.
+
+Every approval prompt defaults to **Decline**: the Omarchy panel's cursor, the macOS list's preselected item and its Cancel button, and a notification with no default action. The owner chooses **View only**, **Full control** (view, keyboard and mouse, clipboard), or **Full control + files**. Approval never grants app launch, theme, system controls, administration or tunnels. Those require a pairing link or settings.
+
+Up to three questions can wait at once. Each source address (an IPv6 /64 counts as one source) and each claimed device name holds at most one question. Each has a limit of three requests per minute, and the host as a whole accepts at most twelve requests per minute. A declined source waits 30 seconds before it can ask again. A device names itself, so prompts show that name in quotation marks as unverified, together with its address.
+
 ## Web viewer code trust
 
 The page's JavaScript can read the invitation fragment, decrypted pixels and session keys. **The viewer application's code origin must be trusted independently of the relay operator.** Loading the viewer from a malicious relay's website cannot protect secrets from that website, even when signaling and media use authenticated encryption.
