@@ -1,6 +1,6 @@
 [package]
 name = "lumina-moq"
-description = "Lumina over cloudflare/moq-rs (moq-transport + moq-native-ietf)"
+description = "EXPERIMENTAL: Lumina over Media over QUIC (moq-transport + moq-native-ietf); developer-mode only, not a supported product transport"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

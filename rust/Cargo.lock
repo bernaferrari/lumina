@@ -4283,21 +4283,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "lumina-viewer"
-version = "0.1.1"
-dependencies = [
- "anyhow",
- "clap",
- "lumina-core",
- "lumina-crypto",
- "lumina-decode",
- "lumina-transport",
- "tokio",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
 name = "lumina-vnc"
 version = "0.1.1"
 dependencies = [
