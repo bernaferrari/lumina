@@ -12,9 +12,10 @@ use serde_json::{json, Value};
 
 use crate::rate_limit::{canonical_ip, SourceKey};
 use crate::state::{
-    AppState, PromotedSession, RelayEphemeralState, SessionLogEntry, ONLINE_TIMEOUT_SEC,
-    RATE_WINDOW, SESSION_UNSIGNALED_EVICTION_SEC, SESSION_UNSIGNALED_TOUCH_GRACE_SEC,
-    WEBRTC_SIGNAL_TTL_SEC,
+    AppState, PromotedSession, RelayEphemeralState, SessionCredentials, SessionLogEntry,
+    SessionRole, TransferRequest, MAX_OPEN_SESSIONS, MAX_SESSIONS_PER_DEVICE, ONLINE_TIMEOUT_SEC,
+    PENDING_TRANSFER_TTL_SEC, PROMOTED_PICKUP_TTL_SEC, QUEUED_VIEWER_IDLE_TTL_SEC, RATE_WINDOW,
+    SESSION_UNSIGNALED_EVICTION_SEC, SESSION_UNSIGNALED_TOUCH_GRACE_SEC, WEBRTC_SIGNAL_TTL_SEC,
 };
 use crate::store::StoreResult;
 
@@ -290,7 +291,7 @@ pub fn touch_session_unless_ghost(state: &AppState, session_id: &str) -> bool {
 
 /// Outcome of the in-memory half of a session-token check.
 enum CachedToken {
-    Valid,
+    Valid(SessionRole),
     Invalid,
     Unknown,
 }
@@ -298,50 +299,93 @@ enum CachedToken {
 fn check_cached_token(state: &AppState, session_id: &str, token: &str) -> CachedToken {
     // Read lock only: a wrong or unknown token must never take the write lock.
     let e = state.ephemeral.read();
-    match e.session_tokens.get(session_id) {
-        Some(expected) if constant_time_eq(expected.as_bytes(), token.as_bytes()) => {
-            CachedToken::Valid
-        }
-        Some(_) => CachedToken::Invalid,
-        None => CachedToken::Unknown,
+    let viewer = e.session_tokens.get(session_id);
+    let host = e.session_host_tokens.get(session_id);
+    if viewer.is_none() && host.is_none() {
+        return CachedToken::Unknown;
+    }
+    // Compare against both so the timing does not reveal which one matched.
+    let viewer_ok = viewer.is_some_and(|t| constant_time_eq(t.as_bytes(), token.as_bytes()));
+    let host_ok = host.is_some_and(|t| constant_time_eq(t.as_bytes(), token.as_bytes()));
+    match (viewer_ok, host_ok) {
+        (true, false) => CachedToken::Valid(SessionRole::Viewer),
+        (false, true) => CachedToken::Valid(SessionRole::Host),
+        // A session cached without its host token falls back to the durable
+        // ledger, which mints one for pre-role rows.
+        (false, false) if host.is_none() => CachedToken::Unknown,
+        _ => CachedToken::Invalid,
     }
 }
 
-/// Validate a session bearer token.
+/// Validate a session bearer token of either role.
 ///
-/// Fast path: the in-memory auth cache, checked under a *read* lock; the write
-/// lock is taken only after the token matched, to refresh activity. A session
-/// that is cached with a different token is rejected without touching SQLite.
-/// Slow path (cache miss, e.g. after a restart): the durable ledger, read on
-/// the blocking pool; on success the ephemeral maps are re-populated so later
-/// signal polls stay hot.
+/// See [`validate_session_role`]; this is the role-agnostic form used by the
+/// endpoints both sides may call (signal reads, ICE servers, close, status).
 pub async fn validate_session_token(
     state: &AppState,
     session_id: &str,
     token: &str,
 ) -> StoreResult<bool> {
+    Ok(validate_session_role(state, session_id, token)
+        .await?
+        .is_some())
+}
+
+/// Validate a session bearer token and report which side holds it.
+///
+/// Every session has two tokens: the viewer token (returned to whoever opened
+/// the session) and the host token (returned only to the host device's
+/// authenticated pending poll). Fast path: the in-memory auth cache, checked
+/// under a *read* lock; the write lock is taken only after a token matched, to
+/// refresh activity. A session that is cached with different tokens is
+/// rejected without touching SQLite. Slow path (cache miss, e.g. after a
+/// restart): the durable ledger, read on the blocking pool; on success the
+/// ephemeral maps are re-populated so later signal polls stay hot. A ledger
+/// row that predates host tokens gets one minted here.
+pub async fn validate_session_role(
+    state: &AppState,
+    session_id: &str,
+    token: &str,
+) -> StoreResult<Option<SessionRole>> {
     if session_id.is_empty() || token.is_empty() {
-        return Ok(false);
+        return Ok(None);
     }
     match check_cached_token(state, session_id, token) {
-        CachedToken::Valid => {
+        CachedToken::Valid(role) => {
             state
                 .ephemeral
                 .write()
                 .session_activity
                 .insert(session_id.to_string(), now_epoch());
-            return Ok(true);
+            return Ok(Some(role));
         }
-        CachedToken::Invalid => return Ok(false),
+        CachedToken::Invalid => return Ok(None),
         CachedToken::Unknown => {}
     }
     let sid = session_id.to_string();
-    let Some(row) = state.db(move |s| s.store.get_session(&sid)).await? else {
-        return Ok(false);
+    let Some(mut row) = state.db(move |s| s.store.get_session(&sid)).await? else {
+        return Ok(None);
     };
-    if row.ended_at.is_some() || !constant_time_eq(row.token.as_bytes(), token.as_bytes()) {
-        return Ok(false);
+    if row.ended_at.is_some() {
+        return Ok(None);
     }
+    if row.host_token.is_empty() {
+        let (sid, candidate) = (session_id.to_string(), uuid::Uuid::new_v4().to_string());
+        match state
+            .db(move |s| s.store.ensure_session_host_token(&sid, &candidate))
+            .await?
+        {
+            Some(host_token) => row.host_token = host_token,
+            None => return Ok(None),
+        }
+    }
+    let viewer_ok = constant_time_eq(row.token.as_bytes(), token.as_bytes());
+    let host_ok = constant_time_eq(row.host_token.as_bytes(), token.as_bytes());
+    let role = match (viewer_ok, host_ok) {
+        (true, false) => SessionRole::Viewer,
+        (false, true) => SessionRole::Host,
+        _ => return Ok(None),
+    };
     let now = now_epoch();
     let mut e = state.ephemeral.write();
     e.sessions
@@ -350,10 +394,12 @@ pub async fn validate_session_token(
         .insert(session_id.to_string(), row.started_at.max(0.0).min(now));
     e.session_tokens
         .insert(session_id.to_string(), row.token.clone());
+    e.session_host_tokens
+        .insert(session_id.to_string(), row.host_token.clone());
     e.session_transports
         .insert(session_id.to_string(), row.transport.clone());
     e.session_activity.insert(session_id.to_string(), now);
-    Ok(true)
+    Ok(Some(role))
 }
 
 /// Shared secret for coturn TURN REST (HMAC-SHA1). Prefer `TURN_SECRET`, fall
@@ -498,34 +544,99 @@ pub async fn resolve_authed_device(
     Ok(None)
 }
 
-/// Insert a freshly minted session into every ephemeral map at once.
+/// Refusal from [`reserve_session`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionRefusal {
+    /// The device already has [`MAX_SESSIONS_PER_DEVICE`] open sessions.
+    DeviceCap,
+    /// The relay already holds [`MAX_OPEN_SESSIONS`] open sessions.
+    RelayCap,
+}
+
+/// Open sessions currently bound to `device_id`.
+pub fn device_session_count(e: &RelayEphemeralState, device_id: &str) -> usize {
+    e.sessions.values().filter(|dev| *dev == device_id).count()
+}
+
+/// Insert a freshly minted session into every ephemeral map at once, unless
+/// the device already has [`MAX_SESSIONS_PER_DEVICE`] open sessions or the
+/// relay [`MAX_OPEN_SESSIONS`]. The caps are checked under the caller's write
+/// guard, so concurrent openers cannot overshoot them.
 pub fn reserve_session(
     e: &mut RelayEphemeralState,
     session_id: &str,
     device_id: &str,
-    token: &str,
+    credentials: &SessionCredentials,
     transport: &str,
     now: f64,
-) {
+) -> Result<(), SessionRefusal> {
+    if e.sessions.len() >= MAX_OPEN_SESSIONS {
+        return Err(SessionRefusal::RelayCap);
+    }
+    if device_session_count(e, device_id) >= MAX_SESSIONS_PER_DEVICE {
+        return Err(SessionRefusal::DeviceCap);
+    }
     e.session_transports
         .insert(session_id.to_string(), transport.to_string());
     e.sessions
         .insert(session_id.to_string(), device_id.to_string());
     e.session_tokens
-        .insert(session_id.to_string(), token.to_string());
+        .insert(session_id.to_string(), credentials.viewer.clone());
+    e.session_host_tokens
+        .insert(session_id.to_string(), credentials.host.clone());
     e.session_activity.insert(session_id.to_string(), now);
     e.session_created.insert(session_id.to_string(), now);
+    Ok(())
 }
 
 /// Remove a session from every ephemeral map at once.
 pub fn forget_session(e: &mut RelayEphemeralState, session_id: &str) {
     e.sessions.remove(session_id);
     e.session_tokens.remove(session_id);
+    e.session_host_tokens.remove(session_id);
     e.session_transports.remove(session_id);
     e.session_activity.remove(session_id);
     e.session_created.remove(session_id);
     e.signaled_sessions.remove(session_id);
     e.session_e2ee_secrets.remove(session_id);
+    e.webrtc_signals.remove(session_id);
+}
+
+/// Bound every per-session and queue map: drop entries whose session is no
+/// longer open (a race between a token check and a close can leave one
+/// behind), idle signaling rooms, queued viewers that stopped polling, empty
+/// queues, and promotions nobody collected.
+fn prune_ephemeral_maps(e: &mut RelayEphemeralState, now: f64) {
+    let RelayEphemeralState {
+        sessions,
+        session_tokens,
+        session_host_tokens,
+        session_activity,
+        session_created,
+        signaled_sessions,
+        webrtc_signals,
+        session_transports,
+        session_e2ee_secrets,
+        viewer_queues,
+        promoted_viewers,
+        pending_transfers: _,
+    } = e;
+    let open = |id: &String| sessions.contains_key(id);
+    session_tokens.retain(|id, _| open(id));
+    session_host_tokens.retain(|id, _| open(id));
+    session_activity.retain(|id, _| open(id));
+    session_created.retain(|id, _| open(id));
+    signaled_sessions.retain(|id| open(id));
+    session_transports.retain(|id, _| open(id));
+    session_e2ee_secrets.retain(|id, _| open(id));
+    webrtc_signals.retain(|id, room| open(id) && now - room.last_activity < WEBRTC_SIGNAL_TTL_SEC);
+    for queue in viewer_queues.values_mut() {
+        queue.retain(|viewer| now - viewer.last_seen <= QUEUED_VIEWER_IDLE_TTL_SEC);
+    }
+    viewer_queues.retain(|_, queue| !queue.is_empty());
+    promoted_viewers.retain(|_, promoted| {
+        now - promoted.promoted_at <= PROMOTED_PICKUP_TTL_SEC && open(&promoted.session_id)
+    });
 }
 
 /// Durably record a session that was already reserved in the ephemeral maps:
@@ -537,7 +648,7 @@ pub async fn persist_session(
     state: &AppState,
     session_id: &str,
     device_id: &str,
-    token: &str,
+    credentials: &SessionCredentials,
     transport: &str,
     viewer_ip: &str,
 ) -> StoreResult<()> {
@@ -553,16 +664,23 @@ pub async fn persist_session(
         notes: String::new(),
         tags: Vec::new(),
     };
-    let (sid, did, tok, transport) = (
+    let (sid, did, creds, transport) = (
         session_id.to_string(),
         device_id.to_string(),
-        token.to_string(),
+        credentials.clone(),
         transport.to_string(),
     );
     let written = state
         .db(move |s| {
-            s.store
-                .insert_session_with_log(&sid, &did, &tok, &transport, now, &entry)
+            s.store.insert_session_with_log(
+                &sid,
+                &did,
+                &creds.viewer,
+                &creds.host,
+                &transport,
+                now,
+                &entry,
+            )
         })
         .await;
     if let Err(error) = &written {
@@ -579,14 +697,27 @@ pub async fn persist_session(
 /// viewer loses signal/heartbeat auth until they reconnect. Signaling rooms and
 /// rate buckets intentionally stay empty (they are not durable).
 pub fn hydrate_open_sessions(state: &AppState) -> StoreResult<usize> {
-    let open = state.store.list_open_sessions()?;
+    let mut open = state.store.list_open_sessions()?;
     if open.is_empty() {
         return Ok(0);
+    }
+    // Rows written before signaling roles have no host token: mint one now
+    // so the host's next pending poll receives a host-role credential.
+    for row in open.iter_mut().filter(|row| row.host_token.is_empty()) {
+        let candidate = uuid::Uuid::new_v4().to_string();
+        if let Some(host_token) = state
+            .store
+            .ensure_session_host_token(&row.session_id, &candidate)?
+        {
+            row.host_token = host_token;
+        }
     }
     let now = now_epoch();
     let mut e = state.ephemeral.write();
     let mut n = 0usize;
     for row in open {
+        e.session_host_tokens
+            .insert(row.session_id.clone(), row.host_token.clone());
         e.sessions
             .insert(row.session_id.clone(), row.device_id.clone());
         e.session_created
@@ -701,13 +832,58 @@ pub fn evict_state(state: &AppState) {
         }
     }
 
-    // Idle WebRTC signaling rooms + stale rate-limit buckets.
-    state
-        .ephemeral
-        .write()
-        .webrtc_signals
-        .retain(|_, room| now - room.last_activity < WEBRTC_SIGNAL_TTL_SEC);
+    expire_pending_transfers(state, now);
+
+    // Orphaned per-session entries, idle signaling rooms, idle queue
+    // entries and uncollected promotions; then stale rate-limit buckets.
+    prune_ephemeral_maps(&mut state.ephemeral.write(), now);
     state.limiter.prune();
+}
+
+/// Expire session handoffs the target never resolved: in memory when the
+/// transfer outlived [`PENDING_TRANSFER_TTL_SEC`] or its minted session is
+/// gone (ghost sessions are reaped after two minutes), durably for rows older
+/// than the TTL (including rows only the ledger still knows after a restart).
+/// The minted session of a timed-out transfer is closed with it.
+fn expire_pending_transfers(state: &AppState, now: f64) {
+    let expired: Vec<TransferRequest> = {
+        let mut e = state.ephemeral.write();
+        let ids: Vec<String> = e
+            .pending_transfers
+            .iter()
+            .filter(|(_, transfer)| {
+                now - transfer.created_at > PENDING_TRANSFER_TTL_SEC
+                    || !e.sessions.contains_key(&transfer.new_session_id)
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        let expired: Vec<TransferRequest> = ids
+            .iter()
+            .filter_map(|id| e.pending_transfers.remove(id))
+            .collect();
+        for transfer in &expired {
+            forget_session(&mut e, &transfer.new_session_id);
+        }
+        expired
+    };
+    for transfer in &expired {
+        if let Err(error) = state
+            .store
+            .update_transfer_status(&transfer.transfer_id, "expired")
+            .and_then(|_| state.store.end_session(&transfer.new_session_id, now))
+        {
+            tracing::error!(
+                "failed to expire transfer {}: {error}",
+                transfer.transfer_id
+            );
+        }
+    }
+    if let Err(error) = state
+        .store
+        .expire_pending_transfers(now - PENDING_TRANSFER_TTL_SEC)
+    {
+        tracing::error!("transfer ledger expiry failed: {error}");
+    }
 }
 
 /// When a device has no active session, promote the head of its connection
@@ -735,7 +911,7 @@ pub fn promote_queued_viewer(state: &AppState, device_id: &str) -> StoreResult<(
         viewer.transport.clone()
     };
     let session_id = uuid::Uuid::new_v4().to_string();
-    let token = uuid::Uuid::new_v4().to_string();
+    let credentials = SessionCredentials::mint();
     let entry = SessionLogEntry {
         timestamp: now,
         device_id: device_id.to_string(),
@@ -747,11 +923,15 @@ pub fn promote_queued_viewer(state: &AppState, device_id: &str) -> StoreResult<(
         notes: String::new(),
         tags: Vec::new(),
     };
-    if let Err(error) =
-        state
-            .store
-            .insert_session_with_log(&session_id, device_id, &token, &transport, now, &entry)
-    {
+    if let Err(error) = state.store.insert_session_with_log(
+        &session_id,
+        device_id,
+        &credentials.viewer,
+        &credentials.host,
+        &transport,
+        now,
+        &entry,
+    ) {
         state
             .ephemeral
             .write()
@@ -764,13 +944,32 @@ pub fn promote_queued_viewer(state: &AppState, device_id: &str) -> StoreResult<(
     let viewer_id = viewer.viewer_id.clone();
     {
         let mut e = state.ephemeral.write();
-        reserve_session(&mut e, &session_id, device_id, &token, &transport, now);
+        if reserve_session(
+            &mut e,
+            &session_id,
+            device_id,
+            &credentials,
+            &transport,
+            now,
+        )
+        .is_err()
+        {
+            // Sessions were opened for the device since the queue head was
+            // taken (promotion only runs once it had none): keep waiting.
+            e.viewer_queues
+                .entry(device_id.to_string())
+                .or_default()
+                .insert(0, viewer);
+            drop(e);
+            return state.store.end_session(&session_id, now);
+        }
         e.promoted_viewers.insert(
             viewer_id.clone(),
             PromotedSession {
                 session_id,
-                token,
+                token: credentials.viewer,
                 viewer_token: viewer.token,
+                promoted_at: now,
             },
         );
     }

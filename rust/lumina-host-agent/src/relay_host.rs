@@ -46,6 +46,9 @@ struct PendingSession {
 struct PendingSessions {
     #[serde(default)]
     sessions: Vec<PendingSession>,
+    /// Rows beyond [`MAX_PENDING_SESSIONS`] that this poll ignored.
+    #[serde(skip)]
+    overflow: usize,
 }
 
 fn ice_servers_json(servers: &[Value]) -> Option<String> {
@@ -58,17 +61,23 @@ fn ice_servers_json(servers: &[Value]) -> Option<String> {
 /// Deserialize the `GET /v1/devices/pending?all=true` envelope. Returns
 /// `None` on any decode failure so one malformed poll body cannot take the
 /// loop down; an older relay's single-object answer decodes with the
-/// `sessions` default (empty) and degrades to "no pending".
+/// `sessions` default (empty) and degrades to "no pending". A list longer
+/// than [`MAX_PENDING_SESSIONS`] is cut to the first `MAX_PENDING_SESSIONS`
+/// rows (the rest are counted in `overflow`) so a flood of pending sessions
+/// cannot hide every viewer from the host.
 fn parse_pending_sessions(body: &[u8]) -> Option<PendingSessions> {
     if body.len() > MAX_PENDING_RESPONSE_BYTES {
         return None;
     }
-    let pending: PendingSessions = serde_json::from_slice(body).ok()?;
-    if pending.sessions.len() > MAX_PENDING_SESSIONS
-        || pending
-            .sessions
-            .iter()
-            .any(|session| !valid_pending_session(session))
+    let mut pending: PendingSessions = serde_json::from_slice(body).ok()?;
+    if pending.sessions.len() > MAX_PENDING_SESSIONS {
+        pending.overflow = pending.sessions.len() - MAX_PENDING_SESSIONS;
+        pending.sessions.truncate(MAX_PENDING_SESSIONS);
+    }
+    if pending
+        .sessions
+        .iter()
+        .any(|session| !valid_pending_session(session))
     {
         return None;
     }
@@ -371,6 +380,7 @@ pub fn spawn_relay_poll(poll: RelayPoll) {
         // cap even when several endpoint proofs finish in the same poll.
         let viewer_slots = Arc::new(tokio::sync::Semaphore::new(max_viewers));
         let mut poll_health = PollHealth::new();
+        let mut overflow_logged = false;
 
         loop {
             // Reap finished viewer tasks so their slots free up for new viewers.
@@ -427,6 +437,15 @@ pub fn spawn_relay_poll(poll: RelayPoll) {
                 Ok(response) if response.status().is_success() => {
                     let pending = read_pending_response(response).await;
                     if let Some(pending) = pending {
+                        // Log an overflowing pending list once per episode,
+                        // not on every 2 s poll.
+                        if pending.overflow > 0 && !overflow_logged {
+                            warn!(
+                                "relay listed {} more pending sessions than the {MAX_PENDING_SESSIONS} this host considers per poll; serving the first {MAX_PENDING_SESSIONS}",
+                                pending.overflow
+                            );
+                        }
+                        overflow_logged = pending.overflow > 0;
                         for session in pending.sessions {
                             let sid = session.session_id.clone();
                             match handle_pending_session(

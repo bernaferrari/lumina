@@ -94,6 +94,7 @@ impl RelayStore {
             "session_id",
             "token",
         )?;
+
         migrate_column(
             &transaction,
             &self.secrets,
@@ -163,6 +164,9 @@ impl RelayStore {
                  ON session_transfers(session_id);",
         )?;
         // Idempotent column migration for pre-existing databases.
+        // Host-role session token (sealed). Empty on rows that predate
+        // signaling roles; a token is minted on first use.
+        ensure_column(conn, "sessions", "host_token", "TEXT NOT NULL DEFAULT ''")?;
         ensure_column(conn, "session_history", "notes", "TEXT NOT NULL DEFAULT ''")?;
         ensure_column(conn, "session_history", "tags", "TEXT NOT NULL DEFAULT ''")?;
         ensure_column(

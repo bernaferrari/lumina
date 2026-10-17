@@ -16,8 +16,8 @@ use crate::sso::{groups_allow_access, OidcClaims};
 use crate::state::{
     AppState, AuthQuery, ConnectDeviceRequest, DeviceListItem, DeviceRecord, HeartbeatRequest,
     PendingQuery, QueueQuery, QueuedViewer, RegisterDeviceRequest, RegisterHostRequest,
-    ESTIMATED_WAIT_PER_VIEWER_SEC, RATE_MAX_CONNECT, RATE_MAX_DEFAULT, RATE_MAX_REGISTER,
-    RATE_REGISTER_WINDOW,
+    SessionCredentials, ESTIMATED_WAIT_PER_VIEWER_SEC, RATE_MAX_CONNECT, RATE_MAX_DEFAULT,
+    RATE_MAX_REGISTER, RATE_REGISTER_WINDOW,
 };
 use crate::store::{NewDeviceOutcome, ReregisterResult};
 use crate::util::{
@@ -229,6 +229,30 @@ pub(in crate::routes) async fn connect_device(
         )
             .into_response();
     };
+    // Password rotation is an owner action: the routing password alone is
+    // what every admitted viewer knows, so it must not be enough to replace
+    // it. The device owner token (`Authorization: Bearer`) is required on
+    // top of the password; callers without it get a 403 they can act on.
+    let rotate = query.rotate_password.unwrap_or(false);
+    if rotate {
+        if let Err(refusal) = super::refuse_exhausted_auth(&state, &ip) {
+            return refusal;
+        }
+        let supplied = bearer_token(&headers);
+        if !supplied.is_some_and(|token| device_token_matches(&device.token, token)) {
+            if supplied.is_some() {
+                super::record_auth_failure(&state, &ip);
+            }
+            return (
+                StatusCode::FORBIDDEN,
+                Json(json!({
+                    "error": "password rotation requires the device owner token (Authorization: Bearer <device token>)",
+                    "code": "rotation_requires_owner",
+                })),
+            )
+                .into_response();
+        }
+    }
     if device.password_hash.is_empty()
         || !try_or_respond!(
             verify_password_off_thread(body.password.clone(), device.password_hash.clone()).await
@@ -316,7 +340,7 @@ pub(in crate::routes) async fn connect_device(
     // maps stay atomic either way.
     let wants_queue = body.queue && state.max_queue_size > 0;
     let session_id = uuid::Uuid::new_v4().to_string();
-    let token = uuid::Uuid::new_v4().to_string();
+    let credentials = SessionCredentials::mint();
     let agreed = body
         .transport
         .clone()
@@ -355,6 +379,7 @@ pub(in crate::routes) async fn connect_device(
                 queued_at: now_epoch(),
                 transport: agreed.clone(),
                 viewer_ip_hash: hash_viewer_ip(&ip),
+                last_seen: now_epoch(),
             });
             drop(e);
             Admission::Queued {
@@ -365,14 +390,17 @@ pub(in crate::routes) async fn connect_device(
             }
         } else {
             // Open the session across every ephemeral map in one transactional write.
-            reserve_session(
+            if let Err(refusal) = reserve_session(
                 &mut e,
                 &session_id,
                 &device.id,
-                &token,
+                &credentials,
                 &agreed,
                 now_epoch(),
-            );
+            ) {
+                drop(e);
+                return super::session_refused(refusal);
+            }
             Admission::Opened
         }
     };
@@ -403,11 +431,11 @@ pub(in crate::routes) async fn connect_device(
     }
     // Optional per-session password rotation (?rotate_password=true): mint a
     // fresh random password, invalidate the old hash immediately, and surface
-    // the new plaintext once. Runs after every auth gate so only a holder of
-    // the current credential can rotate it. Only a viewer that was actually
-    // admitted to a session reaches this point — a queued viewer never
-    // rotates (and never loses) the password.
-    let rotated_password = if query.rotate_password.unwrap_or(false) {
+    // the new plaintext once. Runs after every auth gate (owner token,
+    // password, 2FA, SSO) so only the device owner can rotate it. Only a
+    // caller that was actually admitted to a session reaches this point — a
+    // queued viewer never rotates (and never loses) the password.
+    let rotated_password = if rotate {
         let fresh = generate_password();
         let rotated = match hash_password_off_thread(fresh.clone()).await {
             Ok(fresh_hash) => {
@@ -435,7 +463,9 @@ pub(in crate::routes) async fn connect_device(
     } else {
         None
     };
-    try_or_respond!(persist_session(&state, &session_id, &device.id, &token, &agreed, &ip).await);
+    try_or_respond!(
+        persist_session(&state, &session_id, &device.id, &credentials, &agreed, &ip).await
+    );
     let relay_endpoint = relay_endpoint(&headers, peer.0, &state.public_scheme);
     let ice = ice_servers_for_user(&session_id);
     let turn_expiry = ice.iter().find_map(|entry| {
@@ -447,7 +477,7 @@ pub(in crate::routes) async fn connect_device(
     });
     let mut body = json!({
         "sessionId": session_id,
-        "token": token,
+        "token": credentials.viewer,
         "relayEndpoint": relay_endpoint,
         "hostCertB64": device.host_cert_b64,
         "iceServers": ice,
@@ -588,7 +618,8 @@ pub(in crate::routes) async fn pending_session(
     }
 
     if query.all {
-        // Every pending session owned by this device, paired with its token.
+        // Every pending session owned by this device, paired with its
+        // host-role token (the viewer token never leaves the connect reply).
         // Read under one lock, collect the ids+tokens, then build payloads
         // (which themselves take a transport read lock) outside it.
         let entries: Vec<(String, String)> = {
@@ -601,7 +632,11 @@ pub(in crate::routes) async fn pending_session(
                 .collect();
             session_ids
                 .into_iter()
-                .filter_map(|sid| e.session_tokens.get(&sid).map(|tok| (sid, tok.clone())))
+                .filter_map(|sid| {
+                    e.session_host_tokens
+                        .get(&sid)
+                        .map(|tok| (sid, tok.clone()))
+                })
                 .collect()
         };
         let sessions: Vec<Value> = entries
@@ -633,7 +668,7 @@ pub(in crate::routes) async fn pending_session(
     let Some(session_token) = state
         .ephemeral
         .read()
-        .session_tokens
+        .session_host_tokens
         .get(&session_id)
         .cloned()
     else {
@@ -908,16 +943,20 @@ pub(in crate::routes) async fn device_queue(
         )
             .into_response();
     }
-    // Still waiting: report the viewer's 1-based position.
+    // Still waiting: report the viewer's 1-based position. Each poll keeps
+    // the entry alive; a viewer that stops polling for
+    // QUEUED_VIEWER_IDLE_TTL_SEC is dropped by the eviction sweep.
     let position = state
         .ephemeral
-        .read()
+        .write()
         .viewer_queues
-        .get(&id)
+        .get_mut(&id)
         .and_then(|queue| {
-            queue.iter().position(|v| {
+            let index = queue.iter().position(|v| {
                 v.viewer_id == query.viewer_id && device_token_matches(&v.token, token)
-            })
+            })?;
+            queue[index].last_seen = now_epoch();
+            Some(index)
         });
     match position {
         Some(idx) => {

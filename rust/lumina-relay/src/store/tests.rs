@@ -197,7 +197,7 @@ fn write_failures_are_reported_not_swallowed() {
     assert!(!error.is_busy(), "{error}");
     assert!(store.insert_session_log(&log("s", "d", 1.0)).is_err());
     assert!(store
-        .insert_session_with_log("s", "d", "t", "WEBRTC", 1.0, &log("s", "d", 1.0))
+        .insert_session_with_log("s", "d", "t", "h", "WEBRTC", 1.0, &log("s", "d", 1.0))
         .is_err());
     assert!(store.get_session("s").unwrap().is_none());
 }
@@ -215,7 +215,7 @@ fn session_and_history_rows_are_written_atomically() {
         )
         .unwrap();
     assert!(store
-        .insert_session_with_log("s", "d", "t", "WEBRTC", 1.0, &log("s", "d", 1.0))
+        .insert_session_with_log("s", "d", "t", "h", "WEBRTC", 1.0, &log("s", "d", 1.0))
         .is_err());
     // The ledger row must not survive the failed history insert.
     assert!(store.get_session("s").unwrap().is_none());
