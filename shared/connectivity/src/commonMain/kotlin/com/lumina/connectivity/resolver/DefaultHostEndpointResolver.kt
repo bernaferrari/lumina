@@ -579,7 +579,7 @@ internal fun tailnetIdentityNames(hostId: String, registered: RegisteredHost?): 
         add(it.displayName)
         add(it.id)
         // A cached tailnet address is how IP-known hosts are recognized.
-        it.address?.let(::add)
+        add(it.address)
     }
 }.distinct()
 
