@@ -561,11 +561,17 @@ jobs:
       - name: Build lumina-relay
         run: cargo build --release -p lumina-relay --manifest-path rust/Cargo.toml
 
+      # Loopback bind: plain HTTP is only accepted on loopback. Enrollment is closed by
+      # default, so the job uses a per-run registration token and checks that a request
+      # without it is refused.
       - name: Register / heartbeat / connect flow (Rust lumina-relay on :8787)
         run: |
           set -euo pipefail
           RELAY_BIN="$PWD/rust/target/release/lumina-relay"
+          REGISTRATION_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
           RELAY_PORT=8787 \
+          RELAY_BIND_IP=127.0.0.1 \
+          RELAY_REGISTRATION_TOKEN="$REGISTRATION_TOKEN" \
           RELAY_DEVICES_FILE=/tmp/lumina-relay-devices.json \
           LUMINA_WEB_ROOT="$PWD/app/web" \
           "$RELAY_BIN" &
@@ -577,7 +583,14 @@ jobs:
           done
           BASE=http://127.0.0.1:8787
           curl -sf "$BASE/health" | grep -q '"ok":true'
+          UNAUTHENTICATED=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/v1/devices/register" \
+            -H 'Content-Type: application/json' -d '{"name":"ci-anonymous","platform":"linux"}')
+          if [[ "$UNAUTHENTICATED" != 401 && "$UNAUTHENTICATED" != 403 ]]; then
+            echo "::error::Registration without the enrollment token returned $UNAUTHENTICATED"
+            exit 1
+          fi
           REG=$(curl -sf -X POST "$BASE/v1/devices/register" \
+            -H "Authorization: Bearer $REGISTRATION_TOKEN" \
             -H 'Content-Type: application/json' \
             -d '{"name":"ci-host","platform":"linux"}')
           DEVICE_ID=$(echo "$REG" | python3 -c "import sys,json; print(json.load(sys.stdin)['deviceId'])")
