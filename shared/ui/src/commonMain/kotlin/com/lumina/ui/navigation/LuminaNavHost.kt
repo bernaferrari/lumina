@@ -238,6 +238,17 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
             }
         }
     }
+    // After process death the back stack comes back with its session route, which would
+    // open the session without this process's launch gate and credential preflight.
+    // Drop such routes and ask for that computer again through the gate.
+    LaunchedEffect(Unit) {
+        val restored = unadmittedSessionRoutes(backStack)
+        if (restored.isEmpty()) return@LaunchedEffect
+        backStack.removeAll(restored)
+        val last = restored.last()
+        requestSession(last.hostId, last.companionMode)
+    }
+
 
     LaunchedEffect(deepLinkHostId, deepLinkRevision) {
         val hostId = deepLinkHostId ?: return@LaunchedEffect
@@ -326,6 +337,8 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
                         viewModel = homeViewModel,
                     )
                 }
+                    // Restored after process death: never connect before the gate runs again.
+                    if (!route.admittedInThisProcess) return@entry
                 entry<LuminaSessionRoute>(metadata = sessionTransitionMetadata) { route ->
                     val overHome = establishedSession != route && !route.companionMode
                     Box(Modifier.fillMaxSize()) {
