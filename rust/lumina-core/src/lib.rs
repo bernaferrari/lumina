@@ -3,6 +3,7 @@ pub mod companion;
 pub mod control;
 pub mod encoder_state;
 pub mod error;
+pub mod ffi_boundary;
 pub mod file_browser;
 pub mod file_transfer;
 #[cfg(unix)]

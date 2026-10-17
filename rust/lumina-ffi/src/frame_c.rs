@@ -3,8 +3,18 @@
 
 use std::ffi::c_void;
 
+use lumina_core::ffi_boundary::{catch_panic, FFI_PANICKED};
+
+/// Opt this session into native frame delivery. Returns `1` on success, `0`
+/// for an unknown session and `-1` if Rust panicked.
 #[no_mangle]
 pub extern "C" fn lumina_frames_enable(generation: u64) -> i32 {
+    catch_panic("lumina_frames_enable", FFI_PANICKED, || {
+        frames_enable(generation)
+    })
+}
+
+fn frames_enable(generation: u64) -> i32 {
     #[cfg(feature = "software-decode")]
     {
         let mut registry = crate::ENGINE.lock();
@@ -35,8 +45,38 @@ pub extern "C" fn lumina_frames_enable(generation: u64) -> i32 {
 /// The destination must not overlap the session's source pixel allocation.
 /// `out_timestamp_us` must point to an aligned writable `u64`, must not overlap
 /// `destination`, and remains unchanged if this call fails.
+///
+/// Returns `1` after a copy, `0` when no matching frame is available and `-1`
+/// if Rust panicked (no partial result is reported in that case).
 #[no_mangle]
 pub unsafe extern "C" fn lumina_frames_copy_with_timestamp(
+    generation: u64,
+    width: u32,
+    height: u32,
+    minimum_timestamp_us: u64,
+    destination: *mut c_void,
+    capacity: usize,
+    out_timestamp_us: *mut u64,
+) -> i32 {
+    catch_panic("lumina_frames_copy_with_timestamp", FFI_PANICKED, || {
+        // SAFETY: forwarded verbatim; the caller upholds this function's contract.
+        unsafe {
+            frames_copy_with_timestamp(
+                generation,
+                width,
+                height,
+                minimum_timestamp_us,
+                destination,
+                capacity,
+                out_timestamp_us,
+            )
+        }
+    })
+}
+
+/// # Safety
+/// Same contract as [`lumina_frames_copy_with_timestamp`].
+unsafe fn frames_copy_with_timestamp(
     generation: u64,
     width: u32,
     height: u32,

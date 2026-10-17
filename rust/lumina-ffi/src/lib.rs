@@ -17,6 +17,7 @@ mod host;
 mod host_packets;
 mod moq_transport;
 mod present_c;
+mod present_views;
 #[cfg(feature = "software-decode")]
 mod presentation;
 mod pumps;
