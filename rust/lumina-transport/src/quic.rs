@@ -359,6 +359,12 @@ impl QuicConnection {
         Ok(binding)
     }
 
+    /// UDP datagrams received on this connection so far; a live peer's
+    /// keep-alive acknowledgements keep it rising.
+    pub fn datagrams_received(&self) -> u64 {
+        self.connection.stats().udp_rx.datagrams
+    }
+
     pub fn remote_address(&self) -> SocketAddr {
         self.connection.remote_address()
     }
