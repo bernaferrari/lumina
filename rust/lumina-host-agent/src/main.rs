@@ -1247,6 +1247,11 @@ async fn main() -> anyhow::Result<()> {
             &args.cert_out,
             &packet_tx,
             &[], // Shared publication is restricted above to explicit loopback development.
+            {
+                // Reconnects and publisher lag restart the chain at a keyframe.
+                let stream_config = stream_config.clone();
+                Arc::new(move || stream_config.request_keyframe())
+            },
         );
         let capture_display = display_index.clone();
         let capture_source = args.source;
