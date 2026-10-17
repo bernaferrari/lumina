@@ -52,6 +52,11 @@ const DISCOVERY_TTL: Duration = Duration::from_secs(15 * 60);
 const RELAY_TOKEN_TTL: Duration = Duration::from_secs(12 * 60 * 60);
 /// `state`/`nonce` pairs from `/authorize` must be redeemed within this window.
 const PENDING_TTL: Duration = Duration::from_secs(10 * 60);
+/// Outstanding `/authorize` states kept at once; the oldest is dropped when a
+/// new one would exceed it (the endpoint is unauthenticated).
+pub const MAX_PENDING_AUTHORIZATIONS: usize = 4096;
+/// Live relay tokens kept at once; the oldest is dropped beyond it.
+pub const MAX_RELAY_TOKENS: usize = 16_384;
 
 /// OIDC client configuration, loaded from env. `None` ⇒ SSO disabled.
 #[derive(Clone, Debug)]
@@ -274,14 +279,17 @@ impl OidcProvider {
             .add_scope(Scope::new("groups".to_string()))
             .url();
         // Require the same nonce that the provider received in the URL.
-        self.sessions.write().pending.insert(
+        self.sweep();
+        insert_bounded(
+            &mut self.sessions.write().pending,
             state.secret().to_string(),
             PendingAuth {
                 nonce: nonce.secret().to_string(),
                 created: Instant::now(),
             },
+            MAX_PENDING_AUTHORIZATIONS,
+            |pending| pending.created,
         );
-        self.sweep();
         Ok(auth_url.to_string())
     }
 
@@ -397,14 +405,17 @@ impl OidcProvider {
     /// Mint an opaque relay token bound to `claims`.
     fn mint(&self, claims: &OidcClaims) -> String {
         let token = uuid::Uuid::new_v4().to_string();
-        self.sessions.write().tokens.insert(
+        self.sweep();
+        insert_bounded(
+            &mut self.sessions.write().tokens,
             token.clone(),
             RelayTokenEntry {
                 claims: claims.clone(),
                 created: Instant::now(),
             },
+            MAX_RELAY_TOKENS,
+            |entry| entry.created,
         );
-        self.sweep();
         token
     }
 
@@ -431,6 +442,29 @@ impl OidcProvider {
             "discovered": issuer_known,
         })
     }
+}
+
+/// Insert into a TTL map that must stay below `cap` entries: when full, the
+/// oldest entry (by `created`) is dropped first. Callers sweep expired
+/// entries before inserting, so eviction only bites under a flood.
+fn insert_bounded<V>(
+    map: &mut std::collections::HashMap<String, V>,
+    key: String,
+    value: V,
+    cap: usize,
+    created: impl Fn(&V) -> Instant,
+) {
+    while map.len() >= cap {
+        let Some(oldest) = map
+            .iter()
+            .min_by_key(|(_, entry)| created(entry))
+            .map(|(key, _)| key.clone())
+        else {
+            break;
+        };
+        map.remove(&oldest);
+    }
+    map.insert(key, value);
 }
 
 /// Nonce verifier that accepts any nonce (used for client-supplied ID tokens
@@ -625,6 +659,25 @@ mod tests {
         assert!(present);
         assert!(groups.contains(&"admins".to_string()));
         assert!(groups.contains(&"Viewer".to_string()));
+    }
+
+    #[test]
+    fn bounded_maps_drop_their_oldest_entry_when_full() {
+        let mut map = std::collections::HashMap::new();
+        let start = Instant::now();
+        for index in 0..5u64 {
+            insert_bounded(
+                &mut map,
+                format!("k{index}"),
+                start + Duration::from_secs(index),
+                3,
+                |created| *created,
+            );
+            assert!(map.len() <= 3);
+        }
+        let mut keys: Vec<_> = map.keys().cloned().collect();
+        keys.sort();
+        assert_eq!(keys, ["k2", "k3", "k4"]);
     }
 
     #[test]

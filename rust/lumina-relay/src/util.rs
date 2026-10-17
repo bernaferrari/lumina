@@ -13,9 +13,9 @@ use serde_json::{json, Value};
 use crate::rate_limit::{canonical_ip, SourceKey};
 use crate::state::{
     AppState, PromotedSession, RelayEphemeralState, SessionCredentials, SessionLogEntry,
-    SessionRole, TransferRequest, MAX_SESSIONS_PER_DEVICE, ONLINE_TIMEOUT_SEC,
-    PENDING_TRANSFER_TTL_SEC, RATE_WINDOW, SESSION_UNSIGNALED_EVICTION_SEC,
-    SESSION_UNSIGNALED_TOUCH_GRACE_SEC, WEBRTC_SIGNAL_TTL_SEC,
+    SessionRole, TransferRequest, MAX_OPEN_SESSIONS, MAX_SESSIONS_PER_DEVICE, ONLINE_TIMEOUT_SEC,
+    PENDING_TRANSFER_TTL_SEC, PROMOTED_PICKUP_TTL_SEC, QUEUED_VIEWER_IDLE_TTL_SEC, RATE_WINDOW,
+    SESSION_UNSIGNALED_EVICTION_SEC, SESSION_UNSIGNALED_TOUCH_GRACE_SEC, WEBRTC_SIGNAL_TTL_SEC,
 };
 use crate::store::StoreResult;
 
@@ -544,10 +544,14 @@ pub async fn resolve_authed_device(
     Ok(None)
 }
 
-/// Refusal from [`reserve_session`]: the device already has
-/// [`MAX_SESSIONS_PER_DEVICE`] open sessions.
+/// Refusal from [`reserve_session`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SessionCapReached;
+pub enum SessionRefusal {
+    /// The device already has [`MAX_SESSIONS_PER_DEVICE`] open sessions.
+    DeviceCap,
+    /// The relay already holds [`MAX_OPEN_SESSIONS`] open sessions.
+    RelayCap,
+}
 
 /// Open sessions currently bound to `device_id`.
 pub fn device_session_count(e: &RelayEphemeralState, device_id: &str) -> usize {
@@ -555,9 +559,9 @@ pub fn device_session_count(e: &RelayEphemeralState, device_id: &str) -> usize {
 }
 
 /// Insert a freshly minted session into every ephemeral map at once, unless
-/// the device already has [`MAX_SESSIONS_PER_DEVICE`] open sessions. The cap
-/// is checked under the caller's write guard, so concurrent openers cannot
-/// overshoot it.
+/// the device already has [`MAX_SESSIONS_PER_DEVICE`] open sessions or the
+/// relay [`MAX_OPEN_SESSIONS`]. The caps are checked under the caller's write
+/// guard, so concurrent openers cannot overshoot them.
 pub fn reserve_session(
     e: &mut RelayEphemeralState,
     session_id: &str,
@@ -565,9 +569,12 @@ pub fn reserve_session(
     credentials: &SessionCredentials,
     transport: &str,
     now: f64,
-) -> Result<(), SessionCapReached> {
+) -> Result<(), SessionRefusal> {
+    if e.sessions.len() >= MAX_OPEN_SESSIONS {
+        return Err(SessionRefusal::RelayCap);
+    }
     if device_session_count(e, device_id) >= MAX_SESSIONS_PER_DEVICE {
-        return Err(SessionCapReached);
+        return Err(SessionRefusal::DeviceCap);
     }
     e.session_transports
         .insert(session_id.to_string(), transport.to_string());
@@ -592,6 +599,44 @@ pub fn forget_session(e: &mut RelayEphemeralState, session_id: &str) {
     e.session_created.remove(session_id);
     e.signaled_sessions.remove(session_id);
     e.session_e2ee_secrets.remove(session_id);
+    e.webrtc_signals.remove(session_id);
+}
+
+/// Bound every per-session and queue map: drop entries whose session is no
+/// longer open (a race between a token check and a close can leave one
+/// behind), idle signaling rooms, queued viewers that stopped polling, empty
+/// queues, and promotions nobody collected.
+fn prune_ephemeral_maps(e: &mut RelayEphemeralState, now: f64) {
+    let RelayEphemeralState {
+        sessions,
+        session_tokens,
+        session_host_tokens,
+        session_activity,
+        session_created,
+        signaled_sessions,
+        webrtc_signals,
+        session_transports,
+        session_e2ee_secrets,
+        viewer_queues,
+        promoted_viewers,
+        pending_transfers: _,
+    } = e;
+    let open = |id: &String| sessions.contains_key(id);
+    session_tokens.retain(|id, _| open(id));
+    session_host_tokens.retain(|id, _| open(id));
+    session_activity.retain(|id, _| open(id));
+    session_created.retain(|id, _| open(id));
+    signaled_sessions.retain(|id| open(id));
+    session_transports.retain(|id, _| open(id));
+    session_e2ee_secrets.retain(|id, _| open(id));
+    webrtc_signals.retain(|id, room| open(id) && now - room.last_activity < WEBRTC_SIGNAL_TTL_SEC);
+    for queue in viewer_queues.values_mut() {
+        queue.retain(|viewer| now - viewer.last_seen <= QUEUED_VIEWER_IDLE_TTL_SEC);
+    }
+    viewer_queues.retain(|_, queue| !queue.is_empty());
+    promoted_viewers.retain(|_, promoted| {
+        now - promoted.promoted_at <= PROMOTED_PICKUP_TTL_SEC && open(&promoted.session_id)
+    });
 }
 
 /// Durably record a session that was already reserved in the ephemeral maps:
@@ -789,12 +834,9 @@ pub fn evict_state(state: &AppState) {
 
     expire_pending_transfers(state, now);
 
-    // Idle WebRTC signaling rooms + stale rate-limit buckets.
-    state
-        .ephemeral
-        .write()
-        .webrtc_signals
-        .retain(|_, room| now - room.last_activity < WEBRTC_SIGNAL_TTL_SEC);
+    // Orphaned per-session entries, idle signaling rooms, idle queue
+    // entries and uncollected promotions; then stale rate-limit buckets.
+    prune_ephemeral_maps(&mut state.ephemeral.write(), now);
     state.limiter.prune();
 }
 
@@ -927,6 +969,7 @@ pub fn promote_queued_viewer(state: &AppState, device_id: &str) -> StoreResult<(
                 session_id,
                 token: credentials.viewer,
                 viewer_token: viewer.token,
+                promoted_at: now,
             },
         );
     }

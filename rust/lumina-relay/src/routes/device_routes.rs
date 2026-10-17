@@ -379,6 +379,7 @@ pub(in crate::routes) async fn connect_device(
                 queued_at: now_epoch(),
                 transport: agreed.clone(),
                 viewer_ip_hash: hash_viewer_ip(&ip),
+                last_seen: now_epoch(),
             });
             drop(e);
             Admission::Queued {
@@ -389,18 +390,16 @@ pub(in crate::routes) async fn connect_device(
             }
         } else {
             // Open the session across every ephemeral map in one transactional write.
-            if reserve_session(
+            if let Err(refusal) = reserve_session(
                 &mut e,
                 &session_id,
                 &device.id,
                 &credentials,
                 &agreed,
                 now_epoch(),
-            )
-            .is_err()
-            {
+            ) {
                 drop(e);
-                return super::device_session_cap();
+                return super::session_refused(refusal);
             }
             Admission::Opened
         }
@@ -944,16 +943,20 @@ pub(in crate::routes) async fn device_queue(
         )
             .into_response();
     }
-    // Still waiting: report the viewer's 1-based position.
+    // Still waiting: report the viewer's 1-based position. Each poll keeps
+    // the entry alive; a viewer that stops polling for
+    // QUEUED_VIEWER_IDLE_TTL_SEC is dropped by the eviction sweep.
     let position = state
         .ephemeral
-        .read()
+        .write()
         .viewer_queues
-        .get(&id)
+        .get_mut(&id)
         .and_then(|queue| {
-            queue.iter().position(|v| {
+            let index = queue.iter().position(|v| {
                 v.viewer_id == query.viewer_id && device_token_matches(&v.token, token)
-            })
+            })?;
+            queue[index].last_seen = now_epoch();
+            Some(index)
         });
     match position {
         Some(idx) => {

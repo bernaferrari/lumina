@@ -40,7 +40,7 @@ use crate::state::{
     RATE_WINDOW, UNUSED_DEVICE_TTL_SEC_DEFAULT,
 };
 use crate::store::{RegistrationLimits, RelayStore, StoreError};
-use crate::util::validate_session_role;
+use crate::util::{validate_session_role, SessionRefusal};
 
 /// The one Content-Security-Policy for the browser viewer (`app/web`).
 ///
@@ -138,16 +138,28 @@ macro_rules! db {
 }
 pub(crate) use db;
 
-/// 429 for a device that already has [`crate::state::MAX_SESSIONS_PER_DEVICE`]
-/// open sessions. Unused sessions are reaped within two minutes.
-fn device_session_cap() -> Response {
+/// Answer for a session the relay refused to open: 429 `device_session_cap`
+/// when the device already has [`crate::state::MAX_SESSIONS_PER_DEVICE`] open
+/// sessions, 503 `relay_session_capacity` when the relay holds
+/// [`crate::state::MAX_OPEN_SESSIONS`]. Unused sessions are reaped within two
+/// minutes, hence the short `Retry-After`.
+fn session_refused(refusal: SessionRefusal) -> Response {
+    let (status, error, code) = match refusal {
+        SessionRefusal::DeviceCap => (
+            StatusCode::TOO_MANY_REQUESTS,
+            "this device has too many open sessions; try again shortly",
+            "device_session_cap",
+        ),
+        SessionRefusal::RelayCap => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "the relay is at session capacity; try again shortly",
+            "relay_session_capacity",
+        ),
+    };
     (
-        StatusCode::TOO_MANY_REQUESTS,
+        status,
         [(header::RETRY_AFTER, HeaderValue::from_static("30"))],
-        Json(json!({
-            "error": "this device has too many open sessions; try again shortly",
-            "code": "device_session_cap",
-        })),
+        Json(json!({ "error": error, "code": code })),
     )
         .into_response()
 }

@@ -167,17 +167,15 @@ pub(in crate::routes) async fn connect_support_code(
     {
         // Open the session across every ephemeral map in one transactional write.
         let mut e = state.ephemeral.write();
-        if reserve_session(
+        if let Err(refusal) = reserve_session(
             &mut e,
             &session_id,
             &device.id,
             &credentials,
             "WEBRTC",
             now_epoch(),
-        )
-        .is_err()
-        {
-            return super::device_session_cap();
+        ) {
+            return super::session_refused(refusal);
         }
         e.session_e2ee_secrets
             .insert(session_id.clone(), session_secret.clone());

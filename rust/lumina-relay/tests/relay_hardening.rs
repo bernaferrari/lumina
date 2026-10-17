@@ -647,3 +647,119 @@ async fn minting_a_code_revokes_the_oldest_beyond_the_per_device_cap() {
     .await;
     assert_eq!(status, StatusCode::OK, "{json}");
 }
+
+// ── F. Every growing relay map is bounded ───────────────────────────────────
+
+#[tokio::test]
+async fn eviction_drops_orphans_idle_queue_entries_and_uncollected_promotions() {
+    use lumina_relay::state::{
+        PromotedSession, QueuedViewer, SessionCredentials, WebRtcRoom, PROMOTED_PICKUP_TTL_SEC,
+        QUEUED_VIEWER_IDLE_TTL_SEC,
+    };
+    use lumina_relay::util::{evict_state, now_epoch, reserve_session};
+
+    let state = test_state();
+    let app = build_router(state.clone(), false);
+    let (device_id, _password, _token) = register_online(&app, "bounded-host").await;
+    let now = now_epoch();
+    let queued = |id: &str, last_seen: f64| QueuedViewer {
+        viewer_id: id.into(),
+        queued_at: now - 1000.0,
+        token: format!("{id}-token"),
+        transport: "WEBRTC".into(),
+        viewer_ip_hash: String::new(),
+        last_seen,
+    };
+    let promoted = |session: &str, promoted_at: f64| PromotedSession {
+        session_id: session.into(),
+        token: "t".into(),
+        viewer_token: "v".into(),
+        promoted_at,
+    };
+    {
+        let mut e = state.ephemeral.write();
+        reserve_session(
+            &mut e,
+            "live",
+            &device_id,
+            &SessionCredentials::mint(),
+            "WEBRTC",
+            now,
+        )
+        .unwrap();
+        e.signaled_sessions.insert("live".into());
+        // Leftovers of a session that is no longer open.
+        e.session_tokens.insert("orphan".into(), "t".into());
+        e.session_host_tokens.insert("orphan".into(), "h".into());
+        e.session_activity.insert("orphan".into(), now);
+        e.session_e2ee_secrets.insert("orphan".into(), "s".into());
+        e.webrtc_signals.insert(
+            "orphan".into(),
+            WebRtcRoom {
+                last_activity: now,
+                ..Default::default()
+            },
+        );
+        e.viewer_queues.insert(
+            device_id.clone(),
+            vec![
+                queued("gone", now - QUEUED_VIEWER_IDLE_TTL_SEC - 1.0),
+                queued("polling", now),
+            ],
+        );
+        e.viewer_queues.insert(
+            "other-device".into(),
+            vec![queued("gone-too", now - QUEUED_VIEWER_IDLE_TTL_SEC - 1.0)],
+        );
+        e.promoted_viewers.insert(
+            "stale".into(),
+            promoted("live", now - PROMOTED_PICKUP_TTL_SEC - 1.0),
+        );
+        e.promoted_viewers
+            .insert("dead-session".into(), promoted("closed", now));
+        e.promoted_viewers
+            .insert("fresh".into(), promoted("live", now));
+    }
+
+    evict_state(&state);
+
+    let e = state.ephemeral.read();
+    assert!(e.sessions.contains_key("live"));
+    assert!(e.session_host_tokens.contains_key("live"));
+    assert!(!e.session_tokens.contains_key("orphan"));
+    assert!(!e.session_host_tokens.contains_key("orphan"));
+    assert!(!e.session_activity.contains_key("orphan"));
+    assert!(!e.session_e2ee_secrets.contains_key("orphan"));
+    assert!(!e.webrtc_signals.contains_key("orphan"));
+    let queue = e.viewer_queues.get(&device_id).expect("queue kept");
+    assert_eq!(queue.len(), 1);
+    assert_eq!(queue[0].viewer_id, "polling");
+    assert!(!e.viewer_queues.contains_key("other-device"));
+    let mut promotions: Vec<_> = e.promoted_viewers.keys().cloned().collect();
+    promotions.sort();
+    assert_eq!(promotions, ["fresh"]);
+}
+
+#[test]
+fn the_relay_refuses_sessions_beyond_its_total_capacity() {
+    use lumina_relay::state::{SessionCredentials, MAX_OPEN_SESSIONS};
+    use lumina_relay::util::{reserve_session, SessionRefusal};
+
+    let state = test_state();
+    let mut e = state.ephemeral.write();
+    for index in 0..MAX_OPEN_SESSIONS {
+        e.sessions
+            .insert(format!("s{index}"), format!("device-{index}"));
+    }
+    assert_eq!(
+        reserve_session(
+            &mut e,
+            "one-more",
+            "fresh-device",
+            &SessionCredentials::mint(),
+            "WEBRTC",
+            0.0
+        ),
+        Err(SessionRefusal::RelayCap)
+    );
+}

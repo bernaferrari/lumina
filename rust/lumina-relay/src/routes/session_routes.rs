@@ -76,17 +76,15 @@ pub(in crate::routes) async fn create_session(
     }
     let session_id = uuid::Uuid::new_v4().to_string();
     let credentials = SessionCredentials::mint();
-    if reserve_session(
+    if let Err(refusal) = reserve_session(
         &mut state.ephemeral.write(),
         &session_id,
         &device.id,
         &credentials,
         "WEBRTC",
         now_epoch(),
-    )
-    .is_err()
-    {
-        return super::device_session_cap();
+    ) {
+        return super::session_refused(refusal);
     }
     try_or_respond!(
         persist_session(&state, &session_id, &device.id, &credentials, "WEBRTC", &ip).await
@@ -414,17 +412,15 @@ pub(in crate::routes) async fn transfer_session(
             )
                 .into_response();
         }
-        if reserve_session(
+        if let Err(refusal) = reserve_session(
             &mut e,
             &new_session_id,
             &host_device_id,
             &new_credentials,
             &agreed,
             now,
-        )
-        .is_err()
-        {
-            return super::device_session_cap();
+        ) {
+            return super::session_refused(refusal);
         }
         e.pending_transfers.insert(
             transfer_id.clone(),

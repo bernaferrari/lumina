@@ -460,6 +460,11 @@ pub struct QueuedViewer {
     pub transport: String,
     #[serde(skip)]
     pub viewer_ip_hash: String,
+    /// Last time the viewer polled its queue position (epoch seconds). A
+    /// viewer that stops polling for [`QUEUED_VIEWER_IDLE_TTL_SEC`] is
+    /// dropped from the queue.
+    #[serde(skip)]
+    pub last_seen: f64,
 }
 
 /// A queued viewer that has been promoted to a live session; the viewer
@@ -472,6 +477,9 @@ pub struct PromotedSession {
     /// The viewer's queue token, retained so the promotion is authenticated on
     /// pickup by the rightful viewer.
     pub viewer_token: String,
+    /// When the promotion happened (epoch seconds). Uncollected promotions
+    /// are dropped after [`PROMOTED_PICKUP_TTL_SEC`].
+    pub promoted_at: f64,
 }
 
 /// Body for `PUT /v1/sessions/{id}/notes` — update notes/tags on the most
@@ -604,6 +612,15 @@ pub const SESSION_UNSIGNALED_EVICTION_SEC: f64 = 120.0;
 /// the host agent's `MAX_PENDING_SESSIONS` (128); new sessions beyond it are
 /// refused with 429 `device_session_cap`.
 pub const MAX_SESSIONS_PER_DEVICE: usize = 32;
+/// Open relay sessions relay-wide; more are refused with 503
+/// `relay_session_capacity`.
+pub const MAX_OPEN_SESSIONS: usize = 65_536;
+/// A queued viewer that has not polled its position for this long is
+/// dropped from the connection queue.
+pub const QUEUED_VIEWER_IDLE_TTL_SEC: f64 = 180.0;
+/// A promoted viewer must collect its session credentials within this
+/// window (the minted session is reaped as a ghost at the same age).
+pub const PROMOTED_PICKUP_TTL_SEC: f64 = SESSION_UNSIGNALED_EVICTION_SEC;
 /// In-flight session handoffs relay-wide; more are refused with 503.
 pub const MAX_PENDING_TRANSFERS: usize = 1024;
 /// A handoff the target has not accepted or declined within this window

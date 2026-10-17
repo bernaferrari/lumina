@@ -106,17 +106,15 @@ pub(in crate::routes) async fn api_create_session(
         .unwrap_or_else(|| "WEBRTC".into());
     // Open the session across every ephemeral map in one transactional
     // write, then persist it (rolled back on failure).
-    if reserve_session(
+    if let Err(refusal) = reserve_session(
         &mut state.ephemeral.write(),
         &session_id,
         &device.id,
         &credentials,
         &agreed,
         now_epoch(),
-    )
-    .is_err()
-    {
-        return super::device_session_cap();
+    ) {
+        return super::session_refused(refusal);
     }
     try_or_respond!(
         persist_session(&state, &session_id, &device.id, &credentials, &agreed, &ip).await
