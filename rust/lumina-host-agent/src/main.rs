@@ -226,18 +226,18 @@ async fn main() -> anyhow::Result<()> {
         args.relay_device_id.as_ref(),
         args.relay_device_token.as_ref(),
     ) {
-        relay_host::spawn_relay_poll(
-            relay_url.clone(),
-            device_id.clone(),
-            device_token.clone(),
-            live_trust.clone(),
-            video_factory.clone(),
-            audio_tx.clone(),
-            display_index.clone(),
-            args.max_viewers,
-            host_permissions,
-            session_limit_policy,
-        );
+        relay_host::spawn_relay_poll(relay_host::RelayPoll {
+            relay_url: relay_url.clone(),
+            device_id: device_id.clone(),
+            device_token: device_token.clone(),
+            live_trust: live_trust.clone(),
+            video_factory: video_factory.clone(),
+            audio_tx: audio_tx.clone(),
+            display_index: display_index.clone(),
+            max_viewers: args.max_viewers,
+            permissions: host_permissions,
+            limits: session_limit_policy,
+        });
         info!(
             "relay WebRTC poll enabled for device {device_id} (max_viewers={})",
             args.max_viewers
