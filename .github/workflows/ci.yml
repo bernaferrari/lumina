@@ -77,6 +77,8 @@ jobs:
         run: rustup toolchain install nightly-2026-09-13 --profile minimal --component miri
       - name: Verify state, ownership and frame-copy invariants
         run: ./scripts/test-rust-memory.sh --core-only
+      - name: Verify native view handles, panic guards and the input wire schema
+        run: ./scripts/test-rust-memory.sh --ffi-only
 
   rust:
     name: Rust Build & Test
