@@ -24,6 +24,19 @@ pub const MAX_BUCKETS: usize = 65_536;
 pub const GLOBAL_BUDGET: u64 = 12_000;
 /// Window of the global budget.
 pub const GLOBAL_WINDOW: Duration = Duration::from_secs(60);
+/// Below this much global usage every source may spend freely (up to its
+/// per-scope limits). Above it the global budget is "contended" and only
+/// sources under their fair share are admitted.
+pub const GLOBAL_CONTENDED_AT: u64 = GLOBAL_BUDGET / 2;
+/// Minimum number of distinct sources needed to exhaust the global budget.
+pub const GLOBAL_MIN_SOURCES: u64 = 64;
+/// Per-source share of the contended half of the global budget. A source
+/// (IPv4 /32, IPv6 /64, and its IPv6 /48 as a whole) that already spent this
+/// much of the global budget in the window is refused while the budget is
+/// contended. The contended half (`GLOBAL_BUDGET - GLOBAL_CONTENDED_AT` =
+/// 6000) can then only be consumed in slices of at most 93, so filling it
+/// takes at least 65 distinct sources no matter how fast each one sends.
+pub const GLOBAL_FAIR_SHARE: u64 = (GLOBAL_BUDGET - GLOBAL_CONTENDED_AT) / GLOBAL_MIN_SOURCES;
 /// An IPv6 /48 may spend this many times the per-/64 budget.
 pub const IPV6_SITE_MULTIPLIER: u64 = 4;
 
@@ -136,6 +149,14 @@ impl RateLimiter {
     /// Charge one request from `ip` against `scope` with a budget of `max`
     /// requests per `window`. Returns `true` when the request must be refused.
     /// Also charges the IPv6 /48 aggregate and the global budget.
+    ///
+    /// Global fairness: every admitted request is also counted against its
+    /// source's share of the global budget (the IPv4 /32 or IPv6 /64, plus the
+    /// IPv6 /48 as one aggregate). While global usage is below
+    /// [`GLOBAL_CONTENDED_AT`] the share is not enforced; above it a source
+    /// that already spent [`GLOBAL_FAIR_SHARE`] in the window is refused, so a
+    /// few fast sources can push the global budget only to its contended
+    /// threshold and exhausting it needs at least [`GLOBAL_MIN_SOURCES`].
     pub fn check(&self, scope: &str, ip: &str, max: u64, window: Duration) -> bool {
         let key = SourceKey::from_ip_str(ip);
         let now = Instant::now();
@@ -149,10 +170,16 @@ impl RateLimiter {
             ));
         }
         keys.push(("global".to_string(), GLOBAL_BUDGET, GLOBAL_WINDOW));
+        let mut shares = vec![format!("global-share/{}", key.subnet)];
+        if let Some(site) = &key.site {
+            shares.push(format!("global-share/{site}"));
+        }
 
         let missing = keys
             .iter()
-            .filter(|(name, _, _)| !buckets.contains_key(name))
+            .map(|(name, _, _)| name)
+            .chain(shares.iter())
+            .filter(|name| !buckets.contains_key(*name))
             .count();
         if missing > 0 && buckets.len() + missing > MAX_BUCKETS {
             buckets.retain(|_, (bucket, window)| !bucket.idle(now, *window));
@@ -162,16 +189,31 @@ impl RateLimiter {
         }
         // Decide on every bucket first, then charge, so a refused request
         // does not consume budget in the buckets that would have allowed it.
+        let mut global_usage = 0.0;
         for (name, budget, window) in &keys {
             let entry = buckets
                 .entry(name.clone())
                 .or_insert_with(|| (Bucket::new(now), *window));
             entry.0.roll(now, entry.1);
-            if entry.0.estimate(now, entry.1) + 1.0 > *budget as f64 {
+            let usage = entry.0.estimate(now, entry.1);
+            if usage + 1.0 > *budget as f64 {
+                return true;
+            }
+            if name == "global" {
+                global_usage = usage;
+            }
+        }
+        let contended = global_usage + 1.0 > GLOBAL_CONTENDED_AT as f64;
+        for name in &shares {
+            let entry = buckets
+                .entry(name.clone())
+                .or_insert_with(|| (Bucket::new(now), GLOBAL_WINDOW));
+            entry.0.roll(now, entry.1);
+            if contended && entry.0.estimate(now, entry.1) + 1.0 > GLOBAL_FAIR_SHARE as f64 {
                 return true;
             }
         }
-        for (name, _, _) in &keys {
+        for name in keys.iter().map(|(name, _, _)| name).chain(shares.iter()) {
             if let Some((bucket, _)) = buckets.get_mut(name) {
                 bucket.current += 1;
             }
@@ -325,6 +367,69 @@ mod tests {
         let limiter = RateLimiter::new();
         limiter.saturate_global_for_tests(GLOBAL_BUDGET);
         assert!(limiter.check("t", "192.0.2.200", 60, MINUTE));
+    }
+
+    /// Send from `ip` until the limiter refuses; returns how many got in.
+    fn drain(limiter: &RateLimiter, ip: &str) -> u64 {
+        let mut admitted = 0;
+        while !limiter.check("t", ip, u64::MAX / 4, MINUTE) {
+            admitted += 1;
+            assert!(admitted <= GLOBAL_BUDGET, "global budget not enforced");
+        }
+        admitted
+    }
+
+    fn global_usage(limiter: &RateLimiter) -> u64 {
+        limiter.buckets.lock().get("global").unwrap().0.current
+    }
+
+    #[test]
+    fn fewer_than_the_minimum_sources_cannot_exhaust_the_global_budget() {
+        let limiter = RateLimiter::new();
+        // The first unthrottled source runs the budget up to the contended
+        // threshold and is then held to its (already spent) fair share.
+        assert_eq!(drain(&limiter, "198.51.100.1"), GLOBAL_CONTENDED_AT);
+        // Every further source gets at most its fair share of the rest.
+        for index in 2..GLOBAL_MIN_SOURCES {
+            assert_eq!(
+                drain(&limiter, &format!("198.51.100.{index}")),
+                GLOBAL_FAIR_SHARE
+            );
+        }
+        let used = global_usage(&limiter);
+        assert!(used < GLOBAL_BUDGET, "{used} of {GLOBAL_BUDGET}");
+        // So a newcomer is still served while the attackers are refused.
+        assert!(!limiter.check("t", "203.0.113.200", 60, MINUTE));
+        assert!(limiter.check("t", "198.51.100.1", 60, MINUTE));
+        // The arithmetic behind the guarantee.
+        const {
+            assert!(
+                GLOBAL_CONTENDED_AT + (GLOBAL_MIN_SOURCES - 1) * GLOBAL_FAIR_SHARE < GLOBAL_BUDGET
+            )
+        };
+    }
+
+    #[test]
+    fn an_ipv6_site_is_one_source_once_the_budget_is_contended() {
+        let limiter = RateLimiter::new();
+        limiter.saturate_global_for_tests(GLOBAL_CONTENDED_AT);
+        let mut admitted = 0;
+        for subnet in 0..64u16 {
+            admitted += drain(&limiter, &format!("2001:db8:99:{subnet:x}::1"));
+        }
+        assert_eq!(admitted, GLOBAL_FAIR_SHARE);
+        // A different site still gets its own share.
+        assert_eq!(drain(&limiter, "2001:db8:aa::1"), GLOBAL_FAIR_SHARE);
+    }
+
+    #[test]
+    fn fair_share_is_not_enforced_below_the_contended_threshold() {
+        let limiter = RateLimiter::new();
+        let mut admitted = 0;
+        while admitted < GLOBAL_FAIR_SHARE * 4 {
+            assert!(!limiter.check("t", "192.0.2.50", u64::MAX / 4, MINUTE));
+            admitted += 1;
+        }
     }
 
     #[test]
