@@ -269,6 +269,7 @@ pub fn build_router(state: AppState, serve_web: bool) -> Router {
         .route("/v1/auth/sso/authorize", get(sso_routes::sso_authorize))
         .route("/v1/auth/sso/callback", get(sso_routes::sso_callback))
         .route("/v1/auth/sso/config", get(sso_routes::sso_config))
+        .route("/v1/auth/sso/nonce", post(sso_routes::sso_nonce))
         .route("/v1/auth/sso/verify", post(sso_routes::sso_verify))
         // Automation REST API (AnyDesk parity) — all auth-gated.
         .route("/v1/api/devices", get(api_routes::api_list_devices))

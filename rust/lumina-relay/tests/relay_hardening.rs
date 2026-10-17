@@ -763,3 +763,132 @@ fn the_relay_refuses_sessions_beyond_its_total_capacity() {
         Err(SessionRefusal::RelayCap)
     );
 }
+
+// ── G. SSO /verify binds a single-use relay nonce ───────────────────────────
+
+const IDP: &str = "https://idp.example.com";
+const CLIENT_ID: &str = "relay-client";
+const CLIENT_SECRET: &str = "an-hs256-client-secret-of-32-bytes!";
+
+fn sso_state() -> lumina_relay::state::AppState {
+    use lumina_relay::sso::{OidcConfig, OidcProvider};
+    let provider = OidcProvider::new(OidcConfig {
+        issuer_url: IDP.into(),
+        client_id: CLIENT_ID.into(),
+        client_secret: CLIENT_SECRET.into(),
+        redirect_url: "https://relay.example.com/v1/auth/sso/callback".into(),
+    });
+    // HS256 ID tokens are verified with the client secret, so the test needs
+    // no JWKS and no network.
+    provider.install_discovery_for_tests(serde_json::json!({
+        "issuer": IDP,
+        "authorization_endpoint": format!("{IDP}/authorize"),
+        "token_endpoint": format!("{IDP}/token"),
+        "jwks_uri": format!("{IDP}/jwks"),
+        "response_types_supported": ["code"],
+        "subject_types_supported": ["public"],
+        "id_token_signing_alg_values_supported": ["HS256"]
+    }));
+    let mut state = test_state();
+    state.oidc = Some(std::sync::Arc::new(provider));
+    state
+}
+
+/// A valid HS256 ID token for `CLIENT_ID` carrying `nonce` (if any).
+fn id_token(nonce: Option<&str>) -> String {
+    use base64::Engine;
+    let b64 = |bytes: &[u8]| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
+    let now = lumina_relay::util::now_epoch() as i64;
+    let mut claims = serde_json::json!({
+        "iss": IDP, "aud": CLIENT_ID, "sub": "user-1",
+        "iat": now, "exp": now + 600, "groups": ["dev"],
+    });
+    if let Some(nonce) = nonce {
+        claims["nonce"] = serde_json::json!(nonce);
+    }
+    let signing_input = format!(
+        "{}.{}",
+        b64(br#"{"alg":"HS256","typ":"JWT"}"#),
+        b64(claims.to_string().as_bytes())
+    );
+    let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, CLIENT_SECRET.as_bytes());
+    let tag = ring::hmac::sign(&key, signing_input.as_bytes());
+    format!("{signing_input}.{}", b64(tag.as_ref()))
+}
+
+async fn fresh_nonce(app: &axum::Router) -> String {
+    let (status, json) = post_json(app, "/v1/auth/sso/nonce", serde_json::json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["expiresInSec"], 600);
+    json["nonce"].as_str().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn sso_verify_requires_a_single_use_relay_nonce() {
+    let app = build_router(sso_state(), false);
+    let verify = |token: String, nonce: Option<String>| {
+        let mut body = serde_json::json!({ "id_token": token });
+        if let Some(nonce) = nonce {
+            body["nonce"] = serde_json::json!(nonce);
+        }
+        body
+    };
+
+    // Older clients that send no nonce get a clear, actionable 400.
+    let (status, json) = post_json(&app, "/v1/auth/sso/verify", verify(id_token(None), None)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(json["code"], "sso_nonce_required");
+
+    // Issued nonce, echoed by the IdP in the token: accepted once.
+    let nonce = fresh_nonce(&app).await;
+    let token = id_token(Some(&nonce));
+    let (status, json) = post_json(
+        &app,
+        "/v1/auth/sso/verify",
+        verify(token.clone(), Some(nonce.clone())),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert!(json["relayToken"].as_str().is_some());
+    assert_eq!(json["identity"]["subject"], "user-1");
+    // Replaying the same token and nonce fails: the nonce was consumed.
+    let (status, json) = post_json(&app, "/v1/auth/sso/verify", verify(token, Some(nonce))).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(json["code"], "sso_nonce_invalid");
+
+    // A nonce the relay never issued is refused before the token is checked.
+    let forged = "attacker-chosen-nonce";
+    let (status, json) = post_json(
+        &app,
+        "/v1/auth/sso/verify",
+        verify(id_token(Some(forged)), Some(forged.into())),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(json["code"], "sso_nonce_invalid");
+
+    // A token bound to another login (different nonce claim, or none) does
+    // not verify against a fresh nonce, and that nonce is burned.
+    for claim in [Some("some-other-login"), None] {
+        let nonce = fresh_nonce(&app).await;
+        let (status, json) = post_json(
+            &app,
+            "/v1/auth/sso/verify",
+            verify(id_token(claim), Some(nonce.clone())),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{json}");
+        assert!(
+            json.get("code").is_none(),
+            "token failure, not nonce: {json}"
+        );
+        let (status, json) = post_json(
+            &app,
+            "/v1/auth/sso/verify",
+            verify(id_token(Some(&nonce)), Some(nonce)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(json["code"], "sso_nonce_invalid");
+    }
+}

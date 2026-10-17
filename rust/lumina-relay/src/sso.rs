@@ -20,8 +20,12 @@
 //!    **relay token** that the browser uses for subsequent calls.
 //! 4. `POST /v1/auth/sso/verify` accepts a client-supplied ID token (e.g. from a
 //!    JS OIDC library that ran the flow itself), verifies it the same way, and
-//!    mints a relay token. Device registration reuses this to bind a device to
-//!    an authenticated subject.
+//!    mints a relay token. The client first fetches a single-use nonce from
+//!    `POST /v1/auth/sso/nonce`, sends it to the IdP in its authorization
+//!    request, and hands it back with the ID token; the token's `nonce` claim
+//!    must match an unexpired, unused relay nonce. Device registration reuses
+//!    the signature/`iss`/`aud`/`exp` verification to bind a device to an
+//!    authenticated subject.
 //!
 //! The `openidconnect` crate drives discovery, the authorize-URL build, the code
 //! exchange, and the cryptographic ID-token verification. Discovery (IdP
@@ -57,6 +61,11 @@ const PENDING_TTL: Duration = Duration::from_secs(10 * 60);
 pub const MAX_PENDING_AUTHORIZATIONS: usize = 4096;
 /// Live relay tokens kept at once; the oldest is dropped beyond it.
 pub const MAX_RELAY_TOKENS: usize = 16_384;
+/// Outstanding `/verify` nonces kept at once; the oldest is dropped beyond
+/// it. Each nonce is single use and expires after [`NONCE_TTL`].
+pub const MAX_PENDING_NONCES: usize = 4096;
+/// A `/verify` nonce must be redeemed within this window.
+pub const NONCE_TTL: Duration = PENDING_TTL;
 
 /// OIDC client configuration, loaded from env. `None` ⇒ SSO disabled.
 #[derive(Clone, Debug)]
@@ -153,6 +162,8 @@ struct SsoSessions {
     pending: std::collections::HashMap<String, PendingAuth>,
     /// relay token (opaque) → verified identity + creation time.
     tokens: std::collections::HashMap<String, RelayTokenEntry>,
+    /// `/verify` nonce → issue time. Removed on first redemption.
+    nonces: std::collections::HashMap<String, Instant>,
 }
 
 /// OIDC's transport seam keeps the relay on the current reqwest release.
@@ -352,11 +363,70 @@ impl OidcProvider {
         Ok((bundle, claims, relay_token))
     }
 
-    /// Verify a client-supplied raw ID token (the `/verify` endpoint + device
-    /// registration path) and mint a relay token. Unlike the callback path
-    /// there is no relay-issued nonce to check, so nonce verification is skipped
-    /// — the signature, `iss`, `aud`, and `exp` are still fully enforced.
+    /// Verify a client-supplied raw ID token for device registration and the
+    /// connect-time SSO fallback. There is no relay-issued nonce on these
+    /// paths, so nonce verification is skipped — the signature, `iss`, `aud`,
+    /// and `exp` are still fully enforced. The `/verify` login flow uses
+    /// [`OidcProvider::verify_and_mint`], which does bind a nonce.
     pub async fn verify_token(&self, token: String) -> Result<OidcClaims, String> {
+        self.verify_id_token(token, skip_nonce).await
+    }
+
+    /// Issue a single-use nonce for a client-driven OIDC flow. The client
+    /// passes it to the IdP's authorization request and back to
+    /// [`OidcProvider::verify_and_mint`] within [`NONCE_TTL`].
+    pub fn issue_nonce(&self) -> String {
+        let nonce = Nonce::new_random().secret().to_string();
+        self.sweep();
+        insert_bounded(
+            &mut self.sessions.write().nonces,
+            nonce.clone(),
+            Instant::now(),
+            MAX_PENDING_NONCES,
+            |issued| *issued,
+        );
+        nonce
+    }
+
+    /// Consume a relay-issued nonce: `true` exactly once per issued nonce, and
+    /// only within [`NONCE_TTL`].
+    pub fn take_nonce(&self, nonce: &str) -> bool {
+        self.sessions
+            .write()
+            .nonces
+            .remove(nonce)
+            .is_some_and(|issued| issued.elapsed() < NONCE_TTL)
+    }
+
+    /// Verify a client-supplied ID token bound to a relay-issued nonce AND
+    /// mint a relay token (the `/verify` login flow). The nonce is consumed
+    /// before verification, so it is single use even when verification fails;
+    /// the token's `nonce` claim must equal it, on top of the signature,
+    /// `iss`, `aud` and `exp` checks.
+    pub async fn verify_and_mint(
+        &self,
+        token: String,
+        nonce: &str,
+    ) -> Result<(OidcClaims, String), SsoVerifyError> {
+        if !self.take_nonce(nonce) {
+            return Err(SsoVerifyError::Nonce);
+        }
+        let expected = Nonce::new(nonce.to_string());
+        let claims = self
+            .verify_id_token(token, &expected)
+            .await
+            .map_err(SsoVerifyError::Token)?;
+        let relay_token = self.mint(&claims);
+        Ok((claims, relay_token))
+    }
+
+    /// Signature/`iss`/`aud`/`exp` verification plus the given nonce rule
+    /// (`&Nonce` requires the claim to be present and equal).
+    async fn verify_id_token(
+        &self,
+        token: String,
+        nonce: impl openidconnect::NonceVerifier,
+    ) -> Result<OidcClaims, String> {
         let metadata = self.metadata().await?;
         let client = CoreClient::from_provider_metadata(
             metadata,
@@ -371,20 +441,19 @@ impl OidcProvider {
             CoreIdToken::from_str(&token).map_err(|e| format!("malformed ID token: {e}"))?;
         let verifier = client.id_token_verifier();
         let verified = id_token
-            .claims(&verifier, skip_nonce)
+            .claims(&verifier, nonce)
             .map_err(|e| format!("ID token verification failed: {e}"))?;
-        let claims = claims_from_verified(verified, Some(&token));
-        // Reuse mint only when the caller is the relay's own login flow; for the
-        // pure verification API (device registration) the caller decides whether
-        // to mint a session, so we return the claims directly.
-        Ok(claims)
+        Ok(claims_from_verified(verified, Some(&token)))
     }
 
-    /// Verify a client-supplied ID token AND mint a relay token (login flow).
-    pub async fn verify_and_mint(&self, token: String) -> Result<(OidcClaims, String), String> {
-        let claims = self.verify_token(token).await?;
-        let relay_token = self.mint(&claims);
-        Ok((claims, relay_token))
+    /// Test hook: install a discovery document so verification runs without
+    /// a network round-trip to an IdP.
+    #[doc(hidden)]
+    pub fn install_discovery_for_tests(&self, metadata: Value) {
+        *self.cache.write() = Some(CachedDiscovery {
+            metadata: serde_json::from_value(metadata).expect("provider metadata"),
+            fetched_at: Instant::now(),
+        });
     }
 
     /// Resolve an opaque relay token to its verified identity, or `None` if it
@@ -428,6 +497,9 @@ impl OidcProvider {
         sessions
             .tokens
             .retain(|_, e| e.created.elapsed() < RELAY_TOKEN_TTL);
+        sessions
+            .nonces
+            .retain(|_, issued| issued.elapsed() < NONCE_TTL);
     }
 
     /// Discovery-derived config for the web viewer's login button
@@ -439,9 +511,20 @@ impl OidcProvider {
             "issuer": self.config.issuer_url,
             "clientId": self.config.client_id,
             "authorizeUrl": "/v1/auth/sso/authorize",
+            "nonceUrl": "/v1/auth/sso/nonce",
             "discovered": issuer_known,
         })
     }
+}
+
+/// Why `/verify` refused an ID token.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SsoVerifyError {
+    /// The nonce was never issued by this relay, already used, or expired.
+    Nonce,
+    /// The ID token failed signature/claim verification (including a
+    /// `nonce` claim that does not match).
+    Token(String),
 }
 
 /// Insert into a TTL map that must stay below `cap` entries: when full, the
@@ -659,6 +742,35 @@ mod tests {
         assert!(present);
         assert!(groups.contains(&"admins".to_string()));
         assert!(groups.contains(&"Viewer".to_string()));
+    }
+
+    #[test]
+    fn verify_nonces_are_single_use_and_expire() {
+        let provider = OidcProvider::new(OidcConfig {
+            issuer_url: "https://idp.example.com".into(),
+            client_id: "c".into(),
+            client_secret: "s".into(),
+            redirect_url: "https://relay.example.com/v1/auth/sso/callback".into(),
+        });
+        let nonce = provider.issue_nonce();
+        assert!(nonce.len() >= 22, "nonces carry at least 128 random bits");
+        assert_ne!(provider.issue_nonce(), nonce);
+        assert!(provider.take_nonce(&nonce));
+        assert!(!provider.take_nonce(&nonce), "single use");
+        assert!(!provider.take_nonce("never-issued"));
+        let stale = provider.issue_nonce();
+        if let Some(issued) = Instant::now().checked_sub(NONCE_TTL + Duration::from_secs(1)) {
+            provider
+                .sessions
+                .write()
+                .nonces
+                .insert(stale.clone(), issued);
+            assert!(!provider.take_nonce(&stale), "expired nonces are refused");
+        }
+        for _ in 0..MAX_PENDING_NONCES + 10 {
+            provider.issue_nonce();
+        }
+        assert!(provider.sessions.read().nonces.len() <= MAX_PENDING_NONCES);
     }
 
     #[test]
