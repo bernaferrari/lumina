@@ -397,42 +397,15 @@ pub(super) fn connect_with_guard(guard: ConnectGuard) -> Result<(), LuminaFfiErr
         .lock()
         .with_session(&session, |session| session.companion_mode)
         .ok_or(LuminaFfiError::ConnectionFailed)?;
-    let (selected_video_codec, cursor_negotiated) = if companion_mode {
-        runtime.block_on(connection_step(
-            deadline,
-            &mut cancelled,
-            lumina_transport::session_intent::client(&mut control_stream, false),
-        ))?;
-        (None, false)
-    } else {
-        let (codec, cursor_negotiated, profile) = runtime.block_on(connection_step(
-            deadline,
-            &mut cancelled,
-            lumina_transport::session_intent::client_with_cursor_codec_and_profile(
-                &mut control_stream,
-                lumina_core::control::StreamConfigPayload {
-                    max_width: negotiated_caps.max_width,
-                    max_height: negotiated_caps.max_height,
-                    bitrate_kbps: negotiated_caps.bitrate_kbps,
-                    max_fps: negotiated_caps.max_fps,
-                    color_space: "SRGB".into(),
-                },
-            ),
-        ))?;
-        ENGINE.lock().with_session_mut(&session, |session| {
-            session.negotiated_caps.max_width = profile.max_width;
-            session.negotiated_caps.max_height = profile.max_height;
-            session.negotiated_caps.max_fps = profile.max_fps;
-            session.negotiated_caps.bitrate_kbps = profile.bitrate_kbps;
-        });
-        #[cfg(feature = "software-decode")]
-        lumina_decode::VideoDecoder::try_new(codec).map_err(|error| {
-            LuminaFfiError::NegotiationFailed(format!(
-                "host selected {codec:?}, but this viewer cannot decode it: {error}"
-            ))
-        })?;
-        (Some(codec), cursor_negotiated)
-    };
+    let (selected_video_codec, cursor_negotiated) = negotiate_session_intent(
+        &runtime,
+        deadline,
+        &mut cancelled,
+        &mut control_stream,
+        &session,
+        &negotiated_caps,
+        companion_mode,
+    )?;
     #[cfg(test)]
     connection_close_tests::observe_session_intent();
     let video_stream = if companion_mode {
@@ -448,22 +421,7 @@ pub(super) fn connect_with_guard(guard: ConnectGuard) -> Result<(), LuminaFfiErr
     // profile only after explicitly acquiring this session's control lease;
     // a viewer must not silently change the host during read-only connection.
 
-    let display_message = runtime.block_on(connection_step(deadline, &mut cancelled, async {
-        tokio::time::timeout(
-            std::time::Duration::from_secs(3),
-            control_stream.recv_message(),
-        )
-        .await
-        .map_err(|_| LuminaFfiError::ConnectionFailed)?
-        .map_err(LuminaFfiError::from)
-    }))?;
-    if display_message.kind != MSG_DISPLAY_LIST {
-        return Err(LuminaFfiError::ConnectionFailed);
-    }
-    let displays = display_message
-        .parse_display_list()
-        .map_err(|_| LuminaFfiError::ConnectionFailed)?;
-    let displays = displays.iter().map(to_lumina_display).collect::<Vec<_>>();
+    let displays = receive_display_list(&runtime, deadline, &mut cancelled, &mut control_stream)?;
     let (control_sender, control_receiver) = control_stream.into_split();
     // The async-mutex seam: legacy dispatch sends through
     // engine::send_control_message, which queues on this mutex as a runtime
@@ -513,4 +471,81 @@ pub(super) fn connect_with_guard(guard: ConnectGuard) -> Result<(), LuminaFfiErr
         guard.complete();
     }
     Ok(())
+}
+
+/// Agrees on session intent: a companion-only session takes no video, a
+/// viewer session negotiates codec, cursor and stream profile (and records
+/// the agreed profile on the session).
+pub(super) fn negotiate_session_intent<F: FnMut() -> bool>(
+    runtime: &ConnectRuntime,
+    deadline: tokio::time::Instant,
+    cancelled: &mut F,
+    control_stream: &mut lumina_transport::quic::ControlStream,
+    session: &crate::engine::SessionLease,
+    negotiated_caps: &CapabilitySet,
+    companion_mode: bool,
+) -> Result<(Option<VideoCodec>, bool), LuminaFfiError> {
+    let negotiated = if companion_mode {
+        runtime.block_on(connection_step(
+            deadline,
+            &mut *cancelled,
+            lumina_transport::session_intent::client(control_stream, false),
+        ))?;
+        (None, false)
+    } else {
+        let (codec, cursor_negotiated, profile) = runtime.block_on(connection_step(
+            deadline,
+            &mut *cancelled,
+            lumina_transport::session_intent::client_with_cursor_codec_and_profile(
+                control_stream,
+                lumina_core::control::StreamConfigPayload {
+                    max_width: negotiated_caps.max_width,
+                    max_height: negotiated_caps.max_height,
+                    bitrate_kbps: negotiated_caps.bitrate_kbps,
+                    max_fps: negotiated_caps.max_fps,
+                    color_space: "SRGB".into(),
+                },
+            ),
+        ))?;
+        ENGINE.lock().with_session_mut(session, |session| {
+            session.negotiated_caps.max_width = profile.max_width;
+            session.negotiated_caps.max_height = profile.max_height;
+            session.negotiated_caps.max_fps = profile.max_fps;
+            session.negotiated_caps.bitrate_kbps = profile.bitrate_kbps;
+        });
+        #[cfg(feature = "software-decode")]
+        lumina_decode::VideoDecoder::try_new(codec).map_err(|error| {
+            LuminaFfiError::NegotiationFailed(format!(
+                "host selected {codec:?}, but this viewer cannot decode it: {error}"
+            ))
+        })?;
+        (Some(codec), cursor_negotiated)
+    };
+    Ok(negotiated)
+}
+
+/// Receives the host's display list, which must be its first control message.
+pub(super) fn receive_display_list<F: FnMut() -> bool>(
+    runtime: &ConnectRuntime,
+    deadline: tokio::time::Instant,
+    cancelled: &mut F,
+    control_stream: &mut lumina_transport::quic::ControlStream,
+) -> Result<Vec<LuminaDisplay>, LuminaFfiError> {
+    let display_message = runtime.block_on(connection_step(deadline, &mut *cancelled, async {
+        tokio::time::timeout(
+            std::time::Duration::from_secs(3),
+            control_stream.recv_message(),
+        )
+        .await
+        .map_err(|_| LuminaFfiError::ConnectionFailed)?
+        .map_err(LuminaFfiError::from)
+    }))?;
+    if display_message.kind != MSG_DISPLAY_LIST {
+        return Err(LuminaFfiError::ConnectionFailed);
+    }
+    let displays = display_message
+        .parse_display_list()
+        .map_err(|_| LuminaFfiError::ConnectionFailed)?;
+    let displays = displays.iter().map(to_lumina_display).collect::<Vec<_>>();
+    Ok(displays)
 }
