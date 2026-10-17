@@ -2165,8 +2165,9 @@ class SessionViewModel(
     val canAskToConnect: Boolean get() = accessAddress != null
 
     /**
-     * "Ask to connect": the computer's person sees this device's name and its security code,
-     * and allows or declines. Allowing pairs the device exactly like scanning its code.
+     * "Ask to connect": the computer's person sees this device's name and a six-digit security
+     * code both sides derive for this request, then declines or picks what to allow. Allowing
+     * pairs the device exactly like scanning its code.
      */
     fun askToConnect() = intent {
         val address = accessAddress ?: return@intent
@@ -2183,7 +2184,7 @@ class SessionViewModel(
         pendingAccess = pending
         reduce {
             state.copy(
-                accessAsk = state.accessAsk?.copy(code = com.lumina.ui.components.home.formatFingerprint(pending.fingerprintHex)),
+                accessAsk = state.accessAsk?.copy(code = pending.securityCode),
             )
         }
         val answer = try {

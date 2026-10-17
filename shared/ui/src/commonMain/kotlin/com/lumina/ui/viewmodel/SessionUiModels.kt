@@ -174,7 +174,7 @@ sealed interface SessionSideEffect {
 /** "Ask to connect": what the connect dialog shows while the computer's person decides. */
 data class AccessAskUi(
     val hostName: String,
-    /** The computer's security code, once it identified itself; null while reaching it. */
+    /** Six digits ("123 456") both screens show for this request; null while reaching it. */
     val code: String? = null,
     /** Set when the answer was no, or the computer couldn't be reached. */
     val error: String? = null,
