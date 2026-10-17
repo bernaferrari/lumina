@@ -42,6 +42,28 @@ published or that a release gate passed; see the
 - Chat messages, handoff notes, typed text, smart-card and printer requests and
   TURN credentials no longer appear in logs.
 
+### Security
+
+- Relay signaling roles are enforced. Each relay session has a viewer token and
+  a separate host token that only the host's pending poll receives. Only the
+  viewer may post the offer, only the host the answer, and both are write-once
+  (`409 signal_already_set`).
+- A relay session can have one pending handoff at a time, and a device can have
+  at most 32 open relay sessions (`429 device_session_cap`). The host agent
+  serves the first 128 pending sessions instead of dropping the whole list.
+- Rotating the relay password needs the device owner token
+  (`403 rotation_requires_owner` without it).
+- A few network sources can no longer use up the relay's global request budget:
+  once it is half spent, each source is held to a fair share, so exhausting it
+  takes at least 65 sources.
+- Failed support-code redemptions count as authentication failures and share a
+  relay-wide limit of 60 per minute. Support codes now expire after 10 minutes,
+  and a device keeps at most four live codes.
+- Queued viewers, uncollected promotions, pending handoffs, signaling rooms and
+  SSO state are all evicted or capped.
+- SSO `/v1/auth/sso/verify` requires a single-use nonce from the new
+  `/v1/auth/sso/nonce` endpoint (`400 sso_nonce_required` without one).
+
 ## [0.1.1] - Unreleased
 
 The first public release: an Omarchy (Hyprland) sharing host and native viewers.
