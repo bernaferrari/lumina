@@ -1,0 +1,283 @@
+//! Regression tests for the relay hardening pass: signaling roles, bounded
+//! transfers and pending sessions, owner-only password rotation, global
+//! fair-share admission, support-code guessing limits, bounded ephemeral maps
+//! and the SSO `/verify` nonce.
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use http_body_util::BodyExt;
+use serde_json::Value;
+use tower::ServiceExt;
+
+use lumina_relay::routes::{build_router, test_state};
+
+async fn send(app: &axum::Router, request: Request<Body>) -> (StatusCode, Value) {
+    let response = app.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+async fn post_json(app: &axum::Router, uri: &str, body: Value) -> (StatusCode, Value) {
+    send(
+        app,
+        Request::builder()
+            .method("POST")
+            .uri(uri)
+            .header("content-type", "application/json")
+            .header("host", "relay.test:8080")
+            .body(Body::from(body.to_string()))
+            .unwrap(),
+    )
+    .await
+}
+
+async fn get_json(app: &axum::Router, uri: &str, token: &str) -> (StatusCode, Value) {
+    send(
+        app,
+        Request::builder()
+            .method("GET")
+            .uri(uri)
+            .header("authorization", format!("Bearer {token}"))
+            .header("host", "relay.test:8080")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await
+}
+
+/// Register a device and mark it online. Returns (id, password, token).
+async fn register_online(app: &axum::Router, name: &str) -> (String, String, String) {
+    let (status, json) = post_json(
+        app,
+        "/v1/devices/register",
+        serde_json::json!({ "name": name, "platform": "macos" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "register failed: {json}");
+    let id = json["deviceId"].as_str().unwrap().to_string();
+    let password = json["password"].as_str().unwrap().to_string();
+    let token = json["token"].as_str().unwrap().to_string();
+    let (status, _) = post_json(
+        app,
+        "/v1/devices/heartbeat",
+        serde_json::json!({ "deviceId": id, "token": token }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    (id, password, token)
+}
+
+/// Open a viewer session with the device password. Returns (sessionId, viewer token).
+async fn connect(app: &axum::Router, device_id: &str, password: &str) -> (String, String) {
+    let (status, json) = post_json(
+        app,
+        "/v1/devices/connect",
+        serde_json::json!({ "deviceId": device_id, "password": password }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "connect failed: {json}");
+    (
+        json["sessionId"].as_str().unwrap().to_string(),
+        json["token"].as_str().unwrap().to_string(),
+    )
+}
+
+/// The host-role token the device's pending poll hands out for `session_id`.
+async fn host_token_for(
+    app: &axum::Router,
+    device_id: &str,
+    device_token: &str,
+    session_id: &str,
+) -> String {
+    let (status, json) = get_json(
+        app,
+        &format!("/v1/devices/pending?deviceId={device_id}&all=true"),
+        device_token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "pending failed: {json}");
+    json["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["sessionId"] == session_id)
+        .and_then(|s| s["sessionToken"].as_str())
+        .expect("pending session listed")
+        .to_string()
+}
+
+fn signal(session_id: &str, token: &str, role: &str, sdp: &str) -> Value {
+    serde_json::json!({ "sessionId": session_id, "token": token, "role": role, "sdp": sdp })
+}
+
+// ── A. Signaling roles ──────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn only_the_viewer_offers_only_the_host_answers_and_sdp_is_write_once() {
+    let app = build_router(test_state(), false);
+    let (device_id, password, device_token) = register_online(&app, "roles-host").await;
+    let (session_id, viewer) = connect(&app, &device_id, &password).await;
+    let host = host_token_for(&app, &device_id, &device_token, &session_id).await;
+    assert_ne!(
+        host, viewer,
+        "the pending poll must not leak the viewer token"
+    );
+
+    // The host token cannot write the offer; the viewer token can.
+    let (status, json) = post_json(
+        &app,
+        "/v1/webrtc/signal",
+        signal(&session_id, &host, "offer", "v=0 forged"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(json["code"], "signal_role_forbidden");
+    let offer = signal(&session_id, &viewer, "offer", "v=0 offer");
+    assert_eq!(
+        post_json(&app, "/v1/webrtc/signal", offer.clone()).await.0,
+        StatusCode::OK
+    );
+    // An identical retry is idempotent; a different offer is refused.
+    assert_eq!(
+        post_json(&app, "/v1/webrtc/signal", offer).await.0,
+        StatusCode::OK
+    );
+    let (status, json) = post_json(
+        &app,
+        "/v1/webrtc/signal",
+        signal(&session_id, &viewer, "offer", "v=0 replaced"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(json["code"], "signal_already_set");
+
+    // The viewer token cannot write the answer; the host token can, once.
+    let (status, json) = post_json(
+        &app,
+        "/v1/webrtc/signal",
+        signal(&session_id, &viewer, "answer", "v=0 forged"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(json["code"], "signal_role_forbidden");
+    assert_eq!(
+        post_json(
+            &app,
+            "/v1/webrtc/signal",
+            signal(&session_id, &host, "answer", "v=0 answer")
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        post_json(
+            &app,
+            "/v1/webrtc/signal",
+            signal(&session_id, &host, "answer", "v=0 second")
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+
+    // Both sides read what the other wrote.
+    let (status, json) = get_json(
+        &app,
+        &format!("/v1/webrtc/signal?sessionId={session_id}&role=offer"),
+        &host,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json["sdp"], "v=0 offer");
+    let (status, json) = get_json(
+        &app,
+        &format!("/v1/webrtc/signal?sessionId={session_id}&role=answer"),
+        &viewer,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json["sdp"], "v=0 answer");
+
+    // Unknown roles are a clear client error, not a silent no-op.
+    let (status, json) = post_json(
+        &app,
+        "/v1/webrtc/signal",
+        signal(&session_id, &viewer, "renegotiate", "v=0"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(json["code"], "signal_role_unknown");
+}
+
+#[tokio::test]
+async fn host_token_may_close_but_not_transfer_the_session() {
+    let app = build_router(test_state(), false);
+    let (device_id, password, device_token) = register_online(&app, "close-host").await;
+    let (target_id, _, _) = register_online(&app, "target").await;
+    let (session_id, _viewer) = connect(&app, &device_id, &password).await;
+    let host = host_token_for(&app, &device_id, &device_token, &session_id).await;
+
+    let (status, json) = post_json(
+        &app,
+        &format!("/v1/sessions/{session_id}/transfer"),
+        serde_json::json!({ "token": host, "targetDeviceId": target_id }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(json["code"], "transfer_role_forbidden");
+
+    // The browser host retires rooms with the token it was handed.
+    let (status, _) = post_json(
+        &app,
+        &format!("/v1/sessions/{session_id}/close"),
+        serde_json::json!({ "token": host }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn pre_role_ledger_rows_get_a_distinct_host_token_after_restart() {
+    use lumina_relay::util::{hydrate_open_sessions, now_epoch};
+
+    let state = test_state();
+    let app = build_router(state.clone(), false);
+    let (device_id, _password, device_token) = register_online(&app, "legacy-host").await;
+    // A row written by a relay that predates host tokens.
+    state
+        .store
+        .insert_session("legacy", &device_id, "legacy-viewer", "WEBRTC", now_epoch())
+        .unwrap();
+    assert_eq!(hydrate_open_sessions(&state).unwrap(), 1);
+    let host = host_token_for(&app, &device_id, &device_token, "legacy").await;
+    assert_ne!(host, "legacy-viewer");
+    assert!(!host.is_empty());
+    // The minted token is durable and authorizes the host side only.
+    let row = state.store.get_session("legacy").unwrap().unwrap();
+    assert_eq!(row.host_token, host);
+    assert_eq!(
+        post_json(
+            &app,
+            "/v1/webrtc/signal",
+            signal("legacy", "legacy-viewer", "answer", "v=0")
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        post_json(
+            &app,
+            "/v1/webrtc/signal",
+            signal("legacy", &host, "answer", "v=0")
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+}

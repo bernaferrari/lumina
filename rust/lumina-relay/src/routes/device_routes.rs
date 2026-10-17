@@ -16,8 +16,8 @@ use crate::sso::{groups_allow_access, OidcClaims};
 use crate::state::{
     AppState, AuthQuery, ConnectDeviceRequest, DeviceListItem, DeviceRecord, HeartbeatRequest,
     PendingQuery, QueueQuery, QueuedViewer, RegisterDeviceRequest, RegisterHostRequest,
-    ESTIMATED_WAIT_PER_VIEWER_SEC, RATE_MAX_CONNECT, RATE_MAX_DEFAULT, RATE_MAX_REGISTER,
-    RATE_REGISTER_WINDOW,
+    SessionCredentials, ESTIMATED_WAIT_PER_VIEWER_SEC, RATE_MAX_CONNECT, RATE_MAX_DEFAULT,
+    RATE_MAX_REGISTER, RATE_REGISTER_WINDOW,
 };
 use crate::store::{NewDeviceOutcome, ReregisterResult};
 use crate::util::{
@@ -316,7 +316,7 @@ pub(in crate::routes) async fn connect_device(
     // maps stay atomic either way.
     let wants_queue = body.queue && state.max_queue_size > 0;
     let session_id = uuid::Uuid::new_v4().to_string();
-    let token = uuid::Uuid::new_v4().to_string();
+    let credentials = SessionCredentials::mint();
     let agreed = body
         .transport
         .clone()
@@ -369,7 +369,7 @@ pub(in crate::routes) async fn connect_device(
                 &mut e,
                 &session_id,
                 &device.id,
-                &token,
+                &credentials,
                 &agreed,
                 now_epoch(),
             );
@@ -435,7 +435,9 @@ pub(in crate::routes) async fn connect_device(
     } else {
         None
     };
-    try_or_respond!(persist_session(&state, &session_id, &device.id, &token, &agreed, &ip).await);
+    try_or_respond!(
+        persist_session(&state, &session_id, &device.id, &credentials, &agreed, &ip).await
+    );
     let relay_endpoint = relay_endpoint(&headers, peer.0, &state.public_scheme);
     let ice = ice_servers_for_user(&session_id);
     let turn_expiry = ice.iter().find_map(|entry| {
@@ -447,7 +449,7 @@ pub(in crate::routes) async fn connect_device(
     });
     let mut body = json!({
         "sessionId": session_id,
-        "token": token,
+        "token": credentials.viewer,
         "relayEndpoint": relay_endpoint,
         "hostCertB64": device.host_cert_b64,
         "iceServers": ice,
@@ -588,7 +590,8 @@ pub(in crate::routes) async fn pending_session(
     }
 
     if query.all {
-        // Every pending session owned by this device, paired with its token.
+        // Every pending session owned by this device, paired with its
+        // host-role token (the viewer token never leaves the connect reply).
         // Read under one lock, collect the ids+tokens, then build payloads
         // (which themselves take a transport read lock) outside it.
         let entries: Vec<(String, String)> = {
@@ -601,7 +604,11 @@ pub(in crate::routes) async fn pending_session(
                 .collect();
             session_ids
                 .into_iter()
-                .filter_map(|sid| e.session_tokens.get(&sid).map(|tok| (sid, tok.clone())))
+                .filter_map(|sid| {
+                    e.session_host_tokens
+                        .get(&sid)
+                        .map(|tok| (sid, tok.clone()))
+                })
                 .collect()
         };
         let sessions: Vec<Value> = entries
@@ -633,7 +640,7 @@ pub(in crate::routes) async fn pending_session(
     let Some(session_token) = state
         .ephemeral
         .read()
-        .session_tokens
+        .session_host_tokens
         .get(&session_id)
         .cloned()
     else {

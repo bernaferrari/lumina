@@ -36,11 +36,11 @@ use crate::auth::PasswordWorkError;
 use crate::rate_limit::RateLimiter;
 use crate::sso_store::SsoStore;
 use crate::state::{
-    AppState, RelayEphemeralState, MAX_QUEUE_SIZE_DEFAULT, RATE_MAX_AUTH_FAILURES, RATE_WINDOW,
-    UNUSED_DEVICE_TTL_SEC_DEFAULT,
+    AppState, RelayEphemeralState, SessionRole, MAX_QUEUE_SIZE_DEFAULT, RATE_MAX_AUTH_FAILURES,
+    RATE_WINDOW, UNUSED_DEVICE_TTL_SEC_DEFAULT,
 };
 use crate::store::{RegistrationLimits, RelayStore, StoreError};
-use crate::util::validate_session_token;
+use crate::util::validate_session_role;
 
 /// The one Content-Security-Policy for the browser viewer (`app/web`).
 ///
@@ -158,12 +158,26 @@ pub(in crate::routes) async fn check_session_token(
     session_id: &str,
     token: &str,
 ) -> Result<bool, Response> {
+    Ok(check_session_role(state, ip, session_id, token)
+        .await?
+        .is_some())
+}
+
+/// [`check_session_token`] that also reports which side of the session
+/// (viewer or host) the token belongs to. `Ok(None)` for a bad token.
+#[allow(clippy::result_large_err)] // axum responses are the natural refusal type here.
+pub(in crate::routes) async fn check_session_role(
+    state: &AppState,
+    ip: &str,
+    session_id: &str,
+    token: &str,
+) -> Result<Option<SessionRole>, Response> {
     refuse_exhausted_auth(state, ip)?;
-    match validate_session_token(state, session_id, token).await {
-        Ok(true) => Ok(true),
-        Ok(false) => {
+    match validate_session_role(state, session_id, token).await {
+        Ok(Some(role)) => Ok(Some(role)),
+        Ok(None) => {
             record_auth_failure(state, ip);
-            Ok(false)
+            Ok(None)
         }
         Err(error) => Err(error.into_response()),
     }

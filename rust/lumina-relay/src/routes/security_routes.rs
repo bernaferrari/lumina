@@ -9,9 +9,9 @@ use serde_json::json;
 
 use crate::auth::{generate_support_code, generate_totp_secret, totp_provisioning_url};
 use crate::state::{
-    AppState, MagicLinkRequestBody, SupportCodeConnectRequest, SupportCodeCreateRequest,
-    TwoFaActionRequest, TwoFaSetupResponse, RATE_MAX_CONNECT, RATE_MAX_DEFAULT,
-    SUPPORT_CODE_TTL_SEC,
+    AppState, MagicLinkRequestBody, SessionCredentials, SupportCodeConnectRequest,
+    SupportCodeCreateRequest, TwoFaActionRequest, TwoFaSetupResponse, RATE_MAX_CONNECT,
+    RATE_MAX_DEFAULT, SUPPORT_CODE_TTL_SEC,
 };
 use crate::store::StoreError;
 use crate::util::{
@@ -124,7 +124,7 @@ pub(in crate::routes) async fn connect_support_code(
             .into_response();
     }
     let session_id = uuid::Uuid::new_v4().to_string();
-    let token = uuid::Uuid::new_v4().to_string();
+    let credentials = SessionCredentials::mint();
     // 32 random bytes, standard base64 — matches password_video_key IKM shape.
     let session_secret = {
         use rand::RngExt;
@@ -138,21 +138,23 @@ pub(in crate::routes) async fn connect_support_code(
             &mut e,
             &session_id,
             &device.id,
-            &token,
+            &credentials,
             "WEBRTC",
             now_epoch(),
         );
         e.session_e2ee_secrets
             .insert(session_id.clone(), session_secret.clone());
     }
-    try_or_respond!(persist_session(&state, &session_id, &device.id, &token, "WEBRTC", &ip).await);
+    try_or_respond!(
+        persist_session(&state, &session_id, &device.id, &credentials, "WEBRTC", &ip).await
+    );
     let relay_endpoint = relay_endpoint(&headers, peer.0, &state.public_scheme);
     (
         StatusCode::OK,
         Json(json!({
             "deviceId": device.id,
             "sessionId": session_id,
-            "token": token,
+            "token": credentials.viewer,
             "relayEndpoint": relay_endpoint,
             "hostCertB64": device.host_cert_b64,
             "iceServers": ice_servers_for_user(&session_id),

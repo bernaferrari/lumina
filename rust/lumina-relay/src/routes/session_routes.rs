@@ -9,8 +9,8 @@ use serde_json::{json, Value};
 use crate::auth::verify_password_off_thread;
 use crate::state::{
     AppState, CloseSessionRequest, CreateSessionRequest, HistoryQuery, NotesUpdateRequest,
-    TransferActionRequest, TransferIncomingQuery, TransferRequest, TransferSessionRequest,
-    RATE_MAX_CONNECT, RATE_MAX_DEFAULT, SESSION_HISTORY_DEFAULT_LIMIT,
+    SessionCredentials, SessionRole, TransferActionRequest, TransferIncomingQuery, TransferRequest,
+    TransferSessionRequest, RATE_MAX_CONNECT, RATE_MAX_DEFAULT, SESSION_HISTORY_DEFAULT_LIMIT,
 };
 use crate::store::TransferRecord;
 use crate::util::{
@@ -20,7 +20,7 @@ use crate::util::{
 };
 
 use super::{
-    check_session_token, db, record_auth_failure, refuse_exhausted_auth, try_or_respond, PeerAddr,
+    check_session_role, db, record_auth_failure, refuse_exhausted_auth, try_or_respond, PeerAddr,
 };
 
 /// `POST /v1/sessions` — **deprecated** alias for opening a viewer session.
@@ -74,22 +74,24 @@ pub(in crate::routes) async fn create_session(
             .into_response();
     }
     let session_id = uuid::Uuid::new_v4().to_string();
-    let token = uuid::Uuid::new_v4().to_string();
+    let credentials = SessionCredentials::mint();
     reserve_session(
         &mut state.ephemeral.write(),
         &session_id,
         &device.id,
-        &token,
+        &credentials,
         "WEBRTC",
         now_epoch(),
     );
-    try_or_respond!(persist_session(&state, &session_id, &device.id, &token, "WEBRTC", &ip).await);
+    try_or_respond!(
+        persist_session(&state, &session_id, &device.id, &credentials, "WEBRTC", &ip).await
+    );
     let relay_endpoint = relay_endpoint(&headers, peer.0, &state.public_scheme);
     (
         StatusCode::OK,
         Json(json!({
             "sessionId": session_id,
-            "token": token,
+            "token": credentials.viewer,
             "relayEndpoint": relay_endpoint,
             "hostCertB64": device.host_cert_b64,
             "iceServers": ice_servers_for_user(&session_id),
@@ -313,17 +315,31 @@ pub(in crate::routes) async fn transfer_session(
     if rate_limited(&state, &ip, RATE_MAX_DEFAULT) {
         return super::too_many_requests();
     }
-    // Auth: the caller must hold the bearer token for the session being transferred.
-    let authorized = match check_session_token(&state, &ip, &id, body.token.trim()).await {
-        Ok(authorized) => authorized,
+    // Auth: the caller must hold the *viewer* token for the session being
+    // transferred. The host-role token cannot hand its own session away.
+    let role = match check_session_role(&state, &ip, &id, body.token.trim()).await {
+        Ok(role) => role,
         Err(refusal) => return refusal,
     };
-    if !authorized {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(json!({ "error": "invalid session token" })),
-        )
-            .into_response();
+    match role {
+        Some(SessionRole::Viewer) => {}
+        Some(SessionRole::Host) => {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(json!({
+                    "error": "only the session's viewer may transfer it",
+                    "code": "transfer_role_forbidden",
+                })),
+            )
+                .into_response();
+        }
+        None => {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({ "error": "invalid session token" })),
+            )
+                .into_response();
+        }
     }
     // Resolve the host device the session is bound to (the controlled machine).
     let host_device_id = state.ephemeral.read().sessions.get(&id).cloned();
@@ -355,7 +371,7 @@ pub(in crate::routes) async fn transfer_session(
     let now = now_epoch();
     let transfer_id = uuid::Uuid::new_v4().to_string();
     let new_session_id = uuid::Uuid::new_v4().to_string();
-    let new_token = uuid::Uuid::new_v4().to_string();
+    let new_credentials = SessionCredentials::mint();
     let agreed = state
         .ephemeral
         .read()
@@ -369,7 +385,7 @@ pub(in crate::routes) async fn transfer_session(
             &mut e,
             &new_session_id,
             &host_device_id,
-            &new_token,
+            &new_credentials,
             &agreed,
             now,
         );
@@ -383,7 +399,7 @@ pub(in crate::routes) async fn transfer_session(
                 message: body.message.clone(),
                 created_at: now,
                 new_session_id: new_session_id.clone(),
-                new_session_token: Some(new_token.clone()),
+                new_session_token: Some(new_credentials.viewer.clone()),
             },
         );
     }
@@ -396,13 +412,13 @@ pub(in crate::routes) async fn transfer_session(
         status: "pending".to_owned(),
         created_at: now,
         new_session_id: new_session_id.clone(),
-        new_session_token: new_token.clone(),
+        new_session_token: new_credentials.viewer.clone(),
     };
     let persisted = match persist_session(
         &state,
         &new_session_id,
         &host_device_id,
-        &new_token,
+        &new_credentials,
         &agreed,
         &ip,
     )
@@ -443,7 +459,7 @@ pub(in crate::routes) async fn transfer_session(
             "status": "pending",
             "sessionId": id,
             "newSessionId": new_session_id,
-            "newSessionToken": new_token,
+            "newSessionToken": new_credentials.viewer,
             "targetDeviceId": body.target_device_id,
         })),
     )

@@ -6,7 +6,12 @@ use super::*;
 pub struct SessionRecord {
     pub session_id: String,
     pub device_id: String,
+    /// Viewer-role session token (returned by connect / support-connect).
     pub token: String,
+    /// Host-role session token (returned only by the device-authenticated
+    /// pending poll). Empty for rows written before roles were enforced; the
+    /// relay mints one on first use (see [`RelayStore::ensure_session_host_token`]).
+    pub host_token: String,
     pub transport: String,
     pub started_at: f64,
     pub ended_at: Option<f64>,
@@ -77,6 +82,7 @@ pub(super) fn row_to_session(
         transport: row.get(3)?,
         started_at: row.get(4)?,
         ended_at: row.get(5)?,
+        host_token: decode_secret(row, 6, secrets)?,
     })
 }
 
@@ -99,8 +105,10 @@ pub(super) fn row_to_log(row: &Row<'_>) -> rusqlite::Result<SessionLogEntry> {
 impl RelayStore {
     // --- sessions (durable ledger) -----------------------------------------
 
-    /// Insert (or refresh) a session row. On conflict the token is updated and
-    /// any prior `ended_at` is cleared, but `started_at`/`device_id` are kept.
+    /// Insert (or refresh) a session row without a host-role token. On
+    /// conflict the token is updated and any prior `ended_at` is cleared, but
+    /// `started_at`/`device_id` are kept. Rows written this way (tests,
+    /// pre-role ledgers) get a host token minted on first use.
     pub fn insert_session(
         &self,
         session_id: &str,
@@ -124,26 +132,32 @@ impl RelayStore {
 
     /// Open a session durably: the ledger row and its session-history entry
     /// are written in one transaction, so either both exist or neither does.
+    /// `token` is the viewer-role token, `host_token` the host-role token.
+    #[allow(clippy::too_many_arguments)]
     pub fn insert_session_with_log(
         &self,
         session_id: &str,
         device_id: &str,
         token: &str,
+        host_token: &str,
         transport: &str,
         started_at: f64,
         entry: &SessionLogEntry,
     ) -> StoreResult<()> {
         let token = self.secrets.seal(token)?;
+        let host_token = self.secrets.seal(host_token)?;
         let tags = serde_json::to_string(&entry.tags).map_err(anyhow::Error::from)?;
         let mut conn = self.conn.lock()?;
         let tx = conn.transaction()?;
         tx.execute(
-            "INSERT INTO sessions (session_id, device_id, token, transport, started_at, ended_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, NULL)
+            "INSERT INTO sessions
+                 (session_id, device_id, token, transport, started_at, ended_at, host_token)
+             VALUES (?1, ?2, ?3, ?4, ?5, NULL, ?6)
              ON CONFLICT(session_id) DO UPDATE SET
                  token = excluded.token,
+                 host_token = excluded.host_token,
                  ended_at = NULL",
-            params![session_id, device_id, token, transport, started_at],
+            params![session_id, device_id, token, transport, started_at, host_token],
         )?;
         insert_log_row(&tx, entry, &tags)?;
         tx.commit()?;
@@ -154,7 +168,7 @@ impl RelayStore {
         let conn = self.conn.lock()?;
         Ok(conn
             .query_row(
-                "SELECT session_id, device_id, token, transport, started_at, ended_at
+                "SELECT session_id, device_id, token, transport, started_at, ended_at, host_token
                  FROM sessions WHERE session_id = ?1",
                 params![session_id],
                 |row| row_to_session(row, &self.secrets),
@@ -167,11 +181,38 @@ impl RelayStore {
     pub fn list_open_sessions(&self) -> StoreResult<Vec<SessionRecord>> {
         let conn = self.conn.lock()?;
         let mut stmt = conn.prepare(
-            "SELECT session_id, device_id, token, transport, started_at, ended_at
+            "SELECT session_id, device_id, token, transport, started_at, ended_at, host_token
              FROM sessions WHERE ended_at IS NULL",
         )?;
         let rows = stmt.query_map([], |row| row_to_session(row, &self.secrets))?;
         collect_decodable(rows, "session")
+    }
+
+    /// Give a pre-role session row a host-role token. Writes `candidate` only
+    /// when the row has none yet and returns whichever token the row holds
+    /// afterwards, so concurrent callers agree on one token. `None` when the
+    /// session row does not exist.
+    pub fn ensure_session_host_token(
+        &self,
+        session_id: &str,
+        candidate: &str,
+    ) -> StoreResult<Option<String>> {
+        let sealed = self.secrets.seal(candidate)?;
+        let conn = self.conn.lock()?;
+        conn.execute(
+            "UPDATE sessions SET host_token = ?2 WHERE session_id = ?1 AND host_token = ''",
+            params![session_id, sealed],
+        )?;
+        let stored: Option<String> = conn
+            .query_row(
+                "SELECT host_token FROM sessions WHERE session_id = ?1",
+                params![session_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        stored
+            .map(|value| self.secrets.open(&value).map_err(StoreError::internal))
+            .transpose()
     }
 
     /// Stamp `ended_at` on a still-open session row (idempotent).

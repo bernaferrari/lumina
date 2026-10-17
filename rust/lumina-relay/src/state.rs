@@ -111,9 +111,13 @@ impl AppState {
 pub struct RelayEphemeralState {
     /// Live session_id -> owning device id (ephemeral hot index).
     pub sessions: HashMap<String, String>,
-    /// session_id -> bearer token used to authorize signal/heartbeat traffic
-    /// (auth cache; stays in memory).
+    /// session_id -> viewer-role bearer token (the token `connect` and
+    /// `support-connect` return). Auth cache; the ledger is durable.
     pub session_tokens: HashMap<String, String>,
+    /// session_id -> host-role bearer token. Handed out only by the
+    /// device-authenticated `GET /v1/devices/pending` poll, so only the host
+    /// may post the SDP answer and host ICE candidates.
+    pub session_host_tokens: HashMap<String, String>,
     /// session_id -> last activity epoch-seconds (drives eviction).
     pub session_activity: HashMap<String, f64>,
     /// session_id -> creation epoch-seconds. Anchors the ghost rules: an
@@ -140,6 +144,46 @@ pub struct RelayEphemeralState {
     /// accept/decline. Drives the relay-side coordination of session transfers
     /// without disconnecting the host; also persisted in the durable ledger.
     pub pending_transfers: HashMap<String, TransferRequest>,
+}
+
+/// Which side of a relay session a session bearer token belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionRole {
+    /// The connecting viewer (offerer). Holds the token returned by
+    /// `/v1/devices/connect`, `/v1/devices/support-connect` and friends.
+    Viewer,
+    /// The host device (answerer). Holds the token returned by the
+    /// device-authenticated pending poll.
+    Host,
+}
+
+impl SessionRole {
+    /// The wire name stamped onto ICE entries (`"viewer"` / `"host"`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Viewer => "viewer",
+            Self::Host => "host",
+        }
+    }
+}
+
+/// The two bearer tokens minted for every relay session.
+#[derive(Clone, Debug)]
+pub struct SessionCredentials {
+    /// Viewer-role token, returned to whoever opened the session.
+    pub viewer: String,
+    /// Host-role token, returned only to the host device's pending poll.
+    pub host: String,
+}
+
+impl SessionCredentials {
+    /// Two independent random UUIDv4 tokens.
+    pub fn mint() -> Self {
+        Self {
+            viewer: uuid::Uuid::new_v4().to_string(),
+            host: uuid::Uuid::new_v4().to_string(),
+        }
+    }
 }
 
 /// An in-flight session transfer (handoff) coordinated by the relay. Mirrored

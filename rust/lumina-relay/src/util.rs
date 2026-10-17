@@ -12,9 +12,9 @@ use serde_json::{json, Value};
 
 use crate::rate_limit::{canonical_ip, SourceKey};
 use crate::state::{
-    AppState, PromotedSession, RelayEphemeralState, SessionLogEntry, ONLINE_TIMEOUT_SEC,
-    RATE_WINDOW, SESSION_UNSIGNALED_EVICTION_SEC, SESSION_UNSIGNALED_TOUCH_GRACE_SEC,
-    WEBRTC_SIGNAL_TTL_SEC,
+    AppState, PromotedSession, RelayEphemeralState, SessionCredentials, SessionLogEntry,
+    SessionRole, ONLINE_TIMEOUT_SEC, RATE_WINDOW, SESSION_UNSIGNALED_EVICTION_SEC,
+    SESSION_UNSIGNALED_TOUCH_GRACE_SEC, WEBRTC_SIGNAL_TTL_SEC,
 };
 use crate::store::StoreResult;
 
@@ -290,7 +290,7 @@ pub fn touch_session_unless_ghost(state: &AppState, session_id: &str) -> bool {
 
 /// Outcome of the in-memory half of a session-token check.
 enum CachedToken {
-    Valid,
+    Valid(SessionRole),
     Invalid,
     Unknown,
 }
@@ -298,50 +298,93 @@ enum CachedToken {
 fn check_cached_token(state: &AppState, session_id: &str, token: &str) -> CachedToken {
     // Read lock only: a wrong or unknown token must never take the write lock.
     let e = state.ephemeral.read();
-    match e.session_tokens.get(session_id) {
-        Some(expected) if constant_time_eq(expected.as_bytes(), token.as_bytes()) => {
-            CachedToken::Valid
-        }
-        Some(_) => CachedToken::Invalid,
-        None => CachedToken::Unknown,
+    let viewer = e.session_tokens.get(session_id);
+    let host = e.session_host_tokens.get(session_id);
+    if viewer.is_none() && host.is_none() {
+        return CachedToken::Unknown;
+    }
+    // Compare against both so the timing does not reveal which one matched.
+    let viewer_ok = viewer.is_some_and(|t| constant_time_eq(t.as_bytes(), token.as_bytes()));
+    let host_ok = host.is_some_and(|t| constant_time_eq(t.as_bytes(), token.as_bytes()));
+    match (viewer_ok, host_ok) {
+        (true, false) => CachedToken::Valid(SessionRole::Viewer),
+        (false, true) => CachedToken::Valid(SessionRole::Host),
+        // A session cached without its host token falls back to the durable
+        // ledger, which mints one for pre-role rows.
+        (false, false) if host.is_none() => CachedToken::Unknown,
+        _ => CachedToken::Invalid,
     }
 }
 
-/// Validate a session bearer token.
+/// Validate a session bearer token of either role.
 ///
-/// Fast path: the in-memory auth cache, checked under a *read* lock; the write
-/// lock is taken only after the token matched, to refresh activity. A session
-/// that is cached with a different token is rejected without touching SQLite.
-/// Slow path (cache miss, e.g. after a restart): the durable ledger, read on
-/// the blocking pool; on success the ephemeral maps are re-populated so later
-/// signal polls stay hot.
+/// See [`validate_session_role`]; this is the role-agnostic form used by the
+/// endpoints both sides may call (signal reads, ICE servers, close, status).
 pub async fn validate_session_token(
     state: &AppState,
     session_id: &str,
     token: &str,
 ) -> StoreResult<bool> {
+    Ok(validate_session_role(state, session_id, token)
+        .await?
+        .is_some())
+}
+
+/// Validate a session bearer token and report which side holds it.
+///
+/// Every session has two tokens: the viewer token (returned to whoever opened
+/// the session) and the host token (returned only to the host device's
+/// authenticated pending poll). Fast path: the in-memory auth cache, checked
+/// under a *read* lock; the write lock is taken only after a token matched, to
+/// refresh activity. A session that is cached with different tokens is
+/// rejected without touching SQLite. Slow path (cache miss, e.g. after a
+/// restart): the durable ledger, read on the blocking pool; on success the
+/// ephemeral maps are re-populated so later signal polls stay hot. A ledger
+/// row that predates host tokens gets one minted here.
+pub async fn validate_session_role(
+    state: &AppState,
+    session_id: &str,
+    token: &str,
+) -> StoreResult<Option<SessionRole>> {
     if session_id.is_empty() || token.is_empty() {
-        return Ok(false);
+        return Ok(None);
     }
     match check_cached_token(state, session_id, token) {
-        CachedToken::Valid => {
+        CachedToken::Valid(role) => {
             state
                 .ephemeral
                 .write()
                 .session_activity
                 .insert(session_id.to_string(), now_epoch());
-            return Ok(true);
+            return Ok(Some(role));
         }
-        CachedToken::Invalid => return Ok(false),
+        CachedToken::Invalid => return Ok(None),
         CachedToken::Unknown => {}
     }
     let sid = session_id.to_string();
-    let Some(row) = state.db(move |s| s.store.get_session(&sid)).await? else {
-        return Ok(false);
+    let Some(mut row) = state.db(move |s| s.store.get_session(&sid)).await? else {
+        return Ok(None);
     };
-    if row.ended_at.is_some() || !constant_time_eq(row.token.as_bytes(), token.as_bytes()) {
-        return Ok(false);
+    if row.ended_at.is_some() {
+        return Ok(None);
     }
+    if row.host_token.is_empty() {
+        let (sid, candidate) = (session_id.to_string(), uuid::Uuid::new_v4().to_string());
+        match state
+            .db(move |s| s.store.ensure_session_host_token(&sid, &candidate))
+            .await?
+        {
+            Some(host_token) => row.host_token = host_token,
+            None => return Ok(None),
+        }
+    }
+    let viewer_ok = constant_time_eq(row.token.as_bytes(), token.as_bytes());
+    let host_ok = constant_time_eq(row.host_token.as_bytes(), token.as_bytes());
+    let role = match (viewer_ok, host_ok) {
+        (true, false) => SessionRole::Viewer,
+        (false, true) => SessionRole::Host,
+        _ => return Ok(None),
+    };
     let now = now_epoch();
     let mut e = state.ephemeral.write();
     e.sessions
@@ -350,10 +393,12 @@ pub async fn validate_session_token(
         .insert(session_id.to_string(), row.started_at.max(0.0).min(now));
     e.session_tokens
         .insert(session_id.to_string(), row.token.clone());
+    e.session_host_tokens
+        .insert(session_id.to_string(), row.host_token.clone());
     e.session_transports
         .insert(session_id.to_string(), row.transport.clone());
     e.session_activity.insert(session_id.to_string(), now);
-    Ok(true)
+    Ok(Some(role))
 }
 
 /// Shared secret for coturn TURN REST (HMAC-SHA1). Prefer `TURN_SECRET`, fall
@@ -503,7 +548,7 @@ pub fn reserve_session(
     e: &mut RelayEphemeralState,
     session_id: &str,
     device_id: &str,
-    token: &str,
+    credentials: &SessionCredentials,
     transport: &str,
     now: f64,
 ) {
@@ -512,7 +557,9 @@ pub fn reserve_session(
     e.sessions
         .insert(session_id.to_string(), device_id.to_string());
     e.session_tokens
-        .insert(session_id.to_string(), token.to_string());
+        .insert(session_id.to_string(), credentials.viewer.clone());
+    e.session_host_tokens
+        .insert(session_id.to_string(), credentials.host.clone());
     e.session_activity.insert(session_id.to_string(), now);
     e.session_created.insert(session_id.to_string(), now);
 }
@@ -521,6 +568,7 @@ pub fn reserve_session(
 pub fn forget_session(e: &mut RelayEphemeralState, session_id: &str) {
     e.sessions.remove(session_id);
     e.session_tokens.remove(session_id);
+    e.session_host_tokens.remove(session_id);
     e.session_transports.remove(session_id);
     e.session_activity.remove(session_id);
     e.session_created.remove(session_id);
@@ -537,7 +585,7 @@ pub async fn persist_session(
     state: &AppState,
     session_id: &str,
     device_id: &str,
-    token: &str,
+    credentials: &SessionCredentials,
     transport: &str,
     viewer_ip: &str,
 ) -> StoreResult<()> {
@@ -553,16 +601,23 @@ pub async fn persist_session(
         notes: String::new(),
         tags: Vec::new(),
     };
-    let (sid, did, tok, transport) = (
+    let (sid, did, creds, transport) = (
         session_id.to_string(),
         device_id.to_string(),
-        token.to_string(),
+        credentials.clone(),
         transport.to_string(),
     );
     let written = state
         .db(move |s| {
-            s.store
-                .insert_session_with_log(&sid, &did, &tok, &transport, now, &entry)
+            s.store.insert_session_with_log(
+                &sid,
+                &did,
+                &creds.viewer,
+                &creds.host,
+                &transport,
+                now,
+                &entry,
+            )
         })
         .await;
     if let Err(error) = &written {
@@ -579,14 +634,27 @@ pub async fn persist_session(
 /// viewer loses signal/heartbeat auth until they reconnect. Signaling rooms and
 /// rate buckets intentionally stay empty (they are not durable).
 pub fn hydrate_open_sessions(state: &AppState) -> StoreResult<usize> {
-    let open = state.store.list_open_sessions()?;
+    let mut open = state.store.list_open_sessions()?;
     if open.is_empty() {
         return Ok(0);
+    }
+    // Rows written before signaling roles have no host token: mint one now
+    // so the host's next pending poll receives a host-role credential.
+    for row in open.iter_mut().filter(|row| row.host_token.is_empty()) {
+        let candidate = uuid::Uuid::new_v4().to_string();
+        if let Some(host_token) = state
+            .store
+            .ensure_session_host_token(&row.session_id, &candidate)?
+        {
+            row.host_token = host_token;
+        }
     }
     let now = now_epoch();
     let mut e = state.ephemeral.write();
     let mut n = 0usize;
     for row in open {
+        e.session_host_tokens
+            .insert(row.session_id.clone(), row.host_token.clone());
         e.sessions
             .insert(row.session_id.clone(), row.device_id.clone());
         e.session_created
@@ -735,7 +803,7 @@ pub fn promote_queued_viewer(state: &AppState, device_id: &str) -> StoreResult<(
         viewer.transport.clone()
     };
     let session_id = uuid::Uuid::new_v4().to_string();
-    let token = uuid::Uuid::new_v4().to_string();
+    let credentials = SessionCredentials::mint();
     let entry = SessionLogEntry {
         timestamp: now,
         device_id: device_id.to_string(),
@@ -747,11 +815,15 @@ pub fn promote_queued_viewer(state: &AppState, device_id: &str) -> StoreResult<(
         notes: String::new(),
         tags: Vec::new(),
     };
-    if let Err(error) =
-        state
-            .store
-            .insert_session_with_log(&session_id, device_id, &token, &transport, now, &entry)
-    {
+    if let Err(error) = state.store.insert_session_with_log(
+        &session_id,
+        device_id,
+        &credentials.viewer,
+        &credentials.host,
+        &transport,
+        now,
+        &entry,
+    ) {
         state
             .ephemeral
             .write()
@@ -764,12 +836,19 @@ pub fn promote_queued_viewer(state: &AppState, device_id: &str) -> StoreResult<(
     let viewer_id = viewer.viewer_id.clone();
     {
         let mut e = state.ephemeral.write();
-        reserve_session(&mut e, &session_id, device_id, &token, &transport, now);
+        reserve_session(
+            &mut e,
+            &session_id,
+            device_id,
+            &credentials,
+            &transport,
+            now,
+        );
         e.promoted_viewers.insert(
             viewer_id.clone(),
             PromotedSession {
                 session_id,
-                token,
+                token: credentials.viewer,
                 viewer_token: viewer.token,
             },
         );
