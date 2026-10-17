@@ -57,11 +57,11 @@ struct NativeNavigationRoot: View {
                     }
                 }
                 .navigationDestination(for: LuminaNavigator.Page.self) { page in
-                    // Laid out below the navigation bar, so no page content can sit under the
-                    // Liquid Glass. The bottom stays edge to edge: Compose pads the home
-                    // indicator and the keyboard itself.
+                    // Edge to edge, so the theme background runs under the Liquid Glass bar.
+                    // Compose pads content by the view's safe area, which includes the bar,
+                    // the home indicator and the keyboard.
                     PageView(route: page.route, navigator: navigator)
-                        .ignoresSafeArea(edges: .bottom)
+                        .ignoresSafeArea()
                         .navigationTitle(MainViewControllerKt.pageTitle(route: page.route))
                         .toolbarTitleDisplayMode(.inline)
                 }
