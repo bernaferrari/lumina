@@ -303,3 +303,43 @@ async fn e2e_relay_device_pipeline() {
 
     relay.shutdown().await;
 }
+
+/// Without TLS the binary must refuse a public bind unless the operator
+/// explicitly opts into plain HTTP; it must fail before opening any state.
+#[tokio::test]
+async fn e2e_relay_refuses_plain_http_on_public_interfaces() {
+    let bin = std::env::var("CARGO_BIN_EXE_lumina-relay")
+        .expect("CARGO_BIN_EXE_lumina-relay is set for integration tests");
+    let dir = std::env::temp_dir().join(format!(
+        "lumina-relay-e2e-policy-{}-{}",
+        std::process::id(),
+        free_port()
+    ));
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    let output = Command::new(&bin)
+        .env("RELAY_BIND_IP", "0.0.0.0")
+        .env("RELAY_PORT", free_port().to_string())
+        .env("RELAY_DB_FILE", dir.join("relay.db"))
+        .env("RELAY_DEVICES_FILE", dir.join("devices.json"))
+        .env_remove("RELAY_TLS_CERT")
+        .env_remove("RELAY_TLS_KEY")
+        .env_remove("RELAY_INSECURE_HTTP")
+        .stdin(Stdio::null())
+        .kill_on_drop(true)
+        .output();
+    let output = tokio::time::timeout(Duration::from_secs(20), output)
+        .await
+        .expect("relay must exit promptly")
+        .expect("run lumina-relay");
+    assert!(!output.status.success(), "public plain-HTTP bind must fail");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("--insecure-http"),
+        "error must explain the opt-in, got: {stderr}"
+    );
+    assert!(
+        !dir.join("relay.db").exists(),
+        "a refused configuration must not create state"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}

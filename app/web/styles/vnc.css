@@ -1,0 +1,5 @@
+/* VNC viewer page layout (vnc.html). Kept out of the page so the viewer runs
+   under `style-src 'self'` without 'unsafe-inline'. */
+.vnc-stage { display: grid; place-items: center; min-height: calc(100vh - 72px); padding: 16px; }
+#vnc-screen { max-width: 100%; max-height: calc(100vh - 120px); border-radius: 12px; background: #111; box-shadow: 0 8px 32px rgba(0,0,0,.35); }
+.vnc-hint { color: var(--muted); font-size: 0.9rem; margin-top: 8px; text-align: center; }

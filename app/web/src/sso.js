@@ -5,11 +5,19 @@
  */
 
 import { relayBaseUrl } from "./relay.js";
+import {
+  SSO_IDENTITY_KEY,
+  SSO_RELAY_TOKEN_KEY as RELAY_TOKEN_KEY,
+  readSessionCredential,
+  removeSessionCredential,
+  writeSessionCredential,
+} from "./credentials.js";
 
-/** localStorage key holding the relay token minted on successful SSO. */
-const RELAY_TOKEN_KEY = "lumina.ssoRelayToken";
-/** localStorage key holding the verified identity (sub/email/groups). */
-const SSO_IDENTITY_KEY = "lumina.ssoIdentity";
+// The relay token minted on SSO login is a short-lived bearer credential, and
+// the identity blob describes that session; both are tab-scoped
+// (sessionStorage, see credentials.js). Copies older builds left in
+// localStorage are deleted at startup by purgeLegacyCredentials(), not
+// migrated: signing in again mints a fresh token.
 
 /**
  * The relay token for the currently SSO-authenticated viewer, or `null`.
@@ -17,8 +25,7 @@ const SSO_IDENTITY_KEY = "lumina.ssoIdentity";
  * @returns {string | null}
  */
 export function getRelayToken() {
-  const tok = localStorage.getItem(RELAY_TOKEN_KEY);
-  return tok && tok.length > 0 ? tok : null;
+  return readSessionCredential(RELAY_TOKEN_KEY);
 }
 
 /**
@@ -28,7 +35,7 @@ export function getRelayToken() {
  */
 export function getSsoIdentity() {
   try {
-    const raw = localStorage.getItem(SSO_IDENTITY_KEY);
+    const raw = readSessionCredential(SSO_IDENTITY_KEY);
     return raw ? JSON.parse(raw) : null;
   } catch {
     return null;
@@ -53,8 +60,8 @@ export function isSsoAuthenticated() {
 
 /** Forget the SSO session (sign out). */
 export function clearSsoSession() {
-  localStorage.removeItem(RELAY_TOKEN_KEY);
-  localStorage.removeItem(SSO_IDENTITY_KEY);
+  removeSessionCredential(RELAY_TOKEN_KEY);
+  removeSessionCredential(SSO_IDENTITY_KEY);
 }
 
 /**
@@ -84,7 +91,7 @@ export function startSsoLogin(baseUrl = relayBaseUrl()) {
 /**
  * On page load, look for an SSO relay token delivered via the URL fragment
  * (`#sso_token=…`, set by the relay's `/v1/auth/sso/callback` redirect). When
- * found, persist it and strip the fragment so the token never lingers in the
+ * found, keep it for this tab (sessionStorage) and strip the fragment so the token never lingers in the
  * address bar or `Referer` header. Also surfaces an error toast on `?sso_error`.
  *
  * @returns {{ token: string | null, error: string | null }}
@@ -116,7 +123,7 @@ export function consumeSsoFragment() {
 
   const token = decodeURIComponent(m[1]);
   if (token) {
-    localStorage.setItem(RELAY_TOKEN_KEY, token);
+    writeSessionCredential(RELAY_TOKEN_KEY, token);
     // Clear the fragment so the token does not remain in the URL bar.
     window.history.replaceState(null, "", window.location.pathname + window.location.search);
     return { token, error: null };

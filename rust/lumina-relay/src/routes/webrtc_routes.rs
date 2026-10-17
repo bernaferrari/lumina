@@ -9,24 +9,39 @@ use serde_json::{json, Value};
 
 use crate::state::{
     AppState, AuthQuery, WebRtcSignalPost, WebRtcSignalQuery, MAX_ICE_CANDIDATES, RATE_MAX_DEFAULT,
+    RATE_MAX_SIGNAL,
 };
 use crate::util::{
-    bearer_token, client_ip, ice_servers_for_user, now_epoch, rate_limited, resolve_authed_device,
-    validate_session_token,
+    bearer_token, client_ip, ice_servers_for_user, now_epoch, rate_limited, rate_limited_for,
+    resolve_authed_device,
 };
 
-use super::PeerAddr;
+use super::{check_session_token, try_or_respond, PeerAddr};
 
 /// `GET /v1/webrtc/signal` — read the current offer/answer/ICE-candidates for a
 /// session's signaling room.
 pub(in crate::routes) async fn webrtc_signal_get(
     State(state): State<AppState>,
     headers: HeaderMap,
+    peer: PeerAddr,
     Query(query): Query<WebRtcSignalQuery>,
 ) -> impl IntoResponse {
-    if !bearer_token(&headers)
-        .is_some_and(|token| validate_session_token(&state, &query.session_id, token))
-    {
+    let ip = client_ip(&headers, peer.0);
+    if rate_limited_for(
+        &state,
+        "signal-poll",
+        &ip,
+        RATE_MAX_SIGNAL,
+        crate::state::RATE_WINDOW,
+    ) {
+        return super::too_many_requests();
+    }
+    let token = bearer_token(&headers).unwrap_or_default();
+    let authorized = match check_session_token(&state, &ip, &query.session_id, token).await {
+        Ok(authorized) => authorized,
+        Err(refusal) => return refusal,
+    };
+    if !authorized {
         return (
             StatusCode::UNAUTHORIZED,
             Json(json!({ "error": "invalid session token" })),
@@ -93,10 +108,28 @@ pub(in crate::routes) async fn webrtc_signal_get(
 /// The first SDP or ICE post also flips the session's `signaled` flag, which
 /// is what distinguishes a live session from a "ghost" for activity-refresh
 /// and eviction purposes (see `touch_session_unless_ghost` / `evict_state`).
+///
+/// Admission order matters because this endpoint is unauthenticated until the
+/// token is checked: the per-network rate limit and the failed-token budget
+/// are enforced first (on the limiter's own lock), the token is then checked
+/// under the session map's *read* lock, and only an authenticated post ever
+/// takes the global write lock.
 pub(in crate::routes) async fn webrtc_signal_post(
     State(state): State<AppState>,
+    headers: HeaderMap,
+    peer: PeerAddr,
     Json(body): Json<WebRtcSignalPost>,
 ) -> impl IntoResponse {
+    let ip = client_ip(&headers, peer.0);
+    if rate_limited_for(
+        &state,
+        "signal",
+        &ip,
+        RATE_MAX_SIGNAL,
+        crate::state::RATE_WINDOW,
+    ) {
+        return super::too_many_requests();
+    }
     if body.session_id.is_empty() || body.role.is_empty() {
         return (
             StatusCode::BAD_REQUEST,
@@ -104,7 +137,11 @@ pub(in crate::routes) async fn webrtc_signal_post(
         )
             .into_response();
     }
-    if !validate_session_token(&state, &body.session_id, &body.token) {
+    let authorized = match check_session_token(&state, &ip, &body.session_id, &body.token).await {
+        Ok(authorized) => authorized,
+        Err(refusal) => return refusal,
+    };
+    if !authorized {
         return (
             StatusCode::UNAUTHORIZED,
             Json(json!({ "error": "invalid session token" })),
@@ -171,11 +208,14 @@ pub(in crate::routes) async fn webrtc_ice(
         )
             .into_response();
     }
-    let Some(authed_device) = resolve_authed_device(
-        &state,
-        query.device_id.as_deref(),
-        query.session_id.as_deref(),
-        bearer_token(&headers),
+    let Some(authed_device) = try_or_respond!(
+        resolve_authed_device(
+            &state,
+            query.device_id.as_deref(),
+            query.session_id.as_deref(),
+            bearer_token(&headers),
+        )
+        .await
     ) else {
         return (
             StatusCode::UNAUTHORIZED,

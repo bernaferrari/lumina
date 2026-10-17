@@ -79,16 +79,20 @@ if ! kill -0 "$HOST_PID" 2>/dev/null; then
 fi
 
 echo "==> Start privately paired gateway on ${WS_BIND}"
-RUST_LOG=info "$GATEWAY_BIN" --pairing-file "$PAIRING_FILE" --ws-bind "$WS_BIND" &
+# The gateway always requires an access token; pass it via the environment
+# (never argv) and authenticate with it as the probe's first message.
+GATEWAY_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+LUMINA_GATEWAY_ACCESS_TOKEN="$GATEWAY_TOKEN" RUST_LOG=info "$GATEWAY_BIN" --pairing-file "$PAIRING_FILE" --ws-bind "$WS_BIND" &
 GW_PID=$!
 wait_tcp 127.0.0.1 "$WS_PORT" "web gateway" 40
 
 echo "==> WebSocket probe for e2ee_mode=gateway-native-fs"
-WS_HOST="$WS_HOST" WS_PORT="$WS_PORT" python3 - <<'PY'
+WS_HOST="$WS_HOST" WS_PORT="$WS_PORT" GATEWAY_TOKEN="$GATEWAY_TOKEN" python3 - <<'PY'
 import base64, json, os, socket, struct, sys, time
 
 host = os.environ.get("WS_HOST", "127.0.0.1")
 port = int(os.environ.get("WS_PORT", "18090"))
+token = os.environ["GATEWAY_TOKEN"]
 
 class WsClient:
     def __init__(self, sock, initial=b""):
@@ -102,6 +106,16 @@ class WsClient:
             return False
         self.buf += chunk
         return True
+
+    def send_text(self, text):
+        payload = text.encode("utf-8")
+        mask = os.urandom(4)
+        if len(payload) < 126:
+            header = struct.pack("!BB", 0x81, 0x80 | len(payload))
+        else:
+            header = struct.pack("!BBH", 0x81, 0x80 | 126, len(payload))
+        masked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+        self.sock.sendall(header + mask + masked)
 
     def next_text(self, timeout=8.0):
         deadline = time.time() + timeout
@@ -167,6 +181,7 @@ if b"101" not in header.split(b"\r\n", 1)[0]:
 print("PASS: websocket upgraded")
 
 ws = WsClient(sock, rest)
+ws.send_text(json.dumps({"type": "authenticate", "token": token}))
 deadline = time.time() + 15
 while time.time() < deadline:
     text = ws.next_text(timeout=3)

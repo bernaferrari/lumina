@@ -184,7 +184,11 @@ async fn connect_with_rotate_password_returns_new_and_invalidates_old() {
     assert_ne!(new_password, old_password);
 
     // The store now verifies the new password and rejects the old one.
-    let device = state.store.get_device(&device_id).expect("device present");
+    let device = state
+        .store
+        .get_device(&device_id)
+        .unwrap()
+        .expect("device present");
     assert!(verify_password(&new_password, &device.password_hash));
     assert!(!verify_password(&old_password, &device.password_hash));
 
@@ -663,7 +667,11 @@ async fn unauthenticated_hosts_register_does_not_clobber_device() {
     // Production: hosts/register is gone — no unauthenticated mint/clobber path.
     assert_eq!(clobber_resp.status(), StatusCode::GONE);
 
-    let device = state.store.get_device(&device_id).expect("device present");
+    let device = state
+        .store
+        .get_device(&device_id)
+        .unwrap()
+        .expect("device present");
     assert!(
         verify_password(&password, &device.password_hash),
         "password hash must survive retired hosts/register route"
@@ -719,7 +727,11 @@ async fn register_device_existing_id_requires_token() {
 
     // The unauthorized attempt must not have mutated the record.
     {
-        let dev = state.store.get_device(&device_id).expect("device present");
+        let dev = state
+            .store
+            .get_device(&device_id)
+            .unwrap()
+            .expect("device present");
         assert_eq!(dev.name, "alice");
         assert_eq!(dev.platform, "macos");
         assert_eq!(dev.host_cert_b64, None);
@@ -754,7 +766,11 @@ async fn register_device_existing_id_requires_token() {
     assert_eq!(json["token"].as_str(), Some(token.as_str()));
     assert_eq!(json["name"].as_str(), Some("alice2"));
     {
-        let dev = state.store.get_device(&device_id).expect("device present");
+        let dev = state
+            .store
+            .get_device(&device_id)
+            .unwrap()
+            .expect("device present");
         assert_eq!(dev.name, "alice2");
         assert_eq!(dev.platform, "ios");
         assert_eq!(dev.host_cert_b64.as_deref(), Some("CERT"));
@@ -778,7 +794,7 @@ async fn rejected_sso_registration_does_not_create_a_device() {
 
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     assert!(
-        state.store.list_devices().is_empty(),
+        state.store.list_devices().unwrap().is_empty(),
         "authentication failure must happen before durable registration"
     );
 }
@@ -895,10 +911,12 @@ async fn eviction_drops_expired_state() {
     // Expired support code is dropped, fresh one is kept.
     state
         .store
-        .insert_support_code("OLD", "dev", "hash", now_epoch() - 1.0);
+        .insert_support_code("OLD", "dev", "hash", now_epoch() - 1.0)
+        .unwrap();
     state
         .store
-        .insert_support_code("OK", "dev", "hash", now_epoch() + SUPPORT_CODE_TTL_SEC);
+        .insert_support_code("OK", "dev", "hash", now_epoch() + SUPPORT_CODE_TTL_SEC)
+        .unwrap();
 
     // Stale session (no activity within the online window) is pruned everywhere;
     // a freshly active session survives.
@@ -943,17 +961,10 @@ async fn eviction_drops_expired_state() {
         },
     );
 
-    // Empty rate-limit bucket is pruned.
-    state
-        .ephemeral
-        .write()
-        .rate_hits
-        .insert("ip".into(), Vec::new());
-
     evict_state(&state);
 
-    assert!(!state.store.support_code_exists("OLD"));
-    assert!(state.store.support_code_exists("OK"));
+    assert!(!state.store.support_code_exists("OLD").unwrap());
+    assert!(state.store.support_code_exists("OK").unwrap());
     assert!(!state.ephemeral.read().sessions.contains_key("stale"));
     assert!(state.ephemeral.read().sessions.contains_key("fresh"));
     assert!(!state.ephemeral.read().session_tokens.contains_key("stale"));
@@ -1162,17 +1173,20 @@ async fn eviction_finalizes_session_history() {
     use lumina_relay::util::{evict_state, now_epoch};
 
     let state = test_state();
-    state.store.insert_session_log(&SessionLogEntry {
-        timestamp: now_epoch(),
-        device_id: "dev".into(),
-        viewer_ip_hash: "hash".into(),
-        session_id: "stale".into(),
-        transport: "WEBRTC".into(),
-        started_at: now_epoch(),
-        ended_at: None,
-        notes: String::new(),
-        tags: Vec::new(),
-    });
+    state
+        .store
+        .insert_session_log(&SessionLogEntry {
+            timestamp: now_epoch(),
+            device_id: "dev".into(),
+            viewer_ip_hash: "hash".into(),
+            session_id: "stale".into(),
+            transport: "WEBRTC".into(),
+            started_at: now_epoch(),
+            ended_at: None,
+            notes: String::new(),
+            tags: Vec::new(),
+        })
+        .unwrap();
     // Same id in the live registry but stale activity -> evicted.
     state
         .ephemeral
@@ -1190,6 +1204,7 @@ async fn eviction_finalizes_session_history() {
     let entry = state
         .store
         .find_session_log("stale")
+        .unwrap()
         .expect("history entry retained");
     assert!(entry.ended_at.is_some(), "endedAt finalized on eviction");
 }
@@ -1339,6 +1354,7 @@ async fn connect_device_requires_valid_totp_when_2fa_enabled() {
             .store
             .get_device(&device_id)
             .unwrap()
+            .unwrap()
             .totp_secret
             .as_deref(),
         Some(secret.as_str())
@@ -1412,6 +1428,7 @@ async fn connect_device_requires_valid_totp_when_2fa_enabled() {
         .store
         .get_device(&device_id)
         .unwrap()
+        .unwrap()
         .totp_secret
         .is_none());
 
@@ -1467,6 +1484,7 @@ async fn two_fa_endpoints_require_owner_token() {
     assert!(state
         .store
         .get_device(&device_id)
+        .unwrap()
         .unwrap()
         .totp_secret
         .is_none());
@@ -1666,7 +1684,7 @@ async fn connection_queue_queues_and_promotes() {
     assert_eq!(json["position"].as_i64(), Some(1));
 
     // Promote (as the eviction loop would when the active session ends).
-    promote_queued_viewer(&state, &device_id);
+    promote_queued_viewer(&state, &device_id).unwrap();
 
     // Viewer polls again -> promoted, with session credentials.
     let q = Request::builder()
@@ -2023,6 +2041,7 @@ async fn session_close_tears_down_and_promotes_queue() {
     assert!(state
         .store
         .get_session(&session_id)
+        .unwrap()
         .unwrap()
         .ended_at
         .is_some());
@@ -2407,7 +2426,11 @@ async fn security_headers_cover_api_and_static_responses() {
     assert_eq!(
         h.get("content-security-policy")
             .and_then(|v| v.to_str().ok()),
-        Some("default-src 'self'; connect-src 'self' wss: https:")
+        Some(lumina_relay::routes::WEB_CONTENT_SECURITY_POLICY)
+    );
+    assert_eq!(
+        h.get("referrer-policy").and_then(|v| v.to_str().ok()),
+        Some("no-referrer")
     );
     assert!(
         h.get("strict-transport-security").is_none(),
@@ -2443,4 +2466,343 @@ async fn security_headers_cover_api_and_static_responses() {
             .and_then(|v| v.to_str().ok()),
         Some("max-age=31536000; includeSubDomains")
     );
+}
+
+/// The viewer's meta CSP must be exactly the relay header minus
+/// `frame-ancestors` (ignored in meta). Browsers enforce both, so any drift
+/// would silently tighten or loosen the effective policy.
+#[test]
+fn web_meta_csp_mirrors_the_relay_header() {
+    use lumina_relay::routes::WEB_CONTENT_SECURITY_POLICY;
+    let expected_meta = WEB_CONTENT_SECURITY_POLICY
+        .strip_suffix("; frame-ancestors 'none'")
+        .expect("header policy ends with frame-ancestors 'none'");
+    let web = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/web");
+    let mut pages = 0;
+    for entry in std::fs::read_dir(&web).expect("app/web exists") {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|e| e.to_str()) != Some("html") {
+            continue;
+        }
+        pages += 1;
+        let html = std::fs::read_to_string(&path).unwrap();
+        let metas: Vec<&str> = html
+            .match_indices("http-equiv=\"Content-Security-Policy\"")
+            .map(|(at, _)| {
+                let rest = &html[at..];
+                let start = rest.find("content=\"").expect("content attr") + 9;
+                let end = rest[start..].find('"').unwrap();
+                &rest[start..start + end]
+            })
+            .collect();
+        assert_eq!(metas, vec![expected_meta], "{}", path.display());
+        assert!(
+            !html.contains("fonts.googleapis.com") && !html.contains("fonts.gstatic.com"),
+            "{} must not load third-party fonts",
+            path.display()
+        );
+    }
+    assert!(pages >= 1, "no viewer pages found");
+    assert!(WEB_CONTENT_SECURITY_POLICY.contains("frame-ancestors 'none'"));
+}
+
+async fn status_of(app: &axum::Router, request: Request<Body>) -> StatusCode {
+    app.clone().oneshot(request).await.unwrap().status()
+}
+
+fn signal_post(session_id: &str, token: &str) -> Request<Body> {
+    Request::builder()
+        .method("POST")
+        .uri("/v1/webrtc/signal")
+        .header("content-type", "application/json")
+        .body(Body::from(format!(
+            r#"{{"sessionId":"{session_id}","token":"{token}","role":"offer","sdp":"v=0"}}"#
+        )))
+        .unwrap()
+}
+
+#[tokio::test]
+async fn failed_signal_tokens_exhaust_a_budget_and_never_touch_session_state() {
+    use lumina_relay::state::RATE_MAX_AUTH_FAILURES;
+    let state = test_state();
+    state
+        .ephemeral
+        .write()
+        .session_tokens
+        .insert("live".into(), "right".into());
+    let app = build_router(state.clone(), false);
+    // Wrong token for a live session: rejected without a database lookup.
+    for _ in 0..RATE_MAX_AUTH_FAILURES {
+        assert_eq!(
+            status_of(&app, signal_post("live", "wrong")).await,
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    // The source is now refused before any token check — even a correct one.
+    assert_eq!(
+        status_of(&app, signal_post("live", "right")).await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    // Nothing was written for the rejected attempts.
+    let e = state.ephemeral.read();
+    assert!(e.webrtc_signals.is_empty());
+    assert!(e.signaled_sessions.is_empty());
+    assert!(!e.session_activity.contains_key("live"));
+}
+
+#[tokio::test]
+async fn database_saturation_is_a_503_not_a_hang_or_panic() {
+    let mut state = test_state();
+    // No database slots at all: every store call must fail fast as Busy.
+    state.db_slots = std::sync::Arc::new(tokio::sync::Semaphore::new(0));
+    let app = build_router(state, false);
+    let request = Request::builder()
+        .method("POST")
+        .uri("/v1/devices/heartbeat")
+        .header("content-type", "application/json")
+        .body(Body::from(r#"{"deviceId":"123456789","token":"t"}"#))
+        .unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        response
+            .headers()
+            .get("retry-after")
+            .and_then(|v| v.to_str().ok()),
+        Some("1")
+    );
+}
+
+#[tokio::test]
+async fn failed_session_write_returns_500_and_leaves_no_phantom_session() {
+    let state = test_state();
+    let app = build_router(state.clone(), false);
+    // Register + bring the device online.
+    let reg = register_json(
+        app.clone(),
+        r#"{"name":"h","platform":"linux"}"#,
+        "/v1/devices/register",
+    )
+    .await;
+    let device_id = reg["deviceId"].as_str().unwrap().to_string();
+    let token = reg["token"].as_str().unwrap().to_string();
+    let heartbeat = Request::builder()
+        .method("POST")
+        .uri("/v1/devices/heartbeat")
+        .header("content-type", "application/json")
+        .body(Body::from(format!(
+            r#"{{"deviceId":"{device_id}","token":"{token}"}}"#
+        )))
+        .unwrap();
+    assert_eq!(status_of(&app, heartbeat).await, StatusCode::OK);
+
+    // Make every durable session write fail.
+    state
+        .db(|s| {
+            s.store.execute_batch_for_tests(
+                "CREATE TRIGGER no_sessions BEFORE INSERT ON sessions
+                 BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+            )
+        })
+        .await
+        .unwrap();
+    let create = Request::builder()
+        .method("POST")
+        .uri("/v1/api/sessions/create")
+        .header("content-type", "application/json")
+        .body(Body::from(format!(
+            r#"{{"deviceId":"{device_id}","token":"{token}"}}"#
+        )))
+        .unwrap();
+    let response = app.clone().oneshot(create).await.unwrap();
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let body: Value =
+        serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(body["code"], "internal");
+    // The ephemeral reservation was rolled back: no session the host could
+    // pick up and no token a viewer could signal with.
+    let e = state.ephemeral.read();
+    assert!(e.sessions.is_empty(), "phantom session left behind");
+    assert!(e.session_tokens.is_empty());
+}
+
+#[tokio::test]
+async fn new_device_registrations_are_capped_per_network_source() {
+    let mut state = test_state();
+    state.registration_limits.max_per_source = 2;
+    let app = build_router(state.clone(), false);
+    let register = |ip: &'static str| {
+        let mut request = Request::builder()
+            .method("POST")
+            .uri("/v1/devices/register")
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"name":"h","platform":"web"}"#))
+            .unwrap();
+        request.extensions_mut().insert(axum::extract::ConnectInfo(
+            format!("[{ip}]:5000")
+                .parse::<std::net::SocketAddr>()
+                .unwrap(),
+        ));
+        request
+    };
+    // Two interface ids inside one /64 share the per-source cap...
+    assert_eq!(
+        status_of(&app, register("2001:db8:5:6::1")).await,
+        StatusCode::OK
+    );
+    assert_eq!(
+        status_of(&app, register("2001:db8:5:6::2")).await,
+        StatusCode::OK
+    );
+    assert_eq!(
+        status_of(&app, register("2001:db8:5:6::3")).await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    // ...while another network is unaffected.
+    assert_eq!(
+        status_of(&app, register("2001:db8:5:7::1")).await,
+        StatusCode::OK
+    );
+    assert_eq!(state.store.list_devices().unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn new_device_registration_has_its_own_rate_budget() {
+    use lumina_relay::state::RATE_MAX_REGISTER;
+    let mut state = test_state();
+    state.registration_limits.max_per_source = 1_000;
+    let app = build_router(state, false);
+    let mut statuses = Vec::new();
+    for _ in 0..=RATE_MAX_REGISTER {
+        let mut request = Request::builder()
+            .method("POST")
+            .uri("/v1/devices/register")
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"name":"h","platform":"web"}"#))
+            .unwrap();
+        request.extensions_mut().insert(axum::extract::ConnectInfo(
+            "198.51.100.20:5000"
+                .parse::<std::net::SocketAddr>()
+                .unwrap(),
+        ));
+        statuses.push(status_of(&app, request).await);
+    }
+    assert!(statuses[..RATE_MAX_REGISTER]
+        .iter()
+        .all(|status| *status == StatusCode::OK));
+    assert_eq!(statuses[RATE_MAX_REGISTER], StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[tokio::test]
+async fn oversized_bodies_are_rejected_before_handlers_run() {
+    let state = test_state();
+    let app = build_router(state.clone(), false);
+    let huge = "x".repeat(lumina_relay::routes::MAX_REQUEST_BODY_BYTES + 1);
+    let request = Request::builder()
+        .method("POST")
+        .uri("/v1/devices/register")
+        .header("content-type", "application/json")
+        .body(Body::from(format!(
+            r#"{{"name":"{huge}","platform":"web"}}"#
+        )))
+        .unwrap();
+    assert_eq!(
+        status_of(&app, request).await,
+        StatusCode::PAYLOAD_TOO_LARGE
+    );
+    assert!(state.store.list_devices().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn single_use_support_code_cannot_be_redeemed_twice_concurrently() {
+    let state = test_state();
+    let app = build_router(state.clone(), false);
+    let reg = register_json(
+        app.clone(),
+        r#"{"name":"h","platform":"linux"}"#,
+        "/v1/devices/register",
+    )
+    .await;
+    let device_id = reg["deviceId"].as_str().unwrap().to_string();
+    let token = reg["token"].as_str().unwrap().to_string();
+    let post = |uri: &str, body: String| {
+        Request::builder()
+            .method("POST")
+            .uri(uri)
+            .header("content-type", "application/json")
+            .body(Body::from(body))
+            .unwrap()
+    };
+    assert_eq!(
+        status_of(
+            &app,
+            post(
+                "/v1/devices/heartbeat",
+                format!(r#"{{"deviceId":"{device_id}","token":"{token}"}}"#)
+            )
+        )
+        .await,
+        StatusCode::OK
+    );
+    let response = app
+        .clone()
+        .oneshot(post(
+            "/v1/devices/support-code",
+            format!(r#"{{"deviceId":"{device_id}","token":"{token}"}}"#),
+        ))
+        .await
+        .unwrap();
+    let code: Value =
+        serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let code = code["code"].as_str().unwrap().to_string();
+    let redeemers: Vec<_> = (0..6)
+        .map(|_| {
+            let app = app.clone();
+            let request = post(
+                "/v1/devices/support-connect",
+                format!(r#"{{"code":"{code}"}}"#),
+            );
+            tokio::spawn(async move { app.oneshot(request).await.unwrap().status() })
+        })
+        .collect();
+    let mut ok = 0;
+    for redeemer in redeemers {
+        if redeemer.await.unwrap() == StatusCode::OK {
+            ok += 1;
+        }
+    }
+    assert_eq!(ok, 1, "a single-use support code was redeemed {ok} times");
+}
+
+#[tokio::test]
+async fn device_owner_credentials_never_consume_the_failed_token_budget() {
+    use lumina_relay::state::RATE_MAX_AUTH_FAILURES;
+    let state = test_state();
+    let app = build_router(state.clone(), false);
+    let (device_id, _password, token) = register_online(app.clone(), "owner").await;
+    state
+        .ephemeral
+        .write()
+        .sessions
+        .insert("owned".into(), device_id.clone());
+    // Owner reads via the device token well past the failure budget.
+    for _ in 0..(RATE_MAX_AUTH_FAILURES + 5) {
+        let request = Request::builder()
+            .uri(format!("/v1/sessions/owned?deviceId={device_id}"))
+            .header("authorization", format!("Bearer {token}"))
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(status_of(&app, request).await, StatusCode::OK);
+    }
+    // A wrong credential is still charged and eventually refused.
+    let mut last = StatusCode::OK;
+    for _ in 0..=RATE_MAX_AUTH_FAILURES {
+        let request = Request::builder()
+            .uri(format!("/v1/sessions/owned?deviceId={device_id}"))
+            .header("authorization", "Bearer wrong")
+            .body(Body::empty())
+            .unwrap();
+        last = status_of(&app, request).await;
+    }
+    assert_eq!(last, StatusCode::TOO_MANY_REQUESTS);
 }

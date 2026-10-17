@@ -16,16 +16,18 @@ use crate::sso::{groups_allow_access, OidcClaims};
 use crate::state::{
     AppState, AuthQuery, ConnectDeviceRequest, DeviceListItem, DeviceRecord, HeartbeatRequest,
     PendingQuery, QueueQuery, QueuedViewer, RegisterDeviceRequest, RegisterHostRequest,
-    ESTIMATED_WAIT_PER_VIEWER_SEC, RATE_MAX_CONNECT, RATE_MAX_DEFAULT,
+    ESTIMATED_WAIT_PER_VIEWER_SEC, RATE_MAX_CONNECT, RATE_MAX_DEFAULT, RATE_MAX_REGISTER,
+    RATE_REGISTER_WINDOW,
 };
-use crate::store::ReregisterResult;
+use crate::store::{NewDeviceOutcome, ReregisterResult};
 use crate::util::{
-    bearer_token, client_ip, device_online, device_token_matches, hash_viewer_ip,
-    ice_servers_for_user, now_epoch, rate_limited, relay_endpoint, resolve_authed_device,
+    bearer_token, client_ip, device_online, device_token_matches, forget_session, hash_viewer_ip,
+    ice_servers_for_user, now_epoch, persist_session, rate_limited, rate_limited_for,
+    registration_source, relay_endpoint, reserve_session, resolve_authed_device,
     touch_session_unless_ghost,
 };
 
-use super::{record_session_log, PeerAddr};
+use super::{db, try_or_respond, PeerAddr};
 
 /// `POST /v1/hosts/register` — **removed** for production.
 ///
@@ -64,12 +66,9 @@ pub(in crate::routes) async fn register_device(
     peer: PeerAddr,
     Json(body): Json<RegisterDeviceRequest>,
 ) -> impl IntoResponse {
-    if rate_limited(&state, &client_ip(&headers, peer.0), RATE_MAX_DEFAULT) {
-        return (
-            StatusCode::TOO_MANY_REQUESTS,
-            Json(json!({ "error": "rate limit exceeded" })),
-        )
-            .into_response();
+    let ip = client_ip(&headers, peer.0);
+    if rate_limited(&state, &ip, RATE_MAX_DEFAULT) {
+        return super::too_many_requests();
     }
     // Authentication must complete before any durable mutation. In
     // particular, a bad/unsupported OIDC credential must never leave behind a
@@ -107,16 +106,11 @@ pub(in crate::routes) async fn register_device(
                 crate::util::constant_time_eq(expected.as_bytes(), supplied.as_bytes())
             })
         });
-    let existing_owner = body
-        .device_id
-        .as_deref()
-        .zip(body.token.as_deref())
-        .is_some_and(|(id, token)| {
-            state
-                .store
-                .get_device(id)
-                .is_some_and(|device| device_token_matches(&device.token, token))
-        });
+    let existing_owner = match body.device_id.clone().zip(body.token.clone()) {
+        Some((id, token)) => db!(state, |s| s.store.get_device(&id))
+            .is_some_and(|device| device_token_matches(&device.token, &token)),
+        None => false,
+    };
     if !enrollment_allowed && !existing_owner {
         return (StatusCode::FORBIDDEN, Json(json!({"error": "Device enrollment requires relay administrator approval", "code": "enrollment_required"}))).into_response();
     }
@@ -126,22 +120,22 @@ pub(in crate::routes) async fn register_device(
     // concurrent request cannot race the check against the update (the TOCTOU
     // guarantee the old HashMap lock gave). A non-existent requested id falls
     // through to a fresh registration (which assigns a new random id).
-    let created = if let Some(rid) = body.device_id.as_deref().filter(|s| !s.is_empty()) {
-        match state.store.reregister_device(
-            rid,
-            &body.name,
-            &body.platform,
-            body.host_cert_b64.as_deref(),
-            body.token.as_deref().unwrap_or(""),
+    let created = if let Some(rid) = body.device_id.clone().filter(|s| !s.is_empty()) {
+        let (name, platform, cert, token) = (
+            body.name.clone(),
+            body.platform.clone(),
+            body.host_cert_b64.clone(),
+            body.token.clone().unwrap_or_default(),
+        );
+        let refreshed = rid.clone();
+        match db!(state, |s| s.store.reregister_device(
+            &refreshed,
+            &name,
+            &platform,
+            cert.as_deref(),
+            &token,
             now_epoch(),
-        ) {
-            ReregisterResult::Unavailable => {
-                return (
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    Json(json!({ "error": "relay database unavailable; retry shortly" })),
-                )
-                    .into_response();
-            }
+        )) {
             ReregisterResult::InvalidToken => {
                 return (
                     StatusCode::UNAUTHORIZED,
@@ -149,9 +143,12 @@ pub(in crate::routes) async fn register_device(
                 )
                     .into_response();
             }
-            ReregisterResult::Ok => Some((rid.to_string(), None)),
+            ReregisterResult::Ok => (rid, None),
             ReregisterResult::NotFound if enrollment_allowed => {
-                create_new_device(&state, &body).await
+                match create_new_device(&state, &body, &ip).await {
+                    Ok(created) => created,
+                    Err(response) => return response,
+                }
             }
             ReregisterResult::NotFound => {
                 return (
@@ -161,20 +158,21 @@ pub(in crate::routes) async fn register_device(
                     .into_response()
             }
         }
+    } else if enrollment_allowed {
+        match create_new_device(&state, &body, &ip).await {
+            Ok(created) => created,
+            Err(response) => return response,
+        }
     } else {
-        create_new_device(&state, &body).await
+        return (StatusCode::FORBIDDEN, Json(json!({"error": "Device enrollment requires relay administrator approval", "code": "enrollment_required"}))).into_response();
     };
-    let Some((device_id, generated_password)) = created else {
+    let (device_id, generated_password) = created;
+    let lookup = device_id.clone();
+    let Some(device) = db!(state, |s| s.store.get_device(&lookup)) else {
+        tracing::error!("device {device_id} missing right after registration");
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "error": "password hashing worker failed" })),
-        )
-            .into_response();
-    };
-    let Some(device) = state.store.get_device(&device_id) else {
-        return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "error": "device missing after register" })),
+            Json(json!({ "error": "internal relay error", "code": "internal" })),
         )
             .into_response();
     };
@@ -182,7 +180,8 @@ pub(in crate::routes) async fn register_device(
     // existing binding is left intact, so a bare re-registration cannot
     // silently downgrade an enterprise-managed device.
     if let Some(claims) = verified_claims {
-        state.sso_store.link_device(&device_id, &claims);
+        let (linked, bound) = (device_id.clone(), claims.clone());
+        db!(state, |s| s.sso_store.link_device(&linked, &bound));
         tracing::info!(
             "linked device {device_id} to SSO subject {}",
             claims.subject
@@ -218,14 +217,12 @@ pub(in crate::routes) async fn connect_device(
     Query(query): Query<ConnectQuery>,
     Json(body): Json<ConnectDeviceRequest>,
 ) -> impl IntoResponse {
-    if rate_limited(&state, &client_ip(&headers, peer.0), RATE_MAX_CONNECT) {
-        return (
-            StatusCode::TOO_MANY_REQUESTS,
-            Json(json!({ "error": "rate limit exceeded" })),
-        )
-            .into_response();
+    let ip = client_ip(&headers, peer.0);
+    if rate_limited(&state, &ip, RATE_MAX_CONNECT) {
+        return super::too_many_requests();
     }
-    let Some(device) = state.store.get_device(&body.device_id) else {
+    let lookup = body.device_id.clone();
+    let Some(device) = db!(state, |s| s.store.get_device(&lookup)) else {
         return (
             StatusCode::UNAUTHORIZED,
             Json(json!({ "error": "invalid device credentials" })),
@@ -233,7 +230,9 @@ pub(in crate::routes) async fn connect_device(
             .into_response();
     };
     if device.password_hash.is_empty()
-        || !verify_password_off_thread(body.password.clone(), device.password_hash.clone()).await
+        || !try_or_respond!(
+            verify_password_off_thread(body.password.clone(), device.password_hash.clone()).await
+        )
     {
         return (
             StatusCode::UNAUTHORIZED,
@@ -272,7 +271,8 @@ pub(in crate::routes) async fn connect_device(
     // present a valid SSO credential and belong to an allowed group. Run after
     // every existing auth gate so a plain password never leaks whether SSO is
     // even configured.
-    if let Some(host_sso) = state.sso_store.get_device_mapping(&device.id) {
+    let mapped = device.id.clone();
+    if let Some(host_sso) = db!(state, |s| s.sso_store.get_device_mapping(&mapped)) {
         match sso_viewer_identity(&state, body.oidc_token.as_deref()).await {
             Some(claims) => {
                 // Global allowlist (RELAY_SSO_REQUIRED_GROUPS).
@@ -354,7 +354,7 @@ pub(in crate::routes) async fn connect_device(
                 token: vtoken.clone(),
                 queued_at: now_epoch(),
                 transport: agreed.clone(),
-                viewer_ip_hash: hash_viewer_ip(&client_ip(&headers, peer.0)),
+                viewer_ip_hash: hash_viewer_ip(&ip),
             });
             drop(e);
             Admission::Queued {
@@ -364,14 +364,15 @@ pub(in crate::routes) async fn connect_device(
                 estimated,
             }
         } else {
-            let now = now_epoch();
             // Open the session across every ephemeral map in one transactional write.
-            e.session_transports
-                .insert(session_id.clone(), agreed.clone());
-            e.sessions.insert(session_id.clone(), device.id.clone());
-            e.session_tokens.insert(session_id.clone(), token.clone());
-            e.session_activity.insert(session_id.clone(), now);
-            e.session_created.insert(session_id.clone(), now);
+            reserve_session(
+                &mut e,
+                &session_id,
+                &device.id,
+                &token,
+                &agreed,
+                now_epoch(),
+            );
             Admission::Opened
         }
     };
@@ -408,43 +409,33 @@ pub(in crate::routes) async fn connect_device(
     // rotates (and never loses) the password.
     let rotated_password = if query.rotate_password.unwrap_or(false) {
         let fresh = generate_password();
-        let Some(fresh_hash) = hash_password_off_thread(fresh.clone()).await else {
-            // Roll the just-opened ephemeral session back so the failed
-            // request leaves no phantom session behind.
-            let mut e = state.ephemeral.write();
-            e.sessions.remove(&session_id);
-            e.session_tokens.remove(&session_id);
-            e.session_transports.remove(&session_id);
-            e.session_activity.remove(&session_id);
-            e.session_created.remove(&session_id);
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "error": "password hashing worker failed" })),
-            )
-                .into_response();
+        let rotated = match hash_password_off_thread(fresh.clone()).await {
+            Ok(fresh_hash) => {
+                let owner = device.id.clone();
+                state
+                    .db(move |s| s.store.set_device_password_hash(&owner, &fresh_hash))
+                    .await
+                    .map_err(IntoResponse::into_response)
+            }
+            Err(error) => Err(error.into_response()),
         };
-        if state
-            .store
-            .set_device_password_hash(&device.id, &fresh_hash)
-        {
-            tracing::info!("rotated password for device {}", device.id);
-            Some(fresh)
-        } else {
-            None
+        match rotated {
+            Ok(true) => {
+                tracing::info!("rotated password for device {}", device.id);
+                Some(fresh)
+            }
+            Ok(false) => None,
+            Err(response) => {
+                // Roll the just-opened ephemeral session back so the failed
+                // request leaves no phantom session behind.
+                forget_session(&mut state.ephemeral.write(), &session_id);
+                return response;
+            }
         }
     } else {
         None
     };
-    state
-        .store
-        .insert_session(&session_id, &device.id, &token, &agreed, now_epoch());
-    record_session_log(
-        &state,
-        &device.id,
-        &session_id,
-        &agreed,
-        &client_ip(&headers, peer.0),
-    );
+    try_or_respond!(persist_session(&state, &session_id, &device.id, &token, &agreed, &ip).await);
     let relay_endpoint = relay_endpoint(&headers, peer.0, &state.public_scheme);
     let ice = ice_servers_for_user(&session_id);
     let turn_expiry = ice.iter().find_map(|entry| {
@@ -472,9 +463,15 @@ pub(in crate::routes) async fn connect_device(
 /// `POST /v1/devices/heartbeat` — refresh a device's online timestamp.
 pub(in crate::routes) async fn device_heartbeat(
     State(state): State<AppState>,
+    headers: HeaderMap,
+    peer: PeerAddr,
     Json(body): Json<HeartbeatRequest>,
 ) -> impl IntoResponse {
-    let Some(device) = state.store.get_device(&body.device_id) else {
+    if rate_limited(&state, &client_ip(&headers, peer.0), RATE_MAX_DEFAULT) {
+        return super::too_many_requests();
+    }
+    let lookup = body.device_id.clone();
+    let Some(device) = db!(state, |s| s.store.get_device(&lookup)) else {
         return (
             StatusCode::UNAUTHORIZED,
             Json(json!({ "error": "invalid device token" })),
@@ -489,7 +486,14 @@ pub(in crate::routes) async fn device_heartbeat(
             .into_response();
     }
     let last_seen = now_epoch();
-    state.store.set_device_last_seen(&body.device_id, last_seen);
+    let lookup = body.device_id.clone();
+    if !db!(state, |s| s.store.set_device_last_seen(&lookup, last_seen)) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "error": "invalid device token" })),
+        )
+            .into_response();
+    }
     (
         StatusCode::OK,
         Json(json!({ "ok": true, "lastSeen": last_seen })),
@@ -512,11 +516,14 @@ pub(in crate::routes) async fn list_devices(
         )
             .into_response();
     }
-    let Some(caller) = resolve_authed_device(
-        &state,
-        query.device_id.as_deref(),
-        query.session_id.as_deref(),
-        bearer_token(&headers),
+    let Some(caller) = try_or_respond!(
+        resolve_authed_device(
+            &state,
+            query.device_id.as_deref(),
+            query.session_id.as_deref(),
+            bearer_token(&headers),
+        )
+        .await
     ) else {
         return (
             StatusCode::UNAUTHORIZED,
@@ -524,7 +531,7 @@ pub(in crate::routes) async fn list_devices(
         )
             .into_response();
     };
-    let devices = state.store.list_devices();
+    let devices = db!(state, |s| s.store.list_devices());
     // Only expose the caller's own device plus explicitly pinned (discoverable) devices.
     let items: Vec<DeviceListItem> = devices
         .iter()
@@ -564,7 +571,8 @@ pub(in crate::routes) async fn pending_session(
         )
             .into_response();
     }
-    let Some(device) = state.store.get_device(&query.device_id) else {
+    let lookup = query.device_id.clone();
+    let Some(device) = db!(state, |s| s.store.get_device(&lookup)) else {
         return (
             StatusCode::UNAUTHORIZED,
             Json(json!({ "error": "invalid device token" })),
@@ -643,10 +651,16 @@ pub(in crate::routes) async fn pending_session(
 /// `POST /v1/devices/{id}/pin` — toggle a device's pinned (discoverable) flag.
 pub(in crate::routes) async fn pin_device(
     State(state): State<AppState>,
+    headers: HeaderMap,
+    peer: PeerAddr,
     Path(id): Path<String>,
     Json(body): Json<crate::state::PinDeviceRequest>,
 ) -> impl IntoResponse {
-    let Some(device) = state.store.get_device(&id) else {
+    if rate_limited(&state, &client_ip(&headers, peer.0), RATE_MAX_DEFAULT) {
+        return super::too_many_requests();
+    }
+    let lookup = id.clone();
+    let Some(device) = db!(state, |s| s.store.get_device(&lookup)) else {
         return (
             StatusCode::NOT_FOUND,
             Json(json!({ "error": "device not found" })),
@@ -660,7 +674,14 @@ pub(in crate::routes) async fn pin_device(
         )
             .into_response();
     }
-    state.store.set_device_pinned(&id, body.pinned);
+    let pinned = body.pinned;
+    if !db!(state, |s| s.store.set_device_pinned(&id, pinned)) {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "device not found" })),
+        )
+            .into_response();
+    }
     (
         StatusCode::OK,
         Json(json!({ "ok": true, "pinned": body.pinned })),
@@ -668,30 +689,78 @@ pub(in crate::routes) async fn pin_device(
         .into_response()
 }
 
-/// Insert a brand-new device record (the requested id is known to be free).
-/// Returns its id and the one-time generated password.
+/// Mint a brand-new device record and return its id and the one-time
+/// generated password.
+///
+/// Abuse resistance for the enrollment endpoint (callers already proved
+/// enrollment authority — admin token, verified OIDC identity, or the explicit
+/// development open-registration flag):
+/// - a dedicated per-network budget ([`RATE_MAX_REGISTER`] per
+///   [`RATE_REGISTER_WINDOW`], IPv6 keyed by /64 with a /48 aggregate);
+/// - durable caps checked atomically with the insert: total devices and live
+///   devices minted from the same network in the last 24h
+///   ([`crate::store::RegistrationLimits`]);
+/// - never-used registrations are pruned by the eviction loop.
+#[allow(clippy::result_large_err)] // axum responses are the natural refusal type here.
 async fn create_new_device(
     state: &AppState,
     body: &RegisterDeviceRequest,
-) -> Option<(String, Option<String>)> {
-    let id = generate_device_id(|candidate| state.store.device_exists(candidate));
+    ip: &str,
+) -> Result<(String, Option<String>), axum::response::Response> {
+    if rate_limited_for(
+        state,
+        "register",
+        ip,
+        RATE_MAX_REGISTER,
+        RATE_REGISTER_WINDOW,
+    ) {
+        return Err(super::too_many_requests());
+    }
     let password = generate_password();
-    let token = uuid::Uuid::new_v4().to_string();
-    let password_hash = hash_password_off_thread(password.clone()).await?;
-    state.store.upsert_device(&DeviceRecord {
-        id: id.clone(),
+    let password_hash = hash_password_off_thread(password.clone())
+        .await
+        .map_err(IntoResponse::into_response)?;
+    let record = DeviceRecord {
+        id: String::new(),
         name: body.name.clone(),
         platform: body.platform.clone(),
         public_key: String::new(),
         password_hash,
-        token,
+        token: uuid::Uuid::new_v4().to_string(),
         agreed_transport: String::new(),
         host_cert_b64: body.host_cert_b64.clone(),
         last_seen: now_epoch(),
         pinned: false,
         totp_secret: None,
-    });
-    Some((id, Some(password)))
+    };
+    let source = registration_source(ip);
+    let limits = state.registration_limits.clone();
+    let outcome = state
+        .db(move |s| {
+            s.store
+                .create_device(&record, &source, &limits, || generate_device_id(|_| false))
+        })
+        .await
+        .map_err(IntoResponse::into_response)?;
+    match outcome {
+        NewDeviceOutcome::Created(id) => Ok((id, Some(password))),
+        NewDeviceOutcome::TotalCapReached => {
+            tracing::warn!("device registration refused: relay device cap reached");
+            Err((
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({ "error": "relay device capacity reached", "code": "device_cap" })),
+            )
+                .into_response())
+        }
+        NewDeviceOutcome::SourceCapReached => Err((
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({
+                "error": "too many devices registered from this network",
+                "code": "source_device_cap",
+            })),
+        )
+            .into_response()),
+    }
 }
 
 /// Resolve a viewer's SSO identity from the credential on the connect request.
@@ -771,7 +840,8 @@ pub(in crate::routes) async fn device_queue(
             .into_response();
     };
     // Host view: device owner reads the whole queue.
-    if let Some(device) = state.store.get_device(&id) {
+    let lookup = id.clone();
+    if let Some(device) = db!(state, |s| s.store.get_device(&lookup)) {
         if device_token_matches(&device.token, token) {
             let (count, entries): (usize, Vec<Value>) = {
                 let e = state.ephemeral.read();
@@ -816,7 +886,7 @@ pub(in crate::routes) async fn device_queue(
         .get(&query.viewer_id)
         .cloned();
     if let Some(promo) = promo {
-        if promo.viewer_token != token {
+        if !device_token_matches(&promo.viewer_token, token) {
             return (
                 StatusCode::UNAUTHORIZED,
                 Json(json!({ "error": "invalid token" })),

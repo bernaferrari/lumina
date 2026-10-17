@@ -24,7 +24,16 @@ import {
   isRelayDeviceId,
   rememberRelayDevice,
   getRecentRelayDevices,
+  parseGatewayFragment,
+  gatewayTokenFor,
 } from "./connect.js";
+import {
+  GATEWAY_TOKEN_KEY,
+  GATEWAY_TOKEN_URL_KEY,
+  purgeLegacyCredentials,
+  readSessionCredential,
+  writeSessionCredential,
+} from "./credentials.js";
 import { connectToRelayDevice, listRelayDevices, relayBaseUrl, setRelayBaseUrl } from "./relay.js";
 import {
   consumeSsoFragment,
@@ -766,7 +775,12 @@ async function connect(wsUrl, hostLabel) {
   socket.addEventListener("open", () => {
     localStorage.setItem("lumina.wsUrl", wsUrl);
     els.wsUrl.value = wsUrl;
-    const gatewayToken = localStorage.getItem("lumina.gatewayAccessToken");
+    // Tab-scoped (sessionStorage) and only for the gateway that issued it.
+    const gatewayToken = gatewayTokenFor(
+      wsUrl,
+      readSessionCredential(GATEWAY_TOKEN_KEY),
+      readSessionCredential(GATEWAY_TOKEN_URL_KEY),
+    );
     if (gatewayToken) {
       socket.send(JSON.stringify({ type: "authenticate", token: gatewayToken }));
     }
@@ -1687,21 +1701,34 @@ function updateSsoChip() {
 }
 
 function bootstrap() {
+  // Bearer tokens are tab-scoped now; drop copies older builds persisted.
+  purgeLegacyCredentials();
   const params = new URLSearchParams(location.search);
-  const host = params.get("device") || defaultHost();
+  // A browser gateway prints `<viewer>/#gateway=<ws url>&gatewayToken=<token>`.
+  // The token goes to sessionStorage, bound to that gateway, never the URL.
+  const gatewayLink = parseGatewayFragment(location.hash);
+  if (gatewayLink?.token) {
+    writeSessionCredential(GATEWAY_TOKEN_KEY, gatewayLink.token);
+    writeSessionCredential(GATEWAY_TOKEN_URL_KEY, gatewayLink.wsUrl);
+  }
+  let host = params.get("device") || defaultHost();
+  if (gatewayLink?.wsUrl) {
+    try { if (parseHostInput(gatewayLink.wsUrl)) host = gatewayLink.wsUrl; } catch { /* keep default host */ }
+  }
   els.hostInput.value = host;
   try {
-    els.wsUrl.value = localStorage.getItem("lumina.wsUrl") || gatewayUrlForHost(host) || "";
+    els.wsUrl.value = gatewayLink?.wsUrl || localStorage.getItem("lumina.wsUrl") || gatewayUrlForHost(host) || "";
   } catch {
-    els.wsUrl.value = "";
+    els.wsUrl.value = gatewayLink?.wsUrl || "";
   }
+  if (gatewayLink?.wsUrl) els.advanced.open = true;
   updateRelayPasswordVisibility();
 
   // Keep the endpoint credential only in memory and strip it before HTTP calls.
   const invitation = parseEndpointShare(location.hash);
   const wormholeCode = parseShareCode(location.hash);
   if (invitation) state.lastEndpointPairing = invitation;
-  if (invitation || wormholeCode) history.replaceState(null, "", location.pathname + location.search);
+  if (invitation || wormholeCode || gatewayLink) history.replaceState(null, "", location.pathname + location.search);
   try {
     const relay = invitation?.relayUrl || localStorage.getItem("lumina.relayBaseUrl") || "";
     setRelayBaseUrl(relay);

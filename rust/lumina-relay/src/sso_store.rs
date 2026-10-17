@@ -26,6 +26,7 @@ use r2d2_sqlite::SqliteConnectionManager;
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::sso::OidcClaims;
+use crate::store::{configure_connection, StoreResult};
 use crate::util::now_epoch;
 
 /// One bound device↔identity row.
@@ -48,25 +49,29 @@ struct SsoPool(Pool<SqliteConnectionManager>);
 impl SsoPool {
     fn file(path: &Path) -> Result<Self> {
         let manager = SqliteConnectionManager::file(path).with_init(configure_connection);
-        Ok(Self(Pool::builder().max_size(4).build(manager)?))
+        Ok(Self(
+            Pool::builder()
+                .max_size(4)
+                .connection_timeout(std::time::Duration::from_millis(500))
+                .build(manager)?,
+        ))
     }
 
     fn memory() -> Result<Self> {
         let manager = SqliteConnectionManager::memory().with_init(configure_connection);
-        Ok(Self(Pool::builder().max_size(1).build(manager)?))
+        Ok(Self(
+            Pool::builder()
+                .max_size(1)
+                .connection_timeout(std::time::Duration::from_secs(5))
+                .build(manager)?,
+        ))
     }
 
-    fn lock(&self) -> PooledConnection<SqliteConnectionManager> {
-        self.0.get().expect("relay SSO SQLite pool unavailable")
+    /// Pool exhaustion is a typed [`crate::store::StoreError::Busy`] (503),
+    /// never a panic.
+    fn lock(&self) -> StoreResult<PooledConnection<SqliteConnectionManager>> {
+        Ok(self.0.get()?)
     }
-}
-
-fn configure_connection(connection: &mut Connection) -> rusqlite::Result<()> {
-    connection.execute_batch(
-        "PRAGMA journal_mode = WAL;
-         PRAGMA synchronous = NORMAL;
-         PRAGMA busy_timeout = 5000;",
-    )
 }
 
 impl SsoStore {
@@ -77,7 +82,7 @@ impl SsoStore {
         }
         let conn = SsoPool::file(path)
             .with_context(|| format!("opening SSO store at {}", path.display()))?;
-        let initial = conn.lock();
+        let initial = conn.lock()?;
         Self::init(&initial)?;
         drop(initial);
         Ok(Self { conn })
@@ -86,7 +91,7 @@ impl SsoStore {
     /// Isolated in-memory store for tests.
     pub fn in_memory() -> Result<Self> {
         let conn = SsoPool::memory()?;
-        let initial = conn.lock();
+        let initial = conn.lock()?;
         Self::init(&initial)?;
         drop(initial);
         Ok(Self { conn })
@@ -108,8 +113,8 @@ impl SsoStore {
     }
 
     /// Bind (or rebind) a device to a verified identity. Idempotent upsert.
-    pub fn link_device(&self, device_id: &str, claims: &OidcClaims) -> bool {
-        let conn = self.conn.lock();
+    pub fn link_device(&self, device_id: &str, claims: &OidcClaims) -> StoreResult<()> {
+        let conn = self.conn.lock()?;
         conn.execute(
             "INSERT OR REPLACE INTO sso_subjects
                 (device_id, subject, email, groups, created_at)
@@ -121,59 +126,57 @@ impl SsoStore {
                 claims.groups.join(","),
                 now_epoch(),
             ],
-        )
-        .is_ok()
+        )?;
+        Ok(())
     }
 
     /// The identity that owns `device_id`, if it is enterprise-managed.
-    pub fn get_device_mapping(&self, device_id: &str) -> Option<SsoSubject> {
-        let conn = self.conn.lock();
-        conn.query_row(
-            "SELECT device_id, subject, email, groups, created_at
-             FROM sso_subjects WHERE device_id = ?1",
-            params![device_id],
-            row_to_subject,
-        )
-        .optional()
-        .ok()
-        .flatten()
+    pub fn get_device_mapping(&self, device_id: &str) -> StoreResult<Option<SsoSubject>> {
+        let conn = self.conn.lock()?;
+        Ok(conn
+            .query_row(
+                "SELECT device_id, subject, email, groups, created_at
+                 FROM sso_subjects WHERE device_id = ?1",
+                params![device_id],
+                row_to_subject,
+            )
+            .optional()?)
     }
 
     /// Does `subject` own `device_id`?
-    pub fn subject_owns_device(&self, subject: &str, device_id: &str) -> bool {
-        let conn = self.conn.lock();
-        conn.query_row(
-            "SELECT 1 FROM sso_subjects WHERE subject = ?1 AND device_id = ?2",
-            params![subject, device_id],
-            |_| Ok(()),
-        )
-        .optional()
-        .is_ok_and(|o| o.is_some())
+    pub fn subject_owns_device(&self, subject: &str, device_id: &str) -> StoreResult<bool> {
+        let conn = self.conn.lock()?;
+        Ok(conn
+            .query_row(
+                "SELECT 1 FROM sso_subjects WHERE subject = ?1 AND device_id = ?2",
+                params![subject, device_id],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some())
     }
 
     /// Every device bound to `subject` (for listing "my devices" by identity).
-    pub fn devices_for_subject(&self, subject: &str) -> Vec<SsoSubject> {
-        let conn = self.conn.lock();
-        let Ok(mut stmt) = conn.prepare(
+    pub fn devices_for_subject(&self, subject: &str) -> StoreResult<Vec<SsoSubject>> {
+        let conn = self.conn.lock()?;
+        let mut stmt = conn.prepare(
             "SELECT device_id, subject, email, groups, created_at
              FROM sso_subjects WHERE subject = ?1",
-        ) else {
-            return Vec::new();
-        };
-        stmt.query_map(params![subject], row_to_subject)
-            .map(|rows| rows.filter_map(|r| r.ok()).collect())
-            .unwrap_or_default()
+        )?;
+        let rows = stmt
+            .query_map(params![subject], row_to_subject)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
     }
 
     /// Remove the ownership binding for `device_id` (called when a device is
     /// re-registered without an OIDC token, returning it to legacy mode).
-    pub fn unlink_device(&self, device_id: &str) -> bool {
-        let conn = self.conn.lock();
-        conn.execute(
+    pub fn unlink_device(&self, device_id: &str) -> StoreResult<bool> {
+        let conn = self.conn.lock()?;
+        Ok(conn.execute(
             "DELETE FROM sso_subjects WHERE device_id = ?1",
             params![device_id],
-        )
-        .is_ok()
+        )? > 0)
     }
 }
 
@@ -209,31 +212,31 @@ mod tests {
     fn link_and_lookup() {
         let store = SsoStore::in_memory().unwrap();
         let c = claims("sub1", &["devs", "admins"]);
-        assert!(store.link_device("123456789", &c));
-        let m = store.get_device_mapping("123456789").unwrap();
+        store.link_device("123456789", &c).unwrap();
+        let m = store.get_device_mapping("123456789").unwrap().unwrap();
         assert_eq!(m.subject, "sub1");
         assert_eq!(m.groups, vec!["devs", "admins"]);
-        assert!(store.subject_owns_device("sub1", "123456789"));
-        assert!(!store.subject_owns_device("sub2", "123456789"));
-        assert!(store.get_device_mapping("missing").is_none());
+        assert!(store.subject_owns_device("sub1", "123456789").unwrap());
+        assert!(!store.subject_owns_device("sub2", "123456789").unwrap());
+        assert!(store.get_device_mapping("missing").unwrap().is_none());
     }
 
     #[test]
     fn unlink_returns_to_legacy() {
         let store = SsoStore::in_memory().unwrap();
-        store.link_device("999", &claims("s", &[]));
-        assert!(store.get_device_mapping("999").is_some());
-        assert!(store.unlink_device("999"));
-        assert!(store.get_device_mapping("999").is_none());
+        store.link_device("999", &claims("s", &[])).unwrap();
+        assert!(store.get_device_mapping("999").unwrap().is_some());
+        assert!(store.unlink_device("999").unwrap());
+        assert!(store.get_device_mapping("999").unwrap().is_none());
     }
 
     #[test]
     fn devices_for_subject_lists_all() {
         let store = SsoStore::in_memory().unwrap();
-        store.link_device("1", &claims("s", &[]));
-        store.link_device("2", &claims("s", &[]));
-        store.link_device("3", &claims("other", &[]));
-        let devs = store.devices_for_subject("s");
+        store.link_device("1", &claims("s", &[])).unwrap();
+        store.link_device("2", &claims("s", &[])).unwrap();
+        store.link_device("3", &claims("other", &[])).unwrap();
+        let devs = store.devices_for_subject("s").unwrap();
         assert_eq!(devs.len(), 2);
     }
 }

@@ -38,8 +38,10 @@ echo "Import the private pairing profile in Lumina: $PAIRING_FILE"
 "${HOST_COMMAND[@]}" "${HOST_AUTH[@]}" --bind "$HOST_BIND" --fps "$FPS" --bitrate-kbps "$BITRATE" &
 sleep 1
 if [[ "$WITH_GATEWAY" == 1 ]]; then
+  # The gateway generates an access token (or reads LUMINA_GATEWAY_ACCESS_TOKEN /
+  # LUMINA_GATEWAY_ACCESS_TOKEN_FILE) and prints a viewer URL carrying it.
   "$GATEWAY_BIN" --pairing-file "$PAIRING_FILE" --ws-bind "$WS_BIND" &
-  echo "Trusted local browser gateway: $WS_BIND"
+  echo "Trusted local browser gateway: $WS_BIND. Open the viewer URL it prints (\"Open the Lumina web viewer: ...\")."
 fi
 echo "Sharing is running. Ctrl+C to stop."
 wait
