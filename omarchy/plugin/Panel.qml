@@ -36,7 +36,8 @@ Panel {
   readonly property var rows: {
     var list = []
     if (!lumina.installed) return list
-    if (lumina.asking) { list.push({ key: "view" }); list.push({ key: "allow" }); list.push({ key: "decline" }) }
+    // Decline is row 0, where `ask()` puts the cursor.
+    if (lumina.asking) { list.push({ key: "decline" }); list.push({ key: "view" }); list.push({ key: "control" }); list.push({ key: "files" }) }
     list.push({ key: "toggle" })
     if (lumina.active && !lumina.asking && root.address !== "") list.push({ key: "address" })
     for (var i = 0; i < lumina.devices.length; i++) list.push({ key: "device:" + lumina.devices[i].id })
@@ -65,9 +66,7 @@ Panel {
   }
 
   function activate(key) {
-    if (key === "view") lumina.answer(true, true)
-    else if (key === "allow") lumina.answer(true, false)
-    else if (key === "decline") lumina.answer(false)
+    if (key === "decline" || key === "view" || key === "control" || key === "files") lumina.answer(key)
     else if (key === "toggle") lumina.toggleSharing()
     else if (key === "address") lumina.copy(root.address)
     else if (key === "app") { lumina.openApp(); close() }
@@ -91,8 +90,19 @@ Panel {
   Connections {
     target: lumina
     function onActiveChanged() { root.showPairing() }
-    function onAskingChanged() { root.showPairing() }
-    function onAnswerSent() { root.close() }
+    function onAskingChanged() { root.showPairing(); root.followQuestion() }
+    // Another device still waiting keeps the panel open for its question.
+    function onAnswerSent() { if (lumina.askingCount <= 1) root.close() }
+  }
+
+  // A different device's question starts back on Decline, so a choice made for one
+  // request can't land on the next one that replaced it.
+  property string shownQuestionId: ""
+  function followQuestion() {
+    var id = lumina.asking ? String(lumina.asking.id || "") : ""
+    if (id === shownQuestionId) return
+    shownQuestionId = id
+    if (id !== "") cursor = 0
   }
 
   function moveCursor(dy) {
@@ -275,7 +285,7 @@ Panel {
               Text {
                 textFormat: Text.PlainText
                 width: parent.width
-                text: lumina.asking ? lumina.asking.name + " wants to connect" : ""
+                text: lumina.asking ? "“" + lumina.asking.name + "” wants to connect" : ""
                 color: root.foreground
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.heading
@@ -283,10 +293,24 @@ Panel {
                 wrapMode: Text.WordWrap
               }
 
+              // The name is whatever the device said about itself.
               Text {
                 textFormat: Text.PlainText
                 width: parent.width
-                text: "Match this code on your device"
+                text: lumina.asking
+                  ? "Name sent by the device, not verified · " + lumina.asking.from
+                    + (lumina.askingCount > 1 ? " · " + (lumina.askingCount - 1) + " more waiting" : "")
+                  : ""
+                color: root.dim
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.bodySmall
+                wrapMode: Text.WordWrap
+              }
+
+              Text {
+                textFormat: Text.PlainText
+                width: parent.width
+                text: "Allow only if your device shows this code"
                 color: root.dim
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.bodySmall
@@ -305,12 +329,16 @@ Panel {
                 maximumLineCount: 1
               }
 
-              Row {
+              // Decline first, where the cursor lands: a stray Enter never lets anyone in.
+              // Nothing is pre-filled; control includes keyboard, mouse and clipboard.
+              Flow {
+                width: parent.width
                 spacing: Style.space(8)
                 topPadding: Style.space(4)
-                AskButton { rowKey: "view"; label: "View only"; primary: false }
-                AskButton { rowKey: "allow"; label: "Control"; primary: true }
-                AskButton { rowKey: "decline"; label: "Decline"; primary: false }
+                AskButton { rowKey: "decline"; label: "Decline" }
+                AskButton { rowKey: "view"; label: "View only" }
+                AskButton { rowKey: "control"; label: "Full control" }
+                AskButton { rowKey: "files"; label: "Control + files" }
               }
             }
           }

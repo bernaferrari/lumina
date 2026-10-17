@@ -43,16 +43,33 @@ test("answered question stays dismissed through stale status", () => {
   const c = service();
   const question = { id: "one", name: "iPad", code: "123 456" };
   c.asking = question;
-  c.answer(true);
+  c.answer("control");
   c.parseStatus(JSON.stringify({ running: true, asking: question }));
   assert.equal(c.asking, null);
-  c.parseStatus(JSON.stringify({ running: true, asking: { ...question, id: "two" } }));
+  c.parseStatus(JSON.stringify({ running: true, asking: { ...question, id: "two" }, askingCount: 2 }));
   assert.equal(c.asking.id, "two");
+  assert.equal(c.askingCount, 2);
 });
 test("busy action does not lose the visible request", () => {
   const c = service(); c.actionProcess.running = true;
-  c.asking = { id: "one", name: "iPad" }; c.answer(true);
+  c.asking = { id: "one", name: "iPad" }; c.answer("control");
   assert.equal(c.asking?.id, "one");
+});
+test("each choice answers that request with exactly its own word", () => {
+  for (const grant of ["decline", "view", "control", "files"]) {
+    const c = service(); c.asking = { id: "one", name: "iPad" };
+    c.answer(grant);
+    assert.equal(c.actionProcess.command.join(" "),
+      `lumina-host-agent share answer ${grant} --request-id one`);
+  }
+});
+test("anything but a known choice answers nothing", () => {
+  for (const grant of [true, false, undefined, "allow", "yes", ""]) {
+    const c = service(); c.asking = { id: "one", name: "iPad" };
+    c.answer(grant);
+    assert.equal(c.actionProcess.running, false, String(grant));
+    assert.equal(c.asking.id, "one");
+  }
 });
 test("unchanged device refresh preserves identity", () => {
   const c = service(); const payload = JSON.stringify([{ id: "one", name: "iPad" }]);
@@ -150,5 +167,37 @@ test("Enter activates the same clamped row that the shrinking menu highlights", 
   assert.deepEqual(activated, ['toggle']);
   c.rows = []; c.activateCursor(); assert.deepEqual(activated, ['toggle']);
   assert.match(panel, /onActivateRequested:\s*root\.activateCursor\(\)/);
+});
+
+test("a question starts on Decline, so Enter right away declines", () => {
+  const panel = readFileSync(new URL('../omarchy/plugin/Panel.qml', import.meta.url), 'utf8');
+  const answered = [];
+  const c = vm.createContext({ cursor: 3, cursorActive: true, shownQuestionId: "", Math, String,
+    lumina: { installed: true, asking: null, active: true, devices: [], answer: grant => answered.push(grant) },
+    address: "" });
+  c.root = c;
+  // `rows` is a QML binding; evaluate its body as a function of the current state.
+  const rows = panel.match(/readonly property var rows: \{\n([\s\S]*?)\n  \}/);
+  assert.ok(rows, "rows");
+  vm.runInContext(`function computeRows() {${rows[1]}\n}`, c);
+  Object.defineProperty(c, "rows", { get: () => c.computeRows() });
+  for (const name of ['selectedRowKey', 'activateCursor', 'activate', 'followQuestion']) {
+    const match = panel.match(new RegExp(`  function ${name}\\(([^)]*)\\) \\{\\n([\\s\\S]*?)\\n  \\}`));
+    assert.ok(match, name);
+    vm.runInContext(`function ${name}(${match[1]}) {${match[2]}\n}`, c);
+  }
+  c.lumina.asking = { id: "one", name: "iPad" };
+  assert.equal(c.rows.slice(0, 4).map(row => row.key).join(","), "decline,view,control,files");
+  // The IPC handler the host calls puts the cursor on row 0.
+  assert.match(panel, /function ask\(\): string \{[^}]*root\.cursor = 0/);
+  c.cursor = 0; c.activateCursor();
+  assert.deepEqual(answered, ["decline"]);
+  // A new device's question replaces the old one: the cursor goes back to Decline.
+  c.followQuestion(); c.cursor = 2;
+  c.lumina.asking = { id: "two", name: "Phone" }; c.followQuestion();
+  assert.equal(c.cursor, 0);
+  // The same question re-read by a refresh keeps the person's place.
+  c.cursor = 1; c.lumina.asking = { id: "two", name: "Phone" }; c.followQuestion();
+  assert.equal(c.cursor, 1);
 });
 if (failures) process.exit(1);
