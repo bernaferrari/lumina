@@ -8,6 +8,7 @@ import com.lumina.domain.security.sealedForStorage
 import com.lumina.domain.security.unsealedForRuntime
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -17,6 +18,9 @@ import org.koin.core.annotation.Singleton
 @Singleton(binds = [ConfigRepository::class])
 class PersistentConfigRepository(private val storage: ConfigStorage) : ConfigRepository {
     private val config = MutableStateFlow(LuminaConfig())
+
+    /** One read-only view for every observer: Compose call sites key on its identity. */
+    private val observed: StateFlow<LuminaConfig> = config.asStateFlow()
     private val loadMutex = Mutex()
     private val updateMutex = Mutex()
     private var loaded = false
@@ -28,7 +32,7 @@ class PersistentConfigRepository(private val storage: ConfigStorage) : ConfigRep
             prettyPrint = true
         }
 
-    override fun observeConfig(): Flow<LuminaConfig> = config.asStateFlow()
+    override fun observeConfig(): Flow<LuminaConfig> = observed
 
     override suspend fun getConfig(): LuminaConfig {
         ensureLoaded()
