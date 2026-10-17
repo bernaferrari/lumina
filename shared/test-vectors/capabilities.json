@@ -1,0 +1,119 @@
+{
+  "note": "Golden capabilities JSON passed from Kotlin RustBridgeSerializer.capabilities() to Rust initialize() (lumina_core::CapabilitySet plus the FFI host_addr/cert_path extras). `capability` is the Kotlin com.lumina.domain.model.Capability (kotlinx serialization field names); `wire` is the exact JSON Kotlin must produce and Rust must accept without ignoring any key. Enum spellings are Rust's (SCREAMING_SNAKE_CASE, e.g. WEB_RTC).",
+  "cases": [
+    {
+      "name": "direct_quic_with_pinned_host",
+      "capability": {},
+      "host_addr": "192.168.1.20:4433",
+      "cert_path": "/tmp/lumina/host-cert.der",
+      "wire": {
+        "transport": "QUIC",
+        "video_codec": "AV1",
+        "audio_codec": "OPUS",
+        "bidirectional_audio": true,
+        "bidirectional_video": false,
+        "file_transfer": true,
+        "clipboard_files": true,
+        "collaboration": false,
+        "recording": false,
+        "printing": false,
+        "max_fps": 120,
+        "max_width": 3840,
+        "max_height": 2160,
+        "bitrate_kbps": 12000,
+        "color_space": "SRGB",
+        "e2ee": true,
+        "host_addr": "192.168.1.20:4433",
+        "cert_path": "/tmp/lumina/host-cert.der"
+      }
+    },
+    {
+      "name": "webrtc_relay_hevc_p3",
+      "capability": {
+        "transport": "WEBRTC",
+        "videoCodec": "H265",
+        "audioCodec": "AAC",
+        "bidirectionalAudio": false,
+        "bidirectionalVideo": true,
+        "fileTransfer": false,
+        "clipboardFiles": false,
+        "collaboration": true,
+        "recording": true,
+        "printing": true,
+        "maxFps": 60,
+        "maxResolution": { "width": 1920, "height": 1080 },
+        "targetBitrateKbps": 8000,
+        "colorSpace": "DISPLAY_P3",
+        "e2ee": false
+      },
+      "wire": {
+        "transport": "WEB_RTC",
+        "video_codec": "H265",
+        "audio_codec": "AAC",
+        "bidirectional_audio": false,
+        "bidirectional_video": true,
+        "file_transfer": false,
+        "clipboard_files": false,
+        "collaboration": true,
+        "recording": true,
+        "printing": true,
+        "max_fps": 60,
+        "max_width": 1920,
+        "max_height": 1080,
+        "bitrate_kbps": 8000,
+        "color_space": "DISPLAY_P3",
+        "e2ee": false
+      }
+    },
+    {
+      "name": "moq_h264",
+      "capability": {
+        "transport": "MOQ",
+        "videoCodec": "H264",
+        "maxFps": 30,
+        "maxResolution": { "width": 1280, "height": 720 },
+        "targetBitrateKbps": 4000
+      },
+      "wire": {
+        "transport": "MOQ",
+        "video_codec": "H264",
+        "audio_codec": "OPUS",
+        "bidirectional_audio": true,
+        "bidirectional_video": false,
+        "file_transfer": true,
+        "clipboard_files": true,
+        "collaboration": false,
+        "recording": false,
+        "printing": false,
+        "max_fps": 30,
+        "max_width": 1280,
+        "max_height": 720,
+        "bitrate_kbps": 4000,
+        "color_space": "SRGB",
+        "e2ee": true
+      }
+    },
+    {
+      "name": "webtransport",
+      "capability": { "transport": "WEBTRANSPORT", "videoCodec": "VP9" },
+      "wire": {
+        "transport": "WEB_TRANSPORT",
+        "video_codec": "VP9",
+        "audio_codec": "OPUS",
+        "bidirectional_audio": true,
+        "bidirectional_video": false,
+        "file_transfer": true,
+        "clipboard_files": true,
+        "collaboration": false,
+        "recording": false,
+        "printing": false,
+        "max_fps": 120,
+        "max_width": 3840,
+        "max_height": 2160,
+        "bitrate_kbps": 12000,
+        "color_space": "SRGB",
+        "e2ee": true
+      }
+    }
+  ]
+}

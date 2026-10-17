@@ -5,7 +5,10 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum TransportKind {
     Quic,
+    // Kotlin's `TransportType.name` spelling; accepted from older viewers.
+    #[serde(alias = "WEBRTC")]
     WebRtc,
+    #[serde(alias = "WEBTRANSPORT")]
     WebTransport,
     Vnc,
     Rdp,
@@ -306,5 +309,52 @@ mod tests {
         .max_by_key(|codec| codec_rank(*codec))
         .unwrap();
         assert_eq!(best, VideoCodec::H265);
+    }
+
+    /// Keys the FFI layer reads beside `CapabilitySet` (see lumina-ffi `CapabilityJson`).
+    const FFI_EXTRA_KEYS: [&str; 4] = [
+        "host_addr",
+        "host_candidates",
+        "cert_path",
+        "companion_mode",
+    ];
+
+    #[test]
+    fn kotlin_golden_capabilities_parse_without_ignored_keys() {
+        let file: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../shared/test-vectors/capabilities.json"
+        ))
+        .unwrap();
+        for case in file["cases"].as_array().unwrap() {
+            let mut wire = case["wire"].as_object().unwrap().clone();
+            let caps: CapabilitySet =
+                serde_json::from_value(serde_json::Value::Object(wire.clone()))
+                    .unwrap_or_else(|error| panic!("{}: {error}", case["name"]));
+            wire.retain(|key, _| !FFI_EXTRA_KEYS.contains(&key.as_str()));
+            // Every remaining key must be a field Rust actually reads: a Kotlin
+            // rename shows up as a missing field or a value that differs here.
+            assert_eq!(
+                serde_json::to_value(&caps).unwrap(),
+                serde_json::Value::Object(wire),
+                "{}",
+                case["name"]
+            );
+        }
+    }
+
+    #[test]
+    fn kotlin_enum_spellings_from_older_viewers_are_accepted() {
+        let mut wire = serde_json::to_value(CapabilitySet::default()).unwrap();
+        wire["transport"] = "WEBRTC".into();
+        let caps: CapabilitySet = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(caps.transport, TransportKind::WebRtc);
+        wire["transport"] = "WEBTRANSPORT".into();
+        let caps: CapabilitySet = serde_json::from_value(wire).unwrap();
+        assert_eq!(caps.transport, TransportKind::WebTransport);
+        // Rust's own spelling stays canonical on output.
+        assert_eq!(
+            serde_json::to_value(TransportKind::WebRtc).unwrap(),
+            serde_json::json!("WEB_RTC")
+        );
     }
 }

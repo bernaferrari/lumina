@@ -5,11 +5,6 @@ import android.accessibilityservice.GestureDescription
 import android.graphics.Path
 import android.os.Build
 import android.view.accessibility.AccessibilityEvent
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonPrimitive
 
 /**
  * Accessibility-based remote control for Android host mode (Screens-style control of shared device).
@@ -21,38 +16,25 @@ class AndroidRemoteInputInjector : AccessibilityService() {
     override fun onInterrupt() = Unit
 
     fun injectInputJson(json: String) {
-        val root = runCatching { Json.parseToJsonElement(json) as? JsonObject }.getOrNull() ?: return
-        val type = root["type"]?.jsonPrimitive?.content ?: return
-        when (type) {
-            "mouse_move" -> {
-                val x = root["x"]?.jsonPrimitive?.intOrNull ?: return
-                val y = root["y"]?.jsonPrimitive?.intOrNull ?: return
-                lastX = (x.toDouble() * screenWidth() / captureWidth.coerceAtLeast(1)).toInt().coerceIn(0, screenWidth() - 1)
-                lastY = (y.toDouble() * screenHeight() / captureHeight.coerceAtLeast(1)).toInt().coerceIn(0, screenHeight() - 1)
+        when (val command = parseRemoteInput(json) ?: return) {
+            is RemoteInputCommand.PointerMove -> {
+                lastX = (command.x.toDouble() * screenWidth() / captureWidth.coerceAtLeast(1)).toInt().coerceIn(0, screenWidth() - 1)
+                lastY = (command.y.toDouble() * screenHeight() / captureHeight.coerceAtLeast(1)).toInt().coerceIn(0, screenHeight() - 1)
             }
-            "mouse_button" -> {
-                val button = root["button"]?.jsonPrimitive?.intOrNull ?: 0
-                val pressed = root["pressed"]?.jsonPrimitive?.booleanOrNull ?: return
-                if (pressed) {
-                    when (button) {
+            is RemoteInputCommand.PointerButton -> {
+                if (command.pressed) {
+                    when (command.button) {
                         1 -> longPress(lastX, lastY)
                         else -> tap(lastX, lastY)
                     }
                 }
             }
-            "mouse_scroll" -> {
-                val dy = root["dy"]?.jsonPrimitive?.intOrNull ?: return
-                scroll(lastX, lastY, dy)
-            }
-            "key" -> {
-                val code = root["code"]?.jsonPrimitive?.intOrNull ?: return
-                val pressed = root["pressed"]?.jsonPrimitive?.booleanOrNull ?: return
-                if (pressed) performMappedKey(code)
-            }
-            "touch" -> {
-                val x = ((root["x"]?.jsonPrimitive?.content?.toFloatOrNull() ?: 0f) * screenWidth()).toInt()
-                val y = ((root["y"]?.jsonPrimitive?.content?.toFloatOrNull() ?: 0f) * screenHeight()).toInt()
-                when (root["action"]?.jsonPrimitive?.content) {
+            is RemoteInputCommand.Scroll -> scroll(lastX, lastY, command.dy)
+            is RemoteInputCommand.Key -> if (command.pressed) performMappedKey(command.code)
+            is RemoteInputCommand.Touch -> {
+                val x = (command.x * screenWidth()).toInt()
+                val y = (command.y * screenHeight()).toInt()
+                when (command.action) {
                     "DOWN" -> {
                         touchDownX = x
                         touchDownY = y

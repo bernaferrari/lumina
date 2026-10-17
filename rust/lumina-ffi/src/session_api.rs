@@ -44,7 +44,12 @@ struct CapabilityJson {
 }
 
 fn parse_capabilities(capabilities_json: &str) -> (CapabilitySet, CapabilityJson) {
-    let caps: CapabilitySet = serde_json::from_str(capabilities_json).unwrap_or_default();
+    // shared/test-vectors/capabilities.json pins the Kotlin producer to this
+    // schema; a mismatch must at least be visible rather than silently default.
+    let caps: CapabilitySet = serde_json::from_str(capabilities_json).unwrap_or_else(|error| {
+        tracing::warn!("capabilities JSON did not match CapabilitySet ({error}); using defaults");
+        CapabilitySet::default()
+    });
     let json: CapabilityJson = serde_json::from_str(capabilities_json).unwrap_or(CapabilityJson {
         host_addr: None,
         host_candidates: Vec::new(),
@@ -2286,3 +2291,7 @@ mod tests {
 #[cfg(test)]
 #[path = "session_api/connection_close_tests.rs"]
 mod connection_close_tests;
+
+#[cfg(test)]
+#[path = "session_api/capability_fixture_tests.rs"]
+mod capability_fixture_tests;

@@ -1,0 +1,50 @@
+{
+  "note": "Golden MSG_INPUT JSON produced by the Kotlin RustBridgeSerializer.input() and consumed by Rust (lumina_core::input_wire schema, desktop host injector) and the Android host injector. Every Kotlin InputEvent kind appears. Rust parses each wire with deny_unknown_fields and re-serializes it to the same JSON; Kotlin must produce each wire byte-for-byte from the `event` description. Renaming a field on either side fails CI. Stylus tilt is not part of the wire.",
+  "cases": [
+    {
+      "name": "move_with_reference_frame",
+      "event": { "kind": "MouseMove", "x": 960, "y": 540, "refWidth": 1920, "refHeight": 1080 },
+      "wire": { "type": "mouse_move", "x": 960, "y": 540, "ref_width": 1920, "ref_height": 1080 }
+    },
+    {
+      "name": "legacy_move_without_reference_frame",
+      "event": { "kind": "MouseMove", "x": 12, "y": 34 },
+      "wire": { "type": "mouse_move", "x": 12, "y": 34 }
+    },
+    {
+      "name": "button",
+      "event": { "kind": "MouseButton", "button": 2, "pressed": true },
+      "wire": { "type": "mouse_button", "button": 2, "pressed": true }
+    },
+    {
+      "name": "scroll",
+      "event": { "kind": "MouseScroll", "deltaX": -1, "deltaY": 2 },
+      "wire": { "type": "mouse_scroll", "dx": -1, "dy": 2 }
+    },
+    {
+      "name": "key",
+      "event": { "kind": "Key", "keyCode": 65, "pressed": false, "modifiers": 2 },
+      "wire": { "type": "key", "code": 65, "pressed": false, "mods": 2 }
+    },
+    {
+      "name": "text",
+      "event": { "kind": "Text", "text": "ação 😀\n日本語" },
+      "wire": { "type": "text", "text": "ação 😀\n日本語" }
+    },
+    {
+      "name": "paste",
+      "event": { "kind": "PasteText", "text": "first\nsecond 😀" },
+      "wire": { "type": "paste_text", "text": "first\nsecond 😀" }
+    },
+    {
+      "name": "touch",
+      "event": { "kind": "Touch", "pointerId": 3, "x": 0.25, "y": 0.75, "action": "DOWN" },
+      "wire": { "type": "touch", "id": 3, "x": 0.25, "y": 0.75, "action": "DOWN" }
+    },
+    {
+      "name": "stylus",
+      "event": { "kind": "Stylus", "x": 0.5, "y": 0.125, "pressure": 0.5, "tiltX": 10.0, "tiltY": -5.0, "action": "MOVE" },
+      "wire": { "type": "stylus", "x": 0.5, "y": 0.125, "pressure": 0.5, "action": "MOVE" }
+    }
+  ]
+}
