@@ -861,6 +861,8 @@ mod tests {
         server_runtime.spawn(async move {
             let connection = server.accept().await.unwrap();
             let mut control = connection.accept_control_stream().await.unwrap();
+            // Fixture keys: authenticated kinds never travel in plaintext.
+            control.enable_crypto(&[0x22; 32], &[0x11; 32]);
             control.recv_message().await.unwrap();
             let result = tokio::time::timeout(Duration::from_secs(1), control.recv_message()).await;
             done_tx.send(matches!(result, Ok(Err(_)))).unwrap();
@@ -878,6 +880,7 @@ mod tests {
         };
         let connection = runtime.block_on(client.connect(address)).unwrap();
         let mut control = runtime.block_on(connection.open_control_stream()).unwrap();
+        control.enable_crypto(&[0x11; 32], &[0x22; 32]);
         runtime
             .block_on(control.send_message(&ControlMessage {
                 kind: lumina_core::control::MSG_CLIPBOARD,

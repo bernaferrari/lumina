@@ -1,6 +1,20 @@
 use super::host::{host_control_scope, host_session_authorization};
 use super::*;
 
+/// A relay test host's identity and the pin file a paired viewer would hold.
+fn pinned_relay_host(name: &str) -> (lumina_transport::HostIdentity, String) {
+    let identity = lumina_transport::tls::generate_self_signed().unwrap();
+    let path = std::env::temp_dir().join(format!(
+        "lumina-relay-pin-{}-{name}.der",
+        std::process::id()
+    ));
+    std::fs::write(&path, identity.cert().as_ref()).unwrap();
+    (
+        lumina_transport::HostIdentity::new(&identity).unwrap(),
+        path.to_string_lossy().into_owned(),
+    )
+}
+
 /// Exercises the production dispatch against real local QUIC/WebRTC
 /// peers. The relay is confined to loopback; no public STUN or host is
 /// involved. Dropping the fixture retires every registry entry and task,
@@ -81,10 +95,18 @@ impl ControlPeers {
                 // native handshake. Exercise both directions plus the
                 // host's video sender before testing registry ownership.
                 tokio::time::timeout(std::time::Duration::from_secs(2), async {
-                    viewer.send_control(b"ready").await.unwrap();
-                    assert_eq!(peer.recv_control().await.unwrap(), b"ready");
-                    peer.send_control(b"host-ready").await.unwrap();
-                    assert_eq!(viewer.recv_control().await.unwrap(), b"host-ready");
+                    // Before authentication only handshake-phase frames pass.
+                    let probe = |text: &[u8]| {
+                        lumina_core::control::ControlMessage {
+                            kind: lumina_core::control::MSG_HANDSHAKE,
+                            payload: text.to_vec(),
+                        }
+                        .encode()
+                    };
+                    viewer.send_control(&probe(b"ready")).await.unwrap();
+                    assert_eq!(peer.recv_control().await.unwrap(), probe(b"ready"));
+                    peer.send_control(&probe(b"host-ready")).await.unwrap();
+                    assert_eq!(viewer.recv_control().await.unwrap(), probe(b"host-ready"));
                     assert!(viewer
                         .send_control(&vec![
                             0;
@@ -114,6 +136,13 @@ impl ControlPeers {
                 })
                 .await
                 .expect("local WebRTC channels must deliver control and fragmented video");
+                // Fixture keys stand in for the handshake: authenticated
+                // kinds never travel in plaintext.
+                viewer
+                    .enable_control_crypto(&[0x11; 32], &[0x22; 32])
+                    .unwrap();
+                peer.enable_control_crypto(&[0x22; 32], &[0x11; 32])
+                    .unwrap();
                 (viewer, peer)
             })
             .await
@@ -170,6 +199,8 @@ impl ControlPeers {
             self.runtime.spawn(async move {
                 let connection = server.accept().await.unwrap();
                 let mut control = connection.accept_control_stream().await.unwrap();
+                // Fixture keys: authenticated kinds never travel in plaintext.
+                control.enable_crypto(&[0x22; 32], &[0x11; 32]);
                 while let Ok(message) = control.recv_message().await {
                     if received_tx.send(message).is_err() {
                         break;
@@ -177,7 +208,9 @@ impl ControlPeers {
                 }
             });
             let connection = client.connect(address).await.unwrap();
-            let (control, _) = connection.open_control_stream().await.unwrap().into_split();
+            let mut control = connection.open_control_stream().await.unwrap();
+            control.enable_crypto(&[0x11; 32], &[0x22; 32]);
+            let (control, _) = control.into_split();
             (connection, control, received_rx)
         });
         let mut registry = crate::engine::ENGINE.lock();
@@ -317,6 +350,70 @@ fn default_webrtc_pair_negotiates_bidirectional_control_and_fragmented_host_vide
 }
 
 #[test]
+fn relay_viewer_refuses_a_credential_holder_that_is_not_the_pinned_host() {
+    let _guard = crate::engine::lock_engine_tests();
+    let room = "relay-impostor-call";
+    let viewer =
+        crate::session_api::NativeViewerSession::open(room.into(), None, "{}".into()).unwrap();
+    let credential = "leaked-relay-pairing-fixture";
+    viewer.set_credential(Some(credential.into())).unwrap();
+    let peers = ControlPeers::new();
+    let config = WebRtcConfig {
+        signaling_url: peers.relay_url.clone(),
+        session_id: room.into(),
+        session_token: None,
+        stun_url: Some("stun:127.0.0.1:9".into()),
+    };
+    // The viewer pinned one computer; the peer behind the relay knows the
+    // credential but holds another computer's key.
+    let (_, pin_path) = pinned_relay_host(room);
+    let (impostor, _) = pinned_relay_host("relay-impostor-key");
+    let peer = peers.runtime.spawn(async move {
+        let peer = Arc::new(WebRtcConnection::connect_host(config).await.unwrap());
+        let _ = lumina_transport::server_handshake_webrtc_bound(
+            peer.as_ref(),
+            &[("fixture".to_owned(), credential.as_bytes().to_vec())],
+            Some(&impostor),
+        )
+        .await;
+        peer
+    });
+    let result = viewer.webrtc_connect_viewer(
+        peers.relay_url.clone(),
+        room.into(),
+        None,
+        pin_path.clone(),
+        Some("stun:127.0.0.1:9".into()),
+    );
+    assert!(
+        result.is_err(),
+        "a relay viewer must never accept a host other than the pinned one"
+    );
+    assert!(!viewer.webrtc_is_connected());
+    let peer = peers.runtime.block_on(async {
+        tokio::time::timeout(std::time::Duration::from_secs(5), peer)
+            .await
+            .unwrap()
+            .unwrap()
+    });
+    peers.runtime.block_on(peer.close());
+
+    // A pin file that cannot be read fails closed instead of running the
+    // unbound handshake.
+    assert!(matches!(
+        viewer.webrtc_connect_viewer(
+            peers.relay_url.clone(),
+            room.into(),
+            None,
+            "missing-pin-file.der".into(),
+            None,
+        ),
+        Err(LuminaFfiError::AuthFailed)
+    ));
+    let _ = std::fs::remove_file(pin_path);
+}
+
+#[test]
 fn owned_connect_uses_its_credential_and_rejects_foreign_session_id() {
     let _guard = crate::engine::lock_engine_tests();
     let owned = crate::session_api::NativeViewerSession::open(
@@ -354,11 +451,16 @@ fn owned_connect_uses_its_credential_and_rejects_foreign_session_id() {
         session_token: None,
         stun_url: Some("stun:127.0.0.1:9".into()),
     };
+    let (identity, pin_path) = pinned_relay_host("owned-connect-call");
     let peer = peers.runtime.spawn(async move {
         let peer = Arc::new(WebRtcConnection::connect_host(config).await.unwrap());
-        lumina_transport::server_handshake_webrtc(peer.as_ref(), credential.as_bytes())
-            .await
-            .unwrap();
+        lumina_transport::server_handshake_webrtc_bound(
+            peer.as_ref(),
+            &[("fixture".to_owned(), credential.as_bytes().to_vec())],
+            Some(&identity),
+        )
+        .await
+        .unwrap();
         let mut io = lumina_transport::WebRtcHandshakeIo {
             connection: peer.as_ref(),
         };
@@ -384,7 +486,7 @@ fn owned_connect_uses_its_credential_and_rejects_foreign_session_id() {
             peers.relay_url.clone(),
             "owned-connect-call".into(),
             None,
-            "unused-routing-cert".into(),
+            pin_path.clone(),
             Some("stun:127.0.0.1:9".into()),
         )
         .unwrap();
@@ -574,12 +676,14 @@ fn public_webrtc_viewer_receives_the_embedded_hosts_actual_codec() {
         crate::session_api::NativeViewerSession::open(room.into(), None, "{}".into()).unwrap();
     let relay = peers.relay_url.clone();
     let viewer_copy = viewer.clone();
+    // The paired viewer pins the certificate the invitation carries.
+    let pin_path = host.certificate.to_string_lossy().into_owned();
     let connect = std::thread::spawn(move || {
         viewer_copy.webrtc_connect_viewer(
             relay,
             room.into(),
             Some("routing-only-fixture-token".into()),
-            "unused-routing-cert".into(),
+            pin_path,
             Some("stun:127.0.0.1:9".into()),
         )
     });
@@ -1326,13 +1430,18 @@ impl ControlPeers {
             session_token: None,
             stun_url: Some(stun_url.clone()),
         };
+        let (identity, pin_path) = pinned_relay_host(room);
         let host = self.runtime.spawn(async move {
             tokio::time::timeout(std::time::Duration::from_secs(10), async {
                 let host = Arc::new(WebRtcConnection::connect_host(config).await.unwrap());
-                let secret =
-                    lumina_transport::server_handshake_webrtc(host.as_ref(), credential.as_bytes())
-                        .await
-                        .unwrap();
+                let secret = lumina_transport::server_handshake_webrtc_bound(
+                    host.as_ref(),
+                    &[("fixture".to_owned(), credential.as_bytes().to_vec())],
+                    Some(&identity),
+                )
+                .await
+                .unwrap()
+                .secret;
                 let mut io = lumina_transport::WebRtcHandshakeIo {
                     connection: host.as_ref(),
                 };
@@ -1362,7 +1471,7 @@ impl ControlPeers {
                 self.relay_url.clone(),
                 room.into(),
                 None,
-                "unused-routing-cert".into(),
+                pin_path,
                 Some(stun_url),
             )
             .unwrap();

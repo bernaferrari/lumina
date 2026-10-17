@@ -160,9 +160,12 @@ pub async fn client_handshake_io(
     io: &mut dyn HandshakeIo,
     credential: &[u8],
 ) -> Result<SessionSecret> {
-    tokio::time::timeout(HANDSHAKE_TIMEOUT, client_handshake_inner(io, credential, None))
-        .await
-        .map_err(|_| LuminaError::Transport("computer authentication timed out".into()))?
+    tokio::time::timeout(
+        HANDSHAKE_TIMEOUT,
+        client_handshake_inner(io, credential, None),
+    )
+    .await
+    .map_err(|_| LuminaError::Transport("computer authentication timed out".into()))?
 }
 
 /// Viewer side over any [`HandshakeIo`], bound (version 3): the host must
@@ -213,9 +216,11 @@ async fn client_handshake_inner(
     send_handshake(io, &hello).await?;
     let server_hello: ServerHello = match recv_handshake(io).await {
         Ok(reply) => reply,
-        // An older host drops a version 3 hello without answering.
+        // An older host drops a version 3 hello without answering. That is
+        // indistinguishable from a network failure, so it stays a transport
+        // error (retryable), with a message that names the likely cause.
         Err(LuminaError::Transport(_)) if expectation.is_some() => {
-            return Err(LuminaError::NegotiationFailed(OLDER_HOST.into()))
+            return Err(LuminaError::Transport(OLDER_HOST.into()))
         }
         Err(error) => return Err(error),
     };
@@ -228,8 +233,13 @@ async fn client_handshake_inner(
         channel: expectation.channel_binding,
         host_certificate_sha256: expectation.host_pin.fingerprint(),
     });
-    let secret =
-        client_session_secret_for(&keypair, &hello, &server_hello, credential, binding.as_ref())?;
+    let secret = client_session_secret_for(
+        &keypair,
+        &hello,
+        &server_hello,
+        credential,
+        binding.as_ref(),
+    )?;
     send_handshake(io, &client_proof(&secret)).await?;
     let proof: AuthProof = recv_handshake(io).await?;
     if !verify_server(&secret, &proof) {
@@ -309,9 +319,12 @@ pub async fn server_handshake_io_bound(
     credentials: &[(String, Vec<u8>)],
     host: Option<HostProof<'_>>,
 ) -> Result<AuthenticatedSession> {
-    tokio::time::timeout(HANDSHAKE_TIMEOUT, server_handshake_inner(io, credentials, host))
-        .await
-        .map_err(|_| LuminaError::Transport("viewer authentication timed out".into()))?
+    tokio::time::timeout(
+        HANDSHAKE_TIMEOUT,
+        server_handshake_inner(io, credentials, host),
+    )
+    .await
+    .map_err(|_| LuminaError::Transport("viewer authentication timed out".into()))?
 }
 
 /// Host side over a QUIC connection with the listener's identity.
@@ -374,8 +387,7 @@ async fn server_handshake_inner(
     let proof: AuthProof = recv_handshake(io).await?;
     let Some((credential_id, secret)) = credentials.iter().find_map(|(id, credential)| {
         let secret =
-            server_session_secret_for(&keypair, &client_hello, &hello, credential, binding)
-                .ok()?;
+            server_session_secret_for(&keypair, &client_hello, &hello, credential, binding).ok()?;
         verify_client(&secret, &proof).then(|| (id.clone(), secret))
     }) else {
         tracing::warn!("viewer E2EE authentication failed; refusing control");

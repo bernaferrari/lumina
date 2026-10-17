@@ -287,9 +287,12 @@ async fn a_pinned_viewer_never_falls_back_to_the_unbound_handshake() {
     // the viewer reports it clearly instead of retrying unbound.
     let (viewer, host) = pair();
     let outcome = run(viewer, host, &pin, [7; 32], None).await;
-    assert!(matches!(outcome.host, Err(LuminaError::NegotiationFailed(_))));
+    assert!(matches!(
+        outcome.host,
+        Err(LuminaError::NegotiationFailed(_))
+    ));
     match outcome.viewer {
-        Err(LuminaError::NegotiationFailed(message)) => {
+        Err(LuminaError::Transport(message)) => {
             assert!(message.contains("update"), "{message}")
         }
         other => panic!("expected a clear update error, got {:?}", other.err()),

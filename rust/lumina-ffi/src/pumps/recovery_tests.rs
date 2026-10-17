@@ -37,6 +37,8 @@ impl ControlPeer {
             let peer = tokio::spawn(async move {
                 let connection = server.accept().await.unwrap();
                 let mut control = connection.accept_control_stream().await.unwrap();
+                // Fixture keys: authenticated kinds never travel in plaintext.
+                control.enable_crypto(&[0x22; 32], &[0x11; 32]);
                 while let Ok(message) = control.recv_message().await {
                     if sent.send(message).is_err() {
                         break;
@@ -44,7 +46,9 @@ impl ControlPeer {
                 }
             });
             let connection = client.connect(address).await.unwrap();
-            let (control, _) = connection.open_control_stream().await.unwrap().into_split();
+            let mut control = connection.open_control_stream().await.unwrap();
+            control.enable_crypto(&[0x11; 32], &[0x22; 32]);
+            let (control, _) = control.into_split();
             (connection, control, received, peer)
         });
         let transport = {

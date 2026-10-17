@@ -24,7 +24,10 @@ async fn supervised_direct_peer(
             authenticate_direct_control(&mut control, Some(host), &trust)
                 .await
                 .unwrap();
-        assert!(authenticated.bound, "a pinned viewer runs the bound handshake");
+        assert!(
+            authenticated.bound,
+            "a pinned viewer runs the bound handshake"
+        );
         let guard = spawn_trust_supervisor(
             trust,
             admitted_grant,

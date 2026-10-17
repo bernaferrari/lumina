@@ -202,8 +202,13 @@ mod tests {
             HostPin::new(identity.fingerprint().to_vec()).unwrap(),
         ] {
             assert_eq!(pin.fingerprint(), identity.fingerprint());
-            pin.verify(identity.certificate_der(), scheme, b"transcript", &signature)
-                .unwrap();
+            pin.verify(
+                identity.certificate_der(),
+                scheme,
+                b"transcript",
+                &signature,
+            )
+            .unwrap();
             // Wrong message, wrong signature, or a different certificate.
             assert!(pin
                 .verify(identity.certificate_der(), scheme, b"other", &signature)

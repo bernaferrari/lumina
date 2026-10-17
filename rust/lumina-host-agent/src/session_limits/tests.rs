@@ -68,7 +68,11 @@ fn start(
 
 async fn usable(peer: &Peer) {
     let mut control = peer.host.open_control_stream().await.unwrap();
-    let message = ControlMessage::chat("unrelated owner remains usable", false);
+    // Plaintext, so a pre-authentication kind.
+    let message = ControlMessage {
+        kind: lumina_core::control::MSG_HANDSHAKE,
+        payload: b"unrelated owner remains usable".to_vec(),
+    };
     control.send_message(&message).await.unwrap();
     let (_, mut recv) = tokio::time::timeout(Duration::from_secs(1), peer.viewer.accept_bi())
         .await
