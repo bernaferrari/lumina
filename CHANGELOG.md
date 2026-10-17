@@ -39,6 +39,10 @@ published or that a release gate passed; see the
 ### Fixed
 
 - The apps import pairings that grant theme, system or tunnel access.
+- The apps read pairing links the way the host checks them: a link that repeats
+  a field, or has no device identity, is refused with a message saying so, and
+  a link may list up to 16 permissions, with names the app does not know
+  granting nothing instead of failing the import.
 - Connecting to a VNC server that offers macOS login no longer crashes.
 - macOS login over VNC follows Apple's protocol: the key exchange uses the
   server's own parameters and the username and password are sent encrypted with
