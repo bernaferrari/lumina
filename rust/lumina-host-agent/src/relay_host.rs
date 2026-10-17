@@ -337,19 +337,6 @@ pub struct RelayPoll {
 /// `max_viewers` caps concurrent *handshaked* viewers (`0` disables fan-out
 /// entirely); sessions still connecting do not starve later pending entries.
 pub fn spawn_relay_poll(poll: RelayPoll) {
-    let RelayPoll {
-        host_identity,
-        relay_url,
-        device_id,
-        device_token,
-        live_trust,
-        video_factory,
-        audio_tx,
-        display_index,
-        max_viewers,
-        permissions,
-        limits,
-    } = poll;
     tokio::spawn(async move {
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(15))
@@ -360,73 +347,96 @@ pub fn spawn_relay_poll(poll: RelayPoll) {
             warn!("relay HTTP client could not initialize; refusing unbounded fallback");
             return;
         };
-        // session_id -> live viewer forwarding task (connecting or connected).
-        let mut active: HashMap<String, JoinHandle<ViewerOutcome>> = HashMap::new();
-        // session_id -> when it was last dropped (cooldown denylist).
-        let mut dropped = SessionHistory::new(DROP_COOLDOWN);
-        // Retain failed rows long enough to suppress stale relay retries,
-        // without retaining arbitrary relay-owned ids for process lifetime.
-        let mut denied = SessionHistory::new(HISTORY_RETENTION);
-        // Session ids whose handshake completed and whose task is still live.
-        // Only these occupy `max_viewers` slots — a session stuck connecting
-        // or one that already failed must not starve real viewers.
-        let mut handshaked: HashSet<String> = HashSet::new();
-        // Live handshake notifications from viewer tasks.
-        let (signals_tx, mut signals_rx) =
-            tokio::sync::mpsc::unbounded_channel::<(String, ViewerSignal)>();
-        // MOQ/QUIC session ids already logged (no WebRTC fan-out for these).
-        let mut logged_passthrough = SessionHistory::new(HISTORY_RETENTION);
-        // Unlike asynchronous notifications, a permit enforces the viewer
-        // cap even when several endpoint proofs finish in the same poll.
-        let viewer_slots = Arc::new(tokio::sync::Semaphore::new(max_viewers));
-        let mut poll_health = PollHealth::new();
-        let mut overflow_logged = false;
+        RelayPollLoop::new(poll, client).run().await;
+    });
+}
 
+/// Bookkeeping for one relay poll loop. Field order is drop order and keeps
+/// the teardown sequence of the loop's former locals; the registration
+/// itself (`poll`) is released last.
+struct RelayPollLoop {
+    overflow_logged: bool,
+    poll_health: PollHealth,
+    // Unlike asynchronous notifications, a permit enforces the viewer
+    // cap even when several endpoint proofs finish in the same poll.
+    viewer_slots: Arc<tokio::sync::Semaphore>,
+    // MOQ/QUIC session ids already logged (no WebRTC fan-out for these).
+    logged_passthrough: SessionHistory,
+    // Live handshake notifications from viewer tasks.
+    signals_rx: tokio::sync::mpsc::UnboundedReceiver<(String, ViewerSignal)>,
+    signals_tx: tokio::sync::mpsc::UnboundedSender<(String, ViewerSignal)>,
+    // Session ids whose handshake completed and whose task is still live.
+    // Only these occupy `max_viewers` slots — a session stuck connecting
+    // or one that already failed must not starve real viewers.
+    handshaked: HashSet<String>,
+    // Retain failed rows long enough to suppress stale relay retries,
+    // without retaining arbitrary relay-owned ids for process lifetime.
+    denied: SessionHistory,
+    // session_id -> when it was last dropped (cooldown denylist).
+    dropped: SessionHistory,
+    // session_id -> live viewer forwarding task (connecting or connected).
+    active: HashMap<String, JoinHandle<ViewerOutcome>>,
+    client: reqwest::Client,
+    poll: RelayPoll,
+}
+
+impl RelayPollLoop {
+    fn new(poll: RelayPoll, client: reqwest::Client) -> Self {
+        let active = HashMap::new();
+        let dropped = SessionHistory::new(DROP_COOLDOWN);
+        let denied = SessionHistory::new(HISTORY_RETENTION);
+        let handshaked = HashSet::new();
+        let (signals_tx, signals_rx) =
+            tokio::sync::mpsc::unbounded_channel::<(String, ViewerSignal)>();
+        let logged_passthrough = SessionHistory::new(HISTORY_RETENTION);
+        let viewer_slots = Arc::new(tokio::sync::Semaphore::new(poll.max_viewers));
+        let poll_health = PollHealth::new();
+        Self {
+            overflow_logged: false,
+            poll_health,
+            viewer_slots,
+            logged_passthrough,
+            signals_rx,
+            signals_tx,
+            handshaked,
+            denied,
+            dropped,
+            active,
+            client,
+            poll,
+        }
+    }
+
+    async fn run(mut self) {
         loop {
             // Reap finished viewer tasks so their slots free up for new viewers.
             reap_finished_viewers(
-                &mut active,
-                &mut handshaked,
-                &mut dropped,
-                &mut denied,
-                &mut logged_passthrough,
+                &mut self.active,
+                &mut self.handshaked,
+                &mut self.dropped,
+                &mut self.denied,
+                &mut self.logged_passthrough,
             )
             .await;
             let now = Instant::now();
-            dropped.prune(now);
-            denied.prune(now);
-            logged_passthrough.prune(now);
+            self.dropped.prune(now);
+            self.denied.prune(now);
+            self.logged_passthrough.prune(now);
             // Fold in handshake notifications that arrived mid-poll.
-            while let Ok((sid, signal)) = signals_rx.try_recv() {
-                match signal {
-                    ViewerSignal::Handshaked => {
-                        if active.contains_key(&sid) {
-                            handshaked.insert(sid);
-                        }
-                    }
-                }
-            }
+            self.fold_handshake_signals();
 
             let url = format!(
-                "{}/v1/devices/pending?deviceId={device_id}&all=true",
-                relay_url.trim_end_matches('/')
+                "{}/v1/devices/pending?deviceId={}&all=true",
+                self.poll.relay_url.trim_end_matches('/'),
+                self.poll.device_id
             );
-            let response = client.get(&url).bearer_auth(&device_token).send().await;
-            let status = match &response {
-                Ok(response) => PollStatus::classify(response.status().as_u16()),
-                Err(_) => PollStatus::Unreachable,
-            };
-            if let Some(message) = poll_health.observe(status) {
-                let detail = match &response {
-                    Ok(response) => format!("HTTP {}", response.status().as_u16()),
-                    Err(error) => error.to_string(),
-                };
-                match status {
-                    PollStatus::Ok => info!("{message}"),
-                    PollStatus::AccessRevoked => tracing::error!("{message} ({detail})"),
-                    _ => warn!("{message} ({detail})"),
-                }
-            }
+            let response = self
+                .client
+                .get(&url)
+                .bearer_auth(&self.poll.device_token)
+                .send()
+                .await;
+            let status = self.observe_poll_health(&response);
             if status == PollStatus::AccessRevoked {
                 // The relay no longer accepts this device's token: polling
                 // again cannot succeed and would hammer the relay forever.
@@ -437,74 +447,112 @@ pub fn spawn_relay_poll(poll: RelayPoll) {
                 Ok(response) if response.status().is_success() => {
                     let pending = read_pending_response(response).await;
                     if let Some(pending) = pending {
-                        // Log an overflowing pending list once per episode,
-                        // not on every 2 s poll.
-                        if pending.overflow > 0 && !overflow_logged {
-                            warn!(
-                                "relay listed {} more pending sessions than the {MAX_PENDING_SESSIONS} this host considers per poll; serving the first {MAX_PENDING_SESSIONS}",
-                                pending.overflow
-                            );
-                        }
-                        overflow_logged = pending.overflow > 0;
-                        for session in pending.sessions {
-                            let sid = session.session_id.clone();
-                            match handle_pending_session(
-                                &session,
-                                max_viewers,
-                                &active,
-                                &dropped,
-                                &denied,
-                                &handshaked,
-                                &mut logged_passthrough,
-                            ) {
-                                SessionDecision::Suppressed => continue,
-                                SessionDecision::Deferred => {
-                                    warn!(
-                                        "relay max_viewers ({max_viewers}) reached; deferring session {sid}"
-                                    );
-                                    // Keep scanning: later pending entries (e.g.
-                                    // QUIC/MoQ pass-through logging) must not be
-                                    // starved by an earlier deferred session.
-                                    continue;
-                                }
-                                SessionDecision::Passthrough { first_sighting } => {
-                                    if first_sighting {
-                                        info!(
-                                            "relay session {sid} agreedTransport={} — host serves QUIC/MOQ on --bind; viewer needs direct reachability",
-                                            session.agreed_transport.to_uppercase()
-                                        );
-                                    }
-                                    continue;
-                                }
-                                SessionDecision::Spawn => {
-                                    info!("relay spawning viewer session {sid}");
-                                    let handle = tokio::spawn(run_viewer_session(
-                                        session,
-                                        RelayViewer {
-                                            host_identity: host_identity.clone(),
-                                            video_factory: video_factory.clone(),
-                                            audio_tx: audio_tx.clone(),
-                                            display_index: display_index.clone(),
-                                            live_trust: live_trust.clone(),
-                                            viewer_slots: viewer_slots.clone(),
-                                            permissions,
-                                            limits,
-                                            signals: signals_tx.clone(),
-                                        },
-                                    ));
-                                    active.insert(sid, handle);
-                                }
-                            }
-                        }
+                        self.serve_pending(pending);
                     }
                 }
                 Ok(_) => {}
                 Err(error) => debug!("relay pending poll failed: {error}"),
             }
 
-            tokio::time::sleep(poll_health.next_delay()).await;
+            tokio::time::sleep(self.poll_health.next_delay()).await;
         }
-    });
+    }
+
+    fn fold_handshake_signals(&mut self) {
+        while let Ok((sid, signal)) = self.signals_rx.try_recv() {
+            match signal {
+                ViewerSignal::Handshaked => {
+                    if self.active.contains_key(&sid) {
+                        self.handshaked.insert(sid);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Classify one poll response and log poll-health transitions.
+    fn observe_poll_health(&mut self, response: &reqwest::Result<reqwest::Response>) -> PollStatus {
+        let status = match response {
+            Ok(response) => PollStatus::classify(response.status().as_u16()),
+            Err(_) => PollStatus::Unreachable,
+        };
+        if let Some(message) = self.poll_health.observe(status) {
+            let detail = match response {
+                Ok(response) => format!("HTTP {}", response.status().as_u16()),
+                Err(error) => error.to_string(),
+            };
+            match status {
+                PollStatus::Ok => info!("{message}"),
+                PollStatus::AccessRevoked => tracing::error!("{message} ({detail})"),
+                _ => warn!("{message} ({detail})"),
+            }
+        }
+        status
+    }
+
+    fn serve_pending(&mut self, pending: PendingSessions) {
+        let max_viewers = self.poll.max_viewers;
+        // Log an overflowing pending list once per episode,
+        // not on every 2 s poll.
+        if pending.overflow > 0 && !self.overflow_logged {
+            warn!(
+                "relay listed {} more pending sessions than the {MAX_PENDING_SESSIONS} this host considers per poll; serving the first {MAX_PENDING_SESSIONS}",
+                pending.overflow
+            );
+        }
+        self.overflow_logged = pending.overflow > 0;
+        for session in pending.sessions {
+            let sid = session.session_id.clone();
+            match handle_pending_session(
+                &session,
+                max_viewers,
+                &self.active,
+                &self.dropped,
+                &self.denied,
+                &self.handshaked,
+                &mut self.logged_passthrough,
+            ) {
+                SessionDecision::Suppressed => continue,
+                SessionDecision::Deferred => {
+                    warn!("relay max_viewers ({max_viewers}) reached; deferring session {sid}");
+                    // Keep scanning: later pending entries (e.g.
+                    // QUIC/MoQ pass-through logging) must not be
+                    // starved by an earlier deferred session.
+                    continue;
+                }
+                SessionDecision::Passthrough { first_sighting } => {
+                    if first_sighting {
+                        info!(
+                            "relay session {sid} agreedTransport={} — host serves QUIC/MOQ on --bind; viewer needs direct reachability",
+                            session.agreed_transport.to_uppercase()
+                        );
+                    }
+                    continue;
+                }
+                SessionDecision::Spawn => self.spawn_viewer(session, sid),
+            }
+        }
+    }
+
+    fn spawn_viewer(&mut self, session: PendingSession, sid: String) {
+        info!("relay spawning viewer session {sid}");
+        let poll = &self.poll;
+        let handle = tokio::spawn(run_viewer_session(
+            session,
+            RelayViewer {
+                host_identity: poll.host_identity.clone(),
+                video_factory: poll.video_factory.clone(),
+                audio_tx: poll.audio_tx.clone(),
+                display_index: poll.display_index.clone(),
+                live_trust: poll.live_trust.clone(),
+                viewer_slots: self.viewer_slots.clone(),
+                permissions: poll.permissions,
+                limits: poll.limits,
+                signals: self.signals_tx.clone(),
+            },
+        ));
+        self.active.insert(sid, handle);
+    }
 }
 
 /// Collects finished viewer tasks: a handshaked session enters the drop
