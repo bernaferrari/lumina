@@ -8,6 +8,8 @@ license.workspace = true
 [dependencies]
 lumina-core = { path = "../lumina-core" }
 image = { workspace = true }
+aes = "0.9"
+crypto-bigint = { version = "0.7", default-features = false, features = ["alloc"] }
 des = "0.9"
 flate2 = "1.1"
 getrandom = "0.4"
