@@ -3274,6 +3274,14 @@ class SessionViewModel(
         deliverLiteralInput(listOf(SunshineInputEvent.Scroll(deltaX, deltaY)))
     }
 
+    /**
+     * Pinch-zoom camera side-channel, mirroring [frameFlow]: it changes on every
+     * pointer event of a pinch, so only the video canvas (and overlays aligned to
+     * it) observe it, never the whole session screen through [SessionUiState].
+     */
+    val viewportTransformFlow: StateFlow<com.lumina.ui.viewmodel.session.SessionViewportTransform>
+        get() = viewportController.transform
+
     fun updateViewportTransform(zoom: Float, panX: Float, panY: Float) = viewportController.updateViewportTransform(zoom, panX, panY)
 
     fun resetViewportTransform() = viewportController.resetViewportTransform()

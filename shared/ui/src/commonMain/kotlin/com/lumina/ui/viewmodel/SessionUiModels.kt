@@ -68,10 +68,6 @@ data class SessionUiState(
     val annotationMode: Boolean = false,
     /** Bilinear filtering when scaling the stream to the viewer window. */
     val smoothScaling: Boolean = true,
-    /** Pinch-zoom scale for tablet viewport (1 = fit). */
-    val viewportZoom: Float = 1f,
-    val viewportPanX: Float = 0f,
-    val viewportPanY: Float = 0f,
     val pendingCertTrust: PendingCertTrust? = null,
     val isVncSession: Boolean = false,
     val isRdpSession: Boolean = false,

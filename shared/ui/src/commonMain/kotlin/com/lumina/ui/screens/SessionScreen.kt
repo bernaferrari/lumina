@@ -403,9 +403,7 @@ fun SessionScreen(
             surface = { onPhysicalKeyDown ->
                 SessionVideoRegion(state, viewModel, Modifier.fillMaxSize(), onPhysicalKeyDown)
             },
-            zoom = state.viewportZoom,
-            panX = state.viewportPanX,
-            panY = state.viewportPanY,
+            viewportTransform = viewModel.viewportTransformFlow,
         )
     } else {
         null

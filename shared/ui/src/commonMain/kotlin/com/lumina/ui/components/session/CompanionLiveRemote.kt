@@ -232,13 +232,19 @@ internal fun CompanionLiveRemote(
         val liftState = remember { WindowLiftState() }
         val (onLiftHaptic, onTargetHaptic) = rememberLiftHaptics()
         val density = LocalDensity.current
-        val liftFrame = LiveWindowFrame(
-            viewport,
-            videoSize,
-            nativeVideo?.let { SunshineViewportTransform(it.zoom, Offset(it.panX, it.panY)) } ?: transform,
-        )
+        // The native picture's pinch camera is a side-channel: read it when a lift
+        // asks, so pinching never recomposes this deck.
+        val nativeTransform = nativeVideo?.viewportTransform
+        val liveLiftFrame = {
+            LiveWindowFrame(
+                viewport,
+                videoSize,
+                nativeTransform?.value?.let { SunshineViewportTransform(it.zoom, Offset(it.panX, it.panY)) } ?: transform,
+            )
+        }
+        val liftFrame = liveLiftFrame()
         val liftZones = with(density) { LiftZones.of(viewport, 40.dp.toPx(), 168.dp.toPx(), 48.dp.toPx(), 28.dp.toPx()) }
-        val latestLift by rememberUpdatedState(Triple(snapshot, liftFrame, liftZones))
+        val latestLift by rememberUpdatedState(Triple(snapshot, liveLiftFrame, liftZones))
         val latestEnabled by rememberUpdatedState(enabled)
         val liftAvailable = !pictureOnly &&
             prefersOnScreenKeyboard &&
@@ -254,7 +260,7 @@ internal fun CompanionLiveRemote(
                     active = liftAvailable,
                     snapshot = { latestLift.first },
                     enabled = { latestEnabled },
-                    frame = { latestLift.second },
+                    frame = { latestLift.second() },
                     zones = { latestLift.third },
                     onLift = onLiftHaptic,
                     onTargetChange = onTargetHaptic,

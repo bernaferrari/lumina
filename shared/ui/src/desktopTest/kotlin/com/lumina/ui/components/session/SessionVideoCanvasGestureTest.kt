@@ -2,6 +2,7 @@ package com.lumina.ui.components.session
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
@@ -15,9 +16,12 @@ import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.scene.ComposeScenePointer
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import com.lumina.domain.model.RemotePointerMode
 import com.lumina.ui.platform.NoOpLuminaHaptics
 import com.lumina.ui.screens.luminaSpringViewportGestures
+import com.lumina.ui.viewmodel.session.SessionViewportTransform
+import kotlinx.coroutines.flow.MutableStateFlow
 import java.awt.Canvas
 import java.awt.event.MouseEvent
 import kotlin.test.Test
@@ -492,9 +496,7 @@ class SessionVideoCanvasGestureTest {
                         },
                     ).luminaSpringViewportGestures(
                         enabled = true,
-                        initialZoom = 1f,
-                        initialPanX = 0f,
-                        initialPanY = 0f,
+                        transform = MutableStateFlow(SessionViewportTransform()),
                         haptics = NoOpLuminaHaptics,
                         onViewportTransform = { _, _, _ -> },
                     ),
@@ -520,6 +522,7 @@ class SessionVideoCanvasGestureTest {
     fun secondPointerHandsViewportGestureBackWithoutNativeClickOrDrag() {
         val events = mutableListOf<Event>()
         val transforms = mutableListOf<Triple<Float, Float, Float>>()
+        val owner = MutableStateFlow(SessionViewportTransform())
         val scene = ImageComposeScene(400, 400, Density(1f)) {
             Box(
                 Modifier
@@ -536,11 +539,12 @@ class SessionVideoCanvasGestureTest {
                         onTrackpadDrag = { dx, dy, _, _ -> events += Event.TrackpadMove(dx, dy) },
                     ).luminaSpringViewportGestures(
                         enabled = true,
-                        initialZoom = 1f,
-                        initialPanX = 0f,
-                        initialPanY = 0f,
+                        transform = owner,
                         haptics = NoOpLuminaHaptics,
-                        onViewportTransform = { zoom, panX, panY -> transforms += Triple(zoom, panX, panY) },
+                        onViewportTransform = { zoom, panX, panY ->
+                            owner.value = SessionViewportTransform(zoom, panX, panY)
+                            transforms += Triple(zoom, panX, panY)
+                        },
                     ),
             )
         }
@@ -573,6 +577,59 @@ class SessionVideoCanvasGestureTest {
             assertTrue(events.none { it is Event.TrackpadTap || it is Event.TrackpadMove })
         } finally {
             scene.close()
+        }
+    }
+
+    @Test
+    fun rotationKeepsTheRunningGestureLoopOnTheCurrentCanvasSize() {
+        // Android keeps the composition through rotation (configChanges) and an iPad or a
+        // desktop window simply resizes: no gesture key changes, so the running pointer loop
+        // must map long-presses and scale trackpad motion with the size it has now.
+        for (mode in listOf(RemotePointerMode.ABSOLUTE, RemotePointerMode.TRACKPAD)) {
+            val canvas = androidx.compose.runtime.mutableStateOf(androidx.compose.ui.unit.IntSize(400, 400))
+            val rightClicks = mutableListOf<Event.RightClick>()
+            val dragAreas = mutableListOf<Pair<Float, Float>>()
+            val scene = ImageComposeScene(800, 800, Density(1f)) {
+                Box(Modifier.fillMaxSize()) {
+                    Box(
+                        Modifier
+                            .size(canvas.value.width.dp, canvas.value.height.dp)
+                            .sessionVideoCanvasGestures(
+                                frameWidth = 800,
+                                frameHeight = 400,
+                                remoteInputEnabled = true,
+                                collaborationPointerEnabled = false,
+                                pointerMode = mode,
+                                haptics = NoOpLuminaHaptics,
+                                supportsTabletGestures = false,
+                                onRightClick = { x, y -> rightClicks += Event.RightClick(x, y) },
+                                onTrackpadDrag = { _, _, w, h -> dragAreas += w to h },
+                            ),
+                    )
+                }
+            }
+            try {
+                scene.render()
+                canvas.value = androidx.compose.ui.unit.IntSize(800, 400)
+                Snapshot.sendApplyNotifications()
+                scene.render(10_000_000)
+
+                scene.send(PointerEventType.Press, Offset(600f, 300f), 100)
+                scene.send(PointerEventType.Release, Offset(600f, 300f), 900)
+                val click = rightClicks.single()
+                assertEquals(0.75f, click.x, 0.001f, "$mode long-press must map across the rotated width")
+                assertEquals(0.75f, click.y, 0.001f, "$mode long-press must map across the rotated height")
+
+                if (mode == RemotePointerMode.TRACKPAD) {
+                    scene.send(PointerEventType.Press, Offset(100f, 100f), 1000)
+                    scene.send(PointerEventType.Move, Offset(160f, 100f), 1020)
+                    scene.send(PointerEventType.Move, Offset(220f, 100f), 1040)
+                    scene.send(PointerEventType.Release, Offset(220f, 100f), 1060)
+                    assertEquals(800f to 400f, dragAreas.last(), "Trackpad sensitivity must use the rotated area")
+                }
+            } finally {
+                scene.close()
+            }
         }
     }
 }
