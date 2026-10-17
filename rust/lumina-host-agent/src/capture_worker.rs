@@ -85,41 +85,6 @@ fn retry_selected_capture<T>(
     }
 }
 
-#[cfg(test)]
-mod selection_tests {
-    use super::*;
-    #[test]
-    fn failed_initial_capture_observes_explicit_selection_before_retry() {
-        let requested = std::sync::atomic::AtomicUsize::new(3);
-        let mut attempted = Vec::new();
-        let mut failed = Vec::new();
-        let (selected, pipeline) = retry_selected_capture(
-            || {
-                let index = requested.load(Ordering::SeqCst);
-                crate::display_selection::DisplayRequest {
-                    index,
-                    name: None,
-                    generation: index as u64,
-                    available: true,
-                }
-            },
-            |request| {
-                attempted.push(request.index);
-                if request.index == 3 {
-                    requested.store(1, Ordering::SeqCst);
-                    Err("unplugged".into())
-                } else {
-                    Ok("working capture")
-                }
-            },
-            |count, request, _| failed.push((count, request.index)),
-        );
-        assert_eq!(attempted, [3, 1]);
-        assert_eq!(failed, [(1, 3)]);
-        assert_eq!((selected.index, pipeline), (1, "working capture"));
-    }
-}
-
 pub(super) fn run_shared_capture_loop(
     display: Arc<crate::display_selection::DisplaySelection>,
     fps: u32,
@@ -828,4 +793,39 @@ pub(super) fn open_encoder(
         speed_preset,
     };
     VideoEncoderBackend::open_with_preference(config, preference)
+}
+
+#[cfg(test)]
+mod selection_tests {
+    use super::*;
+    #[test]
+    fn failed_initial_capture_observes_explicit_selection_before_retry() {
+        let requested = std::sync::atomic::AtomicUsize::new(3);
+        let mut attempted = Vec::new();
+        let mut failed = Vec::new();
+        let (selected, pipeline) = retry_selected_capture(
+            || {
+                let index = requested.load(Ordering::SeqCst);
+                crate::display_selection::DisplayRequest {
+                    index,
+                    name: None,
+                    generation: index as u64,
+                    available: true,
+                }
+            },
+            |request| {
+                attempted.push(request.index);
+                if request.index == 3 {
+                    requested.store(1, Ordering::SeqCst);
+                    Err("unplugged".into())
+                } else {
+                    Ok("working capture")
+                }
+            },
+            |count, request, _| failed.push((count, request.index)),
+        );
+        assert_eq!(attempted, [3, 1]);
+        assert_eq!(failed, [(1, 3)]);
+        assert_eq!((selected.index, pipeline), (1, "working capture"));
+    }
 }

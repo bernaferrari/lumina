@@ -224,6 +224,7 @@ impl OutputDescriptor {
 /// The queued point must still refer to the same compositor geometry when it
 /// reaches the native owner. A removed/reconfigured monitor cannot turn a
 /// motion followed by a click into an action on an unrelated output.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))] // Only the Linux uinput path validates targets.
 pub(crate) fn validates_desktop_target(
     monitors: &Value,
     identity: &str,
@@ -562,7 +563,7 @@ pub(crate) fn publish_capture_frame_from(
             .iter()
             .find(|display| display.index == display_index),
     }?;
-    let descriptor = discover_descriptor(&catalog, &display.name).or_else(|| {
+    let descriptor = discover_descriptor(catalog, &display.name).or_else(|| {
         if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
             return None;
         }
