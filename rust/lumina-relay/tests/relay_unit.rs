@@ -157,12 +157,14 @@ async fn connect_with_rotate_password_returns_new_and_invalidates_old() {
         StatusCode::OK
     );
 
-    // Connect with rotation: a fresh plaintext password comes back in the body.
+    // Connect with rotation (owner token required): a fresh plaintext
+    // password comes back in the body.
     let connect = Request::builder()
         .method("POST")
         .uri("/v1/devices/connect?rotate_password=true")
         .header("content-type", "application/json")
         .header("host", "relay.test:8080")
+        .header("authorization", format!("Bearer {token}"))
         .body(Body::from(format!(
             r#"{{"deviceId":"{device_id}","password":"{old_password}"}}"#
         )))

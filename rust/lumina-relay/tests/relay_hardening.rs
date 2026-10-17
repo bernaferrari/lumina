@@ -437,3 +437,62 @@ async fn unanswered_transfers_expire_with_their_minted_session() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(json["count"], 0);
 }
+
+// ── C. Password rotation is an owner action ─────────────────────────────────
+
+async fn rotate(
+    app: &axum::Router,
+    device_id: &str,
+    password: &str,
+    bearer: Option<&str>,
+) -> (StatusCode, Value) {
+    let mut request = Request::builder()
+        .method("POST")
+        .uri("/v1/devices/connect?rotate_password=true")
+        .header("content-type", "application/json");
+    if let Some(bearer) = bearer {
+        request = request.header("authorization", format!("Bearer {bearer}"));
+    }
+    send(
+        app,
+        request
+            .body(Body::from(
+                serde_json::json!({ "deviceId": device_id, "password": password }).to_string(),
+            ))
+            .unwrap(),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_viewer_that_knows_the_password_cannot_rotate_it() {
+    use lumina_relay::auth::verify_password;
+
+    let state = test_state();
+    let app = build_router(state.clone(), false);
+    let (device_id, password, device_token) = register_online(&app, "rotation-host").await;
+    // An admitted viewer has the password and a session token, not the
+    // device owner token.
+    let (_session_id, viewer_token) = connect(&app, &device_id, &password).await;
+    for bearer in [None, Some(viewer_token.as_str()), Some("not-a-token")] {
+        let (status, json) = rotate(&app, &device_id, &password, bearer).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{bearer:?}: {json}");
+        assert_eq!(json["code"], "rotation_requires_owner");
+        assert!(json.get("newPassword").is_none());
+    }
+    let device = state.store.get_device(&device_id).unwrap().unwrap();
+    assert!(verify_password(&password, &device.password_hash));
+    // Refused rotations open no session.
+    assert_eq!(
+        lumina_relay::util::device_session_count(&state.ephemeral.read(), &device_id),
+        1
+    );
+
+    // The owner rotates with its device token.
+    let (status, json) = rotate(&app, &device_id, &password, Some(&device_token)).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    let fresh = json["newPassword"].as_str().unwrap();
+    let device = state.store.get_device(&device_id).unwrap().unwrap();
+    assert!(verify_password(fresh, &device.password_hash));
+    assert!(!verify_password(&password, &device.password_hash));
+}

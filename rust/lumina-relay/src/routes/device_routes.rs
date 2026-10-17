@@ -229,6 +229,30 @@ pub(in crate::routes) async fn connect_device(
         )
             .into_response();
     };
+    // Password rotation is an owner action: the routing password alone is
+    // what every admitted viewer knows, so it must not be enough to replace
+    // it. The device owner token (`Authorization: Bearer`) is required on
+    // top of the password; callers without it get a 403 they can act on.
+    let rotate = query.rotate_password.unwrap_or(false);
+    if rotate {
+        if let Err(refusal) = super::refuse_exhausted_auth(&state, &ip) {
+            return refusal;
+        }
+        let supplied = bearer_token(&headers);
+        if !supplied.is_some_and(|token| device_token_matches(&device.token, token)) {
+            if supplied.is_some() {
+                super::record_auth_failure(&state, &ip);
+            }
+            return (
+                StatusCode::FORBIDDEN,
+                Json(json!({
+                    "error": "password rotation requires the device owner token (Authorization: Bearer <device token>)",
+                    "code": "rotation_requires_owner",
+                })),
+            )
+                .into_response();
+        }
+    }
     if device.password_hash.is_empty()
         || !try_or_respond!(
             verify_password_off_thread(body.password.clone(), device.password_hash.clone()).await
@@ -408,11 +432,11 @@ pub(in crate::routes) async fn connect_device(
     }
     // Optional per-session password rotation (?rotate_password=true): mint a
     // fresh random password, invalidate the old hash immediately, and surface
-    // the new plaintext once. Runs after every auth gate so only a holder of
-    // the current credential can rotate it. Only a viewer that was actually
-    // admitted to a session reaches this point — a queued viewer never
-    // rotates (and never loses) the password.
-    let rotated_password = if query.rotate_password.unwrap_or(false) {
+    // the new plaintext once. Runs after every auth gate (owner token,
+    // password, 2FA, SSO) so only the device owner can rotate it. Only a
+    // caller that was actually admitted to a session reaches this point — a
+    // queued viewer never rotates (and never loses) the password.
+    let rotated_password = if rotate {
         let fresh = generate_password();
         let rotated = match hash_password_off_thread(fresh.clone()).await {
             Ok(fresh_hash) => {
