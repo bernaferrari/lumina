@@ -21,6 +21,10 @@ published or that a release gate passed; see the
   native viewer engine: pair, connect, decode the host's picture, deliver input
   to the host, disconnect and reconnect.
 - CI fuzzes every parser of untrusted bytes (`rust/fuzz`).
+- Uploads to a host are limited to 16 GiB per file and 64 GiB per connection,
+  and must leave free disk space (5% of the disk, 1 to 4 GiB). The host agent
+  takes `--max-upload-file-size`, `--max-upload-session-size` and
+  `--upload-free-space-reserve`. Directory listings stop at 10,000 entries.
 
 ### Changed
 
@@ -41,6 +45,12 @@ published or that a release gate passed; see the
 - Ask-to-connect accepts only one spelling of each hex value.
 - Chat messages, handoff notes, typed text, smart-card and printer requests and
   TURN credentials no longer appear in logs.
+- Remote file access no longer reveals whether a path outside the shared folders
+  exists, and refuses uploads of PowerShell profiles and desktop launchers.
+  Received file names lose right-to-left overrides and invisible characters.
+  Uploads are created inside a folder opened without following symlinks, and
+  `~/.lumina/incoming` is private to its owner. The phone and tablet hosts
+  protect their certificate and credential key from remote file access.
 
 ## [0.1.1] - Unreleased
 
