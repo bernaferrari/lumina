@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 # Run the deterministic malformed-input and authorization checks without
 # contacting a relay, device, or package service.
+#
+# Requires: the Rust toolchain and the workspace's native build dependencies
+# (the same system packages as the CI Rust job). It compiles several crates,
+# including lumina-ffi without default features, so it runs in the CI Rust job
+# rather than the hermetic scripts/test-workflows.py gate.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

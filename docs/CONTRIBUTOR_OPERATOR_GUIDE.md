@@ -56,6 +56,9 @@ python3 scripts/test-setup-omarchy.py
 ./scripts/test-security-inputs.sh
 ```
 
+`python3 scripts/test-workflows.py` runs the fixture checks above (all except
+`release-metadata.sh --check` and `test-security-inputs.sh`, which compiles Rust)
+together with the installer and packaging fixtures; see [the repository map](REPOSITORY_MAP.md#script-checks).
 The broader local gate is `make test` (or `./scripts/ship.sh` when the full
 Rust/Kotlin/web pre-flight is desired). Those commands test the checkout and
 its available local toolchains; they do not validate CI, physical devices,
@@ -134,9 +137,9 @@ For a local operator smoke path, keep the development relay on its documented
 local ports and bring it up only for the duration of the exercise:
 
 ```bash
-docker compose up --build
+docker compose -f deploy/compose.yml up --build
 # run the host/viewer exercise from docs/omarchy-host.md or the app
-docker compose down
+docker compose -f deploy/compose.yml down
 ```
 
 The compose stack is development infrastructure, not a hosted or off-site

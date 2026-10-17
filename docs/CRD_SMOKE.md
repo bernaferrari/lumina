@@ -2,7 +2,7 @@
 
 Run before claiming **P0 green**. Record results below — do **not** mark parity done without filled evidence rows.
 
-**Automated (API):** `make smoke` or `./scripts/crd-smoke-automated.sh` — web tests, relay health, bootstrap, device flow, magic-link stub, unit tests. Relay: `LUMINA_RELAY_URL` (default `http://127.0.0.1:8080`). Start relay: `make relay` or `docker compose up -d lumina-relay`.
+**Automated (API):** `make smoke` or `./scripts/crd-smoke-automated.sh` — web tests, relay health, bootstrap, device flow, magic-link stub, unit tests. Relay: `LUMINA_RELAY_URL` (default `http://127.0.0.1:8080`). Start relay: `make relay` or `docker compose -f deploy/compose.yml up -d lumina-relay`.
 
 **Gateway native FS (local web):** `./scripts/gateway-fs-smoke.sh` — private device pairing, pinned host authentication and negotiated video codec/profile. Full UI: `./scripts/demo-web.sh`. This is a trusted local bridge that decrypts native media for the browser.
 

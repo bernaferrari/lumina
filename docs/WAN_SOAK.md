@@ -5,8 +5,10 @@ Prove TURN REST + browser FS E2EE + reconnect under a real (or compose) relay.
 ## Automated
 
 ```bash
-# Local stack
-docker compose up -d coturn lumina-relay
+# Local stack. Enrollment is closed unless the relay has a registration token;
+# the soak and smoke scripts send the same RELAY_REGISTRATION_TOKEN as a bearer token.
+export RELAY_REGISTRATION_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+docker compose -f deploy/compose.yml up -d coturn lumina-relay
 
 # Health + TURN REST + gateway FS + short hold
 ./scripts/wan-soak.sh

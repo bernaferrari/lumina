@@ -17,7 +17,7 @@ Host with `--moq-relay` publishes video to the relay and serves **control-only**
 ```bash
 # Terminal 1 — relay (Docker)
 make moq-relay
-# or: docker compose up -d moq-relay
+# or: docker compose -f deploy/compose.yml --profile moq up -d moq-relay
 
 # Terminal 2 — host + publisher
 make moq-smoke
@@ -36,7 +36,7 @@ SMOKE_RESULT=Pass SMOKE_NOTES="video+input OK" ./scripts/crd-smoke-record-moq.sh
 
 ## Lumina HTTP relay + MOQ metadata
 
-`make smoke` / `docker compose up -d lumina-relay` exercises the **9-digit WebRTC** relay API. `agreedTransport: MOQ` is negotiated in metadata only; **MoQT media does not traverse** the Lumina WebRTC relay. WAN MOQ needs a **MoQT relay** or direct host reachability.
+`make smoke` / `docker compose -f deploy/compose.yml up -d lumina-relay` exercises the **9-digit WebRTC** relay API. `agreedTransport: MOQ` is negotiated in metadata only; **MoQT media does not traverse** the Lumina WebRTC relay. WAN MOQ needs a **MoQT relay** or direct host reachability.
 
 ## Interop relay (optional)
 

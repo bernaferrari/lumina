@@ -1,0 +1,101 @@
+# Changelog
+
+All notable changes to Lumina are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and Lumina uses
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+An entry describes source changes. It is not evidence that a signed package was
+published or that a release gate passed; see the
+[release checklist](docs/RELEASE_CHECKLIST.md) and
+[capability evidence](docs/CAPABILITY_EVIDENCE.md) for those.
+
+## [Unreleased]
+
+## [0.1.1] - Unreleased
+
+The first public release: an Omarchy (Hyprland) sharing host and native viewers.
+The tag is cut by following the release commands in
+[docs/DISTRIBUTION.md](docs/DISTRIBUTION.md#cutting-a-release).
+
+### Added
+
+- **Omarchy host.** Share an Omarchy computer from its bar. A one-line installer
+  verifies the signed stable package, installs the host, the bar module and a
+  deferred updater, and checks capture and input permissions. The host follows the
+  computer's theme, including all built-in Omarchy themes.
+- **Viewers on every device.** Connect from Android, iPhone and iPad, macOS,
+  Windows and Linux. iOS 26 uses native navigation; earlier iOS versions use the
+  shared interface. An optional browser viewer works through a local bridge.
+- **Desktop controls, not just pixels.** Switch workspaces, find and focus windows,
+  lift a window from the picture to move, swap, resize or close it, open apps and
+  use the Omarchy menu, with or without video.
+- **Keyboard, pointer and touch.** Type with the phone keyboard in a live typing
+  field, send text, use desktop shortcuts and modifier keys, and control the
+  pointer with direct touch or an inertial trackpad.
+- **Pairing without an account.** Pair by scanning a QR code from inside the app,
+  confirm a short security code on both devices, and reconnect with the saved
+  identity. Ask-to-connect lets the owner allow viewing only, or viewing and control.
+- **File transfer and received files.** Move files and folders in an authenticated
+  session; received files stay available after the session ends.
+- **Session tools.** Clipboard sync, screenshots and recordings, computer sound,
+  picture-in-picture on Android, and optional movable performance graphs.
+- **Connections beyond the LAN.** A self-hostable relay for signaling and TURN,
+  with operator enrollment and support codes.
+- **Other hosts.** Sunshine/Moonlight-compatible streaming and VNC/RDP connections
+  for computers that are not running the Lumina host.
+
+### Security
+
+- Approval compares a fresh TLS session binding on both devices. Certificate
+  pinning remains required after pairing.
+- Ask-to-connect is opt-in. Approval does not grant file access or administration.
+- File browsing and folder transfers exclude hidden configuration, credentials,
+  application state and startup locations.
+- Host pairing records are encrypted, and existing identities migrate without being
+  recreated. Credential envelopes identify their cipher; cryptographic errors cannot
+  silently select another implementation.
+- Concurrent TLS handshakes have bounded admission budgets; authenticated sessions
+  have a separate viewer limit.
+- Relay support-code redemption is atomic. Enrollment requires operator
+  authorization or the existing device token. Request concurrency, deadlines,
+  aggregate rates and IPv6 subnet budgets are bounded.
+- Android excludes device-bound credentials from cloud backup and device transfer.
+  If a restored or reset phone can no longer unlock its saved computers, Lumina
+  replaces the key once, keeps the unreadable copy for diagnosis, and tells the user
+  to pair again instead of failing silently.
+- The Omarchy input permission (`/dev/uinput` for the `lumina-input` group) is an
+  explicit, documented trade-off; removing Lumina reverts it.
+
+### Changed
+
+- Android targets API level 36. Release builds are shrunk and optimized with R8 and
+  signed from credentials supplied outside the repository.
+- iOS bundle versions follow the project version.
+- The apps build on stable Compose Multiplatform 1.12.2 and Navigation 3 1.1.2;
+  Material 3 stays on a pre-release until a stable version has the menus Lumina uses.
+- Reinstalling the Omarchy host refuses to replace a running host and preserves
+  pairing. Building from source is an explicit option.
+- The Omarchy installer refuses to run as root, does nothing if its download is
+  cut short, can pin a release with `LUMINA_REF=vX.Y.Z`, and never runs a partial
+  `pacman -Sy` upgrade; a stale package database asks for `sudo pacman -Syu`.
+- `lumina-omarchy remove` now removes everything Lumina installed, including the
+  automatic updater, the sharing service and, after confirmation, the input
+  permission. It also removes this computer's identity and paired devices unless
+  `--keep-pairings` is given.
+
+### Fixed
+
+- Touch coordinates follow the current canvas size after resize or rotation.
+- Reconnect waits for the previous session to close before reopening it.
+- Incomplete downloads no longer overwrite received files.
+- Desktop no longer crashes when a link opens while it is running.
+- macOS menu-bar icons use the system's monochrome template rendering.
+
+### Release gates
+
+Public installation requires a public repository and a tagged, verified release.
+macOS distribution remains gated on Developer ID and notarization credentials;
+Android and iOS store distribution are not part of this release.
+
+[Unreleased]: https://github.com/bernaferrari/lumina/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/bernaferrari/lumina/releases/tag/v0.1.1

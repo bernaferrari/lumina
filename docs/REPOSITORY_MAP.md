@@ -62,6 +62,7 @@ require the generated Kotlin/Swift binding path described in
 | Android debug APK | `./gradlew :app:android:assembleDebug --no-daemon` | Local APK build; use `scripts/check-android-apk.sh` after assembly |
 | Web unit tests | `for f in app/web/test/*.test.mjs; do node "$f"; done` | Node contract tests without a browser or remote service |
 | Documentation contract | `./scripts/check-docs.sh` or `make docs-check` | Local file/link/fence/module/extension contract checks |
+| Hermetic script gate | `python3 scripts/test-workflows.py` | Installer, packaging, release-metadata, docs and resource fixtures; no network, device or compiled Lumina artifact |
 | Broad local gate | `make test` or `./scripts/ship.sh` | Configured local Rust/Kotlin/web checks only |
 
 The release-oriented local evidence helpers are intentionally separate:
@@ -69,6 +70,50 @@ The release-oriented local evidence helpers are intentionally separate:
 `./scripts/test-artifact-identity.sh`, `python3 scripts/test-support-bundle.py`,
 and `python3 scripts/test-setup-omarchy.py`. They inspect source contracts or
 fixtures; they do not turn local output into release evidence.
+`python3 scripts/check-release-version.py` is the tag-driven release version
+gate used by the release workflow (its fixture test is
+`scripts/test-check-release-version.py`). `scripts/prepare-macos-updater.py` is
+not run directly: the desktop Gradle build calls it to embed and seal Sparkle
+after `createDistributable` on macOS.
+
+## Script checks
+
+`scripts/test-workflows.py` selects the hermetic checks: every Python fixture
+test it lists, `test-omarchy-service.mjs`, `check-docs.sh`,
+`test-release-metadata.sh`, `test-artifact-identity.sh`,
+`test-check-release-version.py` and `test-desktop-invitation-process.py`
+(compiles with `kotlinc`), plus `test-macos-dmg-contents.py` and
+`test-native-decoder-resize.sh` (VideoToolbox) on macOS. A missing tool is a
+local skip but a failure when `CI` is set.
+
+These checks need a build product, so they run in the CI job that builds it:
+
+| Check | Needs | Where |
+|---|---|---|
+| `scripts/check-android-jni.sh`, `scripts/test-android-jni-artifact.py`, `scripts/check-android-apk.sh` | Current Android JNI libraries and bindings, APKs | Android job |
+| `scripts/test-ios-host-encoder.sh`, `scripts/test-ios-received-file-errors.sh` | Host debug `lumina-ffi` dylib and `uniffi-bindgen`, Xcode | macOS Rust job |
+| `scripts/test-native-presentation.sh`, `scripts/test-rust-memory.sh` | Xcode clang / pinned Miri toolchain | macOS Rust and Miri jobs |
+| `scripts/check-ios-artifact.sh`, `scripts/build-ios-app.sh` | iOS XCFramework and Kotlin framework | iOS Kotlin job |
+| `scripts/test-security-inputs.sh` | Rust workspace native dependencies | Rust job |
+| `scripts/test-ios-shell.sh` | Xcode, XcodeGen and an iOS Simulator (no Kotlin or Rust build) | iOS shell job |
+| `scripts/package-desktop.sh` then `scripts/test-macos-dmg-contents.py --app … --dmg … --expect-adhoc` | Release Rust build, JDK 21 jpackage; no signing secrets | macOS package dry-run job |
+| `cargo hack check --each-feature` (no script) | Linux capture/codec/VA-API development packages | Rust feature matrix job |
+
+### Device and acceptance-gate checks
+
+These need hardware, a GUI session, a running relay/host or the network. They
+are acceptance-gate tools for [the release checklist](RELEASE_CHECKLIST.md),
+not CI checks; a skipped run stays `unknown`.
+
+| Script | Requires |
+|---|---|
+| `scripts/test-awt-presentation.sh` | macOS GUI session, packaged desktop app image and matching native library |
+| `scripts/crd-smoke-automated.sh` (`make smoke`), `scripts/crd-smoke-record-api.sh` | A running local relay (`make relay`) |
+| `scripts/moq-smoke.sh`, `scripts/start-moq-relay.sh`, `scripts/crd-smoke-record-moq.sh` | Docker MoQT relay, LAN host and a manual viewer step |
+| `scripts/wan-soak.sh`, `scripts/wan-turn-smoke.sh`, `scripts/verify-turn.sh` | A running relay with TURN configured; off-site network for WAN claims |
+| `scripts/gateway-fs-smoke.sh` | Locally built host and gateway processes on loopback ports |
+| `scripts/latency-bakeoff.sh`, `scripts/reconnect-soak.sh`, `scripts/codec-readiness.sh`, `scripts/pipeline-latency.sh`, `scripts/quality-9.sh` | Release Rust builds; results describe only the measuring machine and its encoders |
+| `scripts/diagnose-omarchy-host.sh` | An installed Omarchy host and its network |
 
 ## Operator and deployment map
 

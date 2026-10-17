@@ -12,19 +12,45 @@ settings:
     TARGETED_DEVICE_FAMILY: '1,2'
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     OTHER_LDFLAGS: ['$(inherited)', '-lsqlite3', '-lc++', '-lz']
+    # Versions come from gradle.properties (lumina.version without -SNAPSHOT, and
+    # lumina.versionCode). scripts/build-ios-app.sh exports both before `xcodegen generate`.
+    # A plain `xcodegen generate` leaves them unresolved, and the "Check version" build
+    # phase below then fails the app build instead of shipping a blank or stale version.
+    MARKETING_VERSION: ${LUMINA_MARKETING_VERSION}
+    CURRENT_PROJECT_VERSION: ${LUMINA_BUILD_NUMBER}
 targets:
   LuminaIOS:
     type: application
     platform: iOS
     sources:
       - path: Sources
+      # Staged by scripts/build-ios-app.sh. Optional so the project (and the
+      # LuminaShellTests scheme) can be generated on a fresh checkout.
       - path: ../build/xcodeNative/compose-resources
         type: folder
         buildPhase: resources
+        optional: true
+    preBuildScripts:
+      - name: Check version
+        basedOnDependencyAnalysis: false
+        inputFiles:
+          - $(SRCROOT)/../../../gradle.properties
+        script: |
+          set -e
+          props="$SRCROOT/../../../gradle.properties"
+          prop() { sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" "$props" | tr -d '[:space:]'; }
+          want_version=$(prop 'lumina\.version' | sed 's/-SNAPSHOT$//')
+          want_build=$(prop 'lumina\.versionCode')
+          if [ "$MARKETING_VERSION" != "$want_version" ] || [ "$CURRENT_PROJECT_VERSION" != "$want_build" ]; then
+            echo "error: app version '$MARKETING_VERSION' ($CURRENT_PROJECT_VERSION) does not match gradle.properties '$want_version' ($want_build). Run scripts/build-ios-app.sh, or export LUMINA_MARKETING_VERSION and LUMINA_BUILD_NUMBER before xcodegen generate."
+            exit 1
+          fi
     info:
       path: ../build/xcodeNative/Info.plist
       properties:
         CFBundleDisplayName: Lumina
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
         # ProMotion: Compose needs it, and refuses to start without it.
         CADisableMinimumFrameDurationOnPhone: true
@@ -37,6 +63,9 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: com.lumina.invitation
             CFBundleURLSchemes: [lumina]
+        # No UIBackgroundModes on purpose: a remote session does not continue in the
+        # background (iOS suspends Lumina, the video surface detaches, the app lock
+        # re-engages), and App Review rejects modes an app does not use. See README.md.
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
@@ -52,7 +81,30 @@ targets:
       - framework: ../build/xcodeNative/LuminaFfi.framework
         embed: true
         codeSign: true
+  # The Swift shell's own logic (Sources/Shell), tested without Lumina.framework, so it
+  # runs on any simulator in seconds. scripts/test-ios-shell.sh runs it.
+  LuminaShellTests:
+    type: bundle.unit-test
+    platform: iOS
+    # XCTest itself needs iOS 17; LuminaNavigator tests skip below iOS 26.
+    deploymentTarget: '17.0'
+    sources:
+      - path: Sources/Shell
+      - path: Tests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.lumina.ios.shelltests
+        GENERATE_INFOPLIST_FILE: YES
+        OTHER_LDFLAGS: ['$(inherited)']
 schemes:
+  LuminaShellTests:
+    build:
+      targets:
+        LuminaShellTests: [test]
+    test:
+      config: Debug
+      targets:
+        - LuminaShellTests
   LuminaIOS:
     build:
       targets:

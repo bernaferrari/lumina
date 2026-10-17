@@ -45,15 +45,25 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 25
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up JDK 17 (invitation IPC check compiles with kotlinc)
+        uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+        with:
+          java-version: 17
+          distribution: temurin
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+      # One gate for every hermetic script check (Python, shell and Node, including the
+      # Omarchy installer/removal fixtures and the release-version gate). With CI set, a
+      # missing tool fails the check instead of skipping it.
       - name: Run isolated workflow and platform resource checks
         run: python3 scripts/test-workflows.py
-      - name: Check Omarchy service state transitions
-        run: node scripts/test-omarchy-service.mjs
 
   miri:
     name: Rust state and memory safety
@@ -121,6 +131,9 @@ jobs:
       - name: Test workspace
         run: cargo test --workspace --manifest-path rust/Cargo.toml
 
+      - name: Deterministic malformed-input and authorization suites
+        run: ./scripts/test-security-inputs.sh
+
       - name: Build release
         run: cargo build --release --workspace --manifest-path rust/Cargo.toml
 
@@ -155,6 +168,8 @@ jobs:
           workspaces: rust
       - name: Compile Media Foundation encoder
         run: cargo check -p lumina-encode --manifest-path rust/Cargo.toml --no-default-features --features windows-mf
+      - name: Compile Windows-only capture feature (DXGI)
+        run: cargo check -p lumina-capture --manifest-path rust/Cargo.toml --features dxgi
       - name: Check workspace (Windows platform paths)
         run: cargo check --workspace --manifest-path rust/Cargo.toml
       - name: Check host agent (Windows hardware encoding)
@@ -205,6 +220,20 @@ jobs:
             :shared:plugins:iosSimulatorArm64Test \
             --no-daemon
 
+  ios-shell:
+    name: iOS Swift shell tests
+    runs-on: macos-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install XcodeGen
+        run: HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+      # Compiles the shell's pure logic and XCTests without the Kotlin framework or Rust.
+      - name: Run Swift shell unit tests on the iOS Simulator
+        run: ./scripts/test-ios-shell.sh
+
   macos-rust:
     name: Rust Build & Test (macOS)
     runs-on: macos-latest
@@ -232,6 +261,12 @@ jobs:
 
       - name: Test workspace
         run: cargo test --workspace --manifest-path rust/Cargo.toml
+
+      - name: Exercise Swift host encoder and received-file errors against the debug FFI
+        run: |
+          cargo build -p lumina-ffi --lib --bin uniffi-bindgen --features bindgen-cli --manifest-path rust/Cargo.toml
+          ./scripts/test-ios-host-encoder.sh
+          ./scripts/test-ios-received-file-errors.sh
 
       - name: Compile macOS desktop capture and VideoToolbox integration
         run: cargo check -p lumina-ffi -p lumina-host-agent --all-targets --manifest-path rust/Cargo.toml --features lumina-host-agent/macos-hw
@@ -397,9 +432,13 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
 
+      # Release is minified and resource-shrunk with R8 (app/android/proguard-rules.pro keeps the
+      # UniFFI/JNA boundary). No signing secrets exist in CI, so the release APK stays unsigned;
+      # lintDebug fails the job on any lint error (abortOnError, no baseline).
       - name: Assemble and test Android
         run: |
           ./scripts/check-android-jni.sh
+          python3 scripts/test-android-jni-artifact.py
           ./gradlew :app:android:assembleDebug :app:android:assembleRelease :app:android:lintDebug \
             :app:android:testDebugUnitTest \
             :host-agent:test \
@@ -411,6 +450,96 @@ jobs:
             :shared:plugins:testAndroidHostTest \
             --max-workers=2 --no-daemon
           ./scripts/check-android-apk.sh
+          ./scripts/check-android-apk.sh app/android/build/outputs/apk/release/android-release-unsigned.apk
+
+      - name: Keep Android lint and test reports
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-reports
+          path: |
+            app/android/build/reports/
+            app/android/build/outputs/mapping/release/
+          if-no-files-found: ignore
+
+  macos-package:
+    name: macOS package dry run (ad hoc signed DMG)
+    runs-on: macos-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up JDK 21 (jpackage, as in release-host.yml)
+        uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+        with:
+          java-version: 21
+          distribution: temurin
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@70dec6087f2cb6bab9fbac4da23160afbe848e91 # 1.99.0
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: rust
+          key: macos-package
+      - name: Install native codec dependencies
+        run: HOMEBREW_NO_AUTO_UPDATE=1 brew install dav1d libvpx opus pkg-config cmake nasm autoconf automake libtool
+      # The same script release-host.yml runs, minus credentials: no CODESIGN_IDENTITY means
+      # compose.desktop.mac.sign stays false and jpackage applies an ad hoc signature.
+      - name: Package exactly as the release does, without signing secrets
+        env:
+          LUMINA_MAC_PACKAGE_TEMP_DIR: ${{ runner.temp }}/lumina-package
+        run: |
+          mkdir -p "$LUMINA_MAC_PACKAGE_TEMP_DIR"
+          ./scripts/package-desktop.sh
+      - name: Verify the DMG holds the packaged app and a valid ad hoc signature
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          apps=("$RUNNER_TEMP"/lumina-package/images/image-*/Lumina.app)
+          dmgs=(dist/*.dmg)
+          if [[ ${#apps[@]} -ne 1 || ${#dmgs[@]} -ne 1 ]]; then
+            echo "::error::Expected one packaged app and one DMG (apps=${#apps[@]}, dmgs=${#dmgs[@]})"
+            exit 1
+          fi
+          python3 scripts/test-macos-dmg-contents.py --app "${apps[0]}" --dmg "${dmgs[0]}" --expect-adhoc
+          python3 scripts/test-macos-dmg-contents.py
+
+  rust-features:
+    name: Rust feature matrix (cargo hack)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install system dependencies (capture, codecs, VA-API, XDamage, SVT-AV1 source build)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libwayland-dev libxcb1-dev libxrandr-dev libdbus-1-dev libpipewire-0.3-dev libspa-0.2-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcb-shm0-dev libxcb-render0-dev libxcb-util-dev libegl-dev libgl-dev libvpx-dev libopus-dev libssl-dev libdav1d-dev libasound2-dev libgbm-dev libva-dev libdrm-dev libxcb-damage0-dev pkg-config nasm yasm cmake clang
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@70dec6087f2cb6bab9fbac4da23160afbe848e91 # 1.99.0
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: rust
+          key: feature-matrix
+      - name: Install cargo-hack
+        uses: taiki-e/install-action@cac6346340546319497bf24d4d54239150229f11 # cargo-hack
+      # Each optional feature is checked on its own (plus no-default and default), so flags
+      # that ship nowhere by default (vpn, str0m-webrtc, svt-av1-encode, xdamage, dxgi,
+      # vaapi-encode/linux-vaapi, software-h264, ...) keep compiling.
+      # Excluded here because they need another OS's SDK, and covered by that OS's job:
+      #   sck, sck-audio, videotoolbox, macos-hw   ScreenCaptureKit/VideoToolbox -> macos-rust
+      #   windows-mf, windows-hw                   Media Foundation              -> windows-rust
+      - name: Check each feature in isolation
+        run: |
+          cargo hack check --manifest-path rust/Cargo.toml --each-feature --no-dev-deps \
+            -p lumina-core -p lumina-capture -p lumina-encode -p lumina-decode \
+            -p lumina-transport -p lumina-vnc -p lumina-ffi -p lumina-host-agent \
+            --exclude-features sck,sck-audio,videotoolbox,macos-hw,windows-mf,windows-hw
 
   relay:
     name: Relay server smoke (Rust lumina-relay)
@@ -432,11 +561,17 @@ jobs:
       - name: Build lumina-relay
         run: cargo build --release -p lumina-relay --manifest-path rust/Cargo.toml
 
+      # Loopback bind: plain HTTP is only accepted on loopback. Enrollment is closed by
+      # default, so the job uses a per-run registration token and checks that a request
+      # without it is refused.
       - name: Register / heartbeat / connect flow (Rust lumina-relay on :8787)
         run: |
           set -euo pipefail
           RELAY_BIN="$PWD/rust/target/release/lumina-relay"
+          REGISTRATION_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
           RELAY_PORT=8787 \
+          RELAY_BIND_IP=127.0.0.1 \
+          RELAY_REGISTRATION_TOKEN="$REGISTRATION_TOKEN" \
           RELAY_DEVICES_FILE=/tmp/lumina-relay-devices.json \
           LUMINA_WEB_ROOT="$PWD/app/web" \
           "$RELAY_BIN" &
@@ -448,7 +583,14 @@ jobs:
           done
           BASE=http://127.0.0.1:8787
           curl -sf "$BASE/health" | grep -q '"ok":true'
+          UNAUTHENTICATED=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/v1/devices/register" \
+            -H 'Content-Type: application/json' -d '{"name":"ci-anonymous","platform":"linux"}')
+          if [[ "$UNAUTHENTICATED" != 401 && "$UNAUTHENTICATED" != 403 ]]; then
+            echo "::error::Registration without the enrollment token returned $UNAUTHENTICATED"
+            exit 1
+          fi
           REG=$(curl -sf -X POST "$BASE/v1/devices/register" \
+            -H "Authorization: Bearer $REGISTRATION_TOKEN" \
             -H 'Content-Type: application/json' \
             -d '{"name":"ci-host","platform":"linux"}')
           DEVICE_ID=$(echo "$REG" | python3 -c "import sys,json; print(json.load(sys.stdin)['deviceId'])")

@@ -37,6 +37,12 @@ services:
       # Shared with coturn static-auth-secret (TURN REST).
       TURN_SECRET: devturnsecret
       TURN_CREDENTIAL: devturnsecret
+      # Local development stack only: plain HTTP inside the container, which must bind
+      # 0.0.0.0 for the port mapping. Production uses compose.prod.yml / compose.tls.yml.
+      RELAY_INSECURE_HTTP: "1"
+      # Enrollment stays closed unless a token is supplied; the smoke scripts send it
+      # as a bearer token: RELAY_REGISTRATION_TOKEN=... docker compose -f deploy/compose.yml up
+      RELAY_REGISTRATION_TOKEN: ${RELAY_REGISTRATION_TOKEN:-}
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://localhost:8080/health >/dev/null || exit 1"]

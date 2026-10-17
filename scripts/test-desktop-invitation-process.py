@@ -82,8 +82,14 @@ def bad_client(directory: Path, *, token: bytes | None = None, size: int | None 
         frame = struct.pack(">I", PROTOCOL) + authentication
         if not partial:
             frame += struct.pack(">i", len(payload) if size is None else size) + payload
-        client.sendall(frame)
-        assert not client.recv(4), "Malformed or unauthorized invitation was acknowledged"
+        try:
+            client.sendall(frame)
+            acknowledgement = client.recv(4)
+        except ConnectionResetError:
+            # The listener closes a rejected socket with unread request bytes
+            # still queued, which the kernel reports as a reset: no acknowledgement.
+            acknowledgement = b""
+        assert not acknowledgement, "Malformed or unauthorized invitation was acknowledged"
 
 
 def run(java: str, jar: Path, temporary: Path):
@@ -168,7 +174,7 @@ def main():
             if not compiler:
                 parser.error("kotlinc or --compiled-jar is required")
             subprocess.run([compiler, str(SOURCE), str(PROBE), "-jvm-target", "17", "-include-runtime", "-d", str(jar)],
-                           env=dict(os.environ, JAVA_OPTS="-Xmx256m"), check=True, capture_output=True, timeout=60)
+                           env=dict(os.environ, JAVA_OPTS="-Xmx256m"), check=True, capture_output=True, timeout=240)
         run(args.java, jar.resolve(), temporary)
 
 

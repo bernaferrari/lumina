@@ -6,7 +6,9 @@
 # user's menu extension between markers and are removed the same way).
 #
 #   lumina-omarchy install     add the bar widget, menu entries and firewall rules
-#   lumina-omarchy remove      undo everything install did (sharing identity is kept)
+#   lumina-omarchy remove [--keep-pairings] [--yes]
+#                              uninstall Lumina from this computer (lists what it
+#                              deletes and asks first; --yes skips the questions)
 #   lumina-omarchy pair        show a pairing QR and link in this terminal
 #   lumina-omarchy toggle      start or stop sharing
 #   lumina-omarchy sharing     exit 0 while sharing (menu guard)
@@ -24,6 +26,14 @@ MENU_END="  // lumina:end"
 UFW_COMMENT="lumina"
 PRIVATE_CIDRS=(10.0.0.0/8 172.16.0.0/12 192.168.0.0/16)
 SELF="$HOME/.local/bin/lumina-omarchy"
+UINPUT_GROUP="lumina-input"
+UINPUT_RULE_FILE="/etc/udev/rules.d/70-lumina-uinput.rules"
+UINPUT_MODULE_FILE="/etc/modules-load.d/lumina-uinput.conf"
+UINPUT_RULE='KERNEL=="uinput", SUBSYSTEM=="misc", GROUP="lumina-input", MODE="0660", OPTIONS+="static_node=uinput"'
+# Every per-user unit a Lumina installer writes: the signed updater (install-updater.py),
+# managed sharing (lumina-host-agent share), and the older companion service
+# (scripts/setup-omarchy.sh), which runs the same ~/.local/bin/lumina-host-agent.
+USER_UNITS=(lumina-update.timer lumina-update.service lumina-sharing.service lumina-host-agent.service)
 SOURCE_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 AGENT="${LUMINA_AGENT:-lumina-host-agent}"
 if [[ -z ${LUMINA_AGENT:-} && -x $HOME/.local/bin/lumina-host-agent ]]; then
@@ -78,6 +88,7 @@ edit_menu() {
 
 strip_menu_block() {
   [[ -f $MENU_FILE ]] || return 0
+  grep -qF 'lumina:begin' "$MENU_FILE" || return 0
   edit_menu remove
 }
 
@@ -158,26 +169,188 @@ cmd_install() {
   say "Or: Super+Alt+Space › Trigger › Share › Screen."
 }
 
+# XDG base directories, resolved the same way as the host (relative values are ignored).
+xdg_dir() {
+  local value="$1" fallback="$2"
+  [[ $value == /* ]] && printf '%s\n' "$value" || printf '%s\n' "$fallback"
+}
+
+# Reads one answer from stdin. --yes (or LUMINA_ASSUME_YES=1) answers yes; no
+# answer at all (closed stdin, no terminal) counts as no.
+confirm() {
+  [[ $ASSUME_YES == 1 ]] && return 0
+  local answer
+  printf '%s [y/N] ' "$1"
+  read -r answer || { say ""; return 1; }
+  [[ $answer == [yY] || $answer == [yY][eE][sS] ]]
+}
+
+has_input_permission() {
+  [[ -e $UINPUT_RULE_FILE || -e $UINPUT_MODULE_FILE ]] && return 0
+  command -v getent >/dev/null 2>&1 && getent group "$UINPUT_GROUP" >/dev/null 2>&1
+}
+
+# State kept by --keep-pairings: managed sharing's identity, trusted devices and
+# settings, plus the older companion service's identity and credential.
+is_pairing_state() {
+  case "$1" in sharing | host-identity | host-password) return 0 ;; esac
+  return 1
+}
+
+remove_user_units() {
+  local units="$1/systemd/user" unit
+  if command -v systemctl >/dev/null 2>&1; then
+    for unit in "${USER_UNITS[@]}"; do
+      systemctl --user disable --now "$unit" >/dev/null 2>&1 || true
+    done
+  fi
+  for unit in "${USER_UNITS[@]}"; do
+    rm -f "$units/$unit" "$units"/*.wants/"$unit"
+  done
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl --user daemon-reload >/dev/null 2>&1 || true
+    systemctl --user reset-failed "${USER_UNITS[@]}" >/dev/null 2>&1 || true
+  fi
+}
+
+remove_config() {
+  local lumina="$1/lumina" keep="$2" entry
+  [[ -d $lumina ]] || return 0
+  if [[ $keep != 1 ]]; then
+    rm -rf "$lumina"
+    return
+  fi
+  for entry in "$lumina"/* "$lumina"/.[!.]* "$lumina"/..?*; do
+    [[ -e $entry || -L $entry ]] || continue
+    is_pairing_state "${entry##*/}" || rm -rf "$entry"
+  done
+}
+
+remove_input_permission() {
+  local user
+  user="$(id -un)"
+  # A rule someone edited by hand is theirs; setup-input refuses to overwrite it too.
+  if [[ -f $UINPUT_RULE_FILE && -r $UINPUT_RULE_FILE && $(cat "$UINPUT_RULE_FILE") != "$UINPUT_RULE" ]]; then
+    say "Kept $UINPUT_RULE_FILE: it contains custom settings."
+  else
+    sudo rm -f "$UINPUT_RULE_FILE"
+  fi
+  sudo rm -f "$UINPUT_MODULE_FILE"
+  if command -v getent >/dev/null 2>&1 && getent group "$UINPUT_GROUP" >/dev/null 2>&1; then
+    sudo gpasswd -d "$user" "$UINPUT_GROUP" >/dev/null 2>&1 || true
+    sudo groupdel "$UINPUT_GROUP" || say "Could not delete the $UINPUT_GROUP group; remove it with: sudo groupdel $UINPUT_GROUP"
+  fi
+  # Re-applies the remaining rules so /dev/uinput returns to the system default now.
+  { sudo udevadm control --reload-rules &&
+    sudo udevadm trigger --subsystem-match=misc --sysname-match=uinput; } >/dev/null 2>&1 || true
+}
+
+print_manual_system_steps() {
+  local firewall="$1" input="$2"
+  say "System changes were left in place. To undo them yourself:"
+  if [[ $firewall == 1 ]]; then
+    say "  sudo ufw status numbered        # then: sudo ufw delete N, for each rule tagged lumina"
+  fi
+  if [[ $input == 1 ]]; then
+    say "  sudo rm -f $UINPUT_RULE_FILE $UINPUT_MODULE_FILE"
+    say "  sudo groupdel $UINPUT_GROUP"
+    say "  sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=misc --sysname-match=uinput"
+  fi
+}
+
 cmd_remove() {
+  local keep=0 arg
+  ASSUME_YES="${LUMINA_ASSUME_YES:-0}"
+  for arg in "$@"; do
+    case "$arg" in
+      --keep-pairings) keep=1 ;;
+      -y | --yes) ASSUME_YES=1 ;;
+      *) fail "remove takes --keep-pairings and --yes" ;;
+    esac
+  done
+  local config cache data="$HOME/.local/share" bin="$HOME/.local/bin"
+  config="$(xdg_dir "${XDG_CONFIG_HOME:-}" "$HOME/.config")"
+  cache="$(xdg_dir "${XDG_CACHE_HOME:-}" "$HOME/.cache")"
+  local firewall=0 input=0
+  command -v ufw >/dev/null 2>&1 && firewall=1
+  has_input_permission && input=1
+
+  say "This removes Lumina from this computer:"
+  say "  - sharing and Lumina's user services: ${USER_UNITS[*]}"
+  say "    (including the update timer, so nothing reinstalls Lumina afterwards)"
+  say "  - the bar widget and Lumina's Omarchy menu entries"
+  say "  - lumina-host-agent, lumina-update and lumina-omarchy in $bin"
+  say "  - $data/lumina-updater, $data/lumina-omarchy, $data/lumina/src and $cache/lumina"
+  if [[ $keep == 1 ]]; then
+    say "  - Lumina settings in $config/lumina, except this computer's identity and paired devices"
+  else
+    say "  - $config/lumina: this computer's identity, paired devices and sharing settings."
+    say "    Every device will have to pair again. Use --keep-pairings to keep them."
+  fi
+  if [[ $firewall == 1 || $input == 1 ]]; then
+    say "With administrator approval, it also removes:"
+    [[ $firewall == 1 ]] && say "  - the firewall rules tagged lumina"
+    [[ $input == 1 ]] && say "  - virtual keyboard/mouse access: $UINPUT_RULE_FILE, $UINPUT_MODULE_FILE and the $UINPUT_GROUP group"
+  fi
+  say "It keeps files received from your devices in $HOME/.lumina."
+  say ""
+  if ! confirm "Remove Lumina?"; then
+    say "Nothing was removed."
+    exit 1
+  fi
+  local system=0
+  if [[ $firewall == 1 || $input == 1 ]]; then
+    confirm "Also undo the system changes above (asks for your password)?" && system=1
+  fi
+
   if is_sharing; then
     say "Stopping sharing…"
     "$AGENT" share stop || true
   fi
   say "Removing menu entries…"
-  strip_menu_block || fail "menu removal failed; your customized menu was kept"
+  strip_menu_block || fail "menu removal failed; your customized menu was kept and nothing else was removed"
   say "Removing the bar widget…"
   omarchy plugin disable "$PLUGIN_ID" >/dev/null 2>&1 || true
-  rm -rf "$PLUGIN_DIR" "$HOME/.local/share/lumina-omarchy"
-  omarchy-shell -q shell rescanPlugins || true
-  say "Closing firewall rules…"
-  close_firewall
-  rm -f "$SELF"
+  rm -rf "$PLUGIN_DIR" "$config/omarchy/plugins/$PLUGIN_ID"
+  rm -f "$config/omarchy/plugins/.lumina-next"
+  omarchy-shell -q shell rescanPlugins >/dev/null 2>&1 || true
+  say "Stopping and removing Lumina's services…"
+  remove_user_units "$config"
+  say "Removing Lumina's programs and data…"
+  rm -f "$bin/lumina-host-agent" "$bin/lumina-host-agent.previous" "$bin/lumina-update" \
+    "$bin/.lumina-omarchy-next" "$SELF"
+  rm -rf "$data/lumina-omarchy" "$data/lumina-updater" "$data/lumina/src" "$cache/lumina"
+  rmdir "$data/lumina" 2>/dev/null || true
+  remove_config "$config" "$keep"
+
+  if [[ $system == 1 ]]; then
+    if sudo -v; then
+      if [[ $firewall == 1 ]]; then
+        say "Closing firewall rules…"
+        close_firewall
+      fi
+      if [[ $input == 1 ]]; then
+        say "Removing virtual keyboard/mouse access…"
+        remove_input_permission
+      fi
+    else
+      say "Administrator approval was not granted."
+      print_manual_system_steps "$firewall" "$input"
+    fi
+  elif [[ $firewall == 1 || $input == 1 ]]; then
+    print_manual_system_steps "$firewall" "$input"
+  fi
+  if [[ -f $config/systemd/user/lumina-native-cpu.service ]]; then
+    say "lumina-native-cpu.service belongs to the standalone native CPU package; remove it with that package."
+  fi
+
   say ""
-  say "Lumina is gone from Omarchy. This computer's identity and paired devices are kept"
-  local config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
-  [[ "$config_home" == /* ]] || config_home="$HOME/.config"
-  local sharing_identity_dir="$config_home/lumina/sharing"
-  say "in $sharing_identity_dir; delete that folder to forget them too."
+  if [[ $keep == 1 ]]; then
+    say "Lumina is removed. This computer's identity and paired devices are kept"
+    say "in $config/lumina/sharing; delete that folder to forget them too."
+  else
+    say "Lumina is removed, including this computer's identity and paired devices."
+  fi
 }
 
 cmd_check() {
@@ -188,7 +361,7 @@ cmd_check() {
 cmd_setup_input() {
   [[ $(uname -s) == Linux ]] || fail "virtual input setup is for Linux"
   [[ $EUID != 0 ]] || fail "run this as your desktop user, not root"
-  local rule='KERNEL=="uinput", SUBSYSTEM=="misc", GROUP="lumina-input", MODE="0660", OPTIONS+="static_node=uinput"'
+  local rule="$UINPUT_RULE"
   # Do not replace a customized rule or module list without the user choosing it.
   if [[ -f /etc/udev/rules.d/70-lumina-uinput.rules ]] && [[ $(cat /etc/udev/rules.d/70-lumina-uinput.rules) != "$rule" ]]; then
     fail "70-lumina-uinput.rules already contains custom settings; see docs/omarchy-host.md"
@@ -235,7 +408,7 @@ cmd_pair() {
 
 case "${1:-}" in
   install) cmd_install ;;
-  remove) cmd_remove ;;
+  remove) shift; cmd_remove "$@" ;;
   pair) cmd_pair ;;
   check) cmd_check ;;
   setup-input) cmd_setup_input ;;
@@ -255,7 +428,7 @@ case "${1:-}" in
     esac
     ;;
   *)
-    sed -n '3,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '3,17p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
     [[ -n ${1:-} ]] && exit 1
     ;;
 esac
