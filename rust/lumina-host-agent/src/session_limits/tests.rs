@@ -1,6 +1,7 @@
 use super::*;
 use lumina_core::control::ControlMessage;
 use lumina_core::protocol::VideoPacket;
+use lumina_transport::quic::QuicConnection;
 use lumina_transport::{tls, QuicConfig, QuicServer};
 
 const CREDIT_BYTES: u32 = 32 * 1024;
@@ -49,19 +50,19 @@ fn start(
     peer: &Peer,
     max: Option<u64>,
     idle: Option<u64>,
-) -> (Option<SessionTimeoutSupervisor>, Arc<AtomicU64>) {
-    let now = crate::now_millis();
-    let input = Arc::new(AtomicU64::new(now));
+) -> (Option<SessionTimeoutSupervisor>, SessionLimits) {
+    let limits = SessionLimitPolicy {
+        max_session_millis: max,
+        idle_timeout_millis: idle,
+    }
+    .start_now();
+    let connection = peer.host.clone();
     (
-        SessionTimeoutSupervisor::start(
-            peer.host.clone(),
-            "owned-timeout-fixture".into(),
-            now,
-            input.clone(),
-            max,
-            idle,
+        limits.supervise(
+            "owned-timeout-fixture",
+            Arc::new(move || connection.close(0, b"session_timeout")),
         ),
-        input,
+        limits,
     )
 }
 
@@ -151,7 +152,7 @@ async fn fresh_input_delays_idle_expiry_while_media_is_not_progressing() {
     let owner = peer(&server).await;
     let (_supervisor, input) = start(&owner, None, Some(1_100));
     tokio::time::sleep(Duration::from_millis(700)).await;
-    input.store(crate::now_millis(), Ordering::Relaxed);
+    input.record_input();
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert!(
         !owner.host.is_closed(),
@@ -198,7 +199,7 @@ async fn maximum_duration_expires_even_with_fresh_input() {
     let owner = peer(&server).await;
     let (_supervisor, input) = start(&owner, Some(100), Some(10_000));
     tokio::time::sleep(Duration::from_millis(700)).await;
-    input.store(crate::now_millis(), Ordering::Relaxed);
+    input.record_input();
     let error = tokio::time::timeout(Duration::from_secs(2), owner.viewer.closed())
         .await
         .unwrap();

@@ -45,7 +45,12 @@ pub(crate) async fn handle_companion(
             CompanionLimitError::request(COMPANION_MAX_REQUEST_BYTES),
         ));
     }
-    let request: CompanionRequest = serde_json::from_slice(&message.payload).ok()?;
+    let request: CompanionRequest = match serde_json::from_slice(&message.payload) {
+        Ok(request) => request,
+        // Typed rejection instead of silence: the client must not wait out
+        // its own timeout for a request the host can never execute.
+        Err(error) => return Some(malformed_request_response(&message.payload, &error)),
+    };
     // Text submissions carry their own, smaller wire limit so the JSON
     // envelope always fits; enforce it before any lease or replay logic so
     // an oversized paste is never dispatched or cached.
@@ -120,6 +125,27 @@ pub(crate) async fn handle_companion(
     response.project_menu_asset_references();
     response.operation_id = operation_id;
     Some(response)
+}
+
+/// Correlation id used when a malformed request carries no readable one.
+pub(crate) const MALFORMED_REQUEST_ID: &str = "malformed-request";
+
+/// Rejection for a payload that is not a valid companion request. The
+/// correlation id is recovered when the payload is still a JSON object with a
+/// usable `request_id`, so the client can fail the exact pending call.
+fn malformed_request_response(payload: &[u8], error: &serde_json::Error) -> CompanionResponse {
+    let request_id = serde_json::from_slice::<serde_json::Value>(payload)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("request_id")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+        })
+        .filter(|id| lumina_core::companion::CompanionCorrelationId::parse(id).is_ok())
+        .unwrap_or_else(|| MALFORMED_REQUEST_ID.into());
+    tracing::warn!(%request_id, "malformed companion request: {error}");
+    CompanionResponse::rejected(request_id, format!("malformed companion request: {error}"))
 }
 
 fn project_catalog_for_reply(response: &mut CompanionResponse, known_revision: Option<&str>) {
@@ -323,6 +349,28 @@ fn handle_lease_command(
 }
 
 /// A session task must not outlive its owner on completion or cancellation.
+/// Drive one media write unless the session's control task ends first.
+///
+/// `None` means control finished (its join outcome is logged) and the caller
+/// must tear the session down; the pending write is dropped. Without this a
+/// viewer that stops reading media could keep a session — and its viewer
+/// slot — alive after control already ended.
+pub(crate) async fn unless_control_ended<T>(
+    control: &mut tokio::task::JoinHandle<()>,
+    send: impl std::future::Future<Output = T>,
+) -> Option<T> {
+    tokio::select! {
+        biased;
+        result = control => {
+            if let Err(error) = result {
+                tracing::warn!("control task ended: {error}");
+            }
+            None
+        }
+        sent = send => Some(sent),
+    }
+}
+
 pub(crate) struct SessionTask(pub(crate) tokio::task::JoinHandle<()>);
 impl Drop for SessionTask {
     fn drop(&mut self) {
@@ -359,6 +407,33 @@ mod tests {
         CompanionAction, CompanionLeaseCommand, CompanionRequest, COMPANION_LEASE_ACQUIRE_ACTION,
         COMPANION_LEASE_RELEASE_ACTION,
     };
+
+    #[tokio::test]
+    async fn parked_media_write_yields_to_control_completion() {
+        let (finish, finished) = tokio::sync::oneshot::channel::<()>();
+        let mut control = tokio::spawn(async move {
+            let _ = finished.await;
+        });
+        // A write to a viewer that never reads: pending forever.
+        let parked = unless_control_ended(&mut control, std::future::pending::<()>());
+        tokio::pin!(parked);
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(30), &mut parked)
+                .await
+                .is_err(),
+            "the write stays pending while control is alive"
+        );
+        finish.send(()).unwrap();
+        let outcome = tokio::time::timeout(std::time::Duration::from_secs(1), parked)
+            .await
+            .expect("control completion must unpark the media write");
+        assert_eq!(outcome, None, "control ended: the caller tears down");
+
+        // A live control task never preempts a completed write.
+        let mut live = tokio::spawn(std::future::pending::<()>());
+        assert_eq!(unless_control_ended(&mut live, async { 7 }).await, Some(7));
+        live.abort();
+    }
 
     #[tokio::test]
     async fn session_task_releases_audio_subscription_on_owner_drop() {
@@ -524,6 +599,55 @@ mod tests {
             Some("known catalog revision exceeds the bounded limit")
         );
         assert!(rejected.snapshot.is_none());
+    }
+
+    #[tokio::test]
+    async fn malformed_companion_request_gets_a_typed_rejection_instead_of_silence() {
+        let (media, _receiver) = watch::channel(false);
+        let leases = companion_lease::CompanionLeaseRegistry::default();
+        let mut cache = CompanionReplayCache::new("malformed-test");
+        let mut input = InputInjector::new();
+        let mut subscribed = false;
+        let cases: [(&[u8], &str); 4] = [
+            // Readable correlation id, missing action: the exact call fails.
+            (br#"{"request_id":"req-7"}"#, "req-7"),
+            // Not JSON at all.
+            (b"\x00not json", MALFORMED_REQUEST_ID),
+            // JSON, but a hostile correlation id is never echoed back.
+            (
+                br#"{"request_id":"bad\u0007id","action":5}"#,
+                MALFORMED_REQUEST_ID,
+            ),
+            // Wrong shape.
+            (b"[1,2,3]", MALFORMED_REQUEST_ID),
+        ];
+        for (payload, expected_id) in cases {
+            let message = ControlMessage {
+                kind: lumina_core::control::MSG_COMPANION_REQUEST,
+                payload: payload.to_vec(),
+            };
+            let response = handle_companion(
+                &message,
+                &media,
+                permissions(),
+                permissions(),
+                true,
+                "malformed-test",
+                &leases,
+                &mut cache,
+                &mut input,
+                &mut subscribed,
+            )
+            .await
+            .expect("malformed requests must be answered");
+            assert_eq!(response.request_id, expected_id);
+            assert_eq!(response.outcome, Some(CompanionActionOutcome::Rejected));
+            assert!(response
+                .error
+                .as_deref()
+                .is_some_and(|error| error.starts_with("malformed companion request")));
+            assert!(response.snapshot.is_none());
+        }
     }
 
     #[test]

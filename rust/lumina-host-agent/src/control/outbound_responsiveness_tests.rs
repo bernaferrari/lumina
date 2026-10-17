@@ -3,6 +3,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::AtomicUsize;
 
+use crate::control_transport::QuicControl;
 use lumina_core::companion::{
     CompanionRequest, CompanionResponse, DesktopCompanionSnapshot, COMPANION_LEASE_ACQUIRE_ACTION,
     COMPANION_LEASE_RELEASE_ACTION, COMPANION_LEASE_RENEW_ACTION,
@@ -14,6 +15,7 @@ use lumina_core::control::{
 use lumina_core::error::LuminaError;
 use lumina_crypto::{Decryptor, Encryptor, MIN_RECORD_LEN};
 use lumina_transport::handshake::HandshakeIo;
+use lumina_transport::quic::ControlStream;
 use lumina_transport::{tls, QuicConfig, QuicServer};
 
 static LIVE_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -273,6 +275,31 @@ async fn connected_peer_with_file_status(
     )
 }
 
+/// A session with no limits, power actions or VPN: the dispatcher defaults
+/// these regressions exercise.
+pub(super) fn test_session(
+    session_id: &str,
+    stream_config: Arc<StreamRuntimeConfig>,
+    audio_rx: broadcast::Receiver<EncodedAudioFrame>,
+    permissions: HostPermissions,
+) -> ControlSession {
+    ControlSession {
+        display_index: Arc::new(crate::display_selection::DisplaySelection::new(0)),
+        stream_config,
+        on_disconnect: DisconnectPowerAction::None,
+        session_id: session_id.into(),
+        audio_rx,
+        limits: SessionLimits::unlimited(),
+        allow_power_actions: false,
+        enable_vpn: false,
+        permissions,
+        host_policy: permissions,
+        companion_media: None,
+        desktop_idle_signal: Arc::new(AtomicU64::new(0)),
+        cursor_rx: None,
+    }
+}
+
 fn permissions() -> HostPermissions {
     let policy = HostPermissions {
         view: true,
@@ -303,21 +330,12 @@ async fn lease_release_is_processed_while_catalog_reply_is_backpressured() {
     let (media, _media_rx) = tokio::sync::watch::channel(false);
     let (cursor, cursor_rx) = tokio::sync::watch::channel(None);
     let mut host = tokio::spawn(run_control_loop_with_replies(
-        host_control,
-        host_connection,
-        Arc::new(crate::display_selection::DisplaySelection::new(0)),
-        settings.clone(),
-        DisconnectPowerAction::None,
-        session_id.clone(),
-        audio_rx,
-        Arc::new(AtomicU64::new(0)),
-        false,
-        false,
-        permissions,
-        permissions,
-        Some((media.clone(), true)),
-        Arc::new(AtomicU64::new(0)),
-        Some(cursor_rx),
+        QuicControl::new(host_control, host_connection),
+        ControlSession {
+            companion_media: Some((media.clone(), true)),
+            cursor_rx: Some(cursor_rx),
+            ..test_session(&session_id, settings.clone(), audio_rx, permissions)
+        },
         replies,
     ));
     assert_eq!(peer.recv_message().await.unwrap().kind, MSG_DISPLAY_LIST);
@@ -461,21 +479,8 @@ fn spawn_control(
     let (_audio, audio_rx) = broadcast::channel(1);
     let settings = Arc::new(StreamRuntimeConfig::viewer(1920, 1080, 12000, 60));
     let host = tokio::spawn(run_control_loop_with_replies(
-        control,
-        connection,
-        Arc::new(crate::display_selection::DisplaySelection::new(0)),
-        settings.clone(),
-        DisconnectPowerAction::None,
-        session_id.into(),
-        audio_rx,
-        Arc::new(AtomicU64::new(0)),
-        false,
-        false,
-        permissions(),
-        permissions(),
-        None,
-        Arc::new(AtomicU64::new(0)),
-        None,
+        QuicControl::new(control, connection),
+        test_session(session_id, settings.clone(), audio_rx, permissions()),
         replies,
     ));
     (settings, host)
@@ -1030,23 +1035,15 @@ async fn authenticated_control_release_is_processed_while_real_folder_prepare_is
     let session_id = format!("held-folder-control-{name}");
     let (_audio, audio_rx) = broadcast::channel(1);
     let mut host = tokio::spawn(run_control_loop_with_file_session(
-        host_control,
-        host_connection,
-        Arc::new(crate::display_selection::DisplaySelection::new(0)),
-        Arc::new(StreamRuntimeConfig::viewer(1920, 1080, 12000, 60)),
-        DisconnectPowerAction::None,
-        session_id.clone(),
-        audio_rx,
-        Arc::new(AtomicU64::new(0)),
-        false,
-        false,
-        permissions,
-        permissions,
-        None,
-        Arc::new(AtomicU64::new(0)),
-        None,
+        QuicControl::new(host_control, host_connection),
+        test_session(
+            &session_id,
+            Arc::new(StreamRuntimeConfig::viewer(1920, 1080, 12000, 60)),
+            audio_rx,
+            permissions,
+        ),
         crate::companion_snapshots::SnapshotReplies::default(),
-        files,
+        Some(files),
     ));
     let observed = async {
         let display = peer
@@ -1144,3 +1141,5 @@ async fn authenticated_control_release_is_processed_while_real_folder_prepare_is
 }
 
 include!("file_actor_controls.rs");
+
+include!("dispatch_tests.rs");

@@ -1389,7 +1389,11 @@ pub fn disconnect() -> Result<(), LuminaFfiError> {
     state.invalidate_session();
     crate::tunnel::clear_all_tunnels();
     crate::vpn::clear_vpn();
-    state.runtime = None;
+    let runtime = state.runtime.take();
+    drop(state);
+    // Off the ENGINE lock, and never via Runtime::drop (which waits for
+    // blocking tasks and would stall disconnect).
+    crate::engine::retire_runtime(runtime);
     Ok(())
 }
 

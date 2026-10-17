@@ -16,6 +16,7 @@ mod companion;
 mod companion_replay;
 mod companion_snapshots;
 mod control;
+mod control_transport;
 mod device_activity;
 mod direct_viewers;
 mod display_selection;
@@ -1032,6 +1033,11 @@ async fn main() -> anyhow::Result<()> {
     if idle_timeout_millis.is_some() {
         info!("idle timeout: {} min", args.idle_timeout_minutes);
     }
+    // One policy for every transport: direct, MoQ control-only and relay.
+    let session_limit_policy = session_limits::SessionLimitPolicy {
+        max_session_millis,
+        idle_timeout_millis,
+    };
     if let Some(path) = &args.audit_log {
         audit::init(path)?;
         info!("audit log enabled: {}", path.display());
@@ -1268,6 +1274,11 @@ async fn main() -> anyhow::Result<()> {
             &args.cert_out,
             &packet_tx,
             &[], // Shared publication is restricted above to explicit loopback development.
+            {
+                // Reconnects and publisher lag restart the chain at a keyframe.
+                let stream_config = stream_config.clone();
+                Arc::new(move || stream_config.request_keyframe())
+            },
         );
         let capture_display = display_index.clone();
         let capture_source = args.source;
@@ -1337,6 +1348,7 @@ async fn main() -> anyhow::Result<()> {
             display_index.clone(),
             args.max_viewers,
             host_permissions,
+            session_limit_policy,
         );
         info!(
             "relay WebRTC poll enabled for device {device_id} (max_viewers={})",
@@ -1434,75 +1446,73 @@ async fn main() -> anyhow::Result<()> {
         let configured_video_codec = VideoCodec::from(args.codec);
         let viewer_slots = direct_slots.clone();
         direct_sessions.spawn(async move {
-        let _admission = admission;
-        let _update_guard = update_guard;
-        let session_id = next_session_id();
-        let started = Instant::now();
-        let session_start = chrono::Utc::now();
-        info!("viewer connected from {remote}");
-        audit::record_viewer_connected(&session_id, &remote.to_string());
-        let result = if moq_enabled {
-            async {
-            drop(_admission);
-            let _viewer_slot = viewer_slots.try_acquire_owned().map_err(|_| {
-                lumina_core::error::LuminaError::Transport("This computer is at its viewer limit. Try again shortly.".into())
-            })?;
-            moq_control::stream_moq_control_only(
-                connection,
-                moq_control::MoqControlSession {
-                    display_index: display_index.clone(),
-                    stream_config: stream_config.clone(),
-                    on_disconnect: power_action::DisconnectPowerAction::None,
-                    session_id: session_id.clone(),
-                    audio_rx: audio_tx.subscribe(),
-                    max_session_millis,
-                    idle_timeout_millis,
+            let _admission = admission;
+            let _update_guard = update_guard;
+            let session_id = next_session_id();
+            let started = Instant::now();
+            info!("viewer connected from {remote}");
+            audit::record_viewer_connected(&session_id, &remote.to_string());
+            let result = if moq_enabled {
+                async {
+                    drop(_admission);
+                    let _viewer_slot = viewer_slots.try_acquire_owned().map_err(|_| {
+                        lumina_core::error::LuminaError::Transport(
+                            "This computer is at its viewer limit. Try again shortly.".into(),
+                        )
+                    })?;
+                    moq_control::stream_moq_control_only(
+                        connection,
+                        moq_control::MoqControlSession {
+                            display_index: display_index.clone(),
+                            stream_config: stream_config.clone(),
+                            on_disconnect: power_action::DisconnectPowerAction::None,
+                            session_id: session_id.clone(),
+                            audio_rx: audio_tx.subscribe(),
+                            limits: session_limit_policy,
+                            allow_power_actions,
+                            permissions: host_permissions,
+                            host_policy: host_permissions,
+                        },
+                    )
+                    .await
+                }
+                .await
+            } else {
+                stream_to_client(
+                    connection,
+                    display_index.clone(),
+                    video_factory,
+                    session_live_trust.clone(),
+                    session_id.clone(),
+                    power_action::DisconnectPowerAction::None,
+                    audio_tx.subscribe(),
+                    session_limit_policy,
                     allow_power_actions,
-                    permissions: host_permissions,
-                    host_policy: host_permissions,
-                },
-            )
-            .await
-            }.await
-        } else {
-            stream_to_client(
-                connection,
-                display_index.clone(),
-                video_factory,
-                session_live_trust.clone(),
-                session_id.clone(),
-                power_action::DisconnectPowerAction::None,
-                audio_tx.subscribe(),
-                max_session_millis,
-                idle_timeout_millis,
-                allow_power_actions,
-                enable_vpn,
-                allow_tunnels,
-                host_permissions,
-                video_available && host_permissions.view,
-                configured_video_codec,
-                viewer_slots,
-                _admission,
-            )
-            .await
-        };
-        let completed = result.is_ok();
-        let reason = match result {
-            Ok(()) => "completed",
-            Err(error) => {
-                warn!("streaming session ended: {error}");
-                "error"
-            }
-        };
-        audit::record_viewer_disconnected(&session_id, reason, started.elapsed());
-        device_activity::ended(&session_id);
-        if audit::is_enabled() {
-            let session_events = audit::get_audit_events(session_start);
-            info!(session = %session_id, audit_events = session_events.len(), "session audit summary");
-        }
-        // The accept loop applies disconnect policy only once all direct viewers
-        // are gone; an expired old session must not lock a reconnected phone out.
-        (on_disconnect, completed)
+                    enable_vpn,
+                    allow_tunnels,
+                    host_permissions,
+                    video_available && host_permissions.view,
+                    configured_video_codec,
+                    viewer_slots,
+                    _admission,
+                )
+                .await
+            };
+            let completed = result.is_ok();
+            let reason = match result {
+                Ok(()) => "completed",
+                Err(error) => {
+                    warn!("streaming session ended: {error}");
+                    "error"
+                }
+            };
+            audit::record_viewer_disconnected(&session_id, reason, started.elapsed());
+            device_activity::ended(&session_id);
+            // No synchronous audit query here: it would park this async worker
+            // behind the SQLite writer (up to its query timeout) just to log a count.
+            // The accept loop applies disconnect policy only once all direct viewers
+            // are gone; an expired old session must not lock a reconnected phone out.
+            (on_disconnect, completed)
         });
     }
 }
@@ -1635,8 +1645,7 @@ async fn stream_to_client(
     session_id: String,
     on_disconnect: power_action::DisconnectPowerAction,
     audio_rx: tokio::sync::broadcast::Receiver<lumina_encode::EncodedAudioFrame>,
-    max_session_millis: Option<u64>,
-    idle_timeout_millis: Option<u64>,
+    limit_policy: session_limits::SessionLimitPolicy,
     allow_power_actions: bool,
     enable_vpn: bool,
     allow_tunnels: bool,
@@ -1646,10 +1655,9 @@ async fn stream_to_client(
     viewer_slots: Arc<tokio::sync::Semaphore>,
     admission: lumina_transport::source_budget::SourcePermit,
 ) -> lumina_core::error::Result<()> {
-    let session_start_millis = now_millis();
-    // Shared with the control loop: every injected input refreshes this so the
-    // idle-timeout policy measures real viewer activity, not wall-clock alone.
-    let last_input = Arc::new(AtomicU64::new(session_start_millis));
+    // The limit clocks start at connection admission. The control loop owns
+    // their enforcement (and the input-activity clock) once it runs.
+    let limits = limit_policy.start_now();
     let control_display = display_index.clone();
     // The viewer opens control and writes ClientHello first. Only after the
     // authenticated handshake does the host open the video stream it writes.
@@ -1756,14 +1764,12 @@ async fn stream_to_client(
         session_id.clone(),
         connection.clone(),
     );
-    let _timeout_guard = session_limits::SessionTimeoutSupervisor::start(
-        connection.clone(),
-        session_id.clone(),
-        session_start_millis,
-        last_input.clone(),
-        max_session_millis,
-        idle_timeout_millis,
-    );
+    // Session intent and media setup run before the control loop: the same
+    // limit clocks cover them until the loop takes over enforcement.
+    let setup_limits = limits.supervise(&session_id, {
+        let connection = connection.clone();
+        Arc::new(move || connection.close(0, b"session_timeout"))
+    });
     let cursor_rx = remote_cursor::receiver();
     let (video_enabled, cursor_enabled, profile) =
         lumina_transport::session_intent::server_with_cursor_codec_and_profile(
@@ -1815,29 +1821,25 @@ async fn stream_to_client(
     } else {
         None
     };
-    let control_session_id = session_id.clone();
-    let control_last_input = last_input.clone();
-    let control_connection = connection.clone();
+    let control_session = control::ControlSession {
+        display_index: control_display,
+        stream_config: control_stream_config,
+        on_disconnect,
+        session_id: session_id.clone(),
+        audio_rx,
+        limits,
+        allow_power_actions,
+        enable_vpn,
+        permissions,
+        host_policy: host_permissions,
+        companion_media: Some((media_tx, video_available)),
+        desktop_idle_signal,
+        cursor_rx: cursor_rx.filter(|_| cursor_enabled),
+    };
+    let control_transport = control_transport::QuicControl::new(control_stream, connection.clone());
+    drop(setup_limits);
     let mut control_task = tokio::spawn(async move {
-        if let Err(error) = control::run_control_loop(
-            control_stream,
-            control_connection,
-            control_display,
-            control_stream_config,
-            on_disconnect,
-            control_session_id,
-            audio_rx,
-            control_last_input,
-            allow_power_actions,
-            enable_vpn,
-            permissions,
-            host_permissions,
-            Some((media_tx, video_available)),
-            desktop_idle_signal,
-            cursor_rx.filter(|_| cursor_enabled),
-        )
-        .await
-        {
+        if let Err(error) = control::run_control_loop(control_transport, control_session).await {
             warn!("control loop ended: {error}");
         }
     });
@@ -1984,7 +1986,19 @@ async fn stream_to_client(
         };
         encrypt_video_packet(&mut encryptor, &mut packet, &[])?;
         if let Some(video) = stream.as_mut() {
-            if !video.send_packet(&packet).await? {
+            // Race the (time-bounded) write against control completion: a
+            // viewer that stops reading must not keep this session and its
+            // viewer slot alive after control has ended.
+            let sent = match session_media::unless_control_ended(
+                &mut control_task,
+                video.send_packet(&packet),
+            )
+            .await
+            {
+                Some(sent) => sent?,
+                None => break,
+            };
+            if !sent {
                 stream_config.request_keyframe();
                 waiting_for_keyframe = true;
                 continue;
