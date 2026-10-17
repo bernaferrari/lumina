@@ -4212,6 +4212,8 @@ dependencies = [
 name = "lumina-vnc"
 version = "0.1.1"
 dependencies = [
+ "aes 0.9.3",
+ "crypto-bigint 0.7.5",
  "des",
  "flate2",
  "getrandom 0.4.3",
