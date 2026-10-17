@@ -44,9 +44,9 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
     private val lifecycleLock = QualityLock()
 
     init {
-        // Register the Rust credential AEAD as the domain's preferred cipher
-        // backend the moment the bridge exists; the domain falls back to its
-        // built-in AES-CBC + HMAC until then (and in its own unit tests).
+        // Register the Rust credential AEAD as the domain's cipher the moment
+        // the bridge exists. iOS has no fallback cipher: sealing or opening
+        // before this point fails closed (see docs/UNIFFI_CREDENTIAL_AEAD.md).
         bindSecretCipherBackend(this::secretSeal, this::secretOpen)
     }
 

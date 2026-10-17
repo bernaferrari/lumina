@@ -9,6 +9,9 @@ fun initConfigStorageContext(context: Context) {
     appContext = context.applicationContext
 }
 
+/** The app-private files directory, or null before [initConfigStorageContext]. */
+internal fun configStorageDirectory(): File? = appContext?.filesDir
+
 // No legacy `.luminaflex` migration exists on Android: this path is an
 // app-sandbox file whose name (`files/lumina_config.json`) the LuminaFlex →
 // Lumina rename never changed, and the accompanying applicationId change
