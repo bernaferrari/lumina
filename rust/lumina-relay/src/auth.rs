@@ -1,7 +1,11 @@
 //! Password hashing and ID generation.
 
+use std::sync::{Arc, LazyLock};
+use std::time::Duration;
+
 use base64::Engine;
 use rand::RngExt;
+use tokio::sync::Semaphore;
 
 pub fn hash_password(plain: &str) -> String {
     let salt: [u8; 16] = rand::rng().random();
@@ -72,22 +76,99 @@ fn scrypt_log_n() -> u8 {
     14
 }
 
-/// Hash a password without occupying an async request worker. Scrypt is
-/// intentionally CPU- and memory-expensive; running it directly inside an
-/// Axum handler can stall unrelated health, signaling, and session requests.
-pub async fn hash_password_off_thread(plain: String) -> Option<String> {
-    tokio::task::spawn_blocking(move || hash_password(&plain))
-        .await
-        .ok()
+/// Failure to schedule password work.
+#[derive(Debug, PartialEq, Eq)]
+pub enum PasswordWorkError {
+    /// Every password slot stayed busy for the whole queue timeout. Callers
+    /// answer 503 so a flood of password attempts degrades into fast refusals
+    /// instead of unbounded memory use.
+    Busy,
+    /// The blocking worker panicked or was cancelled (answer 500).
+    WorkerFailed,
 }
 
-/// Verify a password on Tokio's blocking pool for the same reason as
-/// [`hash_password_off_thread`]. A failed worker is treated as authentication
-/// failure rather than allowing a request through.
-pub async fn verify_password_off_thread(plain: String, stored: String) -> bool {
-    tokio::task::spawn_blocking(move || verify_password(&plain, &stored))
+impl std::fmt::Display for PasswordWorkError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Busy => f.write_str("password verification capacity exhausted"),
+            Self::WorkerFailed => f.write_str("password worker failed"),
+        }
+    }
+}
+
+/// Global cap on concurrent scrypt computations.
+///
+/// Each hash/verify allocates ~16 MiB (N = 2^14, r = 8) and saturates a core.
+/// Without a cap, Tokio's 512-thread blocking pool would let concurrent login
+/// attempts consume ~8 GiB. The gate admits `available_parallelism()` jobs at
+/// once; further jobs wait up to `queue_timeout` asynchronously (holding no
+/// thread and no memory) and are then refused as [`PasswordWorkError::Busy`].
+pub struct PasswordGate {
+    slots: Arc<Semaphore>,
+    queue_timeout: Duration,
+}
+
+impl PasswordGate {
+    pub fn new(parallelism: usize, queue_timeout: Duration) -> Self {
+        Self {
+            slots: Arc::new(Semaphore::new(parallelism.max(1))),
+            queue_timeout,
+        }
+    }
+
+    /// Process-wide gate used by the relay handlers.
+    pub fn global() -> &'static PasswordGate {
+        static GATE: LazyLock<PasswordGate> = LazyLock::new(|| {
+            let cores = std::thread::available_parallelism()
+                .map(std::num::NonZeroUsize::get)
+                .unwrap_or(2);
+            PasswordGate::new(cores.clamp(1, 16), Duration::from_secs(5))
+        });
+        &GATE
+    }
+
+    /// Run `work` on the blocking pool once a slot is free.
+    pub async fn run<T: Send + 'static>(
+        &self,
+        work: impl FnOnce() -> T + Send + 'static,
+    ) -> Result<T, PasswordWorkError> {
+        let slot =
+            tokio::time::timeout(self.queue_timeout, Arc::clone(&self.slots).acquire_owned())
+                .await
+                .map_err(|_| PasswordWorkError::Busy)?
+                .map_err(|_| PasswordWorkError::Busy)?;
+        tokio::task::spawn_blocking(move || {
+            let _slot = slot;
+            work()
+        })
         .await
-        .unwrap_or(false)
+        .map_err(|_| PasswordWorkError::WorkerFailed)
+    }
+
+    /// Slots currently free (diagnostics/tests).
+    pub fn available(&self) -> usize {
+        self.slots.available_permits()
+    }
+}
+
+/// Hash a password without occupying an async request worker (scrypt is
+/// intentionally CPU- and memory-expensive), bounded by the global
+/// [`PasswordGate`].
+pub async fn hash_password_off_thread(plain: String) -> Result<String, PasswordWorkError> {
+    PasswordGate::global()
+        .run(move || hash_password(&plain))
+        .await
+}
+
+/// Verify a password on the blocking pool, bounded by the global
+/// [`PasswordGate`]. A scheduling failure is an error, never "verified".
+pub async fn verify_password_off_thread(
+    plain: String,
+    stored: String,
+) -> Result<bool, PasswordWorkError> {
+    PasswordGate::global()
+        .run(move || verify_password(&plain, &stored))
+        .await
 }
 
 /// Generate a fresh 9-digit device id that does not already exist. Uniqueness
@@ -280,4 +361,48 @@ pub fn totp_provisioning_url(secret_base32: &str, issuer: &str, account: &str) -
         digits = TOTP_DIGITS,
         step = TOTP_STEP_SEC,
     )
+}
+
+#[cfg(test)]
+mod password_gate_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+
+    #[tokio::test]
+    async fn saturated_gate_refuses_instead_of_queueing_forever() {
+        let gate = PasswordGate::new(1, Duration::from_millis(50));
+        let held = Arc::clone(&gate.slots).acquire_owned().await.unwrap();
+        assert_eq!(gate.available(), 0);
+        assert_eq!(gate.run(|| 1).await, Err(PasswordWorkError::Busy));
+        drop(held);
+        assert_eq!(gate.run(|| 7).await, Ok(7));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn gate_never_runs_more_jobs_than_its_parallelism() {
+        let gate = Arc::new(PasswordGate::new(2, Duration::from_secs(10)));
+        let running = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let jobs: Vec<_> = (0..8)
+            .map(|_| {
+                let gate = Arc::clone(&gate);
+                let running = Arc::clone(&running);
+                let peak = Arc::clone(&peak);
+                tokio::spawn(async move {
+                    gate.run(move || {
+                        let now = running.fetch_add(1, SeqCst) + 1;
+                        peak.fetch_max(now, SeqCst);
+                        std::thread::sleep(Duration::from_millis(20));
+                        running.fetch_sub(1, SeqCst);
+                    })
+                    .await
+                })
+            })
+            .collect();
+        for job in jobs {
+            job.await.unwrap().unwrap();
+        }
+        assert!(peak.load(SeqCst) <= 2, "peak {}", peak.load(SeqCst));
+        assert_eq!(gate.available(), 2);
+    }
 }

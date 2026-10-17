@@ -27,6 +27,7 @@ ring = { workspace = true }
 chacha20poly1305 = { workspace = true }
 axum-server = { version = "0.8", features = ["tls-rustls"] }
 tower = { version = "0.5", features = ["util"] }
+hyper-util = { version = "0.1", features = ["tokio", "server-auto"] }
 http-body-util = "0.1"
 rusqlite = { version = "0.40", features = ["bundled"] }
 r2d2 = "0.8"

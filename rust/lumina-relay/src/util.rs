@@ -4,16 +4,19 @@ use std::collections::HashSet;
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::LazyLock;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::http::HeaderMap;
 use base64::Engine;
 use serde_json::{json, Value};
 
+use crate::rate_limit::{canonical_ip, SourceKey};
 use crate::state::{
-    AppState, PromotedSession, SessionLogEntry, ONLINE_TIMEOUT_SEC, RATE_WINDOW,
-    SESSION_UNSIGNALED_EVICTION_SEC, SESSION_UNSIGNALED_TOUCH_GRACE_SEC, WEBRTC_SIGNAL_TTL_SEC,
+    AppState, PromotedSession, RelayEphemeralState, SessionLogEntry, ONLINE_TIMEOUT_SEC,
+    RATE_WINDOW, SESSION_UNSIGNALED_EVICTION_SEC, SESSION_UNSIGNALED_TOUCH_GRACE_SEC,
+    WEBRTC_SIGNAL_TTL_SEC,
 };
+use crate::store::StoreResult;
 
 /// Path of the legacy JSON device file — now only consulted once on startup to
 /// migrate its contents into the SQLite store (see [`RelayStore::migrate_from_json`]).
@@ -57,25 +60,51 @@ pub fn device_online(last_seen: f64) -> bool {
 /// Resolve the caller IP for rate limiting.
 ///
 /// `X-Forwarded-For` is honored ONLY when the immediate TCP peer is a configured
-/// trusted proxy (`RELAY_TRUSTED_PROXIES`). Otherwise the on-the-wire peer address
-/// is authoritative, so a client cannot spoof a forged `X-Forwarded-For` to dodge
-/// per-IP rate limits.
+/// trusted proxy (`RELAY_TRUSTED_PROXIES`, empty by default). Otherwise the
+/// on-the-wire peer address is authoritative, so a client cannot spoof a forged
+/// `X-Forwarded-For` to dodge per-network rate limits.
 pub fn client_ip(headers: &HeaderMap, addr: Option<SocketAddr>) -> String {
-    let peer_ip = addr.map(|socket| socket.ip());
-    if peer_ip.is_some_and(peer_trusted) {
-        if let Some(forwarded) = headers
-            .get("x-forwarded-for")
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.split(',').next())
-            .map(str::trim)
-            .filter(|ip| !ip.is_empty())
-        {
-            return forwarded.to_string();
+    client_ip_with(headers, addr, trusted_proxies())
+}
+
+/// [`client_ip`] with an explicit trusted-proxy list (pure, for tests).
+///
+/// Proxies *append* the address they received the request from, so only the
+/// right-hand end of `X-Forwarded-For` is trustworthy: anything to the left was
+/// supplied by the client. The chain is walked right-to-left, skipping hops
+/// that are themselves trusted proxies; the first untrusted hop is the client.
+/// An unparseable hop stops the walk (everything left of it is unverifiable).
+/// Addresses are canonicalized (IPv4-mapped IPv6 folds to IPv4).
+pub fn client_ip_with(
+    headers: &HeaderMap,
+    addr: Option<SocketAddr>,
+    trusted: &[TrustedProxy],
+) -> String {
+    let Some(peer_ip) = addr.map(|socket| canonical_ip(socket.ip())) else {
+        return "127.0.0.1".into();
+    };
+    if !ip_trusted_by(peer_ip, trusted) {
+        return peer_ip.to_string();
+    }
+    let hops: Vec<&str> = headers
+        .get_all("x-forwarded-for")
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .map(str::trim)
+        .filter(|hop| !hop.is_empty())
+        .collect();
+    let mut client = peer_ip;
+    for hop in hops.iter().rev() {
+        let Ok(ip) = hop.parse::<IpAddr>().map(canonical_ip) else {
+            break;
+        };
+        client = ip;
+        if !ip_trusted_by(ip, trusted) {
+            break;
         }
     }
-    peer_ip
-        .map(|ip| ip.to_string())
-        .unwrap_or_else(|| "127.0.0.1".into())
+    client.to_string()
 }
 
 /// SHA-256 of the viewer IP, base64url-encoded. Used for session-history
@@ -175,10 +204,6 @@ fn trusted_proxies() -> &'static [TrustedProxy] {
     &TRUSTED
 }
 
-fn peer_trusted(ip: IpAddr) -> bool {
-    ip_trusted_by(ip, trusted_proxies())
-}
-
 /// Constant-time byte comparison so token material is not leaked via timing.
 pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     let len_eq = a.len() == b.len();
@@ -212,40 +237,29 @@ pub fn device_token_matches(stored: &str, supplied: &str) -> bool {
         && constant_time_eq(stored.as_bytes(), supplied.as_bytes())
 }
 
+/// Charge one request from `ip` against the default per-network API budget
+/// (`max_requests` per [`RATE_WINDOW`]). Returns `true` when it must be
+/// refused. See [`crate::rate_limit`] for the bucket keying.
 pub fn rate_limited(state: &AppState, ip: &str, max_requests: usize) -> bool {
-    let now = Instant::now();
-    let mut e = state.ephemeral.write();
-    let subnet = match ip.parse::<std::net::IpAddr>() {
-        Ok(std::net::IpAddr::V6(ip)) => match ip.to_ipv4_mapped() {
-            Some(ip) => ip.to_string(),
-            None => format!("{:032x}/64", u128::from(ip) & (!0u128 << 64)),
-        },
-        Ok(ip) => ip.to_string(),
-        Err(_) => "unknown".into(),
-    };
-    let bucket = format!("{max_requests}/{subnet}");
-    if !e.rate_hits.contains_key(&bucket) && e.rate_hits.len() >= 4096 {
-        e.rate_hits.retain(|_, hits| {
-            hits.retain(|stamp| now.duration_since(*stamp) < RATE_WINDOW);
-            !hits.is_empty()
-        });
-        if e.rate_hits.len() >= 4096 {
-            return true;
-        }
-    }
-    let global = e.rate_hits.entry("global".into()).or_default();
-    global.retain(|stamp| now.duration_since(*stamp) < RATE_WINDOW);
-    if global.len() >= 12000 {
-        return true;
-    }
-    global.push(now);
-    let entry = e.rate_hits.entry(bucket).or_default();
-    entry.retain(|stamp| now.duration_since(*stamp) < RATE_WINDOW);
-    if entry.len() >= max_requests {
-        return true;
-    }
-    entry.push(now);
-    false
+    rate_limited_for(state, "api", ip, max_requests, RATE_WINDOW)
+}
+
+/// [`rate_limited`] with an explicit scope and window.
+pub fn rate_limited_for(
+    state: &AppState,
+    scope: &str,
+    ip: &str,
+    max_requests: usize,
+    window: Duration,
+) -> bool {
+    state.limiter.check(scope, ip, max_requests as u64, window)
+}
+
+/// Stable, non-reversible identifier for the network a request came from
+/// (IPv4 /32 or IPv6 /64), used to attribute device registrations without
+/// storing raw client addresses.
+pub fn registration_source(ip: &str) -> String {
+    hash_viewer_ip(&SourceKey::from_ip_str(ip).subnet)
 }
 
 /// Refresh a session's activity timestamp — unless it is a "ghost".
@@ -274,30 +288,59 @@ pub fn touch_session_unless_ghost(state: &AppState, session_id: &str) -> bool {
     true
 }
 
-pub fn validate_session_token(state: &AppState, session_id: &str, token: &str) -> bool {
-    // Fast path: in-memory auth cache (normal steady state).
-    {
-        let mut e = state.ephemeral.write();
-        let ok = e
-            .session_tokens
-            .get(session_id)
-            .is_some_and(|expected| constant_time_eq(expected.as_bytes(), token.as_bytes()));
-        if ok {
-            e.session_activity
-                .insert(session_id.to_string(), now_epoch());
-            return true;
+/// Outcome of the in-memory half of a session-token check.
+enum CachedToken {
+    Valid,
+    Invalid,
+    Unknown,
+}
+
+fn check_cached_token(state: &AppState, session_id: &str, token: &str) -> CachedToken {
+    // Read lock only: a wrong or unknown token must never take the write lock.
+    let e = state.ephemeral.read();
+    match e.session_tokens.get(session_id) {
+        Some(expected) if constant_time_eq(expected.as_bytes(), token.as_bytes()) => {
+            CachedToken::Valid
         }
+        Some(_) => CachedToken::Invalid,
+        None => CachedToken::Unknown,
     }
-    // Slow path: durable ledger (process restart / cache miss). On success,
-    // re-populate the ephemeral maps so subsequent signal polls stay hot.
-    let Some(row) = state.store.get_session(session_id) else {
-        return false;
+}
+
+/// Validate a session bearer token.
+///
+/// Fast path: the in-memory auth cache, checked under a *read* lock; the write
+/// lock is taken only after the token matched, to refresh activity. A session
+/// that is cached with a different token is rejected without touching SQLite.
+/// Slow path (cache miss, e.g. after a restart): the durable ledger, read on
+/// the blocking pool; on success the ephemeral maps are re-populated so later
+/// signal polls stay hot.
+pub async fn validate_session_token(
+    state: &AppState,
+    session_id: &str,
+    token: &str,
+) -> StoreResult<bool> {
+    if session_id.is_empty() || token.is_empty() {
+        return Ok(false);
+    }
+    match check_cached_token(state, session_id, token) {
+        CachedToken::Valid => {
+            state
+                .ephemeral
+                .write()
+                .session_activity
+                .insert(session_id.to_string(), now_epoch());
+            return Ok(true);
+        }
+        CachedToken::Invalid => return Ok(false),
+        CachedToken::Unknown => {}
+    }
+    let sid = session_id.to_string();
+    let Some(row) = state.db(move |s| s.store.get_session(&sid)).await? else {
+        return Ok(false);
     };
-    if row.ended_at.is_some() {
-        return false;
-    }
-    if !constant_time_eq(row.token.as_bytes(), token.as_bytes()) {
-        return false;
+    if row.ended_at.is_some() || !constant_time_eq(row.token.as_bytes(), token.as_bytes()) {
+        return Ok(false);
     }
     let now = now_epoch();
     let mut e = state.ephemeral.write();
@@ -310,7 +353,7 @@ pub fn validate_session_token(state: &AppState, session_id: &str, token: &str) -
     e.session_transports
         .insert(session_id.to_string(), row.transport.clone());
     e.session_activity.insert(session_id.to_string(), now);
-    true
+    Ok(true)
 }
 
 /// Shared secret for coturn TURN REST (HMAC-SHA1). Prefer `TURN_SECRET`, fall
@@ -421,16 +464,18 @@ pub fn split_ice_urls(raw: &str) -> Vec<String> {
 
 /// Resolve the caller's device id from a device token OR a session token.
 /// Returns `Some(device_id)` on success, `None` when unauthenticated.
-pub fn resolve_authed_device(
+pub async fn resolve_authed_device(
     state: &AppState,
     device_id: Option<&str>,
     session_id: Option<&str>,
     token: Option<&str>,
-) -> Option<String> {
-    let token = token.map(str::trim).filter(|t| !t.is_empty())?;
+) -> StoreResult<Option<String>> {
+    let Some(token) = token.map(str::trim).filter(|t| !t.is_empty()) else {
+        return Ok(None);
+    };
     if let Some(sid) = session_id.map(str::trim).filter(|s| !s.is_empty()) {
-        if validate_session_token(state, sid, token) {
-            return Some(
+        if validate_session_token(state, sid, token).await? {
+            return Ok(Some(
                 state
                     .ephemeral
                     .read()
@@ -438,19 +483,93 @@ pub fn resolve_authed_device(
                     .get(sid)
                     .cloned()
                     .unwrap_or_else(|| sid.to_string()),
-            );
+            ));
         }
-        return None;
+        return Ok(None);
     }
     if let Some(did) = device_id.map(str::trim).filter(|s| !s.is_empty()) {
-        if let Some(record) = state.store.get_device(did) {
-            if constant_time_eq(record.token.as_bytes(), token.as_bytes()) {
-                return Some(did.to_string());
+        let lookup = did.to_string();
+        if let Some(record) = state.db(move |s| s.store.get_device(&lookup)).await? {
+            if device_token_matches(&record.token, token) {
+                return Ok(Some(did.to_string()));
             }
         }
-        return None;
     }
-    None
+    Ok(None)
+}
+
+/// Insert a freshly minted session into every ephemeral map at once.
+pub fn reserve_session(
+    e: &mut RelayEphemeralState,
+    session_id: &str,
+    device_id: &str,
+    token: &str,
+    transport: &str,
+    now: f64,
+) {
+    e.session_transports
+        .insert(session_id.to_string(), transport.to_string());
+    e.sessions
+        .insert(session_id.to_string(), device_id.to_string());
+    e.session_tokens
+        .insert(session_id.to_string(), token.to_string());
+    e.session_activity.insert(session_id.to_string(), now);
+    e.session_created.insert(session_id.to_string(), now);
+}
+
+/// Remove a session from every ephemeral map at once.
+pub fn forget_session(e: &mut RelayEphemeralState, session_id: &str) {
+    e.sessions.remove(session_id);
+    e.session_tokens.remove(session_id);
+    e.session_transports.remove(session_id);
+    e.session_activity.remove(session_id);
+    e.session_created.remove(session_id);
+    e.signaled_sessions.remove(session_id);
+    e.session_e2ee_secrets.remove(session_id);
+}
+
+/// Durably record a session that was already reserved in the ephemeral maps:
+/// the ledger row and its session-history entry are written in one
+/// transaction. On failure the reservation is rolled back, so a request whose
+/// write failed never leaves a phantom session behind (and the caller answers
+/// 5xx instead of a success the relay cannot honour after a restart).
+pub async fn persist_session(
+    state: &AppState,
+    session_id: &str,
+    device_id: &str,
+    token: &str,
+    transport: &str,
+    viewer_ip: &str,
+) -> StoreResult<()> {
+    let now = now_epoch();
+    let entry = SessionLogEntry {
+        timestamp: now,
+        device_id: device_id.to_string(),
+        viewer_ip_hash: hash_viewer_ip(viewer_ip),
+        session_id: session_id.to_string(),
+        transport: transport.to_string(),
+        started_at: now,
+        ended_at: None,
+        notes: String::new(),
+        tags: Vec::new(),
+    };
+    let (sid, did, tok, transport) = (
+        session_id.to_string(),
+        device_id.to_string(),
+        token.to_string(),
+        transport.to_string(),
+    );
+    let written = state
+        .db(move |s| {
+            s.store
+                .insert_session_with_log(&sid, &did, &tok, &transport, now, &entry)
+        })
+        .await;
+    if let Err(error) = &written {
+        tracing::error!(session_id, "failed to persist new session: {error}");
+        forget_session(&mut state.ephemeral.write(), session_id);
+    }
+    written
 }
 
 /// Rebuild the in-memory session auth cache from durable open session rows.
@@ -459,10 +578,10 @@ pub fn resolve_authed_device(
 /// but `RelayEphemeralState` starts empty — without this, every in-flight
 /// viewer loses signal/heartbeat auth until they reconnect. Signaling rooms and
 /// rate buckets intentionally stay empty (they are not durable).
-pub fn hydrate_open_sessions(state: &AppState) -> usize {
-    let open = state.store.list_open_sessions();
+pub fn hydrate_open_sessions(state: &AppState) -> StoreResult<usize> {
+    let open = state.store.list_open_sessions()?;
     if open.is_empty() {
-        return 0;
+        return Ok(0);
     }
     let now = now_epoch();
     let mut e = state.ephemeral.write();
@@ -482,16 +601,31 @@ pub fn hydrate_open_sessions(state: &AppState) -> usize {
             .insert(row.session_id, row.started_at.max(0.0).min(now));
         n += 1;
     }
-    n
+    Ok(n)
 }
 
-/// Drop expired support codes, stale sessions/tokens/transports/activity, idle
-/// WebRTC rooms, and stale rate-limit buckets. Called periodically by the relay.
+/// Drop expired support codes, never-used devices, stale sessions/tokens/
+/// transports/activity, idle WebRTC rooms, and stale rate-limit buckets.
+/// Called periodically by the relay on the blocking pool. Store failures are
+/// logged (there is no caller to report them to) and the sweep continues with
+/// the in-memory work; a session whose durable close failed stays open in the
+/// ledger and is retried on the next sweep after rehydration.
 pub fn evict_state(state: &AppState) {
     let now = now_epoch();
 
     // Support codes carry an absolute expiry timestamp.
-    state.store.prune_expired_support_codes(now);
+    if let Err(error) = state.store.prune_expired_support_codes(now) {
+        tracing::error!("support-code eviction failed: {error}");
+    }
+    // Registered-but-never-used devices (no heartbeat/refresh since creation).
+    match state
+        .store
+        .prune_unused_devices(now, state.unused_device_ttl_secs)
+    {
+        Ok(0) => {}
+        Ok(n) => tracing::info!("pruned {n} registered-but-unused device(s)"),
+        Err(error) => tracing::error!("unused-device eviction failed: {error}"),
+    }
 
     // A session is stale when neither the session nor its owning device has
     // seen activity within the online-timeout window — or when it is a
@@ -512,19 +646,23 @@ pub fn evict_state(state: &AppState) {
             })
             .collect()
     };
-    let stale: Vec<(String, String)> = candidates
-        .into_iter()
-        .filter_map(|(id, device_id, act, created, signaled)| {
-            let dev_last = state.store.device_last_seen(&device_id).unwrap_or(0.0);
-            if (!signaled && now - created > SESSION_UNSIGNALED_EVICTION_SEC)
-                || (now - dev_last.max(act) > ONLINE_TIMEOUT_SEC)
-            {
-                Some((id, device_id))
-            } else {
-                None
+    let mut stale: Vec<(String, String)> = Vec::new();
+    for (id, device_id, act, created, signaled) in candidates {
+        let dev_last = match state.store.device_last_seen(&device_id) {
+            Ok(last) => last.unwrap_or(0.0),
+            Err(error) => {
+                // Unknown liveness: keep the session rather than evict it on a
+                // transient database error.
+                tracing::warn!("eviction skipped session {id}: {error}");
+                continue;
             }
-        })
-        .collect();
+        };
+        if (!signaled && now - created > SESSION_UNSIGNALED_EVICTION_SEC)
+            || (now - dev_last.max(act) > ONLINE_TIMEOUT_SEC)
+        {
+            stale.push((id, device_id));
+        }
+    }
     let stale_ids: Vec<String> = stale.iter().map(|(id, _)| id.clone()).collect();
 
     // Drop every stale session from all maps under one transactional write
@@ -532,22 +670,18 @@ pub fn evict_state(state: &AppState) {
     {
         let mut e = state.ephemeral.write();
         for id in &stale_ids {
-            e.sessions.remove(id);
-            e.session_tokens.remove(id);
-            e.session_transports.remove(id);
-            e.session_activity.remove(id);
-            e.session_created.remove(id);
-            e.signaled_sessions.remove(id);
-            e.session_e2ee_secrets.remove(id);
+            forget_session(&mut e, id);
         }
     }
     for id in &stale_ids {
-        state.store.end_session(id, now);
+        if let Err(error) = state.store.end_session(id, now) {
+            tracing::error!("failed to end evicted session {id}: {error}");
+        }
     }
 
     // Finalize session-history rows for pruned sessions (stamp endedAt once).
-    if !stale_ids.is_empty() {
-        state.store.finalize_session_logs(&stale_ids, now);
+    if let Err(error) = state.store.finalize_session_logs(&stale_ids, now) {
+        tracing::error!("failed to finalize evicted session history: {error}");
     }
 
     // Promote queued viewers for devices whose last active session just ended:
@@ -561,88 +695,103 @@ pub fn evict_state(state: &AppState) {
             .values()
             .any(|d| d == device_id);
         if !still_active {
-            promote_queued_viewer(state, device_id);
+            if let Err(error) = promote_queued_viewer(state, device_id) {
+                tracing::error!("failed to promote queued viewer for {device_id}: {error}");
+            }
         }
     }
 
-    // Idle WebRTC signaling rooms + stale rate-limit buckets (one write lock).
-    let nowi = Instant::now();
-    {
-        let mut e = state.ephemeral.write();
-        e.webrtc_signals
-            .retain(|_, room| now - room.last_activity < WEBRTC_SIGNAL_TTL_SEC);
-        e.rate_hits.retain(|_, hits| {
-            hits.retain(|stamp| nowi.duration_since(*stamp) < RATE_WINDOW);
-            !hits.is_empty()
-        });
-    }
+    // Idle WebRTC signaling rooms + stale rate-limit buckets.
+    state
+        .ephemeral
+        .write()
+        .webrtc_signals
+        .retain(|_, room| now - room.last_activity < WEBRTC_SIGNAL_TTL_SEC);
+    state.limiter.prune();
 }
 
 /// When a device has no active session, promote the head of its connection
 /// queue into a live session. The promoted viewer retrieves its credentials on
 /// the next `GET /v1/devices/{id}/queue` poll (then the entry is consumed).
-pub fn promote_queued_viewer(state: &AppState, device_id: &str) {
+///
+/// Blocking (writes SQLite): call it from the blocking pool. The durable rows
+/// are written before the session becomes visible; if that write fails the
+/// viewer is put back at the head of its queue and the error is returned.
+pub fn promote_queued_viewer(state: &AppState, device_id: &str) -> StoreResult<()> {
     let now = now_epoch();
     let viewer = {
         let mut e = state.ephemeral.write();
         let Some(queue) = e.viewer_queues.get_mut(device_id) else {
-            return;
+            return Ok(());
         };
         if queue.is_empty() {
-            return;
+            return Ok(());
         }
         queue.remove(0)
     };
-    let viewer_id = viewer.viewer_id.clone();
-    let viewer_token = viewer.token.clone();
     let transport = if viewer.transport.is_empty() {
         "WEBRTC".to_string()
     } else {
         viewer.transport.clone()
     };
-    let viewer_ip_hash = viewer.viewer_ip_hash.clone();
     let session_id = uuid::Uuid::new_v4().to_string();
     let token = uuid::Uuid::new_v4().to_string();
-    {
-        let mut e = state.ephemeral.write();
-        e.session_transports
-            .insert(session_id.clone(), transport.clone());
-        e.sessions.insert(session_id.clone(), device_id.to_string());
-        e.session_tokens.insert(session_id.clone(), token.clone());
-        e.session_activity.insert(session_id.clone(), now);
-        e.session_created.insert(session_id.clone(), now);
-        e.promoted_viewers.insert(
-            viewer_id.clone(),
-            PromotedSession {
-                session_id: session_id.clone(),
-                token: token.clone(),
-                viewer_token,
-            },
-        );
-    }
-    state
-        .store
-        .insert_session(&session_id, device_id, &token, &transport, now);
-    state.store.insert_session_log(&SessionLogEntry {
+    let entry = SessionLogEntry {
         timestamp: now,
         device_id: device_id.to_string(),
-        viewer_ip_hash,
-        session_id,
-        transport,
+        viewer_ip_hash: viewer.viewer_ip_hash.clone(),
+        session_id: session_id.clone(),
+        transport: transport.clone(),
         started_at: now,
         ended_at: None,
         notes: String::new(),
         tags: Vec::new(),
-    });
+    };
+    if let Err(error) =
+        state
+            .store
+            .insert_session_with_log(&session_id, device_id, &token, &transport, now, &entry)
+    {
+        state
+            .ephemeral
+            .write()
+            .viewer_queues
+            .entry(device_id.to_string())
+            .or_default()
+            .insert(0, viewer);
+        return Err(error);
+    }
+    let viewer_id = viewer.viewer_id.clone();
+    {
+        let mut e = state.ephemeral.write();
+        reserve_session(&mut e, &session_id, device_id, &token, &transport, now);
+        e.promoted_viewers.insert(
+            viewer_id.clone(),
+            PromotedSession {
+                session_id,
+                token,
+                viewer_token: viewer.token,
+            },
+        );
+    }
     tracing::info!("promoted queued viewer {viewer_id} for device {device_id}");
+    Ok(())
 }
 
-/// Background loop: periodically evict unbounded state.
+/// Background loop: periodically evict unbounded state on the blocking pool.
 pub async fn run_eviction_loop(state: AppState) {
     let mut interval = tokio::time::interval(Duration::from_secs(30));
     loop {
         interval.tick().await;
-        evict_state(&state);
+        if let Err(error) = state
+            .db(|s| {
+                evict_state(s);
+                Ok(())
+            })
+            .await
+        {
+            tracing::warn!("eviction sweep skipped: {error}");
+        }
     }
 }
 
@@ -715,6 +864,8 @@ mod tests {
 #[cfg(test)]
 mod rate_admission_tests {
     use super::*;
+    use axum::http::HeaderValue;
+
     #[test]
     fn rotating_ipv6_interface_addresses_share_the_subnet_budget() {
         let state = crate::routes::test_state();
@@ -723,20 +874,93 @@ mod rate_admission_tests {
         assert!(rate_limited(&state, "2001:db8:1234:5678::ffff", 2));
         assert!(!rate_limited(&state, "2001:db8:1234:5679::1", 2));
     }
+
     #[test]
     fn ipv4_mapped_ipv6_cannot_bypass_ipv4_budget() {
         let state = crate::routes::test_state();
         assert!(!rate_limited(&state, "192.0.2.1", 1));
         assert!(rate_limited(&state, "::ffff:192.0.2.1", 1));
     }
+
     #[test]
     fn the_global_request_budget_cannot_be_bypassed_with_new_addresses() {
         let state = crate::routes::test_state();
         state
-            .ephemeral
-            .write()
-            .rate_hits
-            .insert("global".into(), vec![Instant::now(); 12000]);
+            .limiter
+            .saturate_global_for_tests(crate::rate_limit::GLOBAL_BUDGET);
         assert!(rate_limited(&state, "192.0.2.200", 60));
+    }
+
+    #[test]
+    fn registration_source_is_a_hash_of_the_network_not_the_address() {
+        let a = registration_source("2001:db8:1:2::1");
+        assert_eq!(a, registration_source("2001:db8:1:2:ffff::9"));
+        assert_ne!(a, registration_source("2001:db8:1:3::1"));
+        assert!(!a.contains("2001"));
+        assert_eq!(
+            registration_source("192.0.2.1"),
+            registration_source("::ffff:192.0.2.1")
+        );
+    }
+
+    fn forwarded(chain: &str) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert("x-forwarded-for", HeaderValue::from_str(chain).unwrap());
+        headers
+    }
+
+    #[test]
+    fn forwarded_for_is_read_right_to_left_from_a_trusted_proxy() {
+        let proxy: SocketAddr = "10.0.0.2:443".parse().unwrap();
+        let trusted = parse_trusted_proxies("10.0.0.0/8");
+        // A client-supplied left-most entry must not win: the proxy appended
+        // the real peer on the right.
+        assert_eq!(
+            client_ip_with(&forwarded("6.6.6.6, 203.0.113.9"), Some(proxy), &trusted),
+            "203.0.113.9"
+        );
+        // Chained trusted proxies are skipped.
+        assert_eq!(
+            client_ip_with(
+                &forwarded("6.6.6.6, 203.0.113.9, 10.1.1.1"),
+                Some(proxy),
+                &trusted
+            ),
+            "203.0.113.9"
+        );
+        // An unparseable hop stops the walk at the last verified address.
+        assert_eq!(
+            client_ip_with(
+                &forwarded("203.0.113.9, garbage, 10.1.1.1"),
+                Some(proxy),
+                &trusted
+            ),
+            "10.1.1.1"
+        );
+        // IPv4-mapped forms are canonicalized.
+        assert_eq!(
+            client_ip_with(&forwarded("::ffff:198.51.100.4"), Some(proxy), &trusted),
+            "198.51.100.4"
+        );
+        // No header: the proxy itself.
+        assert_eq!(
+            client_ip_with(&HeaderMap::new(), Some(proxy), &trusted),
+            "10.0.0.2"
+        );
+    }
+
+    #[test]
+    fn forwarded_for_is_ignored_without_a_configured_trusted_proxy() {
+        let peer: SocketAddr = "198.51.100.7:5000".parse().unwrap();
+        assert_eq!(
+            client_ip_with(&forwarded("1.2.3.4"), Some(peer), &[]),
+            "198.51.100.7"
+        );
+        let untrusted_peer: SocketAddr = "198.51.100.7:5000".parse().unwrap();
+        let trusted = parse_trusted_proxies("10.0.0.0/8");
+        assert_eq!(
+            client_ip_with(&forwarded("1.2.3.4"), Some(untrusted_peer), &trusted),
+            "198.51.100.7"
+        );
     }
 }
