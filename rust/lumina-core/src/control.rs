@@ -6,6 +6,8 @@ mod file_status;
 pub use file_status::*;
 mod json;
 use json::*;
+/// Bounded JSON parsing for payloads read before authentication (handshake).
+pub use json::parse_json as parse_bounded_json;
 
 use serde::de::{
     DeserializeOwned, Deserializer, Error as DeError, IgnoredAny, MapAccess, SeqAccess, Visitor,
@@ -119,6 +121,92 @@ pub const MSG_ACCESS_HOST_NONCE: u8 = 59;
 pub const MSG_ACCESS_REVEAL: u8 = 60;
 /// Largest serialized ask, nonce or reveal payload a peer accepts.
 pub const ACCESS_EXCHANGE_MAX_BYTES: usize = 1024;
+/// Largest plaintext payload either side reads before the inner handshake has
+/// authenticated the channel: handshake messages (including the host
+/// certificate and its signature) and the ask-to-connect exchange.
+pub const MAX_PRE_AUTH_PAYLOAD_BYTES: usize = 16 * 1024;
+
+/// The two halves of a control channel.
+///
+/// Kinds 56, 57 and 58 have one meaning before authentication (ask to connect)
+/// and another after it (file cancel, folder request and response). The kind
+/// spaces are kept apart by phase: every receiver decodes against the phase it
+/// is in ([`ControlMessage::decode_in`]) and every sender checks the phase it
+/// writes in, so a frame of one half can never be read as a frame of the other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ControlPhase {
+    /// Plaintext frames before the inner handshake completes.
+    PreAuthentication,
+    /// AEAD records after mutual authentication.
+    Authenticated,
+}
+
+impl ControlPhase {
+    /// Whether `kind` may appear in this phase.
+    ///
+    /// Before authentication only the handshake and the ask-to-connect kinds
+    /// exist. After it, the handshake and the kinds used only by ask to
+    /// connect (host nonce, reveal) are refused; 56, 57 and 58 carry their
+    /// authenticated meaning.
+    pub fn permits(self, kind: u8) -> bool {
+        match self {
+            Self::PreAuthentication => matches!(
+                kind,
+                MSG_HANDSHAKE
+                    | MSG_ACCESS_REQUEST
+                    | MSG_ACCESS_DECISION
+                    | MSG_ACCESS_ASK
+                    | MSG_ACCESS_HOST_NONCE
+                    | MSG_ACCESS_REVEAL
+            ),
+            Self::Authenticated => !matches!(
+                kind,
+                MSG_HANDSHAKE | MSG_ACCESS_HOST_NONCE | MSG_ACCESS_REVEAL
+            ),
+        }
+    }
+
+    /// Largest payload a frame may carry in this phase.
+    pub fn max_payload(self) -> usize {
+        match self {
+            Self::PreAuthentication => MAX_PRE_AUTH_PAYLOAD_BYTES,
+            Self::Authenticated => MAX_CONTROL_PAYLOAD_BYTES,
+        }
+    }
+
+    /// Check an encoded frame's header (magic, kind and declared length)
+    /// without copying its payload.
+    pub fn check_frame(self, bytes: &[u8]) -> Result<()> {
+        if bytes.len() < 9 || bytes[..4] != CONTROL_MAGIC {
+            return Err(LuminaError::Transport("invalid control frame".into()));
+        }
+        let declared = u32::from_le_bytes([bytes[5], bytes[6], bytes[7], bytes[8]]);
+        self.check(bytes[4], usize::try_from(declared).unwrap_or(usize::MAX))
+    }
+
+    /// Refuse a frame of `kind` and `payload_len` that does not belong here.
+    pub fn check(self, kind: u8, payload_len: usize) -> Result<()> {
+        if !self.permits(kind) {
+            return Err(LuminaError::Transport(match self {
+                Self::PreAuthentication => {
+                    format!("control kind {kind} is not valid before authentication")
+                }
+                Self::Authenticated => {
+                    format!("control kind {kind} is not valid after authentication")
+                }
+            }));
+        }
+        if payload_len > self.max_payload() {
+            return Err(LuminaError::Transport(match self {
+                Self::PreAuthentication => {
+                    "control payload exceeds the pre-authentication limit".to_owned()
+                }
+                Self::Authenticated => "control payload exceeds configured limit".to_owned(),
+            }));
+        }
+        Ok(())
+    }
+}
 pub const SESSION_FEATURE_VIDEO_DATAGRAMS: &str = "video_datagrams_fec_v1";
 pub const SESSION_FEATURE_VIDEO_RECEIPTS: &str = "video_receipts_v1";
 
@@ -855,6 +943,15 @@ impl ControlMessage {
             kind,
             payload: bytes[9..9 + payload_len].to_vec(),
         })
+    }
+
+    /// [`decode`](Self::decode), then refuse a frame that does not belong to
+    /// `phase` (see [`ControlPhase`]).
+    pub fn decode_in(bytes: &[u8], phase: ControlPhase) -> Result<Self> {
+        phase.check_frame(bytes)?;
+        let message = Self::decode(bytes)?;
+        phase.check(message.kind, message.payload.len())?;
+        Ok(message)
     }
 
     pub fn parse_clipboard(&self) -> Result<ClipboardPayload> {

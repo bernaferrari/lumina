@@ -344,3 +344,79 @@ fn round_trips_vpn_config() {
     assert_eq!(stop.kind, MSG_VPN_STOP);
     assert!(stop.payload.is_empty());
 }
+
+#[test]
+fn pre_authentication_phase_admits_only_handshake_and_ask_to_connect_kinds() {
+    let phase = ControlPhase::PreAuthentication;
+    for kind in [
+        MSG_HANDSHAKE,
+        MSG_ACCESS_REQUEST,
+        MSG_ACCESS_DECISION,
+        MSG_ACCESS_ASK,
+        MSG_ACCESS_HOST_NONCE,
+        MSG_ACCESS_REVEAL,
+    ] {
+        assert!(phase.permits(kind), "kind {kind} belongs before authentication");
+    }
+    for kind in (0..=u8::MAX).filter(|kind| !(56..=60).contains(kind) && *kind != MSG_HANDSHAKE) {
+        assert!(!phase.permits(kind), "kind {kind} must wait for authentication");
+        let frame = ControlMessage {
+            kind,
+            payload: Vec::new(),
+        }
+        .encode();
+        assert!(ControlMessage::decode_in(&frame, phase).is_err());
+    }
+}
+
+#[test]
+fn authenticated_phase_refuses_handshake_and_ask_to_connect_only_kinds() {
+    let phase = ControlPhase::Authenticated;
+    for kind in [MSG_HANDSHAKE, MSG_ACCESS_HOST_NONCE, MSG_ACCESS_REVEAL] {
+        let frame = ControlMessage {
+            kind,
+            payload: b"{}".to_vec(),
+        }
+        .encode();
+        assert!(
+            ControlMessage::decode_in(&frame, phase).is_err(),
+            "kind {kind} must never be read after authentication"
+        );
+    }
+    // 56, 57 and 58 carry their authenticated meaning (file cancel, folder
+    // request and response) after the handshake.
+    for kind in [MSG_FILE_CANCEL, 57, 58, MSG_INPUT, MSG_AUDIO_FRAME] {
+        let frame = ControlMessage {
+            kind,
+            payload: Vec::new(),
+        }
+        .encode();
+        assert_eq!(ControlMessage::decode_in(&frame, phase).unwrap().kind, kind);
+    }
+}
+
+#[test]
+fn pre_authentication_frames_are_size_capped_from_the_declared_length() {
+    let mut frame = ControlMessage {
+        kind: MSG_HANDSHAKE,
+        payload: Vec::new(),
+    }
+    .encode();
+    // A header declaring more than the cap is refused before any payload.
+    frame[5..9].copy_from_slice(&((MAX_PRE_AUTH_PAYLOAD_BYTES as u32) + 1).to_le_bytes());
+    let error = ControlMessage::decode_in(&frame, ControlPhase::PreAuthentication).unwrap_err();
+    assert!(error.to_string().contains("pre-authentication"));
+
+    let fits = ControlMessage {
+        kind: MSG_HANDSHAKE,
+        payload: vec![b' '; MAX_PRE_AUTH_PAYLOAD_BYTES],
+    }
+    .encode();
+    assert!(ControlMessage::decode_in(&fits, ControlPhase::PreAuthentication).is_ok());
+    let over = ControlMessage {
+        kind: MSG_HANDSHAKE,
+        payload: vec![b' '; MAX_PRE_AUTH_PAYLOAD_BYTES + 1],
+    }
+    .encode();
+    assert!(ControlMessage::decode_in(&over, ControlPhase::PreAuthentication).is_err());
+}

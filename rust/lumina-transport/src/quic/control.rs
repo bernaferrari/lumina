@@ -597,12 +597,9 @@ pub(super) async fn recv_control_message(
         } else {
             let len = usize::try_from(u32::from_le_bytes(recv_buf[5..9].try_into().unwrap()))
                 .map_err(|_| LuminaError::Transport("control payload overflow".into()))?;
-            if len > lumina_core::control::MAX_CONTROL_PAYLOAD_BYTES {
-                return Err(LuminaError::Transport(format!(
-                    "control payload exceeds {} byte limit",
-                    lumina_core::control::MAX_CONTROL_PAYLOAD_BYTES
-                )));
-            }
+            // Before authentication only small handshake and ask-to-connect
+            // frames exist; refuse anything else from its header alone.
+            ControlPhase::PreAuthentication.check(recv_buf[4], len)?;
             (9, Some(len))
         };
         if let Some(record_len) = record_len {
@@ -610,15 +607,18 @@ pub(super) async fn recv_control_message(
                 let record: Vec<u8> = recv_buf.drain(..header_len + record_len).collect();
                 if let Some(open) = open {
                     let plaintext = open.lock().decrypt_packet(&record[header_len..])?;
-                    return crate::control_compression::decode(&plaintext, companion_deflate);
+                    let message =
+                        crate::control_compression::decode(&plaintext, companion_deflate)?;
+                    ControlPhase::Authenticated.check(message.kind, message.payload.len())?;
+                    return Ok(message);
                 }
-                return crate::control_compression::decode(&record, false);
+                return ControlMessage::decode_in(&record, ControlPhase::PreAuthentication);
             }
         }
         let max_buffer = if open.is_some() {
             4 + lumina_core::control::MAX_CONTROL_PAYLOAD_BYTES + MIN_RECORD_LEN
         } else {
-            9 + lumina_core::control::MAX_CONTROL_PAYLOAD_BYTES
+            9 + lumina_core::control::MAX_PRE_AUTH_PAYLOAD_BYTES
         };
         if recv_buf.len() >= max_buffer {
             return Err(LuminaError::Transport(
@@ -659,6 +659,14 @@ pub(super) async fn write_control_record(
     message: &ControlMessage,
 ) -> Result<()> {
     let deadline = time::Instant::now() + CONTROL_WRITE_TIMEOUT;
+    // Never write an authenticated-only kind in plaintext, or a handshake or
+    // ask-to-connect kind inside the authenticated channel.
+    let phase = if seal.is_some() {
+        ControlPhase::Authenticated
+    } else {
+        ControlPhase::PreAuthentication
+    };
+    phase.check(message.kind, message.payload.len())?;
     let encoded = crate::control_compression::encode(message, companion_deflate)?;
     if encoded.len() > lumina_core::control::MAX_CONTROL_PAYLOAD_BYTES {
         return Err(LuminaError::Transport(

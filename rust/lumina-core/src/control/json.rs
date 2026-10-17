@@ -211,7 +211,8 @@ pub(super) fn validate_json_shape(payload: &[u8]) -> Result<()> {
         .map_err(|error| LuminaError::Transport(error.to_string()))
 }
 
-pub(super) fn parse_json<T: DeserializeOwned>(payload: &[u8]) -> Result<T> {
+/// Parse a wire payload under the shared JSON depth, node and collection budget.
+pub fn parse_json<T: DeserializeOwned>(payload: &[u8]) -> Result<T> {
     validate_json_shape(payload)?;
     serde_json::from_slice(payload).map_err(|error| LuminaError::Transport(error.to_string()))
 }

@@ -24,8 +24,9 @@ async fn interrupted_control_record_reset_prevents_envelope_reuse() {
     let control = viewer.open_control_stream().await.unwrap();
     let (mut writer, _) = control.into_split();
     let mut peer = host.accept_control_stream().await.unwrap();
+    // Plaintext before authentication, so only a handshake kind may be written.
     let record = ControlMessage {
-        kind: lumina_core::control::MSG_CHAT,
+        kind: lumina_core::control::MSG_HANDSHAKE,
         payload: vec![0x5a; 128],
     };
     assert!(
@@ -48,7 +49,7 @@ async fn interrupted_control_record_reset_prevents_envelope_reuse() {
     );
     writer.abort_pending_record();
     let recovery = ControlMessage {
-        kind: lumina_core::control::MSG_REQUEST_KEYFRAME,
+        kind: lumina_core::control::MSG_HANDSHAKE,
         payload: Vec::new(),
     };
     assert!(

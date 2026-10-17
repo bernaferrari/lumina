@@ -7,7 +7,7 @@ use std::sync::{
 };
 use std::time::Duration;
 
-use lumina_core::control::ControlMessage;
+use lumina_core::control::{ControlMessage, ControlPhase};
 use lumina_core::error::{LuminaError, Result};
 use lumina_core::protocol::VideoPacket;
 use lumina_core::stage_trace::{Outcome, Span, Stage};
