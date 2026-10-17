@@ -74,7 +74,7 @@ fixtures; they do not turn local output into release evidence.
 
 | Path | Components and ports | Entry point and boundary |
 |---|---|---|
-| Local compose relay | `lumina-relay` HTTP `:8080`, QUIC `:4433`; `coturn`; optional `moq-relay` `:4443` | `docker compose -f deploy/compose.yml up --build`; development/local network only |
+| Local compose relay | `lumina-relay` plain HTTP `127.0.0.1:8080` (explicit `RELAY_INSECURE_HTTP=1`), QUIC `:4433`; `coturn`; optional `moq-relay` `:4443` | `docker compose -f deploy/compose.yml up --build`; development only. Outside this file the relay refuses plain HTTP on non-loopback binds unless TLS or `--insecure-http` is configured |
 | Local web demo | Host QUIC `:4433`, gateway WebSocket `:8090`, static viewer `:8080` | `./scripts/demo-web.sh`; local LAN demo, stopped with `Ctrl-C` |
 | Omarchy/Hyprland host | Rust `lumina-host-agent`; optional gateway; logged-in graphical session | `./scripts/setup-omarchy.sh --dry-run`, then [`docs/omarchy-host.md`](omarchy-host.md); no pre-login/unattended guarantee |
 | Desktop package | Current-OS installer plus `dist/lumina-host-bundle-*` | `./scripts/package-desktop.sh`; local unsigned artifacts and identity metadata |

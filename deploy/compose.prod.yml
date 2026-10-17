@@ -37,6 +37,10 @@ services:
       - lumina-relay-data:/data
     environment:
       RELAY_PUBLIC_SCHEME: https
+      # The relay terminates TLS itself; plain HTTP is never allowed here and
+      # open (unauthenticated) device enrollment is off.
+      RELAY_INSECURE_HTTP: "0"
+      RELAY_ALLOW_OPEN_REGISTRATION: "0"
       RELAY_TLS_CERT: ${RELAY_TLS_CERT:-/certs/relay.crt}
       RELAY_TLS_KEY: ${RELAY_TLS_KEY:-/certs/relay.key}
       # Both stores persist on the lumina-relay-data volume mounted at /data.

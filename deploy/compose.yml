@@ -17,11 +17,20 @@ services:
     depends_on:
       - coturn
     ports:
-      - "8080:8080"
+      # Plain-HTTP development relay: published on loopback only by default.
+      # Set RELAY_HTTP_PUBLISH=8080 to expose it on your LAN for testing.
+      - "${RELAY_HTTP_PUBLISH:-127.0.0.1:8080}:8080"
       - "4433:4433"
     environment:
       RELAY_PORT: 8080
       QUIC_PORT: 4433
+      # Inside the container the relay must listen on every interface for
+      # Docker's port publishing to reach it. Without TLS the relay refuses a
+      # non-loopback bind unless plain HTTP is explicitly requested; this
+      # development compose file requests it. compose.tls.yml and
+      # compose.prod.yml turn TLS on (and this flag off).
+      RELAY_BIND_IP: 0.0.0.0
+      RELAY_INSECURE_HTTP: "1"
       STUN_URLS: "stun:127.0.0.1:3478,stun:stun.l.google.com:19302"
       TURN_URLS: "turn:127.0.0.1:3478?transport=udp,turn:127.0.0.1:3478?transport=tcp"
       TURN_USERNAME: lumina

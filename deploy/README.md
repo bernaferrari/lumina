@@ -21,6 +21,14 @@ Run these commands from the repository root.
 docker compose -f deploy/compose.yml up --build
 ```
 
+The development relay speaks plain HTTP, so it explicitly sets
+`RELAY_INSECURE_HTTP=1` and publishes port 8080 on loopback only
+(`RELAY_HTTP_PUBLISH=8080` exposes it on your LAN). Outside this file the relay
+refuses plain HTTP on a non-loopback address: configure `RELAY_TLS_CERT` and
+`RELAY_TLS_KEY`, or — only behind a TLS-terminating reverse proxy — pass
+`--insecure-http` / `RELAY_INSECURE_HTTP=1` and list the proxy in
+`RELAY_TRUSTED_PROXIES`.
+
 ## Local TLS testing
 
 ```sh
