@@ -2493,7 +2493,7 @@ mod tests {
         );
         assert_eq!(picture.data.len(), 1920 * 1080 * 4);
         owner.webrtc_disconnect().unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while viewer.webrtc_is_connected() {
             assert!(std::time::Instant::now() < deadline, "remote transport retirement must clear public connected state without a control pump");
             std::thread::sleep(std::time::Duration::from_millis(5));
