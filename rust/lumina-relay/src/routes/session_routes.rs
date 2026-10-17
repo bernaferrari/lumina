@@ -787,7 +787,11 @@ pub(in crate::routes) async fn close_session(
     }
     let viewer_ok = try_or_respond!(validate_session_token(&state, &id, &supplied).await)
         || record.as_ref().is_some_and(|row| {
-            row.ended_at.is_some() && constant_time_eq(row.token.as_bytes(), supplied.as_bytes())
+            // Either session token keeps an already-ended close idempotent.
+            let viewer = constant_time_eq(row.token.as_bytes(), supplied.as_bytes());
+            let host = !row.host_token.is_empty()
+                && constant_time_eq(row.host_token.as_bytes(), supplied.as_bytes());
+            row.ended_at.is_some() && (viewer || host)
         });
     let owner = device_id.clone();
     let device_ok = !viewer_ok

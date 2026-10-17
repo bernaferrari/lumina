@@ -252,14 +252,17 @@ async fn host_token_may_close_but_not_transfer_the_session() {
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert_eq!(json["code"], "transfer_role_forbidden");
 
-    // The browser host retires rooms with the token it was handed.
-    let (status, _) = post_json(
-        &app,
-        &format!("/v1/sessions/{session_id}/close"),
-        serde_json::json!({ "token": host }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
+    // The browser host retires rooms with the token it was handed, and a
+    // repeated close stays idempotent for it.
+    for _ in 0..2 {
+        let (status, json) = post_json(
+            &app,
+            &format!("/v1/sessions/{session_id}/close"),
+            serde_json::json!({ "token": host }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{json}");
+    }
 }
 
 #[tokio::test]
