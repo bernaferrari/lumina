@@ -7,11 +7,10 @@
 //! * Keys come from an ephemeral X25519 ECDHE shared secret (forward secrecy).
 //! * A **credential** unknown to third parties is mixed into HKDF-Extract, so
 //!   only the two endpoints (who both know the credential) can derive the
-//!   traffic keys. For relay sessions the credential is the plaintext device
-//!   password: the relay *observes* it at connect (it verifies it against a
-//!   scrypt hash) but stores only the hash — see docs/SECURITY.md § Relay
-//!   trust model for the exact boundary. For direct LAN it is an access code;
-//!   for attended support it may be empty (ECDHE-only / TOFU).
+//!   traffic keys. The credential is the private endpoint credential from a
+//!   confirmed local pairing or an owner invitation; relay routing passwords,
+//!   support codes and tokens are never used here, so a relay cannot derive
+//!   the keys. See docs/SECURITY.md and docs/PROTOCOL.md for the boundary.
 //! * The handshake transcript binds the exchanged public keys, preventing
 //!   downgrade/reflection.
 //! * Per-stream subkeys (see [`LABEL_*`]) give every AEAD channel its own key,
@@ -44,8 +43,8 @@ pub const LABEL_AUTH: &[u8] = b"lumina-v1/auth";
 //   only add downgrade ambiguity, never recover stored data.
 // * Everything persisted at rest is rename-independent by construction: the
 //   credential vault and config secrets are AEAD-sealed under a random
-//   256-bit device key (Kotlin `SecretCipher` / FFI `secret_seal`, `lfc1:`
-//   prefix — no KDF label), the relay's device store uses a random sidecar
+//   256-bit device key (Kotlin `SecretCipher` / FFI `secret_seal`, `lfc2:`
+//   cipher-tagged prefix for new records, `lfc1:` still read — no KDF label), the relay's device store uses a random sidecar
 //   key plus self-describing `scrypt$` password records, and PIN hashes are
 //   salted PBKDF2 records. Old installs therefore recover via a filesystem
 //   migration (desktop `~/.luminaflex` → `~/.lumina`, which moves the random
@@ -102,9 +101,10 @@ impl SessionSecret {
     /// Derive a session secret from an ECDHE shared secret.
     ///
     /// `local` is this side's keypair; `remote_public` is the peer's 32-byte
-    /// X25519 public key; `credential` is the shared secret the relay must not
-    /// know (device password / access code; empty for ECDHE-only); `transcript`
-    /// is the canonical concatenation of the handshake messages.
+    /// X25519 public key; `credential` is the private endpoint credential the
+    /// relay never sees (empty only in loopback anonymous development);
+    /// `transcript` is the canonical concatenation of both
+    /// hellos (see [`crate::handshake::transcript`]).
     pub fn derive(
         local: &KeyPair,
         remote_public: &[u8],
@@ -179,11 +179,11 @@ impl SessionSecret {
     }
 }
 
-/// Derive a video channel key directly from a shared credential (used by
-/// relay/WebRTC paths that do not run the full ECDHE handshake over a data
-/// channel). Relay-resistant: the credential (device password) is unknown to
-/// the relay, which only ever sees its scrypt hash. NOTE: unlike the ECDHE
-/// path this provides no forward secrecy.
+/// Derive a video channel key directly from a shared credential. Used only by
+/// the experimental MoQ path (`lumina-moq`, developer mode), which has no
+/// ECDHE handshake over the media relay; relay/WebRTC sessions run the full
+/// handshake instead. NOTE: unlike the ECDHE path this provides no forward
+/// secrecy.
 pub fn password_video_key(credential: &[u8]) -> [u8; 32] {
     let salt = ring::hkdf::Salt::new(ring::hkdf::HKDF_SHA256, b"lumina-pw-v1");
     let prk = salt.extract(credential);

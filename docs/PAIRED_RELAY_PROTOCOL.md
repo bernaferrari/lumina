@@ -8,13 +8,13 @@ Native dedicated hosts use their local device trust store, retain the matched gr
 
 ## Handshake and readiness
 
-Peers exchange version 2 ClientHello and ServerHello records carrying 32-byte X25519 public keys and random values. Mutual HMAC proofs bind the full transcript and private credential through existing HKDF-SHA256 derivation. The server verifies the client proof before exposing capture or control; the viewer verifies the server proof before reporting readiness.
+Peers exchange version 2 ClientHello and ServerHello records carrying 32-byte X25519 public keys and random values. HKDF-SHA256 extracts with the X25519 shared secret as salt and the private credential as input, then expands each key with its label and the hello transcript (both hellos). Mutual HMAC proofs bind that transcript and the credential. The server verifies the client proof before exposing capture or control; the viewer verifies the server proof before reporting readiness.
 
 The final proof uses the handshake framing. Directional control AEAD is installed only after final proof verification/sending completes, so no peer encrypts a proof while its counterpart is still parsing plaintext handshake messages. New peers reject version 1 with an update-required negotiation error. Both hello versions are checked; malformed key/random lengths fail authentication.
 
 ## Records
 
-Control AEAD keys use `ctrl-c2s` and `ctrl-s2c`. Video uses `video-s2c`. The wire record is `nonce[12] || ciphertext || Poly1305 tag[16]`; nonce bytes 0–3 are zero and bytes 4–11 are a little-endian u64 sequence. Each directional key owns its counter. A failed authentication must not advance the receiver counter.
+Control AEAD keys use the HKDF labels `lumina-v1/ctrl/c2s` and `lumina-v1/ctrl/s2c`. Video uses `lumina-v1/video/s2c` (`rust/lumina-crypto/src/keys.rs`). Audio travels as `MSG_AUDIO_FRAME` control records under the control keys; the `lumina-v1/audio/*` labels are defined but no production path derives them. The wire record is `nonce[12] || ciphertext || Poly1305 tag[16]`; nonce bytes 0–3 are zero and bytes 4–11 are a little-endian u64 sequence. Each directional key owns its counter. A failed authentication must not advance the receiver counter.
 
 Video associated data is exactly the encoded header:
 
@@ -33,7 +33,7 @@ The encryption bit is set before sealing. The payload length includes the nonce,
 
 View authorizes screen/audio and display settings. Input, clipboard and file transfer are separately granted. The input JSON lane accepts only supported input kinds; it cannot carry a clipboard mutation. Text clipboard work uses its separately scoped message and retains the exact owner grant and transport through the bounded callback queue. Unrecognized scopes/actions fail closed. Each accepted embedded session retains the exact immutable owner grant snapshot and observes its expiry/revocation signal. Dedicated host sessions revalidate local device trust. Receive admission checks closure before and after waiting, so queued commands do not bypass retirement.
 
-A new owner invitation rotates the private credential and grant ID. The exported invitation slot stays stable (`owner-invitation`) so an explicitly confirmed replacement does not accumulate ambiguous active viewer credentials. The host identity remains the pinned certificate fingerprint; a relay routing ID is a separate optional route.
+A new owner invitation rotates the private credential and grant ID. The exported invitation slot stays stable (`owner-invitation`) so an explicitly confirmed replacement does not accumulate ambiguous active viewer credentials. A relay routing ID is a separate optional route. On relay sessions the host is authenticated by the handshake over the private pairing credential only: the viewer does not check the pinned certificate there (`webrtc_connect_viewer_for` in `rust/lumina-ffi/src/webrtc_transport.rs` ignores the certificate path) and DTLS fingerprints are not compared. Direct QUIC sessions pin the certificate.
 
 ## Evidence
 

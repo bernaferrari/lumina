@@ -36,15 +36,15 @@ Chrome Manifest V3 source tree, not a published Chrome Web Store artifact.
 
 ### Rust workspace
 
-The root `rust/Cargo.toml` owns all 17 workspace packages. The package groups
-are:
+The root `rust/Cargo.toml` owns all 16 workspace packages. `default-members`
+is the shipping product set, so a bare `cargo build` or `cargo test` in `rust/`
+builds only those. CI checks every package with `--workspace`.
 
-- Core/bridge: `lumina-core`, `lumina-crypto`, `lumina-ffi`.
-- Capture/media: `lumina-capture`, `lumina-encode`, `lumina-decode`.
-- Transport/protocols: `lumina-transport`, `lumina-discovery`, `lumina-moq`,
-  `lumina-vnc`, `lumina-rdp`, `lumina-sunshine`.
-- Processes and adapters: `lumina-host-agent`, `lumina-viewer`,
-  `lumina-relay`, `lumina-web-gateway`, `lumina-vnc-gateway`.
+| Status | Packages |
+|---|---|
+| Product (default members) | Core/bridge: `lumina-core`, `lumina-crypto`, `lumina-ffi`. Capture/media: `lumina-capture`, `lumina-encode`, `lumina-decode`. Transport/protocols: `lumina-transport`, `lumina-discovery`, `lumina-vnc`, `lumina-rdp`, `lumina-sunshine`. Processes: `lumina-host-agent`, `lumina-relay` |
+| Optional (browser viewer) | `lumina-web-gateway`, `lumina-vnc-gateway`; build or run them with `-p` (for example `cargo run -p lumina-web-gateway`) |
+| Experimental | `lumina-moq`: Media over QUIC. It is linked into `lumina-ffi` and `lumina-host-agent`, but viewers offer the MoQ transport only in developer mode and the host publishes only with an explicit `--moq-relay` |
 
 Keep UI intent in `shared/ui`, connection policy in `shared/connectivity`,
 session/native orchestration in `shared/engine`, and protocol/media mechanics
@@ -120,8 +120,8 @@ not CI checks; a skipped run stays `unknown`.
 | Path | Components and ports | Entry point and boundary |
 |---|---|---|
 | Local compose relay | `lumina-relay` plain HTTP `127.0.0.1:8080` (explicit `RELAY_INSECURE_HTTP=1`), QUIC `:4433`; `coturn`; optional `moq-relay` `:4443` | `docker compose -f deploy/compose.yml up --build`; development only. Outside this file the relay refuses plain HTTP on non-loopback binds unless TLS or `--insecure-http` is configured |
-| Local web demo | Host QUIC `:4433`, gateway WebSocket `:8090`, static viewer `:8080` | `./scripts/demo-web.sh`; local LAN demo, stopped with `Ctrl-C` |
-| Omarchy/Hyprland host | Rust `lumina-host-agent`; optional gateway; logged-in graphical session | `./scripts/setup-omarchy.sh --dry-run`, then [`docs/omarchy-host.md`](omarchy-host.md); no pre-login/unattended guarantee |
+| Local web demo | Host QUIC `:4433`, gateway WebSocket `:8090`, static viewer `:8080` | `./scripts/demo-web.sh`; optional browser viewer, bound to loopback by default, stopped with `Ctrl-C` |
+| Omarchy/Hyprland host | Rust `lumina-host-agent` as a systemd user service; bar, menu and firewall integration; logged-in graphical session | `omarchy/install.sh` (see [`omarchy/README.md`](../omarchy/README.md)); from a checkout, `./scripts/setup-omarchy.sh --dry-run` previews the per-user host install. Details in [`docs/omarchy-host.md`](omarchy-host.md); no pre-login/unattended guarantee |
 | Desktop package | Current-OS installer plus `dist/lumina-host-bundle-*` | `./scripts/package-desktop.sh`; local unsigned artifacts and identity metadata |
 | Production-shaped relay config | TLS relay, coturn, persistent SQLite volume, `RELAY_STATE_KEY` | `./scripts/onboard-relay-prod.sh`; configuration workflow only, not off-site acceptance |
 

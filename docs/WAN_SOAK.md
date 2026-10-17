@@ -29,7 +29,7 @@ RELAY_URL=https://relay.example.com RUN_GATEWAY_FS=0 ./scripts/wan-soak.sh
 
 ## Manual (browser WAN)
 
-1. Register host with relay (app **Share this computer** or `onboard-host`).
+1. Register host with relay (app **Share this computer** or `./scripts/onboard-host.sh`).
 2. Open web viewer at the relay origin (or packaged web root).
 3. Connect with **9-digit ID + device password**.
 4. Status / path chip:

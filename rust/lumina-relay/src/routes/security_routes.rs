@@ -80,14 +80,14 @@ pub(in crate::routes) async fn create_support_code(
 /// WEBRTC session (rate-limited; code is single-use).
 ///
 /// Mints a **per-session secret** returned to the viewer and surfaced to the
-/// host via the pending-session poll. Wormhole helpers never learn the device
-/// password; both ends encrypt video under this short-lived secret.
+/// host via the pending-session poll, so a helper never learns the device
+/// password.
 ///
 /// Trust model: the relay itself generates and knows this secret (and issues
-/// `hostCertB64`), so encryption holds only against passive observers and
-/// other relay clients — NOT against the relay operator, who can MITM the
-/// optional FS ECDHE handshake. Hence the field is named `sessionSecret`,
-/// not an E2EE guarantee.
+/// `hostCertB64`), so it is routing metadata, not key material. No client
+/// keys media with it; session keys come only from the authenticated ECDHE
+/// handshake over the endpoints' private credential (docs/PROTOCOL.md). Hence
+/// the field is named `sessionSecret`, not an E2EE guarantee.
 pub(in crate::routes) async fn connect_support_code(
     State(state): State<AppState>,
     headers: HeaderMap,

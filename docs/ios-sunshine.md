@@ -42,8 +42,9 @@ selectors so CocoaPods and Kotlin interop are rebuilt when needed:
 ```
 
 The repository's iOS target produces a `Lumina` framework and exposes
-`MainViewController()`. It does not currently include a distributable Xcode app
-shell. An embedding app must link/embed `LuminaFfi`, provide local-network usage
+`MainViewController()`. The in-repository SwiftUI shell
+([`app/ios/native`](../app/ios/native/README.md)) embeds it, but is not a signed,
+distributable app. An embedding app must link/embed `LuminaFfi`, provide local-network usage
 text (`NSLocalNetworkUsageDescription`), and configure its normal signing and
 bundle settings. No Sunshine web credentials are embedded in the application.
 

@@ -19,9 +19,9 @@ Epic bead: `remote-88f` (Get everything working) · Track CRD UX under this chec
 | # | CRD expectation | Lumina | Status | Notes |
 |---|-----------------|------------|--------|-------|
 | 0.1 | No CLI in user UI | Web hints referenced `demo-*.sh` | **done** | `app/web/index.html`, `install.html`, extension README |
-| 0.2 | “Connect to your computer” | Home + web aligned | **done** | `HomeWelcomeHeader`, web H1 |
-| 0.3 | Pick up last session | Continue card | **done** | `LuminaContinueDeviceCard` |
-| 0.5 | Empty state recipe | `LuminaQuickStartGuide` | **done** | Includes relay/code hint |
+| 0.2 | “Connect to your computer” | Home + web aligned | **done** | `HomeHeader` (`shared/ui/.../components/home/HomeHeader.kt`), web H1 |
+| 0.3 | Pick up last session | Reconnect on open | **done** | `AppSettings.autoConnectEnabled` with `ViewerSettings.lastConnectedHostId`; the separate continue card went away with the Omarchy home |
+| 0.5 | Empty state recipe | Home empty state | **done** | Centred empty state with its own Add in `OmarchyHome` (`components/home/OmarchyHome.kt`, `AddComputerSheet.kt`) |
 | 0.6 | Code + password connect | Relay card | **done** | Promoted when `relayUrl` set; footer on home |
 | 0.7 | Single parity checklist | This file | **done** | |
 
@@ -43,7 +43,7 @@ Epic bead: `remote-88f` (Get everything working) · Track CRD UX under this chec
 
 | # | CRD expectation | Status | Work |
 |---|-----------------|--------|------|
-| 2.1 | Install → permissions → online | **partial** | `HostOnboardingSteps`; desktop tray |
+| 2.1 | Install → permissions → online | **partial** | `HostOnboardingSheet`; desktop tray |
 | 2.2 | Background sharing service | **partial** | Host agent CLI; login item |
 | 2.3 | Auto cert + relay register | **partial** | In-app registration + `GET /v1/bootstrap` on discover |
 | 2.4 | Android “Share this device” | **done** | |
