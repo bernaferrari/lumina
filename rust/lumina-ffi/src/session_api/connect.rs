@@ -385,12 +385,20 @@ pub(super) fn connect_with_guard(guard: ConnectGuard) -> Result<(), LuminaFfiErr
     // Authenticated E2EE handshake. The host refuses control if this viewer
     // cannot prove it knows the credential; on success the control stream is
     // switched to AEAD-protected records and a per-session video key is derived.
+    // The bound handshake also checks the host's signature against the same
+    // pin and binds the session to this TLS connection.
     let credential = ENGINE.lock().credential_for(&session).unwrap_or_default();
+    let host_pin = lumina_transport::HostPin::new(cert.as_ref().to_vec())?;
     let video_key = runtime
         .block_on(connection_step(
             deadline,
             &mut cancelled,
-            client_handshake(&mut control_stream, &credential),
+            lumina_transport::client_handshake_pinned(
+                &mut control_stream,
+                &quic_connection,
+                &credential,
+                &host_pin,
+            ),
         ))?
         .key(LABEL_VIDEO_S2C);
     let companion_mode = ENGINE

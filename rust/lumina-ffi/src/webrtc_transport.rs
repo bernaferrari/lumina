@@ -6,8 +6,6 @@ use lumina_core::control::{
 use lumina_core::file_browser::DirListPayload;
 
 use lumina_crypto::{Decryptor, Encryptor, LABEL_VIDEO_S2C};
-#[cfg(all(feature = "webrtc", not(feature = "str0m-webrtc")))]
-use lumina_transport::server_handshake_webrtc;
 #[cfg(feature = "str0m-webrtc")]
 use lumina_transport::str0m_webrtc::{
     Str0mConfig as WebRtcConfig, Str0mConnection as WebRtcConnection,
@@ -611,7 +609,18 @@ pub(crate) fn webrtc_connect_viewer_for(
 ) -> Result<(), LuminaFfiError> {
     let (session, gate_epoch) = begin_connect_for(owner)?;
 
-    let _ = cert_path; // Routing certificates are not authority; the local pairing credential authenticates the host.
+    // The pin from the local pairing authenticates the host behind the relay:
+    // the bound handshake checks its certificate and signature and binds both
+    // DTLS fingerprints. Only a pairing without a host identity (a browser
+    // screen, whose host is a web page) passes an empty path and runs the
+    // unbound handshake; a path that cannot be read fails closed.
+    let host_pin = if cert_path.is_empty() {
+        None
+    } else {
+        Some(lumina_transport::HostPin::from_file(std::path::Path::new(
+            &cert_path,
+        ))?)
+    };
     let credential = crate::engine::ENGINE
         .lock()
         .with_session(&session, |state| state.viewer_credential.clone())
@@ -656,14 +665,27 @@ pub(crate) fn webrtc_connect_viewer_for(
             // format as the browser path (app/web/src/native-handshake.js):
             // X25519 ECDHE + credential-bound proofs, video key from the
             // derived session secret instead of password_video_key("").
-            let mut io = lumina_transport::WebRtcHandshakeIo {
-                connection: connection.as_ref(),
+            let handshake = async {
+                match host_pin.as_ref() {
+                    Some(pin) => {
+                        lumina_transport::client_handshake_webrtc_pinned(
+                            connection.as_ref(),
+                            &credential,
+                            pin,
+                        )
+                        .await
+                    }
+                    None => {
+                        let mut io = lumina_transport::WebRtcHandshakeIo {
+                            connection: connection.as_ref(),
+                        };
+                        lumina_transport::handshake::client_handshake_io(&mut io, &credential)
+                            .await
+                    }
+                }
             };
             let secret = runtime
-                .block_on(lumina_transport::handshake::client_handshake_io(
-                    &mut io,
-                    &credential,
-                ))
+                .block_on(handshake)
                 .map_err(|error| {
                     tracing::warn!("webrtc relay viewer: E2EE handshake rejected by host: {error}");
                     LuminaFfiError::from(error)

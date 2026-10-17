@@ -24,7 +24,6 @@ use crate::types::{
     FileTransferCallback, FrameCallback, LuminaDisplay, LuminaRemoteDirListing, MetricsCallback,
 };
 use crate::{
-    client_handshake,
     engine::{
         dispatch_control_message, dispatch_control_message_for, send_control_message,
         to_lumina_display, DEFAULT_HOST, ENGINE,

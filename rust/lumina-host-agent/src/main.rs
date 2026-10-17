@@ -231,6 +231,10 @@ async fn main() -> anyhow::Result<()> {
         args.relay_device_token.as_ref(),
     ) {
         relay_host::spawn_relay_poll(relay_host::RelayPoll {
+            // The relay viewer pins the same certificate as a direct viewer.
+            host_identity: Arc::new(lumina_transport::HostIdentity::new(
+                quic_server.identity(),
+            )?),
             relay_url: relay_url.clone(),
             device_id: device_id.clone(),
             device_token: device_token.clone(),

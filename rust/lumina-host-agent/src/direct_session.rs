@@ -104,6 +104,7 @@ pub(crate) async fn run_trust_supervisor<F>(
 /// seam so candidate selection cannot diverge from the public connection path.
 pub(crate) async fn authenticate_direct_control(
     control: &mut dyn lumina_transport::handshake::HandshakeIo,
+    host: Option<lumina_transport::handshake::HostProof<'_>>,
     live_trust: &trust_store::LiveTrustState,
 ) -> lumina_core::error::Result<(
     lumina_transport::handshake::AuthenticatedSession,
@@ -120,8 +121,7 @@ pub(crate) async fn authenticate_direct_control(
         .map(|credential| (credential.device_id.clone(), credential.credential.clone()))
         .collect();
     let authenticated =
-        lumina_transport::server_handshake_io_with_credentials(control, &credential_candidates)
-            .await?;
+        lumina_transport::server_handshake_io_bound(control, &credential_candidates, host).await?;
     let admitted_grant = trusted_credentials
         .into_iter()
         .find(|grant| grant.device_id == authenticated.credential_id)
@@ -145,6 +145,7 @@ pub(crate) async fn authenticate_direct_control(
 
 /// One admitted direct connection and the host policy it is served under.
 pub(crate) struct DirectSession {
+    pub(crate) host_identity: Arc<lumina_transport::HostIdentity>,
     pub(crate) connection: lumina_transport::quic::QuicConnection,
     pub(crate) display_index: Arc<crate::display_selection::DisplaySelection>,
     pub(crate) video_factory: Arc<viewer_video::ViewerVideoFactory>,
@@ -165,6 +166,7 @@ pub(crate) struct DirectSession {
 
 pub(crate) async fn stream_to_client(session: DirectSession) -> lumina_core::error::Result<()> {
     let DirectSession {
+        host_identity,
         connection,
         display_index,
         video_factory,
@@ -192,7 +194,14 @@ pub(crate) async fn stream_to_client(session: DirectSession) -> lumina_core::err
         permissions,
         host_permissions,
         admitted_grant,
-    }) = admit_viewer(&connection, &live_trust, &session_id, fallback_permissions).await?
+    }) = admit_viewer(
+        &connection,
+        &host_identity,
+        &live_trust,
+        &session_id,
+        fallback_permissions,
+    )
+    .await?
     else {
         return Ok(());
     };
@@ -379,6 +388,7 @@ struct AdmittedViewer {
 /// device's access request is answered here and yields `None`.
 async fn admit_viewer(
     connection: &lumina_transport::quic::QuicConnection,
+    host_identity: &lumina_transport::HostIdentity,
     live_trust: &Arc<trust_store::LiveTrustState>,
     session_id: &str,
     fallback_permissions: control::HostPermissions,
@@ -419,9 +429,13 @@ async fn admit_viewer(
         first: Some(first),
         inner: &mut control_stream,
     };
+    let host = lumina_transport::handshake::HostProof {
+        identity: host_identity,
+        channel_binding: connection.handshake_channel_binding()?,
+    };
     let (video_key, permissions, host_permissions, admitted_grant) = match tokio::time::timeout(
         Duration::from_secs(8),
-        authenticate_direct_control(&mut peeked, live_trust),
+        authenticate_direct_control(&mut peeked, Some(host), live_trust),
     )
     .await
     .map_err(|_| lumina_core::error::LuminaError::Transport("Authentication timed out".into()))?

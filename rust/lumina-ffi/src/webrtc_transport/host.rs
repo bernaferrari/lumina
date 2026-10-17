@@ -90,11 +90,14 @@ pub(crate) fn webrtc_connect_host_for(
             return Err(LuminaFfiError::AuthFailed);
         }
         #[cfg(all(feature = "webrtc", not(feature = "str0m-webrtc")))]
-        match runtime.block_on(server_handshake_webrtc(
+        match runtime.block_on(lumina_transport::server_handshake_webrtc_bound(
             connection.as_ref(),
-            &grant.credential,
+            &[(grant.id.clone(), grant.credential.clone())],
+            // The invitation carries this identity's certificate, so a
+            // pinned viewer can check the host behind the relay.
+            crate::host::host_identity().as_deref(),
         )) {
-            Ok(secret) => secret.key(LABEL_VIDEO_S2C),
+            Ok(authenticated) => authenticated.secret.key(LABEL_VIDEO_S2C),
             Err(error) => {
                 tracing::warn!("webrtc relay host: E2EE handshake rejected viewer");
                 return Err(LuminaFfiError::from(error));

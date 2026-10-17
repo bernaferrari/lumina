@@ -62,6 +62,17 @@ pub(crate) fn resolve_host_grant(grant_id: &str) -> Result<HostGrantSnapshot, Lu
         .ok_or(LuminaFfiError::AuthFailed)
 }
 
+/// The running listener's identity, which also signs relay handshakes. The
+/// invitation's certificate is this identity's certificate.
+pub(crate) fn host_identity() -> Option<Arc<lumina_transport::HostIdentity>> {
+    let state = HOST.lock();
+    state
+        .running
+        .load(Ordering::SeqCst)
+        .then(|| state.host_identity.clone())
+        .flatten()
+}
+
 pub(crate) fn host_grant_is_current(grant: &HostGrantSnapshot) -> bool {
     let state = HOST.lock();
     state.running.load(Ordering::SeqCst)

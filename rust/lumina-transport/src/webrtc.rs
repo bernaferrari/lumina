@@ -133,9 +133,54 @@ pub struct WebRtcConnection {
     control_crypto: parking_lot::Mutex<Option<(Encryptor, Decryptor)>>,
     rtt_ms: Arc<AtomicU64>,
     file_transfer_status: AtomicBool,
+    /// Hash of both DTLS fingerprints as this side signalled and received
+    /// them; bound into the version 3 session handshake.
+    handshake_binding: [u8; 32],
+}
+
+/// Channel binding for a relay WebRTC session.
+///
+/// The DTLS stack verifies each peer's certificate against the fingerprint in
+/// the remote description, so binding both descriptions' fingerprints binds
+/// the actual DTLS endpoints. A relay that rewrites either fingerprint to sit
+/// in the middle gives the two sides different values, and the inner
+/// handshake fails.
+pub fn dtls_channel_binding(offer_sdp: &str, answer_sdp: &str) -> Result<[u8; 32]> {
+    fn fingerprints(sdp: &str) -> Result<String> {
+        let mut lines: Vec<String> = sdp
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("a=fingerprint:"))
+            .map(|value| value.trim().to_ascii_lowercase())
+            .collect();
+        lines.sort();
+        lines.dedup();
+        if lines.is_empty() {
+            return Err(LuminaError::Auth(
+                "the session description has no DTLS fingerprint".into(),
+            ));
+        }
+        Ok(lines.join("\n"))
+    }
+    let mut context = ring::digest::Context::new(&ring::digest::SHA256);
+    for part in [
+        "Lumina DTLS binding v1".to_owned(),
+        fingerprints(offer_sdp)?,
+        fingerprints(answer_sdp)?,
+    ] {
+        context.update(&(part.len() as u32).to_be_bytes());
+        context.update(part.as_bytes());
+    }
+    let mut binding = [0u8; 32];
+    binding.copy_from_slice(context.finish().as_ref());
+    Ok(binding)
 }
 
 impl WebRtcConnection {
+    /// See [`dtls_channel_binding`].
+    pub fn handshake_channel_binding(&self) -> [u8; 32] {
+        self.handshake_binding
+    }
+
     fn require_open(&self) -> Result<()> {
         if self._lifetime.tasks.is_cancelled() {
             return Err(LuminaError::Transport("webrtc connection closed".into()));
@@ -475,7 +520,7 @@ async fn connect(config: WebRtcConfig, role: &str) -> Result<WebRtcConnection> {
         ));
     }
 
-    if role == "viewer" {
+    let handshake_binding = if role == "viewer" {
         let offer = peer.create_offer(None).await.map_err(transport_err)?;
         peer.set_local_description(offer.clone())
             .await
@@ -487,7 +532,7 @@ async fn connect(config: WebRtcConfig, role: &str) -> Result<WebRtcConnection> {
                 session_id: config.session_id.clone(),
                 role: "offer".into(),
                 token: signal_token(&config),
-                sdp: Some(offer.sdp),
+                sdp: Some(offer.sdp.clone()),
                 candidate: None,
                 sdp_mid: None,
                 sdp_mline_index: None,
@@ -497,9 +542,11 @@ async fn connect(config: WebRtcConfig, role: &str) -> Result<WebRtcConnection> {
 
         let answer =
             wait_for_sdp(&client, &config, "answer", RTCSessionDescription::answer).await?;
+        let binding = dtls_channel_binding(&offer.sdp, &answer.sdp)?;
         peer.set_remote_description(answer)
             .await
             .map_err(transport_err)?;
+        binding
     } else {
         let offer = wait_for_sdp(&client, &config, "offer", RTCSessionDescription::offer).await?;
         peer.set_remote_description(offer.clone())
@@ -516,14 +563,15 @@ async fn connect(config: WebRtcConfig, role: &str) -> Result<WebRtcConnection> {
                 session_id: config.session_id.clone(),
                 role: "answer".into(),
                 token: signal_token(&config),
-                sdp: Some(answer.sdp),
+                sdp: Some(answer.sdp.clone()),
                 candidate: None,
                 sdp_mid: None,
                 sdp_mline_index: None,
             },
         )
         .await?;
-    }
+        dtls_channel_binding(&offer.sdp, &answer.sdp)?
+    };
 
     collect_remote_ice(&client, &config, &peer, &state_rx).await?;
     wait_until_connected(&state_rx).await?;
@@ -543,6 +591,7 @@ async fn connect(config: WebRtcConfig, role: &str) -> Result<WebRtcConnection> {
         file_transfer_status: AtomicBool::new(false),
         control_crypto: parking_lot::Mutex::new(None),
         rtt_ms,
+        handshake_binding,
     })
 }
 
@@ -1051,7 +1100,25 @@ mod tests {
             file_transfer_status: AtomicBool::new(false),
             control_crypto: parking_lot::Mutex::new(None),
             rtt_ms,
+            handshake_binding: [0; 32],
         }
+    }
+
+    #[test]
+    fn dtls_binding_covers_both_fingerprints_and_ignores_formatting() {
+        let offer = "v=0\r\na=fingerprint:sha-256 AA:BB\r\na=setup:actpass\r\n";
+        let answer = "v=0\r\na=fingerprint:sha-256 CC:DD\r\n";
+        let binding = dtls_channel_binding(offer, answer).unwrap();
+        // Same fingerprints, other case, order and repetition: same binding.
+        let restated = "a=fingerprint:sha-256 cc:dd\na=fingerprint:sha-256 CC:DD\n";
+        assert_eq!(dtls_channel_binding(offer, restated).unwrap(), binding);
+        // A relay substituting either side's fingerprint changes it.
+        let forged = "a=fingerprint:sha-256 EE:FF\r\n";
+        assert_ne!(dtls_channel_binding(forged, answer).unwrap(), binding);
+        assert_ne!(dtls_channel_binding(offer, forged).unwrap(), binding);
+        // Roles are not interchangeable, and a description without one fails.
+        assert_ne!(dtls_channel_binding(answer, offer).unwrap(), binding);
+        assert!(dtls_channel_binding("v=0\r\n", answer).is_err());
     }
 
     #[tokio::test]

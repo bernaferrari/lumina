@@ -4,6 +4,7 @@ mod datagram_video;
 pub mod file_transfers;
 pub mod frame_datagrams;
 pub mod handshake;
+pub mod host_identity;
 pub mod latest;
 pub mod metrics;
 pub mod quic;
@@ -23,11 +24,14 @@ pub mod vpn;
 pub mod webrtc;
 
 pub use handshake::{
-    client_handshake, server_handshake, server_handshake_io_with_credentials, AuthenticatedSession,
+    client_handshake, client_handshake_pinned, server_handshake, server_handshake_io_bound,
+    server_handshake_io_with_credentials, server_handshake_quic, AuthenticatedSession,
+    HostIdentity, HostPin,
 };
 #[cfg(feature = "webrtc")]
 pub use handshake::{
-    server_handshake_webrtc, server_handshake_webrtc_with_credentials, WebRtcHandshakeIo,
+    client_handshake_webrtc_pinned, server_handshake_webrtc, server_handshake_webrtc_bound,
+    server_handshake_webrtc_with_credentials, WebRtcHandshakeIo,
 };
 pub use latest::{coalesce_latest_broadcast, LatestSlot};
 pub use lumina_core::protocol::VideoPacket;

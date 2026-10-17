@@ -308,6 +308,8 @@ impl Drop for RelayTrustGuard {
 
 /// The relay registration and host services one poll loop serves viewers with.
 pub struct RelayPoll {
+    /// Signs version 3 handshakes so relay viewers can check the pinned host.
+    pub host_identity: Arc<lumina_transport::HostIdentity>,
     pub relay_url: String,
     pub device_id: String,
     pub device_token: String,
@@ -327,6 +329,7 @@ pub struct RelayPoll {
 /// entirely); sessions still connecting do not starve later pending entries.
 pub fn spawn_relay_poll(poll: RelayPoll) {
     let RelayPoll {
+        host_identity,
         relay_url,
         device_id,
         device_token,
@@ -459,6 +462,7 @@ pub fn spawn_relay_poll(poll: RelayPoll) {
                                     let handle = tokio::spawn(run_viewer_session(
                                         session,
                                         RelayViewer {
+                                            host_identity: host_identity.clone(),
                                             video_factory: video_factory.clone(),
                                             audio_tx: audio_tx.clone(),
                                             display_index: display_index.clone(),
@@ -612,6 +616,7 @@ impl PollHealth {
 
 /// The host services and policy one relay viewer task runs with.
 struct RelayViewer {
+    host_identity: Arc<lumina_transport::HostIdentity>,
     video_factory: Arc<ViewerVideoFactory>,
     audio_tx: broadcast::Sender<EncodedAudioFrame>,
     display_index: Arc<crate::display_selection::DisplaySelection>,
@@ -625,6 +630,7 @@ struct RelayViewer {
 /// One viewer: an isolated encoder, encryption counter and control loop.
 async fn run_viewer_session(pending: PendingSession, viewer: RelayViewer) -> ViewerOutcome {
     let RelayViewer {
+        host_identity,
         video_factory,
         audio_tx,
         display_index,
@@ -647,6 +653,7 @@ async fn run_viewer_session(pending: PendingSession, viewer: RelayViewer) -> Vie
         accepted_profile,
     } = match admit_relay_viewer(
         pending,
+        &host_identity,
         &video_factory,
         &live_trust,
         viewer_slots,
@@ -749,6 +756,7 @@ struct AdmittedRelayViewer {
 /// profile, re-checking the grant after each step that can race a revoke.
 async fn admit_relay_viewer(
     pending: PendingSession,
+    host_identity: &lumina_transport::HostIdentity,
     video_factory: &ViewerVideoFactory,
     live_trust: &LiveTrustState,
     viewer_slots: Arc<tokio::sync::Semaphore>,
@@ -805,9 +813,10 @@ async fn admit_relay_viewer(
         .collect();
     let authenticated = match tokio::time::timeout_at(
         admission_deadline.min(tokio::time::Instant::now() + Duration::from_secs(5)),
-        lumina_transport::server_handshake_webrtc_with_credentials(
+        lumina_transport::server_handshake_webrtc_bound(
             connection.as_ref(),
             &credentials,
+            Some(host_identity),
         ),
     )
     .await

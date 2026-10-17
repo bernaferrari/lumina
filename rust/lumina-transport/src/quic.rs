@@ -347,6 +347,16 @@ impl QuicConnection {
         Ok(binding)
     }
 
+    /// TLS exporter value bound into the version 3 session handshake, so the
+    /// inner session cannot be spliced onto another TLS connection.
+    pub fn handshake_channel_binding(&self) -> Result<[u8; 32]> {
+        let mut binding = [0u8; 32];
+        self.connection
+            .export_keying_material(&mut binding, b"EXPORTER-Lumina-handshake-v3", b"")
+            .map_err(|_| LuminaError::Auth("Could not verify this connection".into()))?;
+        Ok(binding)
+    }
+
     pub fn remote_address(&self) -> SocketAddr {
         self.connection.remote_address()
     }

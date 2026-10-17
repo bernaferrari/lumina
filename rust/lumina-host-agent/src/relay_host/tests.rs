@@ -641,6 +641,10 @@ async fn real_poll_loop_spawns_viewers_and_denylists_failed_handshakes() {
 fn spawn_poll_for_test(relay_url: String, live_trust: Arc<LiveTrustState>) {
     let (audio_tx, _audio_rx) = broadcast::channel::<EncodedAudioFrame>(16);
     spawn_relay_poll(RelayPoll {
+        host_identity: Arc::new(
+            lumina_transport::HostIdentity::new(&lumina_transport::tls::generate_self_signed().unwrap())
+                .unwrap(),
+        ),
         relay_url,
         device_id: "test-device".to_owned(),
         device_token: "test-token".to_owned(),

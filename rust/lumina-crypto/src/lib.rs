@@ -16,9 +16,10 @@ mod web_vectors;
 
 pub use cipher::{Decryptor, Encryptor, Nonce, MIN_RECORD_LEN};
 pub use handshake::{
-    client_proof, client_session_secret, server_proof, server_session_secret, verify_client,
-    verify_server, AuthFailure, AuthProof, ClientHello, ServerHello, HANDSHAKE_RANDOM_LEN,
-    HANDSHAKE_VERSION,
+    client_proof, client_session_secret, client_session_secret_for, host_signature_message,
+    server_proof, server_session_secret, server_session_secret_for, verify_client, verify_server,
+    AuthFailure, AuthProof, ClientHello, HandshakeBinding, ServerHello, HANDSHAKE_RANDOM_LEN,
+    HANDSHAKE_VERSION, HANDSHAKE_VERSION_BOUND, HOST_SIGNATURE_CONTEXT,
 };
 pub use keys::{
     moq_salt_prefix, password_video_key, random_session_salt, salted_password_video_key,
@@ -27,6 +28,6 @@ pub use keys::{
     MOQ_SESSION_SALT_CONTEXT, ROLE_CLIENT, ROLE_SERVER,
 };
 pub use session::{
-    cert_fingerprint_hex, decrypt_video_packet, decrypt_video_packet_unordered,
+    cert_fingerprint, cert_fingerprint_hex, decrypt_video_packet, decrypt_video_packet_unordered,
     encrypt_video_packet,
 };

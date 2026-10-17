@@ -54,6 +54,11 @@ pub(crate) async fn serve_direct_viewers(listener: DirectListener<'_>) -> anyhow
     // A dead mobile process may take one QUIC idle timeout to disappear. Keep
     // accepting bounded new sessions meanwhile so reopening the app can reconnect.
     let direct_slots = Arc::new(tokio::sync::Semaphore::new(args.max_viewers));
+    // Version 3 viewers get the listener's identity signature over the TLS
+    // exporter, so every direct session is bound to this certificate.
+    let host_identity = Arc::new(lumina_transport::HostIdentity::new(
+        quic_server.identity(),
+    )?);
     // Unauthenticated connections (handshake, access request) never hold a
     // viewer slot; they draw from this separate, per-source-capped budget.
     let direct_admissions = direct_viewers::pre_auth_budget();
@@ -141,6 +146,7 @@ pub(crate) async fn serve_direct_viewers(listener: DirectListener<'_>) -> anyhow
         let configured_video_codec = VideoCodec::from(args.codec);
         let viewer_slots = direct_slots.clone();
         direct_sessions.spawn(run_direct_viewer(DirectViewer {
+            host_identity: host_identity.clone(),
             admission,
             update_guard,
             connection,
@@ -166,6 +172,7 @@ pub(crate) async fn serve_direct_viewers(listener: DirectListener<'_>) -> anyhow
 
 /// One admitted connection and the host policy captured at its admission.
 struct DirectViewer {
+    host_identity: Arc<lumina_transport::HostIdentity>,
     admission: lumina_transport::source_budget::SourcePermit,
     update_guard: update_guard::UpdateGuard,
     connection: lumina_transport::quic::QuicConnection,
@@ -191,6 +198,7 @@ struct DirectViewer {
 /// to apply and whether the session completed cleanly.
 async fn run_direct_viewer(viewer: DirectViewer) -> (power_action::DisconnectPowerAction, bool) {
     let DirectViewer {
+        host_identity,
         admission,
         update_guard,
         connection,
@@ -244,6 +252,7 @@ async fn run_direct_viewer(viewer: DirectViewer) -> (power_action::DisconnectPow
         .await
     } else {
         stream_to_client(DirectSession {
+            host_identity,
             connection,
             display_index: display_index.clone(),
             video_factory,

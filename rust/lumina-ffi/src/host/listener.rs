@@ -56,6 +56,7 @@ fn spawn_packet_sender(
 pub(super) fn spawn_listener(
     runtime: Arc<tokio::runtime::Runtime>,
     server: QuicServer,
+    host_identity: Arc<lumina_transport::HostIdentity>,
     lifetime: Arc<HostLifetime>,
 ) {
     thread::spawn(move || {
@@ -90,9 +91,15 @@ pub(super) fn spawn_listener(
                     let secret = negotiate(
                         &lifetime,
                         &grant,
-                        server_handshake(&mut control, &grant.credential),
+                        lumina_transport::server_handshake_quic(
+                            &mut control,
+                            &connection,
+                            &[(grant.id.clone(), grant.credential.clone())],
+                            &host_identity,
+                        ),
                     )
-                    .await?;
+                    .await?
+                    .secret;
                     let ready = HOST.lock().video_ready.ok_or_else(|| {
                         LuminaError::NegotiationFailed("Screen sharing isn't ready.".into())
                     })?;
