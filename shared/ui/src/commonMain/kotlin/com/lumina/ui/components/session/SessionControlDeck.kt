@@ -1142,7 +1142,7 @@ internal fun SessionControlDeck(
                                             ) {
                                                 openToolSection("deck")
                                             }
-                                            IconButton(onClick = { toolPage = null }, Modifier.size(40.dp)) {
+                                            IconButton(onClick = { toolPage = null }) {
                                                 Icon(
                                                     com.lumina.ui.components.home.OmarchyHomeIcons.Close,
                                                     "Close menu",

@@ -29,6 +29,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -39,6 +40,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -226,7 +228,8 @@ internal fun CompanionNotifications(
 private fun CompanionNotificationIndicator(count: Int, available: Boolean, onToggle: () -> Unit) {
     val quiet = available && count == 0
     Surface(
-        Modifier.clickable(onClick = onToggle),
+        // The click area is the 48dp minimum; the chip itself stays compact inside it.
+        Modifier.clickable(role = Role.Button, onClick = onToggle).minimumInteractiveComponentSize(),
         shape = RoundedCornerShape(4.dp),
         // An empty inbox stays findable but recedes; it floats over the remote's own bar.
         color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (quiet) 0.72f else 1f),
