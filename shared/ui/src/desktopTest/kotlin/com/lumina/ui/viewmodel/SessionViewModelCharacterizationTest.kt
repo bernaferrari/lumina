@@ -1779,6 +1779,32 @@ class SessionViewModelCharacterizationTest {
     // ── Scenario 4: exit emits Disconnected exactly once ───────────────────────
 
     @Test
+    fun closedSessionLeavesNoJobAttachedToTheAppScope() = runTest {
+        // Everything app-owned the fixture would otherwise put on the VM's parent.
+        val appOwned = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val harness = newHarness(
+            realTime = true,
+            loggerScope = appOwned,
+            receivedFilesHistory = createReceivedFilesHistory(appOwned),
+        )
+        try {
+            val parent = checkNotNull(harness.vmScope.coroutineContext[Job])
+            harness.vm.connect(vncHost, vncProfile)
+            harness.awaitFinalState { it.connectionStatus == ConnectionStatus.CONNECTED }
+            assertTrue(parent.children.any(), "A live session runs under the app scope")
+
+            harness.vm.close()
+            withContext(Dispatchers.Default) {
+                withTimeout(10_000) { while (parent.children.any()) delay(20) }
+            }
+            assertTrue(harness.engine.disconnectCalls.get() >= 1, "Teardown still disposes the engine")
+        } finally {
+            harness.close()
+            appOwned.cancel()
+        }
+    }
+
+    @Test
     fun exitRequestedEmitsDisconnectedExactlyOnce() = runTest {
         val harness = newHarness()
         try {
