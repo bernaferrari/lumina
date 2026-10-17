@@ -430,6 +430,8 @@ fn lumina_state_roots() -> Vec<PathBuf> {
     .flatten()
     .map(|base| base.join("lumina"))
     .collect();
+    // Private folder-upload staging (`PrivateReceiveDirectory::app_cache`).
+    roots.extend(dirs::cache_dir().map(|cache| cache.join("lumina-folder-receipts")));
     // A custom sharing directory can be outside the usual hidden roots.
     if let Some(sharing) = std::env::var_os("LUMINA_SHARING_DIR") {
         roots.push(PathBuf::from(sharing));
