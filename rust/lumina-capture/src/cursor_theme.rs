@@ -4,12 +4,14 @@
 //! but fully transparent pixels. The hotspot still identifies the shape, so the viewer can
 //! be shown the very same pointer from the theme the compositor draws it with.
 use lumina_core::remote_cursor::{CursorShape, MAX_CURSOR_EDGE};
+#[cfg(target_os = "linux")]
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
 };
 
 /// Most common first: where several shapes share a hotspot, the likelier one wins.
+#[cfg(target_os = "linux")]
 const SHAPES: &[&str] = &[
     "default",
     "left_ptr",
@@ -38,6 +40,7 @@ const SHAPES: &[&str] = &[
 ];
 const IMAGE: u32 = 0xfffd_0002;
 
+#[cfg(target_os = "linux")]
 #[derive(Default)]
 pub(crate) struct ThemeCursors {
     loaded: bool,
@@ -45,6 +48,7 @@ pub(crate) struct ThemeCursors {
     by_key: HashMap<(u32, u32, u32, u32), Option<CursorShape>>,
 }
 
+#[cfg(target_os = "linux")]
 impl ThemeCursors {
     /// The theme pointer with this exact size and hotspot, or none when it is ambiguous.
     pub(crate) fn matching(
@@ -76,6 +80,7 @@ impl ThemeCursors {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn load_theme_shapes() -> Vec<CursorShape> {
     let theme = std::env::var("XCURSOR_THEME")
         .ok()
@@ -97,6 +102,7 @@ fn load_theme_shapes() -> Vec<CursorShape> {
     shapes
 }
 
+#[cfg(target_os = "linux")]
 fn icon_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
@@ -115,6 +121,7 @@ fn icon_dirs() -> Vec<PathBuf> {
 }
 
 /// Follows `Inherits=` like libXcursor, with a depth bound against cycles.
+#[cfg(target_os = "linux")]
 fn find_cursor(dirs: &[PathBuf], theme: &str, name: &str, depth: u8) -> Option<PathBuf> {
     if depth > 4 || theme.contains('/') {
         return None;
@@ -197,7 +204,9 @@ fn parse_xcursor(bytes: &[u8], size: u32) -> Vec<CursorShape> {
             continue;
         };
         let rgba = pixels
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .flat_map(|p| {
                 // Little-endian ARGB words are B, G, R, A in memory.
                 let a = p[3];
@@ -239,7 +248,7 @@ mod tests {
         out.extend(24u32.to_le_bytes());
         out.extend(28u32.to_le_bytes());
         for value in [36, IMAGE, 24, 1, width, height, hx, hy, 0] {
-            out.extend((value as u32).to_le_bytes());
+            out.extend(value.to_le_bytes());
         }
         for _ in 0..width * height {
             out.extend([0x40, 0x20, 0x10, 0x80]);
