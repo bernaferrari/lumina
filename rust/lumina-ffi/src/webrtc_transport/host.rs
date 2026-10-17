@@ -199,35 +199,12 @@ pub(super) async fn run_webrtc_host_control_loop(
     transport: TransportLease,
     grant: crate::host::HostGrantSnapshot,
 ) {
-    use lumina_core::control::{
-        MSG_CLIPBOARD, MSG_INPUT, MSG_LIST_DISPLAYS, MSG_REQUEST_KEYFRAME, MSG_SELECT_DISPLAY,
-        MSG_STREAM_CONFIG,
-    };
     // A relay-only embedded host may never have called `start_host`.
     crate::host::private_paths::protect(None);
-    let file_grant = grant.clone();
-    let file_transport = transport.clone();
-    let files = lumina_transport::file_transfers::FileTransferSession::new(
-        lumina_transport::file_transfers::FileTransferSender::WebRtc(connection.clone()),
-        connection.file_transfer_status_enabled(),
-    )
-    .with_admission_guard(Arc::new(move || {
-        crate::host::host_grant_is_current(&file_grant)
-            && file_grant.allows("file_transfer")
-            && crate::engine::transport_is_current(&file_transport)
-    }));
-    let mut files = lumina_transport::file_transfers::FileTransferActor::new(files);
-    let monitor_connection = connection.clone();
-    let monitor_grant = grant.clone();
-    let _monitor = GrantMonitor(tokio::spawn(async move {
-        monitor_grant.cancelled().await;
-        monitor_connection.close().await;
-    }));
+    let mut files = host_file_actor(&connection, &transport, &grant);
+    let _monitor = spawn_grant_monitor(&connection, &grant);
     loop {
-        if !crate::host::host_grant_is_current(&grant)
-            || !crate::engine::transport_is_current(&transport)
-            || WEBRTC.lock().state_for_transport(&transport).is_none()
-        {
+        if !host_session_is_current(&grant, &transport) {
             break;
         }
         let payload = tokio::select! {
@@ -240,10 +217,7 @@ pub(super) async fn run_webrtc_host_control_loop(
                 Err(_) => break,
             },
         };
-        if !crate::host::host_grant_is_current(&grant)
-            || !crate::engine::transport_is_current(&transport)
-            || WEBRTC.lock().state_for_transport(&transport).is_none()
-        {
+        if !host_session_is_current(&grant, &transport) {
             break;
         }
         let message = match ControlMessage::decode(&payload) {
@@ -263,92 +237,11 @@ pub(super) async fn run_webrtc_host_control_loop(
             Ok(false) => {}
             Err(_) => break,
         }
-        match message.kind {
-            MSG_LIST_DISPLAYS => {
-                let displays = WEBRTC
-                    .lock()
-                    .state_for_transport(&transport)
-                    .map(|state| state.displays.clone())
-                    .unwrap_or_default();
-                let converted = displays
-                    .iter()
-                    .map(|display| lumina_core::control::DisplayInfo {
-                        index: usize::try_from(display.index).unwrap_or(0),
-                        width: display.width,
-                        height: display.height,
-                        name: display.name.clone(),
-                        primary: display.primary,
-                    })
-                    .collect::<Vec<_>>();
-                if connection
-                    .send_control(&ControlMessage::display_list(&converted).encode())
-                    .await
-                    .is_err()
-                {
-                    break;
-                }
-            }
-            MSG_CLIPBOARD => {
-                if let Ok(payload) = message.parse_clipboard() {
-                    // The capture owner queues clipboard work with its separate scope.
-                    // A viewer state's callbacks are not the local hosting authority.
-                    if payload.mime_type.is_none() && payload.image_base64.is_none() {
-                        crate::host::host_forward_granted_transport_clipboard(
-                            payload.text,
-                            &grant,
-                            transport.clone(),
-                        );
-                    }
-                }
-            }
-            MSG_INPUT => {
-                if let Ok(json) = message.parse_input_json() {
-                    // This route rejects switch-sides. A different direct
-                    // peer's direction cannot suppress this admitted input.
-                    crate::host::host_forward_granted_transport_input(
-                        json,
-                        &grant,
-                        transport.clone(),
-                    );
-                }
-            }
-            MSG_SELECT_DISPLAY => match message.parse_select_display_index() {
-                Ok(index) => {
-                    // Same shared app-host capture state as the QUIC host
-                    // path: the app-side capture loop polls
-                    // host_selected_display() and retargets its screen.
-                    // Without a published display list (the usual app-host
-                    // case) the app validates the index against its real
-                    // displays when it applies the selection.
-                    let display_count = WEBRTC
-                        .lock()
-                        .state_for_transport(&transport)
-                        .map(|state| state.displays.len())
-                        .unwrap_or(0);
-                    if crate::host::display_selection_is_valid(index, display_count) {
-                        if crate::host::host_apply_granted_selected_display(&grant, index).is_err()
-                        {
-                            break;
-                        }
-                    } else {
-                        tracing::warn!(
-                            "rejecting out-of-range display selection {index} (have {display_count})"
-                        );
-                    }
-                }
-                Err(_) => tracing::warn!("invalid display selection on webrtc host"),
-            },
-            MSG_STREAM_CONFIG => {
-                if let Ok(config) = message.parse_stream_config() {
-                    if crate::host::host_apply_granted_stream_config(&grant, &config).is_err() {
-                        break;
-                    }
-                }
-            }
-            MSG_REQUEST_KEYFRAME if crate::host::host_request_granted_keyframe(&grant).is_err() => {
-                break;
-            }
-            _ => {}
+        if dispatch_host_control(&message, &connection, &transport, &grant)
+            .await
+            .is_break()
+        {
+            break;
         }
     }
     connection.close().await;
@@ -362,6 +255,163 @@ pub(super) async fn run_webrtc_host_control_loop(
     if let Some(retired) = retired {
         crate::engine::close_transport_and_files(&retired);
     }
+}
+
+/// The host's file-transfer actor, admitting work only while the grant,
+/// its file scope and this transport stay current.
+fn host_file_actor(
+    connection: &Arc<WebRtcConnection>,
+    transport: &TransportLease,
+    grant: &crate::host::HostGrantSnapshot,
+) -> lumina_transport::file_transfers::FileTransferActor {
+    let file_grant = grant.clone();
+    let file_transport = transport.clone();
+    let files = lumina_transport::file_transfers::FileTransferSession::new(
+        lumina_transport::file_transfers::FileTransferSender::WebRtc(connection.clone()),
+        connection.file_transfer_status_enabled(),
+    )
+    .with_admission_guard(Arc::new(move || {
+        crate::host::host_grant_is_current(&file_grant)
+            && file_grant.allows("file_transfer")
+            && crate::engine::transport_is_current(&file_transport)
+    }));
+    lumina_transport::file_transfers::FileTransferActor::new(files)
+}
+
+/// Closes the connection as soon as the invitation grant is cancelled.
+fn spawn_grant_monitor(
+    connection: &Arc<WebRtcConnection>,
+    grant: &crate::host::HostGrantSnapshot,
+) -> GrantMonitor {
+    let monitor_connection = connection.clone();
+    let monitor_grant = grant.clone();
+    GrantMonitor(tokio::spawn(async move {
+        monitor_grant.cancelled().await;
+        monitor_connection.close().await;
+    }))
+}
+
+/// The grant, the transport lease and the published WebRTC state must all
+/// still be current for this host session to keep serving its viewer.
+fn host_session_is_current(
+    grant: &crate::host::HostGrantSnapshot,
+    transport: &TransportLease,
+) -> bool {
+    crate::host::host_grant_is_current(grant)
+        && crate::engine::transport_is_current(transport)
+        && WEBRTC.lock().state_for_transport(transport).is_some()
+}
+
+/// Handles one scope-checked viewer control message; `Break` ends the session.
+async fn dispatch_host_control(
+    message: &ControlMessage,
+    connection: &WebRtcConnection,
+    transport: &TransportLease,
+    grant: &crate::host::HostGrantSnapshot,
+) -> std::ops::ControlFlow<()> {
+    use lumina_core::control::{
+        MSG_CLIPBOARD, MSG_INPUT, MSG_LIST_DISPLAYS, MSG_REQUEST_KEYFRAME, MSG_SELECT_DISPLAY,
+        MSG_STREAM_CONFIG,
+    };
+    use std::ops::ControlFlow;
+    match message.kind {
+        MSG_LIST_DISPLAYS => return send_host_display_list(connection, transport).await,
+        MSG_CLIPBOARD => {
+            if let Ok(payload) = message.parse_clipboard() {
+                // The capture owner queues clipboard work with its separate scope.
+                // A viewer state's callbacks are not the local hosting authority.
+                if payload.mime_type.is_none() && payload.image_base64.is_none() {
+                    crate::host::host_forward_granted_transport_clipboard(
+                        payload.text,
+                        grant,
+                        transport.clone(),
+                    );
+                }
+            }
+        }
+        MSG_INPUT => {
+            if let Ok(json) = message.parse_input_json() {
+                // This route rejects switch-sides. A different direct
+                // peer's direction cannot suppress this admitted input.
+                crate::host::host_forward_granted_transport_input(json, grant, transport.clone());
+            }
+        }
+        MSG_SELECT_DISPLAY => return select_host_display(message, transport, grant),
+        MSG_STREAM_CONFIG => {
+            if let Ok(config) = message.parse_stream_config() {
+                if crate::host::host_apply_granted_stream_config(grant, &config).is_err() {
+                    return ControlFlow::Break(());
+                }
+            }
+        }
+        MSG_REQUEST_KEYFRAME if crate::host::host_request_granted_keyframe(grant).is_err() => {
+            return ControlFlow::Break(());
+        }
+        _ => {}
+    }
+    ControlFlow::Continue(())
+}
+
+async fn send_host_display_list(
+    connection: &WebRtcConnection,
+    transport: &TransportLease,
+) -> std::ops::ControlFlow<()> {
+    let displays = WEBRTC
+        .lock()
+        .state_for_transport(transport)
+        .map(|state| state.displays.clone())
+        .unwrap_or_default();
+    let converted = displays
+        .iter()
+        .map(|display| lumina_core::control::DisplayInfo {
+            index: usize::try_from(display.index).unwrap_or(0),
+            width: display.width,
+            height: display.height,
+            name: display.name.clone(),
+            primary: display.primary,
+        })
+        .collect::<Vec<_>>();
+    if connection
+        .send_control(&ControlMessage::display_list(&converted).encode())
+        .await
+        .is_err()
+    {
+        return std::ops::ControlFlow::Break(());
+    }
+    std::ops::ControlFlow::Continue(())
+}
+
+fn select_host_display(
+    message: &ControlMessage,
+    transport: &TransportLease,
+    grant: &crate::host::HostGrantSnapshot,
+) -> std::ops::ControlFlow<()> {
+    match message.parse_select_display_index() {
+        Ok(index) => {
+            // Same shared app-host capture state as the QUIC host
+            // path: the app-side capture loop polls
+            // host_selected_display() and retargets its screen.
+            // Without a published display list (the usual app-host
+            // case) the app validates the index against its real
+            // displays when it applies the selection.
+            let display_count = WEBRTC
+                .lock()
+                .state_for_transport(transport)
+                .map(|state| state.displays.len())
+                .unwrap_or(0);
+            if crate::host::display_selection_is_valid(index, display_count) {
+                if crate::host::host_apply_granted_selected_display(grant, index).is_err() {
+                    return std::ops::ControlFlow::Break(());
+                }
+            } else {
+                tracing::warn!(
+                    "rejecting out-of-range display selection {index} (have {display_count})"
+                );
+            }
+        }
+        Err(_) => tracing::warn!("invalid display selection on webrtc host"),
+    }
+    std::ops::ControlFlow::Continue(())
 }
 
 pub(super) struct HostMediaAccess {
