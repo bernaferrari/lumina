@@ -59,124 +59,42 @@ impl Session {
         identity: &Identity,
         config: SessionConfig,
     ) -> Result<Self, Error> {
-        if config.width == 0
-            || config.height == 0
-            || config.width > 7680
-            || config.height > 4320
-            || config.fps == 0
-            || config.fps > 240
-            || config.bitrate_kbps == 0
-            || config.bitrate_kbps > 200_000
-        {
-            return Err(Error::Protocol(
-                "invalid bounded stream configuration".into(),
-            ));
-        }
-        let cert = identity.server_cert_der.clone().ok_or_else(|| {
-            Error::Identity("identity has no PIN-validated server certificate".into())
-        })?;
-        if cert.len() > MAX_SERVER_CERT_DER {
-            return Err(Error::Identity(
-                "identity server certificate exceeds the 64 KiB limit".into(),
-            ));
-        }
-        let https = starfire_core::https::HttpsClient::new(
-            &identity.cert_pem,
-            &identity.key_pem,
-            Some(cert),
-        )?;
-        let mut setup = SessionSetup::new(PairedClient::new(
-            https,
-            endpoint.host(),
-            endpoint.https_port(),
-            &identity.unique_id,
-        ));
-        let launch = LaunchConfig {
-            width: config.width,
-            height: config.height,
-            fps: config.fps,
-            ..Default::default()
-        };
-        let info = setup.client().server_info()?;
-        let codec_ok = codec_advertised(info.server_codec_mode_support.unwrap_or(0), config.codec);
-        if !codec_ok {
-            return Err(Error::CodecUnavailable {
-                requested: config.codec,
-            });
-        }
-        let app_id = setup
-            .client()
-            .applist()?
-            .into_iter()
-            .find(|app| app.title.eq_ignore_ascii_case("Desktop"))
-            .map(|app| app.id)
-            .ok_or_else(|| Error::Protocol("Desktop app is not advertised".into()))?;
-        let current_game = info.current_game.unwrap_or(0);
-        let resumed = if current_game != 0 {
-            // Sunshine's /resume is authenticated but does not identify the
-            // prior stream owner. Restrict it to the advertised Desktop app;
-            // it is non-destructive and Sunshine decides whether capacity is
-            // available. Never call /cancel here.
-            if !can_resume_desktop(current_game, &app_id) {
-                return Err(Error::HostBusy);
-            }
-            Some(
-                setup
-                    .client()
-                    .resume(&launch)
-                    .map_err(|_| Error::HostBusy)?,
-            )
-        } else {
-            None
-        };
-        let announced = AnnounceConfig {
-            width: config.width,
-            height: config.height,
-            fps: config.fps,
-            bitrate_kbps: config.bitrate_kbps,
-            ..Default::default()
-        };
-        let owns_launched_app = resumed.is_none();
-        let launched = match resumed {
-            Some(session) => session,
-            None => setup.client().launch(&app_id, &launch)?,
-        };
-        if owns_launched_app {
-            setup.mark_launched();
-        }
+        validate_stream_config(&config)?;
+        let mut setup = paired_session_setup(endpoint, identity)?;
+        let (launched, owns_launched_app) = launch_desktop(&mut setup, &config)?;
         let rtsp_port = rtsp::port_from_url_with_default(&launched.rtsp_url, endpoint.rtsp_port())?;
-        // Bind before RTSP SETUP so the advertised client ports belong to
-        // this session. Fixed 50000/50001 ports made two viewers contend for
-        // the same receive sockets and could fail an unrelated session.
-        let ReceiveSockets { video, audio } = allocate_receive_sockets(endpoint)?;
-        let client_ports = rtsp::ClientPorts {
-            video: video.local_addr()?.port(),
-            audio: audio.local_addr()?.port(),
-        };
-        let setup_result = rtsp::handshake(
-            &endpoint.rtsp_url(rtsp_port),
-            &announced,
-            config.codec,
-            client_ports,
-        )?;
-        let encryption_enabled = rtsp::selected_encryption(&setup_result.sdp)?;
-        let addr = resolve_host(endpoint, setup_result.ports.control_port)?;
-        let control = starfire_core::control::ControlChannel::connect(
-            addr,
-            setup_result.control_connect_data,
-            1,
-            0,
-            Duration::from_secs(6),
-        )?;
-        connect_socket(&video, endpoint, setup_result.ports.video_port, "video")?;
-        connect_socket(&audio, endpoint, setup_result.ports.audio_port, "audio")?;
+        let transport = open_stream_transport(endpoint, rtsp_port, &config)?;
         let client = setup.disarm();
-        let mut out = Self {
+        let mut out = Self::from_parts(client, transport, config, owns_launched_app, &launched);
+        out.maintain_connection()?;
+        if out.request_idr().is_ok() {
+            out.last_idr = Instant::now();
+        }
+        Ok(out)
+    }
+
+    /// The running session over its established transport, with fresh
+    /// liveness clocks and the ciphers RTSP selected.
+    fn from_parts(
+        client: PairedClient,
+        transport: StreamTransport,
+        config: SessionConfig,
+        owned_launch: bool,
+        launched: &starfire_core::launch::Session,
+    ) -> Self {
+        let StreamTransport {
+            control,
+            video,
+            audio,
+            ping_payload,
+            encryption_enabled,
+        } = transport;
+        Self {
             client,
             control,
             video,
             audio,
-            ping_payload: setup_result.ping_payload,
+            ping_payload,
             ping_seq: 0,
             last_ping: Instant::now() - Duration::from_secs(1),
             last_control_ping: Instant::now() - Duration::from_secs(1),
@@ -187,7 +105,7 @@ impl Session {
             media_clock: timing::SessionMediaClock::new(config.fps),
             config,
             last_frame: Instant::now(),
-            owned_launch: owns_launched_app,
+            owned_launch,
             last_idr: Instant::now() - Duration::from_secs(1),
             last_loss_report: Instant::now(),
             loss_count: 0,
@@ -203,12 +121,7 @@ impl Session {
                 .then(|| media_crypto::AudioDecryptor::new(&launched.rikey, launched.rikey_id)),
             input_rel_remainder: (0.0, 0.0),
             input_scroll_remainder: (0.0, 0.0),
-        };
-        out.maintain_connection()?;
-        if out.request_idr().is_ok() {
-            out.last_idr = Instant::now();
         }
-        Ok(out)
     }
 
     pub(crate) fn ping(&mut self) {
@@ -609,6 +522,158 @@ pub(crate) fn periodic_control_ping() -> [u8; 12] {
     [0x00, 0x02, 0x08, 0x00, 0x04, 0x00, 0, 0, 0, 0, 0, 0]
 }
 
+fn validate_stream_config(config: &SessionConfig) -> Result<(), Error> {
+    if config.width == 0
+        || config.height == 0
+        || config.width > 7680
+        || config.height > 4320
+        || config.fps == 0
+        || config.fps > 240
+        || config.bitrate_kbps == 0
+        || config.bitrate_kbps > 200_000
+    {
+        return Err(Error::Protocol(
+            "invalid bounded stream configuration".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// An mTLS client for the paired host, pinned to its PIN-validated server
+/// certificate, wrapped in the setup guard that undoes an owned launch.
+fn paired_session_setup(
+    endpoint: &SunshineEndpoint,
+    identity: &Identity,
+) -> Result<SessionSetup, Error> {
+    let cert = identity.server_cert_der.clone().ok_or_else(|| {
+        Error::Identity("identity has no PIN-validated server certificate".into())
+    })?;
+    if cert.len() > MAX_SERVER_CERT_DER {
+        return Err(Error::Identity(
+            "identity server certificate exceeds the 64 KiB limit".into(),
+        ));
+    }
+    let https =
+        starfire_core::https::HttpsClient::new(&identity.cert_pem, &identity.key_pem, Some(cert))?;
+    Ok(SessionSetup::new(PairedClient::new(
+        https,
+        endpoint.host(),
+        endpoint.https_port(),
+        &identity.unique_id,
+    )))
+}
+
+/// Launches (or resumes) the host's Desktop app with the requested codec.
+/// Returns the launched session and whether this client owns the launch.
+fn launch_desktop(
+    setup: &mut SessionSetup,
+    config: &SessionConfig,
+) -> Result<(starfire_core::launch::Session, bool), Error> {
+    let launch = LaunchConfig {
+        width: config.width,
+        height: config.height,
+        fps: config.fps,
+        ..Default::default()
+    };
+    let info = setup.client().server_info()?;
+    let codec_ok = codec_advertised(info.server_codec_mode_support.unwrap_or(0), config.codec);
+    if !codec_ok {
+        return Err(Error::CodecUnavailable {
+            requested: config.codec,
+        });
+    }
+    let app_id = setup
+        .client()
+        .applist()?
+        .into_iter()
+        .find(|app| app.title.eq_ignore_ascii_case("Desktop"))
+        .map(|app| app.id)
+        .ok_or_else(|| Error::Protocol("Desktop app is not advertised".into()))?;
+    let current_game = info.current_game.unwrap_or(0);
+    let resumed = if current_game != 0 {
+        // Sunshine's /resume is authenticated but does not identify the
+        // prior stream owner. Restrict it to the advertised Desktop app;
+        // it is non-destructive and Sunshine decides whether capacity is
+        // available. Never call /cancel here.
+        if !can_resume_desktop(current_game, &app_id) {
+            return Err(Error::HostBusy);
+        }
+        Some(
+            setup
+                .client()
+                .resume(&launch)
+                .map_err(|_| Error::HostBusy)?,
+        )
+    } else {
+        None
+    };
+    let owns_launched_app = resumed.is_none();
+    let launched = match resumed {
+        Some(session) => session,
+        None => setup.client().launch(&app_id, &launch)?,
+    };
+    if owns_launched_app {
+        setup.mark_launched();
+    }
+    Ok((launched, owns_launched_app))
+}
+
+/// The receive sockets and control channel RTSP set up for one stream.
+struct StreamTransport {
+    control: starfire_core::control::ControlChannel,
+    video: UdpSocket,
+    audio: UdpSocket,
+    ping_payload: Vec<u8>,
+    encryption_enabled: u32,
+}
+
+/// Runs RTSP setup for the launched stream, then connects its control
+/// channel and media sockets to the ports the host assigned.
+fn open_stream_transport(
+    endpoint: &SunshineEndpoint,
+    rtsp_port: u16,
+    config: &SessionConfig,
+) -> Result<StreamTransport, Error> {
+    let announced = AnnounceConfig {
+        width: config.width,
+        height: config.height,
+        fps: config.fps,
+        bitrate_kbps: config.bitrate_kbps,
+        ..Default::default()
+    };
+    // Bind before RTSP SETUP so the advertised client ports belong to
+    // this session. Fixed 50000/50001 ports made two viewers contend for
+    // the same receive sockets and could fail an unrelated session.
+    let ReceiveSockets { video, audio } = allocate_receive_sockets(endpoint)?;
+    let client_ports = rtsp::ClientPorts {
+        video: video.local_addr()?.port(),
+        audio: audio.local_addr()?.port(),
+    };
+    let setup_result = rtsp::handshake(
+        &endpoint.rtsp_url(rtsp_port),
+        &announced,
+        config.codec,
+        client_ports,
+    )?;
+    let encryption_enabled = rtsp::selected_encryption(&setup_result.sdp)?;
+    let addr = resolve_host(endpoint, setup_result.ports.control_port)?;
+    let control = starfire_core::control::ControlChannel::connect(
+        addr,
+        setup_result.control_connect_data,
+        1,
+        0,
+        Duration::from_secs(6),
+    )?;
+    connect_socket(&video, endpoint, setup_result.ports.video_port, "video")?;
+    connect_socket(&audio, endpoint, setup_result.ports.audio_port, "audio")?;
+    Ok(StreamTransport {
+        control,
+        video,
+        audio,
+        ping_payload: setup_result.ping_payload,
+        encryption_enabled,
+    })
+}
 pub(crate) fn resolve_host_candidates(
     endpoint: &SunshineEndpoint,
     port: u16,
