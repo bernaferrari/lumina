@@ -182,7 +182,8 @@ async fn main() -> anyhow::Result<()> {
     );
     // The launch URL is the only place the token is printed.
     let launch_url = viewer_launch_url(&args.viewer_url, args.ws_bind, &resolved.token);
-    info!("open the web viewer: {launch_url}");
+    // The URL carries the access token: print it for the operator only, never
+    // through tracing (whose output is often shipped to log collectors).
     println!("Open the Lumina web viewer: {launch_url}");
     if args.ws_bind.ip().is_unspecified() {
         println!(
