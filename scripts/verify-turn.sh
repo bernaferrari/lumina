@@ -47,7 +47,8 @@ turn = next(e for e in servers if any(str(u).startswith("turn:") for u in e.get(
 if not turn.get("username") or not turn.get("credential"):
     raise SystemExit("FAIL: TURN entry missing username/credential")
 print("OK: iceServers include STUN + TURN with credentials")
-print(json.dumps(servers, indent=2))
+# Print only the URLs: username/credential are live TURN secrets.
+print(json.dumps([{"urls": e.get("urls")} for e in servers], indent=2))
 PY
 
 echo "==> TURN verify passed (device ${DEVICE_ID})"

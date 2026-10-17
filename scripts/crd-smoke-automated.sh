@@ -41,12 +41,12 @@ if [[ "$RELAY_SKIP" == "0" ]]; then
   TOKEN=$(echo "$REG" | python3 -c "import sys,json; print(json.load(sys.stdin)['token'])")
   curl -sf -X POST "$RELAY/v1/devices/heartbeat" -H 'content-type: application/json' -d "{\"deviceId\":\"$DEVICE_ID\",\"token\":\"$TOKEN\"}" >/dev/null
   CONN=$(curl -sf -X POST "$RELAY/v1/devices/connect" -H 'content-type: application/json' -d "{\"deviceId\":\"$DEVICE_ID\",\"password\":\"$PASSWORD\",\"transport\":\"WEBRTC\"}")
-  echo "$CONN" | python3 -c "import sys,json; j=json.load(sys.stdin); assert j.get('agreedTransport')=='WEBRTC', j"
+  echo "$CONN" | python3 -c "import sys,json; j=json.load(sys.stdin); assert j.get('agreedTransport')=='WEBRTC', j.get('agreedTransport')"
   PENDING=$(curl -sf "$RELAY/v1/devices/pending?deviceId=$DEVICE_ID" \
     -H "Authorization: Bearer $TOKEN")
-  echo "$PENDING" | python3 -c "import sys,json; j=json.load(sys.stdin); assert j.get('agreedTransport')=='WEBRTC', j"
+  echo "$PENDING" | python3 -c "import sys,json; j=json.load(sys.stdin); assert j.get('agreedTransport')=='WEBRTC', j.get('agreedTransport')"
   CONN_MOQ=$(curl -sf -X POST "$RELAY/v1/devices/connect" -H 'content-type: application/json' -d "{\"deviceId\":\"$DEVICE_ID\",\"password\":\"$PASSWORD\",\"transport\":\"MOQ\"}")
-  echo "$CONN_MOQ" | python3 -c "import sys,json; j=json.load(sys.stdin); assert j.get('agreedTransport')=='MOQ', j"
+  echo "$CONN_MOQ" | python3 -c "import sys,json; j=json.load(sys.stdin); assert j.get('agreedTransport')=='MOQ', j.get('agreedTransport')"
   pass "relay agreedTransport MOQ"
 
   pass "relay device flow + agreedTransport"

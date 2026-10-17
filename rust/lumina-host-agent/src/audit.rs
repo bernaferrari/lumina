@@ -271,7 +271,9 @@ pub fn record_session_transfer(
             "from_device": from_device,
             "to_device": to_device,
             "outcome": outcome,
-            "message": message,
+            // The handoff note is free text typed by a person; record only
+            // whether one was attached, never its contents.
+            "has_message": message.is_some(),
         }),
     );
 }
