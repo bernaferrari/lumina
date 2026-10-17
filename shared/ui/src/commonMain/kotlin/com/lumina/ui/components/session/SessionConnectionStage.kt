@@ -251,9 +251,9 @@ private fun AskToConnectDialog(
             )
             Text(
                 when {
-                    refused && access?.declined == true -> stringResource(Res.string.access_not_allowed)
+                    refused && access.declined == true -> stringResource(Res.string.access_not_allowed)
                     refused -> stringResource(Res.string.access_could_not_connect)
-                    waiting && access?.code == null -> stringResource(Res.string.access_asking, name)
+                    waiting && access.code == null -> stringResource(Res.string.access_asking, name)
                     waiting -> stringResource(Res.string.access_waiting, name)
                     else -> stringResource(Res.string.access_ask)
                 },
@@ -262,8 +262,8 @@ private fun AskToConnectDialog(
             )
             Text(
                 when {
-                    refused -> access?.error.orEmpty()
-                    waiting && access?.code == null -> stringResource(Res.string.access_reaching, name)
+                    refused -> access.error.orEmpty()
+                    waiting && access.code == null -> stringResource(Res.string.access_reaching, name)
                     waiting -> stringResource(Res.string.access_compare, name)
                     else ->
                         stringResource(Res.string.access_not_paired, name)

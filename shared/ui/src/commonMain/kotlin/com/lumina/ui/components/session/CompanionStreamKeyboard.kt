@@ -15,11 +15,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -495,7 +493,6 @@ private fun ActivityRecord(
     onEditText: (SessionTextSubmission) -> Unit,
     onDiscardText: (String) -> Unit,
 ) {
-    val clipboard = LocalClipboardManager.current
     val fineTextPending = stringResource(Res.string.fine_text_pending)
     val fineTextSending = stringResource(Res.string.fine_text_sending)
     val fineTextDelivered = stringResource(Res.string.fine_text_delivered)
@@ -570,7 +567,7 @@ private fun ActivityRecord(
         AnimatedVisibility(actionsOpen) {
             Column(Modifier.fillMaxWidth()) {
                 OmarchyTextButton(
-                    onClick = { clipboard.setText(AnnotatedString(submission.text)) },
+                    onClick = { com.lumina.ui.platform.writeClipboardText(submission.text) },
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text(fineTextCopy) }
                 if (onRetryText != null) {

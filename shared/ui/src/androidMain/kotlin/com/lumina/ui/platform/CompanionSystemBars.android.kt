@@ -11,6 +11,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 
+// Window bar colors are deprecated because Android 15 always draws edge to edge, where
+// they no longer apply; on older releases they are still what tints the bars.
+@Suppress("DEPRECATION")
 @Composable
 actual fun CompanionSystemBars(background: Color, darkIcons: Boolean) {
     val configuration = LocalConfiguration.current

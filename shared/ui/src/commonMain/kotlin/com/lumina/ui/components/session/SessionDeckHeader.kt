@@ -187,8 +187,7 @@ internal fun SessionDeckHeader(
         // The bell lives in Lumina's own header, never over the remote's Waybar.
         if (!phoneBar &&
             snapshot?.supported == true &&
-            snapshot.notificationsAvailable &&
-            snapshot.notifications != null
+            snapshot.notificationsAvailable
         ) {
             CompanionNotificationBell(
                 count = snapshot.notifications.size,

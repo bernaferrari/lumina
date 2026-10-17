@@ -376,7 +376,10 @@ private fun DeckEditor(
         shape = RoundedCornerShape(4.dp),
         tonalElevation = 0.dp,
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        sheetState = rememberBottomSheetState(
+            initialValue = SheetValue.Hidden,
+            enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+        ),
         dragHandle = null,
     ) {
         DeckEditorContent(
