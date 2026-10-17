@@ -30,9 +30,13 @@ internal class NativeConnectionLossMonitor(
         foreground.value = isForeground
     }
 
-    fun start(generation: Long): Job {
+    /**
+     * Poll on [scope], the connection's owned scope: cancelling it on disconnect
+     * or retirement stops the worker, so no ad-hoc scope outlives its session.
+     */
+    fun start(generation: Long, scope: CoroutineScope): Job {
         stop()
-        return CoroutineScope(Dispatchers.Default).launch {
+        return scope.launch(Dispatchers.Default) {
             while (isActive && generations.isCurrent(generation)) {
                 foreground.first { it }
                 delay(POLL_INTERVAL_MS)

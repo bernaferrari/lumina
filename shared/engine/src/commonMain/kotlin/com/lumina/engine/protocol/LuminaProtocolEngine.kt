@@ -12,8 +12,10 @@ import com.lumina.engine.quality.QualityLock
 import com.lumina.engine.rust.RustEngineBridge
 import com.lumina.engine.rust.sendTextInput
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,11 +31,17 @@ import kotlinx.serialization.json.Json
  */
 class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val transport: TransportType = TransportType.QUIC) :
     ProtocolEngine {
-    override var isConnected: Boolean = false
-        private set
+    /**
+     * Connection flags, control lease, companion assets and the connection's
+     * owned background scope. Written by the connect path, native pump
+     * callbacks and the loss monitor on different threads, so every access is
+     * locked and the lease/scope are released exactly once.
+     */
+    private val connection = NativeConnectionState<NativeControlLease, CompanionAssetResolver>(NativeControlLease::close)
 
-    override var connectedEndpoint: String? = null
-        private set
+    override val isConnected: Boolean get() = connection.isConnected
+
+    override val connectedEndpoint: String? get() = connection.connectedEndpoint
 
     private val streams = RustStreamChannels()
     private val _remoteCursor = MutableStateFlow<RemoteCursor?>(null)
@@ -46,33 +54,22 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
     private val _remoteAudio = MutableSharedFlow<AudioFrame>(extraBufferCapacity = 8)
     private val _chat = MutableSharedFlow<ChatMessage>(extraBufferCapacity = 64)
     private val connectionGeneration = ConnectionGenerationGuard()
-    private var controlLease: NativeControlLease? = null
-    private var companionAssets: CompanionAssetResolver? = null
     private val connectionLossMonitor = NativeConnectionLossMonitor(
         generations = connectionGeneration,
         readIsConnected = { withContext(Dispatchers.IO) { bridge.connectedEndpoint() != null } },
         onRetired = {
-            // The guard has already retired native callbacks atomically. Keep nativeSessionOpen
-            // until normal disconnect completes native teardown; this callback performs no I/O.
+            // The guard has already retired native callbacks atomically. The native session
+            // stays open until normal disconnect completes native teardown; this callback
+            // performs no I/O. Retiring hands the lease and scope out exactly once.
             fileTransfers.interruptActive()
-            isConnected = false
-            connectedEndpoint = null
-            controlLease?.close()
-            controlLease = null
-            companionAssets = null
+            val released = connection.retire()
             streams.clearVideoFrames()
             _remoteCursor.value = null
             _displays.value = emptyList()
             streams.metrics.value = StreamMetrics()
+            released.release()
         },
     )
-
-    /**
-     * True between a successful [bridge.connect] and the matching teardown in [disconnect].
-     * Distinct from [isConnected] so a half-open session (connected natively, pump registration
-     * failed) is still torn down while [disconnect] stays idempotent for callers.
-     */
-    private var nativeSessionOpen = false
 
     override fun setAppForeground(foreground: Boolean) {
         connectionLossMonitor.setAppForeground(foreground)
@@ -113,14 +110,15 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
     }
 
     private suspend fun connectInternal(session: NegotiatedSession, companionMode: Boolean): Result<Unit> = runCatching {
-        isConnected = false
-        connectedEndpoint = null
+        connection.clearConnected()
         _remoteCursor.value = null
         val generation = connectionGeneration.begin()
         connectionLossMonitor.stop()
         streams.clearVideoFrames()
-        controlLease?.close()
-        controlLease = NativeControlLease(
+        // Background work for this attempt (loss monitor, device-name announcement)
+        // lives here and is cancelled on disconnect or retirement.
+        val connectionScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val controlLease = NativeControlLease(
             isCurrent = { isConnected && connectionGeneration.isCurrent(generation) },
             request = { action ->
                 val response = companionJson.decodeFromString<CompanionWireResponse>(
@@ -147,7 +145,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
             },
         )
         desktopSnapshotCache.reset(generation)
-        companionAssets = CompanionAssetResolver({ isConnected && connectionGeneration.isCurrent(generation) }) { hashes ->
+        val companionAssets = CompanionAssetResolver({ isConnected && connectionGeneration.isCurrent(generation) }) { hashes ->
             val response = companionJson.decodeFromString<CompanionWireResponse>(
                 withContext(Dispatchers.IO) {
                     if (!isConnected || !connectionGeneration.isCurrent(generation)) {
@@ -162,6 +160,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
             )
             response.requireAssetBatch()
         }
+        connection.begin(controlLease, companionAssets, connectionScope).release()
         bridge.configureFileTransfer()
         // The certificate supplied by pairing must be the same certificate the
         // transport verifies, rather than an unrelated default certificate file.
@@ -201,7 +200,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
             bridge.setSessionCredential(session.e2eeCredential)
             bridge.connect()
         }
-        nativeSessionOpen = true
+        connection.markNativeOpen()
         try {
             val actualEndpoint = withContext(Dispatchers.IO) { bridge.connectedEndpoint() }
             // Native video workers capture their callback when they start.
@@ -295,14 +294,13 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
             connectionGeneration.publishIfCurrent(generation) {
                 _displays.value = displays
                 // Connected only once every pump has registered.
-                isConnected = true
-                connectedEndpoint = actualEndpoint
-                if (transport == TransportType.QUIC) connectionLossMonitor.start(generation)
+                connection.publishConnected(actualEndpoint)
+                if (transport == TransportType.QUIC) connectionLossMonitor.start(generation, connectionScope)
             }
             // Tell the computer what this device is called, so its paired-devices list says
             // "Galaxy S25" rather than "Paired device". Hosts that predate it ignore the action.
             if (transport == TransportType.QUIC) {
-                kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+                connectionScope.launch(Dispatchers.IO) {
                     runCatching {
                         if (!connectionGeneration.isCurrent(generation)) return@runCatching
                         bridge.desktopCompanionRequest(
@@ -334,24 +332,23 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
         // either publishes before this retirement or is rejected without refilling feedback.
         connectionGeneration.retire()
         connectionLossMonitor.stop()
-        if (!isConnected && !nativeSessionOpen) return@runCatching
+        // Observable state is cleared FIRST so racing callbacks observe a
+        // disconnected engine while the native teardown below runs. The lease
+        // and connection scope leave the state exactly once, even when a loss
+        // retirement races this disconnect.
+        val teardown = connection.beginDisconnect()
+        teardown.released.release()
+        if (!teardown.nativeTeardown) return@runCatching
         streams.clearVideoFrames()
         _remoteCursor.value = null
-        controlLease?.close()
-        controlLease = null
-        // Observable state is cleared FIRST so racing callbacks observe a
-        // disconnected engine while the native teardown below runs.
-        isConnected = false
-        connectedEndpoint = null
         _displays.value = emptyList()
         streams.metrics.value = StreamMetrics()
         desktopSnapshotCache.reset(connectionGeneration.current())
-        companionAssets = null
         runCatching { bridge.stopAudio() }
             .onFailure { println("WARN [LuminaProtocolEngine] stopAudio failed during disconnect: ${it.message}") }
         runCatching { bridge.disconnect() }
             .onFailure { println("WARN [LuminaProtocolEngine] disconnect failed during disconnect: ${it.message}") }
-        nativeSessionOpen = false
+        connection.finishDisconnect()
     }
 
     private fun emitCollabParticipant(participant: CollaboratorParticipant) {
@@ -400,14 +397,15 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
     override suspend fun loadCompanionIcons(hashes: List<String>): Result<List<DesktopCompanionAsset>> = runCatching {
         requireConnected("Companion icons")
         if (transport != TransportType.QUIC) throw UnsupportedProtocolOperation("Companion icons require direct QUIC")
-        val resolver = companionAssets ?: throw UnavailableProtocolOperation("The session connection is unavailable.")
+        val resolver = connection.companionAssets ?: throw UnavailableProtocolOperation("The session connection is unavailable.")
         resolver.load(hashes)
     }.onFailure { if (it is CancellationException) throw it }
 
     private val desktopSnapshotCache = CompanionSnapshotCache()
     private val latestDesktopSnapshot: DesktopCompanionSnapshot? get() = desktopSnapshotCache.current()
 
-    /** This session's notification-content subscription (N06 wire gate). */
+    /** This session's notification-content subscription (N06 wire gate); set by UI, read on IO. */
+    @kotlin.concurrent.Volatile
     private var notificationContentSubscribed = false
 
     override fun setNotificationContentSubscription(enabled: Boolean) {
@@ -627,10 +625,10 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
     private suspend fun requireControl() {
         // MoQT currently uses its separate legacy control path.
         if (transport == TransportType.QUIC) {
-            val owner = controlLease ?: throw UnavailableProtocolOperation("The session connection is unavailable.")
+            val owner = connection.controlLease ?: throw UnavailableProtocolOperation("The session connection is unavailable.")
             owner.ensure()
             requireConnected("Control")
-            if (controlLease !== owner) throw UnavailableProtocolOperation("The session connection is unavailable.")
+            if (connection.controlLease !== owner) throw UnavailableProtocolOperation("The session connection is unavailable.")
         }
     }
 
