@@ -1477,35 +1477,38 @@ pub(crate) fn webrtc_start_frame_pump_for(
             video_rx,
             stop,
         );
-        return Err(LuminaFfiError::InvalidInput(
+        Err(LuminaFfiError::InvalidInput(
             "decoded WebRTC video is not compiled into this build".into(),
-        ));
+        ))
     }
 
     #[cfg(feature = "software-decode")]
-    crate::pump_guard::spawn_pump("webrtc-video-decode", Some(transport.clone()), move || {
-        let Some(negotiated_codec) = crate::ENGINE
-            .lock()
-            .with_session(&session, |state| state.negotiated_caps.video_codec)
-        else {
-            return;
-        };
-        let Ok(mut decoder) = VideoDecoder::try_new(negotiated_codec) else {
-            tracing::error!(
-                "failed to create webrtc software {:?} decoder",
-                negotiated_codec
+    {
+        crate::pump_guard::spawn_pump("webrtc-video-decode", Some(transport.clone()), move || {
+            let Some(negotiated_codec) = crate::ENGINE
+                .lock()
+                .with_session(&session, |state| state.negotiated_caps.video_codec)
+            else {
+                return;
+            };
+            let Ok(mut decoder) = VideoDecoder::try_new(negotiated_codec) else {
+                tracing::error!(
+                    "failed to create webrtc software {:?} decoder",
+                    negotiated_codec
+                );
+                return;
+            };
+            let mut pump_state = viewer_pump::DecodePumpState::for_session(transport.session());
+            let recovery = crate::reference_chain::ChainRecovery::new(
+                transport.clone(),
+                pump_state.trace_owner,
             );
-            return;
-        };
-        let mut pump_state = viewer_pump::DecodePumpState::for_session(transport.session());
-        let recovery =
-            crate::reference_chain::ChainRecovery::new(transport.clone(), pump_state.trace_owner);
-        let mut chain = NativeWebRtcChain::new();
-        let mut video_rx = video_rx;
-        // Reassemble SCTP-sized chunks back into whole frames before decode
-        // (mirrors the encoded-frame pump above).
-        let mut reassembler = FrameReassembler::default();
-        runtime.block_on(async move {
+            let mut chain = NativeWebRtcChain::new();
+            let mut video_rx = video_rx;
+            // Reassemble SCTP-sized chunks back into whole frames before decode
+            // (mirrors the encoded-frame pump above).
+            let mut reassembler = FrameReassembler::default();
+            runtime.block_on(async move {
             loop {
                 if stop.is_stopped() {
                     tracing::info!("webrtc frame pump stopped by request");
@@ -1579,8 +1582,9 @@ pub(crate) fn webrtc_start_frame_pump_for(
                 );
             }
         });
-    });
-    Ok(())
+        });
+        Ok(())
+    }
 }
 
 pub(crate) fn webrtc_start_control_pump_for(
@@ -2406,7 +2410,7 @@ mod tests {
         }
     }
 
-    #[cfg(not(feature = "str0m-webrtc"))]
+    #[cfg(all(feature = "software-decode", not(feature = "str0m-webrtc")))]
     #[test]
     fn public_webrtc_viewer_receives_the_embedded_hosts_actual_codec() {
         let _serial = crate::engine::lock_engine_tests();

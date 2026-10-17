@@ -37,6 +37,9 @@ struct RecoveryState {
 
 struct Request {
     id: u64,
+    /// Only the software decoder confirms a trusted picture, which fulfils
+    /// requests for this epoch or older.
+    #[cfg(feature = "software-decode")]
     epoch: u64,
     submitted: Instant,
     fulfilled: bool,
@@ -152,9 +155,15 @@ impl ChainRecovery {
             return;
         }
         let mut state = self.state.lock();
-        let Some(epoch) = state.latest_broken else {
+        #[cfg(feature = "software-decode")]
+        let Some(epoch) = state.latest_broken
+        else {
             return;
         };
+        #[cfg(not(feature = "software-decode"))]
+        if state.latest_broken.is_none() {
+            return;
+        }
         let trace = lumina_core::stage_trace::Span::start(
             lumina_core::stage_trace::Stage::RecoveryEnqueue,
             self.trace_owner,
@@ -176,6 +185,7 @@ impl ChainRecovery {
         state.pending = Some(id);
         state.last = Some(Request {
             id,
+            #[cfg(feature = "software-decode")]
             epoch,
             submitted: Instant::now(),
             fulfilled: false,
@@ -219,7 +229,7 @@ impl ChainRecovery {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, feature = "software-decode"))]
     pub(crate) fn last_submission(&self) -> Option<Instant> {
         self.state
             .lock()

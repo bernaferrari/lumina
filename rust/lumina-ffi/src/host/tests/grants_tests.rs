@@ -5,6 +5,7 @@ use std::time::Duration;
 struct HostFixture {
     address: SocketAddr,
     certificate: PathBuf,
+    #[cfg(feature = "software-decode")]
     encoder: Mutex<lumina_encode::vpx::VpxEncoder>,
 }
 impl HostFixture {
@@ -24,6 +25,7 @@ impl HostFixture {
             60,
         )
         .unwrap();
+        #[cfg(feature = "software-decode")]
         let encoder = lumina_encode::vpx::VpxEncoder::new(lumina_encode::VideoEncoderConfig {
             codec: lumina_core::capabilities::VideoCodec::Vp8,
             encode_width: 640,
@@ -35,6 +37,7 @@ impl HostFixture {
         Self {
             address,
             certificate,
+            #[cfg(feature = "software-decode")]
             encoder: Mutex::new(encoder),
         }
     }
@@ -606,12 +609,15 @@ fn sharing_direction_belongs_to_the_admitted_peer_across_replacement_and_restart
     }
 }
 
+#[cfg(feature = "software-decode")]
 struct DecodedPicture(std::sync::mpsc::Sender<crate::LuminaVideoFrame>);
+#[cfg(feature = "software-decode")]
 impl crate::FrameCallback for DecodedPicture {
     fn on_frame(&self, frame: crate::LuminaVideoFrame) {
         let _ = self.0.send(frame);
     }
 }
+#[cfg(feature = "software-decode")]
 #[test]
 fn public_owned_viewer_receives_the_embedded_hosts_actual_codec_and_picture() {
     let _serial = crate::engine::lock_engine_tests();

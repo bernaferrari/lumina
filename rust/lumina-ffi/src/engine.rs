@@ -247,7 +247,6 @@ impl EngineState {
         self.transport_registry.accepts(lease)
     }
 
-    #[cfg(feature = "webrtc")]
     pub(crate) fn close_transport(&mut self, lease: &TransportLease) {
         let _ = self.transport_registry.close(lease);
         self.transport_leases
@@ -486,7 +485,7 @@ impl EngineRegistry {
         self.active_state().current_session()
     }
 
-    #[cfg(feature = "software-decode")]
+    #[cfg(any(test, feature = "software-decode"))]
     pub(crate) fn session_by_generation(&self, generation: u64) -> Option<SessionLease> {
         self.sessions
             .get(&generation)
