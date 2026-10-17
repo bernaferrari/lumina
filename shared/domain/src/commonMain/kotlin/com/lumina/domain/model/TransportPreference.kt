@@ -31,6 +31,14 @@ fun TransportPreference.toTransportType(): TransportType = when (this) {
 fun TransportPreference.isImplemented(): Boolean = true
 
 /**
+ * MoQ is experimental and offered only in developer mode. A MOQ choice stored
+ * earlier (settings, a per-computer override or lumina.yaml) is not honoured
+ * once developer mode is off; the session negotiates as [TransportPreference.AUTO].
+ */
+fun TransportPreference.availableIn(developerMode: Boolean): TransportPreference =
+    if (this == TransportPreference.MOQ && !developerMode) TransportPreference.AUTO else this
+
+/**
  * Transport forced for relay-only sessions (no direct host address).
  * AUTO follows product default (WebRTC + ICE).
  */
