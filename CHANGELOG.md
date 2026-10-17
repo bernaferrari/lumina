@@ -38,6 +38,10 @@ published or that a release gate passed; see the
 
 - The apps import pairings that grant theme, system or tunnel access.
 - Connecting to a VNC server that offers macOS login no longer crashes.
+- macOS login over VNC follows Apple's protocol: the key exchange uses the
+  server's own parameters and the username and password are sent encrypted with
+  AES-128. Weak or malformed server parameters are refused, and a username or
+  password longer than 63 bytes is reported as an error instead of being cut.
 - Ask-to-connect accepts only one spelling of each hex value.
 - Chat messages, handoff notes, typed text, smart-card and printer requests and
   TURN credentials no longer appear in logs.
