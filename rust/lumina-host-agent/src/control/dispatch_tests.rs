@@ -183,6 +183,63 @@ async fn every_transport_dispatches_each_message_type_identically() {
     connection.close(0u32.into(), b"script complete");
 }
 
+/// Viewer audio, scroll direction and session transfers act on the host,
+/// so each needs its own grant; a view-only session is never heard and
+/// cannot flip the host's scrolling or write transfer records.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn viewer_audio_and_host_mutations_need_their_grant() {
+    use std::sync::atomic::Ordering;
+    let _serial = LIVE_TEST_LOCK.lock().await;
+    let pid = std::process::id();
+    let audio = ControlMessage::audio_frame(&lumina_core::control::AudioFramePayload {
+        timestamp_us: 1,
+        sample_rate: 48_000,
+        channels: 2,
+        samples: vec![0; 64],
+    });
+    for (name, input, expected) in [("view-only", false, 0), ("input", true, 1)] {
+        let before = VIEWER_AUDIO_PLAYED.load(Ordering::SeqCst);
+        let (transport, mut peer) = memory::pair();
+        let (_audio, audio_rx) = broadcast::channel(1);
+        let host = tokio::spawn(run_control_loop(
+            transport,
+            ControlSession {
+                display_index: unavailable_display(),
+                limits: SessionLimits::unlimited(),
+                ..test_session(
+                    &format!("audio-grant-{name}-{pid}"),
+                    Arc::new(StreamRuntimeConfig::viewer(1920, 1080, 12000, 60)),
+                    audio_rx,
+                    HostPermissions {
+                        input,
+                        view: true,
+                        clipboard: false,
+                        files: false,
+                        app_launch: false,
+                        theme: false,
+                        system: false,
+                        admin: false,
+                    },
+                )
+            },
+        ));
+        peer.send(audio.clone()).await;
+        peer.send(malformed_companion("sentinel")).await;
+        // Replies arrive in order, so the audio frame was handled first.
+        loop {
+            if normalize(&peer.recv().await).starts_with("companion:sentinel:") {
+                break;
+            }
+        }
+        assert_eq!(
+            VIEWER_AUDIO_PLAYED.load(Ordering::SeqCst) - before,
+            expected,
+            "{name} session"
+        );
+        host.abort();
+    }
+}
+
 async fn wait_closed_memory(peer: &mut MemoryPeer, within: Duration) {
     time::timeout(within, async {
         while !*peer.closed.borrow_and_update() {

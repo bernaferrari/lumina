@@ -5,9 +5,9 @@ pub use folder_status::*;
 mod file_status;
 pub use file_status::*;
 mod json;
-use json::*;
 /// Bounded JSON parsing for payloads read before authentication (handshake).
 pub use json::parse_json as parse_bounded_json;
+use json::*;
 
 use serde::de::{
     DeserializeOwned, Deserializer, Error as DeError, IgnoredAny, MapAccess, SeqAccess, Visitor,
@@ -647,6 +647,62 @@ pub struct SessionTransferPayload {
     pub message: Option<String>,
 }
 
+/// Largest serialized [`SessionTransferPayload`] a host reads.
+pub const SESSION_TRANSFER_MAX_BYTES: usize = 8 * 1024;
+/// Longest device name a session transfer may name.
+pub const SESSION_TRANSFER_MAX_NAME_CHARS: usize = 128;
+/// Longest handoff note a session transfer may carry.
+pub const SESSION_TRANSFER_MAX_NOTE_CHARS: usize = 1024;
+
+impl SessionTransferPayload {
+    /// The host writes these fields to its log and audit record, so they are
+    /// bounded, the transfer id keeps `[A-Za-z0-9._-]`, and device names carry
+    /// no control, bidi or invisible format characters.
+    pub fn validate(&self) -> std::result::Result<(), String> {
+        let id_ok = !self.transfer_id.is_empty()
+            && self.transfer_id.len() <= MAX_TRANSFER_ID_BYTES
+            && self
+                .transfer_id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'));
+        if !id_ok {
+            return Err("invalid session transfer id".into());
+        }
+        for name in [&self.from_device, &self.to_device] {
+            if name.chars().count() > SESSION_TRANSFER_MAX_NAME_CHARS
+                || name.chars().any(is_unsafe_display_char)
+            {
+                return Err("invalid session transfer device name".into());
+            }
+        }
+        if self
+            .message
+            .as_ref()
+            .is_some_and(|note| note.chars().count() > SESSION_TRANSFER_MAX_NOTE_CHARS)
+        {
+            return Err("session transfer note is too long".into());
+        }
+        Ok(())
+    }
+}
+
+/// Control characters and the Unicode bidi and invisible format characters
+/// that can make logged text read differently from what it contains.
+fn is_unsafe_display_char(character: char) -> bool {
+    character.is_control()
+        || matches!(
+            character,
+            '\u{00AD}'
+                | '\u{061C}'
+                | '\u{180E}'
+                | '\u{200B}'..='\u{200F}'
+                | '\u{202A}'..='\u{202E}'
+                | '\u{2060}'..='\u{206F}'
+                | '\u{FEFF}'
+                | '\u{FFF9}'..='\u{FFFB}'
+        )
+}
+
 /// Configuration for a VPN tunnel, carried by [`MSG_VPN_START`]. Both peers
 /// create a TUN device on this subnet: the host takes the first usable address
 /// (`.1`) and the viewer the second (`.2`). Creating a TUN device requires
@@ -1152,7 +1208,14 @@ impl ControlMessage {
     }
 
     pub fn parse_session_transfer(&self) -> Result<SessionTransferPayload> {
-        parse_json(&self.payload)
+        if self.payload.len() > SESSION_TRANSFER_MAX_BYTES {
+            return Err(LuminaError::Transport(
+                "session transfer payload exceeds its limit".into(),
+            ));
+        }
+        let payload: SessionTransferPayload = parse_json(&self.payload)?;
+        payload.validate().map_err(LuminaError::Transport)?;
+        Ok(payload)
     }
 
     /// Build a [`MSG_VPN_START`] request carrying the tunnel configuration.

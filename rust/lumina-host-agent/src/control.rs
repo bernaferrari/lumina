@@ -23,6 +23,25 @@ use lumina_core::file_browser::list_directory;
 
 static VIEWER_AUDIO_TX: LazyLock<SyncSender<(u32, u8, Vec<u8>)>> =
     LazyLock::new(audio_playback::spawn_viewer_audio_playback);
+
+/// Tests count admitted viewer audio instead of opening an output device.
+#[cfg(test)]
+pub(crate) static VIEWER_AUDIO_PLAYED: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(test)]
+fn count_viewer_audio_in_tests() -> bool {
+    VIEWER_AUDIO_PLAYED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    true
+}
+
+fn play_viewer_audio(frame: lumina_core::control::AudioFramePayload) {
+    #[cfg(test)]
+    if count_viewer_audio_in_tests() {
+        return;
+    }
+    let _ = VIEWER_AUDIO_TX.try_send((frame.sample_rate, frame.channels, frame.samples));
+}
 use crate::power_action::{self, DisconnectPowerAction, RemotePowerAction};
 use crate::session_media::companion_lease;
 use crate::stream_runtime::StreamRuntimeConfig;
@@ -851,13 +870,15 @@ async fn handle_control_message<T: ControlTransport>(
             }
             Err(error) => warn!("invalid collab participant: {error}"),
         },
-        MSG_AUDIO_FRAME => match message.parse_audio_frame() {
-            Ok(frame) => {
-                let _ =
-                    VIEWER_AUDIO_TX.try_send((frame.sample_rate, frame.channels, frame.samples));
-            }
+        // Viewer audio plays on the host's speakers: it acts on the host like
+        // input does, so a view-only session is never heard.
+        MSG_AUDIO_FRAME if permissions.input => match message.parse_audio_frame() {
+            Ok(frame) => play_viewer_audio(frame),
             Err(error) => warn!("invalid audio frame: {error}"),
         },
+        MSG_AUDIO_FRAME => {
+            tracing::debug!("viewer audio dropped: input permission is not granted");
+        }
         MSG_VIEWER_VIDEO => match message.parse_viewer_video() {
             Ok(video) => info!(
                 "viewer video {}x{} keyframe={} ({} bytes)",
@@ -898,7 +919,7 @@ async fn handle_control_message<T: ControlTransport>(
             }
             Err(error) => warn!("invalid input payload: {error}"),
         },
-        MSG_SET_SCROLL_DIR => match message.parse_scroll_dir() {
+        MSG_SET_SCROLL_DIR if permissions.input => match message.parse_scroll_dir() {
             Ok(reversed) => {
                 input.set_reverse_scroll(reversed);
                 if reversed {
@@ -995,7 +1016,7 @@ async fn handle_control_message<T: ControlTransport>(
             warn!("remote power action rejected: administration permission is not granted");
             audit::record_connection_rejected(session_id, "power_permission_denied");
         }
-        MSG_SESSION_TRANSFER => match message.parse_session_transfer() {
+        MSG_SESSION_TRANSFER if permissions.view => match message.parse_session_transfer() {
             Ok(payload) => {
                 // The handoff note is free text; it is not logged.
                 info!(
@@ -1020,6 +1041,12 @@ async fn handle_control_message<T: ControlTransport>(
             }
             Err(error) => warn!("invalid session-transfer payload: {error}"),
         },
+        MSG_SET_SCROLL_DIR | MSG_SESSION_TRANSFER => {
+            warn!(
+                "control message {} rejected: permission is not granted",
+                message.kind
+            );
+        }
         MSG_VPN_START if permissions.admin => match message.parse_vpn_config() {
             Ok(config) => {
                 if !enable_vpn {

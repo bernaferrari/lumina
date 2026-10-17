@@ -346,6 +346,54 @@ fn round_trips_vpn_config() {
 }
 
 #[test]
+fn session_transfers_written_to_the_audit_log_are_bounded_and_printable() {
+    let transfer = |transfer_id: &str, from: &str, to: &str, note: Option<String>| {
+        ControlMessage {
+            kind: MSG_SESSION_TRANSFER,
+            payload: serde_json::to_vec(&SessionTransferPayload {
+                transfer_id: transfer_id.into(),
+                from_device: from.into(),
+                to_device: to.into(),
+                message: note,
+            })
+            .unwrap(),
+        }
+        .parse_session_transfer()
+    };
+    assert!(transfer("t-1.a_b", "Laptop", "Phone", Some("Escalating".into())).is_ok());
+    for (id, from, to) in [
+        ("", "Laptop", "Phone"),
+        ("has space", "Laptop", "Phone"),
+        (&"x".repeat(MAX_TRANSFER_ID_BYTES + 1), "Laptop", "Phone"),
+        ("t", "Lap\ntop", "Phone"),
+        ("t", "Laptop", "Ph\u{202E}enohp"),
+        ("t", "Laptop", "zero\u{200B}width"),
+        (
+            "t",
+            &"n".repeat(SESSION_TRANSFER_MAX_NAME_CHARS + 1),
+            "Phone",
+        ),
+    ] {
+        assert!(
+            transfer(id, from, to, None).is_err(),
+            "{id:?} {from:?} {to:?}"
+        );
+    }
+    assert!(transfer(
+        "t",
+        "Laptop",
+        "Phone",
+        Some("n".repeat(SESSION_TRANSFER_MAX_NOTE_CHARS + 1))
+    )
+    .is_err());
+    let oversized = ControlMessage {
+        kind: MSG_SESSION_TRANSFER,
+        payload: vec![b' '; SESSION_TRANSFER_MAX_BYTES + 1],
+    };
+    assert!(oversized.parse_session_transfer().is_err());
+}
+
+#[test]
 fn pre_authentication_phase_admits_only_handshake_and_ask_to_connect_kinds() {
     let phase = ControlPhase::PreAuthentication;
     for kind in [
@@ -356,10 +404,16 @@ fn pre_authentication_phase_admits_only_handshake_and_ask_to_connect_kinds() {
         MSG_ACCESS_HOST_NONCE,
         MSG_ACCESS_REVEAL,
     ] {
-        assert!(phase.permits(kind), "kind {kind} belongs before authentication");
+        assert!(
+            phase.permits(kind),
+            "kind {kind} belongs before authentication"
+        );
     }
     for kind in (0..=u8::MAX).filter(|kind| !(56..=60).contains(kind) && *kind != MSG_HANDSHAKE) {
-        assert!(!phase.permits(kind), "kind {kind} must wait for authentication");
+        assert!(
+            !phase.permits(kind),
+            "kind {kind} must wait for authentication"
+        );
         let frame = ControlMessage {
             kind,
             payload: Vec::new(),
