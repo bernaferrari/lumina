@@ -21,6 +21,11 @@ Run these commands from the repository root.
 docker compose -f deploy/compose.yml up --build
 ```
 
+Device enrollment stays closed unless `RELAY_REGISTRATION_TOKEN` is exported
+before starting the stack; scripts such as `scripts/wan-turn-smoke.sh` and
+`scripts/crd-smoke-automated.sh` send the same variable as a bearer token. This
+stack serves plain HTTP and is for a development machine only.
+
 ## Local TLS testing
 
 ```sh
