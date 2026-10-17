@@ -60,16 +60,6 @@ pub(crate) fn webrtc_connect_host_for(
         session_token,
         stun_url,
     };
-    #[cfg(feature = "str0m-webrtc")]
-    let connection = Arc::new(
-        runtime
-            .block_on(WebRtcConnection::connect_host(
-                rtc_config,
-                "0.0.0.0:0".parse().expect("valid socket addr"),
-            ))
-            .map_err(|_| LuminaFfiError::ConnectionFailed)?,
-    );
-    #[cfg(not(feature = "str0m-webrtc"))]
     let connection = Arc::new(
         runtime
             .block_on(WebRtcConnection::connect_host(rtc_config))
@@ -82,14 +72,6 @@ pub(crate) fn webrtc_connect_host_for(
     // published only AFTER the handshake succeeds so a rejection cannot leave
     // a stale "connected" WEBRTC state behind.
     let video_key = {
-        #[cfg(feature = "str0m-webrtc")]
-        {
-            // str0m backend has no HandshakeIo adapter yet: fail closed rather
-            // than run the control loop unauthenticated.
-            tracing::warn!("webrtc relay host: handshake unsupported on str0m backend");
-            return Err(LuminaFfiError::AuthFailed);
-        }
-        #[cfg(all(feature = "webrtc", not(feature = "str0m-webrtc")))]
         match runtime.block_on(server_handshake_webrtc(
             connection.as_ref(),
             &grant.credential,
@@ -107,7 +89,6 @@ pub(crate) fn webrtc_connect_host_for(
         return Err(LuminaFfiError::AuthFailed);
     }
 
-    #[cfg(not(feature = "str0m-webrtc"))]
     {
         let (codec, limit) = crate::host::host_video_readiness()?;
         let mut io = lumina_transport::WebRtcHandshakeIo {

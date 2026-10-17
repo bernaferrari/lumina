@@ -6,18 +6,12 @@ use lumina_core::control::{
 use lumina_core::file_browser::DirListPayload;
 
 use lumina_crypto::{Decryptor, Encryptor, LABEL_VIDEO_S2C};
-#[cfg(all(feature = "webrtc", not(feature = "str0m-webrtc")))]
 use lumina_transport::server_handshake_webrtc;
-#[cfg(feature = "str0m-webrtc")]
-use lumina_transport::str0m_webrtc::{
-    Str0mConfig as WebRtcConfig, Str0mConnection as WebRtcConnection,
-};
-// Both WebRTC backends reject data-channel sends above 64 KiB (SCTP max
+// The WebRTC data channel rejects sends above 64 KiB (SCTP max
 // message size); file chunks must respect it. Video frames are fragmented by
 // the transport itself (lumina_transport::video_fragment) and reassembled in
 // the receive pumps below.
 use lumina_transport::video_fragment::{FrameReassembler, ReassemblyOutcome};
-#[cfg(all(feature = "webrtc", not(feature = "str0m-webrtc")))]
 use lumina_transport::webrtc::{WebRtcConfig, WebRtcConnection};
 use parking_lot::Mutex;
 use std::collections::HashMap;
@@ -151,7 +145,6 @@ impl WebRtcEngineState {
         let connection = self.connection.take();
         let runtime = self.runtime.take();
         if let Some(connection) = connection {
-            #[cfg(not(feature = "str0m-webrtc"))]
             connection.retire();
             if let Some(runtime) = runtime {
                 // This is an owner action: a control worker can retain another
@@ -356,13 +349,7 @@ pub(crate) fn is_connected_for(session: &crate::engine::SessionLease) -> bool {
             )
         });
     snapshot.is_some_and(|(connection, transport, role, grant)| {
-        #[cfg(not(feature = "str0m-webrtc"))]
         let open = !connection.is_closed();
-        #[cfg(feature = "str0m-webrtc")]
-        let open = {
-            let _ = connection;
-            true
-        };
         open && crate::engine::transport_is_current(&transport)
             && (role != Some(WebRtcRole::Host)
                 || grant.is_some_and(|grant| crate::host::host_grant_is_current(&grant)))
@@ -641,38 +628,25 @@ pub(crate) fn webrtc_connect_viewer_for(
     // No static or empty-secret downgrade is permitted for a relay session.
     // The supplied credential must come from a local pairing, not signaling.
     let session_key = {
-        #[cfg(feature = "str0m-webrtc")]
-        {
-            // str0m backend has no HandshakeIo adapter yet: fail closed rather
-            // than silently downgrade an authenticated session to the static
-            // password key (mirrors webrtc_connect_host).
-            let _ = &connection;
-            tracing::warn!("webrtc relay viewer: E2EE handshake unsupported on str0m backend");
-            return Err(LuminaFfiError::AuthFailed);
-        }
-        #[cfg(all(feature = "webrtc", not(feature = "str0m-webrtc")))]
-        {
-            // Real client handshake over the control data channel — same wire
-            // format as the browser path (app/web/src/native-handshake.js):
-            // X25519 ECDHE + credential-bound proofs, video key from the
-            // derived session secret instead of password_video_key("").
-            let mut io = lumina_transport::WebRtcHandshakeIo {
-                connection: connection.as_ref(),
-            };
-            let secret = runtime
-                .block_on(lumina_transport::handshake::client_handshake_io(
-                    &mut io,
-                    &credential,
-                ))
-                .map_err(|error| {
-                    tracing::warn!("webrtc relay viewer: E2EE handshake rejected by host: {error}");
-                    LuminaFfiError::from(error)
-                })?;
-            secret.key(LABEL_VIDEO_S2C)
-        }
+        // Real client handshake over the control data channel — same wire
+        // format as the browser path (app/web/src/native-handshake.js):
+        // X25519 ECDHE + credential-bound proofs, video key from the
+        // derived session secret instead of password_video_key("").
+        let mut io = lumina_transport::WebRtcHandshakeIo {
+            connection: connection.as_ref(),
+        };
+        let secret = runtime
+            .block_on(lumina_transport::handshake::client_handshake_io(
+                &mut io,
+                &credential,
+            ))
+            .map_err(|error| {
+                tracing::warn!("webrtc relay viewer: E2EE handshake rejected by host: {error}");
+                LuminaFfiError::from(error)
+            })?;
+        secret.key(LABEL_VIDEO_S2C)
     };
 
-    #[cfg(not(feature = "str0m-webrtc"))]
     let (codec, cursor_negotiated, profile) = {
         let requested = crate::engine::ENGINE
             .lock()
@@ -702,14 +676,13 @@ pub(crate) fn webrtc_connect_viewer_for(
             }
         }
     };
-    #[cfg(all(feature = "software-decode", not(feature = "str0m-webrtc")))]
+    #[cfg(feature = "software-decode")]
     if let Err(error) = lumina_decode::VideoDecoder::try_new(codec) {
         runtime.block_on(connection.close());
         return Err(LuminaFfiError::NegotiationFailed(format!(
             "This viewer cannot decode the computer's selected {codec:?} encoder: {error}"
         )));
     }
-    #[cfg(not(feature = "str0m-webrtc"))]
     crate::engine::ENGINE
         .lock()
         .with_session_mut(&session, |state| {

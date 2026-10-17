@@ -5,7 +5,6 @@ use super::*;
 /// peers. The relay is confined to loopback; no public STUN or host is
 /// involved. Dropping the fixture retires every registry entry and task,
 /// including when an assertion fails.
-#[cfg(not(feature = "str0m-webrtc"))]
 struct ControlPeers {
     runtime: Arc<Runtime>,
     relay_url: String,
@@ -14,7 +13,6 @@ struct ControlPeers {
     previous_active: Option<crate::engine::SessionLease>,
 }
 
-#[cfg(not(feature = "str0m-webrtc"))]
 impl ControlPeers {
     fn new() -> Self {
         let runtime = Arc::new(
@@ -210,7 +208,6 @@ impl ControlPeers {
     }
 }
 
-#[cfg(not(feature = "str0m-webrtc"))]
 impl Drop for ControlPeers {
     fn drop(&mut self) {
         self.relay.abort();
@@ -234,7 +231,6 @@ impl Drop for ControlPeers {
     }
 }
 
-#[cfg(not(feature = "str0m-webrtc"))]
 async fn serve_control_signal(
     mut socket: tokio::net::TcpStream,
     signals: Arc<Mutex<Vec<serde_json::Value>>>,
@@ -312,7 +308,6 @@ async fn serve_control_signal(
         .await
 }
 
-#[cfg(not(feature = "str0m-webrtc"))]
 #[test]
 fn default_webrtc_pair_negotiates_bidirectional_control_and_fragmented_host_video() {
     let _guard = crate::engine::lock_engine_tests();
@@ -321,7 +316,6 @@ fn default_webrtc_pair_negotiates_bidirectional_control_and_fragmented_host_vide
     assert!(is_connected_for(&session));
 }
 
-#[cfg(not(feature = "str0m-webrtc"))]
 #[test]
 fn owned_connect_uses_its_credential_and_rejects_foreign_session_id() {
     let _guard = crate::engine::lock_engine_tests();
@@ -423,13 +417,11 @@ fn owned_connect_uses_its_credential_and_rejects_foreign_session_id() {
     assert!(!owned.webrtc_is_connected());
 }
 
-#[cfg(not(feature = "str0m-webrtc"))]
 struct EmbeddedHostFixture {
     certificate: std::path::PathBuf,
     _encoder: lumina_encode::vpx::VpxEncoder,
 }
 
-#[cfg(not(feature = "str0m-webrtc"))]
 impl EmbeddedHostFixture {
     fn start() -> Self {
         let certificate =
@@ -469,7 +461,6 @@ impl EmbeddedHostFixture {
     }
 }
 
-#[cfg(not(feature = "str0m-webrtc"))]
 impl Drop for EmbeddedHostFixture {
     fn drop(&mut self) {
         let _ = crate::host::stop_host();
@@ -477,17 +468,14 @@ impl Drop for EmbeddedHostFixture {
     }
 }
 
-#[cfg(not(feature = "str0m-webrtc"))]
 struct EmbeddedInputProbe(std::sync::mpsc::Sender<String>);
 
-#[cfg(not(feature = "str0m-webrtc"))]
 impl crate::host::HostInputCallback for EmbeddedInputProbe {
     fn on_input_json(&self, json: String, _admission: Arc<crate::host::NativeHostInputAdmission>) {
         let _ = self.0.send(json);
     }
 }
 
-#[cfg(not(feature = "str0m-webrtc"))]
 impl ControlPeers {
     fn authenticated_host_owner(
         &mut self,
@@ -571,7 +559,7 @@ impl ControlPeers {
     }
 }
 
-#[cfg(all(feature = "software-decode", not(feature = "str0m-webrtc")))]
+#[cfg(feature = "software-decode")]
 #[test]
 fn public_webrtc_viewer_receives_the_embedded_hosts_actual_codec() {
     let _serial = crate::engine::lock_engine_tests();
@@ -675,7 +663,6 @@ fn public_webrtc_viewer_receives_the_embedded_hosts_actual_codec() {
     }
 }
 
-#[cfg(not(feature = "str0m-webrtc"))]
 #[test]
 fn embedded_owner_grant_authenticates_real_webrtc_controls_media_and_revocation() {
     let _serial = crate::engine::lock_engine_tests();
@@ -837,7 +824,6 @@ fn embedded_owner_grant_authenticates_real_webrtc_controls_media_and_revocation(
     );
 }
 
-#[cfg(not(feature = "str0m-webrtc"))]
 #[test]
 fn retiring_webrtc_viewer_does_not_disconnect_replacement() {
     let _guard = crate::engine::lock_engine_tests();
@@ -885,7 +871,6 @@ fn retiring_webrtc_viewer_does_not_disconnect_replacement() {
     assert_eq!(received, command.encode());
 }
 
-#[cfg(not(feature = "str0m-webrtc"))]
 #[test]
 fn stopping_idle_encoded_pump_releases_its_callback_without_a_network_frame() {
     struct Packets(std::sync::mpsc::Sender<()>);
@@ -919,7 +904,6 @@ fn stopping_idle_encoded_pump_releases_its_callback_without_a_network_frame() {
         );
 }
 
-#[cfg(not(feature = "str0m-webrtc"))]
 #[test]
 fn owned_control_dispatch_ignores_another_transports_active_facade() {
     let _guard = crate::engine::lock_engine_tests();
@@ -961,7 +945,6 @@ fn owned_control_dispatch_ignores_another_transports_active_facade() {
         .is_err());
 }
 
-#[cfg(not(feature = "str0m-webrtc"))]
 #[test]
 fn owned_video_recovery_does_not_block_behind_a_held_control_writer() {
     let _guard = crate::engine::lock_engine_tests();
@@ -1011,7 +994,6 @@ fn owned_video_recovery_does_not_block_behind_a_held_control_writer() {
     );
 }
 
-#[cfg(not(feature = "str0m-webrtc"))]
 #[test]
 fn owned_video_recovery_targets_real_peers_and_rejects_retired_handles() {
     let _guard = crate::engine::lock_engine_tests();
@@ -1120,7 +1102,6 @@ fn owned_video_recovery_targets_real_peers_and_rejects_retired_handles() {
     peers.assert_no_webrtc_control(&peer);
 }
 
-#[cfg(not(feature = "str0m-webrtc"))]
 #[test]
 fn owned_video_recovery_cancels_replaced_writer_and_rejects_unpublished_resources() {
     let _guard = crate::engine::lock_engine_tests();
@@ -1165,7 +1146,6 @@ fn owned_video_recovery_cancels_replaced_writer_and_rejects_unpublished_resource
         .is_err());
 }
 
-#[cfg(not(feature = "str0m-webrtc"))]
 #[test]
 fn owned_video_recovery_deadline_releases_admission_without_queued_requests() {
     let _guard = crate::engine::lock_engine_tests();
@@ -1200,7 +1180,6 @@ fn owned_video_recovery_deadline_releases_admission_without_queued_requests() {
     );
 }
 
-#[cfg(not(feature = "str0m-webrtc"))]
 #[test]
 fn owned_control_dispatch_rejects_retired_webrtc_instead_of_using_replacement() {
     let _guard = crate::engine::lock_engine_tests();
@@ -1311,7 +1290,7 @@ fn owner_host_scope_policy_does_not_authorize_reverse_control_or_unknown_actions
     assert_eq!(host_control_scope(MSG_CHAT), None);
 }
 
-#[cfg(all(feature = "software-decode", not(feature = "str0m-webrtc")))]
+#[cfg(feature = "software-decode")]
 struct NativeVideoPeer {
     viewer: Arc<crate::session_api::NativeViewerSession>,
     host: Arc<WebRtcConnection>,
@@ -1322,7 +1301,7 @@ struct NativeVideoPeer {
     _stun_guard: std::net::UdpSocket,
 }
 
-#[cfg(all(feature = "software-decode", not(feature = "str0m-webrtc")))]
+#[cfg(feature = "software-decode")]
 impl ControlPeers {
     fn native_video_peer(&mut self, room: &str) -> NativeVideoPeer {
         self.native_video_peer_with_pump(room, false)
@@ -1458,7 +1437,7 @@ impl ControlPeers {
     }
 }
 
-#[cfg(all(feature = "software-decode", not(feature = "str0m-webrtc")))]
+#[cfg(feature = "software-decode")]
 impl NativeVideoPeer {
     fn seal(&mut self, mut packet: lumina_core::protocol::VideoPacket) -> Vec<u8> {
         lumina_crypto::encrypt_video_packet(&mut self.encryptor, &mut packet, &[]).unwrap();
@@ -1569,7 +1548,7 @@ impl NativeVideoPeer {
     }
 }
 
-#[cfg(all(feature = "software-decode", not(feature = "str0m-webrtc")))]
+#[cfg(feature = "software-decode")]
 impl Drop for NativeVideoPeer {
     fn drop(&mut self) {
         self.viewer.webrtc_stop_pumps();
@@ -1581,7 +1560,7 @@ impl Drop for NativeVideoPeer {
     }
 }
 
-#[cfg(all(feature = "software-decode", not(feature = "str0m-webrtc")))]
+#[cfg(feature = "software-decode")]
 fn native_vp8_packets() -> Vec<lumina_core::protocol::VideoPacket> {
     use lumina_capture::{CapturedFrame, PixelFormat};
     use lumina_encode::{MotionMetrics, VideoEncoderConfig};
@@ -1633,7 +1612,7 @@ fn native_vp8_packets() -> Vec<lumina_core::protocol::VideoPacket> {
     packets
 }
 
-#[cfg(all(feature = "software-decode", not(feature = "str0m-webrtc")))]
+#[cfg(feature = "software-decode")]
 fn native_complete_gap(framing: bool) {
     let _serial = crate::engine::lock_engine_tests();
     let packets = native_vp8_packets();
@@ -1685,19 +1664,19 @@ fn native_complete_gap(framing: bool) {
     );
 }
 
-#[cfg(all(feature = "software-decode", not(feature = "str0m-webrtc")))]
+#[cfg(feature = "software-decode")]
 #[test]
 fn native_webrtc_authentication_gap_withholds_dependents_and_recovers_exact_owner() {
     native_complete_gap(false);
 }
 
-#[cfg(all(feature = "software-decode", not(feature = "str0m-webrtc")))]
+#[cfg(feature = "software-decode")]
 #[test]
 fn native_webrtc_complete_framing_gap_withholds_dependents_and_recovers_exact_owner() {
     native_complete_gap(true);
 }
 
-#[cfg(all(feature = "software-decode", not(feature = "str0m-webrtc")))]
+#[cfg(feature = "software-decode")]
 #[test]
 fn native_webrtc_normal_incomplete_fragments_preserve_the_authenticated_chain() {
     let _serial = crate::engine::lock_engine_tests();
@@ -1735,7 +1714,7 @@ fn native_webrtc_normal_incomplete_fragments_preserve_the_authenticated_chain() 
     );
 }
 
-#[cfg(all(feature = "software-decode", not(feature = "str0m-webrtc")))]
+#[cfg(feature = "software-decode")]
 #[test]
 fn native_webrtc_fresh_decoded_keyframe_refills_recovery_for_the_next_known_gap() {
     let _serial = crate::engine::lock_engine_tests();
@@ -1777,7 +1756,7 @@ fn native_webrtc_fresh_decoded_keyframe_refills_recovery_for_the_next_known_gap(
     );
 }
 
-#[cfg(all(feature = "software-decode", not(feature = "str0m-webrtc")))]
+#[cfg(feature = "software-decode")]
 #[derive(Clone, Copy, Debug)]
 enum NativePartialGap {
     PlainSupersedesPartial,
@@ -1785,7 +1764,7 @@ enum NativePartialGap {
     NewFirstFragmentSupersedesPartial,
 }
 
-#[cfg(all(feature = "software-decode", not(feature = "str0m-webrtc")))]
+#[cfg(feature = "software-decode")]
 fn native_fragment_of(wire: &[u8], index: u16, final_chunk: bool, bytes: &[u8]) -> Vec<u8> {
     let mut fragment = Vec::with_capacity(11 + bytes.len());
     fragment.extend_from_slice(&lumina_transport::video_fragment::FRAGMENT_MAGIC);
@@ -1800,7 +1779,7 @@ fn native_fragment_of(wire: &[u8], index: u16, final_chunk: bool, bytes: &[u8]) 
     fragment
 }
 
-#[cfg(all(feature = "software-decode", not(feature = "str0m-webrtc")))]
+#[cfg(feature = "software-decode")]
 fn native_known_partial_gap(mode: NativePartialGap) {
     let _serial = crate::engine::lock_engine_tests();
     let packets = native_vp8_packets();
@@ -1888,25 +1867,25 @@ fn native_known_partial_gap(mode: NativePartialGap) {
     );
 }
 
-#[cfg(all(feature = "software-decode", not(feature = "str0m-webrtc")))]
+#[cfg(feature = "software-decode")]
 #[test]
 fn native_webrtc_abandoned_partial_withholds_dependents_and_recovers_exact_owner() {
     native_known_partial_gap(NativePartialGap::PlainSupersedesPartial);
 }
 
-#[cfg(all(feature = "software-decode", not(feature = "str0m-webrtc")))]
+#[cfg(feature = "software-decode")]
 #[test]
 fn native_webrtc_missing_middle_fragment_withholds_dependents_and_recovers_exact_owner() {
     native_known_partial_gap(NativePartialGap::MissingMiddleFragment);
 }
 
-#[cfg(all(feature = "software-decode", not(feature = "str0m-webrtc")))]
+#[cfg(feature = "software-decode")]
 #[test]
 fn native_webrtc_replaced_partial_withholds_dependents_and_recovers_exact_owner() {
     native_known_partial_gap(NativePartialGap::NewFirstFragmentSupersedesPartial);
 }
 
-#[cfg(all(feature = "software-decode", not(feature = "str0m-webrtc")))]
+#[cfg(feature = "software-decode")]
 #[test]
 fn native_webrtc_duplicate_first_after_continuation_preserves_authenticated_chain() {
     let _serial = crate::engine::lock_engine_tests();
@@ -1938,7 +1917,7 @@ fn native_webrtc_duplicate_first_after_continuation_preserves_authenticated_chai
     );
 }
 
-#[cfg(all(feature = "software-decode", not(feature = "str0m-webrtc")))]
+#[cfg(feature = "software-decode")]
 fn native_encoded_partial_gap_with_stale_keyframe(stale_keyframe_pts: u64) {
     let _serial = crate::engine::lock_engine_tests();
     assert!(stale_keyframe_pts <= 100);
@@ -2007,19 +1986,19 @@ fn native_encoded_partial_gap_with_stale_keyframe(stale_keyframe_pts: u64) {
     assert!(!unrelated_controls.contains(&lumina_core::control::MSG_REQUEST_KEYFRAME));
 }
 
-#[cfg(all(feature = "software-decode", not(feature = "str0m-webrtc")))]
+#[cfg(feature = "software-decode")]
 #[test]
 fn native_webrtc_encoded_stale_pts_keyframe_does_not_reopen_partial_gap() {
     native_encoded_partial_gap_with_stale_keyframe(99);
 }
 
-#[cfg(all(feature = "software-decode", not(feature = "str0m-webrtc")))]
+#[cfg(feature = "software-decode")]
 #[test]
 fn native_webrtc_encoded_equal_pts_keyframe_does_not_reopen_partial_gap() {
     native_encoded_partial_gap_with_stale_keyframe(100);
 }
 
-#[cfg(all(feature = "software-decode", not(feature = "str0m-webrtc")))]
+#[cfg(feature = "software-decode")]
 #[test]
 fn native_webrtc_encoded_timestamp_zero_bootstrap_is_admitted() {
     let _serial = crate::engine::lock_engine_tests();
@@ -2039,7 +2018,7 @@ fn native_webrtc_encoded_timestamp_zero_bootstrap_is_admitted() {
     assert!(!controls.contains(&lumina_core::control::MSG_REQUEST_KEYFRAME));
 }
 
-#[cfg(all(feature = "software-decode", not(feature = "str0m-webrtc")))]
+#[cfg(feature = "software-decode")]
 #[test]
 fn native_webrtc_mismatching_continuation_total_withholds_dependents_and_recovers_exact_owner() {
     let _serial = crate::engine::lock_engine_tests();
@@ -2094,7 +2073,7 @@ fn native_webrtc_mismatching_continuation_total_withholds_dependents_and_recover
     assert!(!unrelated_controls.contains(&lumina_core::control::MSG_REQUEST_KEYFRAME));
 }
 
-#[cfg(all(feature = "software-decode", not(feature = "str0m-webrtc")))]
+#[cfg(feature = "software-decode")]
 #[test]
 fn native_webrtc_retired_decoder_does_not_capture_replacement_callbacks_or_recovery() {
     let _serial = crate::engine::lock_engine_tests();

@@ -11,8 +11,6 @@ mod quic_diagnostics;
 pub mod relay;
 pub mod session_intent;
 pub mod source_budget;
-#[cfg(feature = "str0m-webrtc")]
-pub mod str0m_webrtc;
 pub mod tls;
 pub mod video_fragment;
 mod video_receipts;
@@ -34,8 +32,6 @@ pub use lumina_core::protocol::VideoPacket;
 pub use metrics::{StreamMetricsSampler, StreamMetricsSnapshot};
 pub use quic::{QuicClient, QuicConfig, QuicConnection, QuicServer, VideoStream};
 pub use relay::{RelayConfig, RelayConnector};
-#[cfg(feature = "str0m-webrtc")]
-pub use str0m_webrtc::{Str0mConfig, Str0mConnection};
 pub use tls::SelfSigned;
 #[cfg(feature = "webrtc")]
 pub use webrtc::{WebRtcConfig, WebRtcConnection};

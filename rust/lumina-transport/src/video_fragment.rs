@@ -1,6 +1,6 @@
 //! SCTP-sized fragmentation for oversized WebRTC video frames.
 //!
-//! Both WebRTC backends reject single data-channel sends above the negotiated
+//! The WebRTC transport rejects single data-channel sends above the negotiated
 //! SCTP max message size (64 KiB). Control messages hard-error at that bound
 //! (see [`crate::webrtc::MAX_SCTP_MESSAGE_SIZE`]); an encoded video frame —
 //! typically a large keyframe — must still reach the viewer, so the video
