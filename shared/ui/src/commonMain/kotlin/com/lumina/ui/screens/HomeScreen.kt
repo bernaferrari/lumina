@@ -518,15 +518,15 @@ fun HomeScreen(
                     LaunchedEffect(native, receivedAvailable, invitationAvailable) {
                         native.onHomeExtras(receivedAvailable, invitationAvailable)
                     }
+                    val toolbarActions = com.lumina.ui.navigation.HomeToolbarActions(
+                        add = { openAddComputer() },
+                        settings = onOpenSettings,
+                        receivedFiles = { receivedFilesOpen = true },
+                        invitation = { viewModel.openInvitationDialog() },
+                    )
+                    val currentToolbarActions by androidx.compose.runtime.rememberUpdatedState(toolbarActions)
                     LaunchedEffect(native) {
-                        native.homeCommands.collect { command ->
-                            when (command) {
-                                com.lumina.ui.navigation.HomeToolbarCommand.ADD -> openAddComputer()
-                                com.lumina.ui.navigation.HomeToolbarCommand.SETTINGS -> onOpenSettings()
-                                com.lumina.ui.navigation.HomeToolbarCommand.RECEIVED_FILES -> receivedFilesOpen = true
-                                com.lumina.ui.navigation.HomeToolbarCommand.INVITATION -> viewModel.openInvitationDialog()
-                            }
-                        }
+                        native.homeCommands.collect { command -> currentToolbarActions.handle(command) }
                     }
                 }
                 Scaffold(

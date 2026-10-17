@@ -61,16 +61,12 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
     val backStack = rememberNavBackStack(luminaNavSavedStateConfig, LuminaHomeRoute)
     // iOS 26: pages go to the system's stack; Compose keeps Home and the session.
     val native = LocalNativeNavigation.current
+    NativePageHandOff(backStack, native)
     if (native != null) {
-        LaunchedEffect(native) {
-            androidx.compose.runtime.snapshotFlow { backStack.toList() }.collect { stack ->
-                val pages = stack.filter(::isNativePage)
-                if (pages.isNotEmpty()) {
-                    pages.forEach(native.push)
-                    backStack.removeAll(pages)
-                }
-                native.onImmersiveChange(stack.any { it is LuminaSessionRoute })
-            }
+        // Pages pushed over Home show (and change) this Home's state, not a copy of their own.
+        DisposableEffect(native, homeViewModel) {
+            native.home.attach(homeViewModel)
+            onDispose { native.home.detach(homeViewModel) }
         }
     }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -228,6 +224,9 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
         homeViewModel.container.sideEffectFlow.collect { effect ->
             when (effect) {
                 is HomeSideEffect.NavigateToSession -> {
+                    // Pages share this model (Connect in saved computers): the session, and any
+                    // password it asks for, are drawn here at the root.
+                    native?.popToRoot()
                     requestSession(effect.hostId, effect.companionMode)
                 }
                 is HomeSideEffect.CopyConfigYaml -> {
@@ -238,6 +237,7 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
             }
         }
     }
+
     // After process death the back stack comes back with its session route, which would
     // open the session without this process's launch gate and credential preflight.
     // Drop such routes and ask for that computer again through the gate.
@@ -248,7 +248,6 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
         val last = restored.last()
         requestSession(last.hostId, last.companionMode)
     }
-
 
     LaunchedEffect(deepLinkHostId, deepLinkRevision) {
         val hostId = deepLinkHostId ?: return@LaunchedEffect
@@ -337,9 +336,9 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
                         viewModel = homeViewModel,
                     )
                 }
+                entry<LuminaSessionRoute>(metadata = sessionTransitionMetadata) { route ->
                     // Restored after process death: never connect before the gate runs again.
                     if (!route.admittedInThisProcess) return@entry
-                entry<LuminaSessionRoute>(metadata = sessionTransitionMetadata) { route ->
                     val overHome = establishedSession != route && !route.companionMode
                     Box(Modifier.fillMaxSize()) {
                         if (overHome) {

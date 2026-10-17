@@ -70,18 +70,21 @@ struct NativeNavigationRoot: View {
                 .toolbar {
                     ToolbarItemGroup(placement: .topBarTrailing) {
                         if navigator.showsReceivedFiles {
-                            Button("Received files", systemImage: "tray.and.arrow.down") { send("receivedFiles") }
+                            Button("Received files", systemImage: "tray.and.arrow.down") { send(.receivedFiles) }
                         }
                         if navigator.showsInvitation {
-                            Button("Invite a device", systemImage: "person.badge.plus") { send("invitation") }
+                            Button("Invite a device", systemImage: "person.badge.plus") { send(.invitation) }
                         }
-                        Button("Add computer", systemImage: "plus") { send("add") }
-                        Button("Settings", systemImage: "gearshape") { send("settings") }
+                        Button("Add computer", systemImage: "plus") { send(.add) }
+                        Button("Settings", systemImage: "gearshape") { send(.settings) }
                     }
                 }
                 .navigationDestination(for: LuminaNavigator.Page.self) { page in
+                    // Laid out below the navigation bar, so no page content can sit under the
+                    // Liquid Glass. The bottom stays edge to edge: Compose pads the home
+                    // indicator and the keyboard itself.
                     PageView(route: page.route, navigator: navigator)
-                        .ignoresSafeArea()
+                        .ignoresSafeArea(edges: .bottom)
                         .navigationTitle(MainViewControllerKt.pageTitle(route: page.route))
                         .toolbarTitleDisplayMode(.inline)
                 }
@@ -90,8 +93,9 @@ struct NativeNavigationRoot: View {
         .preferredColorScheme(navigator.dark.map { $0 ? .dark : .light })
     }
 
-    private func send(_ command: String) {
-        MainViewControllerKt.homeCommand(name: command)
+    /// Buttons are a Kotlin enum (HomeToolbarButton), so Swift can only send what Home handles.
+    private func send(_ button: HomeToolbarButton) {
+        MainViewControllerKt.homeCommand(button: button)
     }
 }
 
@@ -104,6 +108,7 @@ private struct HomeRoot: UIViewControllerRepresentable {
         MainViewControllerKt.NativeRootViewController(
             onPush: { route in navigator.push(route) },
             onPop: { navigator.pop() },
+            onPopToRoot: { navigator.path.removeAll() },
             onImmersive: { covered in navigator.immersive = covered.boolValue },
             onHomeExtras: { received, invitation in
                 navigator.showsReceivedFiles = received.boolValue
