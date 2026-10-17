@@ -1,7 +1,9 @@
 //! Authenticated key-exchange handshake for Lumina sessions.
 //!
-//! Wire flow over the control stream (length-prefixed JSON frames, before any
-//! normal control traffic):
+//! Wire flow over the control stream, before any normal control traffic. Each
+//! message is JSON carried in one plaintext `MSG_HANDSHAKE` (kind 18) control
+//! message (`lumina_transport::handshake`); [`encode_frame`]/[`decode_frame`]
+//! are a standalone length-prefixed encoding kept for tests and fuzzing:
 //!
 //! ```text
 //!   viewer                                    host
@@ -12,7 +14,7 @@
 //! ```
 //!
 //! Both sides then derive a [`SessionSecret`] from the X25519 ECDHE shared
-//! secret, the credential (device password / access code), and the transcript.
+//! secret, the private endpoint credential, and the transcript of both hellos.
 //! Because the credential is mixed into HKDF-Extract, a relaying MITM that does
 //! not know it cannot derive the keys nor forge an auth proof. After the
 //! handshake, every control/video/audio record is AEAD-sealed with per-stream

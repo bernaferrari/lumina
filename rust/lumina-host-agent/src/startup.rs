@@ -391,7 +391,6 @@ pub(crate) fn start_shared_video(
         let capture_display = display_index.clone();
         let capture_source = args.source;
         let capture_cursor = args.cursor_mode;
-        let camera_index = args.camera_index;
         let capture_fps = args.fps;
         let capture_state = sharing_state.clone();
         let supervision = sharing_state.clone();
@@ -404,7 +403,6 @@ pub(crate) fn start_shared_video(
                         capture_display,
                         capture_fps,
                         capture_source,
-                        camera_index,
                         capture_cursor,
                         capture_state,
                         capture,

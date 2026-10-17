@@ -299,9 +299,9 @@ pub(in crate::routes) async fn update_session_notes(
 /// `POST /v1/sessions/{id}/transfer` — hand the active session `{id}` off to
 /// another viewer device. Authenticated by the current viewer's session
 /// `token`. The current session stays alive; a fresh relay session is minted
-/// for the host so the host's pending-session poll surfaces the incoming
-/// handoff (`MSG_VIEWER_WAITING`). The target discovers the transfer via
-/// [`transfer_incoming`] and accepts/declines it.
+/// for the host and appears in the host's pending-session poll like any other
+/// connection. The target discovers the transfer via [`transfer_incoming`]
+/// and accepts/declines it.
 pub(in crate::routes) async fn transfer_session(
     State(state): State<AppState>,
     headers: HeaderMap,

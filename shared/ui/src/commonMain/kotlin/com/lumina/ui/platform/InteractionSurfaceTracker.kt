@@ -2,11 +2,10 @@ package com.lumina.ui.platform
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import com.lumina.domain.model.LuminaConfig
 import com.lumina.domain.repository.ConfigRepository
 import com.lumina.eventlog.InteractionLogger
+import com.lumina.ui.config.collectConfigAsState
 import org.koin.compose.koinInject
 
 /**
@@ -20,7 +19,7 @@ fun TrackInteractionSurface(
     logger: InteractionLogger = koinInject(),
     configRepository: ConfigRepository = koinInject(),
 ) {
-    val config by configRepository.observeConfig().collectAsState(initial = LuminaConfig())
+    val config by configRepository.collectConfigAsState()
     if (!config.features.developerMode) return
 
     DisposableEffect(surface, attrs) {

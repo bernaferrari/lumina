@@ -127,17 +127,7 @@ impl IncomingFileTransfers {
             None => incoming_directory()?,
         };
 
-        // Wire-controlled fields are never trusted to build the on-disk path.
-        // The filename keeps its valid UTF-8 basename. Transfer IDs keep their
-        // ASCII-only leaf reduction and only disambiguate default destinations.
-        // Neither wire-controlled field can supply a path separator or parent
-        // component; PathBuf::join alone would not neutralize traversal.
-        let safe_name = sanitize_file_name(&start.file_name);
-        let unique_name = if custom_dir {
-            safe_name
-        } else {
-            format!("{}_{}", sanitize_transfer_id(&start.transfer_id), safe_name)
-        };
+        let unique_name = incoming_leaf_name(start, custom_dir);
 
         // Defense in depth: a leaf name must never carry a root or parent component.
         if Path::new(&unique_name)
@@ -486,6 +476,24 @@ impl FileChunker {
             self.finished = true;
         }
         Ok(Some((offset, eof, &self.lookahead[..len])))
+    }
+}
+
+/// The on-disk leaf name an incoming transfer is created under.
+///
+/// Wire-controlled fields are never trusted to build the on-disk path.
+/// The filename keeps its valid UTF-8 basename. Transfer IDs keep their
+/// ASCII-only leaf reduction and only disambiguate default destinations.
+/// Neither wire-controlled field can supply a path separator or parent
+/// component; PathBuf::join alone would not neutralize traversal.
+/// Public (hidden) so rust/fuzz can check that invariant directly.
+#[doc(hidden)]
+pub fn incoming_leaf_name(start: &FileStartPayload, custom_dir: bool) -> String {
+    let safe_name = sanitize_file_name(&start.file_name);
+    if custom_dir {
+        safe_name
+    } else {
+        format!("{}_{}", sanitize_transfer_id(&start.transfer_id), safe_name)
     }
 }
 

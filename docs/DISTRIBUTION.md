@@ -189,7 +189,7 @@ losing the key without migrating the database invalidates encrypted relay
 credentials. Development installs that omit it create an owner-only
 `relay.key` sidecar next to the SQLite file.
 
-**Packaged default relay:** set `LUMINA_DEFAULT_RELAY_URL=https://relay.example.com` at app launch (`LuminaConfigDefaults` in domain). Dev `config/default.yaml` ships `relayUrl: http://127.0.0.1:8080` for local `docker compose` / `demo-relay`.
+**Packaged default relay:** set `LUMINA_DEFAULT_RELAY_URL=https://relay.example.com` at app launch (`LuminaConfigDefaults` in domain). Dev `config/default.yaml` ships `relayUrl: http://127.0.0.1:8080` for local `docker compose -f deploy/compose.yml` / `demo-relay`.
 
 For the independently paired local developer demo, see [Local relay demo](RELAY_DEMO.md).
 
@@ -221,7 +221,7 @@ retain the canonical normalized source version (`0.1.0` in the first example).
 Other desktop platforms use that canonical version for packaging too.
 
 The trimmed desktop Java runtime includes the modules reported by
-`./gradlew :app:desktop:suggestModules`, including `java.sql` for startup database
+`./gradlew :app:desktop:suggestRuntimeModules`, including `java.sql` for startup database
 initialization. Re-run that check when changing JVM dependencies; successful
 tests on a full developer JDK do not prove that the packaged runtime can launch.
 

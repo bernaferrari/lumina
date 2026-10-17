@@ -1,0 +1,6 @@
+target/
+artifacts/
+coverage/
+# libFuzzer grows corpora in place; only the named seeds are source.
+corpus/*/*
+!corpus/*/seed-*

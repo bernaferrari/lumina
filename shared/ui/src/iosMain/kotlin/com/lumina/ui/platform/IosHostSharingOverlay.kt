@@ -7,8 +7,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import com.lumina.domain.model.LuminaConfig
 import com.lumina.domain.repository.ConfigRepository
+import com.lumina.ui.config.collectConfigAsState
 import com.lumina.ui.viewmodel.HomeViewModel
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
@@ -18,7 +18,7 @@ fun IosHostSharingOverlay() {
     val configRepository: ConfigRepository = koinInject()
     val homeViewModel: HomeViewModel = koinInject()
     val homeState by homeViewModel.container.stateFlow.collectAsState()
-    val appConfig by configRepository.observeConfig().collectAsState(initial = LuminaConfig())
+    val appConfig by configRepository.collectConfigAsState()
     var relayUrlDraft by remember(appConfig.connectivity.relayUrl) {
         mutableStateOf(appConfig.connectivity.relayUrl.orEmpty())
     }

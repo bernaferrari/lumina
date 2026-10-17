@@ -12,7 +12,6 @@ members = [
     "lumina-vnc",
     "lumina-ffi",
     "lumina-host-agent",
-    "lumina-viewer",
     "lumina-web-gateway",
     "lumina-vnc-gateway",
     "lumina-rdp",
@@ -20,8 +19,18 @@ members = [
     "lumina-relay",
 ]
 
-# Standalone demos remain explicitly runnable without entering default product builds.
-# CI still uses --workspace to check their compatibility.
+# Product boundary. A plain `cargo build` / `cargo test` builds the shipping
+# product: the host agent, the native viewer engine (lumina-ffi), the relay and
+# the libraries they link. Members outside this list are optional or
+# experimental and must be requested explicitly (`-p <crate>`); CI always runs
+# with `--workspace` so they keep compiling and passing tests.
+#
+#   lumina-web-gateway, lumina-vnc-gateway  OPTIONAL  browser viewer bridges
+#
+# lumina-moq is EXPERIMENTAL (Media over QUIC). It is linked by the host agent
+# and lumina-ffi, so it compiles with the product, but it is only reachable
+# through the host's opt-in `--moq-relay` flag and the viewer's developer-mode
+# transport setting.
 default-members = [
     "lumina-core", "lumina-capture", "lumina-encode", "lumina-decode",
     "lumina-transport", "lumina-crypto", "lumina-discovery", "lumina-vnc",
@@ -113,3 +122,13 @@ incremental = false
 
 [profile.test.package."*"]
 debug = false
+
+# rav1e's rate control relies on wrapping arithmetic that debug overflow checks
+# turn into panics after a few seconds of real encoding (rate.rs, observed by
+# the e2e session loop). Release builds never enable overflow checks, so match
+# them here instead of letting dev/test hosts crash.
+[profile.dev.package.rav1e]
+overflow-checks = false
+
+[profile.test.package.rav1e]
+overflow-checks = false

@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -94,10 +93,10 @@ fun AddressBookScreen(onBack: () -> Unit, viewModel: HomeViewModel) {
         modifier = Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
             // The system draws the title and back button when it owns navigation; Add stays.
+            // Its page is laid out below the system bar, so the default insets apply as-is.
             val native = com.lumina.ui.navigation.LocalNativeNavigation.current != null
             TopAppBar(
                 title = { if (!native) Text(stringResource(Res.string.ux_manage_computers)) },
-                windowInsets = if (native) WindowInsets(0) else TopAppBarDefaults.windowInsets,
                 navigationIcon = {
                     if (!native) {
                         IconButton(onClick = onBack) {

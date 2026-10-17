@@ -910,10 +910,11 @@ async fn handle_control_message<T: ControlTransport>(
         },
         MSG_FILE_ACK | MSG_DISPLAY_LIST | MSG_DIR_LIST => {}
         MSG_CHAT => match message.parse_chat() {
+            // Chat is free text (people paste secrets); log only its size.
             Ok(chat) => info!(
-                "chat from {}: {}",
+                "chat from {}: {} chars",
                 if chat.from_host { "host" } else { "viewer" },
-                chat.text
+                chat.text.chars().count()
             ),
             Err(error) => warn!("invalid chat payload: {error}"),
         },
@@ -995,16 +996,17 @@ async fn handle_control_message<T: ControlTransport>(
         }
         MSG_SESSION_TRANSFER => match message.parse_session_transfer() {
             Ok(payload) => {
+                // The handoff note is free text; it is not logged.
                 info!(
-                    "session transfer initiated: {} → {} (transfer {}){}",
+                    "session transfer initiated: {} → {} (transfer {}{})",
                     payload.from_device,
                     payload.to_device,
                     payload.transfer_id,
-                    payload
-                        .message
-                        .as_deref()
-                        .map(|m| format!(" — {m}"))
-                        .unwrap_or_default()
+                    if payload.message.is_some() {
+                        ", with note"
+                    } else {
+                        ""
+                    }
                 );
                 audit::record_session_transfer(
                     session_id,

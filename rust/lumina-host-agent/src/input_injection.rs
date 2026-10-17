@@ -18,6 +18,8 @@ pub(crate) use owner::InputCleanup;
 use owner::*;
 #[cfg(test)]
 mod ownership_cleanup_tests;
+#[cfg(feature = "e2e-test-hooks")]
+mod recording;
 #[cfg(target_os = "linux")]
 mod uinput;
 

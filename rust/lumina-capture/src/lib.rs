@@ -15,8 +15,8 @@ pub mod pipeline;
 pub mod scale;
 pub mod shared_diff;
 
-#[cfg(feature = "camera")]
-pub use backend::{CameraBackend, CameraConfig};
+#[cfg(feature = "test-pattern")]
+pub use backend::{TestPattern, TestPatternBackend};
 pub use diff::{dirty_regions, DirtyRect, FrameDiffer, TileGrid, TILE_SIZE};
 pub use displays::list_displays;
 #[cfg(all(feature = "sck", target_os = "macos"))]

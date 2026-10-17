@@ -21,7 +21,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -57,21 +56,17 @@ import org.koin.compose.koinInject
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, homeViewModel: HomeViewModel = koinInject()) {
-    var homeResumeToken by remember { mutableIntStateOf(0) }
+    val homeResume = remember { HomeResumeSignal() }
     var requestedSessionExit by remember { mutableStateOf<LuminaSessionRoute?>(null) }
     val backStack = rememberNavBackStack(luminaNavSavedStateConfig, LuminaHomeRoute)
     // iOS 26: pages go to the system's stack; Compose keeps Home and the session.
     val native = LocalNativeNavigation.current
+    NativePageHandOff(backStack, native)
     if (native != null) {
-        LaunchedEffect(native) {
-            androidx.compose.runtime.snapshotFlow { backStack.toList() }.collect { stack ->
-                val pages = stack.filter(::isNativePage)
-                if (pages.isNotEmpty()) {
-                    pages.forEach(native.push)
-                    backStack.removeAll(pages)
-                }
-                native.onImmersiveChange(stack.any { it is LuminaSessionRoute })
-            }
+        // Pages pushed over Home show (and change) this Home's state, not a copy of their own.
+        DisposableEffect(native, homeViewModel) {
+            native.home.attach(homeViewModel)
+            onDispose { native.home.detach(homeViewModel) }
         }
     }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -192,7 +187,7 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
     /** Per-route bookkeeping for anything leaving the back stack. */
     fun onRoutePopped(route: Any?) {
         if (LuminaNavigationPolicy.returnsFromSession(route)) {
-            homeResumeToken++
+            homeResume.raise()
             val hostId = (route as? LuminaSessionRoute)?.hostId
             if (hostId != null && launchCredential?.hostId == hostId) launchCredential = null
         }
@@ -229,6 +224,9 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
         homeViewModel.container.sideEffectFlow.collect { effect ->
             when (effect) {
                 is HomeSideEffect.NavigateToSession -> {
+                    // Pages share this model (Connect in saved computers): the session, and any
+                    // password it asks for, are drawn here at the root.
+                    native?.popToRoot()
                     requestSession(effect.hostId, effect.companionMode)
                 }
                 is HomeSideEffect.CopyConfigYaml -> {
@@ -238,6 +236,17 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
                 is HomeSideEffect.ShowMessage -> snackbarScope.launch { snackbarHostState.showSnackbar(effect.message) }
             }
         }
+    }
+
+    // After process death the back stack comes back with its session route, which would
+    // open the session without this process's launch gate and credential preflight.
+    // Drop such routes and ask for that computer again through the gate.
+    LaunchedEffect(Unit) {
+        val restored = unadmittedSessionRoutes(backStack)
+        if (restored.isEmpty()) return@LaunchedEffect
+        backStack.removeAll(restored)
+        val last = restored.last()
+        requestSession(last.hostId, last.companionMode)
     }
 
     LaunchedEffect(deepLinkHostId, deepLinkRevision) {
@@ -291,7 +300,7 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
                 entry<LuminaHomeRoute> {
                     HomeScreen(
                         onOpenSettings = { backStack.add(LuminaSettingsRoute) },
-                        homeResumeToken = homeResumeToken,
+                        resumeSignal = homeResume,
                         onShowMessage = { message ->
                             snackbarHostState.currentSnackbarData?.dismiss()
                             snackbarHostState.showSnackbar(message)
@@ -328,14 +337,14 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
                     )
                 }
                 entry<LuminaSessionRoute>(metadata = sessionTransitionMetadata) { route ->
+                    // Restored after process death: never connect before the gate runs again.
+                    if (!route.admittedInThisProcess) return@entry
                     val overHome = establishedSession != route && !route.companionMode
                     Box(Modifier.fillMaxSize()) {
                         if (overHome) {
-                            // The same home, still visible behind the connection dialog.
-                            HomeScreen(
-                                homeResumeToken = homeResumeToken,
-                                viewModel = homeViewModel,
-                            )
+                            // The same home, still visible behind the connection dialog. It
+                            // never handles a resume: that would reset Home mid-connect.
+                            HomeScreen(viewModel = homeViewModel)
                         }
                         SessionScreen(
                             hostId = route.hostId,

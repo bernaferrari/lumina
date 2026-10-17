@@ -5,6 +5,7 @@ import com.lumina.domain.model.ConnectionProfile
 import com.lumina.domain.model.LuminaConfig
 import com.lumina.domain.model.TransportPreference
 import com.lumina.domain.model.TransportType
+import com.lumina.domain.model.availableIn
 import com.lumina.domain.model.forRelaySession
 import com.lumina.domain.model.toTransportType
 
@@ -13,7 +14,8 @@ import com.lumina.domain.model.toTransportType
  */
 object SessionTransportPolicy {
     fun effectivePreference(config: LuminaConfig, profile: ConnectionProfile): TransportPreference =
-        profile.preferredTransportOverride ?: config.app.transportPreference
+        (profile.preferredTransportOverride ?: config.app.transportPreference)
+            .availableIn(config.features.developerMode)
 
     fun clientTransportType(config: LuminaConfig, profile: ConnectionProfile): TransportType =
         effectivePreference(config, profile).toTransportType()

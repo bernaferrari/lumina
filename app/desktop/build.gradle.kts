@@ -138,7 +138,7 @@ compose.desktop {
         jvmArgs += listOf("-Dapple.awt.enableTemplateImages=true")
 
         nativeDistributions {
-            // Full runtime classpath, verified by :app:desktop:suggestModules.
+            // Full runtime classpath, verified by :app:desktop:suggestRuntimeModules.
             // JDBC is required at startup; native/reflection libraries also use
             // instrumentation, management, authentication, and Unsafe APIs.
             modules("java.instrument", "java.management", "java.sql", "jdk.security.auth", "jdk.unsupported")

@@ -10,8 +10,6 @@ mod latest;
 mod linux;
 #[cfg(any(target_os = "linux", test))]
 pub(crate) mod linux_session;
-#[cfg(all(target_os = "linux", feature = "xdamage"))]
-mod linux_xdamage;
 #[cfg(any(target_os = "linux", test))]
 pub(crate) mod output_identity;
 #[cfg(all(target_os = "linux", not(target_os = "android")))]
@@ -24,8 +22,8 @@ mod wlr_shm;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod scrap;
 
-#[cfg(feature = "camera")]
-pub mod camera;
+#[cfg(feature = "test-pattern")]
+pub mod test_pattern;
 
 #[cfg(any(target_os = "android", target_os = "ios"))]
 use lumina_core::error::LuminaError;
@@ -68,8 +66,8 @@ pub trait CaptureBackend {
     }
 }
 
-#[cfg(feature = "camera")]
-pub use camera::{CameraBackend, CameraConfig};
+#[cfg(feature = "test-pattern")]
+pub use test_pattern::{TestPattern, TestPatternBackend};
 
 pub fn create(config: &CaptureConfig) -> Result<Box<dyn CaptureBackend>> {
     #[cfg(any(target_os = "android", target_os = "ios"))]

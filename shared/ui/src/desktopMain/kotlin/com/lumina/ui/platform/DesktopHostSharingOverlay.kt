@@ -12,8 +12,8 @@ import androidx.compose.ui.platform.LocalUriHandler
 import com.lumina.connectivity.tailscale.TailscaleProbe
 import com.lumina.connectivity.tailscale.TailscaleSetupState
 import com.lumina.connectivity.tailscale.TailscaleStatus
-import com.lumina.domain.model.LuminaConfig
 import com.lumina.domain.repository.ConfigRepository
+import com.lumina.ui.config.collectConfigAsState
 import com.lumina.ui.viewmodel.HomeViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -26,7 +26,7 @@ fun DesktopHostSharingOverlay() {
     val homeViewModel: HomeViewModel = koinInject()
     val tailscaleProbe: TailscaleProbe = koinInject()
     val homeState by homeViewModel.container.stateFlow.collectAsState()
-    val appConfig by configRepository.observeConfig().collectAsState(initial = LuminaConfig())
+    val appConfig by configRepository.collectConfigAsState()
     val visible by DesktopHostSharingUi.showOnboarding.collectAsState()
     val sharingPort by DesktopHostLauncher.current.port.collectAsState()
     val running by DesktopHostLauncher.current.isRunning.collectAsState()

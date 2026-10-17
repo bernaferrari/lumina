@@ -29,10 +29,8 @@ pub(crate) fn is_wayland_session() -> bool {
 }
 
 /// Use direct screencopy on Hyprland. Generic Wayland uses the portal backend;
-/// X11 tries XDamage when enabled, then xcap's X11 recorder.
-///
-/// XDamage is preferred on X11 because the X server tracks changed regions for
-/// free; Wayland portals do not expose damage, so the xcap path is used there.
+/// X11 uses xcap's recorder, with dirty regions found by the software tile
+/// diff in [`crate::diff`].
 pub fn create(config: &CaptureConfig) -> Result<Box<dyn CaptureBackend>> {
     if super::linux_session::is_hyprland_session() {
         info!("Linux capture via direct wlroots screencopy (Hyprland)");
@@ -45,18 +43,6 @@ pub fn create(config: &CaptureConfig) -> Result<Box<dyn CaptureBackend>> {
     if is_wayland_session() {
         return super::wayland_portal::WaylandPortalBackend::new(config)
             .map(|backend| Box::new(backend) as Box<dyn CaptureBackend>);
-    }
-    #[cfg(feature = "xdamage")]
-    {
-        match super::linux_xdamage::XDamageBackend::new(config) {
-            Ok(backend) => {
-                info!("Linux capture via XDamage (X11 dirty-region tracking)");
-                return Ok(Box::new(backend));
-            }
-            Err(error) => {
-                tracing::debug!("XDamage backend unavailable ({error}); trying xcap");
-            }
-        }
     }
     LinuxBackend::new(config).map(|backend| Box::new(backend) as Box<dyn CaptureBackend>)
 }

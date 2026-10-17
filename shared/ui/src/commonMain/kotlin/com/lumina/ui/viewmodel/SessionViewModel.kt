@@ -145,7 +145,7 @@ class SessionViewModel(
      * engine snapshot is captured but before engine/media teardown runs, so that
      * blocking work must live outside the cancelled tree.
      */
-    private val teardownScope = CoroutineScope(SupervisorJob(parentScope.coroutineContext[Job]) + Dispatchers.Default)
+    private val teardownScope = TeardownLane(parentScope.coroutineContext[Job])
     override val container: OrbitContainer<SessionUiState, SessionUiState, SessionSideEffect> =
         scope.orbitContainer(SessionUiState())
 
@@ -2423,7 +2423,7 @@ class SessionViewModel(
                     }.join()
                     true
                 } == true
-            if (!captured) println("engine teardown snapshot timed out")
+            if (!captured) interactionLogger.lifecycle("session.teardown_snapshot_timeout")
             lifecycleJob.cancel()
             stoppedRecording?.let { runCatching { sessionMedia.exportRecording(it) } }
             runCatching { snapshot?.stopAudio() }
@@ -3275,6 +3275,14 @@ class SessionViewModel(
         deliverLiteralInput(listOf(SunshineInputEvent.Scroll(deltaX, deltaY)))
     }
 
+    /**
+     * Pinch-zoom camera side-channel, mirroring [frameFlow]: it changes on every
+     * pointer event of a pinch, so only the video canvas (and overlays aligned to
+     * it) observe it, never the whole session screen through [SessionUiState].
+     */
+    val viewportTransformFlow: StateFlow<com.lumina.ui.viewmodel.session.SessionViewportTransform>
+        get() = viewportController.transform
+
     fun updateViewportTransform(zoom: Float, panX: Float, panY: Float) = viewportController.updateViewportTransform(zoom, panX, panY)
 
     fun resetViewportTransform() = viewportController.resetViewportTransform()
@@ -3488,5 +3496,18 @@ class SessionViewModel(
         (transfer.receivedFileToken ?: transfer.receivedFolderToken)?.let { token ->
             receivedFilesHistory.dismiss(token)
         }
+    }
+}
+
+/**
+ * Work that must finish outside a session's cancelled tree. Every launch gets its
+ * own [SupervisorJob] under the app scope that completes with that work, so a
+ * closed session leaves no Job attached to the app scope (one long-lived lane Job
+ * per session used to stay there forever).
+ */
+internal class TeardownLane(private val parent: Job?) {
+    fun launch(block: suspend CoroutineScope.() -> Unit): Job {
+        val owner = SupervisorJob(parent)
+        return CoroutineScope(owner + Dispatchers.Default).launch(block = block).also { owner.complete() }
     }
 }

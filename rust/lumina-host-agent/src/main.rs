@@ -23,6 +23,8 @@ mod direct_session;
 mod direct_viewers;
 mod display_selection;
 mod doctor;
+#[cfg(feature = "e2e-test-hooks")]
+mod e2e_hooks;
 mod encode_loop;
 mod encoder_runtime;
 mod frame_analysis;
@@ -126,6 +128,8 @@ async fn main() -> anyhow::Result<()> {
     // Before any listener exists: remote file operations must never reach
     // this host's own identity, trust store, or credential files.
     private_paths::protect(&args);
+    #[cfg(feature = "e2e-test-hooks")]
+    e2e_hooks::configure(&args);
     if startup::run_preflight_commands(&mut args)? {
         return Ok(());
     }

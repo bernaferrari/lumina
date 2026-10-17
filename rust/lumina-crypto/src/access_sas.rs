@@ -117,7 +117,9 @@ pub fn to_hex(bytes: &[u8]) -> String {
 
 /// Exactly 64 hex digits, or nothing.
 pub fn from_hex32(text: &str) -> Option<[u8; 32]> {
-    if text.len() != 64 || !text.is_ascii() {
+    // `from_str_radix` alone also takes a sign ("+f"), which would give one value
+    // several wire spellings; only hex digits are hex.
+    if text.len() != 64 || !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return None;
     }
     let mut out = [0u8; 32];
@@ -280,6 +282,21 @@ mod tests {
             assert_eq!(host_code, vector.code);
             assert_eq!(format_security_code(&host_code), vector.formatted);
         }
+    }
+
+    #[test]
+    fn hex_values_have_one_spelling() {
+        // Found by rust/fuzz access-request: a sign inside a digit pair parsed.
+        let canonical = "50b042bbd2f770a4d8ace29e02e13d4080a33ea11b95dd1f2309d045e0e98af4";
+        let signed = "50b042bbd2f770a4d8ace29e02e13d4080a33ea11b95dd1f23+9d045e0e98af4";
+        assert!(from_hex32(canonical).is_some());
+        assert_eq!(from_hex32(signed), None);
+        assert_eq!(from_hex32(&"+f".repeat(32)), None);
+        assert_eq!(from_hex32(&"-0".repeat(32)), None);
+        assert_eq!(
+            to_hex(&from_hex32(&canonical.to_uppercase()).unwrap()),
+            canonical
+        );
     }
 
     #[test]

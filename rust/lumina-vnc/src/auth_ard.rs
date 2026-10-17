@@ -5,7 +5,7 @@ use des::Des;
 
 use lumina_core::error::{LuminaError, Result};
 
-use crate::protocol::{read_u32_be, write_u32_be};
+use crate::protocol::read_u32_be;
 
 pub const SECURITY_ARD: u8 = 30;
 
@@ -40,8 +40,8 @@ pub fn authenticate_ard(
     let client_public = mod_pow_u128(bytes_to_be_u128(&client_private), generator as u128);
 
     let mut request = Vec::with_capacity(8 + key_bytes);
-    write_u32_be(&mut request, generator);
-    write_u32_be(&mut request, key_length);
+    request.extend_from_slice(&generator.to_be_bytes());
+    request.extend_from_slice(&key_length.to_be_bytes());
     request.extend_from_slice(&u128_to_be_bytes(client_public)[16 - key_bytes..]);
     stream
         .write_all(&request)
@@ -92,7 +92,7 @@ fn send_encrypted_credential(
         encrypted.extend_from_slice(block.as_slice());
     }
     let mut msg = Vec::with_capacity(4 + encrypted.len());
-    write_u32_be(&mut msg, encrypted.len() as u32);
+    msg.extend_from_slice(&(encrypted.len() as u32).to_be_bytes());
     msg.extend_from_slice(&encrypted);
     stream
         .write_all(&msg)
@@ -277,6 +277,52 @@ mod tests {
 
     fn prime() -> u128 {
         bytes_to_be_u128(&DH_PRIME)
+    }
+
+    /// Scripted server half of a stream; records what the client sends.
+    struct Script {
+        server: std::io::Cursor<Vec<u8>>,
+        client: Vec<u8>,
+    }
+
+    impl Read for Script {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            self.server.read(buf)
+        }
+    }
+
+    impl Write for Script {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.client.extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn ard_exchange_writes_length_prefixed_messages_without_panicking() {
+        // Found by rust/fuzz vnc-rfb: the request and credential headers were
+        // written into empty Vecs through the fixed-width slice helper, which
+        // panicked on every ARD attempt.
+        let mut server = vec![0, 0, 0, 0];
+        server.extend_from_slice(&[0x5a; 16]);
+        server.extend_from_slice(&[0, 0, 0, 0]);
+        let mut stream = Script {
+            server: std::io::Cursor::new(server),
+            client: Vec::new(),
+        };
+        authenticate_ard(&mut stream, "user", "password").unwrap();
+        let sent = stream.client;
+        assert_eq!(read_u32_be(&sent, 0), 2, "generator");
+        assert_eq!(read_u32_be(&sent, 4), 128, "key length");
+        let username = 8 + 16;
+        assert_eq!(read_u32_be(&sent, username), 8);
+        let password = username + 4 + 8;
+        assert_eq!(read_u32_be(&sent, password), 8);
+        assert_eq!(sent.len(), password + 4 + 8);
     }
 
     #[test]

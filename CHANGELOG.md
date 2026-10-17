@@ -11,6 +11,37 @@ published or that a release gate passed; see the
 
 ## [Unreleased]
 
+### Added
+
+- [docs/PROTOCOL.md](docs/PROTOCOL.md): the wire protocol and security design as
+  implemented (identities and pinning, invitations, ask-to-connect, the
+  authenticated handshake, records, channels, relay, at-rest storage, file
+  policy, limits and the threat model), written for outside review.
+- CI runs a headless end-to-end session against the real host agent and the
+  native viewer engine: pair, connect, decode the host's picture, deliver input
+  to the host, disconnect and reconnect.
+- CI fuzzes every parser of untrusted bytes (`rust/fuzz`).
+
+### Changed
+
+- A plain `cargo build` in `rust/` builds only the shipping product. The browser
+  gateways are optional and the MoQ transport is labelled experimental.
+- With developer mode off, a MoQ transport choice stored earlier is ignored and
+  the connection negotiates as Auto.
+
+### Removed
+
+- The standalone `lumina-viewer` demo, and the camera (`--source camera`) and
+  XDamage capture backends, which were never implemented.
+
+### Fixed
+
+- The apps import pairings that grant theme, system or tunnel access.
+- Connecting to a VNC server that offers macOS login no longer crashes.
+- Ask-to-connect accepts only one spelling of each hex value.
+- Chat messages, handoff notes, typed text, smart-card and printer requests and
+  TURN credentials no longer appear in logs.
+
 ## [0.1.1] - Unreleased
 
 The first public release: an Omarchy (Hyprland) sharing host and native viewers.

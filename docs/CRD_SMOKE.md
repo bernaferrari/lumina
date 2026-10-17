@@ -21,7 +21,7 @@ Steps from [`docs/design/crd-parity.md`](design/crd-parity.md#manual-acceptance-
 | 7 | **MOQ (LAN):** relay on 4443, `./scripts/moq-smoke.sh`, viewer transport MOQ | | | not yet executed | |
 | 8 | **Gateway FS:** `./scripts/gateway-fs-smoke.sh` or `./scripts/demo-web.sh` | | | not yet executed | |
 
-**Row 7 template:** relay `make moq-relay`, host `make moq-smoke`, viewer Settings→MOQ, LAN IP:4433. Pass = video + pointer/keyboard.
+**Row 7 template (experimental MoQ):** relay `docker compose -f deploy/compose.yml --profile moq up -d --build moq-relay`, host `WITH_RELAY=0 ./scripts/moq-smoke.sh`, viewer Settings→Network→MoQ (developer mode only), LAN IP:4433. Pass = video + pointer/keyboard.
 
 **Environment template:** relay URL, TURN on/off, host OS, viewer OS, network path.
 

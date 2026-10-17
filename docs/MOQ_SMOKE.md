@@ -1,5 +1,7 @@
 # MoQT LAN smoke
 
+MoQ is experimental. The host publishes over MoQ only with an explicit `--moq-relay`, and the viewer offers the MoQ transport only in developer mode.
+
 Media over QUIC uses [cloudflare/moq-rs](https://github.com/cloudflare/moq-rs) (`moq-transport` + `moq-native-ietf`). Lumina carries encoded video as `VideoPacket` on namespace `lumina` / track `video`.
 
 ## Architecture (LAN)
@@ -24,7 +26,7 @@ make moq-smoke
 # or: WITH_RELAY=0 ./scripts/moq-smoke.sh   # if relay already running
 
 # Terminal 3 — desktop viewer
-# Settings → Transport → MOQ
+# Enable developer mode, then Settings → Network → MoQ
 # Connect to host LAN IP:4433 (same cert trust as QUIC)
 ```
 
