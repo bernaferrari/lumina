@@ -4,9 +4,16 @@ fn icon_requests_are_denied_before_catalog_access_without_view_permission() {
         "request_id":"icons-no-view", "action":{"type":"assets", "target":"[\"/etc/passwd\"]"}
     }))
     .unwrap();
-    let denied = super::CompanionPermissions::from_scopes(
-        false, false, false, false, false, false, false, false,
-    );
+    let denied = super::CompanionPermissions {
+        view: false,
+        input: false,
+        clipboard: false,
+        files: false,
+        app_launch: false,
+        theme: false,
+        system: false,
+        admin: false,
+    };
     let host = super::CompanionPermissions::new(false, false);
     let response = super::handle_sync(
         &request,
@@ -548,8 +555,11 @@ fn denies_viewing_before_snapshot_dispatch() {
                 known_catalog_revision: None,
             },
         },
-        CompanionPermissions::from_scopes(false, true, true, true, true, true, true, true),
-        CompanionPermissions::from_scopes(true, true, true, true, true, true, true, true),
+        CompanionPermissions {
+            view: false,
+            ..ALL_PERMISSIONS
+        },
+        ALL_PERMISSIONS,
         &mut input,
     );
     assert_eq!(
@@ -576,8 +586,11 @@ fn denies_theme_before_target_validation_without_theme_scope() {
                 known_catalog_revision: None,
             },
         },
-        CompanionPermissions::from_scopes(true, true, true, true, true, false, true, true),
-        CompanionPermissions::from_scopes(true, true, true, true, true, true, true, true),
+        CompanionPermissions {
+            theme: false,
+            ..ALL_PERMISSIONS
+        },
+        ALL_PERMISSIONS,
         &mut input,
     );
     assert_eq!(
@@ -768,3 +781,15 @@ fn companion_worker_failure_returns_typed_input_failure() {
         })
     );
 }
+
+/// Every companion permission granted; tests withhold single bits from it.
+const ALL_PERMISSIONS: CompanionPermissions = CompanionPermissions {
+    view: true,
+    input: true,
+    clipboard: true,
+    files: true,
+    app_launch: true,
+    theme: true,
+    system: true,
+    admin: true,
+};

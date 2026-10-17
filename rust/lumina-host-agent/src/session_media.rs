@@ -252,26 +252,8 @@ async fn dispatch_companion(
     let replay_request = request.clone();
     let (mut response, restored_input) = crate::companion::handle(
         request,
-        crate::companion::CompanionPermissions::from_scopes(
-            permissions.view,
-            permissions.input,
-            permissions.clipboard,
-            permissions.files,
-            permissions.app_launch,
-            permissions.theme,
-            permissions.system,
-            permissions.admin,
-        ),
-        crate::companion::CompanionPermissions::from_scopes(
-            host_policy.view,
-            host_policy.input,
-            host_policy.clipboard,
-            host_policy.files,
-            host_policy.app_launch,
-            host_policy.theme,
-            host_policy.system,
-            host_policy.admin,
-        ),
+        crate::companion::CompanionPermissions::from_host(&permissions),
+        crate::companion::CompanionPermissions::from_host(&host_policy),
         std::mem::replace(input, InputInjector::new_for_session(session_id)),
         crate::encoder_runtime::for_session(session_id),
     )

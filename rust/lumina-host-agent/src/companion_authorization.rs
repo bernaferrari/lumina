@@ -19,7 +19,7 @@ pub(crate) struct CompanionPermissions {
 }
 
 impl CompanionPermissions {
-    /// Minimal permission fixture. Production sessions use `from_scopes`,
+    /// Minimal permission fixture. Production sessions use `from_host`,
     /// which starts newly privileged permissions disabled.
     #[cfg(test)]
     pub(crate) const fn new(input: bool, clipboard: bool) -> Self {
@@ -35,27 +35,17 @@ impl CompanionPermissions {
         }
     }
 
-    // This adapter spells out the independent permission bits from the wire contract.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) const fn from_scopes(
-        view: bool,
-        input: bool,
-        clipboard: bool,
-        files: bool,
-        app_launch: bool,
-        theme: bool,
-        system: bool,
-        admin: bool,
-    ) -> Self {
+    /// The companion view of a session's (or the host's) permission bits.
+    pub(crate) const fn from_host(permissions: &crate::control::HostPermissions) -> Self {
         Self {
-            view,
-            input,
-            clipboard,
-            files,
-            app_launch,
-            theme,
-            system,
-            admin,
+            view: permissions.view,
+            input: permissions.input,
+            clipboard: permissions.clipboard,
+            files: permissions.files,
+            app_launch: permissions.app_launch,
+            theme: permissions.theme,
+            system: permissions.system,
+            admin: permissions.admin,
         }
     }
 }
