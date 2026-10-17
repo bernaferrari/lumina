@@ -7,8 +7,7 @@ object CredentialRecovery {
     @Volatile
     private var instance: CredentialRecoveryNotice? = null
 
-    fun notice(context: Context): CredentialRecoveryNotice =
-        instance ?: synchronized(this) {
-            instance ?: CredentialRecoveryNotice.inDirectory(context.applicationContext.filesDir).also { instance = it }
-        }
+    fun notice(context: Context): CredentialRecoveryNotice = instance ?: synchronized(this) {
+        instance ?: CredentialRecoveryNotice.inDirectory(context.applicationContext.filesDir).also { instance = it }
+    }
 }

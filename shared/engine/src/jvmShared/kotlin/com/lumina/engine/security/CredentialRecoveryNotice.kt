@@ -13,9 +13,7 @@ import java.io.File
  * then fail authentication and disappear from the saved list. A marker file records that this
  * happened so the explanation survives process death, and stays pending until acknowledged.
  */
-class CredentialRecoveryNotice internal constructor(
-    private val marker: File,
-) {
+class CredentialRecoveryNotice internal constructor(private val marker: File) {
     private val state = MutableStateFlow(marker.isFile)
 
     /** True while the user has not yet been told that saved computers need pairing again. */

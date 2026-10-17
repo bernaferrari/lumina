@@ -14,10 +14,7 @@ koinCompiler {
  * secret lives in the repository. Without a keystore the release APK is left unsigned, unless
  * `lumina.android.signing.debugFallback=true` asks for debug signing to install an R8 build locally.
  */
-fun releaseSigning(
-    property: String,
-    environment: String,
-): String? =
+fun releaseSigning(property: String, environment: String): String? =
     providers.gradleProperty("lumina.android.signing.$property").orNull?.takeIf { it.isNotBlank() }
         ?: providers.environmentVariable(environment).orNull?.takeIf { it.isNotBlank() }
 

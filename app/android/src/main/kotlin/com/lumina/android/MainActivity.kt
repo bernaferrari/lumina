@@ -25,8 +25,8 @@ import com.lumina.ui.platform.initClipboardContext
 import com.lumina.ui.platform.initHostPreviewContext
 import com.lumina.ui.platform.initLuminaConfigStorage
 import com.lumina.ui.security.bindBiometricActivity
-import org.koin.android.ext.koin.androidContext
 import kotlinx.coroutines.launch
+import org.koin.android.ext.koin.androidContext
 import org.koin.core.context.GlobalContext
 
 class MainActivity : FragmentActivity() {
