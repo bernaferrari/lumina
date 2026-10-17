@@ -11,8 +11,10 @@ scrap-backend = []
 sck = ["dep:screencapturekit", "dep:parking_lot"]
 sck-audio = ["dep:screencapturekit", "dep:anyhow"]
 dxgi = []
-camera = []
-xdamage = []
+## Deterministic synthetic frames for end-to-end tests (no display needed).
+## Never enabled by shipping builds; see lumina-host-agent's e2e-test-hooks.
+test-pattern = []
+
 [dependencies]
 lumina-core = { path = "../lumina-core" }
 serde = { workspace = true }

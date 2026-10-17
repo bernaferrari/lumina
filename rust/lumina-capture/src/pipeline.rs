@@ -46,9 +46,9 @@ impl CapturePipeline {
         })
     }
 
-    /// Build a pipeline around an already-constructed backend (e.g. the camera
-    /// source), instead of the platform screen backend selected by
-    /// [`backend::create`](crate::backend::create).
+    /// Build a pipeline around an already-constructed backend (e.g. the
+    /// synthetic test pattern), instead of the platform screen backend
+    /// selected by [`backend::create`](crate::backend::create).
     pub fn with_backend(backend: Box<dyn CaptureBackend>) -> Self {
         Self {
             backend,

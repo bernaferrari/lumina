@@ -122,3 +122,13 @@ incremental = false
 
 [profile.test.package."*"]
 debug = false
+
+# rav1e's rate control relies on wrapping arithmetic that debug overflow checks
+# turn into panics after a few seconds of real encoding (rate.rs, observed by
+# the e2e session loop). Release builds never enable overflow checks, so match
+# them here instead of letting dev/test hosts crash.
+[profile.dev.package.rav1e]
+overflow-checks = false
+
+[profile.test.package.rav1e]
+overflow-checks = false

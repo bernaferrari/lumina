@@ -21,6 +21,8 @@ mod device_activity;
 mod direct_viewers;
 mod display_selection;
 mod doctor;
+#[cfg(feature = "e2e-test-hooks")]
+mod e2e_hooks;
 mod encoder_runtime;
 mod frame_analysis;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -60,7 +62,7 @@ use ipnet::IpNet;
 use lumina_capture::pipeline::{CaptureConfig, CapturePipeline};
 #[cfg(test)]
 use lumina_capture::FrameDiffer;
-use lumina_capture::{downscale_cpu_frame, CameraBackend, CameraConfig, CapturedFrame, DirtyRect};
+use lumina_capture::{downscale_cpu_frame, CapturedFrame, DirtyRect};
 use lumina_core::capabilities::VideoCodec;
 use lumina_core::file_transfer::set_incoming_directory;
 use lumina_core::protocol::VideoPacket;
@@ -876,6 +878,8 @@ async fn main() -> anyhow::Result<()> {
     // Before any listener exists: remote file operations must never reach
     // this host's own identity, trust store, or credential files.
     private_paths::protect(&args);
+    #[cfg(feature = "e2e-test-hooks")]
+    e2e_hooks::configure(&args);
     if args.probe_cpu_encoder {
         probe_cpu_encoder()?;
         println!("lumina-cpu-encoder-ready/v1");
@@ -1279,7 +1283,6 @@ async fn main() -> anyhow::Result<()> {
         let capture_display = display_index.clone();
         let capture_source = args.source;
         let capture_cursor = args.cursor_mode;
-        let camera_index = args.camera_index;
         let capture_fps = args.fps;
         let capture_state = sharing_state.clone();
         let supervision = sharing_state.clone();
@@ -1292,7 +1295,6 @@ async fn main() -> anyhow::Result<()> {
                         capture_display,
                         capture_fps,
                         capture_source,
-                        camera_index,
                         capture_cursor,
                         capture_state,
                         capture,

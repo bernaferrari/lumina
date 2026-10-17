@@ -41,6 +41,13 @@ impl Catalog {
 }
 
 fn load() -> Option<Snapshot> {
+    #[cfg(feature = "e2e-test-hooks")]
+    if let Some(display) = crate::e2e_hooks::synthetic_display() {
+        return Some(Snapshot {
+            displays: vec![display],
+            monitors: None,
+        });
+    }
     Some(Snapshot {
         displays: lumina_capture::list_displays().ok()?,
         monitors: hyprland_monitors(),

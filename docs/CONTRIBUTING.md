@@ -134,6 +134,33 @@ make rust-prune-light # remove only incremental and dSYM caches
 ./scripts/check-android-apk.sh
 ```
 
+### End-to-end session loop
+
+`rust/lumina-host-agent/tests/e2e_session_loop.rs` runs the whole session on one
+machine, with no display or input devices: it pairs through
+`lumina-host-agent --export-pairing`, starts the real host binary, connects the
+real native viewer engine (`lumina-ffi`, the API the Kotlin apps call), checks that
+decoded AV1 frames carry the host's picture, sends pointer, keyboard, scroll and
+text input and checks that the host received exactly those events, then
+disconnects. It runs this twice against a host that admits one viewer, so a slot
+that disconnect fails to release breaks the second run.
+
+Two test-only seams stand in for a desktop. Both exist only with the
+`e2e-test-hooks` feature, which no shipping build enables:
+`--source test-pattern` streams synthetic frames
+(`lumina_capture::TestPatternBackend`), and `--test-input-log PATH` records
+injected input as JSON lines instead of sending it to the OS.
+
+```bash
+cd rust
+cargo test -p lumina-host-agent --features e2e-test-hooks --test e2e_session_loop
+```
+
+CI runs it in the `e2e` job. Real-desktop coverage (Hyprland capture, uinput,
+pixels changing in response to input) stays in the opt-in
+`NativeVisualInputAcceptanceTest` (`shared/engine/src/desktopTest`), which needs
+`LUMINA_ACCEPTANCE_*` to point at a disposable Linux host.
+
 ## Code style
 
 | Surface | Tool | Command |

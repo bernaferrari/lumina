@@ -4137,6 +4137,7 @@ dependencies = [
  "lumina-decode",
  "lumina-discovery",
  "lumina-encode",
+ "lumina-ffi",
  "lumina-moq",
  "lumina-transport",
  "parking_lot",

@@ -32,8 +32,10 @@ impl From<HostCodec> for VideoCodec {
 pub(crate) enum Source {
     /// Capture and stream the display (default).
     Screen,
-    /// Capture and stream a system camera.
-    Camera,
+    /// Deterministic synthetic frames sized --max-width x --max-height, for
+    /// the headless end-to-end test. Exists only with `e2e-test-hooks`.
+    #[cfg(feature = "e2e-test-hooks")]
+    TestPattern,
 }
 
 /// Cursor presentation is independent of the screen encoder.
@@ -144,9 +146,15 @@ pub(crate) struct Args {
     #[arg(long, default_value = "0", help_heading = "Picture and sound")]
     pub(crate) display: usize,
 
-    /// Stream source: screen (default) or camera.
-    #[arg(long, value_enum, default_value_t = Source::Screen, help_heading = "Picture and sound")]
+    /// Stream source. Shipping builds only stream the screen.
+    #[arg(long, value_enum, default_value_t = Source::Screen, hide = true)]
     pub(crate) source: Source,
+
+    /// Record injected input as JSON lines here instead of driving the OS.
+    /// Test-only: exists only with the `e2e-test-hooks` feature.
+    #[cfg(feature = "e2e-test-hooks")]
+    #[arg(long, hide = true)]
+    pub(crate) test_input_log: Option<PathBuf>,
 
     /// Cursor presentation. Local avoids a delayed video cursor on desktop
     /// viewers; embedded also shows the host pointer to touch/watch-only viewers.
@@ -157,10 +165,6 @@ pub(crate) struct Args {
     /// cpu never opens a GPU encoder; gpu reports an error if unavailable.
     #[arg(long, default_value = "auto", value_parser = ["auto", "cpu", "gpu"], help_heading = "Picture and sound")]
     pub(crate) encoder: String,
-
-    /// Camera device index when `--source camera` (0 = default camera).
-    #[arg(long, default_value = "0", help_heading = "Picture and sound")]
-    pub(crate) camera_index: usize,
 
     /// rav1e speed 0 (best quality) – 10 (fastest). Default 10 for interactive remote desktop.
     #[arg(long, default_value = "10", help_heading = "Picture and sound")]
