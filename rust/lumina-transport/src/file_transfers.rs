@@ -13,7 +13,9 @@ use lumina_core::error::{LuminaError, Result};
 use lumina_core::file_browser::{
     open_download_file, resolve_upload_directory, validate_upload_destination,
 };
-use lumina_core::file_transfer::{FileChunker, FileTransferReceiver};
+use lumina_core::file_transfer::{
+    host_upload_limits, FileChunker, FileTransferReceiver, UploadLimits,
+};
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -242,7 +244,7 @@ impl FileTransferSession {
         Self {
             sender,
             supported,
-            incoming: FileTransferReceiver::default(),
+            incoming: FileTransferReceiver::with_limits(host_upload_limits()),
             downloads: Arc::new(Mutex::new(HashMap::new())),
             source_slots: Arc::new(tokio::sync::Semaphore::new(8)),
             admission: Arc::new(|| true),
@@ -253,6 +255,12 @@ impl FileTransferSession {
             #[cfg(unix)]
             preparations: Arc::new(Mutex::new(actor::Preparations::default())),
         }
+    }
+    /// Upload budgets for this connection; [`FileTransferSession::new`] uses the
+    /// process-wide host limits (`lumina_core::file_transfer::host_upload_limits`).
+    pub fn with_upload_limits(mut self, limits: UploadLimits) -> Self {
+        self.incoming = FileTransferReceiver::with_limits(limits);
+        self
     }
     pub fn with_admission_guard(mut self, admission: Arc<dyn Fn() -> bool + Send + Sync>) -> Self {
         self.admission = admission;

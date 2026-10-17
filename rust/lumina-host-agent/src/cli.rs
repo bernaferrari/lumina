@@ -297,6 +297,38 @@ pub(crate) struct Args {
     #[arg(long = "allow-cidr", value_name = "CIDR", help_heading = "Network")]
     pub(crate) allow_cidr: Vec<String>,
 
+    /// Largest single file a viewer may upload, e.g. 16G or 500M (binary units).
+    /// Folder uploads count each file. 0 refuses every upload.
+    #[arg(
+        long,
+        value_name = "SIZE",
+        default_value = "16G",
+        value_parser = parse_byte_size,
+        help_heading = "Session rules"
+    )]
+    pub(crate) max_upload_file_size: u64,
+
+    /// Total a viewer connection may upload, counting partial files that were
+    /// cancelled or failed. Folder uploads count against the same total.
+    #[arg(
+        long,
+        value_name = "SIZE",
+        default_value = "64G",
+        value_parser = parse_byte_size,
+        help_heading = "Session rules"
+    )]
+    pub(crate) max_upload_session_size: u64,
+
+    /// Free disk space every upload must leave behind. Default: 5% of the disk,
+    /// at least 1G and at most 4G. Checked at start and again every 64M.
+    #[arg(
+        long,
+        value_name = "SIZE",
+        value_parser = parse_byte_size,
+        help_heading = "Session rules"
+    )]
+    pub(crate) upload_free_space_reserve: Option<u64>,
+
     /// Hard cap on a single viewer session, in minutes. 0 (default) = unlimited.
     #[arg(long, default_value_t = 0, help_heading = "Session rules")]
     pub(crate) max_session_minutes: u64,
@@ -378,6 +410,40 @@ pub(crate) fn verbs_to_flags(
     argv
 }
 
+/// Bytes, optionally with a binary unit: `4096`, `512K`, `500M`, `16G`, `1T`
+/// (`KiB`/`MiB`/`GiB`/`TiB` and a trailing `B` are accepted too).
+pub(crate) fn parse_byte_size(value: &str) -> Result<u64, String> {
+    let trimmed = value.trim();
+    let digits = trimmed
+        .find(|ch: char| !ch.is_ascii_digit())
+        .unwrap_or(trimmed.len());
+    let (number, unit) = trimmed.split_at(digits);
+    let number: u64 = number
+        .parse()
+        .map_err(|_| format!("`{value}` is not a size such as 16G or 500M"))?;
+    let shift = match unit.trim().to_ascii_uppercase().as_str() {
+        "" | "B" => 0,
+        "K" | "KB" | "KIB" => 10,
+        "M" | "MB" | "MIB" => 20,
+        "G" | "GB" | "GIB" => 30,
+        "T" | "TB" | "TIB" => 40,
+        _ => return Err(format!("`{value}` has an unknown unit; use K, M, G or T")),
+    };
+    number
+        .checked_mul(1u64 << shift)
+        .ok_or_else(|| format!("`{value}` is too large"))
+}
+
+impl Args {
+    /// The upload budgets for every viewer connection this host accepts.
+    pub(crate) fn upload_limits(&self) -> lumina_core::file_transfer::UploadLimits {
+        lumina_core::file_transfer::UploadLimits::host_default()
+            .with_max_file_bytes(self.max_upload_file_size)
+            .with_max_session_bytes(self.max_upload_session_size)
+            .with_free_space_reserve(self.upload_free_space_reserve)
+    }
+}
+
 /// The computer's own name, as people already know it: the hostname, else a neutral default.
 fn default_host_name() -> String {
     let from_os = std::process::Command::new("hostname")
@@ -400,6 +466,50 @@ fn display_host_name(name: &str) -> String {
             first.to_uppercase().chain(chars).collect()
         }
         _ => name.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod upload_limit_tests {
+    use super::{parse_byte_size, Args};
+    use clap::Parser;
+    use lumina_core::file_transfer::{
+        DEFAULT_MAX_UPLOAD_FILE_BYTES, DEFAULT_MAX_UPLOAD_SESSION_BYTES,
+    };
+
+    #[test]
+    fn sizes_accept_plain_bytes_and_binary_units() {
+        assert_eq!(parse_byte_size("4096"), Ok(4096));
+        assert_eq!(parse_byte_size("512K"), Ok(512 << 10));
+        assert_eq!(parse_byte_size("500m"), Ok(500 << 20));
+        assert_eq!(parse_byte_size("16GiB"), Ok(16 << 30));
+        assert_eq!(parse_byte_size("1T"), Ok(1 << 40));
+        assert_eq!(parse_byte_size("0"), Ok(0));
+        for bad in ["", "G", "1.5G", "-1", "10X", "99999999999T"] {
+            assert!(parse_byte_size(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn upload_limits_default_and_follow_the_flags() {
+        let defaults = Args::parse_from(["lumina-host-agent"]).upload_limits();
+        assert_eq!(defaults.max_file_bytes, DEFAULT_MAX_UPLOAD_FILE_BYTES);
+        assert_eq!(defaults.max_session_bytes, DEFAULT_MAX_UPLOAD_SESSION_BYTES);
+        assert_eq!(defaults.free_space_reserve, None);
+        assert!(defaults.has_free_space_check());
+        let configured = Args::parse_from([
+            "lumina-host-agent",
+            "--max-upload-file-size",
+            "2G",
+            "--max-upload-session-size",
+            "3G",
+            "--upload-free-space-reserve",
+            "512M",
+        ])
+        .upload_limits();
+        assert_eq!(configured.max_file_bytes, 2 << 30);
+        assert_eq!(configured.max_session_bytes, 3 << 30);
+        assert_eq!(configured.free_space_reserve, Some(512 << 20));
     }
 }
 
