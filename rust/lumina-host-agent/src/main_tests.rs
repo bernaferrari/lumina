@@ -476,13 +476,18 @@ fn viewer_failure_is_scoped_and_capture_recovery_requires_encoded_delivery() {
 use super::*;
 use crate::capture_policy::*;
 use crate::direct_session::*;
+use crate::frame_analysis::FrameAnalysis;
 use crate::pairing_cli::*;
 use crate::sharing_state::*;
 use crate::trust_store::{DeviceTrustStore, TrustedCredential};
 use base64::Engine as _;
+use lumina_capture::{CapturedFrame, FrameDiffer};
+use lumina_encode::video::{PendingOutput, VideoEncoderBackend, VideoEncoderConfig};
+use lumina_encode::{compute_motion_diff, MotionMetrics};
 use lumina_transport::quic::{QuicConfig, QuicServer};
 use lumina_transport::tls;
 use std::path::PathBuf;
+use std::time::Duration;
 
 #[test]
 fn video_status_transitions_are_truthful() {
@@ -897,6 +902,8 @@ fn deliberate_static_skips_note_the_idle_healthy_signal() {
     ));
 }
 
+#[cfg(feature = "linux-software-h264")]
+use lumina_capture::DirtyRect;
 #[cfg(feature = "linux-software-h264")]
 #[test]
 fn cpu_h264_static_skip_forced_keyframe_and_failed_encode_recovery() {

@@ -4,14 +4,13 @@ mod audit;
 mod capture_fanout;
 mod capture_policy;
 mod capture_worker;
-use capture_worker::*;
 mod clipboard_sync;
 mod viewer_video;
 // Keep the platform-independent parser tests available on every host; the
 // Hyprland adapter is intentionally inactive outside Linux.
 mod access_request;
 mod cli;
-use cli::{Args, CursorMode, Source};
+use cli::{Args, CursorMode};
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod companion;
 mod companion_replay;
@@ -24,6 +23,7 @@ mod direct_session;
 mod direct_viewers;
 mod display_selection;
 mod doctor;
+mod encode_loop;
 mod encoder_runtime;
 mod frame_analysis;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -52,33 +52,23 @@ mod webrtc_control;
 
 use std::net::IpAddr;
 
+use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
-use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::Arc;
-use std::thread;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::SystemTime;
 
 use clap::Parser;
 mod sharing_service;
-use frame_analysis::FrameAnalysis;
 use ipnet::IpNet;
-use lumina_capture::pipeline::{CaptureConfig, CapturePipeline};
-#[cfg(test)]
-use lumina_capture::FrameDiffer;
-use lumina_capture::{downscale_cpu_frame, CameraBackend, CameraConfig, CapturedFrame, DirtyRect};
 use lumina_core::capabilities::VideoCodec;
 
 use lumina_crypto::keys::KeyPair;
 
-use lumina_encode::video::{
-    EncodedVideoFrame, EncoderPreference, PendingOutput, VideoEncoderBackend, VideoEncoderConfig,
-};
-use lumina_encode::{compute_motion_diff, MotionMetrics};
+use lumina_encode::video::{EncodedVideoFrame, EncoderPreference};
 
-use parking_lot::Mutex;
 use sharing_state::SharingState;
 use stream_runtime::StreamRuntimeConfig;
-use tracing::{debug, info, warn};
+use tracing::info;
 
 /// Monotonic counter for direct-QUIC session ids used in audit records.
 static SESSION_ID: AtomicU64 = AtomicU64::new(1);

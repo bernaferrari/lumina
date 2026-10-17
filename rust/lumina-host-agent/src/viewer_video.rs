@@ -67,10 +67,19 @@ impl ViewerVideoFactory {
             .spawn(move || {
                 let stopped = stop.clone();
                 let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    crate::run_encode_loop(
-                        display, settings, packets, speed, codec, preference, runtime, state, idle,
-                        capture, stop,
-                    )
+                    crate::encode_loop::run_encode_loop(crate::encode_loop::EncodeLoop {
+                        display_index: display,
+                        stream_config: settings,
+                        packet_tx: packets,
+                        speed_preset: speed,
+                        video_codec: codec,
+                        encoder_preference: preference,
+                        encoder_runtime: runtime,
+                        sharing_state: state,
+                        desktop_idle_signal: idle,
+                        shared_capture: capture,
+                        stop,
+                    })
                 }));
                 if !stopped.load(Ordering::Acquire) {
                     let status = crate::capture_policy::capture_worker_exit_status(outcome);
