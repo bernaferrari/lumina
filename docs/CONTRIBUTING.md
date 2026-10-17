@@ -161,6 +161,41 @@ pixels changing in response to input) stays in the opt-in
 `NativeVisualInputAcceptanceTest` (`shared/engine/src/desktopTest`), which needs
 `LUMINA_ACCEPTANCE_*` to point at a disposable Linux host.
 
+### Fuzzing
+
+`rust/fuzz` holds [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) targets for
+every parser of bytes a peer, relay client or VNC server controls. It is its own
+Cargo workspace, so product builds never compile it. It needs a nightly toolchain
+and `cargo install cargo-fuzz`; CI's `fuzz` job runs each target for 40 seconds.
+
+```bash
+cd rust
+cargo +nightly fuzz list
+cargo +nightly fuzz run -a control-message -- -max_total_time=60
+# Reproduce or shrink a finding written to fuzz/artifacts/<target>/
+cargo +nightly fuzz run -a control-message fuzz/artifacts/control-message/crash-<hash>
+cargo +nightly fuzz tmin -a control-message fuzz/artifacts/control-message/crash-<hash>
+```
+
+Always pass `-a` (debug assertions): integer overflow becomes a finding, and the
+relay's password hashing stays cheap. Small hand-made seeds live in
+`fuzz/corpus/<target>/seed-*`; the fuzzer adds further inputs there, which Git
+ignores. Fix each crash in the owning crate and add a regression unit test there.
+
+| Target | Untrusted input |
+|--------|-----------------|
+| `control-message` | `LMNC` control frames, the post-AEAD record decode with bounded inflate, every typed payload parser |
+| `e2ee-record` | AEAD records under a fixed key (a modified record must never open), encrypted video packets, handshake frames |
+| `video-packet` | `LMN1` video headers and `LMF1` WebRTC fragment reassembly |
+| `video-datagram` | `LVF1` datagram geometry, Reed-Solomon repair and expiry (lossy round trips must repair exactly) |
+| `access-request` | Ask to connect commit/reveal (kinds 58-60) and decisions; honest exchanges must agree on the code |
+| `companion-request` | Companion requests, control-lease payloads, icon addresses and responses |
+| `input-wire` | `MSG_INPUT` JSON against `lumina_core::input_wire` and the host shape check |
+| `file-transfer` | Transfer start/chunk/list/download payloads; created names stay one path component, resolved paths stay in home |
+| `relay-request` | Request sequences through the relay router, plus its base32/TOTP, proxy CIDR and header parsers |
+| `vnc-rfb` | A hostile RFB server: banner, security types (VNC, ARD), ServerInit and every server message |
+| `vnc-gateway` | The VNC gateway's browser connect/authenticate JSON and Origin, the destination's RFB banner, and the SSRF address classification (IPv4-mapped and NAT64 forms judged by their IPv4 address) |
+
 ## Code style
 
 | Surface | Tool | Command |

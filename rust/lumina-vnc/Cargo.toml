@@ -24,3 +24,6 @@ default = ["ssh-tunnel", "sftp"]
 ssh-tunnel = ["dep:ssh2"]
 sftp = ["ssh-tunnel"]
 vendored-openssl = ["ssh2/vendored-openssl"]
+## Test-only seam for rust/fuzz: drives the RFB client over an in-memory
+## stream. Never enabled by product crates.
+fuzzing = []
