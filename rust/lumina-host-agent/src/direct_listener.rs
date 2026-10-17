@@ -56,9 +56,7 @@ pub(crate) async fn serve_direct_viewers(listener: DirectListener<'_>) -> anyhow
     let direct_slots = Arc::new(tokio::sync::Semaphore::new(args.max_viewers));
     // Version 3 viewers get the listener's identity signature over the TLS
     // exporter, so every direct session is bound to this certificate.
-    let host_identity = Arc::new(lumina_transport::HostIdentity::new(
-        quic_server.identity(),
-    )?);
+    let host_identity = Arc::new(lumina_transport::HostIdentity::new(quic_server.identity())?);
     // Unauthenticated connections (handshake, access request) never hold a
     // viewer slot; they draw from this separate, per-source-capped budget.
     let direct_admissions = direct_viewers::pre_auth_budget();
@@ -227,15 +225,12 @@ async fn run_direct_viewer(viewer: DirectViewer) -> (power_action::DisconnectPow
     audit::record_viewer_connected(&session_id, &remote.to_string());
     let result = if moq_enabled {
         async {
-            drop(_admission);
-            let _viewer_slot = viewer_slots.try_acquire_owned().map_err(|_| {
-                lumina_core::error::LuminaError::Transport(
-                    "This computer is at its viewer limit. Try again shortly.".into(),
-                )
-            })?;
             moq_control::stream_moq_control_only(
                 connection,
                 moq_control::MoqControlSession {
+                    host_identity,
+                    live_trust: session_live_trust.clone(),
+                    viewer_slots,
                     display_index: display_index.clone(),
                     stream_config: stream_config.clone(),
                     on_disconnect: power_action::DisconnectPowerAction::None,
@@ -243,9 +238,9 @@ async fn run_direct_viewer(viewer: DirectViewer) -> (power_action::DisconnectPow
                     audio_rx: audio_tx.subscribe(),
                     limits: session_limit_policy,
                     allow_power_actions,
-                    permissions: host_permissions,
                     host_policy: host_permissions,
                 },
+                Some(_admission),
             )
             .await
         }
