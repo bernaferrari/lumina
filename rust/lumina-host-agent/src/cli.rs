@@ -1,5 +1,4 @@
 //! Command-line configuration and typed capture choices.
-use super::default_host_name;
 use crate::relay_host;
 use clap::{Parser, ValueEnum};
 use lumina_core::capabilities::VideoCodec;
@@ -352,4 +351,85 @@ pub(crate) struct Args {
     /// crashing.
     #[arg(long, default_value_t = false, help_heading = "Session rules")]
     pub(crate) enable_vpn: bool,
+}
+
+/// The command line's verbs (`doctor`, `companion`) are spellings of the
+/// foreground flags they lead to, so both forms keep working.
+pub(crate) fn verbs_to_flags(
+    argv: impl IntoIterator<Item = std::ffi::OsString>,
+) -> Vec<std::ffi::OsString> {
+    let mut argv: Vec<std::ffi::OsString> = argv.into_iter().collect();
+    match argv.get(1).and_then(|verb| verb.to_str()) {
+        Some("doctor") => {
+            argv[1] = "--doctor".into();
+            for argument in argv.iter_mut().skip(2) {
+                if argument == "--json" {
+                    *argument = "--doctor-json".into();
+                }
+            }
+        }
+        Some("companion") => argv[1] = "--companion-only".into(),
+        _ => {}
+    }
+    argv
+}
+
+/// The computer's own name, as people already know it: the hostname, else a neutral default.
+fn default_host_name() -> String {
+    let from_os = std::process::Command::new("hostname")
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .and_then(|output| String::from_utf8(output.stdout).ok())
+        .map(|name| name.trim().trim_end_matches(".local").to_owned());
+    from_os
+        .filter(|name| !name.is_empty() && name.len() <= 63 && !name.chars().any(char::is_control))
+        .map(|name| display_host_name(&name))
+        .unwrap_or_else(|| "Lumina Host".to_owned())
+}
+
+/// Host names are usually lowercase ("omarchy"); people read "Omarchy".
+fn display_host_name(name: &str) -> String {
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(first) if name.chars().all(|c| !c.is_uppercase()) => {
+            first.to_uppercase().chain(chars).collect()
+        }
+        _ => name.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod verb_tests {
+    use super::verbs_to_flags;
+
+    fn rewrite(args: &[&str]) -> Vec<String> {
+        verbs_to_flags(args.iter().map(std::ffi::OsString::from))
+            .into_iter()
+            .map(|argument| argument.into_string().unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn verbs_are_spellings_of_their_flags() {
+        assert_eq!(rewrite(&["agent", "doctor"]), ["agent", "--doctor"]);
+        assert_eq!(
+            rewrite(&["agent", "doctor", "--json"]),
+            ["agent", "--doctor", "--doctor-json"]
+        );
+        assert_eq!(
+            rewrite(&["agent", "companion", "--allow-theme"]),
+            ["agent", "--companion-only", "--allow-theme"]
+        );
+    }
+
+    #[test]
+    fn flags_and_other_arguments_pass_through() {
+        assert_eq!(rewrite(&["agent", "--doctor"]), ["agent", "--doctor"]);
+        assert_eq!(
+            rewrite(&["agent", "--bind", "doctor"]),
+            ["agent", "--bind", "doctor"]
+        );
+        assert_eq!(rewrite(&["agent"]), ["agent"]);
+    }
 }

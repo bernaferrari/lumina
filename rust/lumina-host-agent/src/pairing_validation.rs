@@ -101,7 +101,7 @@ mod tests {
             output.to_str().unwrap(),
         ])
         .unwrap();
-        crate::export_pairing_profile(&args, &identity, &mut store).unwrap();
+        crate::pairing_cli::export_pairing_profile(&args, &identity, &mut store).unwrap();
         let compact = std::fs::read_to_string(&output).unwrap();
         let reopened =
             DeviceTrustStore::load_or_migrate(&trust, identity.cert().as_ref(), None).unwrap();
@@ -132,7 +132,7 @@ mod tests {
         )
         .is_err());
         args.relay_device_id = Some("123456789".into());
-        crate::export_pairing_profile(&args, &identity, &mut store).unwrap();
+        crate::pairing_cli::export_pairing_profile(&args, &identity, &mut store).unwrap();
         let routed = std::fs::read_to_string(&output).unwrap();
         let reopened =
             DeviceTrustStore::load_or_migrate(&trust, identity.cert().as_ref(), None).unwrap();

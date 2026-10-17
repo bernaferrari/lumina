@@ -1,6 +1,8 @@
 //! Shared capture and encoding worker, including bounded recovery and reconfiguration.
 
 use super::*;
+use crate::capture_policy::*;
+use crate::sharing_state::*;
 
 pub(super) fn try_open_capture_pipeline(
     request: &crate::display_selection::DisplayRequest,

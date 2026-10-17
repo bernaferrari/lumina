@@ -646,7 +646,7 @@ fn validate_fields(device_id: &str, display_name: &str, credential: &str) -> Res
 }
 
 /// Minimum random key material in an operator-supplied credential. Matches
-/// the 32 bytes [`crate::generate_device_credential`] produces.
+/// the 32 bytes [`crate::pairing_cli::generate_device_credential`] produces.
 pub(crate) const MIN_SUPPLIED_CREDENTIAL_BYTES: usize = 32;
 
 /// Reject operator-supplied credentials (`--rotation-credential-file`) that
@@ -1872,7 +1872,7 @@ mod tests {
     #[test]
     fn supplied_rotation_credentials_need_32_bytes_of_key_material() {
         // What the host itself generates always qualifies.
-        let generated = crate::generate_device_credential().unwrap();
+        let generated = crate::pairing_cli::generate_device_credential().unwrap();
         validate_supplied_credential(&generated).unwrap();
         // 32 random bytes as hex, url-safe base64 and padded base64.
         let bytes: Vec<u8> = (0u8..32)

@@ -1,0 +1,712 @@
+//! One authenticated direct (QUIC) viewer session: admission, trust
+//! supervision, session intent, control and the paced video pump.
+
+use std::sync::atomic::AtomicU64;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use lumina_core::capabilities::VideoCodec;
+use lumina_core::protocol::VideoPacket;
+use lumina_core::remote_cursor::RemoteCursorUpdate;
+use lumina_crypto::{encrypt_video_packet, Encryptor, LABEL_VIDEO_S2C};
+use lumina_encode::video::EncodedVideoFrame;
+use tracing::{debug, info, warn};
+
+use crate::stream_runtime::StreamRuntimeConfig;
+use crate::trust_store::{self, TrustedCredential};
+use crate::{
+    access_request, audit, control, control_transport, device_activity, power_action,
+    remote_cursor, session_limits, session_media, viewer_video,
+};
+
+/// Cadence of the independent per-session trust supervisor and of the
+/// admission refresh: a revocation must take effect within roughly one
+/// interval even while a session's video pump is parked on a stalled send.
+pub(crate) const TRUST_CHECK_INTERVAL: Duration = Duration::from_secs(1);
+
+/// Aborts the per-session trust supervisor when the session future ends, on
+/// any path — including early handshake errors and panics unwinding through
+/// `stream_to_client` — so a closed session never leaves a live supervisor
+/// behind.
+pub(crate) struct TrustSupervisorGuard {
+    pub(crate) task: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for TrustSupervisorGuard {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+/// Owns revocation for one authenticated session (N05b).
+///
+/// Closing the connection is the terminal action: it (a) aborts a parked
+/// `video.send_packet(...).await` with a connection-lost error and (b) ends
+/// the control loop, which drops its input injector and releases held
+/// keys/buttons on the owner thread — the existing input-release/cleanup
+/// path. Partially written frames are NOT cancelled mid-stream; the
+/// connection close is the correct terminal action.
+pub(crate) fn spawn_trust_supervisor(
+    live_trust: Arc<trust_store::LiveTrustState>,
+    admitted_grant: TrustedCredential,
+    session_id: String,
+    connection: lumina_transport::quic::QuicConnection,
+) -> TrustSupervisorGuard {
+    TrustSupervisorGuard {
+        task: tokio::spawn(run_trust_supervisor(
+            TRUST_CHECK_INTERVAL,
+            live_trust,
+            admitted_grant,
+            session_id,
+            move || connection.close_authentication_failed(),
+        )),
+    }
+}
+
+/// Revocation check loop for one session, independent of that session's
+/// video pump: the stream loop's `select!` only reached its trust tick when
+/// it was not parked in `video.send_packet(...).await`, so a viewer that
+/// stopped draining video (but kept the connection) could delay revocation
+/// indefinitely. This task owns the check on its own interval instead; on
+/// revocation it terminates the session through the injected `terminate`
+/// action. A transient read failure keeps the last good snapshot (the
+/// bounded freshness deadline is documented on `LiveTrustState`).
+pub(crate) async fn run_trust_supervisor<F>(
+    interval: Duration,
+    live_trust: Arc<trust_store::LiveTrustState>,
+    admitted_grant: TrustedCredential,
+    session_id: String,
+    mut terminate: F,
+) where
+    F: FnMut() + Send + 'static,
+{
+    let mut ticker = tokio::time::interval(interval);
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // The first tick fires immediately; consume it so a fresh session is not
+    // evaluated against the store before its handshake snapshot settles.
+    ticker.tick().await;
+    loop {
+        ticker.tick().await;
+        if let Err(error) = live_trust.refresh() {
+            debug!("cannot refresh device trust for {session_id}: {error}");
+        }
+        if !live_trust.grant_current(&admitted_grant) {
+            let credential_id = &admitted_grant.device_id;
+            warn!("disconnecting {session_id}: device trust for {credential_id} was revoked");
+            audit::record_session_timeout(&session_id, "device_revoked");
+            terminate();
+            return;
+        }
+    }
+}
+
+/// The direct listener and its real-peer regression fixture use one admission
+/// seam so candidate selection cannot diverge from the public connection path.
+pub(crate) async fn authenticate_direct_control(
+    control: &mut dyn lumina_transport::handshake::HandshakeIo,
+    live_trust: &trust_store::LiveTrustState,
+) -> lumina_core::error::Result<(
+    lumina_transport::handshake::AuthenticatedSession,
+    TrustedCredential,
+)> {
+    live_trust.refresh().map_err(|_| {
+        lumina_core::error::LuminaError::Transport(
+            "Device pairing is unavailable; restore the host trust store before connecting.".into(),
+        )
+    })?;
+    let trusted_credentials = live_trust.active_credentials();
+    let credential_candidates: Vec<(String, Vec<u8>)> = trusted_credentials
+        .iter()
+        .map(|credential| (credential.device_id.clone(), credential.credential.clone()))
+        .collect();
+    let authenticated =
+        lumina_transport::server_handshake_io_with_credentials(control, &credential_candidates)
+            .await?;
+    let admitted_grant = trusted_credentials
+        .into_iter()
+        .find(|grant| grant.device_id == authenticated.credential_id)
+        .ok_or_else(|| {
+            lumina_core::error::LuminaError::Auth("Device pairing is unavailable.".into())
+        })?;
+    // A key or scope may change while the peer is proving it. Admission has
+    // no freshness grace and must revalidate before session intent or media.
+    live_trust.refresh().map_err(|_| {
+        lumina_core::error::LuminaError::Transport(
+            "Device pairing is unavailable; restore the host trust store before connecting.".into(),
+        )
+    })?;
+    if !live_trust.grant_current(&admitted_grant) {
+        return Err(lumina_core::error::LuminaError::Auth(
+            "Device pairing changed; reconnect with its current invitation.".into(),
+        ));
+    }
+    Ok((authenticated, admitted_grant))
+}
+
+/// One admitted direct connection and the host policy it is served under.
+pub(crate) struct DirectSession {
+    pub(crate) connection: lumina_transport::quic::QuicConnection,
+    pub(crate) display_index: Arc<crate::display_selection::DisplaySelection>,
+    pub(crate) video_factory: Arc<viewer_video::ViewerVideoFactory>,
+    pub(crate) live_trust: Arc<trust_store::LiveTrustState>,
+    pub(crate) session_id: String,
+    pub(crate) on_disconnect: power_action::DisconnectPowerAction,
+    pub(crate) audio_rx: tokio::sync::broadcast::Receiver<lumina_encode::EncodedAudioFrame>,
+    pub(crate) limit_policy: session_limits::SessionLimitPolicy,
+    pub(crate) allow_power_actions: bool,
+    pub(crate) enable_vpn: bool,
+    pub(crate) allow_tunnels: bool,
+    pub(crate) fallback_permissions: control::HostPermissions,
+    pub(crate) video_available: bool,
+    pub(crate) configured_video_codec: VideoCodec,
+    pub(crate) viewer_slots: Arc<tokio::sync::Semaphore>,
+    pub(crate) admission: lumina_transport::source_budget::SourcePermit,
+}
+
+pub(crate) async fn stream_to_client(session: DirectSession) -> lumina_core::error::Result<()> {
+    let DirectSession {
+        connection,
+        display_index,
+        video_factory,
+        live_trust,
+        session_id,
+        on_disconnect,
+        audio_rx,
+        limit_policy,
+        allow_power_actions,
+        enable_vpn,
+        allow_tunnels,
+        fallback_permissions,
+        video_available,
+        configured_video_codec,
+        viewer_slots,
+        admission,
+    } = session;
+    // The limit clocks start at connection admission. The control loop owns
+    // their enforcement (and the input-activity clock) once it runs.
+    let limits = limit_policy.start_now();
+    let control_display = display_index.clone();
+    let Some(AdmittedViewer {
+        mut control_stream,
+        video_key,
+        permissions,
+        host_permissions,
+        admitted_grant,
+    }) = admit_viewer(&connection, &live_trust, &session_id, fallback_permissions).await?
+    else {
+        return Ok(());
+    };
+
+    drop(admission);
+    let _viewer_slot = viewer_slots.try_acquire_owned().map_err(|_| {
+        connection.close(0, b"viewer limit reached");
+        lumina_core::error::LuminaError::Transport("viewer limit reached".into())
+    })?;
+
+    // Revocation is owned by a dedicated supervisor task, NOT the video pump
+    // below: a viewer that stops draining video can park `send_packet`
+    // forever, and the trust guarantee must not depend on that send
+    // completing. On revocation the supervisor closes the connection, which
+    // tears down the control loop (dropping its input injector and
+    // releasing held keys/buttons) — the existing cleanup path.
+    let tunnel_grant = admitted_grant.clone();
+    let _trust_supervisor = spawn_trust_supervisor(
+        live_trust.clone(),
+        admitted_grant,
+        session_id.clone(),
+        connection.clone(),
+    );
+    // Session intent and media setup run before the control loop: the same
+    // limit clocks cover them until the loop takes over enforcement.
+    let setup_limits = limits.supervise(&session_id, {
+        let connection = connection.clone();
+        Arc::new(move || connection.close(0, b"session_timeout"))
+    });
+    let NegotiatedMedia {
+        cursor_rx,
+        video_enabled,
+        cursor_enabled,
+        video,
+    } = negotiate_media(
+        &mut control_stream,
+        &video_factory,
+        &session_id,
+        video_available && permissions.view,
+        configured_video_codec,
+    )
+    .await?;
+    let stream_config = video
+        .as_ref()
+        .map(|video| video.settings.clone())
+        .unwrap_or_else(|| {
+            let (width, height, bitrate, fps) = video_factory.defaults;
+            Arc::new(StreamRuntimeConfig::viewer(width, height, bitrate, fps))
+        });
+    let control_stream_config = stream_config.clone();
+    let packet_tx = video
+        .as_ref()
+        .map(|video| video.packets.clone())
+        .unwrap_or_else(|| tokio::sync::broadcast::channel(8).0);
+    let desktop_idle_signal = video
+        .as_ref()
+        .map(|video| video.idle.clone())
+        .unwrap_or_else(|| Arc::new(AtomicU64::new(0)));
+    let (media_tx, mut media_rx) = tokio::sync::watch::channel(video_enabled);
+    let mut packet_rx = video_enabled.then(|| packet_tx.subscribe());
+    let mut stream = if video_enabled {
+        Some(connection.open_video_stream().await?)
+    } else {
+        None
+    };
+    let control_session = control::ControlSession {
+        display_index: control_display,
+        stream_config: control_stream_config,
+        on_disconnect,
+        session_id: session_id.clone(),
+        audio_rx,
+        limits,
+        allow_power_actions,
+        enable_vpn,
+        permissions,
+        host_policy: host_permissions,
+        companion_media: Some((media_tx, video_available)),
+        desktop_idle_signal,
+        cursor_rx: cursor_rx.filter(|_| cursor_enabled),
+    };
+    let control_transport = control_transport::QuicControl::new(control_stream, connection.clone());
+    drop(setup_limits);
+    let mut control_task = tokio::spawn(async move {
+        if let Err(error) = control::run_control_loop(control_transport, control_session).await {
+            warn!("control loop ended: {error}");
+        }
+    });
+    let _session_guard =
+        session_media::SessionGuard::new(connection.clone(), control_task.abort_handle());
+    info!(
+        video_enabled,
+        "authenticated session opened to {}",
+        connection.remote_address()
+    );
+    // Accept TCP tunnel bi-streams opened by the viewer and dial their targets
+    // on this host. Runs until the QUIC connection stops accepting streams.
+    // Tunnels need the host flag AND the device's explicit `tunnels` scope,
+    // re-checked against live trust on every stream the viewer opens.
+    if allow_tunnels && tunnel_grant.has_scope(trust_store::TUNNELS_SCOPE) {
+        let tunnel_conn = connection.clone();
+        let tunnel_trust = live_trust.clone();
+        tokio::spawn(lumina_transport::quic::run_tunnel_acceptor(
+            tunnel_conn,
+            move || trust_store::tunnel_open_permitted(&tunnel_trust, &tunnel_grant),
+        ));
+    }
+
+    pump_video(VideoPump {
+        connection: &connection,
+        control_task: &mut control_task,
+        stream_config: &stream_config,
+        media_rx: &mut media_rx,
+        packet_tx: &packet_tx,
+        packet_rx: &mut packet_rx,
+        stream: &mut stream,
+        video_key: &video_key,
+    })
+    .await
+}
+
+/// The session intent the viewer agreed to, and its opened video when offered.
+struct NegotiatedMedia {
+    cursor_rx: Option<tokio::sync::watch::Receiver<Option<RemoteCursorUpdate>>>,
+    video_enabled: bool,
+    cursor_enabled: bool,
+    video: Option<viewer_video::ViewerVideo>,
+}
+
+/// Agrees on video, codec, cursor and stream profile with the viewer, then
+/// opens this session's own encoder when video is offered.
+async fn negotiate_media(
+    control_stream: &mut lumina_transport::quic::ControlStream,
+    video_factory: &viewer_video::ViewerVideoFactory,
+    session_id: &str,
+    offer_video: bool,
+    configured_video_codec: VideoCodec,
+) -> lumina_core::error::Result<NegotiatedMedia> {
+    let cursor_rx = remote_cursor::receiver();
+    let (video_enabled, cursor_enabled, profile) =
+        lumina_transport::session_intent::server_with_cursor_codec_and_profile(
+            control_stream,
+            offer_video,
+            configured_video_codec,
+            cursor_rx.is_some(),
+            {
+                let (max_width, max_height, bitrate_kbps, max_fps) = video_factory.defaults;
+                lumina_core::control::StreamConfigPayload {
+                    max_width,
+                    max_height,
+                    bitrate_kbps,
+                    max_fps,
+                    color_space: "SRGB".into(),
+                }
+            },
+        )
+        .await?;
+    let video = if offer_video {
+        Some(
+            video_factory
+                .open(session_id, profile)
+                .map_err(lumina_core::error::LuminaError::Capture)?,
+        )
+    } else {
+        None
+    };
+    Ok(NegotiatedMedia {
+        cursor_rx,
+        video_enabled,
+        cursor_enabled,
+        video,
+    })
+}
+
+/// What a successful E2EE handshake admits a viewer to.
+struct AdmittedViewer {
+    control_stream: lumina_transport::quic::ControlStream,
+    video_key: [u8; 32],
+    permissions: control::HostPermissions,
+    host_permissions: control::HostPermissions,
+    admitted_grant: TrustedCredential,
+}
+
+/// Accepts the viewer's control stream and authenticates it. An unpaired
+/// device's access request is answered here and yields `None`.
+async fn admit_viewer(
+    connection: &lumina_transport::quic::QuicConnection,
+    live_trust: &Arc<trust_store::LiveTrustState>,
+    session_id: &str,
+    fallback_permissions: control::HostPermissions,
+) -> lumina_core::error::Result<Option<AdmittedViewer>> {
+    // The viewer opens control and writes ClientHello first. Only after the
+    // authenticated handshake does the host open the video stream it writes.
+    let mut control_stream =
+        tokio::time::timeout(Duration::from_secs(3), connection.accept_control_stream())
+            .await
+            .map_err(|_| {
+                lumina_core::error::LuminaError::Transport(
+                    "timed out waiting for control stream".into(),
+                )
+            })??;
+    // E2EE handshake (host side). Control and tunnel traffic remain unavailable
+    // until the viewer proves the session credential and control crypto is on.
+    // A device that isn't paired opens with an access request instead of a handshake.
+    let first = tokio::time::timeout(Duration::from_secs(3), control_stream.recv_message())
+        .await
+        .map_err(|_| {
+            lumina_core::error::LuminaError::Transport("viewer handshake timed out".into())
+        })??;
+    if matches!(
+        first.kind,
+        lumina_core::control::MSG_ACCESS_ASK | lumina_core::control::MSG_ACCESS_REQUEST
+    ) {
+        access_request::handle(
+            &mut control_stream,
+            first,
+            connection.remote_address(),
+            connection.access_channel_binding()?,
+        )
+        .await?;
+        let _ = live_trust.refresh();
+        return Ok(None);
+    }
+    let mut peeked = access_request::Peeked {
+        first: Some(first),
+        inner: &mut control_stream,
+    };
+    let (video_key, permissions, host_permissions, admitted_grant) = match tokio::time::timeout(
+        Duration::from_secs(8),
+        authenticate_direct_control(&mut peeked, live_trust),
+    )
+    .await
+    .map_err(|_| lumina_core::error::LuminaError::Transport("Authentication timed out".into()))?
+    {
+        Ok((authenticated, admitted_grant)) => {
+            audit::record_auth_attempt(session_id, true);
+            device_activity::admitted(
+                session_id,
+                &admitted_grant.device_id,
+                connection.remote_address(),
+            );
+            // Session permissions are ALWAYS the intersection of the
+            // host's own policy (CLI flags), the paired device's scopes,
+            // and current host capabilities: a device grant can never
+            // widen a host restriction. `permissions_for_scopes` is
+            // private to control.rs, so this is the only scope→session
+            // permission path in the binary.
+            let capabilities = control::HostPermissions {
+                view: true,
+                input: true,
+                clipboard: true,
+                files: true,
+                app_launch: true,
+                theme: true,
+                system: true,
+                admin: true,
+            };
+            let permissions = control::effective_permissions(
+                &fallback_permissions,
+                &admitted_grant.scopes,
+                &capabilities,
+            );
+            let host_policy = fallback_permissions;
+            (
+                authenticated.secret.key(LABEL_VIDEO_S2C),
+                permissions,
+                host_policy,
+                admitted_grant,
+            )
+        }
+        Err(error) => {
+            warn!("viewer E2EE handshake failed: {error}");
+            audit::record_auth_attempt(session_id, false);
+            if matches!(error, lumina_core::error::LuminaError::Auth(_)) {
+                connection.close_authentication_failed();
+            }
+            return Err(error);
+        }
+    };
+    Ok(Some(AdmittedViewer {
+        control_stream,
+        video_key,
+        permissions,
+        host_permissions,
+        admitted_grant,
+    }))
+}
+
+/// The session's video side, borrowed from `stream_to_client`, which keeps
+/// owning (and later dropping) every piece.
+struct VideoPump<'a> {
+    connection: &'a lumina_transport::quic::QuicConnection,
+    control_task: &'a mut tokio::task::JoinHandle<()>,
+    stream_config: &'a Arc<StreamRuntimeConfig>,
+    media_rx: &'a mut tokio::sync::watch::Receiver<bool>,
+    packet_tx: &'a tokio::sync::broadcast::Sender<EncodedVideoFrame>,
+    packet_rx: &'a mut Option<tokio::sync::broadcast::Receiver<EncodedVideoFrame>>,
+    stream: &'a mut Option<lumina_transport::quic::VideoStream>,
+    video_key: &'a [u8; 32],
+}
+
+/// Forwards encoded frames to the viewer at its frame rate, starting each
+/// chain at a keyframe, until control ends or the packet source closes.
+async fn pump_video(pump: VideoPump<'_>) -> lumina_core::error::Result<()> {
+    let VideoPump {
+        connection,
+        control_task,
+        stream_config,
+        media_rx,
+        packet_tx,
+        packet_rx,
+        stream,
+        video_key,
+    } = pump;
+    let (_, _, _, initial_fps, _) = stream_config.snapshot();
+    let mut current_fps = initial_fps;
+    let mut frame_interval = Duration::from_micros(1_000_000 / u64::from(initial_fps.max(1)));
+    let mut next_send = Instant::now();
+    let mut frames_sent = 0u64;
+    let mut encryptor = Encryptor::new(video_key);
+    let mut waiting_for_keyframe = true;
+
+    loop {
+        if stream
+            .as_ref()
+            .is_some_and(|video| video.take_keyframe_request())
+        {
+            stream_config.request_keyframe();
+            waiting_for_keyframe = true;
+        }
+        let recovery_wakeup = stream
+            .as_ref()
+            .map(lumina_transport::quic::VideoStream::keyframe_recovery_wakeup);
+        let encoded = tokio::select! {
+            result = &mut *control_task => {
+                if let Err(error) = result { warn!("control task ended: {error}"); }
+                break;
+            },
+            changed = media_rx.changed() => {
+                if changed.is_err() { break; }
+                if *media_rx.borrow_and_update() {
+                    if packet_rx.is_none() {
+                        *packet_rx = Some(packet_tx.subscribe());
+                        stream_config.request_keyframe();
+                        waiting_for_keyframe = true;
+                        next_send = Instant::now();
+                    }
+                    if stream.is_none() { *stream = Some(connection.open_video_stream().await?); }
+                } else {
+                    *packet_rx = None;
+                    if let Some(video) = stream.as_mut() { video.pause(); }
+                }
+                continue;
+            },
+            _ = async {
+                match recovery_wakeup {
+                    Some(wakeup) => wakeup.await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                if let Some(video) = stream.as_ref() { video.retry_keyframe_recovery(); }
+                continue;
+            },
+            recv = next_video_frame(&mut *stream, &mut *packet_rx, stream_config) => match recv? {
+                Ok(frame) => frame,
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                    waiting_for_keyframe = true;
+                    stream_config.request_keyframe();
+                    continue;
+                },
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+            },
+        };
+
+        // Mid-session MSG_STREAM_CONFIG fps changes must re-engage the send
+        // pacing: recompute the interval and drop any accumulated deficit so
+        // a burst after lowering the cap cannot fire immediately.
+        let (_, _, _, fps, _) = stream_config.snapshot();
+        if fps != current_fps {
+            current_fps = fps;
+            frame_interval = Duration::from_micros(1_000_000 / u64::from(fps.max(1)));
+            next_send = Instant::now();
+        }
+        // Encoded interframes depend on preceding frames. Dropping arbitrary
+        // packets to coalesce a backlog corrupts that dependency chain.
+        if waiting_for_keyframe {
+            if !encoded.is_keyframe {
+                lumina_core::stage_trace::Span::start(
+                    lumina_core::stage_trace::Stage::KeyframeSkip,
+                    stream
+                        .as_ref()
+                        .map(|video| video.trace_owner())
+                        .unwrap_or(0),
+                    encoded.timestamp_us,
+                )
+                .finish(lumina_core::stage_trace::Outcome::Rejected, [0; 4]);
+                continue;
+            }
+            waiting_for_keyframe = false;
+        }
+
+        let mut packet = VideoPacket {
+            timestamp_us: encoded.timestamp_us,
+            width: encoded.width,
+            height: encoded.height,
+            keyframe: encoded.is_keyframe,
+            encrypted: false,
+            payload: encoded.data,
+        };
+        encrypt_video_packet(&mut encryptor, &mut packet, &[])?;
+        if let Some(video) = stream.as_mut() {
+            // Race the (time-bounded) write against control completion: a
+            // viewer that stops reading must not keep this session and its
+            // viewer slot alive after control has ended.
+            let sent =
+                match session_media::unless_control_ended(control_task, video.send_packet(&packet))
+                    .await
+                {
+                    Some(sent) => sent?,
+                    None => break,
+                };
+            if !sent {
+                stream_config.request_keyframe();
+                waiting_for_keyframe = true;
+                continue;
+            }
+        }
+        frames_sent += 1;
+        if frames_sent == 1 {
+            info!(
+                keyframe = packet.keyframe,
+                bytes = packet.payload.len(),
+                "first video packet sent to viewer"
+            );
+        }
+        if frames_sent.is_multiple_of(60) {
+            info!("streamed {frames_sent} video packets to viewer");
+        }
+
+        pace_next_send(
+            &mut next_send,
+            frame_interval,
+            stream
+                .as_ref()
+                .map(|video| video.trace_owner())
+                .unwrap_or(0),
+            packet.timestamp_us,
+        )
+        .await;
+    }
+
+    Ok(())
+}
+
+/// Waits until the viewer can take a packet, then for the next encoded frame.
+async fn next_video_frame(
+    stream: &mut Option<lumina_transport::quic::VideoStream>,
+    packet_rx: &mut Option<tokio::sync::broadcast::Receiver<EncodedVideoFrame>>,
+    stream_config: &StreamRuntimeConfig,
+) -> lumina_core::error::Result<Result<EncodedVideoFrame, tokio::sync::broadcast::error::RecvError>>
+{
+    if packet_rx.is_some() {
+        if let Some(video) = stream.as_mut() {
+            let (_, _, _, fps, _) = stream_config.snapshot();
+            video.set_frame_rate(fps);
+            video.ready_for_packet().await?;
+        }
+    }
+    let span = lumina_core::stage_trace::Span::start(
+        lumina_core::stage_trace::Stage::BroadcastRead,
+        stream
+            .as_ref()
+            .map(|video| video.trace_owner())
+            .unwrap_or(0),
+        0,
+    );
+    let result = match packet_rx.as_mut() {
+        Some(receiver) => receiver.recv().await,
+        None => std::future::pending().await,
+    };
+    span.source_pts(result.as_ref().map(|frame| frame.timestamp_us).unwrap_or(0))
+        .finish(
+            if result.is_ok() {
+                lumina_core::stage_trace::Outcome::Success
+            } else {
+                lumina_core::stage_trace::Outcome::Error
+            },
+            match &result {
+                Ok(frame) => [frame.timestamp_us, u64::from(frame.is_keyframe), 0, 0],
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(count)) => [0, 0, *count, 0],
+                _ => [0; 4],
+            },
+        );
+    Ok::<_, lumina_core::error::LuminaError>(result)
+}
+
+/// Sleeps until the next frame slot so sends never exceed the frame rate.
+async fn pace_next_send(
+    next_send: &mut Instant,
+    frame_interval: Duration,
+    trace_owner: u64,
+    timestamp_us: u64,
+) {
+    *next_send += frame_interval;
+    let delay = next_send.saturating_duration_since(Instant::now());
+    if !delay.is_zero() {
+        let span = lumina_core::stage_trace::Span::start(
+            lumina_core::stage_trace::Stage::Pacing,
+            trace_owner,
+            timestamp_us,
+        );
+        tokio::time::sleep(delay).await;
+        span.finish(
+            lumina_core::stage_trace::Outcome::Success,
+            [delay.as_micros() as u64, 0, 0, 0],
+        );
+    }
+}

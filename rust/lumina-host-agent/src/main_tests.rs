@@ -474,6 +474,15 @@ fn viewer_failure_is_scoped_and_capture_recovery_requires_encoded_delivery() {
 }
 
 use super::*;
+use crate::capture_policy::*;
+use crate::direct_session::*;
+use crate::pairing_cli::*;
+use crate::sharing_state::*;
+use crate::trust_store::{DeviceTrustStore, TrustedCredential};
+use base64::Engine as _;
+use lumina_transport::quic::{QuicConfig, QuicServer};
+use lumina_transport::tls;
+use std::path::PathBuf;
 
 #[test]
 fn video_status_transitions_are_truthful() {
@@ -1590,4 +1599,18 @@ fn enabling_companion_flags_later_grants_nothing_to_existing_devices() {
     }
     assert_eq!(store.list().next().unwrap().scopes, pairing_time_scopes);
     let _ = std::fs::remove_dir_all(root);
+}
+
+/// Test helper: an all-true host permission set for intersection tests.
+fn sample_permissions() -> control::HostPermissions {
+    control::HostPermissions {
+        view: true,
+        input: true,
+        clipboard: true,
+        files: true,
+        app_launch: true,
+        theme: true,
+        system: true,
+        admin: true,
+    }
 }

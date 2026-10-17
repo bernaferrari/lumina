@@ -13,7 +13,7 @@ use std::{
 struct PrintedPairingOutput(PathBuf);
 impl PrintedPairingOutput {
     fn new(base: &Path) -> Result<Self> {
-        let nonce = super::generate_device_credential()?.replace(['/', '+', '='], "");
+        let nonce = crate::pairing_cli::generate_device_credential()?.replace(['/', '+', '='], "");
         let path = base.join(format!("pairing-{nonce}.link"));
         let mut options = fs::OpenOptions::new();
         options.create_new(true).write(true);
@@ -495,7 +495,7 @@ pub fn dispatch() -> Result<bool> {
             expire_unscanned_codes(&base);
             let device_id = format!(
                 "viewer-{}",
-                super::generate_device_credential()?.replace(['/', '+', '='], "")
+                crate::pairing_cli::generate_device_credential()?.replace(['/', '+', '='], "")
             );
             let status = Command::new(std::env::current_exe()?)
                 .args(managed_arguments(&base))
@@ -897,7 +897,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            crate::pairing_companion_scopes(
+            crate::pairing_cli::pairing_companion_scopes(
                 parsed.allow_app_launch,
                 parsed.allow_theme,
                 parsed.allow_system

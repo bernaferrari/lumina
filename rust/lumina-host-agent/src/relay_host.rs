@@ -1517,7 +1517,7 @@ mod tests {
                 codec: lumina_core::capabilities::VideoCodec::H264,
                 speed: 10,
                 preference: lumina_encode::video::EncoderPreference::Cpu,
-                state: crate::SharingState::new(None, serde_json::json!({})),
+                state: crate::sharing_state::SharingState::new(None, serde_json::json!({})),
             }),
             audio_tx,
             Arc::new(crate::display_selection::DisplaySelection::new(0)),
