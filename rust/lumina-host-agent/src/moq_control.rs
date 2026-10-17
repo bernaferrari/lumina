@@ -230,7 +230,7 @@ mod limit_tests {
             std::env::temp_dir().join(format!("lumina-moq-control-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let mut store = crate::trust_store::DeviceTrustStore::load_or_migrate(
-            &root.join("trust.json"),
+            root.join("trust.json"),
             server.identity().cert().as_ref(),
             None,
         )
