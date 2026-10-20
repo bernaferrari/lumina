@@ -311,7 +311,13 @@ internal fun SessionControlDeck(
                         val wideWindows = maxWidth >= 900.dp && maxHeight >= 480.dp
                         val compactHeader = compactSessionHeader(maxWidth)
                         // Phones get one Waybar-style row instead of a header plus a bottom stack.
-                        val phoneBar = compactHeader && prefersOnScreenKeyboard && snapshot?.supported == true && !videoOnly
+                        // A phone on its side is still a phone: with ~390dp of height, the tablet dock
+                        // (workspaces, window cycler, Windows and Keyboard) would cover most of the picture.
+                        val shortTouchScreen = prefersOnScreenKeyboard && maxHeight < 500.dp
+                        val phoneBar = (compactHeader || shortTouchScreen) &&
+                            prefersOnScreenKeyboard &&
+                            snapshot?.supported == true &&
+                            !videoOnly
                         val pinnedWindows = windowsPinned && snapshot?.supported == true
                         val pinnedWidth = minOf(300.dp, maxWidth / 2)
                         val dockingFraction by animateFloatAsState(
