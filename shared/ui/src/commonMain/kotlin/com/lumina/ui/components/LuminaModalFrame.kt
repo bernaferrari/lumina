@@ -303,8 +303,14 @@ private fun LuminaSheetFrame(
     }
     val cupertino = style == ModalSheetStyle.Cupertino
     val corner = if (cupertino) 38.dp else 28.dp
-    // Below the status bar, with a sliver of the screen behind still showing, like the system's own sheets.
-    val maxSheetHeight = (windowHeight - if (cupertino) 54.dp else 48.dp).coerceAtLeast(160.dp)
+    // Below the status bar, with a sliver of the screen behind still showing, like the system's own
+    // sheets. The sheet pads itself above the keyboard and home indicator, so those come off too:
+    // otherwise a keyboard pushes a full sheet's top under the status bar.
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val statusBar = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
+    val bottomInset = with(density) { WindowInsets.safeDrawing.getBottom(this).toDp() }
+    val topGap = statusBar.coerceAtLeast(24.dp) + if (cupertino) 12.dp else 8.dp
+    val maxSheetHeight = (windowHeight - topGap - bottomInset).coerceAtLeast(160.dp)
     ModalBottomSheet(
         onDismissRequest = { if (!currentBusy) currentDismiss() },
         sheetState = sheetState,
