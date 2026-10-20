@@ -454,7 +454,7 @@ internal fun CompanionLiveRemote(
                                     OmarchyButton(onClick = onEnableVideo) { Text(stringResource(Res.string.ui_turn_on_video_ccdbfc)) }
                                 }
                                 pairing -> {
-                                    CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                                    com.lumina.ui.components.LuminaLoadingIndicator(size = 24.dp)
                                     Text(stringResource(Res.string.ui_waiting_for_pairing_ddef1c))
                                 }
                                 failure != null || stream.phase == SunshineStreamPhase.FAILED -> {
@@ -508,7 +508,7 @@ internal fun CompanionLiveRemote(
                                     OmarchyButton(onClick = { pairingDialog = true }) { Text(stringResource(Res.string.ux_screen_setup)) }
                                 }
                                 else -> {
-                                    CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                                    com.lumina.ui.components.LuminaLoadingIndicator(size = 24.dp)
                                     Text(stringResource(Res.string.ui_connecting_video_96cddc), style = MaterialTheme.typography.bodyMedium)
                                 }
                             }

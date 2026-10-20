@@ -305,7 +305,7 @@ internal fun PickerWindowRow(
                 )
             }
             if (pending) {
-                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                com.lumina.ui.components.LuminaLoadingIndicator(size = 16.dp)
             } else if (grabbed) {
                 Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Drag, null, Modifier.size(16.dp), tint = colors.primary)
             } else if (window.focused && !compact) {

@@ -560,7 +560,7 @@ internal fun SessionControlDeck(
                                             horizontalAlignment = Alignment.CenterHorizontally,
                                             verticalArrangement = Arrangement.spacedBy(12.dp),
                                         ) {
-                                            if (loading) CircularProgressIndicator(Modifier.size(24.dp))
+                                            if (loading) com.lumina.ui.components.LuminaLoadingIndicator(size = 24.dp)
                                             Text(
                                                 errorMessage ?: snapshot?.message ?: l10nConnectingToYourComputer,
                                                 style = MaterialTheme.typography.bodyMedium,

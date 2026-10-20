@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -46,7 +45,7 @@ internal fun NearbyComputerResults(
         verticalAlignment = Alignment.Top,
     ) {
         if (discovering) {
-            CircularProgressIndicator(Modifier.padding(top = 1.dp).size(16.dp), strokeWidth = 1.6.dp)
+            com.lumina.ui.components.LuminaLoadingIndicator(Modifier.padding(top = 1.dp), size = 16.dp)
         } else {
             Icon(
                 if (error != null) OmarchyHomeIcons.Warning else OmarchyHomeIcons.Nearby,

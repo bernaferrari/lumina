@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -344,7 +343,7 @@ fun RecordingsHomeEntry(recordings: List<SessionRecording>, onOpen: () -> Unit, 
 @Composable
 private fun LoadingState() {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+        com.lumina.ui.components.LuminaLoadingIndicator()
         Spacer(modifier = Modifier.height(12.dp))
         Text(
             text = stringResource(Res.string.ui_loading_recording_3d4d87),
