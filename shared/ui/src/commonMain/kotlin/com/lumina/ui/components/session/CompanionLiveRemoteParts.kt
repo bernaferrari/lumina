@@ -63,7 +63,7 @@ internal fun LiteralInputInterruptionLine(
     // the line from composition, so the next notice starts closed.
     var detailsOpen by rememberSaveable { mutableStateOf(false) }
     Surface(
-        shape = RoundedCornerShape(6.dp),
+        shape = RoundedCornerShape(4.dp),
         color = colors.surface.copy(alpha = 0.96f),
         border = BorderStroke(1.dp, colors.outlineVariant),
         modifier = modifier.padding(8.dp).widthIn(max = 440.dp),
@@ -196,7 +196,7 @@ internal fun BoxScope.LiftHint(visible: Boolean, lifting: Boolean) {
     ) {
         Surface(
             onClick = ::dismiss,
-            shape = RoundedCornerShape(10.dp),
+            shape = RoundedCornerShape(4.dp),
             color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.92f),
             contentColor = MaterialTheme.colorScheme.inverseOnSurface,
         ) {
@@ -218,7 +218,7 @@ internal fun ThumbButton(icon: androidx.compose.ui.graphics.vector.ImageVector, 
     Surface(
         onClick = onClick,
         enabled = enabled,
-        shape = RoundedCornerShape(6.dp),
+        shape = RoundedCornerShape(4.dp),
         color = colors.surfaceContainerHigh.copy(alpha = 0.94f),
         contentColor = colors.onSurface,
         border = BorderStroke(1.dp, colors.outlineVariant),

@@ -87,7 +87,7 @@ internal fun LiveTypingField(
                 .semantics(mergeDescendants = true) { contentDescription = localizedTypeOnTheComputer }
                 .focusRequester(focus)
                 .onFocusChanged { focused = it.isFocused }
-                .border(1.dp, if (focused && enabled) colors.primary else colors.outlineVariant, RoundedCornerShape(6.dp))
+                .border(1.dp, if (focused && enabled) colors.primary else colors.outlineVariant, RoundedCornerShape(4.dp))
                 .padding(horizontal = 12.dp, vertical = 12.dp)
                 .onPreviewKeyEvent { event ->
                     val code = sunshineVirtualKeyFor(event.key)

@@ -163,7 +163,7 @@ internal fun SessionPerformanceGraphs(
                         while (true) awaitPointerEvent(PointerEventPass.Final).changes.forEach { it.consume() }
                     }
                 },
-            shape = RoundedCornerShape(6.dp),
+            shape = RoundedCornerShape(4.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             shadowElevation = 3.dp,

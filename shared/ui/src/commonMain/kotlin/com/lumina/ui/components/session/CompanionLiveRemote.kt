@@ -392,7 +392,10 @@ internal fun CompanionLiveRemote(
                             if (nativeVideo.connected && !nativeVideo.enabled) {
                                 Text(
                                     stringResource(Res.string.ui_keyboard_and_desktop_controls_remain_availabl_6968f5),
+                                    modifier = Modifier.widthIn(max = EmptyStateBodyWidth),
+                                    style = MaterialTheme.typography.bodyMedium,
                                     textAlign = TextAlign.Center,
+                                    color = colors.onSurfaceVariant,
                                 )
                                 OmarchyButton(onClick = onEnableVideo, enabled = !nativeVideo.changing) {
                                     Text(if (nativeVideo.changing) l10nUpdatingVideo else l10nTurnVideoOn)
@@ -427,13 +430,13 @@ internal fun CompanionLiveRemote(
                                         } else {
                                             l10nThePictureStoppedUpdating2
                                         },
-                                        modifier = Modifier.widthIn(max = 300.dp),
+                                        modifier = Modifier.widthIn(max = EmptyStateBodyWidth),
                                         style = MaterialTheme.typography.bodyMedium,
                                         textAlign = TextAlign.Center,
                                         color = colors.onSurfaceVariant,
                                     )
                                     onRetryVideo?.let { retry ->
-                                        OmarchyTextButton(onClick = retry) {
+                                        OmarchyButton(onClick = retry) {
                                             Text(if (retryVideoReconnectsSession) l10nReconnect else l10nRetryVideo)
                                         }
                                     }
@@ -443,10 +446,12 @@ internal fun CompanionLiveRemote(
                                     Text(stringResource(Res.string.ui_video_is_off_78d58e), style = MaterialTheme.typography.titleMedium)
                                     Text(
                                         stringResource(videoOffEmptyStateBody(snapshot.supported)),
-                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.widthIn(max = EmptyStateBodyWidth),
+                                        style = MaterialTheme.typography.bodyMedium,
                                         textAlign = TextAlign.Center,
+                                        color = colors.onSurfaceVariant,
                                     )
-                                    OmarchyTextButton(onClick = onEnableVideo) { Text(stringResource(Res.string.ui_turn_on_video_ccdbfc)) }
+                                    OmarchyButton(onClick = onEnableVideo) { Text(stringResource(Res.string.ui_turn_on_video_ccdbfc)) }
                                 }
                                 pairing -> {
                                     CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
@@ -461,13 +466,20 @@ internal fun CompanionLiveRemote(
                                     )
                                     Text(
                                         failure ?: l10nTheStreamStopped,
-                                        modifier = Modifier.widthIn(max = 300.dp),
+                                        modifier = Modifier.widthIn(max = EmptyStateBodyWidth),
                                         style = MaterialTheme.typography.bodyMedium,
                                         textAlign = TextAlign.Center,
                                         color = colors.onSurfaceVariant,
                                     )
-                                    OmarchyTextButton(onClick = onRetry) { Text(stringResource(Res.string.ui_retry_connection_eccee4)) }
-                                    if (!paired && failure?.contains("pair", ignoreCase = true) == true) {
+                                    // Retry is the way out, so it is the filled button, unless setting up
+                                    // screen viewing is (then that one is, and Retry steps back to text).
+                                    val needsSetup = !paired && failure?.contains("pair", ignoreCase = true) == true
+                                    if (needsSetup) {
+                                        OmarchyTextButton(onClick = onRetry) { Text(stringResource(Res.string.ui_retry_connection_eccee4)) }
+                                    } else {
+                                        OmarchyButton(onClick = onRetry) { Text(stringResource(Res.string.ui_retry_connection_eccee4)) }
+                                    }
+                                    if (needsSetup) {
                                         OmarchyButton(onClick = {
                                             pairingDialog = true
                                         }) { Text(stringResource(Res.string.ux_screen_setup)) }
@@ -488,8 +500,10 @@ internal fun CompanionLiveRemote(
                                                 Res.string.ux_screen_setup_body,
                                             )
                                         },
+                                        modifier = Modifier.widthIn(max = EmptyStateBodyWidth),
                                         style = MaterialTheme.typography.bodyMedium,
                                         textAlign = TextAlign.Center,
+                                        color = colors.onSurfaceVariant,
                                     )
                                     OmarchyButton(onClick = { pairingDialog = true }) { Text(stringResource(Res.string.ux_screen_setup)) }
                                 }
@@ -505,7 +519,7 @@ internal fun CompanionLiveRemote(
                     Surface(
                         onClick = ::openKeyboard,
                         enabled = keyboardGate.enabled,
-                        shape = RoundedCornerShape(8.dp),
+                        shape = RoundedCornerShape(4.dp),
                         color = colors.surface.copy(alpha = .94f),
                         border = BorderStroke(1.dp, colors.outlineVariant),
                         modifier = Modifier.align(Alignment.BottomStart).padding(12.dp).size(48.dp).semantics {
@@ -524,7 +538,7 @@ internal fun CompanionLiveRemote(
                     ) {
                         Surface(
                             onClick = { controlsExpanded = true },
-                            shape = RoundedCornerShape(8.dp),
+                            shape = RoundedCornerShape(4.dp),
                             color = colors.surface.copy(alpha = .94f),
                             border = BorderStroke(1.dp, colors.outlineVariant),
                             modifier = Modifier.size(48.dp),
@@ -540,7 +554,7 @@ internal fun CompanionLiveRemote(
                         if (immersive) {
                             Surface(
                                 onClick = onExitImmersive,
-                                shape = RoundedCornerShape(8.dp),
+                                shape = RoundedCornerShape(4.dp),
                                 color = colors.surface.copy(alpha = .94f),
                                 border = BorderStroke(1.dp, colors.outlineVariant),
                                 modifier = Modifier.size(48.dp),
@@ -769,3 +783,6 @@ internal fun CompanionLiveRemote(
         )
     }
 }
+
+/** Centered empty-state copy wraps at a reading width instead of running across a wide window. */
+private val EmptyStateBodyWidth = 360.dp

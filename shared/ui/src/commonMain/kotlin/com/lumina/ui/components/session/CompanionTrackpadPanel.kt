@@ -80,8 +80,8 @@ internal fun CompanionTrackpadPanel(
                 .padding(start = 10.dp, end = 10.dp, bottom = 10.dp)
                 .fillMaxWidth()
                 .height(190.dp)
-                .background(colors.onSurface.copy(alpha = 0.04f), RoundedCornerShape(12.dp))
-                .border(1.dp, colors.outlineVariant, RoundedCornerShape(12.dp))
+                .background(colors.onSurface.copy(alpha = 0.04f), RoundedCornerShape(4.dp))
+                .border(1.dp, colors.outlineVariant, RoundedCornerShape(4.dp))
                 .onSizeChanged { padSize = Size(it.width.toFloat(), it.height.toFloat()) }
                 .semantics { contentDescription = localizedCompanionPointerTrackpad }
                 .then(

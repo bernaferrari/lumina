@@ -494,7 +494,7 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                     0f
                 },
             ),
-            shape = RoundedCornerShape(8.dp),
+            shape = RoundedCornerShape(4.dp),
             border = BorderStroke(1.dp, scheme.outlineVariant),
             color = scheme.onSurface.copy(alpha = 0.035f),
         ) {
