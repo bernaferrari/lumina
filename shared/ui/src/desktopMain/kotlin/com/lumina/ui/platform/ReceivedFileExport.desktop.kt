@@ -1,6 +1,13 @@
 package com.lumina.ui.platform
 
 import com.lumina.engine.platform.resolveUploadStagingDirectory
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.pio_couldn_t_save_file_check_location
+import com.lumina.ui.res.pio_replace_existing_file
+import com.lumina.ui.res.pio_replace_named_file
+import com.lumina.ui.res.pio_save_received_file
+import com.lumina.ui.res.pio_temporary_file_may_remain
+import com.lumina.ui.text.uiText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -9,6 +16,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import org.jetbrains.compose.resources.getString
 import java.awt.EventQueue
 import java.awt.FileDialog
 import java.awt.Frame
@@ -66,7 +74,7 @@ internal suspend fun presentDesktopReceivedFileExport(
                 failure
             } else {
                 ReceivedFileExportFailure(
-                    "Couldn’t save this file. Check the location and free space, then try again.",
+                    uiText(Res.string.pio_couldn_t_save_file_check_location),
                     failure,
                 )
             },
@@ -77,13 +85,18 @@ internal suspend fun presentDesktopReceivedFileExport(
 }
 
 /** Native modal work stays on the AWT event thread and cancellation disposes only this dialog. */
-internal suspend fun chooseReceivedFileSaveDestination(suggestedName: String): Path? = suspendCancellableCoroutine { continuation ->
+internal suspend fun chooseReceivedFileSaveDestination(suggestedName: String): Path? {
+    val title = getString(Res.string.pio_save_received_file)
+    return showSaveFileDialog(suggestedName, title)
+}
+
+private suspend fun showSaveFileDialog(suggestedName: String, title: String): Path? = suspendCancellableCoroutine { continuation ->
     var dialog: FileDialog? = null
     continuation.invokeOnCancellation { EventQueue.invokeLater { dialog?.dispose() } }
     EventQueue.invokeLater {
         if (!continuation.isActive) return@invokeLater
         try {
-            val picker = FileDialog(null as Frame?, "Save received file", FileDialog.SAVE)
+            val picker = FileDialog(null as Frame?, title, FileDialog.SAVE)
             dialog = picker
             picker.file = suggestedName
             picker.isVisible = true
@@ -99,14 +112,20 @@ internal suspend fun chooseReceivedFileSaveDestination(suggestedName: String): P
 }
 
 /** FileDialog does not expose a portable overwrite decision, so replacement needs an explicit answer. */
-private suspend fun confirmReceivedFileReplacement(name: String): Boolean = suspendCancellableCoroutine { continuation ->
+private suspend fun confirmReceivedFileReplacement(name: String): Boolean {
+    val question = getString(Res.string.pio_replace_named_file, name)
+    val title = getString(Res.string.pio_replace_existing_file)
+    return showReplacePrompt(question, title)
+}
+
+private suspend fun showReplacePrompt(question: String, title: String): Boolean = suspendCancellableCoroutine { continuation ->
     var dialog: java.awt.Dialog? = null
     continuation.invokeOnCancellation { EventQueue.invokeLater { dialog?.dispose() } }
     EventQueue.invokeLater {
         if (!continuation.isActive) return@invokeLater
         try {
-            val pane = JOptionPane("Replace “$name”?", JOptionPane.QUESTION_MESSAGE, JOptionPane.YES_NO_OPTION)
-            val prompt = pane.createDialog(null as java.awt.Component?, "Replace existing file")
+            val pane = JOptionPane(question, JOptionPane.QUESTION_MESSAGE, JOptionPane.YES_NO_OPTION)
+            val prompt = pane.createDialog(null as java.awt.Component?, title)
             dialog = prompt
             prompt.isVisible = true
             if (continuation.isActive) continuation.resume(pane.value == JOptionPane.YES_OPTION)
@@ -235,7 +254,7 @@ private suspend fun copyReceivedFileToDesktop(
             }.getOrDefault(false)
             if (!removed) {
                 throw ReceivedFileExportFailure(
-                    "A temporary file may remain in the chosen location. Remove it there before trying again.",
+                    uiText(Res.string.pio_temporary_file_may_remain),
                     failure,
                 )
             }

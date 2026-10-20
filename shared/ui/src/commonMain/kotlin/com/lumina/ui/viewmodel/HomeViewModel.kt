@@ -28,6 +28,7 @@ import com.lumina.eventlog.InteractionLogger
 import com.lumina.ui.preview.HostPreviewStore
 import com.lumina.ui.relay.RelayDevicePresence
 import com.lumina.ui.res.Res
+import com.lumina.ui.res.aui_relay_url_required
 import com.lumina.ui.res.msg_add_a_connection_server_in_settings
 import com.lumina.ui.res.msg_connection_server_removed
 import com.lumina.ui.res.msg_connection_server_removed_computers_on_your
@@ -57,6 +58,7 @@ import com.lumina.ui.res.msg_updated
 import com.lumina.ui.res.msg_welcome_back_continue_with_or_find
 import com.lumina.ui.res.msg_your_computer
 import com.lumina.ui.text.UiText
+import com.lumina.ui.text.resolve
 import com.lumina.ui.text.uiText
 import com.lumina.ui.text.verbatim
 import com.lumina.ui.viewmodel.home.HomeConnectCoordinator
@@ -382,7 +384,7 @@ class HomeViewModel(
     /** Saves a relay URL and completes host registration before onboarding advances. */
     suspend fun configureRelayForHost(url: String): Result<Unit> {
         val normalized = homeConnect.normalizeRelayUrl(url)
-            ?: return Result.failure(IllegalArgumentException("Enter the server address, starting with https://"))
+            ?: return Result.failure(IllegalArgumentException(uiText(Res.string.aui_relay_url_required).resolve()))
         return runCatching {
             val applied = homeConnect.applyRelayUrl(normalized)
             val settings = configRepository.getConfig().toHomeSettingsState()
@@ -395,8 +397,9 @@ class HomeViewModel(
                 }
             }
             relayPresence.ensureRegistered().getOrThrow()
-            check(!configRepository.getConfig().connectivity.relayDeviceId.isNullOrBlank()) {
-                uiText(Res.string.msg_the_connection_server_didn_t_accept)
+            // The onboarding sheet shows the failure's message, so it carries resolved copy.
+            if (configRepository.getConfig().connectivity.relayDeviceId.isNullOrBlank()) {
+                throw IllegalStateException(uiText(Res.string.msg_the_connection_server_didn_t_accept).resolve())
             }
         }
     }

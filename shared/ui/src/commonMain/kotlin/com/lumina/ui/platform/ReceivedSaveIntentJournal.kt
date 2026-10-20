@@ -1,5 +1,8 @@
 package com.lumina.ui.platform
 
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.pio_review_interrupted_saves
+import com.lumina.ui.text.uiText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.sync.Mutex
@@ -41,7 +44,7 @@ internal class ReceivedSaveIntentJournal(private val store: ReceivedSaveIntentSt
         require(validId(id))
         check(entries.none { it.id == id }) { "Save request is already recorded." }
         if (entries.size >= MAX_RECEIVED_SAVE_INTENTS) {
-            throw ReceivedFileExportFailure("Review interrupted saves before saving another file.")
+            throw ReceivedFileExportFailure(uiText(Res.string.pio_review_interrupted_saves))
         }
         entries + ReceivedSaveIntentNotice(id, safeName(name), false)
     }

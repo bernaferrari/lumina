@@ -30,12 +30,11 @@ fun LuminaDisplayPickerSheet(
                 val selected = display.index == selectedIndex
                 LuminaChoiceRow(
                     title = display.name,
-                    detail = listOfNotNull(
-                        "${display.width} × ${display.height}",
-                        "Main display".takeIf {
-                            display.primary
-                        },
-                    ).joinToString(" · "),
+                    detail = if (display.primary) {
+                        stringResource(Res.string.sui_display_size_main, display.width, display.height)
+                    } else {
+                        stringResource(Res.string.sui_display_size, display.width, display.height)
+                    },
                     icon = com.lumina.ui.components.home.OmarchyHomeIcons.Monitor,
                     onClick = {
                         onSelect(display.index)

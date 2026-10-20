@@ -1,5 +1,8 @@
 package com.lumina.ui.platform
 
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.pio_save_was_interrupted
+import com.lumina.ui.text.assertText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -143,7 +146,7 @@ class ReceivedDocumentSaveCopyTest {
         val result = operation.interruptionOutcome(failure!!)
         assertTrue(result.isFailure)
         assertFalse(result.getOrNull() == ReceivedFileExportOutcome.Saved)
-        assertEquals("Save was interrupted. Check the chosen location before trying again.", result.exceptionOrNull()?.message)
+        assertText(Res.string.pio_save_was_interrupted, (result.exceptionOrNull() as? ReceivedFileExportFailure)?.text)
         val partial = Files.readAllBytes(destination)
         assertTrue(partial.isNotEmpty() && partial.size < bytes.size)
         assertContentEquals(bytes.copyOf(partial.size), partial)

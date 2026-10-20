@@ -153,18 +153,21 @@ fun sessionStatusCopy(status: ConnectionStatus): String = when (status) {
 }
 
 /** Secondary hint under the status line — actionable, not technical. */
-fun sessionStatusHint(status: ConnectionStatus, hotCornersEnabled: Boolean = false): String = when (status) {
-    ConnectionStatus.CONNECTED ->
-        if (hotCornersEnabled) {
-            "Tap ≡ for controls · corners for quick actions"
-        } else {
-            "Tap ≡ for controls, files, and display options"
-        }
-    ConnectionStatus.CONNECTING, ConnectionStatus.NEGOTIATING -> "Setting up a secure connection…"
-    ConnectionStatus.RECONNECTING -> "Hang tight — restoring your session"
-    ConnectionStatus.ERROR -> "Check the host is awake and reachable"
-    ConnectionStatus.DISCONNECTED -> "Ready when you are"
-}
+@Composable
+fun sessionStatusHint(status: ConnectionStatus, hotCornersEnabled: Boolean = false): String = stringResource(
+    when (status) {
+        ConnectionStatus.CONNECTED ->
+            if (hotCornersEnabled) {
+                Res.string.aui_status_hint_connected_hot_corners
+            } else {
+                Res.string.aui_status_hint_connected
+            }
+        ConnectionStatus.CONNECTING, ConnectionStatus.NEGOTIATING -> Res.string.aui_status_hint_connecting
+        ConnectionStatus.RECONNECTING -> Res.string.aui_status_hint_reconnecting
+        ConnectionStatus.ERROR -> Res.string.aui_status_hint_error
+        ConnectionStatus.DISCONNECTED -> Res.string.aui_status_hint_disconnected
+    },
+)
 
 @Composable
 private fun feedbackColors(tone: LuminaFeedbackTone): Triple<Color, Color, ImageVector> {

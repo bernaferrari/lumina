@@ -29,16 +29,16 @@ class PaletteThemeEntriesTest {
     )
 
     @Test fun theActiveThemeIsMarkedCurrent() {
-        val entries = companionPaletteEntries(snapshot("Gruvbox"))
+        val entries = paletteEntries(snapshot("Gruvbox"))
         assertEquals(listOf("Gruvbox"), entries.filter { it.current }.map { it.title })
     }
 
     @Test fun nothingIsCurrentWithoutAHostTheme() {
-        assertEquals(emptyList(), companionPaletteEntries(snapshot(null)).filter { it.current })
+        assertEquals(emptyList(), paletteEntries(snapshot(null)).filter { it.current })
     }
 
     @Test fun themeEntriesPreviewTheirPaletteAndOtherActionsDoNot() {
-        val entries = companionPaletteEntries(snapshot("Nord")).associateBy { it.title }
+        val entries = paletteEntries(snapshot("Nord")).associateBy { it.title }
         assertEquals("nord", entries.getValue("Nord").themePreview()?.id)
         assertNull(entries.getValue("Nightlight").themePreview())
     }

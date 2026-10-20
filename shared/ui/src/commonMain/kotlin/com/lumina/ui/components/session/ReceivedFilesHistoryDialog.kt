@@ -34,7 +34,9 @@ import com.lumina.ui.components.OmarchyOutlinedButton
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.components.home.OmarchyHomeIcons
 import com.lumina.ui.platform.ReceivedFileHistoryEntry
+import com.lumina.ui.platform.displayFileName
 import com.lumina.ui.res.*
+import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -128,7 +130,7 @@ internal fun ReceivedFilesHistoryDialog(
                         action = retryNotice,
                     )
                     recovery.retryableCount > 0 -> Notice(
-                        "${recovery.retryableCount} downloads didn’t finish. Try again, or remove files below to make room.",
+                        pluralStringResource(Res.plurals.sui_downloads_did_not_finish, recovery.retryableCount, recovery.retryableCount),
                         action = retryNotice,
                     )
                     recovery.pendingCount > 0 -> Notice(
@@ -231,10 +233,13 @@ private fun ReceivedFileRow(
         Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Icon(if (folder) OmarchyHomeIcons.Folder else OmarchyHomeIcons.File, null, Modifier.size(20.dp), tint = colors.onSurfaceVariant)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(entry.fileName, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(entry.displayFileName(), style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(
-                    "${entry.hostName.ifBlank { "Computer" }} · " +
+                    stringResource(
+                        Res.string.sui_value_pair,
+                        entry.hostName.ifBlank { stringResource(Res.string.session_computer) },
                         if (entry.receiptUnavailable) l10nSaveDidnTFinish else receivedFileSize(entry.size),
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = if (entry.receiptUnavailable) colors.error else colors.onSurfaceVariant,
                     maxLines = 1,
@@ -289,8 +294,9 @@ private fun ReceivedFileRow(
     }
 }
 
+@Composable
 private fun receivedFileSize(bytes: Long): String = when {
-    bytes >= 1_000_000 -> "${bytes / 1_000_000} MB"
-    bytes >= 1_000 -> "${bytes / 1_000} KB"
-    else -> "$bytes B"
+    bytes >= 1_000_000 -> stringResource(Res.string.sui_size_mb, bytes / 1_000_000)
+    bytes >= 1_000 -> stringResource(Res.string.sui_size_kb, bytes / 1_000)
+    else -> stringResource(Res.string.sui_size_bytes, bytes)
 }

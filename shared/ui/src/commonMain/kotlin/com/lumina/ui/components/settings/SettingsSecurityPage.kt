@@ -19,7 +19,9 @@ import com.lumina.ui.components.home.OmarchyHomeIcons
 import com.lumina.ui.platform.supportsHostAccessPolicies
 import com.lumina.ui.res.*
 import com.lumina.ui.screens.HostAccessPolicyValidation
+import com.lumina.ui.text.asString
 import com.lumina.ui.viewmodel.HomeSettingsState
+import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
 /** Sharing & privacy page: access limits, app lock, and host-side protections. */
@@ -57,7 +59,7 @@ internal fun SettingsSecurityPage(
                 label = stringResource(Res.string.ui_allowed_ip_ranges_6f00b8),
                 placeholder = stringResource(Res.string.ui_any_e_g_192_168_1_0_24_3bad97),
                 isError = cidrError != null,
-                errorText = cidrError.orEmpty(),
+                errorText = cidrError?.asString().orEmpty(),
                 reserveSupportingSpace = true,
                 shape = settingsGroupShape(index = 0, count = 3),
                 onValueChange = onAllowCidrListChanged,
@@ -182,19 +184,27 @@ internal fun SettingsSecurityPage(
     }
 }
 
+@Composable
 private fun sessionDurationOptions(): List<Pair<Int, String>> = listOf(
-    0 to "Unlimited",
-    30 to "30 min",
-    60 to "1 hour",
-    120 to "2 hours",
-    240 to "4 hours",
-    480 to "8 hours",
+    0 to stringResource(Res.string.aui_duration_unlimited),
+    30 to minutesLabel(30),
+    60 to hoursLabel(1),
+    120 to hoursLabel(2),
+    240 to hoursLabel(4),
+    480 to hoursLabel(8),
 )
 
+@Composable
 private fun idleTimeoutOptions(): List<Pair<Int, String>> = listOf(
-    0 to "Unlimited",
-    5 to "5 min",
-    10 to "10 min",
-    15 to "15 min",
-    30 to "30 min",
+    0 to stringResource(Res.string.aui_duration_unlimited),
+    5 to minutesLabel(5),
+    10 to minutesLabel(10),
+    15 to minutesLabel(15),
+    30 to minutesLabel(30),
 )
+
+@Composable
+private fun minutesLabel(minutes: Int): String = pluralStringResource(Res.plurals.aui_duration_minutes, minutes, minutes)
+
+@Composable
+private fun hoursLabel(hours: Int): String = pluralStringResource(Res.plurals.aui_duration_hours, hours, hours)

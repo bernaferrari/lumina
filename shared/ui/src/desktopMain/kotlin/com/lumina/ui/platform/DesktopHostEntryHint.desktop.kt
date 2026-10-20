@@ -1,10 +1,15 @@
 package com.lumina.ui.platform
 
-actual fun desktopHostEntryHint(): String {
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.pio_share_from_menu_bar_icon
+import com.lumina.ui.res.pio_share_from_system_tray_icon
+import org.jetbrains.compose.resources.StringResource
+
+actual fun desktopHostEntryHint(): StringResource? {
     val os = System.getProperty("os.name").orEmpty().lowercase()
     return if (os.contains("mac")) {
-        "Share from the menu bar icon (optional — turn off in Settings → Background)."
+        Res.string.pio_share_from_menu_bar_icon
     } else {
-        "Share from the system tray icon (optional — turn off in Settings → Background)."
+        Res.string.pio_share_from_system_tray_icon
     }
 }

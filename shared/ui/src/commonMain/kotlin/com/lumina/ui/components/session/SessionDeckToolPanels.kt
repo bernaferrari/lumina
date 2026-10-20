@@ -163,7 +163,7 @@ internal fun SessionDeckToolPanels(
                                         snapshot,
                                         watchOnly,
                                         errorMessage,
-                                    ),
+                                    )?.let { stringResource(it) },
                                     onRetry = if (errorMessage != null && !watchOnly) onRefresh else null,
                                     onLoadIcons = onLoadIcons,
                                 )

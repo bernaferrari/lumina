@@ -1,6 +1,12 @@
 package com.lumina.ui.platform
 
 import com.lumina.engine.files.ReceivedFileSource
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.pio_close_current_save_dialog
+import com.lumina.ui.res.pio_couldn_t_prepare_received_file
+import com.lumina.ui.res.pio_this_received_file_no_longer_available
+import com.lumina.ui.text.UiText
+import com.lumina.ui.text.uiText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -25,7 +31,9 @@ internal expect fun receivedExportDirectory(): String
 internal expect suspend fun presentReceivedFileExport(file: ReceivedFileExportLease): Result<ReceivedFileExportOutcome>
 
 internal enum class ReceivedFileExportOutcome { HandedOff, Saved, Cancelled }
-internal class ReceivedFileExportFailure(message: String, cause: Throwable? = null) : IllegalStateException(message, cause)
+
+/** A Save rejection whose [text] is shown to the user. */
+internal class ReceivedFileExportFailure(val text: UiText, cause: Throwable? = null) : IllegalStateException(text.toString(), cause)
 
 /** Minted only after a complete, validated copy from an authentic receive descriptor. */
 internal class ReceivedFileExportLease internal constructor(val path: Path, val directory: Path, val size: Long)
@@ -49,7 +57,7 @@ internal suspend fun stageReceivedFileForExport(
     try {
         return preparationSlots.withPermit {
             withContext(Dispatchers.IO) {
-                if (!isAvailable()) throw ReceivedFileExportFailure("This received file is no longer available. Download it again.")
+                if (!isAvailable()) throw ReceivedFileExportFailure(uiText(Res.string.pio_this_received_file_no_longer_available))
                 require(source.size >= 0) { "Received file is too large." }
                 source.validate()
                 fs.createDirectories(directory)
@@ -67,7 +75,7 @@ internal suspend fun stageReceivedFileForExport(
                 sink.buffer().use { output ->
                     while (true) {
                         currentCoroutineContext().ensureActive()
-                        if (!isAvailable()) throw ReceivedFileExportFailure("This received file is no longer available. Download it again.")
+                        if (!isAvailable()) throw ReceivedFileExportFailure(uiText(Res.string.pio_this_received_file_no_longer_available))
                         val chunk = source.readChunk(EXPORT_CHUNK_BYTES)
                         check(chunk.size <= EXPORT_CHUNK_BYTES && chunk.size.toLong() <= source.size - copied) {
                             "Couldn’t prepare this received file."
@@ -78,7 +86,7 @@ internal suspend fun stageReceivedFileForExport(
                     }
                     check(copied == source.size) { "Received file is incomplete. Download it again." }
                     source.validate()
-                    if (!isAvailable()) throw ReceivedFileExportFailure("This received file is no longer available. Download it again.")
+                    if (!isAvailable()) throw ReceivedFileExportFailure(uiText(Res.string.pio_this_received_file_no_longer_available))
                 }
                 fs.write(owned / EXPORT_MARKER) { writeUtf8(leaf) }
                 val lease = ReceivedFileExportLease(path, owned, copied)
@@ -87,7 +95,7 @@ internal suspend fun stageReceivedFileForExport(
                         if (exports.size >=
                             MAX_ACTIVE_EXPORTS
                         ) {
-                            throw ReceivedFileExportFailure("Close the current Save dialog and try again.")
+                            throw ReceivedFileExportFailure(uiText(Res.string.pio_close_current_save_dialog))
                         }
                         exports[lease] = ExportRecord()
                         minted = lease
@@ -110,7 +118,7 @@ internal suspend fun stageReceivedFileForExport(
                 failure
             } else {
                 ReceivedFileExportFailure(
-                    "Couldn’t prepare this received file. Download it again.",
+                    uiText(Res.string.pio_couldn_t_prepare_received_file),
                     failure,
                 )
             },
@@ -208,7 +216,7 @@ internal suspend fun exportReceivedFileSnapshot(
     val lease = stageReceivedFileForExport(source, isAvailable, directory).getOrElse { return Result.failure(it) }
     var keepForReader = false
     try {
-        if (!isAvailable()) throw ReceivedFileExportFailure("This received file is no longer available. Download it again.")
+        if (!isAvailable()) throw ReceivedFileExportFailure(uiText(Res.string.pio_this_received_file_no_longer_available))
         val result = present(lease)
         keepForReader = result.getOrNull() == ReceivedFileExportOutcome.HandedOff
         if (keepForReader) markReceivedExportHandedOff(lease)

@@ -22,6 +22,21 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
 import com.lumina.ui.components.OmarchyAlertDialog
 import com.lumina.ui.components.OmarchyTextButton
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.done
+import com.lumina.ui.res.pio_checking_this_save
+import com.lumina.ui.res.pio_couldn_t_check_this_save
+import com.lumina.ui.res.pio_couldn_t_finish_save
+import com.lumina.ui.res.pio_couldn_t_open_share
+import com.lumina.ui.res.pio_couldn_t_prepare_save_check_storage
+import com.lumina.ui.res.pio_if_you_chose_a_location
+import com.lumina.ui.res.pio_received_file
+import com.lumina.ui.res.pio_share_file
+import com.lumina.ui.res.platform_check_this_save
+import com.lumina.ui.res.platform_couldn_t_dismiss_this_notice_try
+import com.lumina.ui.res.platform_later
+import com.lumina.ui.res.platform_retry
+import com.lumina.ui.text.uiText
 import com.lumina.ui.theme.LuminaTheme
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CancellationException
@@ -34,6 +49,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.jetbrains.compose.resources.stringResource
 import java.io.File
 import java.io.FileInputStream
 import java.io.InputStream
@@ -119,7 +135,7 @@ class ReceivedFileExportActivity : ComponentActivity() {
                 } catch (failure: Exception) {
                     pending.complete(
                         Result.failure(
-                            ReceivedFileExportFailure("Couldn’t finish Save. Check the chosen location before trying again.", failure),
+                            ReceivedFileExportFailure(uiText(Res.string.pio_couldn_t_finish_save), failure),
                         ),
                     )
                 }
@@ -215,7 +231,7 @@ class ReceivedFileExportActivity : ComponentActivity() {
                         if (failure is ReceivedFileExportFailure) {
                             failure
                         } else {
-                            ReceivedFileExportFailure("Couldn’t prepare Save. Check device storage and try again.", failure)
+                            ReceivedFileExportFailure(uiText(Res.string.pio_couldn_t_prepare_save_check_storage), failure)
                         },
                     ),
                 )
@@ -259,16 +275,18 @@ class ReceivedFileExportActivity : ComponentActivity() {
                                 }
                             }
                         },
-                        failureMessage = if (recoveryFailed) "Couldn’t dismiss this notice. Try again." else null,
+                        failureMessage = if (recoveryFailed) stringResource(Res.string.platform_couldn_t_dismiss_this_notice_try) else null,
                     )
                 } else if (recoveryFailed) {
                     OmarchyAlertDialog(
                         onDismissRequest = { finish() },
-                        title = { Text("Check this Save") },
-                        text = { Text("Couldn’t check this Save. If you chose a location, check for the file there.") },
-                        dismissButton = { OmarchyTextButton(onClick = { finish() }) { Text("Later") } },
+                        title = { Text(stringResource(Res.string.platform_check_this_save)) },
+                        text = { Text(stringResource(Res.string.pio_couldn_t_check_this_save)) },
+                        dismissButton = { OmarchyTextButton(onClick = { finish() }) { Text(stringResource(Res.string.platform_later)) } },
                         confirmButton = {
-                            OmarchyTextButton(onClick = { lifecycleScope.launch { reloadRestoredNotice() } }) { Text("Retry") }
+                            OmarchyTextButton(onClick = { lifecycleScope.launch { reloadRestoredNotice() } }) {
+                                Text(stringResource(Res.string.platform_retry))
+                            }
                         },
                     )
                 } else {
@@ -276,17 +294,17 @@ class ReceivedFileExportActivity : ComponentActivity() {
                     // registered restored result. The user may close this inspection.
                     OmarchyAlertDialog(
                         onDismissRequest = { finish() },
-                        title = { Text("Check this Save") },
+                        title = { Text(stringResource(Res.string.platform_check_this_save)) },
                         text = {
                             Text(
                                 if (recoveryLoaded) {
-                                    "If you chose a location, check for the file there before trying again."
+                                    stringResource(Res.string.pio_if_you_chose_a_location)
                                 } else {
-                                    "Checking this Save…"
+                                    stringResource(Res.string.pio_checking_this_save)
                                 },
                             )
                         },
-                        confirmButton = { OmarchyTextButton(onClick = { finish() }) { Text("Done") } },
+                        confirmButton = { OmarchyTextButton(onClick = { finish() }) { Text(stringResource(Res.string.done)) } },
                     )
                 }
                 // Registered restored picker results load through the same journal owner.
@@ -350,13 +368,15 @@ class ReceivedFileExportActivity : ComponentActivity() {
                     packageName + ".ReceivedFileProvider",
                     File(pending.file.path.toString()),
                 )
+                val clipLabel = org.jetbrains.compose.resources.getString(Res.string.pio_received_file)
+                val chooserTitle = org.jetbrains.compose.resources.getString(Res.string.pio_share_file)
                 val share = Intent(Intent.ACTION_SEND).apply {
                     type = mimeType(pending.file.path.name)
                     putExtra(Intent.EXTRA_STREAM, uri)
-                    clipData = ClipData.newRawUri("Received file", uri)
+                    clipData = ClipData.newRawUri(clipLabel, uri)
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
-                startActivity(Intent.createChooser(share, "Share file"))
+                startActivity(Intent.createChooser(share, chooserTitle))
                 // The receiving app may read immediately. Persist the handoff even if this
                 // Activity is recreated before its lifecycle coroutine resumes.
                 withContext(NonCancellable) {
@@ -368,7 +388,7 @@ class ReceivedFileExportActivity : ComponentActivity() {
                 pending.complete(Result.success(ReceivedFileExportOutcome.Cancelled))
                 throw cancelled
             } catch (failure: Exception) {
-                pending.complete(Result.failure(ReceivedFileExportFailure("Couldn’t open Share. Try again.", failure)))
+                pending.complete(Result.failure(ReceivedFileExportFailure(uiText(Res.string.pio_couldn_t_open_share), failure)))
             }
         }
     }

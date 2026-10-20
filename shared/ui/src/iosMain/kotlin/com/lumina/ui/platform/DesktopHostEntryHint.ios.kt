@@ -1,3 +1,5 @@
 package com.lumina.ui.platform
 
-actual fun desktopHostEntryHint(): String = ""
+import org.jetbrains.compose.resources.StringResource
+
+actual fun desktopHostEntryHint(): StringResource? = null

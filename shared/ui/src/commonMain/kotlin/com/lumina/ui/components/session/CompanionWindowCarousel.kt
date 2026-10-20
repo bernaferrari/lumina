@@ -17,6 +17,10 @@ import com.lumina.engine.protocol.DesktopCompanionRevision
 import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.engine.protocol.DesktopCompanionWindow
 import com.lumina.ui.res.*
+import com.lumina.ui.text.UiText
+import com.lumina.ui.text.uiText
+import com.lumina.ui.text.verbatim
+import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.abs
 
@@ -194,14 +198,23 @@ internal fun CompanionWindowCarousel(
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     )
                     Text(
-                        focused?.app ?: if (windows.isEmpty()) l10nNoWindowsInThis else "${windows.size} windows",
+                        focused?.app ?: if (windows.isEmpty()) {
+                            l10nNoWindowsInThis
+                        } else {
+                            pluralStringResource(Res.plurals.sui_palette_window_count, windows.size, windows.size)
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     )
                 }
-                if (current >= 0) Text("${current + 1} / ${windows.size}", style = MaterialTheme.typography.labelSmall)
+                if (current >= 0) {
+                    Text(
+                        stringResource(Res.string.sui_position_of_total, current + 1, windows.size),
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
             }
         }
         IconButton(
@@ -220,19 +233,19 @@ internal fun companionQuickAction(snapshot: DesktopCompanionSnapshot, enabled: B
 }
 
 /** Human-readable labels without leaking reverse-domain IDs into the dock. */
-internal fun companionWindowLabel(window: com.lumina.engine.protocol.DesktopCompanionWindow): String {
+internal fun companionWindowLabel(window: com.lumina.engine.protocol.DesktopCompanionWindow): UiText {
     val app = window.app.trim()
     return when (app.lowercase()) {
-        "foot", "footclient", "alacritty", "kitty" -> "Terminal"
-        "org.omarchy.agent" -> "Omarchy"
-        "grok-next-alpha" -> "Grok"
+        "foot", "footclient", "alacritty", "kitty" -> uiText(Res.string.sui_app_terminal)
+        "org.omarchy.agent" -> verbatim("Omarchy")
+        "grok-next-alpha" -> verbatim("Grok")
         else -> {
             val label = app.substringAfterLast('.').split('-', '_').filter { it.isNotBlank() }
                 .joinToString(" ") { it.replaceFirstChar { char -> char.uppercase() } }
             if (app.endsWith("-Default", ignoreCase = true)) {
-                window.title.substringAfterLast(" - ").trim().ifBlank { label }
+                verbatim(window.title.substringAfterLast(" - ").trim().ifBlank { label })
             } else {
-                label.ifBlank { "Application" }
+                label.takeIf { it.isNotBlank() }?.let(::verbatim) ?: uiText(Res.string.session_application)
             }
         }
     }

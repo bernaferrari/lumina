@@ -4,6 +4,21 @@ import androidx.compose.ui.geometry.Rect
 import com.lumina.engine.protocol.DesktopCompanionAction
 import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.engine.protocol.DesktopCompanionWindow
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.sui_arrange_enter_to_move
+import com.lumina.ui.res.sui_arrange_enter_to_place_after
+import com.lumina.ui.res.sui_arrange_enter_to_place_before
+import com.lumina.ui.res.sui_arrange_keyboard_hint
+import com.lumina.ui.res.sui_arrange_release_outside_to_cancel
+import com.lumina.ui.res.sui_arrange_release_to_move
+import com.lumina.ui.res.sui_arrange_release_to_place_after
+import com.lumina.ui.res.sui_arrange_release_to_place_before
+import com.lumina.ui.res.sui_arrange_that_window
+import com.lumina.ui.res.sui_workspace_lowercase
+import com.lumina.ui.res.sui_workspace_number_name
+import com.lumina.ui.text.UiText
+import com.lumina.ui.text.uiText
+import com.lumina.ui.text.verbatim
 
 /**
  * Where a window being rearranged in the Windows panel would land. Both pointer drags and
@@ -132,22 +147,30 @@ internal fun windowArrangeAction(
 }?.scopedTo(snapshot)
 
 /** Plain words for the status line and screen readers. */
-internal fun windowDropTargetLabel(snapshot: DesktopCompanionSnapshot, target: WindowDropTarget?, dragging: Boolean): String {
-    val verb = if (dragging) "Release" else "Enter"
-    return when (target) {
-        null -> if (dragging) "Release outside a target to cancel" else "↑↓ reorder · ←→ workspace · Enter drop · Esc cancel"
-        is WindowDropTarget.Move -> "$verb to move to ${workspaceLabel(snapshot, target.workspaceId)}"
+internal fun windowDropTargetLabel(snapshot: DesktopCompanionSnapshot, target: WindowDropTarget?, dragging: Boolean): UiText =
+    when (target) {
+        null -> uiText(if (dragging) Res.string.sui_arrange_release_outside_to_cancel else Res.string.sui_arrange_keyboard_hint)
+        is WindowDropTarget.Move -> uiText(
+            if (dragging) Res.string.sui_arrange_release_to_move else Res.string.sui_arrange_enter_to_move,
+            workspaceLabel(snapshot, target.workspaceId),
+        )
         is WindowDropTarget.Swap -> {
             val other = snapshot.windows.firstOrNull { it.address == target.targetAddress }
-            val name = other?.title?.ifBlank { other.app }?.ifBlank { null } ?: "that window"
-            "$verb to place it ${target.placement.wireName} $name"
+            val name = other?.title?.ifBlank { other.app }?.ifBlank { null }?.let(::verbatim)
+                ?: uiText(Res.string.sui_arrange_that_window)
+            val sentence = when (target.placement) {
+                CompanionWindowReorderPlacement.BEFORE ->
+                    if (dragging) Res.string.sui_arrange_release_to_place_before else Res.string.sui_arrange_enter_to_place_before
+                CompanionWindowReorderPlacement.AFTER ->
+                    if (dragging) Res.string.sui_arrange_release_to_place_after else Res.string.sui_arrange_enter_to_place_after
+            }
+            uiText(sentence, name)
         }
     }
-}
 
-internal fun workspaceLabel(snapshot: DesktopCompanionSnapshot, id: Int): String {
+internal fun workspaceLabel(snapshot: DesktopCompanionSnapshot, id: Int): UiText {
     val name = snapshot.workspaces.firstOrNull { it.id == id }?.name?.takeIf { it.isNotBlank() && it != id.toString() }
-    return if (name == null) "workspace $id" else "$id · $name"
+    return if (name == null) uiText(Res.string.sui_workspace_lowercase, id) else uiText(Res.string.sui_workspace_number_name, id, name)
 }
 
 /**

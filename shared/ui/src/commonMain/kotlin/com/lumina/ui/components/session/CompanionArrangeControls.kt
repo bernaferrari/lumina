@@ -17,6 +17,9 @@ import com.lumina.engine.protocol.DesktopCompanionWindow
 import com.lumina.engine.protocol.DesktopCompanionWorkspace
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.res.*
+import com.lumina.ui.text.asString
+import com.lumina.ui.text.uiText
+import com.lumina.ui.text.verbatim
 import org.jetbrains.compose.resources.stringResource
 
 /** The arranging controls under the window map: mode buttons, window-state toggles and per-mode actions. */
@@ -44,6 +47,7 @@ internal fun CompanionArrangeControls(
     val l10nHoldTheFocusedTile2 = stringResource(Res.string.session_hold_the_focused_tile_s_corner)
     val l10nTileResizeUnavailableThis = stringResource(Res.string.session_tile_resize_unavailable_this_host_has)
     val scheme = MaterialTheme.colorScheme
+    val focusedName = focused.app.takeIf { it.isNotBlank() }?.let(::verbatim) ?: uiText(Res.string.sui_arrange_window_fallback)
     val localizedDoneArranging = stringResource(Res.string.ui_done_arranging_a1016e)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -108,7 +112,9 @@ internal fun CompanionArrangeControls(
                 onClick = {
                     companionWindowStateAction(latestSnapshot, latestEnabled, "fullscreen_window", focused.address)
                         ?.let {
-                            arrangement.gestureStatus = "Fullscreen toggle committed for ${focused.app.ifBlank { "window" }}."
+                            arrangement.gestureStatus = CompanionArrangementStatus(
+                                uiText(Res.string.sui_arrange_fullscreen_toggle_committed, focusedName),
+                            )
                             latestInvoke(it)
                         }
                 },
@@ -121,7 +127,9 @@ internal fun CompanionArrangeControls(
                 onClick = {
                     companionWindowStateAction(latestSnapshot, latestEnabled, "floating_window", focused.address)
                         ?.let {
-                            arrangement.gestureStatus = "Float/tile toggle committed for ${focused.app.ifBlank { "window" }}."
+                            arrangement.gestureStatus = CompanionArrangementStatus(
+                                uiText(Res.string.sui_arrange_float_toggle_committed, focusedName),
+                            )
                             latestInvoke(it)
                         }
                 },
@@ -204,10 +212,10 @@ internal fun CompanionArrangeControls(
                 val currentHeight = focused.height ?: 0
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     listOf(
-                        "Wider" to (currentWidth + 80 to currentHeight),
-                        "Narrower" to ((currentWidth - 80).coerceAtLeast(1) to currentHeight),
-                        "Taller" to (currentWidth to currentHeight + 80),
-                        "Shorter" to (currentWidth to (currentHeight - 80).coerceAtLeast(1)),
+                        Res.string.sui_resize_wider to (currentWidth + 80 to currentHeight),
+                        Res.string.sui_resize_narrower to ((currentWidth - 80).coerceAtLeast(1) to currentHeight),
+                        Res.string.sui_resize_taller to (currentWidth to currentHeight + 80),
+                        Res.string.sui_resize_shorter to (currentWidth to (currentHeight - 80).coerceAtLeast(1)),
                     ).forEach { (label, dimensions) ->
                         OmarchyTextButton(
                             onClick = {
@@ -224,22 +232,16 @@ internal fun CompanionArrangeControls(
                             },
                             enabled = canResize,
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                        ) { Text(label, maxLines = 1) }
+                        ) { Text(stringResource(label), maxLines = 1) }
                     }
                 }
             }
         }
         arrangement.gestureStatus?.let { status ->
             Text(
-                status,
+                status.text.asString(),
                 style = MaterialTheme.typography.labelSmall,
-                color = if (status.contains("unavailable", ignoreCase = true) ||
-                    status.contains("no validated", ignoreCase = true)
-                ) {
-                    scheme.error
-                } else {
-                    scheme.onSurfaceVariant
-                },
+                color = if (status.error) scheme.error else scheme.onSurfaceVariant,
                 modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
             )
         }

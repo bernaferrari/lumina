@@ -32,6 +32,8 @@ import com.lumina.ui.components.LuminaSearchField
 import com.lumina.ui.components.home.OmarchyHomeIcons
 import com.lumina.ui.res.*
 import com.lumina.ui.text.fill
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
 /** One thing the palette can do on the remote desktop. */
@@ -54,31 +56,87 @@ internal fun PaletteEntry.themePreview(): com.lumina.ui.theme.OmarchyWebsiteThem
     action?.takeIf { it.type == "theme" }?.target?.let { com.lumina.ui.theme.omarchyWebsiteTheme("omarchy:$it") }
         ?: action?.takeIf { it.type == "theme" }?.let { com.lumina.ui.theme.hostOmarchyTheme(title, null, null, null) }
 
-internal enum class PaletteKind(val label: String) {
-    Window(
-        "Window",
-    ),
-    Workspace("Workspace"),
-    Action("Action"),
-    Shortcut("Shortcut"),
-    Keybind("Keys"),
+internal enum class PaletteKind(val label: StringResource) {
+    Window(Res.string.sui_palette_kind_window),
+    Workspace(Res.string.sui_palette_kind_workspace),
+    Action(Res.string.sui_palette_kind_action),
+    Shortcut(Res.string.sui_palette_kind_shortcut),
+    Keybind(Res.string.sui_palette_kind_keys),
+}
+
+/**
+ * Lumina's own palette copy, already resolved for the current locale, so the entries
+ * (and the search over them) can be built outside composition. Format strings carry
+ * positional placeholders; [windowCounts] maps each workspace window count present in
+ * the snapshot to its quantity string.
+ */
+internal data class PaletteCopy(
+    val screenOffTitle: String,
+    val screenOffDetail: String,
+    val screenOnTitle: String,
+    val screenOnDetail: String,
+    val displaySize: String,
+    val workspace: String,
+    val workspaceNamed: String,
+    val valuePair: String,
+    val emptyWorkspace: String,
+    val windowCounts: Map<Int, String>,
+    /** Readable key names for host bindings, from [rememberHyprlandKeyNames]. */
+    val keyNames: Map<String, String>,
+)
+
+@Composable
+internal fun rememberPaletteCopy(snapshot: DesktopCompanionSnapshot): PaletteCopy {
+    val counts = snapshot.workspaces.map { it.windows }.filter { it > 0 }.distinct()
+    val windowCounts = counts.associateWith { pluralStringResource(Res.plurals.sui_palette_window_count, it, it) }
+    val screenOffTitle = stringResource(Res.string.session_back_to_the_computer_s_screen)
+    val screenOffDetail = stringResource(Res.string.sui_palette_screen_off_detail)
+    val screenOnTitle = stringResource(Res.string.sui_palette_screen_on_title)
+    val screenOnDetail = stringResource(Res.string.sui_palette_screen_on_detail)
+    val displaySize = stringResource(Res.string.sui_display_size)
+    val workspace = stringResource(Res.string.session_workspace)
+    val workspaceNamed = stringResource(Res.string.sui_workspace_named)
+    val valuePair = stringResource(Res.string.sui_value_pair)
+    val emptyWorkspace = stringResource(Res.string.sui_palette_workspace_empty)
+    val keyNames = rememberHyprlandKeyNames()
+    return remember(
+        windowCounts, screenOffTitle, screenOffDetail, screenOnTitle, screenOnDetail, displaySize,
+        workspace, workspaceNamed, valuePair, emptyWorkspace, keyNames,
+    ) {
+        PaletteCopy(
+            screenOffTitle = screenOffTitle,
+            screenOffDetail = screenOffDetail,
+            screenOnTitle = screenOnTitle,
+            screenOnDetail = screenOnDetail,
+            displaySize = displaySize,
+            workspace = workspace,
+            workspaceNamed = workspaceNamed,
+            valuePair = valuePair,
+            emptyWorkspace = emptyWorkspace,
+            windowCounts = windowCounts,
+            keyNames = keyNames,
+        )
+    }
 }
 
 /** Everything the palette offers for [snapshot]: windows, workspaces, Omarchy menu actions, shortcuts.
- * The virtual-output entries ride the experimental `virtualDisplayLab` config flag (default off). */
+ * The virtual-output entries ride the experimental `virtualDisplayLab` config flag (default off).
+ * The `keywords` stay English on purpose: they are extra search aliases next to the translated titles. */
 internal fun companionPaletteEntries(
     snapshot: DesktopCompanionSnapshot,
     displayTarget: String? = null,
     virtualDisplayLab: Boolean = false,
+    copy: PaletteCopy,
 ): List<PaletteEntry> = buildList {
+    fun workspaceLabel(id: Int, name: String?): String = if (name == null) copy.workspace.fill(id) else copy.workspaceNamed.fill(id, name)
     if (virtualDisplayLab) {
         if (snapshot.virtualDisplay != null) {
             add(
                 PaletteEntry(
                     "screen:off",
                     PaletteKind.Action,
-                    "Back to the computer’s screen",
-                    "Remove the screen made for this device",
+                    copy.screenOffTitle,
+                    copy.screenOffDetail,
                     virtualDisplayOffAction(),
                     "display monitor",
                 ),
@@ -88,8 +146,12 @@ internal fun companionPaletteEntries(
                 PaletteEntry(
                     "screen:on",
                     PaletteKind.Action,
-                    "Make a screen for this device",
-                    "A ${displayTarget.substringBefore('@').replace("x", " × ")} screen on the computer",
+                    copy.screenOnTitle,
+                    copy.screenOnDetail.fill(
+                        displayTarget.substringBefore('@').let { size ->
+                            if ('x' in size) copy.displaySize.fill(size.substringBefore('x'), size.substringAfter('x')) else size
+                        },
+                    ),
                     virtualDisplayAction(displayTarget),
                     "display monitor fit",
                 ),
@@ -104,11 +166,9 @@ internal fun companionPaletteEntries(
                 key = "window:${window.address}",
                 kind = PaletteKind.Window,
                 title = window.title.ifBlank { window.app },
-                detail = listOfNotNull(
-                    window.app.takeIf { it.isNotBlank() && it != window.title },
-                    "Workspace ${window.workspaceId}" + (workspace?.let { " · $it" } ?: ""),
-                )
-                    .joinToString(" · "),
+                detail = workspaceLabel(window.workspaceId, workspace).let { location ->
+                    window.app.takeIf { it.isNotBlank() && it != window.title }?.let { copy.valuePair.fill(it, location) } ?: location
+                },
                 action = DesktopCompanionAction("focus_window", window.address),
                 keywords = "${window.app} ${window.workspaceId}",
             ),
@@ -120,11 +180,11 @@ internal fun companionPaletteEntries(
             PaletteEntry(
                 key = "workspace:${workspace.id}",
                 kind = PaletteKind.Workspace,
-                title = "Workspace ${workspace.id}" + (name?.let { " · $it" } ?: ""),
-                detail = when (workspace.windows) {
-                    0 -> "Empty"
-                    1 -> "1 window"
-                    else -> "${workspace.windows} windows"
+                title = workspaceLabel(workspace.id, name),
+                detail = if (workspace.windows <= 0) {
+                    copy.emptyWorkspace
+                } else {
+                    copy.windowCounts[workspace.windows] ?: workspace.windows.toString()
                 },
                 action = DesktopCompanionAction("workspace", workspace.id.toString()),
                 keywords = "go ${workspace.id}",
@@ -153,7 +213,7 @@ internal fun companionPaletteEntries(
     }
     // The host's own bindings, pressed as keys: the same thing the person's hands would do.
     snapshot.keybinds.forEach { bind ->
-        val label = keybindLabel(bind)
+        val label = keybindLabel(bind, copy.keyNames)
         add(
             PaletteEntry(
                 key = "keys:$label",
@@ -234,8 +294,9 @@ internal fun CompanionCommandPalette(
     var query by remember { mutableStateOf("") }
     val displayTarget = LocalClientDisplayTarget.current
     val virtualDisplayLab = LocalVirtualDisplayLab.current
-    val entries = remember(snapshot, displayTarget, virtualDisplayLab) {
-        companionPaletteEntries(snapshot, displayTarget, virtualDisplayLab)
+    val copy = rememberPaletteCopy(snapshot)
+    val entries = remember(snapshot, displayTarget, virtualDisplayLab, copy) {
+        companionPaletteEntries(snapshot, displayTarget, virtualDisplayLab, copy)
     }
     val results = remember(entries, query) { filterPalette(entries, query) }
     var selected by remember { mutableIntStateOf(0) }
@@ -316,7 +377,7 @@ private fun PaletteRow(entry: PaletteEntry, selected: Boolean, enabled: Boolean,
         title = entry.title,
         highlight = query,
         detail = entry.detail,
-        trailing = note ?: if (entry.current) l10nCurrent else entry.kind.label,
+        trailing = note ?: if (entry.current) l10nCurrent else stringResource(entry.kind.label),
         trailingAccent = entry.current && note == null,
         selected = selected,
         enabled = enabled,

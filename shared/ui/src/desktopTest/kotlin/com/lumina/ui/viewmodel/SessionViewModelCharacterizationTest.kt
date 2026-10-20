@@ -61,6 +61,8 @@ import com.lumina.ui.res.msg_connection_interrupted_check_your_connection_and
 import com.lumina.ui.res.msg_couldn_t_reconnect_after_tries
 import com.lumina.ui.res.msg_couldn_t_reconnect_after_tries_tap_retry
 import com.lumina.ui.res.msg_finishing
+import com.lumina.ui.res.pio_file_saved
+import com.lumina.ui.text.UiText
 import com.lumina.ui.text.assertText
 import com.lumina.ui.text.describe
 import com.lumina.ui.text.uiText
@@ -1905,7 +1907,7 @@ class SessionViewModelCharacterizationTest {
         }
         val opens = ConcurrentLinkedQueue<String>()
         val forgotten = ConcurrentLinkedQueue<String>()
-        val saved = ConcurrentLinkedQueue<String>()
+        val saved = ConcurrentLinkedQueue<UiText>()
         val saveEntered = CompletableDeferred<Job>()
         val finishSave = CompletableDeferred<Unit>()
         val history = ReceivedFilesHistory(
@@ -2006,7 +2008,7 @@ class SessionViewModelCharacterizationTest {
             withContext(Dispatchers.Default) { withTimeout(15_000) { saveOwner.join() } }
             assertTrue(history.exportingTokens.value.isEmpty())
             withContext(Dispatchers.Default) { withTimeout(5_000) { while (saved.isEmpty()) delay(10) } }
-            assertEquals(listOf("File saved."), saved.toList())
+            assertEquals(listOf(uiText(Res.string.pio_file_saved)), saved.toList())
 
             val replacement = newHarness(realTime = true, receivedFilesHistory = history)
             second = replacement

@@ -42,6 +42,7 @@ import com.lumina.ui.screens.OmarchyThemePicker
 import com.lumina.ui.theme.luminaAccentSeed
 import com.lumina.ui.theme.supportsDynamicAccent
 import com.lumina.ui.viewmodel.HomeSettingsState
+import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
 /** Appearance page: themes, accents, background behavior, and default app habits. */
@@ -89,8 +90,8 @@ internal fun SettingsAppPage(
         )
         SettingsGroup {
             SettingsToggle(
-                title = menuBarIconSettingTitle(),
-                description = menuBarIconSettingDescription(),
+                title = stringResource(menuBarIconSettingTitle()),
+                description = stringResource(menuBarIconSettingDescription()),
                 checked = settings.menuBarIconEnabled,
                 onCheckedChange = { enabled ->
                     updateSetting { it.copy(app = it.app.copy(menuBarIconEnabled = enabled)) }
@@ -100,7 +101,7 @@ internal fun SettingsAppPage(
             if (supportsHideDockWhenBackgrounded) {
                 SettingsToggle(
                     title = stringResource(Res.string.ui_hide_dock_icon_in_background_de48c4),
-                    description = hideDockWhenBackgroundedDescription(),
+                    description = stringResource(hideDockWhenBackgroundedDescription()),
                     checked = settings.hideDockWhenBackgrounded,
                     enabled = settings.menuBarIconEnabled,
                     onCheckedChange = { enabled ->
@@ -213,6 +214,20 @@ private fun ThemePicker(selected: String, selectedAccent: String, onSelected: (S
     }
 }
 
+/** An accent's name; null for "omarchy", the brand's own, which is shown as it is. */
+private fun accentLabel(accent: String): StringResource? = when (accent) {
+    "dynamic" -> Res.string.aui_accent_dynamic
+    "cobalt" -> Res.string.aui_accent_cobalt
+    "cyan" -> Res.string.aui_accent_cyan
+    "teal" -> Res.string.aui_accent_teal
+    "green" -> Res.string.aui_accent_green
+    "amber" -> Res.string.aui_accent_amber
+    "orange" -> Res.string.aui_accent_orange
+    "rose" -> Res.string.aui_accent_rose
+    "violet" -> Res.string.aui_accent_violet
+    else -> null
+}
+
 @Composable
 private fun ThemeSwatch(theme: String, seedColor: Color?, isSelected: Boolean, dynamicColor: Color, onClick: () -> Unit) {
     val l10nSelected = stringResource(Res.string.settings_selected)
@@ -239,7 +254,7 @@ private fun ThemeSwatch(theme: String, seedColor: Color?, isSelected: Boolean, d
             }
         }
         Text(
-            theme.replaceFirstChar { it.uppercase() },
+            accentLabel(theme)?.let { stringResource(it) } ?: theme.replaceFirstChar { it.uppercase() },
             style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, letterSpacing = 0.sp),
             color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
         )

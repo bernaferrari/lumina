@@ -1,5 +1,8 @@
 package com.lumina.ui.platform
 
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.pio_save_was_interrupted
+import com.lumina.ui.text.uiText
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlin.concurrent.Volatile
@@ -61,7 +64,7 @@ internal class ReceivedDocumentSaveCopy(private val onCopiedAndClosed: suspend (
     } else {
         Result.failure(
             ReceivedFileExportFailure(
-                "Save was interrupted. Check the chosen location before trying again.",
+                uiText(Res.string.pio_save_was_interrupted),
                 failure,
             ),
         )

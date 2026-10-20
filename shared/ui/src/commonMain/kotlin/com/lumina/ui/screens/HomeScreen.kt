@@ -362,7 +362,8 @@ fun HomeScreen(
             onConfirm = { viewModel.acceptPendingInvitation() },
             onDismiss = { viewModel.clearPendingInvitation() },
         ) {
-            Text("Connection server: ${invitation.relayUrl ?: state.relayUrl ?: "none"}")
+            val connectionServer = invitation.relayUrl ?: state.relayUrl ?: stringResource(Res.string.aui_connection_server_none)
+            Text(stringResource(Res.string.aui_connection_server, connectionServer))
             Text(stringResource(Res.string.ui_only_connect_if_you_recognize_this_invitation_668bae))
         }
     }
@@ -375,15 +376,10 @@ fun HomeScreen(
         onCopy = { link ->
             writeClipboardText(link)
             scope.launch {
-                onShowMessage(
-                    if (link.startsWith("Lumina ID") ||
-                        link.first().isDigit()
-                    ) {
-                        l10nCopied
-                    } else {
-                        l10nInvitationLinkCopied
-                    },
-                )
+                // The sheet copies either a link or the (localized) ID text; compare against the links,
+                // never against copy, so the toast stays right in every language.
+                val copiedLink = link == state.invitationWebUrl || link == state.invitationUrl
+                onShowMessage(if (copiedLink) l10nInvitationLinkCopied else l10nCopied)
             }
         },
         onDismiss = { viewModel.closeInvitationDialog() },

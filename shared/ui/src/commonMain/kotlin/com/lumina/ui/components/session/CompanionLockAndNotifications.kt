@@ -103,7 +103,11 @@ internal fun CompanionLockScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Icon(OmarchyHomeIcons.Lock, null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.primary)
-            Text("$hostName is locked", style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+            Text(
+                stringResource(Res.string.sui_host_is_locked, hostName),
+                style = MaterialTheme.typography.titleMedium,
+                textAlign = TextAlign.Center,
+            )
             when {
                 onUnlock == null -> Text(
                     stringResource(Res.string.ui_turn_on_screen_viewing_to_unlock_it_from_here_368e35),

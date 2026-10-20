@@ -76,8 +76,12 @@ internal fun CompanionWorkspaceStrip(
         }
         workspaces.forEach { workspace ->
             val name = workspace.name.takeIf { it.isNotBlank() && it != workspace.id.toString() }
-            val label = "Workspace ${workspace.id}" + (name?.let { " · $it" } ?: "")
-            LuminaTooltip("$label · Ctrl+Alt+${workspace.id.takeIf { it <= 9 } ?: "←/→"}") {
+            val label = if (name == null) {
+                stringResource(Res.string.session_workspace, workspace.id)
+            } else {
+                stringResource(Res.string.sui_workspace_named, workspace.id, name)
+            }
+            LuminaTooltip(stringResource(Res.string.sui_workspace_shortcut_tooltip, label, workspace.id.takeIf { it <= 9 } ?: "←/→")) {
                 WorkspaceCell(workspace.id, workspace.active, workspace.windows > 0, enabled, label, touch) { onSelect(workspace.id) }
             }
         }

@@ -1,10 +1,14 @@
 package com.lumina.ui.screens
 
+import com.lumina.ui.res.*
+import com.lumina.ui.text.UiText
+import com.lumina.ui.text.uiText
+
 internal object HostAccessPolicyValidation {
-    fun error(value: String): String? {
+    fun error(value: String): UiText? {
         val ranges = value.split(',').map(String::trim).filter(String::isNotEmpty)
         val invalid = ranges.firstOrNull { !isCidr(it) } ?: return null
-        return "Check $invalid. Use an address and prefix, such as 192.168.1.0/24."
+        return uiText(Res.string.aui_cidr_invalid, invalid)
     }
 
     private fun isCidr(value: String): Boolean {

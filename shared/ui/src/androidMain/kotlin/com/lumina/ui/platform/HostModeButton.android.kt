@@ -43,7 +43,10 @@ import com.lumina.engine.host.openAccessibilitySettings
 import com.lumina.ui.config.collectConfigAsState
 import com.lumina.ui.res.*
 import com.lumina.ui.security.SetPinDialog
+import com.lumina.ui.text.asString
 import com.lumina.ui.viewmodel.HomeViewModel
+import com.lumina.ui.viewmodel.qualityProfileDetail
+import com.lumina.ui.viewmodel.qualityProfileLabel
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
@@ -151,9 +154,9 @@ actual fun HostModeButton(modifier: Modifier) {
         onSetPinRequested = { showHostPinDialog = true },
         remoteControlHint =
         if (remoteControlEnabled) {
-            "Accessibility control is enabled — viewers can tap and scroll on this device."
+            stringResource(Res.string.pio_accessibility_control_enabled)
         } else {
-            "Enable Lumina Remote Control in Accessibility so viewers can control this phone while you host."
+            stringResource(Res.string.pio_enable_lumina_remote_control)
         },
         onOpenRemoteControlSettings = { openAccessibilitySettings(context) },
         remoteControlPermissionSatisfied = remoteControlEnabled,
@@ -171,7 +174,11 @@ actual fun HostModeButton(modifier: Modifier) {
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text(
-            text = "Quality: ${profile.label} (${profile.detailLine})",
+            text = stringResource(
+                Res.string.pio_quality_label_detail,
+                qualityProfileLabel(profile).asString(),
+                qualityProfileDetail(profile).asString(),
+            ),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -198,7 +205,7 @@ actual fun HostModeButton(modifier: Modifier) {
             }
         }
         Text(
-            text = hostOnboardingFooterHint(),
+            text = stringResource(hostOnboardingFooterHint()),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

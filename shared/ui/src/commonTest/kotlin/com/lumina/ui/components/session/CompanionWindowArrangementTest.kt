@@ -4,6 +4,9 @@ import androidx.compose.ui.geometry.Offset
 import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.engine.protocol.DesktopCompanionWindow
 import com.lumina.engine.protocol.DesktopCompanionWorkspace
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.sui_arrange_no_tile_reorder_dispatcher
+import com.lumina.ui.text.isText
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -48,7 +51,7 @@ class CompanionWindowArrangementTest {
         val result = assertIs<CompanionWindowGestureResult.Unavailable>(unavailable)
         assertEquals(CompanionWindowOperation.REORDER_TILES, result.operation)
         assertEquals(CompanionWindowUnavailableReason.HOST_CAPABILITY_NOT_ADVERTISED, result.reason)
-        assertTrue(result.message.contains("no keyboard chord was guessed"))
+        assertTrue(result.message.isText(Res.string.sui_arrange_no_tile_reorder_dispatcher))
 
         val committed = companionWindowReorderGesture(
             snapshot(capabilities = listOf(COMPANION_REORDER_WINDOW_CAPABILITY)),

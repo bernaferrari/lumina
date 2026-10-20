@@ -37,6 +37,8 @@ import com.lumina.ui.platform.prefersOnScreenKeyboard
 import com.lumina.ui.res.*
 import com.lumina.ui.text.asString
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -86,7 +88,7 @@ internal fun LiteralInputInterruptionLine(
                     Modifier.fillMaxWidth().heightIn(max = 120.dp).verticalScroll(rememberScrollState()),
                 ) {
                     Text(
-                        "${interruption.failures} interrupted input ${if (interruption.failures == 1) "batch" else "batches"}",
+                        pluralStringResource(Res.plurals.sui_interrupted_input_batches, interruption.failures, interruption.failures),
                         style = MaterialTheme.typography.labelSmall,
                         color = colors.onSurfaceVariant,
                     )
@@ -111,10 +113,10 @@ internal fun LiteralInputInterruptionLine(
  * travel the session connection with the video stopped); a Sunshine-only host
  * has no controls without its stream.
  */
-internal fun videoOffEmptyStateBody(companionSupported: Boolean): String = if (companionSupported) {
-    "You can still switch windows, use desktop actions, and type."
+internal fun videoOffEmptyStateBody(companionSupported: Boolean): StringResource = if (companionSupported) {
+    Res.string.sui_video_off_body_companion
 } else {
-    "Turn video back on to see and control this computer."
+    Res.string.sui_video_off_body_sunshine
 }
 
 /** Stack labels only where horizontal controls would crowd the available width. */

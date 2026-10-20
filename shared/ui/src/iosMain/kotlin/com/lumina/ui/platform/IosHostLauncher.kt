@@ -6,6 +6,11 @@ import com.lumina.connectivity.discovery.HostMdnsAdvertiser
 import com.lumina.domain.model.StreamQualityProfiles
 import com.lumina.domain.model.StreamingSettings
 import com.lumina.engine.platform.resolveHostCertPath
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.platform_couldn_t_start_screen_sharing
+import com.lumina.ui.text.UiText
+import com.lumina.ui.text.uiText
+import com.lumina.ui.text.verbatim
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.ObjCObjectVar
 import kotlinx.cinterop.alloc
@@ -29,14 +34,14 @@ object IosHostLauncher : KoinComponent {
     private val bridge = LuminaFfiBridge.shared()
     private val _isRunning = MutableStateFlow(false)
     val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
-    private val _lastError = MutableStateFlow<String?>(null)
-    val lastError: StateFlow<String?> = _lastError.asStateFlow()
+    private val _lastError = MutableStateFlow<UiText?>(null)
+    val lastError: StateFlow<UiText?> = _lastError.asStateFlow()
 
     fun startFromSettings(streaming: StreamingSettings) {
         val profile = StreamQualityProfiles.resolve(streaming)
         val certPath = resolveHostCertPath("host-cert.der")
         _lastError.value = null
-        var failureMessage: String? = null
+        var failureMessage: UiText? = null
         val started = memScoped {
             val error = alloc<ObjCObjectVar<NSError?>>()
             error.value = null
@@ -50,13 +55,15 @@ object IosHostLauncher : KoinComponent {
                 error = error.ptr,
             )
             if (!ok) {
-                failureMessage = error.value?.localizedDescription ?: "Couldn’t start screen sharing"
+                // The OS's own localized reason, when it gives one.
+                failureMessage = error.value?.localizedDescription?.let(::verbatim)
+                    ?: uiText(Res.string.platform_couldn_t_start_screen_sharing)
             }
             ok
         }
         _isRunning.value = started || bridge.iosHostIsRunning()
         if (!_isRunning.value) {
-            _lastError.value = failureMessage ?: "Couldn’t start screen sharing"
+            _lastError.value = failureMessage ?: uiText(Res.string.platform_couldn_t_start_screen_sharing)
             return
         }
         CoroutineScope(Dispatchers.Default).launch {

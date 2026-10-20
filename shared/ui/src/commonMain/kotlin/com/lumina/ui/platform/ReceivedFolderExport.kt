@@ -2,6 +2,9 @@ package com.lumina.ui.platform
 
 import com.lumina.engine.files.ReceivedFolderSource
 import com.lumina.engine.protocol.FolderConfirmation
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.pio_couldn_t_save_folder_choose_another_location
+import com.lumina.ui.text.uiText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -49,7 +52,7 @@ internal suspend fun exportReceivedFolder(
                     } catch (failure: Exception) {
                         Result.failure(
                             ReceivedFileExportFailure(
-                                "Couldn’t save this folder. Choose another location and check free space, then try again.",
+                                uiText(Res.string.pio_couldn_t_save_folder_choose_another_location),
                                 failure,
                             ),
                         )
@@ -66,7 +69,7 @@ internal suspend fun exportReceivedFolder(
         return settled ?: Result.success(ReceivedFolderExportOutcome.Cancelled)
     } catch (failure: Exception) {
         return Result.failure(
-            ReceivedFileExportFailure("Couldn’t save this folder. Choose another location and check free space, then try again.", failure),
+            ReceivedFileExportFailure(uiText(Res.string.pio_couldn_t_save_folder_choose_another_location), failure),
         )
     } finally {
         // Keep the cleanup's dispatcher return inside a non-cancelled job too;

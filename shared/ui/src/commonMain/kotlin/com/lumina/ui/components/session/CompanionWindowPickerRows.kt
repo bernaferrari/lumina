@@ -26,7 +26,9 @@ import com.lumina.engine.protocol.*
 import com.lumina.ui.components.OmarchyDropdownMenu
 import com.lumina.ui.components.OmarchyDropdownMenuItem
 import com.lumina.ui.res.*
+import com.lumina.ui.text.asString
 import com.lumina.ui.text.fill
+import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -51,6 +53,7 @@ internal fun WorkspaceHeader(
 ) {
     val l10nEmpty = stringResource(Res.string.session_empty)
     val l10nMoveHere = stringResource(Res.string.session_move_here)
+    val l10nWorkspaceNumber = stringResource(Res.string.session_workspace)
     val colors = MaterialTheme.colorScheme
     val workspace = snapshot.workspaces.firstOrNull { it.id == group.workspaceId }
     val active = workspace?.active == true
@@ -60,19 +63,27 @@ internal fun WorkspaceHeader(
         tween(if (reducedMotion) 0 else 140),
     )
     // An unnamed workspace reads by what's on it ("nvim · Alacritty"), not "Workspace" again.
-    val name = if (group.name == group.workspaceId.toString()) {
-        group.windows.map { it.app.ifBlank { it.title } }.filter { it.isNotBlank() }.distinct().joinToString(" · ")
-            .ifBlank { l10nEmpty }
-    } else {
-        group.name
+    val name = when (val groupName = group.name) {
+        null -> l10nWorkspaceNumber.fill(group.workspaceId)
+        group.workspaceId.toString() ->
+            group.windows.map { it.app.ifBlank { it.title } }.filter { it.isNotBlank() }.distinct().joinToString(" · ")
+                .ifBlank { l10nEmpty }
+        else -> groupName
     }
+    val windowCount = group.windows.size
+    val headerDescription = pluralStringResource(
+        if (active) Res.plurals.sui_workspace_header_current else Res.plurals.sui_workspace_header,
+        windowCount,
+        group.workspaceId,
+        name,
+        windowCount,
+    )
     Column(modifier.fillMaxWidth().padding(top = if (first) 0.dp else 12.dp).background(fill).border(1.dp, border)) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 40.dp)
                 .clickable(enabled = enabled && workspace != null, role = Role.Button, onClick = onSwitch)
                 .semantics {
-                    contentDescription = "Workspace ${group.workspaceId}, $name, ${group.windows.size} windows" +
-                        if (active) ", current" else ""
+                    contentDescription = headerDescription
                 }
                 .padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -156,6 +167,8 @@ internal fun PickerWindowRow(
     val l10nFloatWindow = stringResource(Res.string.session_float_window)
     val l10nWindow = stringResource(Res.string.session_window)
     val l10nOptionsFor = stringResource(Res.string.session_options_for)
+    val l10nWorkspace = stringResource(Res.string.session_workspace)
+    val workspaceMoveLabels = snapshot.workspaces.associate { it.id to workspaceLabel(snapshot, it.id).asString() }
     val localizedCurrentWindow = stringResource(Res.string.ui_current_window_eaa1ee)
 
     val colors = MaterialTheme.colorScheme
@@ -240,7 +253,7 @@ internal fun PickerWindowRow(
                         if (abilities.move) {
                             snapshot.workspaces.filter { it.id > 0 && it.id != window.workspaceId }.forEach { workspace ->
                                 add(
-                                    CustomAccessibilityAction(l10nMoveTo.fill(workspaceLabel(snapshot, workspace.id))) {
+                                    CustomAccessibilityAction(l10nMoveTo.fill(workspaceMoveLabels[workspace.id].orEmpty())) {
                                         onCommit(window.address, WindowDropTarget.Move(workspace.id))
                                         true
                                     },
@@ -282,9 +295,8 @@ internal fun PickerWindowRow(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    buildString {
-                        append(window.app.ifBlank { l10nWindow })
-                        if (window.floating) append(" · floating")
+                    window.app.ifBlank { l10nWindow }.let { app ->
+                        if (window.floating) stringResource(Res.string.sui_window_app_floating, app) else app
                     },
                     style = MaterialTheme.typography.bodySmall.copy(fontSize = if (compact) 10.sp else 11.sp),
                     color = colors.onSurfaceVariant,
@@ -325,7 +337,7 @@ internal fun PickerWindowRow(
                 if (abilities.move) {
                     snapshot.workspaces.filter { it.id > 0 && it.id != window.workspaceId }.forEach { workspace ->
                         OmarchyDropdownMenuItem(
-                            text = { Text("Move to ${workspace.name.ifBlank { "Workspace ${workspace.id}" }}") },
+                            text = { Text(l10nMoveTo.fill(workspace.name.ifBlank { l10nWorkspace.fill(workspace.id) })) },
                             trailingIcon = if (workspace.id in 1..9) {
                                 {
                                     Text(

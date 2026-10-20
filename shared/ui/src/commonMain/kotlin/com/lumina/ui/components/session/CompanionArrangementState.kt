@@ -9,6 +9,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import com.lumina.ui.text.UiText
 
 /** Host capabilities the overview gates its workspace-move and window-state gestures on. */
 internal const val COMPANION_MOVE_WINDOW_CAPABILITY = "move_window_to_workspace"
@@ -27,6 +28,9 @@ internal const val COMPANION_ARRANGEMENT_MODE_FULLSCREEN = "fullscreen"
  * process death (via [Saver]); everything else is drag-transient and resets
  * together with the active workspace.
  */
+/** The arrangement status line: its copy, and whether it reports something the host can't do. */
+internal data class CompanionArrangementStatus(val text: UiText, val error: Boolean = false)
+
 internal class CompanionArrangementState(initialMode: String) {
     var arranging: Boolean by mutableStateOf(false)
     var arrangementMode: String by mutableStateOf(initialMode)
@@ -36,7 +40,7 @@ internal class CompanionArrangementState(initialMode: String) {
     var dragPoint: Offset by mutableStateOf(Offset.Zero)
     var dragStart: Offset by mutableStateOf(Offset.Zero)
     var moveCancelled: Boolean by mutableStateOf(false)
-    var gestureStatus: String? by mutableStateOf(null)
+    var gestureStatus: CompanionArrangementStatus? by mutableStateOf(null)
     var mapBounds: Rect by mutableStateOf(Rect.Zero)
     var handleBounds: Rect by mutableStateOf(Rect.Zero)
     var dropBounds: Rect by mutableStateOf(Rect.Zero)

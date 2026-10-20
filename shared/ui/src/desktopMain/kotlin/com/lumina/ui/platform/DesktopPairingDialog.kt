@@ -11,6 +11,7 @@ import com.lumina.ui.components.LuminaConnectionDialog
 import com.lumina.ui.components.OmarchyButton
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.res.Res
+import com.lumina.ui.res.pio_save_pairing_file
 import com.lumina.ui.res.platform_anyone_with_this_invitation_can_connect
 import com.lumina.ui.res.platform_computer_address
 import com.lumina.ui.res.platform_copy_invitation
@@ -25,6 +26,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import java.awt.EventQueue
 import java.awt.FileDialog
@@ -131,10 +133,15 @@ internal fun DesktopPairingDialog(tailscaleAddress: String?, port: Int, onDismis
     }
 }
 
-private suspend fun choosePairingFile(): File? = suspendCancellableCoroutine { continuation ->
+private suspend fun choosePairingFile(): File? {
+    val title = getString(Res.string.pio_save_pairing_file)
+    return showPairingFileDialog(title)
+}
+
+private suspend fun showPairingFileDialog(title: String): File? = suspendCancellableCoroutine { continuation ->
     EventQueue.invokeLater {
         if (!continuation.isActive) return@invokeLater
-        val dialog = FileDialog(null as Frame?, "Save pairing file", FileDialog.SAVE)
+        val dialog = FileDialog(null as Frame?, title, FileDialog.SAVE)
         try {
             dialog.file = "lumina-pairing.json"
             dialog.isVisible = true

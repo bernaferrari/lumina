@@ -9,6 +9,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.lumina.ui.res.*
+import org.jetbrains.compose.resources.stringResource
 
 /** Shared compact confirmation panel; the retained name keeps existing callers compatible. */
 @Composable
@@ -17,8 +19,8 @@ fun LuminaExpressiveDialog(
     onDismiss: () -> Unit,
     title: String,
     modifier: Modifier = Modifier,
-    confirmLabel: String = "OK",
-    dismissLabel: String? = "Cancel",
+    confirmLabel: String = stringResource(Res.string.aui_dialog_ok),
+    dismissLabel: String? = stringResource(Res.string.aui_dialog_cancel),
     confirmEnabled: Boolean = true,
     destructive: Boolean = false,
     onConfirm: () -> Unit,

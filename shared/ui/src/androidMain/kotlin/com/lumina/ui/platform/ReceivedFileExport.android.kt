@@ -2,6 +2,9 @@ package com.lumina.ui.platform
 
 import android.content.Intent
 import com.lumina.ui.preview.HostPreviewAndroid
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.pio_couldn_t_open_save_or_share
+import com.lumina.ui.text.uiText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -11,7 +14,7 @@ internal actual fun canExportReceivedFile(): Boolean = true
 internal actual fun receivedExportDirectory(): String = File(HostPreviewAndroid.context.cacheDir, "received-exports").absolutePath
 
 internal actual suspend fun presentReceivedFileExport(file: ReceivedFileExportLease): Result<ReceivedFileExportOutcome> =
-    receivedFileExportPresentation("Couldn’t open Save or share. Try again.") {
+    receivedFileExportPresentation(uiText(Res.string.pio_couldn_t_open_save_or_share)) {
         validateReceivedExport(file)
         withContext(Dispatchers.Main) {
             requireReceivedExportPresentationAvailable(ReceivedFileExportActivity.requests.isEmpty())
@@ -34,7 +37,7 @@ internal actual suspend fun presentReceivedFileExport(file: ReceivedFileExportLe
                         )
                     }
                 } catch (failure: Exception) {
-                    request.complete(Result.failure(ReceivedFileExportFailure("Couldn’t open Save or share. Try again.", failure)))
+                    request.complete(Result.failure(ReceivedFileExportFailure(uiText(Res.string.pio_couldn_t_open_save_or_share), failure)))
                 }
             }
         }

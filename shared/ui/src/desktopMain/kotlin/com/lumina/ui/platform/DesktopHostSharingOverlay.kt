@@ -15,9 +15,12 @@ import com.lumina.connectivity.tailscale.TailscaleStatus
 import com.lumina.domain.repository.ConfigRepository
 import com.lumina.ui.config.collectConfigAsState
 import com.lumina.ui.res.Res
+import com.lumina.ui.res.common_lumina_id_npassword
+import com.lumina.ui.res.pio_lumina_id_code
 import com.lumina.ui.res.platform_couldn_t_change_nearby_visibility
 import com.lumina.ui.res.platform_couldn_t_open_the_setup_guide
 import com.lumina.ui.res.platform_couldn_t_start_sharing
+import com.lumina.ui.text.fill
 import com.lumina.ui.viewmodel.HomeViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -30,6 +33,8 @@ fun DesktopHostSharingOverlay() {
     val l10nCouldnTStartSharing = stringResource(Res.string.platform_couldn_t_start_sharing)
     val l10nCouldnTOpenThe = stringResource(Res.string.platform_couldn_t_open_the_setup_guide)
     val l10nCouldnTChangeNearby = stringResource(Res.string.platform_couldn_t_change_nearby_visibility)
+    val l10nLuminaIdCode = stringResource(Res.string.pio_lumina_id_code)
+    val l10nLuminaIdPasswordCode = stringResource(Res.string.common_lumina_id_npassword)
     val configRepository: ConfigRepository = koinInject()
     val homeViewModel: HomeViewModel = koinInject()
     val tailscaleProbe: TailscaleProbe = koinInject()
@@ -132,11 +137,10 @@ fun DesktopHostSharingOverlay() {
         },
         onCopyAddress = { tailscale?.localIp?.let(::writeClipboardText) },
         onCopyCode = {
+            val id = connectivity.relayDeviceId.orEmpty()
             writeClipboardText(
-                buildString {
-                    append("Lumina ID: ").append(connectivity.relayDeviceId.orEmpty())
-                    connectivity.relayDevicePassword?.takeIf { it.isNotBlank() }?.let { append("\nPassword: ").append(it) }
-                },
+                connectivity.relayDevicePassword?.takeIf { it.isNotBlank() }?.let { l10nLuminaIdPasswordCode.fill(id, it) }
+                    ?: l10nLuminaIdCode.fill(id),
             )
         },
         onStartStop = {

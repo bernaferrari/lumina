@@ -1,5 +1,8 @@
 package com.lumina.ui.platform
 
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.pio_review_interrupted_saves
+import com.lumina.ui.text.assertText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -327,7 +330,7 @@ class ReceivedSaveIntentJournalTest {
         val rejected = runBlocking { runCatching { owner.begin(id(MAX_RECEIVED_SAVE_INTENTS + 1), "extra.bin") }.exceptionOrNull() }
         val fresh = runBlocking { ReceivedSaveIntentJournal(DiskStore(disk.root)).notices() }
         assertTrue(rejected is ReceivedFileExportFailure)
-        assertEquals("Review interrupted saves before saving another file.", rejected.message)
+        assertText(Res.string.pio_review_interrupted_saves, (rejected as? ReceivedFileExportFailure)?.text)
         assertContentEquals(before, Files.readAllBytes(disk.base))
         assertEquals((1..MAX_RECEIVED_SAVE_INTENTS).map(::id).toSet(), fresh.map { it.id }.toSet())
         assertEquals(MAX_RECEIVED_SAVE_INTENTS, fresh.size)

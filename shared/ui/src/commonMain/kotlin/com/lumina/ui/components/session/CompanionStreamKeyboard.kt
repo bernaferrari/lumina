@@ -29,6 +29,8 @@ import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.res.*
 import com.lumina.ui.text.UiText
 import com.lumina.ui.text.asString
+import com.lumina.ui.text.uiText
+import com.lumina.ui.text.verbatim
 import com.lumina.ui.viewmodel.session.SessionTextDeliveryState
 import com.lumina.ui.viewmodel.session.SessionTextRoute
 import com.lumina.ui.viewmodel.session.SessionTextSubmission
@@ -121,11 +123,11 @@ internal fun streamKeyboardStateDescription(gate: StreamKeyboardGate): String = 
 }
 
 /** Target context for delivery receipts, kept out of the compact keyboard header. */
-internal fun streamKeyboardTargetLabel(focusedTitle: String?, focusedApp: String?, host: String?): String = when {
-    !focusedTitle.isNullOrBlank() -> focusedTitle
-    !focusedApp.isNullOrBlank() -> focusedApp
-    !host.isNullOrBlank() -> host
-    else -> "Desktop"
+internal fun streamKeyboardTargetLabel(focusedTitle: String?, focusedApp: String?, host: String?): UiText = when {
+    !focusedTitle.isNullOrBlank() -> verbatim(focusedTitle)
+    !focusedApp.isNullOrBlank() -> verbatim(focusedApp)
+    !host.isNullOrBlank() -> verbatim(host)
+    else -> uiText(Res.string.sui_keyboard_target_desktop)
 }
 
 internal enum class StreamKeyboardFocusAction { Request, Clear }
@@ -463,7 +465,13 @@ private fun PendingTextRecords(
         // scrollable list includes the NEWEST record — every record's actions
         // live here behind its overflow affordance.
         OmarchyTextButton(onClick = { activityOpen = !activityOpen }) {
-            Text(if (activityOpen) "$fineTextActivity · ${pending.size}" else "$fineTextActivity (${pending.size})")
+            Text(
+                stringResource(
+                    if (activityOpen) Res.string.sui_text_activity_open else Res.string.sui_text_activity_closed,
+                    fineTextActivity,
+                    pending.size,
+                ),
+            )
         }
         AnimatedVisibility(activityOpen) {
             Column(
@@ -596,7 +604,7 @@ private fun ActivityRecord(
                         onClick = { onSendToCurrentText(submission.opId) { report(it) } },
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text(fineSendToCurrent + (targetLabel?.let { " · $it" } ?: ""))
+                        Text(targetLabel?.let { stringResource(Res.string.sui_value_pair, fineSendToCurrent, it) } ?: fineSendToCurrent)
                     }
                 }
                 OmarchyTextButton(

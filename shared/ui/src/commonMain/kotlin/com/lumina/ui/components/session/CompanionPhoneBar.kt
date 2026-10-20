@@ -57,6 +57,7 @@ import com.lumina.ui.components.home.OmarchyHomeIcons
 import com.lumina.ui.res.*
 import com.lumina.ui.text.fill
 import kotlinx.coroutines.delay
+import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -78,6 +79,7 @@ internal fun CompanionPhoneBar(
     modifier: Modifier = Modifier,
 ) {
     val l10nTapForAllWorkspaces = stringResource(Res.string.session_tap_for_all_workspaces_swipe_to)
+    val l10nWorkspaceOf = stringResource(Res.string.sui_workspace_of)
     val l10nNextWorkspace = stringResource(Res.string.session_next_workspace)
     val l10nPreviousWorkspace = stringResource(Res.string.session_previous_workspace)
     val l10nOpenWindows = stringResource(Res.string.session_open_windows)
@@ -147,7 +149,7 @@ internal fun CompanionPhoneBar(
                             }
                         }
                         .semantics {
-                            contentDescription = "Workspace ${active?.id ?: ""} of ${workspaces.size}"
+                            contentDescription = l10nWorkspaceOf.fill(active?.id ?: "", workspaces.size)
                             stateDescription = l10nTapForAllWorkspaces
                             customActions = listOf(
                                 CustomAccessibilityAction(l10nNextWorkspace) {
@@ -201,10 +203,18 @@ internal fun CompanionPhoneBar(
                         overflow = TextOverflow.Ellipsis,
                     )
                     val count = snapshot.windows.count { it.workspaceId == active?.id }
+                    val focusedApp = focused?.app?.takeIf { it.isNotBlank() }
+                    val onThisWorkspace = if (count > 1) {
+                        pluralStringResource(Res.plurals.sui_windows_on_this_workspace, count, count)
+                    } else {
+                        null
+                    }
                     Text(
-                        listOfNotNull(focused?.app?.takeIf { it.isNotBlank() }, "$count on this workspace".takeIf { count > 1 })
-                            .joinToString(" · ")
-                            .ifBlank { l10nTapForWindows },
+                        if (focusedApp != null && onThisWorkspace != null) {
+                            stringResource(Res.string.sui_value_pair, focusedApp, onThisWorkspace)
+                        } else {
+                            focusedApp ?: onThisWorkspace ?: l10nTapForWindows
+                        },
                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                         color = fg.copy(alpha = 0.6f),
                         maxLines = 1,

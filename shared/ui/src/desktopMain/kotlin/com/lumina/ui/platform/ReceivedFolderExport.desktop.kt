@@ -1,6 +1,9 @@
 package com.lumina.ui.platform
 
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.pio_save_folder_into
 import kotlinx.coroutines.suspendCancellableCoroutine
+import org.jetbrains.compose.resources.getString
 import java.awt.Component
 import java.awt.EventQueue
 import java.awt.GraphicsEnvironment
@@ -13,7 +16,8 @@ import kotlin.coroutines.resumeWithException
 internal actual fun canExportReceivedFolder(): Boolean =
     !GraphicsEnvironment.isHeadless() && !System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
 
-internal actual suspend fun chooseReceivedFolderParent(): String? = chooseLocalFolder("Save folder into")?.toString()
+internal actual suspend fun chooseReceivedFolderParent(): String? =
+    chooseLocalFolder(getString(Res.string.pio_save_folder_into))?.toString()
 
 /** Directory selection returns only an existing user-chosen parent; Rust owns no-overwrite publication. */
 internal suspend fun chooseLocalFolder(title: String): Path? = suspendCancellableCoroutine { continuation ->

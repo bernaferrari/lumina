@@ -1,7 +1,6 @@
 package com.lumina.ui.screens
 
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.Composable
 import com.lumina.ui.components.home.ComputerSearchEntry
 import com.lumina.ui.components.home.LauncherKind
 import com.lumina.ui.components.home.OmarchyHomeIcons
@@ -9,14 +8,22 @@ import com.lumina.ui.platform.shareThisDeviceLabel
 import com.lumina.ui.res.*
 import com.lumina.ui.theme.isAutomaticAppearance
 import com.lumina.ui.theme.omarchyWebsiteThemes
+import org.jetbrains.compose.resources.stringResource
 
 /** What the launcher can do besides connecting: the home screen's own actions. */
-internal fun homeLauncherActions(onAdd: () -> Unit, onShare: (() -> Unit)?, onSettings: () -> Unit): List<ComputerSearchEntry> =
-    listOfNotNull(
+@Composable
+internal fun homeLauncherActions(onAdd: () -> Unit, onShare: (() -> Unit)?, onSettings: () -> Unit): List<ComputerSearchEntry> {
+    val addTitle = stringResource(Res.string.aui_launcher_add_computer)
+    val addDetail = stringResource(Res.string.aui_launcher_add_computer_detail)
+    val shareTitle = stringResource(shareThisDeviceLabel())
+    val shareDetail = stringResource(Res.string.aui_launcher_share_detail)
+    val settingsTitle = stringResource(Res.string.aui_launcher_settings)
+    val settingsDetail = stringResource(Res.string.aui_launcher_settings_detail)
+    return listOfNotNull(
         ComputerSearchEntry(
             "action:add",
-            "Add computer",
-            "Nearby, by address, or set one up",
+            addTitle,
+            addDetail,
             LauncherKind.Action,
             OmarchyHomeIcons.Add,
             onConnect = onAdd,
@@ -24,8 +31,8 @@ internal fun homeLauncherActions(onAdd: () -> Unit, onShare: (() -> Unit)?, onSe
         onShare?.let { share ->
             ComputerSearchEntry(
                 "action:share",
-                shareThisDeviceLabel(),
-                "Let another device connect here",
+                shareTitle,
+                shareDetail,
                 LauncherKind.Action,
                 OmarchyHomeIcons.Upload,
                 onConnect = share,
@@ -33,21 +40,27 @@ internal fun homeLauncherActions(onAdd: () -> Unit, onShare: (() -> Unit)?, onSe
         },
         ComputerSearchEntry(
             "action:settings",
-            "Settings",
-            "Appearance, connections, picture and privacy",
+            settingsTitle,
+            settingsDetail,
             LauncherKind.Action,
             OmarchyHomeIcons.Settings,
             onConnect = onSettings,
         ),
     )
+}
 
 /** Every Omarchy theme, plus Automatic; choosing one applies it at once, like `omarchy-theme-set`. */
-internal fun homeLauncherThemes(accent: String, mode: String, apply: (accent: String, mode: String) -> Unit): List<ComputerSearchEntry> =
-    listOf(
+@Composable
+internal fun homeLauncherThemes(accent: String, mode: String, apply: (accent: String, mode: String) -> Unit): List<ComputerSearchEntry> {
+    val automaticTitle = stringResource(Res.string.aui_launcher_theme_automatic)
+    val automaticDetail = stringResource(Res.string.aui_launcher_theme_automatic_detail)
+    val darkTheme = stringResource(Res.string.aui_launcher_dark_theme)
+    val lightTheme = stringResource(Res.string.aui_launcher_light_theme)
+    return listOf(
         ComputerSearchEntry(
             "theme:automatic",
-            "Automatic",
-            "Theme that follows this computer",
+            automaticTitle,
+            automaticDetail,
             LauncherKind.Theme,
             OmarchyHomeIcons.Theme,
             current = isAutomaticAppearance(accent, mode),
@@ -56,9 +69,10 @@ internal fun homeLauncherThemes(accent: String, mode: String, apply: (accent: St
         ComputerSearchEntry(
             "theme:${theme.id}",
             theme.name,
-            if (theme.dark) "Dark theme" else "Light theme",
+            if (theme.dark) darkTheme else lightTheme,
             LauncherKind.Theme,
             swatch = theme,
             current = accent == "omarchy:${theme.id}" && !isAutomaticAppearance(accent, mode),
         ) { apply("omarchy:${theme.id}", if (theme.dark) "dark" else "light") }
     }
+}

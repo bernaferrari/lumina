@@ -71,8 +71,9 @@ import com.lumina.ui.viewmodel.SessionViewModel
 import com.lumina.ui.viewmodel.formatFileTransferProgress
 import org.jetbrains.compose.resources.stringResource
 
+@Composable
 internal fun sessionControlUnavailableReason(connected: Boolean, decision: PermissionDecision): String? {
-    if (!connected) return "Session is not connected."
+    if (!connected) return stringResource(Res.string.session_session_is_not_connected)
     return (decision as? PermissionDecision.Deny)?.reason
 }
 

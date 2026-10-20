@@ -1,6 +1,9 @@
 package com.lumina.ui.platform
 
 import com.lumina.engine.platform.resolveIncomingDirectory
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.pio_couldn_t_open_received_files
+import com.lumina.ui.text.uiText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -34,5 +37,5 @@ internal fun revealConfiguredReceivedFiles(
 } catch (cancelled: CancellationException) {
     throw cancelled
 } catch (error: Exception) {
-    Result.failure(IllegalStateException("Couldn’t open received files. Check your file manager and try again.", error))
+    Result.failure(ReceivedFilesRevealFailure(uiText(Res.string.pio_couldn_t_open_received_files), error))
 }

@@ -163,12 +163,13 @@ fun LuminaRemoteFinderSheet(
                             itemsIndexed(listing.entries, key = { _, entry -> entry.path }) { index, entry ->
                                 if (index > 0) LuminaChoiceDivider()
                                 val detail = if (entry.isDirectory) l10nFolder else formatRemoteFileSize(entry.sizeBytes)
+                                val entryDescription = stringResource(Res.string.sui_name_detail, entry.name, detail)
                                 LuminaChoiceRow(
                                     title = entry.name,
                                     enabled = !loading,
                                     detail = detail,
                                     modifier = Modifier.semantics {
-                                        contentDescription = "${entry.name}, $detail"
+                                        contentDescription = entryDescription
                                         onClick(label = if (entry.isDirectory) l10nOpenFolder else l10nDownloadFile, action = null)
                                     },
                                     icon =
@@ -223,9 +224,10 @@ fun LuminaRemoteFinderSheet(
     }
 }
 
+@Composable
 private fun formatRemoteFileSize(bytes: Long): String = when {
-    bytes >= 1_000_000 -> "${bytes / 1_000_000} MB"
-    bytes >= 1_000 -> "${bytes / 1_000} KB"
-    bytes > 0 -> "$bytes B"
-    else -> "Empty file"
+    bytes >= 1_000_000 -> stringResource(Res.string.sui_size_mb, bytes / 1_000_000)
+    bytes >= 1_000 -> stringResource(Res.string.sui_size_kb, bytes / 1_000)
+    bytes > 0 -> stringResource(Res.string.sui_size_bytes, bytes)
+    else -> stringResource(Res.string.sui_empty_file)
 }

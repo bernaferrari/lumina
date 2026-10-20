@@ -32,10 +32,11 @@ fun LuminaErrorCard(
     onRetry: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
-    title: String = "No computers found",
-    supportingText: String? = "Make sure Lumina is open on the other computer and you’re on the same Wi‑Fi, or add it by its Lumina ID.",
+    title: String = stringResource(Res.string.aui_error_no_computers_found),
+    supportingText: String? = stringResource(Res.string.aui_error_no_computers_found_help),
     retryEnabled: Boolean = true,
 ) {
+    val announcement = stringResource(Res.string.aui_error_card_announcement, title, message)
     val effectsSpec = LuminaExpressiveMotion.defaultEffectsSpec<Float>()
     val spatialSpec = LuminaExpressiveMotion.defaultSpatialSpec<Float>()
     AnimatedVisibility(
@@ -47,7 +48,7 @@ fun LuminaErrorCard(
         LuminaExpressiveSurface(
             modifier =
             Modifier.semantics {
-                contentDescription = "$title. $message"
+                contentDescription = announcement
                 liveRegion = LiveRegionMode.Assertive
             },
         ) {

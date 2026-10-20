@@ -1,5 +1,8 @@
 package com.lumina.ui.platform
 
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.pio_couldn_t_open_received_files
+import com.lumina.ui.text.assertText
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -34,7 +37,7 @@ class ReceivedFilesTest {
             for (path in listOf(directory.resolve("missing"), file)) {
                 val result = revealConfiguredReceivedFiles({ path.toString() }, { opened += it })
                 assertTrue(result.isFailure)
-                assertTrue(result.exceptionOrNull()?.message?.contains("Check your file manager") == true)
+                assertText(Res.string.pio_couldn_t_open_received_files, (result.exceptionOrNull() as? ReceivedFilesRevealFailure)?.text)
             }
             assertTrue(opened.isEmpty())
         } finally {
@@ -68,7 +71,7 @@ class ReceivedFilesTest {
         try {
             val result = revealConfiguredReceivedFiles({ directory.toString() }) { throw IOException("OS opener fixture") }
             assertFalse(result.isSuccess)
-            assertEquals("Couldn’t open received files. Check your file manager and try again.", result.exceptionOrNull()?.message)
+            assertText(Res.string.pio_couldn_t_open_received_files, (result.exceptionOrNull() as? ReceivedFilesRevealFailure)?.text)
             assertTrue(result.exceptionOrNull()?.cause is IOException)
         } finally {
             Files.deleteIfExists(directory)

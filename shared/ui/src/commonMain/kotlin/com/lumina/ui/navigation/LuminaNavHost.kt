@@ -83,7 +83,7 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
         receivedFilesHistory.messages.collect { message ->
             snackbarScope.launch {
                 snackbarHostState.currentSnackbarData?.dismiss()
-                snackbarHostState.showSnackbar(message)
+                snackbarHostState.showSnackbar(message.resolve())
             }
         }
     }

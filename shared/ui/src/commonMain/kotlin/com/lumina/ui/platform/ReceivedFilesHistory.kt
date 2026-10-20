@@ -1,5 +1,6 @@
 package com.lumina.ui.platform
 
+import androidx.compose.runtime.Composable
 import com.lumina.engine.files.LocalReceivedFiles
 import com.lumina.engine.files.LocalReceivedFolders
 import com.lumina.engine.files.ReceivedCatalogRecovery
@@ -11,6 +12,22 @@ import com.lumina.engine.protocol.FileTransferState
 import com.lumina.engine.protocol.TransferDirection
 import com.lumina.engine.protocol.TransferItemKind
 import com.lumina.engine.rust.FfiException
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.pio_close_current_save_dialog
+import com.lumina.ui.res.pio_couldn_t_remove_received_file
+import com.lumina.ui.res.pio_couldn_t_save_this_file_try_again
+import com.lumina.ui.res.pio_couldn_t_save_this_folder_try_again
+import com.lumina.ui.res.pio_file
+import com.lumina.ui.res.pio_file_saved
+import com.lumina.ui.res.pio_folder
+import com.lumina.ui.res.pio_folder_access_removed_cleanup_unconfirmed
+import com.lumina.ui.res.pio_folder_saved
+import com.lumina.ui.res.pio_folder_saved_unconfirmed
+import com.lumina.ui.res.pio_received_file_being_removed
+import com.lumina.ui.res.pio_received_file_no_longer_available
+import com.lumina.ui.text.UiText
+import com.lumina.ui.text.uiText
+import com.lumina.ui.text.verbatim
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -33,8 +50,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.jetbrains.compose.resources.stringResource
 
-/** Display metadata only; [token] authorizes the native original descriptor, never a reconstructed path. */
+/** Display metadata only; [token] authorizes the native original descriptor, never a reconstructed path.
+ * A blank [fileName] or [hostName] is unknown; the UI shows its own localized placeholder. */
 data class ReceivedFileHistoryEntry(
     val token: String,
     val hostId: String,
@@ -96,8 +115,8 @@ class ReceivedFilesHistory internal constructor(
     val entries: StateFlow<List<ReceivedFileHistoryEntry>> = _entries.asStateFlow()
     private val _exportingTokens = MutableStateFlow<Set<String>>(emptySet())
     val exportingTokens: StateFlow<Set<String>> = _exportingTokens.asStateFlow()
-    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
-    val messages: SharedFlow<String> = _messages.asSharedFlow()
+    private val _messages = MutableSharedFlow<UiText>(extraBufferCapacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    val messages: SharedFlow<UiText> = _messages.asSharedFlow()
     val recovery: StateFlow<ReceivedCatalogRecovery> = catalogRecovery ?: MutableStateFlow(ReceivedCatalogRecovery(loading = false))
 
     init {
@@ -165,11 +184,12 @@ class ReceivedFilesHistory internal constructor(
             }
             val ordinary = files.map { file ->
                 tokenKinds[file.token] = TransferItemKind.File
-                previous[file.token]?.copy(fileName = file.name.ifBlank { "File" }, size = file.size) ?: ReceivedFileHistoryEntry(
+                // Blank names stay blank; the row shows a localized placeholder ([displayFileName]).
+                previous[file.token]?.copy(fileName = file.name, size = file.size) ?: ReceivedFileHistoryEntry(
                     file.token,
                     "",
-                    "Computer",
-                    file.name.ifBlank { "File" },
+                    "",
+                    file.name,
                     file.size,
                 )
             }
@@ -243,7 +263,7 @@ class ReceivedFilesHistory internal constructor(
                                 token,
                                 hostId,
                                 hostName.ifBlank { hostId },
-                                opened.name.ifBlank { if (candidate.itemKind == TransferItemKind.Folder) "Folder" else "File" },
+                                opened.name,
                                 opened.size,
                                 candidate.itemKind,
                             )
@@ -307,7 +327,7 @@ class ReceivedFilesHistory internal constructor(
         token,
         hostId,
         hostName.ifBlank { hostId },
-        transfer.fileName.ifBlank { if (kind == TransferItemKind.Folder) "Folder" else "File" },
+        transfer.fileName,
         transfer.totalBytes.coerceAtLeast(0),
         kind,
         receiptUnavailable = true,
@@ -330,16 +350,16 @@ class ReceivedFilesHistory internal constructor(
             when {
                 !owner.isActive || _entries.value.firstOrNull { it.token == token }?.let(::canSave) == false -> false
                 _entries.value.none { it.token == token } -> {
-                    _messages.tryEmit("Received file is no longer available. Download it again.")
+                    _messages.tryEmit(uiText(Res.string.pio_received_file_no_longer_available))
                     false
                 }
                 token in retiring -> {
-                    _messages.tryEmit("This received file is being removed. Try again.")
+                    _messages.tryEmit(uiText(Res.string.pio_received_file_being_removed))
                     false
                 }
                 token in saves -> false
                 saves.size >= MAX_SAVE_JOBS -> {
-                    _messages.tryEmit("Close the current Save dialog and try again.")
+                    _messages.tryEmit(uiText(Res.string.pio_close_current_save_dialog))
                     false
                 }
                 else -> {
@@ -370,9 +390,9 @@ class ReceivedFilesHistory internal constructor(
                     if (owner.isActive && job.isActive) {
                         _messages.tryEmit(
                             if (absent) {
-                                "Received file is no longer available. Download it again."
+                                uiText(Res.string.pio_received_file_no_longer_available)
                             } else {
-                                "Couldn’t save this file. Try again."
+                                uiText(Res.string.pio_couldn_t_save_this_file_try_again)
                             },
                         )
                     }
@@ -385,7 +405,7 @@ class ReceivedFilesHistory internal constructor(
                 val verified = withContext(Dispatchers.IO) {
                     opened.validate()
                     check(opened.size >= 0)
-                    opened.name.ifBlank { if (kind == TransferItemKind.Folder) "Folder" else "File" } to opened.size
+                    opened.name to opened.size
                 }
                 val promoted = lock.withLock {
                     if (!owner.isActive ||
@@ -418,14 +438,22 @@ class ReceivedFilesHistory internal constructor(
                         outcome.fold(
                             onSuccess = {
                                 when (it) {
-                                    ReceivedFolderExportOutcome.Saved -> _messages.tryEmit("Folder saved.")
+                                    ReceivedFolderExportOutcome.Saved -> _messages.tryEmit(uiText(Res.string.pio_folder_saved))
                                     ReceivedFolderExportOutcome.PublishedUnconfirmed -> _messages.tryEmit(
-                                        "Folder saved, but confirmation failed. Check the destination.",
+                                        uiText(Res.string.pio_folder_saved_unconfirmed),
                                     )
                                     ReceivedFolderExportOutcome.Cancelled -> Unit
                                 }
                             },
-                            onFailure = { if (job.isActive) _messages.tryEmit(it.message ?: "Couldn’t save this folder. Try again.") },
+                            onFailure = {
+                                if (job.isActive) {
+                                    _messages.tryEmit(
+                                        (it as? ReceivedFileExportFailure)?.text
+                                            ?: it.message?.let(::verbatim)
+                                            ?: uiText(Res.string.pio_couldn_t_save_this_folder_try_again),
+                                    )
+                                }
+                            },
                         )
                     }
                 }
@@ -433,9 +461,11 @@ class ReceivedFilesHistory internal constructor(
                     val outcome = export(opened, available)
                     if (!owner.isActive || !job.isActive || _entries.value.none { it.token == token }) return@launch
                     outcome.fold(
-                        onSuccess = { if (it == ReceivedFileExportOutcome.Saved) _messages.tryEmit("File saved.") },
+                        onSuccess = { if (it == ReceivedFileExportOutcome.Saved) _messages.tryEmit(uiText(Res.string.pio_file_saved)) },
                         onFailure = {
-                            _messages.tryEmit((it as? ReceivedFileExportFailure)?.message ?: "Couldn’t save this file. Try again.")
+                            _messages.tryEmit(
+                                (it as? ReceivedFileExportFailure)?.text ?: uiText(Res.string.pio_couldn_t_save_this_file_try_again),
+                            )
                         },
                     )
                 }
@@ -443,7 +473,7 @@ class ReceivedFilesHistory internal constructor(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            if (owner.isActive && job.isActive) _messages.tryEmit("Couldn’t save this file. Try again.")
+            if (owner.isActive && job.isActive) _messages.tryEmit(uiText(Res.string.pio_couldn_t_save_this_file_try_again))
         } finally {
             withContext(NonCancellable) {
                 untransferred?.let { withContext(Dispatchers.IO) { runCatching { it.close() } } }
@@ -503,13 +533,13 @@ class ReceivedFilesHistory internal constructor(
                     if (cleanupUnconfirmed &&
                         owner.isActive
                     ) {
-                        _messages.tryEmit("Folder access removed, but temporary data cleanup could not be confirmed.")
+                        _messages.tryEmit(uiText(Res.string.pio_folder_access_removed_cleanup_unconfirmed))
                     }
                     return@withContext true
                 }
                 if (attempt < 2) delay(50L shl attempt)
             }
-            if (owner.isActive) _messages.tryEmit("Couldn’t remove this received file. Try again.")
+            if (owner.isActive) _messages.tryEmit(uiText(Res.string.pio_couldn_t_remove_received_file))
             false
         } finally {
             lock.withLock { retiring.remove(token) }
@@ -568,6 +598,14 @@ class ReceivedFilesHistory internal constructor(
         const val MAX_RECEIVED_FILES = 64
         const val MAX_SAVE_JOBS = 2
     }
+}
+
+/** The row's name; an unknown (blank) receipt name shows the localized "File" / "Folder" placeholder. */
+@Composable
+fun ReceivedFileHistoryEntry.displayFileName(): String = if (fileName.isNotBlank()) {
+    fileName
+} else {
+    stringResource(if (itemKind == TransferItemKind.Folder) Res.string.pio_folder else Res.string.pio_file)
 }
 
 internal fun createReceivedFilesHistory(scope: CoroutineScope): ReceivedFilesHistory = ReceivedFilesHistory(

@@ -12,6 +12,11 @@ import com.lumina.ui.components.settings.SettingsActionRow
 import com.lumina.ui.components.settings.SettingsGroup
 import com.lumina.ui.components.settings.SettingsSectionHeader
 import com.lumina.ui.components.settings.SettingsToggle
+import com.lumina.ui.res.*
+import com.lumina.ui.text.UiText
+import com.lumina.ui.text.asString
+import com.lumina.ui.text.uiText
+import com.lumina.ui.text.verbatim
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -21,6 +26,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import org.jetbrains.compose.resources.stringResource
 import java.io.File
 import java.util.concurrent.TimeUnit
 
@@ -32,7 +38,7 @@ private data class UpdateSettingsState(
     val installed: String? = null,
     val offered: String? = null,
     val phase: String = "unchecked",
-    val message: String = "Update checks are available in installed releases.",
+    val message: UiText = uiText(Res.string.pio_update_checks_in_installed_releases),
     val automatic: Boolean = false,
 )
 
@@ -50,13 +56,15 @@ private fun linuxUpdate(command: String, value: String? = null): UpdateSettingsS
                 installed = document["installed"]?.jsonPrimitive?.contentOrNull,
                 offered = document["available"]?.jsonPrimitive?.contentOrNull,
                 phase = document["state"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                message = document["message"]?.jsonPrimitive?.contentOrNull ?: "Check for updates.",
+                // The updater's own status line is shown as it reports it.
+                message = document["message"]?.jsonPrimitive?.contentOrNull?.let(::verbatim)
+                    ?: uiText(Res.string.pio_check_for_updates_sentence),
                 automatic = document["automatic"]?.jsonPrimitive?.booleanOrNull == true,
             )
         } finally {
             if (process.isAlive) process.destroyForcibly()
         }
-    }.getOrElse { UpdateSettingsState(available = true, phase = "error", message = "Couldn’t check updates. Try again.") }
+    }.getOrElse { UpdateSettingsState(available = true, phase = "error", message = uiText(Res.string.pio_couldn_t_check_updates)) }
 }
 
 @Composable
@@ -75,12 +83,12 @@ internal actual fun PlatformUpdateSettings() {
                         automatic = MacAppUpdater.automatic,
                         message = if (MacAppUpdater.available) {
                             if (activityBusy) {
-                                "Checks wait until your connections and sharing have ended."
+                                uiText(Res.string.pio_checks_wait_until_sessions_end)
                             } else {
-                                "Stable releases from GitHub."
+                                uiText(Res.string.pio_stable_releases_from_github)
                             }
                         } else {
-                            "Update checks are available in installed releases."
+                            uiText(Res.string.pio_update_checks_in_installed_releases)
                         },
                     )
                 } else {
@@ -110,18 +118,19 @@ internal actual fun PlatformUpdateSettings() {
     }
 
     SettingsSectionHeader(
-        title = if (mac) "Lumina updates" else "Sharing host updates",
-        subtitle = state.installed?.let { "Installed version $it" },
+        title = stringResource(if (mac) Res.string.pio_lumina_updates else Res.string.pio_sharing_host_updates),
+        subtitle = state.installed?.let { stringResource(Res.string.pio_installed_version, it) },
     )
     SettingsGroup {
         SettingsActionRow(
-            title = state.offered?.let { "Lumina $it is available" } ?: "Check for updates",
-            description = if (working) "Checking…" else state.message,
+            title = state.offered?.let { stringResource(Res.string.pio_lumina_version_available, it) }
+                ?: stringResource(Res.string.pio_check_for_updates),
+            description = if (working) stringResource(Res.string.pio_checking) else state.message.asString(),
             actionLabel = when {
-                working -> "Checking…"
-                state.phase == "waiting" -> "Cancel"
-                state.phase == "available" -> "Update"
-                else -> "Check"
+                working -> stringResource(Res.string.pio_checking)
+                state.phase == "waiting" -> stringResource(Res.string.cancel)
+                state.phase == "available" -> stringResource(Res.string.pio_update)
+                else -> stringResource(Res.string.pio_check)
             },
             enabled = state.available && !working && (!mac || !activityBusy),
             onClick = {
@@ -135,11 +144,11 @@ internal actual fun PlatformUpdateSettings() {
             },
         )
         SettingsToggle(
-            title = if (mac) "Check automatically" else "Update automatically",
+            title = stringResource(if (mac) Res.string.pio_check_automatically else Res.string.pio_update_automatically),
             description = if (mac) {
-                "Lumina asks before installing. Your connections are never interrupted."
+                stringResource(Res.string.pio_lumina_asks_before_installing)
             } else {
-                "Install verified releases when no device is connected. Pairing is kept."
+                stringResource(Res.string.pio_install_verified_releases)
             },
             checked = state.automatic,
             enabled = state.available && !working,

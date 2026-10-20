@@ -1,6 +1,10 @@
 package com.lumina.ui.platform
 
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.pio_ios_screen_recording_body
+import com.lumina.ui.res.pio_screen_recording_permission
+
 actual fun hostOnboardingPermissionStep(): HostOnboardingPermissionStep? = HostOnboardingPermissionStep(
-    title = "Screen recording permission",
-    body = "iOS will ask to broadcast your screen when you start sharing. Allow screen recording when prompted.",
+    title = Res.string.pio_screen_recording_permission,
+    body = Res.string.pio_ios_screen_recording_body,
 )

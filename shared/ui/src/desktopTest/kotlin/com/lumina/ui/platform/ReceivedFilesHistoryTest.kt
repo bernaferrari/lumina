@@ -5,6 +5,13 @@ import com.lumina.engine.protocol.FileTransferProgress
 import com.lumina.engine.protocol.FileTransferState
 import com.lumina.engine.protocol.TransferDirection
 import com.lumina.engine.rust.FfiException
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.pio_couldn_t_remove_received_file
+import com.lumina.ui.res.pio_couldn_t_save_this_file_try_again
+import com.lumina.ui.res.pio_file_saved
+import com.lumina.ui.res.pio_received_file_no_longer_available
+import com.lumina.ui.text.UiText
+import com.lumina.ui.text.uiText
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -173,7 +180,7 @@ class ReceivedFilesHistoryTest {
                 retireReceivedExport(lease)
             }
         }
-        val messages = mutableListOf<String>()
+        val messages = mutableListOf<UiText>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { history.messages.collect(messages::add) }
         history.recordCompleted("a", "A", listOf(completed("a")), { true })
         val save = history.save("a")
@@ -184,7 +191,7 @@ class ReceivedFilesHistoryTest {
         assertTrue(messages.isEmpty(), "Full copy is not yet a confirmed Save")
         finish.complete(ReceivedFileExportOutcome.Saved)
         save.join()
-        assertEquals(listOf("File saved."), messages)
+        assertEquals(listOf(uiText(Res.string.pio_file_saved)), messages)
         assertTrue(history.exportingTokens.value.isEmpty())
         assertEquals(2, receipts.closed.get(), "Admission and staging each close their distinct reader exactly once")
         assertTrue(FileSystem.SYSTEM.list(directory).isEmpty(), "Completed export snapshots are retired")
@@ -210,7 +217,7 @@ class ReceivedFilesHistoryTest {
                 retireReceivedExport(lease)
             }
         }
-        val messages = mutableListOf<String>()
+        val messages = mutableListOf<UiText>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { history.messages.collect(messages::add) }
         history.recordCompleted("a", "A", (0..2).map { completed("token-$it") }, { true })
         val first = history.save("token-0")
@@ -231,7 +238,7 @@ class ReceivedFilesHistoryTest {
         assertEquals(listOf("token-0"), receipts.forgotten.toList())
         finish.getValue("file-1").complete(ReceivedFileExportOutcome.Cancelled)
         second.join()
-        assertTrue(messages.none { it == "File saved." })
+        assertTrue(messages.none { it == uiText(Res.string.pio_file_saved) })
         assertTrue(FileSystem.SYSTEM.list(directory).isEmpty())
         assertContentEquals(byteArrayOf(0), receipts.original("token-0"))
         FileSystem.SYSTEM.delete(directory)
@@ -240,13 +247,13 @@ class ReceivedFilesHistoryTest {
     @Test fun receiptGoneBeforeSaveRemovesStaleMetadataAndUnsupportedPlatformDoesNotOpen() = runTest {
         val receipts = Receipts().apply { add("a", "a.txt", byteArrayOf(1)) }
         val history = history(backgroundScope, receipts)
-        val messages = mutableListOf<String>()
+        val messages = mutableListOf<UiText>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { history.messages.collect(messages::add) }
         history.recordCompleted("a", "A", listOf(completed("a")), { true })
         receipts.forget("a")
         history.save("a").join()
         assertTrue(history.entries.value.isEmpty())
-        assertEquals(listOf("Received file is no longer available. Download it again."), messages)
+        assertEquals(listOf(uiText(Res.string.pio_received_file_no_longer_available)), messages)
         val unsupported =
             ReceivedFilesHistory(backgroundScope, receipts::open, receipts::forget, { _, _ ->
                 error("Unsupported export must not run")
@@ -274,7 +281,7 @@ class ReceivedFilesHistoryTest {
                 source.close()
             }
         }
-        val messages = mutableListOf<String>()
+        val messages = mutableListOf<UiText>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { history.messages.collect(messages::add) }
         history.recordCompleted("a", "A", listOf(completed("a")), { true })
         val save = history.save("a")
@@ -335,7 +342,7 @@ class ReceivedFilesHistoryTest {
             calls.incrementAndGet()
             if (fail) Result.failure(IllegalStateException("Injected local bridge unavailable")) else receipts.forget(token)
         }, export = { _, _ -> error("Not used") })
-        val messages = mutableListOf<String>()
+        val messages = mutableListOf<UiText>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { history.messages.collect(messages::add) }
         history.recordCompleted("a", "A", listOf(completed("a")), { true })
         history.dismiss("unknown").join()
@@ -343,7 +350,7 @@ class ReceivedFilesHistoryTest {
         history.dismiss("a").join()
         assertEquals(3, calls.get(), "Local retirement retries are bounded")
         assertEquals(listOf("a"), history.entries.value.map { it.token }, "Failed revocation remains available for explicit retry")
-        assertEquals(listOf("Couldn’t remove this received file. Try again."), messages)
+        assertEquals(listOf(uiText(Res.string.pio_couldn_t_remove_received_file)), messages)
         fail = false
         history.dismiss("a").join()
         assertEquals(4, calls.get())
@@ -374,7 +381,7 @@ class ReceivedFilesHistoryTest {
                     retireReceivedExport(lease)
                 }
             })
-            val messages = mutableListOf<String>()
+            val messages = mutableListOf<UiText>()
             val collector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { history.messages.collect(messages::add) }
             try {
                 history.recordCompleted("host", "Computer", listOf(completed("a")), { true })
@@ -389,14 +396,14 @@ class ReceivedFilesHistoryTest {
                 assertTrue(receipts.forgotten.isEmpty(), "Unavailable $code cannot trigger Forget")
                 assertEquals(0, exports.get(), "A failed reopen cannot authorize an export")
                 assertTrue(history.exportingTokens.value.isEmpty())
-                assertEquals(listOf("Couldn’t save this file. Try again."), messages)
+                assertEquals(listOf(uiText(Res.string.pio_couldn_t_save_this_file_try_again)), messages)
                 reopenFailure = null
                 // Restore access to this same receipt; no second add/completion
                 // token and no replacement transfer can make the retry pass.
                 history.save("a").join()
                 assertEquals(1, exports.get())
                 assertContentEquals(bytes, copied ?: error("Retry did not stage actual bytes"))
-                assertEquals(listOf("Couldn’t save this file. Try again.", "File saved."), messages)
+                assertEquals(listOf(uiText(Res.string.pio_couldn_t_save_this_file_try_again), uiText(Res.string.pio_file_saved)), messages)
                 assertEquals(listOf(admitted), history.entries.value)
                 assertEquals(listOf("a", "a"), receipts.opened.toList(), "Admission and retry open the same capability")
                 assertTrue(receipts.forgotten.isEmpty())
@@ -421,7 +428,7 @@ class ReceivedFilesHistoryTest {
                 calls.incrementAndGet()
                 failure?.let { Result.failure(it) } ?: receipts.forget(token)
             }, export = { _, _ -> error("Not used") })
-            val messages = mutableListOf<String>()
+            val messages = mutableListOf<UiText>()
             val collector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { history.messages.collect(messages::add) }
             var held: ReceivedFileSource? = null
             try {
@@ -435,7 +442,7 @@ class ReceivedFilesHistoryTest {
                 assertEquals(listOf(admitted), history.entries.value, "$code is not proof of absence")
                 assertTrue(receipts.forgotten.isEmpty())
                 heldReader.validate()
-                assertEquals(listOf("Couldn’t remove this received file. Try again."), messages)
+                assertEquals(listOf(uiText(Res.string.pio_couldn_t_remove_received_file)), messages)
                 failure = null
                 history.dismiss("a").join()
                 assertEquals(4, calls.get())

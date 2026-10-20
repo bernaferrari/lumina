@@ -4,6 +4,29 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import com.lumina.engine.protocol.DesktopCompanionAction
 import com.lumina.engine.protocol.DesktopCompanionSnapshot
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.sui_arrange_controls_disabled
+import com.lumina.ui.res.sui_arrange_fullscreen_cancelled
+import com.lumina.ui.res.sui_arrange_fullscreen_committed
+import com.lumina.ui.res.sui_arrange_fullscreen_needs_window
+import com.lumina.ui.res.sui_arrange_no_resize_dispatcher
+import com.lumina.ui.res.sui_arrange_no_tile_reorder_dispatcher
+import com.lumina.ui.res.sui_arrange_reorder_cancelled_outside
+import com.lumina.ui.res.sui_arrange_reorder_cancelled_same
+import com.lumina.ui.res.sui_arrange_reorder_committed_after
+import com.lumina.ui.res.sui_arrange_reorder_committed_before
+import com.lumina.ui.res.sui_arrange_reorder_needs_windows
+import com.lumina.ui.res.sui_arrange_reorder_other_workspace
+import com.lumina.ui.res.sui_arrange_resize_cancelled_outside
+import com.lumina.ui.res.sui_arrange_resize_cancelled_unchanged
+import com.lumina.ui.res.sui_arrange_resize_committed
+import com.lumina.ui.res.sui_arrange_resize_needs_window
+import com.lumina.ui.res.sui_arrange_resize_no_geometry
+import com.lumina.ui.res.sui_arrange_the_target_window
+import com.lumina.ui.res.sui_arrange_window_fallback
+import com.lumina.ui.text.UiText
+import com.lumina.ui.text.uiText
+import com.lumina.ui.text.verbatim
 import kotlin.math.roundToInt
 
 /**
@@ -51,13 +74,17 @@ internal enum class CompanionWindowResizeEdge(val wireName: String) {
  * Hyprland keyboard chord when a host has no validated dispatcher.
  */
 internal sealed interface CompanionWindowGestureResult {
-    data class Commit(val action: DesktopCompanionAction, val message: String) : CompanionWindowGestureResult
+    data class Commit(val action: DesktopCompanionAction, val message: UiText) : CompanionWindowGestureResult
 
-    data class Cancel(val reason: CompanionWindowGestureCancelReason, val message: String) : CompanionWindowGestureResult
+    data class Cancel(val reason: CompanionWindowGestureCancelReason, val message: UiText) : CompanionWindowGestureResult
 
-    data class Unavailable(val operation: CompanionWindowOperation, val reason: CompanionWindowUnavailableReason, val message: String) :
+    data class Unavailable(val operation: CompanionWindowOperation, val reason: CompanionWindowUnavailableReason, val message: UiText) :
         CompanionWindowGestureResult
 }
+
+/** A window's app name for status copy, or the generic "window" when the host reports none. */
+private fun windowName(app: String): UiText =
+    app.takeIf { it.isNotBlank() }?.let(::verbatim) ?: uiText(Res.string.sui_arrange_window_fallback)
 
 internal fun companionWindowReorderGesture(
     snapshot: DesktopCompanionSnapshot,
@@ -77,7 +104,7 @@ internal fun companionWindowReorderGesture(
     if (targetAddress == null) {
         return CompanionWindowGestureResult.Cancel(
             CompanionWindowGestureCancelReason.RELEASE_OUTSIDE_TARGET,
-            "Tile reorder cancelled; release over another measured tile to commit.",
+            uiText(Res.string.sui_arrange_reorder_cancelled_outside),
         )
     }
     val source = snapshot.windows.firstOrNull { it.address == sourceAddress }
@@ -94,20 +121,20 @@ internal fun companionWindowReorderGesture(
         return CompanionWindowGestureResult.Unavailable(
             CompanionWindowOperation.REORDER_TILES,
             CompanionWindowUnavailableReason.INVALID_WINDOW_TARGET,
-            "Tile reorder needs a current source and destination window.",
+            uiText(Res.string.sui_arrange_reorder_needs_windows),
         )
     }
     if (source.address == target.address) {
         return CompanionWindowGestureResult.Cancel(
             CompanionWindowGestureCancelReason.SAME_WINDOW_TARGET,
-            "Tile reorder cancelled; release over a different window.",
+            uiText(Res.string.sui_arrange_reorder_cancelled_same),
         )
     }
     if (source.workspaceId != target.workspaceId) {
         return CompanionWindowGestureResult.Unavailable(
             CompanionWindowOperation.REORDER_TILES,
             CompanionWindowUnavailableReason.INVALID_WINDOW_TARGET,
-            "Tile reorder only targets another window in the current workspace.",
+            uiText(Res.string.sui_arrange_reorder_other_workspace),
         )
     }
 
@@ -116,9 +143,14 @@ internal fun companionWindowReorderGesture(
             type = COMPANION_REORDER_WINDOW_CAPABILITY,
             target = "${source.address}@${target.address}@${placement.wireName}",
         ),
-        message = "Release committed: place ${source.app.ifBlank {
-            "window"
-        }} ${placement.wireName} ${target.app.ifBlank { "the target window" }}.",
+        message = uiText(
+            when (placement) {
+                CompanionWindowReorderPlacement.BEFORE -> Res.string.sui_arrange_reorder_committed_before
+                CompanionWindowReorderPlacement.AFTER -> Res.string.sui_arrange_reorder_committed_after
+            },
+            windowName(source.app),
+            target.app.takeIf { it.isNotBlank() }?.let(::verbatim) ?: uiText(Res.string.sui_arrange_the_target_window),
+        ),
     )
 }
 
@@ -141,7 +173,7 @@ internal fun companionWindowResizeGesture(
     if (!releasedInsideTarget) {
         return CompanionWindowGestureResult.Cancel(
             CompanionWindowGestureCancelReason.RELEASE_OUTSIDE_TARGET,
-            "Resize cancelled; release on the resize handle to commit.",
+            uiText(Res.string.sui_arrange_resize_cancelled_outside),
         )
     }
 
@@ -153,20 +185,20 @@ internal fun companionWindowResizeGesture(
         return CompanionWindowGestureResult.Unavailable(
             CompanionWindowOperation.RESIZE_TILE,
             CompanionWindowUnavailableReason.INVALID_WINDOW_TARGET,
-            "Resize needs the current window identity.",
+            uiText(Res.string.sui_arrange_resize_needs_window),
         )
     }
     if (width == null || height == null || width <= 0 || height <= 0) {
         return CompanionWindowGestureResult.Unavailable(
             CompanionWindowOperation.RESIZE_TILE,
             CompanionWindowUnavailableReason.GEOMETRY_UNAVAILABLE,
-            "Resize is unavailable until this host reports window geometry.",
+            uiText(Res.string.sui_arrange_resize_no_geometry),
         )
     }
     if (targetWidth <= 0 || targetHeight <= 0 || (targetWidth == width && targetHeight == height)) {
         return CompanionWindowGestureResult.Cancel(
             CompanionWindowGestureCancelReason.RELEASE_WITHOUT_CHANGE,
-            "Resize cancelled; release after changing the tile size.",
+            uiText(Res.string.sui_arrange_resize_cancelled_unchanged),
         )
     }
 
@@ -175,7 +207,7 @@ internal fun companionWindowResizeGesture(
             type = COMPANION_RESIZE_WINDOW_CAPABILITY,
             target = "${window.address}@${edge.wireName}@$targetWidth@$targetHeight",
         ),
-        message = "Release committed: resize ${window.app.ifBlank { "window" }}.",
+        message = uiText(Res.string.sui_arrange_resize_committed, windowName(window.app)),
     )
 }
 
@@ -200,7 +232,7 @@ internal fun companionWindowFullscreenGesture(
     if (!releasedInCenter) {
         return CompanionWindowGestureResult.Cancel(
             CompanionWindowGestureCancelReason.RELEASE_OUTSIDE_TARGET,
-            "Fullscreen cancelled; release the window in the center target.",
+            uiText(Res.string.sui_arrange_fullscreen_cancelled),
         )
     }
 
@@ -214,13 +246,13 @@ internal fun companionWindowFullscreenGesture(
         return CompanionWindowGestureResult.Unavailable(
             CompanionWindowOperation.FULLSCREEN_WINDOW,
             CompanionWindowUnavailableReason.INVALID_WINDOW_TARGET,
-            "Fullscreen needs a current window in the active workspace.",
+            uiText(Res.string.sui_arrange_fullscreen_needs_window),
         )
     }
 
     return CompanionWindowGestureResult.Commit(
         action = DesktopCompanionAction("fullscreen_window", window.address),
-        message = "Release committed: fullscreen ${window.app.ifBlank { "window" }}.",
+        message = uiText(Res.string.sui_arrange_fullscreen_committed, windowName(window.app)),
     )
 }
 
@@ -234,14 +266,20 @@ private fun companionWindowUnavailable(
         return CompanionWindowGestureResult.Unavailable(
             operation,
             CompanionWindowUnavailableReason.CONTROLS_DISABLED,
-            "Desktop arrangement is unavailable in view-only or disconnected mode.",
+            uiText(Res.string.sui_arrange_controls_disabled),
         )
     }
     if (capability !in snapshot.capabilities) {
         return CompanionWindowGestureResult.Unavailable(
             operation,
             CompanionWindowUnavailableReason.HOST_CAPABILITY_NOT_ADVERTISED,
-            "This host has no validated Hyprland ${if (operation == CompanionWindowOperation.RESIZE_TILE) "resize" else "tile reorder"} dispatcher; no keyboard chord was guessed.",
+            uiText(
+                if (operation == CompanionWindowOperation.RESIZE_TILE) {
+                    Res.string.sui_arrange_no_resize_dispatcher
+                } else {
+                    Res.string.sui_arrange_no_tile_reorder_dispatcher
+                },
+            ),
         )
     }
     return null

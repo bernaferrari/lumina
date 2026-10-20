@@ -1,7 +1,19 @@
 package com.lumina.ui.components.session
 
+import androidx.compose.runtime.Composable
 import com.lumina.engine.protocol.DesktopCompanionKeybind
 import com.lumina.engine.sunshine.SunshineInputEvent
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.sui_hypr_key_enter
+import com.lumina.ui.res.sui_hypr_key_mute
+import com.lumina.ui.res.sui_hypr_key_next_track
+import com.lumina.ui.res.sui_hypr_key_play
+import com.lumina.ui.res.sui_hypr_key_previous_track
+import com.lumina.ui.res.sui_hypr_key_print_screen
+import com.lumina.ui.res.sui_hypr_key_volume_down
+import com.lumina.ui.res.sui_hypr_key_volume_up
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.stringResource
 
 /**
  * The virtual-key code the stream expects for a key name as Hyprland reports it
@@ -61,18 +73,25 @@ internal fun keybindChord(bind: DesktopCompanionKeybind): List<SunshineInputEven
     return streamKeyChord(code, modifiers.toCollection(LinkedHashSet()))
 }
 
-/** "Super + Shift + B", the way people read a binding. */
-internal fun keybindLabel(bind: DesktopCompanionKeybind): String =
-    (bind.modifiers.map { it.lowercase().replaceFirstChar(Char::uppercase) } + prettyKey(bind.key)).joinToString(" + ")
+/** Readable names for the xkb key names a host binding uses; the xkb names themselves are wire values. */
+internal val hyprlandKeyNames: Map<String, StringResource> = mapOf(
+    "return" to Res.string.sui_hypr_key_enter,
+    "xf86audioraisevolume" to Res.string.sui_hypr_key_volume_up,
+    "xf86audiolowervolume" to Res.string.sui_hypr_key_volume_down,
+    "xf86audiomute" to Res.string.sui_hypr_key_mute,
+    "xf86audioplay" to Res.string.sui_hypr_key_play,
+    "xf86audionext" to Res.string.sui_hypr_key_next_track,
+    "xf86audioprev" to Res.string.sui_hypr_key_previous_track,
+    "print" to Res.string.sui_hypr_key_print_screen,
+)
 
-private fun prettyKey(key: String): String = when (key.lowercase()) {
-    "return" -> "Enter"
-    "xf86audioraisevolume" -> "Volume up"
-    "xf86audiolowervolume" -> "Volume down"
-    "xf86audiomute" -> "Mute"
-    "xf86audioplay" -> "Play"
-    "xf86audionext" -> "Next track"
-    "xf86audioprev" -> "Previous track"
-    "print" -> "Print Screen"
-    else -> if (key.length == 1) key.uppercase() else key.lowercase().replaceFirstChar(Char::uppercase)
-}
+/** [hyprlandKeyNames] resolved for the current locale, for [keybindLabel]. */
+@Composable
+internal fun rememberHyprlandKeyNames(): Map<String, String> = hyprlandKeyNames.mapValues { stringResource(it.value) }
+
+/** "Super + Shift + B", the way people read a binding. [keyNames] comes from [rememberHyprlandKeyNames]. */
+internal fun keybindLabel(bind: DesktopCompanionKeybind, keyNames: Map<String, String>): String =
+    (bind.modifiers.map { it.lowercase().replaceFirstChar(Char::uppercase) } + prettyKey(bind.key, keyNames)).joinToString(" + ")
+
+private fun prettyKey(key: String, keyNames: Map<String, String>): String = keyNames[key.lowercase()]
+    ?: if (key.length == 1) key.uppercase() else key.lowercase().replaceFirstChar(Char::uppercase)

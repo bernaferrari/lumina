@@ -1,7 +1,9 @@
 package com.lumina.ui.platform
 
+import org.jetbrains.compose.resources.StringResource
+
 /** What this device calls sharing itself: "Share this computer" on desktops, "Share this device" on Android. */
-expect fun shareThisDeviceLabel(): String
+expect fun shareThisDeviceLabel(): StringResource
 
 /**
  * Whether Home offers to share this device. iOS can only capture Lumina's own screen

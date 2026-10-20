@@ -1,3 +1,5 @@
 package com.lumina.ui.platform
 
-expect fun hostOnboardingFooterHint(): String
+import org.jetbrains.compose.resources.StringResource
+
+expect fun hostOnboardingFooterHint(): StringResource

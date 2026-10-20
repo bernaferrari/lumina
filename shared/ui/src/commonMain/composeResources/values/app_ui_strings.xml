@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="aui_launcher_add_computer">Add computer</string>
+    <string name="aui_launcher_add_computer_detail">Nearby, by address, or set one up</string>
+    <string name="aui_launcher_share_detail">Let another device connect here</string>
+    <string name="aui_launcher_settings">Settings</string>
+    <string name="aui_launcher_settings_detail">Appearance, connections, picture and privacy</string>
+    <string name="aui_launcher_theme_automatic">Automatic</string>
+    <string name="aui_launcher_theme_automatic_detail">Theme that follows this computer</string>
+    <string name="aui_launcher_dark_theme">Dark theme</string>
+    <string name="aui_launcher_light_theme">Light theme</string>
+    <string name="aui_connection_server">Connection server: %1$s</string>
+    <string name="aui_connection_server_none">none</string>
+    <string name="aui_cidr_invalid">Check %1$s. Use an address and prefix, such as 192.168.1.0/24.</string>
+    <string name="aui_duration_unlimited">Unlimited</string>
+    <plurals name="aui_duration_minutes">
+        <item quantity="one">%1$s min</item>
+        <item quantity="other">%1$s min</item>
+    </plurals>
+    <plurals name="aui_duration_hours">
+        <item quantity="one">%1$s hour</item>
+        <item quantity="other">%1$s hours</item>
+    </plurals>
+    <string name="aui_auto">Auto</string>
+    <string name="aui_picture_quality_summary">%1$s. Applies to your next connection.</string>
+    <string name="aui_quality_auto">Adjusts automatically</string>
+    <string name="aui_quality_balanced_1080p">Balanced 1080p</string>
+    <string name="aui_quality_sharp_4k">Sharper 4K</string>
+    <string name="aui_quality_retina_5k">Maximum detail</string>
+    <string name="aui_quality_wide_p3">Sharper 4K · Wide color</string>
+    <string name="aui_quality_with_cap">%1$s · %2$s maximum</string>
+    <string name="aui_resolution_native">Native</string>
+    <string name="aui_codec_auto_recommended">Auto (recommended)</string>
+    <string name="aui_transport_auto_summary">Chooses the best path for each connection.</string>
+    <string name="aui_transport_quic_summary">Fastest for local networks and Tailscale.</string>
+    <string name="aui_transport_webrtc_summary">Most reliable on restrictive networks.</string>
+    <string name="aui_transport_moq_summary">Experimental media streaming over QUIC.</string>
+    <string name="aui_auto_connect_reconnects_to">Reconnects to %1$s when you launch Lumina.</string>
+    <string name="aui_auto_connect_needs_first_connection">Connect to a computer once — then you can turn this on.</string>
+    <string name="aui_error_no_computers_found">No computers found</string>
+    <string name="aui_error_no_computers_found_help">Make sure Lumina is open on the other computer and you’re on the same Wi‑Fi, or add it by its Lumina ID.</string>
+    <string name="aui_error_card_announcement">%1$s. %2$s</string>
+    <string name="aui_status_hint_connected_hot_corners">Tap ≡ for controls · corners for quick actions</string>
+    <string name="aui_status_hint_connected">Tap ≡ for controls, files, and display options</string>
+    <string name="aui_status_hint_connecting">Setting up a secure connection…</string>
+    <string name="aui_status_hint_reconnecting">Hang tight — restoring your session</string>
+    <string name="aui_status_hint_error">Check the host is awake and reachable</string>
+    <string name="aui_status_hint_disconnected">Ready when you are</string>
+    <string name="aui_metrics_latency_ms">%1$s ms</string>
+    <string name="aui_metrics_fps_bitrate">%1$s fps · %2$s kbps</string>
+    <string name="aui_dialog_ok">OK</string>
+    <string name="aui_dialog_cancel">Cancel</string>
+    <string name="aui_relay_url_required">Enter the server address, starting with https://</string>
+    <string name="aui_transport_label_auto">Automatic</string>
+    <string name="aui_transport_label_quic">QUIC (fast LAN)</string>
+    <string name="aui_transport_label_webrtc">WebRTC (relay / NAT)</string>
+    <string name="aui_transport_label_moq">Media over QUIC (beta)</string>
+    <string name="aui_accent_dynamic">Dynamic</string>
+    <string name="aui_accent_cobalt">Cobalt</string>
+    <string name="aui_accent_cyan">Cyan</string>
+    <string name="aui_accent_teal">Teal</string>
+    <string name="aui_accent_green">Green</string>
+    <string name="aui_accent_amber">Amber</string>
+    <string name="aui_accent_orange">Orange</string>
+    <string name="aui_accent_rose">Rose</string>
+    <string name="aui_accent_violet">Violet</string>
+</resources>

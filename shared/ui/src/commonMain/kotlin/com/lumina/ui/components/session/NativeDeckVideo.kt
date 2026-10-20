@@ -1,6 +1,14 @@
 package com.lumina.ui.components.session
 
 import androidx.compose.runtime.Composable
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.sui_connecting_to_your_computer
+import com.lumina.ui.res.sui_native_video_connecting
+import com.lumina.ui.res.sui_native_video_turned_off
+import com.lumina.ui.res.sui_native_video_updating
+import com.lumina.ui.text.UiText
+import com.lumina.ui.text.uiText
+import com.lumina.ui.text.verbatim
 import com.lumina.ui.viewmodel.session.FittedViewportTransform
 import com.lumina.ui.viewmodel.session.SessionViewportTransform
 import kotlinx.coroutines.flow.StateFlow
@@ -28,13 +36,13 @@ internal class NativeDeckVideo(
      */
     val viewportTransform: StateFlow<SessionViewportTransform> = FittedViewportTransform,
 ) {
-    val status: String?
+    val status: UiText?
         get() = when {
-            changing -> "Updating video…"
-            error != null -> error
-            !connected -> "Connecting to your computer…"
-            !enabled -> "Video is turned off"
-            !live -> "Connecting video…"
+            changing -> uiText(Res.string.sui_native_video_updating)
+            error != null -> verbatim(error)
+            !connected -> uiText(Res.string.sui_connecting_to_your_computer)
+            !enabled -> uiText(Res.string.sui_native_video_turned_off)
+            !live -> uiText(Res.string.sui_native_video_connecting)
             else -> null
         }
 }

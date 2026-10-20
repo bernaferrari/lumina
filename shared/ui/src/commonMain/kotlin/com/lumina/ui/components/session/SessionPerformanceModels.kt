@@ -4,6 +4,21 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import com.lumina.domain.model.StreamMetrics
 import com.lumina.engine.protocol.DesktopCompanionStreamPerformance
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.sui_perf_computer_encoding_over_budget
+import com.lumina.ui.res.sui_perf_device_video_queue_full
+import com.lumina.ui.res.sui_perf_network_packet_loss
+import com.lumina.ui.res.sui_perf_network_round_trip_high
+import com.lumina.ui.res.sui_perf_place_bottom
+import com.lumina.ui.res.sui_perf_place_bottom_left
+import com.lumina.ui.res.sui_perf_place_bottom_right
+import com.lumina.ui.res.sui_perf_place_left
+import com.lumina.ui.res.sui_perf_place_right
+import com.lumina.ui.res.sui_perf_place_top
+import com.lumina.ui.res.sui_perf_place_top_left
+import com.lumina.ui.res.sui_perf_place_top_right
+import com.lumina.ui.text.fill
+import org.jetbrains.compose.resources.StringResource
 import kotlin.math.roundToInt
 
 internal data class SessionPerformanceSample(
@@ -19,12 +34,12 @@ internal data class SessionPerformanceSample(
     val packetLoss: Double? = null,
 ) {
     /** Observations identify measured pressure, not a verdict about the whole connection. */
-    fun observations(): List<String> = buildList {
-        if (roundTripMs != null && roundTripMs >= 80) add("Network: reported round-trip time is high.")
-        if (packetLoss != null && packetLoss > 0) add("Network: packet loss was reported.")
-        if (encodeMs != null && frameBudgetMs != null && encodeMs > frameBudgetMs) add("Computer: encoding exceeds its frame budget.")
+    fun observations(): List<StringResource> = buildList {
+        if (roundTripMs != null && roundTripMs >= 80) add(Res.string.sui_perf_network_round_trip_high)
+        if (packetLoss != null && packetLoss > 0) add(Res.string.sui_perf_network_packet_loss)
+        if (encodeMs != null && frameBudgetMs != null && encodeMs > frameBudgetMs) add(Res.string.sui_perf_computer_encoding_over_budget)
         if (queuedFrames != null && queueCapacity != null && queuedFrames > 0 && queuedFrames >= queueCapacity) {
-            add("This device: the video queue is full.")
+            add(Res.string.sui_perf_device_video_queue_full)
         }
     }
 }
@@ -59,15 +74,15 @@ internal fun appendPerformanceSample(
 ): List<SessionPerformanceSample> =
     (history.filter { it.timeMs > sample.timeMs - 30_000 && it.timeMs < sample.timeMs } + sample).takeLast(60)
 
-internal enum class PerformanceOverlayPlacement(val label: String) {
-    TopLeft("Top left"),
-    Top("Top"),
-    TopRight("Top right"),
-    Left("Left"),
-    Right("Right"),
-    BottomLeft("Bottom left"),
-    Bottom("Bottom"),
-    BottomRight("Bottom right"),
+internal enum class PerformanceOverlayPlacement(val label: StringResource) {
+    TopLeft(Res.string.sui_perf_place_top_left),
+    Top(Res.string.sui_perf_place_top),
+    TopRight(Res.string.sui_perf_place_top_right),
+    Left(Res.string.sui_perf_place_left),
+    Right(Res.string.sui_perf_place_right),
+    BottomLeft(Res.string.sui_perf_place_bottom_left),
+    Bottom(Res.string.sui_perf_place_bottom),
+    BottomRight(Res.string.sui_perf_place_bottom_right),
 }
 
 internal fun clampPerformancePosition(position: IntOffset, viewport: IntSize, panel: IntSize): IntOffset = IntOffset(
@@ -101,8 +116,15 @@ internal fun nearestPerformancePlacement(position: IntOffset, viewport: IntSize,
         dx * dx + dy * dy
     }
 
-internal fun performanceMetricValue(value: Double?, suffix: String): String = when {
-    value == null -> "—"
-    value < 10 -> "${(value * 10).roundToInt() / 10.0}$suffix"
-    else -> "${value.roundToInt()}$suffix"
+/**
+ * [format] is an already resolved unit resource such as `%1$s ms`; null shows the bare number.
+ * The unit is part of the translated format so it can sit before or after the number.
+ */
+internal fun performanceMetricValue(value: Double?, format: String?): String {
+    val number = when {
+        value == null -> return "—"
+        value < 10 -> "${(value * 10).roundToInt() / 10.0}"
+        else -> "${value.roundToInt()}"
+    }
+    return format?.fill(number) ?: number
 }

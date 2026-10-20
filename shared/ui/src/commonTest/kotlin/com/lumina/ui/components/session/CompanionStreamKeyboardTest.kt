@@ -1,6 +1,10 @@
 package com.lumina.ui.components.session
 
 import com.lumina.engine.sunshine.SunshineInputEvent
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.sui_keyboard_target_desktop
+import com.lumina.ui.text.uiText
+import com.lumina.ui.text.verbatim
 import kotlin.test.*
 
 class CompanionStreamKeyboardTest {
@@ -89,10 +93,10 @@ class CompanionStreamKeyboardTest {
     }
 
     @Test fun keyboardHeaderLabelResolvesTheReadableTarget() {
-        assertEquals("deploy.md — Ghostty", streamKeyboardTargetLabel("deploy.md — Ghostty", "ghostty", null))
+        assertEquals(verbatim("deploy.md — Ghostty"), streamKeyboardTargetLabel("deploy.md — Ghostty", "ghostty", null))
         // A blank title falls back to the app name, then the computer, then a plain word.
-        assertEquals("Firefox", streamKeyboardTargetLabel("   ", "Firefox", "Studio"))
-        assertEquals("Studio", streamKeyboardTargetLabel(null, null, "Studio"))
-        assertEquals("Desktop", streamKeyboardTargetLabel(null, null, null))
+        assertEquals(verbatim("Firefox"), streamKeyboardTargetLabel("   ", "Firefox", "Studio"))
+        assertEquals(verbatim("Studio"), streamKeyboardTargetLabel(null, null, "Studio"))
+        assertEquals(uiText(Res.string.sui_keyboard_target_desktop), streamKeyboardTargetLabel(null, null, null))
     }
 }

@@ -1,6 +1,9 @@
 package com.lumina.ui.platform
 
 import com.lumina.engine.files.ReceivedFileSource
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.pio_temporary_file_may_remain
+import com.lumina.ui.text.assertText
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
@@ -193,10 +196,7 @@ class DesktopReceivedFileSaveTest {
             }
         }
         assertTrue(result.isFailure)
-        assertEquals(
-            "A temporary file may remain in the chosen location. Remove it there before trying again.",
-            result.exceptionOrNull()?.message,
-        )
+        assertText(Res.string.pio_temporary_file_may_remain, (result.exceptionOrNull() as? ReceivedFileExportFailure)?.text)
         assertEquals("foreign entry", Files.readString(replacementStage))
         assertFalse(Files.exists(parent.resolve("saved.txt")))
         assertFalse(Files.exists(moved.resolve("saved.txt")))
@@ -232,10 +232,7 @@ class DesktopReceivedFileSaveTest {
             Files.list(parent).use { it.count() },
             "The actual inaccessible stage must remain observable after restoring access",
         )
-        assertEquals(
-            "A temporary file may remain in the chosen location. Remove it there before trying again.",
-            result.exceptionOrNull()?.message,
-        )
+        assertText(Res.string.pio_temporary_file_may_remain, (result.exceptionOrNull() as? ReceivedFileExportFailure)?.text)
         assertContentEquals(bytes, Files.readAllBytes(original))
         assertEmpty(root.resolve("exports"))
     }

@@ -12,7 +12,6 @@ import com.lumina.domain.model.RemoteHost
 import com.lumina.domain.model.SessionInvitation
 import com.lumina.domain.model.TransportPreference
 import com.lumina.domain.model.VncMachine
-import com.lumina.domain.model.userLabel
 import com.lumina.domain.repository.ConfigRepository
 import com.lumina.domain.repository.HostRepository
 import com.lumina.domain.repository.MachineLifecycleRepository
@@ -22,6 +21,10 @@ import com.lumina.domain.security.CredentialVault
 import com.lumina.domain.usecase.InvitationLinks
 import com.lumina.network.WakeOnLan
 import com.lumina.ui.res.Res
+import com.lumina.ui.res.aui_transport_label_auto
+import com.lumina.ui.res.aui_transport_label_moq
+import com.lumina.ui.res.aui_transport_label_quic
+import com.lumina.ui.res.aui_transport_label_webrtc
 import com.lumina.ui.res.msg_add_a_wake_mac_address_for
 import com.lumina.ui.res.msg_couldn_t_wake
 import com.lumina.ui.res.msg_transport
@@ -262,7 +265,16 @@ class HomeConnectCoordinator(
         )
     }
 
-    fun transportSavedMessage(preference: TransportPreference): UiText = uiText(Res.string.msg_transport, preference.userLabel())
+    fun transportSavedMessage(preference: TransportPreference): UiText = uiText(Res.string.msg_transport, transportLabel(preference))
+
+    private fun transportLabel(preference: TransportPreference): UiText = uiText(
+        when (preference) {
+            TransportPreference.AUTO -> Res.string.aui_transport_label_auto
+            TransportPreference.QUIC -> Res.string.aui_transport_label_quic
+            TransportPreference.WEBRTC -> Res.string.aui_transport_label_webrtc
+            TransportPreference.MOQ -> Res.string.aui_transport_label_moq
+        },
+    )
 
     fun relayOnboardingHint(config: LuminaConfig): RelayOnboardingStatus = HomeConnectValidation.relayOnboardingHint(config)
 

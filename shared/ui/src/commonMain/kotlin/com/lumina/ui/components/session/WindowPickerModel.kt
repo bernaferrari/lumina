@@ -2,7 +2,8 @@ package com.lumina.ui.components.session
 
 import com.lumina.engine.protocol.*
 
-internal data class WindowPickerGroup(val workspaceId: Int, val name: String, val windows: List<DesktopCompanionWindow>)
+/** [name] is the host's workspace name, or null when it has none (the UI then says "Workspace 3"). */
+internal data class WindowPickerGroup(val workspaceId: Int, val name: String?, val windows: List<DesktopCompanionWindow>)
 
 /** Metadata and focus updates never move a row under the user's finger. */
 internal fun stableWindowOrder(previous: List<String>, windows: List<DesktopCompanionWindow>): List<String> {
@@ -23,18 +24,18 @@ internal fun windowPickerGroups(snapshot: DesktopCompanionSnapshot, order: List<
     val terms = query.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
     return ids.mapNotNull { id ->
         val workspace = workspaces.firstOrNull { it.id == id }
-        val name = workspace?.name?.takeIf { it.isNotBlank() } ?: "Workspace $id"
+        val name = workspace?.name?.takeIf { it.isNotBlank() }
         val matches = order.mapNotNull(windows::get).filter { window ->
             window.workspaceId == id &&
                 terms.all { term ->
-                    listOf(window.title, window.app, name, id.toString()).any { it.contains(term, ignoreCase = true) }
+                    listOfNotNull(window.title, window.app, name, id.toString()).any { it.contains(term, ignoreCase = true) }
                 }
         }
         // Known workspaces stay listed when they are empty (RVW-S): the snapshot's
         // workspace row is what says a workspace exists. A search hides one only
         // when it matches neither its windows nor the workspace itself.
         val workspaceItselfMatches = workspace != null &&
-            terms.all { term -> listOf(name, id.toString()).any { it.contains(term, ignoreCase = true) } }
+            terms.all { term -> listOfNotNull(name, id.toString()).any { it.contains(term, ignoreCase = true) } }
         if (matches.isEmpty() && !workspaceItselfMatches) null else WindowPickerGroup(id, name, matches)
     }
 }

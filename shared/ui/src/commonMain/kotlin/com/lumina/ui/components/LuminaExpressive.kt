@@ -27,6 +27,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.lumina.ui.res.*
 import com.lumina.ui.theme.LuminaExpressiveMotion
+import org.jetbrains.compose.resources.stringResource
 
 /** A plain theme-colored backdrop, for surfaces like the session where the pixel field would distract. */
 @Composable
@@ -160,13 +161,13 @@ fun LuminaGlassMetricsPanel(
                 )
             }
             Text(
-                text = "$latencyMs ms",
+                text = stringResource(Res.string.aui_metrics_latency_ms, latencyMs),
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.primary,
                 fontWeight = FontWeight.SemiBold,
             )
             Text(
-                text = "$fps fps · $bitrateKbps kbps",
+                text = stringResource(Res.string.aui_metrics_fps_bitrate, fps, bitrateKbps),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

@@ -63,7 +63,7 @@ internal fun SettingsTrustedDevicesPage(
             },
         ) {
             Text(
-                text = TrustedDeviceRemovalPolicy.message(settings.trustedHosts.size),
+                text = stringResource(TrustedDeviceRemovalPolicy.message(settings.trustedHosts.size)),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

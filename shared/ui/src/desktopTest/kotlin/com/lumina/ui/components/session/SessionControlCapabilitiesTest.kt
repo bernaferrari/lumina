@@ -2,6 +2,16 @@ package com.lumina.ui.components.session
 
 import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.engine.sunshine.SunshineStreamPhase
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.sui_substate_connection_interrupted
+import com.lumina.ui.res.sui_substate_pairing_required
+import com.lumina.ui.res.sui_substate_ready_to_connect
+import com.lumina.ui.res.sui_substate_stream_stopped
+import com.lumina.ui.res.sui_substate_video_interrupted
+import com.lumina.ui.res.sui_substate_video_off
+import com.lumina.ui.res.sui_substate_video_unavailable
+import com.lumina.ui.res.sui_video_off_body_companion
+import com.lumina.ui.res.sui_video_off_body_sunshine
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -111,44 +121,44 @@ class SessionControlCapabilitiesTest {
 
         // A live stall (frames stopped, connection still up) outranks "Connected".
         assertEquals(
-            "Video interrupted",
+            Res.string.sui_substate_video_interrupted,
             substate(videoOnly = true, phase = SunshineStreamPhase.STREAMING, videoStalled = true),
         )
         assertEquals(
-            "Video interrupted",
+            Res.string.sui_substate_video_interrupted,
             substate(videoOnly = false, companionControls = true, phase = SunshineStreamPhase.STREAMING, videoStalled = true),
         )
         assertNull(substate(videoOnly = true, phase = SunshineStreamPhase.STREAMING))
         // Companion controls with the video off or failed: they stay connected.
         assertEquals(
-            "Video off",
+            Res.string.sui_substate_video_off,
             substate(videoOnly = false, companionControls = true, videoEnabled = false),
         )
         assertEquals(
-            "Video unavailable",
+            Res.string.sui_substate_video_unavailable,
             substate(videoOnly = false, companionControls = true, phase = SunshineStreamPhase.FAILED),
         )
         assertEquals(
-            "Video unavailable",
+            Res.string.sui_substate_video_unavailable,
             substate(videoOnly = false, companionControls = true, error = "Sunshine could not be reached."),
         )
         // Companion-capable, video still connecting: the header spinner covers it.
         assertNull(substate(videoOnly = false, companionControls = true))
         // Sunshine-only: nothing is connected before the stream exists.
-        assertEquals("Stream stopped", substate(videoOnly = true, videoEnabled = false))
-        assertEquals("Connection interrupted", substate(videoOnly = true, phase = SunshineStreamPhase.FAILED))
-        assertEquals("Connection interrupted", substate(videoOnly = true, error = "Sunshine could not be reached."))
-        assertEquals("Pairing required to continue", substate(videoOnly = true, identityAvailable = false))
-        assertEquals("Ready to connect", substate(videoOnly = true))
+        assertEquals(Res.string.sui_substate_stream_stopped, substate(videoOnly = true, videoEnabled = false))
+        assertEquals(Res.string.sui_substate_connection_interrupted, substate(videoOnly = true, phase = SunshineStreamPhase.FAILED))
+        assertEquals(Res.string.sui_substate_connection_interrupted, substate(videoOnly = true, error = "Sunshine could not be reached."))
+        assertEquals(Res.string.sui_substate_pairing_required, substate(videoOnly = true, identityAvailable = false))
+        assertEquals(Res.string.sui_substate_ready_to_connect, substate(videoOnly = true))
     }
 
     @Test fun videoOffCopyPromisesOnlyControlsTheSessionHas() {
         assertEquals(
-            "You can still switch windows, use desktop actions, and type.",
+            Res.string.sui_video_off_body_companion,
             videoOffEmptyStateBody(companionSupported = true),
         )
         assertEquals(
-            "Turn video back on to see and control this computer.",
+            Res.string.sui_video_off_body_sunshine,
             videoOffEmptyStateBody(companionSupported = false),
         )
     }

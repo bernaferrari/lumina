@@ -314,7 +314,9 @@ internal class SessionTransferController(
                     if (runtime.closed) return@intent
                     postSideEffect(
                         SessionSideEffect.ShowToast(
-                            error.message?.let(::verbatim) ?: uiText(Res.string.msg_couldn_t_open_received_files_try),
+                            (error as? com.lumina.ui.platform.ReceivedFilesRevealFailure)?.text
+                                ?: error.message?.let(::verbatim)
+                                ?: uiText(Res.string.msg_couldn_t_open_received_files_try),
                         ),
                     )
                 }

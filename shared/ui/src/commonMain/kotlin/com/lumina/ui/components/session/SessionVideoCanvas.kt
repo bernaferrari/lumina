@@ -62,6 +62,7 @@ import com.lumina.ui.viewmodel.session.FittedViewportTransform
 import com.lumina.ui.viewmodel.session.SessionViewportTransform
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collect
+import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -168,6 +169,15 @@ internal fun RemoteDesktopCanvas(
             Modifier
         }
 
+    val videoStateDescription = stringResource(
+        sessionVideoStateDescription(
+            connectionStatus = connectionStatus,
+            remoteInputEnabled = remoteInputEnabled,
+            pointerMode = pointerMode,
+            hasFrame = hasFrame.value,
+        ),
+    )
+
     Box(
         modifier =
         modifier
@@ -175,12 +185,7 @@ internal fun RemoteDesktopCanvas(
             .then(hardwareInput)
             .semantics {
                 contentDescription = localizedRemoteDesktopVideo
-                stateDescription = sessionVideoStateDescription(
-                    connectionStatus = connectionStatus,
-                    remoteInputEnabled = remoteInputEnabled,
-                    pointerMode = pointerMode,
-                    hasFrame = hasFrame.value,
-                )
+                stateDescription = videoStateDescription
             }
             // Letterboxing belongs to the active host/app theme, rather than a
             // fixed black canvas that fights Omarchy's background color.
@@ -340,16 +345,16 @@ internal fun sessionVideoStateDescription(
     remoteInputEnabled: Boolean,
     pointerMode: RemotePointerMode,
     hasFrame: Boolean,
-): String = when (connectionStatus) {
-    ConnectionStatus.DISCONNECTED -> "Unavailable: Session is disconnected."
-    ConnectionStatus.CONNECTING, ConnectionStatus.NEGOTIATING -> "Connecting to the remote desktop."
-    ConnectionStatus.RECONNECTING -> "Reconnecting to the remote desktop."
-    ConnectionStatus.ERROR -> "Unavailable: The remote desktop connection has an error."
+): StringResource = when (connectionStatus) {
+    ConnectionStatus.DISCONNECTED -> Res.string.sui_video_state_disconnected
+    ConnectionStatus.CONNECTING, ConnectionStatus.NEGOTIATING -> Res.string.sui_video_state_connecting
+    ConnectionStatus.RECONNECTING -> Res.string.sui_video_state_reconnecting
+    ConnectionStatus.ERROR -> Res.string.sui_video_state_error
     ConnectionStatus.CONNECTED -> when {
-        !hasFrame -> "Connected; waiting for the first video frame."
-        !remoteInputEnabled -> "View-only remote desktop. Remote input is disabled."
-        pointerMode == RemotePointerMode.ABSOLUTE -> "Interactive remote desktop. Direct touch input is enabled."
-        else -> "Interactive remote desktop. Trackpad input is enabled."
+        !hasFrame -> Res.string.sui_video_state_waiting_first_frame
+        !remoteInputEnabled -> Res.string.sui_video_state_view_only
+        pointerMode == RemotePointerMode.ABSOLUTE -> Res.string.sui_video_state_direct_touch
+        else -> Res.string.sui_video_state_trackpad
     }
 }
 

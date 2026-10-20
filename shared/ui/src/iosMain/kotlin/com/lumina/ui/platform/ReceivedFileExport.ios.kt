@@ -2,6 +2,10 @@
 
 package com.lumina.ui.platform
 
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.pio_couldn_t_open_save_return_to_lumina
+import com.lumina.ui.res.pio_return_to_lumina_try_save_again
+import com.lumina.ui.text.uiText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -27,11 +31,11 @@ private class ExportPresentation(val picker: UIDocumentPickerViewController, val
 private var activePresentation: ExportPresentation? = null
 
 internal actual suspend fun presentReceivedFileExport(file: ReceivedFileExportLease): Result<ReceivedFileExportOutcome> =
-    receivedFileExportPresentation("Couldn’t open Save. Return to Lumina and try again.") {
+    receivedFileExportPresentation(uiText(Res.string.pio_couldn_t_open_save_return_to_lumina)) {
         validateReceivedExport(file)
         withContext(Dispatchers.Main) {
             requireReceivedExportPresentationAvailable(activePresentation == null)
-            val presenter = currentPresenter() ?: throw ReceivedFileExportFailure("Return to Lumina and try Save again.")
+            val presenter = currentPresenter() ?: throw ReceivedFileExportFailure(uiText(Res.string.pio_return_to_lumina_try_save_again))
             val picker =
                 UIDocumentPickerViewController(
                     forExportingURLs = listOf(NSURL.fileURLWithPath(file.path.toString())),
@@ -89,7 +93,9 @@ internal actual suspend fun presentReceivedFileExport(file: ReceivedFileExportLe
                         finishReceivedExportReading(file)
                         if (continuation.isActive) {
                             continuation.resume(
-                                Result.failure(ReceivedFileExportFailure("Couldn’t open Save. Return to Lumina and try again.", failure)),
+                                Result.failure(
+                                    ReceivedFileExportFailure(uiText(Res.string.pio_couldn_t_open_save_return_to_lumina), failure),
+                                ),
                             )
                         }
                     }

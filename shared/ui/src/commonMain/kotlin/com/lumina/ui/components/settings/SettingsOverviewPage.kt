@@ -164,10 +164,11 @@ private fun SettingsDestinationRow(icon: ImageVector, title: String, summary: St
     }
 }
 
+@Composable
 private fun autoConnectDescription(settings: HomeSettingsState): String {
     val host = settings.lastConnectedHostName
     return when {
-        host != null -> "Reconnects to $host when you launch Lumina."
-        else -> "Connect to a computer once — then you can turn this on."
+        host != null -> stringResource(Res.string.aui_auto_connect_reconnects_to, host)
+        else -> stringResource(Res.string.aui_auto_connect_needs_first_connection)
     }
 }

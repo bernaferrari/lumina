@@ -40,13 +40,12 @@ import com.lumina.ui.components.OmarchyDropdownMenuItem
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.res.*
 import com.lumina.ui.text.fill
+import com.lumina.ui.text.uiText
 import org.jetbrains.compose.resources.stringResource
 
 /** A geometry preview and discrete gestures; no screenshot or continuous input stream is implied. */
 @Composable
 internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled: Boolean, invoke: (DesktopCompanionAction) -> Unit) {
-    val l10nGestureCancelledNoDesktop = stringResource(Res.string.session_gesture_cancelled_no_desktop_change_was)
-    val l10nMoveCancelledReleaseOver = stringResource(Res.string.session_move_cancelled_release_over_a_workspace)
     val l10nReleaseOverAnotherTile = stringResource(Res.string.session_release_over_another_tile_to_reorder)
     val l10nReleaseInsideTheLayout = stringResource(Res.string.session_release_inside_the_layout_to_resize)
     val l10nReleaseInTheCenter = stringResource(Res.string.session_release_in_the_center_target_to)
@@ -114,11 +113,15 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
     fun applyGestureResult(result: CompanionWindowGestureResult) {
         when (result) {
             is CompanionWindowGestureResult.Commit -> {
-                arrangement.gestureStatus = result.message
+                arrangement.gestureStatus = CompanionArrangementStatus(result.message)
                 latestInvoke(result.action)
             }
-            is CompanionWindowGestureResult.Cancel -> arrangement.gestureStatus = result.message
-            is CompanionWindowGestureResult.Unavailable -> arrangement.gestureStatus = result.message
+            is CompanionWindowGestureResult.Cancel -> arrangement.gestureStatus = CompanionArrangementStatus(result.message)
+            // A missing window target is a recoverable gesture; the rest are things this host can't do.
+            is CompanionWindowGestureResult.Unavailable -> arrangement.gestureStatus = CompanionArrangementStatus(
+                result.message,
+                error = result.reason != CompanionWindowUnavailableReason.INVALID_WINDOW_TARGET,
+            )
         }
     }
 
@@ -182,7 +185,9 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                                     if (arrangement.draggingAddress != null) arrangement.moveCancelled = true
                                     arrangement.draggingAddress = null
                                     arrangement.draggingMode = null
-                                    arrangement.gestureStatus = l10nGestureCancelledNoDesktop
+                                    arrangement.gestureStatus = CompanionArrangementStatus(
+                                        uiText(Res.string.session_gesture_cancelled_no_desktop_change_was),
+                                    )
                                 },
                                 onDragEnd = {
                                     val address = arrangement.draggingAddress
@@ -266,7 +271,9 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                                                 move(address, target)
                                             } else {
                                                 arrangement.moveCancelled = true
-                                                arrangement.gestureStatus = l10nMoveCancelledReleaseOver
+                                                arrangement.gestureStatus = CompanionArrangementStatus(
+                                                    uiText(Res.string.session_move_cancelled_release_over_a_workspace),
+                                                )
                                             }
                                         }
                                     }
@@ -614,10 +621,13 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                                 onDismissRequest = { arrangement.moveMenu = false },
                             ) {
                                 destinations.forEach { workspace ->
-                                    OmarchyDropdownMenuItem(text = { Text("${workspace.id} · ${workspace.name}") }, onClick = {
-                                        arrangement.moveMenu = false
-                                        move(focused.address, workspace.id)
-                                    })
+                                    OmarchyDropdownMenuItem(
+                                        text = { Text(stringResource(Res.string.sui_workspace_number_name, workspace.id, workspace.name)) },
+                                        onClick = {
+                                            arrangement.moveMenu = false
+                                            move(focused.address, workspace.id)
+                                        },
+                                    )
                                 }
                             }
                         }

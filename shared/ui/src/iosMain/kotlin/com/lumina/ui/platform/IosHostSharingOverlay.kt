@@ -12,6 +12,7 @@ import com.lumina.ui.config.collectConfigAsState
 import com.lumina.ui.res.Res
 import com.lumina.ui.res.platform_couldn_t_start_screen_sharing
 import com.lumina.ui.res.platform_ios_can_share_your_screen_controlling
+import com.lumina.ui.text.resolve
 import com.lumina.ui.viewmodel.HomeViewModel
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
@@ -41,8 +42,8 @@ fun IosHostSharingOverlay() {
             runCatching {
                 homeViewModel.ensureHostReady().getOrThrow()
                 IosHostLauncher.startFromSettings(appConfig.streaming)
-                check(IosHostLauncher.isRunning.value) {
-                    IosHostLauncher.lastError.value ?: l10nCouldnTStartScreen
+                if (!IosHostLauncher.isRunning.value) {
+                    error(IosHostLauncher.lastError.value?.resolve() ?: l10nCouldnTStartScreen)
                 }
             }
         },

@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Received files: history, Save and folder Save -->
+    <string name="pio_file">File</string>
+    <string name="pio_folder">Folder</string>
+    <string name="pio_received_file_no_longer_available">Received file is no longer available. Download it again.</string>
+    <string name="pio_this_received_file_no_longer_available">This received file is no longer available. Download it again.</string>
+    <string name="pio_received_file_being_removed">This received file is being removed. Try again.</string>
+    <string name="pio_close_current_save_dialog">Close the current Save dialog and try again.</string>
+    <string name="pio_couldn_t_save_this_file_try_again">Couldn’t save this file. Try again.</string>
+    <string name="pio_couldn_t_save_this_folder_try_again">Couldn’t save this folder. Try again.</string>
+    <string name="pio_file_saved">File saved.</string>
+    <string name="pio_folder_saved">Folder saved.</string>
+    <string name="pio_folder_saved_unconfirmed">Folder saved, but confirmation failed. Check the destination.</string>
+    <string name="pio_folder_access_removed_cleanup_unconfirmed">Folder access removed, but temporary data cleanup could not be confirmed.</string>
+    <string name="pio_couldn_t_remove_received_file">Couldn’t remove this received file. Try again.</string>
+    <string name="pio_couldn_t_prepare_received_file">Couldn’t prepare this received file. Download it again.</string>
+    <string name="pio_couldn_t_save_folder_choose_another_location">Couldn’t save this folder. Choose another location and check free space, then try again.</string>
+    <string name="pio_review_interrupted_saves">Review interrupted saves before saving another file.</string>
+    <string name="pio_save_was_interrupted">Save was interrupted. Check the chosen location before trying again.</string>
+    <string name="pio_save_progress_percent">%1$s%</string>
+    <string name="pio_open_received_files_unavailable">Open received files isn’t available on this device yet.</string>
+    <string name="pio_couldn_t_open_received_files">Couldn’t open received files. Check your file manager and try again.</string>
+
+    <!-- Desktop Save and folder pickers -->
+    <string name="pio_couldn_t_save_file_check_location">Couldn’t save this file. Check the location and free space, then try again.</string>
+    <string name="pio_save_received_file">Save received file</string>
+    <string name="pio_replace_named_file">Replace “%1$s”?</string>
+    <string name="pio_replace_existing_file">Replace existing file</string>
+    <string name="pio_temporary_file_may_remain">A temporary file may remain in the chosen location. Remove it there before trying again.</string>
+    <string name="pio_save_folder_into">Save folder into</string>
+    <string name="pio_send_folder">Send folder</string>
+    <string name="pio_save_pairing_file">Save pairing file</string>
+
+    <!-- iOS and Android Save -->
+    <string name="pio_couldn_t_open_save_return_to_lumina">Couldn’t open Save. Return to Lumina and try again.</string>
+    <string name="pio_return_to_lumina_try_save_again">Return to Lumina and try Save again.</string>
+    <string name="pio_couldn_t_open_save_or_share">Couldn’t open Save or share. Try again.</string>
+    <string name="pio_couldn_t_finish_save">Couldn’t finish Save. Check the chosen location before trying again.</string>
+    <string name="pio_couldn_t_prepare_save_check_storage">Couldn’t prepare Save. Check device storage and try again.</string>
+    <string name="pio_couldn_t_check_this_save">Couldn’t check this Save. If you chose a location, check for the file there.</string>
+    <string name="pio_if_you_chose_a_location">If you chose a location, check for the file there before trying again.</string>
+    <string name="pio_checking_this_save">Checking this Save…</string>
+    <string name="pio_received_file">Received file</string>
+    <string name="pio_share_file">Share file</string>
+    <string name="pio_couldn_t_open_share">Couldn’t open Share. Try again.</string>
+
+    <!-- Sharing this device -->
+    <string name="pio_host_onboarding_footer_hint">Share a private invitation to pair another device. You can revoke access anytime.</string>
+    <string name="pio_screen_recording_permission">Screen recording permission</string>
+    <string name="pio_ios_screen_recording_body">iOS will ask to broadcast your screen when you start sharing. Allow screen recording when prompted.</string>
+    <string name="pio_macos_screen_recording_body">macOS asks to allow screen recording the first time you share.</string>
+    <string name="pio_permissions">Permissions</string>
+    <string name="pio_android_screen_capture_body">Android will ask for screen capture when sharing starts.</string>
+    <string name="pio_open_accessibility_settings">Open Accessibility settings</string>
+    <string name="pio_share_this_screen">Share this screen</string>
+    <string name="pio_share_this_computer">Share this computer</string>
+    <string name="pio_share_this_device">Share this device</string>
+    <string name="pio_share_from_menu_bar_icon">Share from the menu bar icon (optional — turn off in Settings → Background).</string>
+    <string name="pio_share_from_system_tray_icon">Share from the system tray icon (optional — turn off in Settings → Background).</string>
+    <string name="pio_show_menu_bar_icon">Show menu bar icon</string>
+    <string name="pio_show_system_tray_icon">Show system tray icon</string>
+    <string name="pio_keep_sharing_controls_in_menu_bar">Keep sharing controls in the menu bar.</string>
+    <string name="pio_keep_sharing_controls_in_system_tray">Keep sharing controls in the system tray.</string>
+    <string name="pio_keep_lumina_in_menu_bar">Keep Lumina in the menu bar when its window is closed.</string>
+    <string name="pio_ios_tap_below_allow_screen_recording">Tap below and allow screen recording when iOS asks.</string>
+    <string name="pio_quality_label_detail">Quality: %1$s (%2$s)</string>
+    <string name="pio_accessibility_control_enabled">Accessibility control is enabled — viewers can tap and scroll on this device.</string>
+    <string name="pio_enable_lumina_remote_control">Enable Lumina Remote Control in Accessibility so viewers can control this phone while you host.</string>
+    <string name="pio_lumina_id_code">Lumina ID: %1$s</string>
+
+    <!-- Relay viewer acceptance -->
+    <string name="pio_viewer_couldn_t_be_verified">The viewer couldn’t be verified. Copy a new private invitation.</string>
+    <string name="pio_update_lumina_on_both_devices">Update Lumina on both devices, then copy a new invitation.</string>
+    <string name="pio_viewer_couldn_t_connect">The viewer couldn’t connect. Check both devices’ network connection and try again.</string>
+    <string name="pio_copy_private_invitation_while_sharing">Copy a private invitation while sharing is on, then ask the viewer to reconnect.</string>
+
+    <!-- Trusted computers -->
+    <string name="pio_removing_last_trusted_computer">Removing the last trusted computer lets this app connect to any computer.</string>
+    <string name="pio_no_longer_connect_automatically">This app will no longer connect to this computer automatically.</string>
+
+    <!-- Desktop updates -->
+    <string name="pio_update_checks_in_installed_releases">Update checks are available in installed releases.</string>
+    <string name="pio_check_for_updates_sentence">Check for updates.</string>
+    <string name="pio_couldn_t_check_updates">Couldn’t check updates. Try again.</string>
+    <string name="pio_checks_wait_until_sessions_end">Checks wait until your connections and sharing have ended.</string>
+    <string name="pio_stable_releases_from_github">Stable releases from GitHub.</string>
+    <string name="pio_lumina_updates">Lumina updates</string>
+    <string name="pio_sharing_host_updates">Sharing host updates</string>
+    <string name="pio_installed_version">Installed version %1$s</string>
+    <string name="pio_lumina_version_available">Lumina %1$s is available</string>
+    <string name="pio_check_for_updates">Check for updates</string>
+    <string name="pio_checking">Checking…</string>
+    <string name="pio_update">Update</string>
+    <string name="pio_check">Check</string>
+    <string name="pio_check_automatically">Check automatically</string>
+    <string name="pio_update_automatically">Update automatically</string>
+    <string name="pio_lumina_asks_before_installing">Lumina asks before installing. Your connections are never interrupted.</string>
+    <string name="pio_install_verified_releases">Install verified releases when no device is connected. Pairing is kept.</string>
+
+    <!-- Misc platform -->
+    <string name="pio_confirm_identity_to_open_lumina">Confirm your identity to open Lumina</string>
+    <string name="pio_use_pin">Use PIN</string>
+    <string name="pio_scanner_not_ready">The scanner isn’t ready yet. Point your camera app at the code, or try again in a moment.</string>
+</resources>

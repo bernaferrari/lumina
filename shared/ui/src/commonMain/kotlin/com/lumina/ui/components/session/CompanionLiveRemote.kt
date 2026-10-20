@@ -47,6 +47,7 @@ import com.lumina.ui.platform.sunshineHardwareInput
 import com.lumina.ui.render.SunshineVideoSurface
 import com.lumina.ui.res.*
 import com.lumina.ui.text.UiText
+import com.lumina.ui.text.asString
 import com.lumina.ui.viewmodel.session.DESKTOP_COMPOSER_TARGET
 import org.jetbrains.compose.resources.stringResource
 
@@ -441,7 +442,7 @@ internal fun CompanionLiveRemote(
                                     Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Monitor, null, Modifier.size(28.dp))
                                     Text(stringResource(Res.string.ui_video_is_off_78d58e), style = MaterialTheme.typography.titleMedium)
                                     Text(
-                                        videoOffEmptyStateBody(snapshot.supported),
+                                        stringResource(videoOffEmptyStateBody(snapshot.supported)),
                                         style = MaterialTheme.typography.bodySmall,
                                         textAlign = TextAlign.Center,
                                     )
@@ -612,7 +613,7 @@ internal fun CompanionLiveRemote(
                     keyboardDrafts[keyboardTarget] = record.text
                     onDismissText(keyboardTarget, record.opId)
                 },
-                targetLabel = focused?.let { streamKeyboardTargetLabel(it.title, it.app, null) },
+                targetLabel = focused?.let { streamKeyboardTargetLabel(it.title, it.app, null).asString() },
                 onDismiss = {
                     keyboardPanelState.closeComposer()
                     keyboard = false
@@ -734,10 +735,16 @@ internal fun CompanionLiveRemote(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (pairingPin == null) {
-                        Text(stringResource(Res.string.ux_screen_pair_body, host ?: "your computer"))
+                        Text(stringResource(Res.string.ux_screen_pair_body, host ?: stringResource(Res.string.sui_your_computer)))
                     } else {
                         // Say exactly where the PIN goes: Sunshine's own web page, on the other computer.
-                        Text("On ${host ?: "that computer"}, open Sunshine’s page and enter this PIN under PIN:")
+                        Text(
+                            if (host != null) {
+                                stringResource(Res.string.sui_sunshine_pin_where_host, host)
+                            } else {
+                                stringResource(Res.string.sui_sunshine_pin_where)
+                            },
+                        )
                         Text(pairingPin, style = MaterialTheme.typography.displaySmall.copy(letterSpacing = 6.sp))
                         com.lumina.ui.components.home.MonoBlock("https://localhost:47990/pin")
                         Text(

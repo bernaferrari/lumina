@@ -178,7 +178,7 @@ fun HostOnboardingSheet(
                                 HostOnboardingStep.PinSetup -> stringResource(Res.string.settings_set_pin)
                                 HostOnboardingStep.Relay -> stringResource(Res.string.continue_label)
                                 HostOnboardingStep.Permissions ->
-                                    permissionStep?.actionLabel
+                                    permissionStep?.actionLabel?.let { stringResource(it) }
                                         ?: if (onOpenRemoteControlSettings != null) {
                                             stringResource(Res.string.onb_open_accessibility)
                                         } else {
@@ -357,9 +357,9 @@ private fun RelayStepContent(relayDeviceId: String?, relayDevicePassword: String
 @Composable
 private fun PermissionStepContent(step: HostOnboardingPermissionStep?, remoteControlHint: String?) {
     val l10nDevicePermissions = stringResource(Res.string.platform_device_permissions)
-    Text(step?.title ?: l10nDevicePermissions, style = MaterialTheme.typography.titleMedium)
+    Text(step?.title?.let { stringResource(it) } ?: l10nDevicePermissions, style = MaterialTheme.typography.titleMedium)
     Text(
-        text = listOfNotNull(step?.body, remoteControlHint).distinct().joinToString("\n\n"),
+        text = listOfNotNull(step?.body?.let { stringResource(it) }, remoteControlHint).distinct().joinToString("\n\n"),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )

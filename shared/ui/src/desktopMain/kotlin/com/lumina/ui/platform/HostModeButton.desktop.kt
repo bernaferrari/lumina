@@ -18,6 +18,9 @@ import com.lumina.domain.model.StreamQualityProfiles
 import com.lumina.domain.repository.ConfigRepository
 import com.lumina.ui.config.collectConfigAsState
 import com.lumina.ui.res.*
+import com.lumina.ui.text.asString
+import com.lumina.ui.viewmodel.qualityProfileDetail
+import com.lumina.ui.viewmodel.qualityProfileLabel
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
 
@@ -34,7 +37,11 @@ actual fun HostModeButton(modifier: Modifier) {
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text(
-            text = "Quality: ${profile.label} (${profile.detailLine})",
+            text = stringResource(
+                Res.string.pio_quality_label_detail,
+                qualityProfileLabel(profile).asString(),
+                qualityProfileDetail(profile).asString(),
+            ),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -61,7 +68,7 @@ actual fun HostModeButton(modifier: Modifier) {
             }
         }
         Text(
-            text = hostOnboardingFooterHint(),
+            text = stringResource(hostOnboardingFooterHint()),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

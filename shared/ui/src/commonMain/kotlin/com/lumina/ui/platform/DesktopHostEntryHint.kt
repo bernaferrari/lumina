@@ -1,4 +1,6 @@
 package com.lumina.ui.platform
 
-/** Where desktop users start screen sharing (menu bar vs system tray). */
-expect fun desktopHostEntryHint(): String
+import org.jetbrains.compose.resources.StringResource
+
+/** Where desktop users start screen sharing (menu bar vs system tray); null off the desktop. */
+expect fun desktopHostEntryHint(): StringResource?

@@ -1,6 +1,10 @@
 package com.lumina.ui.platform
 
-actual fun shareThisDeviceLabel(): String = "Share this device"
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.pio_share_this_device
+import org.jetbrains.compose.resources.StringResource
+
+actual fun shareThisDeviceLabel(): StringResource = Res.string.pio_share_this_device
 
 actual val hostSharingAvailable: Boolean = true
 

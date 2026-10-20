@@ -4,7 +4,11 @@ import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.pio_confirm_identity_to_open_lumina
+import com.lumina.ui.res.pio_use_pin
 import kotlinx.coroutines.suspendCancellableCoroutine
+import org.jetbrains.compose.resources.getString
 import java.lang.ref.WeakReference
 import kotlin.coroutines.resume
 
@@ -23,6 +27,8 @@ actual fun isBiometricUnlockAvailable(): Boolean {
 
 actual suspend fun requestBiometricUnlock(title: String): Boolean {
     val activity = activityRef?.get() ?: return false
+    val subtitle = getString(Res.string.pio_confirm_identity_to_open_lumina)
+    val usePin = getString(Res.string.pio_use_pin)
     return suspendCancellableCoroutine { continuation ->
         val prompt =
             BiometricPrompt(
@@ -46,8 +52,8 @@ actual suspend fun requestBiometricUnlock(title: String): Boolean {
             BiometricPrompt.PromptInfo
                 .Builder()
                 .setTitle(title)
-                .setSubtitle("Confirm your identity to open Lumina")
-                .setNegativeButtonText("Use PIN")
+                .setSubtitle(subtitle)
+                .setNegativeButtonText(usePin)
                 .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
                 .build(),
         )

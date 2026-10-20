@@ -286,7 +286,7 @@ private fun WorkspacePicker(snapshot: DesktopCompanionSnapshot, enabled: Boolean
     val active = snapshot.workspaces.firstOrNull { it.active }
     Box {
         OmarchyTextButton(onClick = { expanded = true }) {
-            Text(active?.let(::workspaceLabel) ?: l10nWorkspaces, style = MaterialTheme.typography.labelMedium)
+            Text(active?.let { workspaceLabel(it) } ?: l10nWorkspaces, style = MaterialTheme.typography.labelMedium)
             Icon(com.lumina.ui.components.home.OmarchyHomeIcons.ChevronDown, null, Modifier.size(18.dp))
         }
         OmarchyDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
@@ -308,12 +308,14 @@ private fun WorkspacePicker(snapshot: DesktopCompanionSnapshot, enabled: Boolean
     }
 }
 
-private fun workspaceLabel(workspace: DesktopCompanionWorkspace) = if (workspace.name.isBlank() ||
+/** "Workspace 3", or "3 · Code" for a named one; [inSentence] gives the mid-sentence form ("Move to workspace 3"). */
+@Composable
+private fun workspaceLabel(workspace: DesktopCompanionWorkspace, inSentence: Boolean = false): String = if (workspace.name.isBlank() ||
     workspace.name == workspace.id.toString()
 ) {
-    "Workspace ${workspace.id}"
+    stringResource(if (inSentence) Res.string.sui_workspace_lowercase else Res.string.session_workspace, workspace.id)
 } else {
-    "${workspace.id} · ${workspace.name}"
+    stringResource(Res.string.sui_workspace_number_name, workspace.id, workspace.name)
 }
 
 @Composable
@@ -340,8 +342,10 @@ private fun WindowStoryActions(
             })
             if (window.focused) {
                 listOf(
-                    "semantic:fullscreen" to "Fullscreen",
-                    "semantic:floating" to if (window.floating) "Tile window" else "Float window",
+                    "semantic:fullscreen" to stringResource(Res.string.sui_fullscreen),
+                    "semantic:floating" to stringResource(
+                        if (window.floating) Res.string.session_tile_window else Res.string.session_float_window,
+                    ),
                 ).forEach { (id, label) ->
                     OmarchyDropdownMenuItem(
                         text = { Text(label) },
@@ -359,7 +363,7 @@ private fun WindowStoryActions(
                 snapshot.workspaces.filter { it.id > 0 && it.id != window.workspaceId }.distinctBy { it.id }.forEach { destination ->
                     OmarchyDropdownMenuItem(
                         text = {
-                            Text(l10nMoveTo.fill(workspaceLabel(destination).replaceFirstChar { it.lowercase() }))
+                            Text(l10nMoveTo.fill(workspaceLabel(destination, inSentence = true)))
                         },
                         enabled = enabled,
                         onClick = {

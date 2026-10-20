@@ -28,7 +28,7 @@ internal fun ReceivedFileSaveDialog(name: String, progress: Float, cancelling: B
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(name)
                 LinearProgressIndicator(progress = { progress.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
-                Text("${(progress.coerceIn(0f, 1f) * 100).toInt()}%")
+                Text(stringResource(Res.string.pio_save_progress_percent, (progress.coerceIn(0f, 1f) * 100).toInt()))
             }
         },
         confirmButton = {

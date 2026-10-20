@@ -88,11 +88,8 @@ internal fun companionOperationBlocksAction(action: DesktopCompanionAction, oper
     )
 }
 
-internal fun companionOperationUnavailableReason(operation: DesktopCompanionOperation?): String =
-    "${operation?.label?.takeIf { it.isNotBlank() } ?: "Another host operation"} is still running."
-
 @Composable
-private fun localizedCompanionOperationUnavailableReason(operation: DesktopCompanionOperation?): String = stringResource(
+internal fun localizedCompanionOperationUnavailableReason(operation: DesktopCompanionOperation?): String = stringResource(
     Res.string.companion_deck_operation_running,
     operation?.label?.takeIf { it.isNotBlank() } ?: stringResource(Res.string.companion_deck_another_host_operation),
 )

@@ -32,6 +32,7 @@ import com.lumina.ui.components.OmarchyAlertDialog
 import com.lumina.ui.components.OmarchyButton
 import com.lumina.ui.components.OmarchyFilledTonalButton
 import com.lumina.ui.components.OmarchyTextButton
+import com.lumina.ui.components.localizedLabel
 import com.lumina.ui.components.sessionStatusHint
 import com.lumina.ui.components.whiteboardClearJson
 import com.lumina.ui.res.*
@@ -128,7 +129,7 @@ private fun PermissionSwitchRow(label: String, checked: Boolean, enabled: Boolea
 @Composable
 internal fun SessionDevMetrics(viewModel: SessionViewModel) {
     val l10nQuality = stringResource(Res.string.session_quality)
-    val l10nPresented = stringResource(Res.string.session_presented)
+    val l10nFramesLine = stringResource(Res.string.sui_dev_frames_line)
     val l10nFrameAgeMs = stringResource(Res.string.session_frame_age_ms)
     val l10nWindowSize = stringResource(Res.string.session_window_size)
     val l10nShowing = stringResource(Res.string.session_showing)
@@ -152,9 +153,11 @@ internal fun SessionDevMetrics(viewModel: SessionViewModel) {
             add(l10nQuality.fill(performance.streamQualityLabel.asString()))
             if (performance.metrics.deliveredFps > 0.0 || performance.metrics.decodedFps > 0.0 || performance.metrics.presentedFps > 0.0) {
                 add(
-                    "Frames · ${performance.metrics.deliveredFps.roundToInt()} delivered · " +
-                        "${performance.metrics.decodedFps.roundToInt()} decoded · " +
-                        l10nPresented.fill(performance.metrics.presentedFps.roundToInt()),
+                    l10nFramesLine.fill(
+                        performance.metrics.deliveredFps.roundToInt(),
+                        performance.metrics.decodedFps.roundToInt(),
+                        performance.metrics.presentedFps.roundToInt(),
+                    ),
                 )
             }
             if (performance.metrics.frameAgeMs > 0.0) {
@@ -172,7 +175,7 @@ internal fun SessionDevMetrics(viewModel: SessionViewModel) {
             if (input.watchOnlyMode) {
                 add(l10nInputWatchOnly)
             } else {
-                add(l10nPointer.fill(input.pointerMode.label))
+                add(l10nPointer.fill(input.pointerMode.localizedLabel()))
             }
         },
     )

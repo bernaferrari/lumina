@@ -51,6 +51,7 @@ import com.lumina.engine.protocol.DesktopCompanionAction
 import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.engine.protocol.DesktopCompanionWindow
 import com.lumina.ui.res.*
+import com.lumina.ui.text.asString
 import com.lumina.ui.text.fill
 import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.compose.resources.stringResource
@@ -449,8 +450,8 @@ internal fun WindowLiftOverlay(
             // What letting go would do, on the window itself.
             val label = when (target) {
                 is LiftTarget.Swap -> l10nSwap
-                is LiftTarget.Workspace -> l10nMoveTo.fill(workspaceLabel(snapshot, target.id))
-                is LiftTarget.Resize -> "${target.width} × ${target.height}"
+                is LiftTarget.Workspace -> l10nMoveTo.fill(workspaceLabel(snapshot, target.id).asString())
+                is LiftTarget.Resize -> stringResource(Res.string.sui_display_size, target.width, target.height)
                 LiftTarget.Close -> l10nClose
                 null -> source.title.ifBlank { source.app }
             }

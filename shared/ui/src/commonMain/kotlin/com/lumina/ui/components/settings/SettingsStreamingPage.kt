@@ -88,7 +88,7 @@ internal fun SettingsStreamingPage(
                 title = stringResource(Res.string.settings_resolution_cap),
                 description = null,
                 selected = settings.resolutionCap,
-                options = ResolutionCap.entries.map { it to it.label },
+                options = ResolutionCap.entries.map { it to it.localizedLabel() },
                 onSelected = { cap ->
                     updateSetting { it.copy(streaming = it.streaming.copy(resolutionCap = cap)) }
                 },
@@ -138,14 +138,14 @@ private fun PictureQualitySettingsGroup(
 ) {
     SettingsSectionHeader(
         title = stringResource(Res.string.settings_picture_quality),
-        subtitle = "${qualitySummary(settings)}. Applies to your next connection.",
+        subtitle = stringResource(Res.string.aui_picture_quality_summary, qualitySummary(settings)),
     )
     SettingsGroup {
         SettingsSegmentedRow(
             title = stringResource(Res.string.session_diagnostic_label_resolution),
             description = stringResource(Res.string.ui_auto_follows_the_connection_5c8af6),
             options = listOf(
-                StreamQualityPreset.AUTO to "Auto",
+                StreamQualityPreset.AUTO to stringResource(Res.string.aui_auto),
                 StreamQualityPreset.BALANCED_1080P to "1080p",
                 StreamQualityPreset.SHARP_4K to "4K",
                 StreamQualityPreset.RETINA_5K to "5K",
@@ -162,7 +162,7 @@ private fun PictureQualitySettingsGroup(
         SettingsSegmentedRow(
             title = stringResource(Res.string.ui_frame_rate_68e19e),
             description = stringResource(Res.string.ui_frames_per_second_auto_adjusts_up_to_60_2fc13b),
-            options = listOf(null to "Auto", 15 to "15", 30 to "30", 60 to "60", 120 to "120"),
+            options = listOf(null to stringResource(Res.string.aui_auto), 15 to "15", 30 to "30", 60 to "60", 120 to "120"),
             selected = if (settings.frameRateLock) minOf(settings.targetFps, settings.frameRateCap.fps) else null,
             onSelected = onFrameRateSelected,
         )
@@ -175,19 +175,32 @@ private fun PictureQualitySettingsGroup(
     }
 }
 
+@Composable
 private fun qualitySummary(settings: HomeSettingsState): String {
-    val quality = when (settings.streamQualityPreset) {
-        StreamQualityPreset.AUTO -> "Adjusts automatically"
-        StreamQualityPreset.BALANCED_1080P -> "Balanced 1080p"
-        StreamQualityPreset.SHARP_4K -> "Sharper 4K"
-        StreamQualityPreset.RETINA_5K -> "Maximum detail"
-        StreamQualityPreset.WIDE_P3 -> "Sharper 4K · Wide color"
+    val quality = stringResource(
+        when (settings.streamQualityPreset) {
+            StreamQualityPreset.AUTO -> Res.string.aui_quality_auto
+            StreamQualityPreset.BALANCED_1080P -> Res.string.aui_quality_balanced_1080p
+            StreamQualityPreset.SHARP_4K -> Res.string.aui_quality_sharp_4k
+            StreamQualityPreset.RETINA_5K -> Res.string.aui_quality_retina_5k
+            StreamQualityPreset.WIDE_P3 -> Res.string.aui_quality_wide_p3
+        },
+    )
+    return if (settings.resolutionCap == ResolutionCap.NATIVE) {
+        quality
+    } else {
+        stringResource(Res.string.aui_quality_with_cap, quality, settings.resolutionCap.localizedLabel())
     }
-    return if (settings.resolutionCap == ResolutionCap.NATIVE) quality else "$quality · ${settings.resolutionCap.label} maximum"
 }
 
+/** The ceiling's name: "Native" is Lumina's copy; the others are resolutions. */
+@Composable
+private fun ResolutionCap.localizedLabel(): String =
+    if (this == ResolutionCap.NATIVE) stringResource(Res.string.aui_resolution_native) else label
+
+@Composable
 private fun codecPreferenceOptions(): List<Pair<CodecPreference, String>> = listOf(
-    CodecPreference.AUTO to "Auto (recommended)",
+    CodecPreference.AUTO to stringResource(Res.string.aui_codec_auto_recommended),
     CodecPreference.H265 to "H265",
     CodecPreference.H264 to "H264",
     CodecPreference.AV1 to "AV1",

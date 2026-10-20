@@ -284,7 +284,7 @@ private fun AskToConnectDialog(
             )
             Text(
                 when {
-                    refused -> access.error?.asString().orEmpty()
+                    refused -> access.error.asString()
                     waiting && access.code == null -> stringResource(Res.string.access_reaching, name)
                     waiting -> stringResource(Res.string.access_compare, name)
                     else ->

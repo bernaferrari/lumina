@@ -1,12 +1,47 @@
 package com.lumina.ui.components
 
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.sui_key_alt
+import com.lumina.ui.res.sui_key_brightness_down
+import com.lumina.ui.res.sui_key_brightness_up
+import com.lumina.ui.res.sui_key_ctrl
+import com.lumina.ui.res.sui_key_esc
+import com.lumina.ui.res.sui_key_media_next
+import com.lumina.ui.res.sui_key_media_pause
+import com.lumina.ui.res.sui_key_media_play
+import com.lumina.ui.res.sui_key_media_prev
+import com.lumina.ui.res.sui_key_mute
+import com.lumina.ui.res.sui_key_shift
+import com.lumina.ui.res.sui_key_space
+import com.lumina.ui.res.sui_key_super
+import com.lumina.ui.res.sui_key_tab
+import com.lumina.ui.res.sui_key_volume_down
+import com.lumina.ui.res.sui_key_volume_up
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.stringResource
 
 /**
  * Host key codes aligned with `input_injection.rs` / web `keyboard.js`.
  * [vncKeySym] overrides the code sent over VNC (X11 keysyms); when null, [resolveVncKeySym] maps it.
+ * The cap shows [labelRes] when the key has a translatable name (Esc, Ctrl, Space…), otherwise
+ * [glyph] verbatim (arrows, ⌫, F-keys). Neither is ever sent to the remote computer.
  */
-data class RemoteSpecialKey(val label: String, val keyCode: Int, val vncKeySym: Int? = null, val icon: ImageVector? = null)
+data class RemoteSpecialKey(
+    val glyph: String,
+    val keyCode: Int,
+    val vncKeySym: Int? = null,
+    val icon: ImageVector? = null,
+    val labelRes: StringResource? = null,
+) {
+    /** A key identified only by its code, e.g. to resolve the VNC keysym for a raw key press. */
+    constructor(label: String, keyCode: Int) : this(glyph = label, keyCode = keyCode)
+}
+
+/** What the key cap shows, in the person's language. */
+val RemoteSpecialKey.label: String
+    @Composable get() = labelRes?.let { stringResource(it) } ?: glyph
 
 /** X11 / macOS Screen Sharing keysyms used by [com.lumina.engine.vnc.VncProtocolEngine]. */
 object VncKeySym {
@@ -60,11 +95,11 @@ fun RemoteSpecialKey.resolvedKeyCode(vncSession: Boolean): Int = when {
 
 val remoteNavigationKeys =
     listOf(
-        RemoteSpecialKey("Esc", 27, VncKeySym.ESCAPE),
-        RemoteSpecialKey("Tab", 9, VncKeySym.TAB),
+        RemoteSpecialKey("", 27, VncKeySym.ESCAPE, labelRes = Res.string.sui_key_esc),
+        RemoteSpecialKey("", 9, VncKeySym.TAB, labelRes = Res.string.sui_key_tab),
         RemoteSpecialKey("⌫", 8, VncKeySym.BACKSPACE),
         RemoteSpecialKey("↵", 13, VncKeySym.RETURN),
-        RemoteSpecialKey("Space", 32, VncKeySym.SPACE),
+        RemoteSpecialKey("", 32, VncKeySym.SPACE, labelRes = Res.string.sui_key_space),
     )
 
 val remoteArrowKeys =
@@ -79,33 +114,36 @@ val remoteArrowKeys =
 // Linux or Windows as a Mac, where ⌘ and ⌥ mean nothing.
 val remoteModifierKeys =
     listOf(
-        RemoteSpecialKey("Ctrl", 17, VncKeySym.CONTROL),
-        RemoteSpecialKey("Super", 91, VncKeySym.SUPER),
-        RemoteSpecialKey("Alt", 18, VncKeySym.ALT),
-        RemoteSpecialKey("Shift", 16, VncKeySym.SHIFT),
+        RemoteSpecialKey("", 17, VncKeySym.CONTROL, labelRes = Res.string.sui_key_ctrl),
+        RemoteSpecialKey("", 91, VncKeySym.SUPER, labelRes = Res.string.sui_key_super),
+        RemoteSpecialKey("", 18, VncKeySym.ALT, labelRes = Res.string.sui_key_alt),
+        RemoteSpecialKey("", 16, VncKeySym.SHIFT, labelRes = Res.string.sui_key_shift),
     )
 
 val remoteFunctionKeys =
     (1..12).map { index ->
         RemoteSpecialKey(
-            label = "F$index",
+            glyph = "F$index",
             keyCode = 111 + index,
             vncKeySym = VncKeySym.F1 + (index - 1),
         )
     }
 
+private fun mediaKey(label: StringResource, vncKeySym: Int, icon: ImageVector) =
+    RemoteSpecialKey(glyph = "", keyCode = 0, vncKeySym = vncKeySym, icon = icon, labelRes = label)
+
 /** Mac Touch Bar media / system controls (brightness, volume, playback). */
 val touchBarMediaKeys =
     listOf(
-        RemoteSpecialKey("Bright −", 0, VncKeySym.BRIGHTNESS_DOWN, com.lumina.ui.components.home.OmarchyHomeIcons.Dim),
-        RemoteSpecialKey("Bright +", 0, VncKeySym.BRIGHTNESS_UP, com.lumina.ui.components.home.OmarchyHomeIcons.Sun),
-        RemoteSpecialKey("Vol −", 0, VncKeySym.VOLUME_DOWN, com.lumina.ui.components.home.OmarchyHomeIcons.VolumeDown),
-        RemoteSpecialKey("Vol +", 0, VncKeySym.VOLUME_UP, com.lumina.ui.components.home.OmarchyHomeIcons.Volume),
-        RemoteSpecialKey("Mute", 0, VncKeySym.VOLUME_MUTE, com.lumina.ui.components.home.OmarchyHomeIcons.Mute),
-        RemoteSpecialKey("Play", 0, VncKeySym.MEDIA_PLAY, com.lumina.ui.components.home.OmarchyHomeIcons.Play),
-        RemoteSpecialKey("Pause", 0, VncKeySym.MEDIA_PAUSE, com.lumina.ui.components.home.OmarchyHomeIcons.Pause),
-        RemoteSpecialKey("Prev", 0, VncKeySym.MEDIA_PREV, com.lumina.ui.components.home.OmarchyHomeIcons.SkipPrevious),
-        RemoteSpecialKey("Next", 0, VncKeySym.MEDIA_NEXT, com.lumina.ui.components.home.OmarchyHomeIcons.SkipNext),
+        mediaKey(Res.string.sui_key_brightness_down, VncKeySym.BRIGHTNESS_DOWN, com.lumina.ui.components.home.OmarchyHomeIcons.Dim),
+        mediaKey(Res.string.sui_key_brightness_up, VncKeySym.BRIGHTNESS_UP, com.lumina.ui.components.home.OmarchyHomeIcons.Sun),
+        mediaKey(Res.string.sui_key_volume_down, VncKeySym.VOLUME_DOWN, com.lumina.ui.components.home.OmarchyHomeIcons.VolumeDown),
+        mediaKey(Res.string.sui_key_volume_up, VncKeySym.VOLUME_UP, com.lumina.ui.components.home.OmarchyHomeIcons.Volume),
+        mediaKey(Res.string.sui_key_mute, VncKeySym.VOLUME_MUTE, com.lumina.ui.components.home.OmarchyHomeIcons.Mute),
+        mediaKey(Res.string.sui_key_media_play, VncKeySym.MEDIA_PLAY, com.lumina.ui.components.home.OmarchyHomeIcons.Play),
+        mediaKey(Res.string.sui_key_media_pause, VncKeySym.MEDIA_PAUSE, com.lumina.ui.components.home.OmarchyHomeIcons.Pause),
+        mediaKey(Res.string.sui_key_media_prev, VncKeySym.MEDIA_PREV, com.lumina.ui.components.home.OmarchyHomeIcons.SkipPrevious),
+        mediaKey(Res.string.sui_key_media_next, VncKeySym.MEDIA_NEXT, com.lumina.ui.components.home.OmarchyHomeIcons.SkipNext),
     )
 
 /** Touch Bar function row — F1–F12 with Mac-style icons where applicable. */
@@ -125,4 +163,4 @@ val touchBarFunctionKeys =
         RemoteSpecialKey("F12", 123, VncKeySym.F1 + 11),
     )
 
-val touchBarEscapeKey = RemoteSpecialKey("Esc", 27, VncKeySym.ESCAPE)
+val touchBarEscapeKey = RemoteSpecialKey("", 27, VncKeySym.ESCAPE, labelRes = Res.string.sui_key_esc)

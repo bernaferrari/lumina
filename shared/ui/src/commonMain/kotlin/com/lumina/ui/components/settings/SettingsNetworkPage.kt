@@ -95,9 +95,12 @@ internal fun SettingsNetworkPage(
     }
 }
 
-private fun transportSummary(preference: TransportPreference): String = when (preference) {
-    TransportPreference.AUTO -> "Chooses the best path for each connection."
-    TransportPreference.QUIC -> "Fastest for local networks and Tailscale."
-    TransportPreference.WEBRTC -> "Most reliable on restrictive networks."
-    TransportPreference.MOQ -> "Experimental media streaming over QUIC."
-}
+@Composable
+private fun transportSummary(preference: TransportPreference): String = stringResource(
+    when (preference) {
+        TransportPreference.AUTO -> Res.string.aui_transport_auto_summary
+        TransportPreference.QUIC -> Res.string.aui_transport_quic_summary
+        TransportPreference.WEBRTC -> Res.string.aui_transport_webrtc_summary
+        TransportPreference.MOQ -> Res.string.aui_transport_moq_summary
+    },
+)

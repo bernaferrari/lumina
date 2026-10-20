@@ -4,6 +4,12 @@ import com.lumina.engine.files.ReceivedFileSource
 import com.lumina.engine.protocol.FileTransferProgress
 import com.lumina.engine.protocol.FileTransferState
 import com.lumina.engine.protocol.TransferDirection
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.pio_close_current_save_dialog
+import com.lumina.ui.res.pio_return_to_lumina_try_save_again
+import com.lumina.ui.text.assertText
+import com.lumina.ui.text.uiText
+import com.lumina.ui.text.verbatim
 import com.lumina.ui.viewmodel.interruptFileTransfers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -311,7 +317,7 @@ class ReceivedFileExportTest {
             var presenting = false
             val first = async {
                 exportReceivedFileSnapshot(FileSource(original), { true }, present = { lease ->
-                    receivedFileExportPresentation("Generic picker failure") {
+                    receivedFileExportPresentation(verbatim("Generic picker failure")) {
                         requireReceivedExportPresentationAvailable(!presenting)
                         presenting = true
                         try {
@@ -327,13 +333,13 @@ class ReceivedFileExportTest {
             val firstLease = firstPresented.await()
             try {
                 val second = exportReceivedFileSnapshot(FileSource(original), { true }, present = {
-                    receivedFileExportPresentation("Generic picker failure") {
+                    receivedFileExportPresentation(verbatim("Generic picker failure")) {
                         requireReceivedExportPresentationAvailable(!presenting)
                         error("A busy presenter must not receive a second picker")
                     }
                 }, directory = directory)
                 assertTrue(second.exceptionOrNull() is ReceivedFileExportFailure)
-                assertEquals("Close the current Save dialog and try again.", second.exceptionOrNull()?.message)
+                assertText(Res.string.pio_close_current_save_dialog, (second.exceptionOrNull() as? ReceivedFileExportFailure)?.text)
                 assertTrue(presenting)
                 assertEquals("authentic completed bytes", Files.readString(Path.of(firstLease.path.toString())))
                 assertEquals(1L, Files.list(root.resolve("exports")).use { it.count() }, "Second preparation is retired alone")
@@ -349,16 +355,16 @@ class ReceivedFileExportTest {
 
     @Test
     fun onlyTypedPresentationFailuresKeepTheirMessageAndCancellationStillPropagates() {
-        val known = ReceivedFileExportFailure("Return to Lumina and try Save again.")
-        val preserved = runBlocking { receivedFileExportPresentation("Generic picker failure") { throw known } }
+        val known = ReceivedFileExportFailure(uiText(Res.string.pio_return_to_lumina_try_save_again))
+        val preserved = runBlocking { receivedFileExportPresentation(verbatim("Generic picker failure")) { throw known } }
         assertSame(known, preserved.exceptionOrNull())
         val generic = IllegalStateException("Close the current Save dialog and try again.")
-        val wrapped = runBlocking { receivedFileExportPresentation("Generic picker failure") { throw generic } }
-        assertEquals("Generic picker failure", wrapped.exceptionOrNull()?.message)
+        val wrapped = runBlocking { receivedFileExportPresentation(verbatim("Generic picker failure")) { throw generic } }
+        assertEquals(verbatim("Generic picker failure"), (wrapped.exceptionOrNull() as? ReceivedFileExportFailure)?.text)
         assertSame(generic, wrapped.exceptionOrNull()?.cause)
         assertFailsWith<CancellationException> {
             runBlocking {
-                receivedFileExportPresentation("Generic picker failure") { throw CancellationException("caller left") }
+                receivedFileExportPresentation(verbatim("Generic picker failure")) { throw CancellationException("caller left") }
             }
         }
     }

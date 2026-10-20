@@ -4,6 +4,11 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import com.lumina.domain.model.StreamMetrics
 import com.lumina.engine.protocol.DesktopCompanionStreamPerformance
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.sui_perf_computer_encoding_over_budget
+import com.lumina.ui.res.sui_perf_device_video_queue_full
+import com.lumina.ui.res.sui_perf_network_packet_loss
+import com.lumina.ui.res.sui_perf_network_round_trip_high
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -60,8 +65,16 @@ class SessionPerformanceModelsTest {
         assertEquals(90.0, sample.roundTripMs)
         assertEquals(140.0, sample.frameAgeMs)
         assertEquals(20.0, sample.encodeMs)
-        assertEquals(4, sample.observations().size)
-        assertTrue(sample.observations().none { it.contains("click", ignoreCase = true) })
+        // Each names where the time goes (network, computer, device); none blames a click.
+        assertEquals(
+            listOf(
+                Res.string.sui_perf_network_round_trip_high,
+                Res.string.sui_perf_network_packet_loss,
+                Res.string.sui_perf_computer_encoding_over_budget,
+                Res.string.sui_perf_device_video_queue_full,
+            ),
+            sample.observations(),
+        )
     }
 
     @Test fun quietOrSparseFramesAreNotADegradedConnection() {

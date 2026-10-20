@@ -140,12 +140,12 @@ internal fun CompanionTypingStrip(
                     // Lumina's keyboard has Ctrl, Super and Alt on its bottom row; the phone's doesn't.
                     if (!luminaKeys) {
                         listOf(
-                            "Ctrl" to KEY_CTRL,
-                            "Shift" to TYPING_SHIFT,
-                            "Alt" to KEY_ALT,
-                            "Super" to KEY_SUPER,
+                            Res.string.sui_key_ctrl to KEY_CTRL,
+                            Res.string.sui_key_shift to TYPING_SHIFT,
+                            Res.string.sui_key_alt to KEY_ALT,
+                            Res.string.sui_key_super to KEY_SUPER,
                         ).forEach { (label, code) ->
-                            StripKey(label, enabled, latched = code in held) {
+                            StripKey(stringResource(label), enabled, latched = code in held) {
                                 held = if (code in held) held - code else held + code
                                 focus.requestFocus()
                             }
@@ -222,8 +222,12 @@ private fun LuminaKeys(enabled: Boolean, held: Set<Int>, onHeld: (Set<Int>) -> U
             VirtualKey("⌫", enabled, weight = 1.5f) { onKey(KEY_BACKSPACE) }
         }
         KeyRow {
-            listOf("Ctrl" to KEY_CTRL, "Super" to KEY_SUPER, "Alt" to KEY_ALT).forEach { (label, code) ->
-                VirtualKey(label, enabled, weight = 1.3f, latched = code in held, small = true) {
+            listOf(
+                Res.string.sui_key_ctrl to KEY_CTRL,
+                Res.string.sui_key_super to KEY_SUPER,
+                Res.string.sui_key_alt to KEY_ALT,
+            ).forEach { (label, code) ->
+                VirtualKey(stringResource(label), enabled, weight = 1.3f, latched = code in held, small = true) {
                     onHeld(if (code in held) held - code else held + code)
                 }
             }

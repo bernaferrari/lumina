@@ -34,7 +34,18 @@ import androidx.compose.ui.unit.dp
 import com.lumina.engine.quality.AdaptiveQualityLevel
 import com.lumina.engine.quality.QualityPreset
 import com.lumina.ui.components.LuminaChip
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.sui_quality_level_critical
+import com.lumina.ui.res.sui_quality_level_excellent
+import com.lumina.ui.res.sui_quality_level_fair
+import com.lumina.ui.res.sui_quality_level_good
+import com.lumina.ui.res.sui_quality_level_poor
+import com.lumina.ui.res.sui_quality_preset_auto
+import com.lumina.ui.res.sui_quality_preset_balanced
+import com.lumina.ui.res.sui_quality_preset_data_saver
+import com.lumina.ui.res.sui_quality_preset_quality
 import com.lumina.ui.theme.LuminaExpressiveMotion
+import org.jetbrains.compose.resources.stringResource
 
 /**
  * Quality preset selector for the session. Mirrors [com.lumina.ui.components.LuminaViewportPresetBar]:
@@ -151,20 +162,26 @@ private val QUALITY_PRESETS =
         QualityPreset.LOW_BANDWIDTH,
     )
 
-internal fun QualityPreset.displayLabel(): String = when (this) {
-    QualityPreset.AUTO -> "Auto"
-    QualityPreset.QUALITY -> "Quality"
-    QualityPreset.BALANCED -> "Balanced"
-    QualityPreset.LOW_BANDWIDTH -> "Data Saver"
-}
+@Composable
+internal fun QualityPreset.displayLabel(): String = stringResource(
+    when (this) {
+        QualityPreset.AUTO -> Res.string.sui_quality_preset_auto
+        QualityPreset.QUALITY -> Res.string.sui_quality_preset_quality
+        QualityPreset.BALANCED -> Res.string.sui_quality_preset_balanced
+        QualityPreset.LOW_BANDWIDTH -> Res.string.sui_quality_preset_data_saver
+    },
+)
 
-internal fun AdaptiveQualityLevel.displayLabel(): String = when (this) {
-    AdaptiveQualityLevel.EXCELLENT -> "Excellent"
-    AdaptiveQualityLevel.GOOD -> "Good"
-    AdaptiveQualityLevel.FAIR -> "Fair"
-    AdaptiveQualityLevel.POOR -> "Poor"
-    AdaptiveQualityLevel.CRITICAL -> "Critical"
-}
+@Composable
+internal fun AdaptiveQualityLevel.displayLabel(): String = stringResource(
+    when (this) {
+        AdaptiveQualityLevel.EXCELLENT -> Res.string.sui_quality_level_excellent
+        AdaptiveQualityLevel.GOOD -> Res.string.sui_quality_level_good
+        AdaptiveQualityLevel.FAIR -> Res.string.sui_quality_level_fair
+        AdaptiveQualityLevel.POOR -> Res.string.sui_quality_level_poor
+        AdaptiveQualityLevel.CRITICAL -> Res.string.sui_quality_level_critical
+    },
+)
 
 /** Severity-progressive container tint: good→primary, fair→tertiary, poor/critical→error. */
 @Composable

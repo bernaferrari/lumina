@@ -245,7 +245,7 @@ internal fun SessionControlDeck(
     // One dispatcher for every literal sender here: palette chords and the
     // lock-screen password — each batch whole, straight to the session entry.
     val sendLiteral: (List<SunshineInputEvent>) -> Unit = onSessionInput
-    val controlsUnavailableReason = companionControlsUnavailableReason(snapshot, watchOnly, errorMessage)
+    val controlsUnavailableReason = companionControlsUnavailableReason(snapshot, watchOnly, errorMessage)?.let { stringResource(it) }
     val screenshotUnavailableReason = when {
         screenshotBusy -> l10nAScreenshotIsAlready
         nativeVideo != null -> when {

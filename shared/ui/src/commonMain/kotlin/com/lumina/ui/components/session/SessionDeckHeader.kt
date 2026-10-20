@@ -26,6 +26,7 @@ import com.lumina.engine.sunshine.SunshineStreamState
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.platform.prefersOnScreenKeyboard
 import com.lumina.ui.res.*
+import com.lumina.ui.text.asString
 import com.lumina.ui.text.fill
 import org.jetbrains.compose.resources.stringResource
 
@@ -169,7 +170,7 @@ internal fun SessionDeckHeader(
                 // the header must not claim more than the stream knows.
                 (
                     if (nativeVideo != null) {
-                        nativeVideo.status
+                        nativeVideo.status?.asString()
                     } else {
                         sunshineDeckSubstate(
                             videoOnly = videoOnly,
@@ -179,7 +180,7 @@ internal fun SessionDeckHeader(
                             phase = sunshineState.phase,
                             error = sunshineError,
                             videoStalled = videoStalled,
-                        )
+                        )?.let { stringResource(it) }
                     }
                     )?.let { substate ->
                     Text(
@@ -519,8 +520,11 @@ internal fun SessionDeckMoreMenu(
                     snapshot.notificationsAvailable
                 }?.let { notes ->
                     SessionMenuAction(
-                        stringResource(Res.string.ui_notifications_753a22) +
-                            if (notes.isEmpty()) "" else " · ${notes.size}",
+                        if (notes.isEmpty()) {
+                            stringResource(Res.string.ui_notifications_753a22)
+                        } else {
+                            stringResource(Res.string.sui_notifications_count, notes.size)
+                        },
                     ) { notificationsOpen = true } to
                         com.lumina.ui.components.home.OmarchyHomeIcons.Bell
                 },

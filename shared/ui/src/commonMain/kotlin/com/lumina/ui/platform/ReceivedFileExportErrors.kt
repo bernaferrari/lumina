@@ -1,10 +1,14 @@
 package com.lumina.ui.platform
 
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.pio_close_current_save_dialog
+import com.lumina.ui.text.UiText
+import com.lumina.ui.text.uiText
 import kotlinx.coroutines.CancellationException
 
 /** Known presentation rejections stay actionable; provider failures never become public copy. */
 internal suspend fun receivedFileExportPresentation(
-    fallbackMessage: String,
+    fallbackMessage: UiText,
     present: suspend () -> Result<ReceivedFileExportOutcome>,
 ): Result<ReceivedFileExportOutcome> = try {
     present()
@@ -17,5 +21,5 @@ internal suspend fun receivedFileExportPresentation(
 }
 
 internal fun requireReceivedExportPresentationAvailable(available: Boolean) {
-    if (!available) throw ReceivedFileExportFailure("Close the current Save dialog and try again.")
+    if (!available) throw ReceivedFileExportFailure(uiText(Res.string.pio_close_current_save_dialog))
 }

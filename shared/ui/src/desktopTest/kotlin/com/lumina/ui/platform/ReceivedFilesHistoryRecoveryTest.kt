@@ -63,7 +63,8 @@ class ReceivedFilesHistoryRecoveryTest {
         try {
             runCurrent()
             assertEquals(listOf("fresh-token"), history.entries.value.map { it.token })
-            assertEquals("Computer", history.entries.value.single().hostName)
+            // The computer is unknown until a receipt names it; the dialog shows its own word for that.
+            assertEquals("", history.entries.value.single().hostName)
             assertTrue(receipts.opened.isEmpty(), "Catalog metadata must not read or hash data in the history collector")
             history.recordCompleted("omarchy", "Omarchy", listOf(completed("fresh-token")), { true })
             assertEquals("Omarchy", history.entries.value.single().hostName)

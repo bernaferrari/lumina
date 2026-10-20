@@ -77,6 +77,9 @@ internal fun CompanionMenu(
     val l10nThisHostHasNo = stringResource(Res.string.session_this_host_has_no_menu_items)
     val l10nBrowse = stringResource(Res.string.session_browse)
     val l10nRun = stringResource(Res.string.session_run)
+    val l10nOperationRunning = localizedCompanionOperationUnavailableReason(operation)
+    val l10nBackToFolder = stringResource(Res.string.sui_back_to_folder)
+    val l10nOmarchyMenu = stringResource(Res.string.session_omarchy_menu)
     val localizedSearchMenu = stringResource(Res.string.ui_search_menu_13a91d)
 
     var folderId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -138,7 +141,7 @@ internal fun CompanionMenu(
                         contentDescription = if (query.isNotEmpty()) {
                             l10nClearMenuSearch
                         } else {
-                            "Back to ${menu.folder(folder.parentId)?.label ?: "Omarchy menu"}"
+                            l10nBackToFolder.fill(menu.folder(folder.parentId)?.label ?: l10nOmarchyMenu)
                         },
                     )
                 }
@@ -232,7 +235,7 @@ internal fun CompanionMenu(
                                 contentDescription = if (isFolder) l10nBrowse.fill(item.label) else l10nRun.fill(item.label)
                                 selected = highlighted == item.id
                                 if (operationBlocked) {
-                                    stateDescription = companionOperationUnavailableReason(operation)
+                                    stateDescription = l10nOperationRunning
                                 }
                             }
                             .padding(horizontal = 12.dp, vertical = 4.dp),

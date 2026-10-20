@@ -39,15 +39,25 @@ import androidx.compose.ui.unit.sp
 import com.lumina.domain.model.RemotePointerMode
 import com.lumina.ui.res.*
 import com.lumina.ui.text.fill
+import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
-private enum class SessionToolGroup(val title: String) {
-    Input("Input"),
-    Screen("Screen"),
-    Files("Files and sharing"),
-    Advanced("Advanced"),
-    End(""),
+private enum class SessionToolGroup(val title: StringResource?) {
+    Input(Res.string.sui_tool_group_input),
+    Screen(Res.string.sui_tool_group_screen),
+    Files(Res.string.sui_tool_group_files),
+    Advanced(Res.string.sui_tool_group_advanced),
+    End(null),
 }
+
+/** The pointer mode's name in the person's language (the domain enum carries only English). */
+@Composable
+internal fun RemotePointerMode.localizedLabel(): String = stringResource(
+    when (this) {
+        RemotePointerMode.TRACKPAD -> Res.string.sui_pointer_trackpad
+        RemotePointerMode.ABSOLUTE -> Res.string.sui_pointer_tap_to_click
+    },
+)
 
 private data class SessionOverflowAction(
     val label: String,
@@ -104,8 +114,8 @@ fun LuminaSessionFloatingToolbar(
     onToggleTouchBar: (() -> Unit)? = null,
     touchBarEnabled: Boolean = onToggleTouchBar != null,
     touchBarDisabledReason: String? = null,
-    fileTransferLabel: String = "Send file",
-    clipboardLabel: String = "Paste",
+    fileTransferLabel: String = stringResource(Res.string.sui_send_file),
+    clipboardLabel: String = stringResource(Res.string.sui_paste),
     onChat: () -> Unit = {},
     chatVisible: Boolean = false,
     onScreenshot: () -> Unit = {},
@@ -383,7 +393,7 @@ fun LuminaSessionFloatingToolbar(
             }
             if (!browserScreenViewOnly) {
                 SessionDockAction(
-                    label = pointerMode.label,
+                    label = pointerMode.localizedLabel(),
                     icon = icons.Pointer,
                     selected = pointerMode == RemotePointerMode.TRACKPAD,
                     onClick = onTogglePointerMode,
@@ -493,8 +503,8 @@ private fun SessionToolGroupSection(group: SessionToolGroup, items: List<Session
     val l10nOn = stringResource(Res.string.common_on)
     val l10nUnavailable = stringResource(Res.string.common_unavailable)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (group.title.isNotEmpty()) {
-            LuminaSectionLabel(group.title, Modifier.padding(start = 2.dp))
+        group.title?.let { title ->
+            LuminaSectionLabel(stringResource(title), Modifier.padding(start = 2.dp))
         }
         LuminaChoiceGroup {
             items.forEachIndexed { index, action ->

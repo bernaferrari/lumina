@@ -21,6 +21,9 @@ import com.lumina.domain.model.StreamQualityProfiles
 import com.lumina.domain.repository.ConfigRepository
 import com.lumina.ui.config.collectConfigAsState
 import com.lumina.ui.res.*
+import com.lumina.ui.text.asString
+import com.lumina.ui.viewmodel.qualityProfileDetail
+import com.lumina.ui.viewmodel.qualityProfileLabel
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
 
@@ -38,12 +41,16 @@ actual fun HostModeButton(modifier: Modifier) {
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text(
-            text = "Tap below and allow screen recording when iOS asks.",
+            text = stringResource(Res.string.pio_ios_tap_below_allow_screen_recording),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Text(
-            text = "Quality: ${profile.label} (${profile.detailLine})",
+            text = stringResource(
+                Res.string.pio_quality_label_detail,
+                qualityProfileLabel(profile).asString(),
+                qualityProfileDetail(profile).asString(),
+            ),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -68,13 +75,13 @@ actual fun HostModeButton(modifier: Modifier) {
             }
         }
         Text(
-            text = hostOnboardingFooterHint(),
+            text = stringResource(hostOnboardingFooterHint()),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         hostError?.let { message ->
             Text(
-                text = message,
+                text = message.asString(),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
             )

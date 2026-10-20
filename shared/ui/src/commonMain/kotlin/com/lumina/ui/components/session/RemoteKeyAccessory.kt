@@ -19,13 +19,14 @@ import com.lumina.ui.res.*
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
-internal enum class RemoteModifier(val label: String, val code: Int) {
-    Ctrl("Ctrl", 0xA2),
-    Super("Super", 0x5B),
-    Alt("Alt", 0xA4),
-    Shift("Shift", 0xA0),
+internal enum class RemoteModifier(val label: StringResource, val code: Int) {
+    Ctrl(Res.string.sui_key_ctrl, 0xA2),
+    Super(Res.string.sui_key_super, 0x5B),
+    Alt(Res.string.sui_key_alt, 0xA4),
+    Shift(Res.string.sui_key_shift, 0xA0),
 }
 
 /** Selection is local. Modifiers are only held on the host for one balanced key batch. */
@@ -102,7 +103,8 @@ internal fun RemoteKeyAccessory(
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                             RemoteModifier.entries.forEach { key ->
-                                RemoteAccessoryKey(key.label, key.label, enabled, key in selection.modifiers, Modifier.weight(1f)) {
+                                val keyLabel = stringResource(key.label)
+                                RemoteAccessoryKey(keyLabel, keyLabel, enabled, key in selection.modifiers, Modifier.weight(1f)) {
                                     selection =
                                         selection.toggle(key)
                                     onTypingFocus()
@@ -119,7 +121,8 @@ internal fun RemoteKeyAccessory(
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         RemoteModifier.entries.forEach { key ->
-                            RemoteAccessoryKey(key.label, key.label, enabled, key in selection.modifiers) {
+                            val keyLabel = stringResource(key.label)
+                            RemoteAccessoryKey(keyLabel, keyLabel, enabled, key in selection.modifiers) {
                                 selection =
                                     selection.toggle(key)
                                 onTypingFocus()
@@ -145,7 +148,14 @@ internal fun RemoteKeyAccessory(
         }
         if (functions) {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                listOf("Home" to 0x24, "End" to 0x23, "PgUp" to 0x21, "PgDn" to 0x22, "Delete" to 0x2E).forEach { (label, code) ->
+                listOf(
+                    Res.string.sui_key_home to 0x24,
+                    Res.string.sui_key_end to 0x23,
+                    Res.string.sui_key_page_up to 0x21,
+                    Res.string.sui_key_page_down to 0x22,
+                    Res.string.sui_key_delete to 0x2E,
+                ).forEach { (labelRes, code) ->
+                    val label = stringResource(labelRes)
                     RemoteAccessoryKey(label, label, enabled) { send(code) }
                 }
             }

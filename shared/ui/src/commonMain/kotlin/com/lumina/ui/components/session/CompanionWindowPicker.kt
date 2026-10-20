@@ -31,6 +31,7 @@ import com.lumina.ui.components.LuminaSearchField
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.platform.reducedMotionRequested
 import com.lumina.ui.res.*
+import com.lumina.ui.text.asString
 import com.lumina.ui.text.fill
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -264,7 +265,7 @@ internal fun CompanionWindowPicker(
     }
     val lifted = arrange.source?.let { address -> snapshot.windows.firstOrNull { it.address == address } }
     val status: Pair<String, Boolean>? = when {
-        lifted != null -> windowDropTargetLabel(snapshot, arrange.target, dragging = arrange.dragging) to false
+        lifted != null -> windowDropTargetLabel(snapshot, arrange.target, dragging = arrange.dragging).asString() to false
         selectionFeedback != null -> selectionFeedback to true
         arrangeFeedback != null -> arrangeFeedback!! to true
         arrange.pending != null -> l10nWaitingForTheComputer to false

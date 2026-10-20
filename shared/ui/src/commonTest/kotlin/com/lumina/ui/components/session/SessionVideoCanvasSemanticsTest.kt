@@ -2,6 +2,11 @@ package com.lumina.ui.components.session
 
 import com.lumina.domain.model.ConnectionStatus
 import com.lumina.domain.model.RemotePointerMode
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.sui_video_state_direct_touch
+import com.lumina.ui.res.sui_video_state_disconnected
+import com.lumina.ui.res.sui_video_state_trackpad
+import com.lumina.ui.res.sui_video_state_view_only
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -9,7 +14,7 @@ class SessionVideoCanvasSemanticsTest {
     @Test
     fun disconnectedVideoExplainsWhyInputIsUnavailable() {
         assertEquals(
-            "Unavailable: Session is disconnected.",
+            Res.string.sui_video_state_disconnected,
             sessionVideoStateDescription(
                 connectionStatus = ConnectionStatus.DISCONNECTED,
                 remoteInputEnabled = false,
@@ -22,7 +27,7 @@ class SessionVideoCanvasSemanticsTest {
     @Test
     fun connectedWatchOnlyVideoReportsViewOnlyState() {
         assertEquals(
-            "View-only remote desktop. Remote input is disabled.",
+            Res.string.sui_video_state_view_only,
             sessionVideoStateDescription(
                 connectionStatus = ConnectionStatus.CONNECTED,
                 remoteInputEnabled = false,
@@ -35,7 +40,7 @@ class SessionVideoCanvasSemanticsTest {
     @Test
     fun connectedVideoNamesTheActivePointerMode() {
         assertEquals(
-            "Interactive remote desktop. Direct touch input is enabled.",
+            Res.string.sui_video_state_direct_touch,
             sessionVideoStateDescription(
                 connectionStatus = ConnectionStatus.CONNECTED,
                 remoteInputEnabled = true,
@@ -44,7 +49,7 @@ class SessionVideoCanvasSemanticsTest {
             ),
         )
         assertEquals(
-            "Interactive remote desktop. Trackpad input is enabled.",
+            Res.string.sui_video_state_trackpad,
             sessionVideoStateDescription(
                 connectionStatus = ConnectionStatus.CONNECTED,
                 remoteInputEnabled = true,

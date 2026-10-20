@@ -63,6 +63,7 @@ import com.lumina.ui.res.*
 import com.lumina.ui.text.fill
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.roundToInt
 
@@ -83,7 +84,7 @@ private val PLAYBACK_SPEEDS = listOf(0.5f, 1f, 2f, 4f)
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SessionRecordingPlayer(recordingDir: String, onDismiss: () -> Unit, title: String = "Session recording") {
+fun SessionRecordingPlayer(recordingDir: String, onDismiss: () -> Unit, title: String = stringResource(Res.string.sui_session_recording)) {
     val safePadding = rememberLuminaSafePadding()
     var frames by remember { mutableStateOf<List<LrecFrameIndex>?>(null) }
     var framesLoaded by remember { mutableStateOf(false) }
@@ -334,7 +335,7 @@ fun RecordingsHomeEntry(recordings: List<SessionRecording>, onOpen: () -> Unit, 
         Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Record, contentDescription = null, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(8.dp))
         Text(
-            text = if (count == 1) "1 recording" else "$count recordings",
+            text = pluralStringResource(Res.plurals.sui_recordings_count, count, count),
             style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, letterSpacing = 0.sp),
         )
     }

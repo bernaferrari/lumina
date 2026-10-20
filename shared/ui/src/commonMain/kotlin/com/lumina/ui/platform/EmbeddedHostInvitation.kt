@@ -29,6 +29,7 @@ import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.config.collectConfigAsState
 import com.lumina.ui.relay.RelayHostSessionWatcher
 import com.lumina.ui.res.*
+import com.lumina.ui.text.asString
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -71,7 +72,7 @@ internal fun EmbeddedHostInvitationButton(viewOnly: Boolean = false) {
             visible = true
             error = null
         }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(Res.string.ui_invite_a_viewer_b1f2a8)) }
-        relayError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+        relayError?.let { Text(it.asString(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
     }
     if (!visible) return
     LuminaConnectionDialog(

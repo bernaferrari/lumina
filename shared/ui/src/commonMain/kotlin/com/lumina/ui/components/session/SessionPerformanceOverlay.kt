@@ -49,6 +49,7 @@ import com.lumina.ui.res.session_performance
 import com.lumina.ui.res.session_position_performance_graphs
 import com.lumina.ui.res.session_readings_paused
 import com.lumina.ui.res.session_received_fps_avg
+import com.lumina.ui.res.sui_perf_value_ms
 import com.lumina.ui.text.fill
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
@@ -129,6 +130,7 @@ internal fun SessionPerformanceGraphs(
     val l10nDisplayFpsAvg = stringResource(Res.string.session_display_fps_avg)
     val l10nReceivedFpsAvg = stringResource(Res.string.session_received_fps_avg)
     val l10nNetworkRoundTrip = stringResource(Res.string.session_network_round_trip)
+    val l10nValueMs = stringResource(Res.string.sui_perf_value_ms)
     val l10nFrameAge = stringResource(Res.string.session_frame_age)
     val l10nEncodeQueue = stringResource(Res.string.session_encode_queue)
     val l10nDisconnectedReadingsPaused = stringResource(Res.string.session_disconnected_readings_paused)
@@ -214,7 +216,7 @@ internal fun SessionPerformanceGraphs(
                         OmarchyDropdownMenu(positionsOpen, onDismissRequest = { positionsOpen = false }) {
                             PerformanceOverlayPlacement.entries.forEach { target ->
                                 OmarchyDropdownMenuItem(
-                                    text = { Text(target.label) },
+                                    text = { Text(stringResource(target.label)) },
                                     trailingIcon = { if (placement == target) Icon(OmarchyHomeIcons.Check, null, Modifier.size(18.dp)) },
                                     onClick = {
                                         dragging = null
@@ -241,11 +243,11 @@ internal fun SessionPerformanceGraphs(
                     { it.fps },
                     latest?.fps,
                     60.0,
-                    "",
+                    null,
                 )
-                PerformanceGraph(l10nNetworkRoundTrip, samples, { it.roundTripMs }, latest?.roundTripMs, 100.0, " ms")
-                PerformanceGraph(l10nFrameAge, samples, { it.frameAgeMs }, latest?.frameAgeMs, 100.0, " ms")
-                val encode = performanceMetricValue(latest?.encodeMs, " ms")
+                PerformanceGraph(l10nNetworkRoundTrip, samples, { it.roundTripMs }, latest?.roundTripMs, 100.0, l10nValueMs)
+                PerformanceGraph(l10nFrameAge, samples, { it.frameAgeMs }, latest?.frameAgeMs, 100.0, l10nValueMs)
+                val encode = performanceMetricValue(latest?.encodeMs, l10nValueMs)
                 val queue = latest?.queuedFrames?.let { "$it/${latest.queueCapacity}" } ?: "—"
                 Text(
                     l10nEncodeQueue.fill(encode, queue),
@@ -258,7 +260,7 @@ internal fun SessionPerformanceGraphs(
                     !active -> l10nReadingsPaused
                     latest == null || (latest.fps == null && latest.roundTripMs == null && latest.encodeMs == null) ->
                         l10nNoRecentMeasurements
-                    latest.observations().isNotEmpty() -> latest.observations().first()
+                    latest.observations().isNotEmpty() -> stringResource(latest.observations().first())
                     else -> l10nLast30SecondsNo
                 }
                 Text(
@@ -289,7 +291,7 @@ private fun PerformanceGraph(
     value: (SessionPerformanceSample) -> Double?,
     current: Double?,
     floor: Double,
-    suffix: String,
+    format: String?,
 ) {
     val l10nOverTheLast30 = stringResource(Res.string.session_over_the_last_30_seconds)
     val colors = MaterialTheme.colorScheme
@@ -297,7 +299,7 @@ private fun PerformanceGraph(
         Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                performanceMetricValue(current, suffix),
+                performanceMetricValue(current, format),
                 style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                 modifier = Modifier.widthIn(min = 44.dp),
             )

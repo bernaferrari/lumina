@@ -54,7 +54,7 @@ class HyprlandSessionTest {
     )
 
     @Test fun paletteFindsWindowsWorkspacesActionsAndShortcuts() {
-        val entries = companionPaletteEntries(snapshot)
+        val entries = paletteEntries(snapshot)
         assertEquals(DesktopCompanionAction("focus_window", "0x3"), filterPalette(entries, "signal").first().action)
         assertEquals(
             DesktopCompanionAction("workspace", "2"),
@@ -70,7 +70,7 @@ class HyprlandSessionTest {
     }
 
     @Test fun keybindsArePressedAsChordsAndReadNaturally() {
-        val entries = filterPalette(companionPaletteEntries(snapshot), "terminal")
+        val entries = filterPalette(paletteEntries(snapshot), "terminal")
         val terminal = entries.single()
         assertEquals("Terminal", terminal.title)
         assertEquals("Super + Enter", terminal.detail)
@@ -81,7 +81,7 @@ class HyprlandSessionTest {
         assertEquals(com.lumina.engine.sunshine.SunshineInputEvent.Key(0x5B, false), chord.last())
         assertEquals(
             null,
-            filterPalette(companionPaletteEntries(snapshot), "odd key").single().chord,
+            filterPalette(paletteEntries(snapshot), "odd key").single().chord,
             "Unknown keys are shown, not pressed",
         )
         assertEquals(0x70, hyprlandKeyCode("F1"))
@@ -171,17 +171,17 @@ class DeviceScreenTest {
         assertEquals(DesktopCompanionAction("app_mode", "0x1 1170x2532@3"), appModeAction(base, "0x1", "1170x2532@3"))
         val withScreen = base.copy(virtualDisplay = com.lumina.engine.protocol.DesktopCompanionVirtualDisplay("LUMINA-1", 1170, 2532, 300))
         assertEquals(DesktopCompanionAction("app_mode", "0x1"), appModeAction(withScreen, "0x1", "1170x2532@3"))
-        assertEquals("Back to the computer’s screen", companionPaletteEntries(withScreen, virtualDisplayLab = true).first().title)
-        assertEquals("Make a screen for this device", companionPaletteEntries(base, "1170x2532@3", virtualDisplayLab = true).first().title)
+        assertEquals("Back to the computer’s screen", paletteEntries(withScreen, virtualDisplayLab = true).first().title)
+        assertEquals("Make a screen for this device", paletteEntries(base, "1170x2532@3", virtualDisplayLab = true).first().title)
     }
 
     @Test fun virtualOutputEntriesAreHiddenUnlessTheLabFlagIsOn() {
         val base = DesktopCompanionSnapshot(schema = 1, supported = true, videoEnabled = false)
         val withScreen = base.copy(virtualDisplay = com.lumina.engine.protocol.DesktopCompanionVirtualDisplay("LUMINA-1", 1170, 2532, 300))
         // Default off: neither "make" nor "remove" the client screen is offered.
-        assertTrue(companionPaletteEntries(base, "1170x2532@3").none { it.key.startsWith("screen:") })
-        assertTrue(companionPaletteEntries(withScreen).none { it.key.startsWith("screen:") })
-        assertTrue(companionPaletteEntries(withScreen, virtualDisplayLab = true).any { it.key == "screen:off" })
-        assertTrue(companionPaletteEntries(base, "1170x2532@3", virtualDisplayLab = true).any { it.key == "screen:on" })
+        assertTrue(paletteEntries(base, "1170x2532@3").none { it.key.startsWith("screen:") })
+        assertTrue(paletteEntries(withScreen).none { it.key.startsWith("screen:") })
+        assertTrue(paletteEntries(withScreen, virtualDisplayLab = true).any { it.key == "screen:off" })
+        assertTrue(paletteEntries(base, "1170x2532@3", virtualDisplayLab = true).any { it.key == "screen:on" })
     }
 }

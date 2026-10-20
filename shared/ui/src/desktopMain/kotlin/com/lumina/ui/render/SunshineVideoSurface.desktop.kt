@@ -67,7 +67,7 @@ actual fun SunshineVideoSurface(
     } else {
         Image(
             bitmap = bitmap,
-            contentDescription = "Sunshine remote desktop",
+            contentDescription = stringResource(Res.string.app_sunshine_remote_desktop),
             contentScale = ContentScale.FillBounds,
             modifier = transformed,
         )

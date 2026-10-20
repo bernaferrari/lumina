@@ -8,6 +8,15 @@ import com.lumina.engine.protocol.FileTransferState
 import com.lumina.engine.protocol.TransferDirection
 import com.lumina.engine.protocol.TransferItemKind
 import com.lumina.engine.rust.FfiException
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.pio_couldn_t_save_folder_choose_another_location
+import com.lumina.ui.res.pio_couldn_t_save_this_file_try_again
+import com.lumina.ui.res.pio_couldn_t_save_this_folder_try_again
+import com.lumina.ui.res.pio_folder_access_removed_cleanup_unconfirmed
+import com.lumina.ui.res.pio_folder_saved_unconfirmed
+import com.lumina.ui.text.UiText
+import com.lumina.ui.text.describe
+import com.lumina.ui.text.isText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.collect
@@ -182,12 +191,12 @@ class ReceivedFoldersHistoryTest {
         val folder = Receipt("folder")
         val forgotten = mutableListOf<String>()
         val history = history(backgroundScope, folders = mapOf("folder" to folder), forgottenFolders = forgotten, cleanupFailure = true)
-        val messages = mutableListOf<String>()
+        val messages = mutableListOf<UiText>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { history.messages.collect { messages += it } }
         history.recordCompleted("a", "A", listOf(completed("folder", true)), { true })
         history.dismiss("folder").join()
         assertEquals(listOf("folder"), forgotten)
-        assertTrue(messages.single().contains("cleanup could not be confirmed"))
+        assertTrue(messages.single().isText(Res.string.pio_folder_access_removed_cleanup_unconfirmed))
         assertTrue(history.entries.value.isEmpty())
         assertTrue(!folder.active)
         history.close().join()
@@ -200,11 +209,11 @@ class ReceivedFoldersHistoryTest {
                 source.close()
                 Result.success(ReceivedFolderExportOutcome.PublishedUnconfirmed)
             }
-        val messages = mutableListOf<String>()
+        val messages = mutableListOf<UiText>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { history.messages.collect { messages += it } }
         history.recordCompleted("a", "A", listOf(completed("folder", true)), { true })
         history.save("folder").join()
-        assertTrue(messages.single().startsWith("Folder saved, but"))
+        assertTrue(messages.single().isText(Res.string.pio_folder_saved_unconfirmed))
         assertEquals(1, history.entries.value.size)
         history.close().join()
     }
@@ -240,7 +249,7 @@ class ReceivedFoldersHistoryTest {
             },
             folderSaveSupported = true,
         )
-        val messages = mutableListOf<String>()
+        val messages = mutableListOf<UiText>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { history.messages.collect { messages += it } }
         try {
             history.recordCompleted("a", "A", listOf(completed("folder", true)), { true })
@@ -250,7 +259,16 @@ class ReceivedFoldersHistoryTest {
             assertTrue(forgotten.isEmpty(), "A validation failure cannot claim that genuine local access was absent")
             assertTrue(folder.active)
             assertEquals(0, exports)
-            assertTrue(messages.single().startsWith("Couldn’t save"))
+            assertTrue(
+                messages.single().let { message ->
+                    listOf(
+                        Res.string.pio_couldn_t_save_this_file_try_again,
+                        Res.string.pio_couldn_t_save_this_folder_try_again,
+                        Res.string.pio_couldn_t_save_folder_choose_another_location,
+                    ).any(message::isText)
+                },
+                "A failed Save says so: ${messages.single().describe()}",
+            )
             validationFails = false
             history.save("folder").join()
             assertEquals(1, exports)

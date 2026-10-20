@@ -15,15 +15,19 @@ import com.lumina.engine.protocol.*
 import com.lumina.engine.sunshine.SunshineStreamPhase
 import com.lumina.ui.res.*
 import kotlinx.coroutines.delay
+import org.jetbrains.compose.resources.StringResource
 
-internal fun companionControlsUnavailableReason(snapshot: DesktopCompanionSnapshot?, watchOnly: Boolean, errorMessage: String?): String? =
-    when {
-        watchOnly -> "View-only mode. Desktop actions are disabled."
-        errorMessage != null -> "Couldn’t update desktop controls. Try again."
-        snapshot == null -> "Connecting to your computer…"
-        !snapshot.supported -> "Desktop controls aren’t supported on this computer."
-        else -> null
-    }
+internal fun companionControlsUnavailableReason(
+    snapshot: DesktopCompanionSnapshot?,
+    watchOnly: Boolean,
+    errorMessage: String?,
+): StringResource? = when {
+    watchOnly -> Res.string.sui_deck_view_only_actions_disabled
+    errorMessage != null -> Res.string.sui_deck_could_not_update_controls
+    snapshot == null -> Res.string.sui_connecting_to_your_computer
+    !snapshot.supported -> Res.string.sui_deck_controls_not_supported
+    else -> null
+}
 
 /** What a person can do in the session deck, split by how the control reaches the computer. */
 internal data class SessionControlCapabilities(
@@ -84,19 +88,19 @@ internal fun sunshineDeckSubstate(
     phase: SunshineStreamPhase,
     error: String?,
     videoStalled: Boolean = false,
-): String? = when {
+): StringResource? = when {
     // A live stall needs feedback even though the transport is still connected.
     phase == SunshineStreamPhase.STREAMING && videoStalled ->
-        "Video interrupted"
+        Res.string.sui_substate_video_interrupted
     phase == SunshineStreamPhase.STREAMING -> null
-    companionControls && !videoEnabled -> "Video off"
+    companionControls && !videoEnabled -> Res.string.sui_substate_video_off
     companionControls && (error != null || phase == SunshineStreamPhase.FAILED) ->
-        "Video unavailable"
+        Res.string.sui_substate_video_unavailable
     !videoOnly -> null
-    !videoEnabled -> "Stream stopped"
-    error != null || phase == SunshineStreamPhase.FAILED -> "Connection interrupted"
-    !identityAvailable -> "Pairing required to continue"
-    else -> "Ready to connect"
+    !videoEnabled -> Res.string.sui_substate_stream_stopped
+    error != null || phase == SunshineStreamPhase.FAILED -> Res.string.sui_substate_connection_interrupted
+    !identityAvailable -> Res.string.sui_substate_pairing_required
+    else -> Res.string.sui_substate_ready_to_connect
 }
 
 @Composable

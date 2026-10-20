@@ -8,6 +8,13 @@ import com.lumina.engine.rust.ConnectionFailureKind
 import com.lumina.engine.rust.RustBridgeErrorMapping
 import com.lumina.engine.rust.RustEngineBridge
 import com.lumina.ui.platform.isLocalHostRunning
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.pio_copy_private_invitation_while_sharing
+import com.lumina.ui.res.pio_update_lumina_on_both_devices
+import com.lumina.ui.res.pio_viewer_couldn_t_be_verified
+import com.lumina.ui.res.pio_viewer_couldn_t_connect
+import com.lumina.ui.text.UiText
+import com.lumina.ui.text.uiText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -33,7 +40,7 @@ class RelayHostSessionWatcher(
     private var job: Job? = null
     private var activeSessionId: String? = null
     private var activeBridge: RustEngineBridge? = null
-    private val _lastError = MutableStateFlow<String?>(null)
+    private val _lastError = MutableStateFlow<UiText?>(null)
     val lastError = _lastError.asStateFlow()
 
     /** Failed accept attempts per pending session id; reset on success. */
@@ -125,14 +132,14 @@ class RelayHostSessionWatcher(
         } catch (error: Exception) {
             val failure = RustBridgeErrorMapping.classify(error)
             _lastError.value = when (failure) {
-                ConnectionFailureKind.Auth -> "The viewer couldn’t be verified. Copy a new private invitation."
+                ConnectionFailureKind.Auth -> uiText(Res.string.pio_viewer_couldn_t_be_verified)
                 is ConnectionFailureKind.Negotiation, ConnectionFailureKind.Unsupported ->
-                    "Update Lumina on both devices, then copy a new invitation."
+                    uiText(Res.string.pio_update_lumina_on_both_devices)
                 ConnectionFailureKind.Timeout, ConnectionFailureKind.Unreachable, ConnectionFailureKind.Relay,
                 ConnectionFailureKind.HostNotFound, ConnectionFailureKind.Refused, ConnectionFailureKind.Transient,
                 ->
-                    "The viewer couldn’t connect. Check both devices’ network connection and try again."
-                else -> "Copy a private invitation while sharing is on, then ask the viewer to reconnect."
+                    uiText(Res.string.pio_viewer_couldn_t_connect)
+                else -> uiText(Res.string.pio_copy_private_invitation_while_sharing)
             }
             attempts.failures += 1
             val backoff = backoffFor(attempts.failures)
