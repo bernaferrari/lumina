@@ -76,6 +76,7 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
         }
     }
     val snackbarHostState = remember { SnackbarHostState() }
+    val snackbarClearance = remember { androidx.compose.runtime.mutableStateOf(0.dp) }
     val snackbarScope = rememberCoroutineScope()
     val receivedFilesHistory: ReceivedFilesHistory = koinInject()
     LaunchedEffect(receivedFilesHistory) {
@@ -286,111 +287,119 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
                 onBack = navigateBack,
             ),
     ) {
-        NavDisplay(
-            backStack = backStack,
-            onBack = navigateBack,
-            transitionSpec = {
-                slideInHorizontally(spatialSpec) { it / 3 } + fadeIn(effectsSpec) togetherWith
-                    slideOutHorizontally(spatialSpec) { -it / 4 } + fadeOut(effectsSpec)
-            },
-            popTransitionSpec = {
-                slideInHorizontally(spatialSpec) { -it / 3 } + fadeIn(effectsSpec) togetherWith
-                    slideOutHorizontally(spatialSpec) { it / 4 } + fadeOut(effectsSpec)
-            },
-            predictivePopTransitionSpec = {
-                slideInHorizontally(spatialSpec) { -it / 3 } + fadeIn(effectsSpec) togetherWith
-                    slideOutHorizontally(spatialSpec) { it / 4 } + fadeOut(effectsSpec)
-            },
-            entryProvider =
-            entryProvider {
-                entry<LuminaHomeRoute> {
-                    HomeScreen(
-                        onOpenSettings = { backStack.add(LuminaSettingsRoute) },
-                        resumeSignal = homeResume,
-                        onShowMessage = { message ->
-                            snackbarHostState.currentSnackbarData?.dismiss()
-                            snackbarHostState.showSnackbar(message)
-                        },
-                        viewModel = homeViewModel,
-                    )
-                }
-                entry<LuminaAddressBookRoute>(metadata = detailTransitionMetadata) {
-                    AddressBookScreen(
-                        onBack = navigateBack,
-                        viewModel = homeViewModel,
-                    )
-                }
-                entry<LuminaSettingsRoute>(metadata = detailTransitionMetadata) {
-                    SettingsScreen(
-                        onBack = navigateBack,
-                        onOpenSavedComputers = { backStack.add(LuminaAddressBookRoute) },
-                        onOpenSection = { section ->
-                            backStack.add(LuminaSettingsDetailRoute(section))
-                        },
-                        viewModel = homeViewModel,
-                    )
-                }
-                entry<LuminaSettingsDetailRoute>(metadata = detailTransitionMetadata) { route ->
-                    SettingsScreen(
-                        onBack = navigateBack,
-                        section = route.section,
-                        onOpenSection = { section ->
-                            if (route.section != section) {
-                                backStack.add(LuminaSettingsDetailRoute(section))
-                            }
-                        },
-                        viewModel = homeViewModel,
-                    )
-                }
-                entry<LuminaSessionRoute>(metadata = sessionTransitionMetadata) { route ->
-                    // Restored after process death: never connect before the gate runs again.
-                    if (!route.admittedInThisProcess) return@entry
-                    val overHome = establishedSession != route && !route.companionMode
-                    Box(Modifier.fillMaxSize()) {
-                        if (overHome) {
-                            // The same home, still visible behind the connection dialog. It
-                            // never handles a resume: that would reset Home mid-connect.
-                            HomeScreen(viewModel = homeViewModel)
-                        }
-                        SessionScreen(
-                            hostId = route.hostId,
-                            companionMode = route.companionMode,
-                            launchCredential = launchCredential?.takeIf { it.hostId == route.hostId },
-                            onLaunchCredentialConsumed = { launchCredential = null },
-                            exitRequested = requestedSessionExit == route,
-                            onExitRequestHandled = { requestedSessionExit = null },
-                            onDisconnect = { popCurrentRoute(route) },
-                            overHome = overHome,
-                            onConnected = { establishedSession = route },
+        androidx.compose.runtime.CompositionLocalProvider(
+            com.lumina.ui.components.LocalSnackbarClearance provides snackbarClearance,
+        ) {
+            NavDisplay(
+                backStack = backStack,
+                onBack = navigateBack,
+                transitionSpec = {
+                    slideInHorizontally(spatialSpec) { it / 3 } + fadeIn(effectsSpec) togetherWith
+                        slideOutHorizontally(spatialSpec) { -it / 4 } + fadeOut(effectsSpec)
+                },
+                popTransitionSpec = {
+                    slideInHorizontally(spatialSpec) { -it / 3 } + fadeIn(effectsSpec) togetherWith
+                        slideOutHorizontally(spatialSpec) { it / 4 } + fadeOut(effectsSpec)
+                },
+                predictivePopTransitionSpec = {
+                    slideInHorizontally(spatialSpec) { -it / 3 } + fadeIn(effectsSpec) togetherWith
+                        slideOutHorizontally(spatialSpec) { it / 4 } + fadeOut(effectsSpec)
+                },
+                entryProvider =
+                entryProvider {
+                    entry<LuminaHomeRoute> {
+                        HomeScreen(
+                            onOpenSettings = { backStack.add(LuminaSettingsRoute) },
+                            resumeSignal = homeResume,
+                            onShowMessage = { message ->
+                                snackbarHostState.currentSnackbarData?.dismiss()
+                                snackbarHostState.showSnackbar(message)
+                            },
+                            viewModel = homeViewModel,
                         )
                     }
+                    entry<LuminaAddressBookRoute>(metadata = detailTransitionMetadata) {
+                        AddressBookScreen(
+                            onBack = navigateBack,
+                            viewModel = homeViewModel,
+                        )
+                    }
+                    entry<LuminaSettingsRoute>(metadata = detailTransitionMetadata) {
+                        SettingsScreen(
+                            onBack = navigateBack,
+                            onOpenSavedComputers = { backStack.add(LuminaAddressBookRoute) },
+                            onOpenSection = { section ->
+                                backStack.add(LuminaSettingsDetailRoute(section))
+                            },
+                            viewModel = homeViewModel,
+                        )
+                    }
+                    entry<LuminaSettingsDetailRoute>(metadata = detailTransitionMetadata) { route ->
+                        SettingsScreen(
+                            onBack = navigateBack,
+                            section = route.section,
+                            onOpenSection = { section ->
+                                if (route.section != section) {
+                                    backStack.add(LuminaSettingsDetailRoute(section))
+                                }
+                            },
+                            viewModel = homeViewModel,
+                        )
+                    }
+                    entry<LuminaSessionRoute>(metadata = sessionTransitionMetadata) { route ->
+                        // Restored after process death: never connect before the gate runs again.
+                        if (!route.admittedInThisProcess) return@entry
+                        val overHome = establishedSession != route && !route.companionMode
+                        Box(Modifier.fillMaxSize()) {
+                            if (overHome) {
+                                // The same home, still visible behind the connection dialog. It
+                                // never handles a resume: that would reset Home mid-connect.
+                                HomeScreen(viewModel = homeViewModel)
+                            }
+                            SessionScreen(
+                                hostId = route.hostId,
+                                companionMode = route.companionMode,
+                                launchCredential = launchCredential?.takeIf { it.hostId == route.hostId },
+                                onLaunchCredentialConsumed = { launchCredential = null },
+                                exitRequested = requestedSessionExit == route,
+                                onExitRequestHandled = { requestedSessionExit = null },
+                                onDisconnect = { popCurrentRoute(route) },
+                                overHome = overHome,
+                                onConnected = { establishedSession = route },
+                            )
+                        }
+                    }
+                },
+            )
+            launchGate.pending?.let { pending ->
+                when (pending.kind) {
+                    SessionCredentialKind.VNC -> LuminaVncPasswordDialog(
+                        visible = true,
+                        displayName = pending.profile.name.takeUnless { it == "Default" }.orEmpty().ifBlank { pending.hostId },
+                        authMode = pending.profile.vncAuthMode,
+                        initialUsername = pending.profile.vncUsername,
+                        onDismiss = ::cancelLaunch,
+                        onSubmit = { password, username ->
+                            submitLaunch(pending, pending.profile.copy(vncUsername = username ?: pending.profile.vncUsername), password)
+                        },
+                    )
+                    SessionCredentialKind.RDP -> LuminaRdpPasswordDialog(
+                        visible = true,
+                        displayName = pending.profile.name.takeUnless { it == "Default" }.orEmpty().ifBlank { pending.hostId },
+                        initialUsername = pending.profile.rdpUsername,
+                        initialDomain = pending.profile.rdpDomain,
+                        onDismiss = ::cancelLaunch,
+                        onSubmit = { password, username, domain ->
+                            submitLaunch(pending, pending.profile.copy(rdpUsername = username, rdpDomain = domain), password)
+                        },
+                    )
                 }
-            },
-        )
-        launchGate.pending?.let { pending ->
-            when (pending.kind) {
-                SessionCredentialKind.VNC -> LuminaVncPasswordDialog(
-                    visible = true,
-                    displayName = pending.profile.name.takeUnless { it == "Default" }.orEmpty().ifBlank { pending.hostId },
-                    authMode = pending.profile.vncAuthMode,
-                    initialUsername = pending.profile.vncUsername,
-                    onDismiss = ::cancelLaunch,
-                    onSubmit = { password, username ->
-                        submitLaunch(pending, pending.profile.copy(vncUsername = username ?: pending.profile.vncUsername), password)
-                    },
-                )
-                SessionCredentialKind.RDP -> LuminaRdpPasswordDialog(
-                    visible = true,
-                    displayName = pending.profile.name.takeUnless { it == "Default" }.orEmpty().ifBlank { pending.hostId },
-                    initialUsername = pending.profile.rdpUsername,
-                    initialDomain = pending.profile.rdpDomain,
-                    onDismiss = ::cancelLaunch,
-                    onSubmit = { password, username, domain ->
-                        submitLaunch(pending, pending.profile.copy(rdpUsername = username, rdpDomain = domain), password)
-                    },
-                )
             }
         }
-        com.lumina.ui.components.LuminaSnackbarHost(snackbarHostState, Modifier.align(Alignment.BottomCenter))
+        com.lumina.ui.components.LuminaSnackbarHost(
+            snackbarHostState,
+            Modifier.align(Alignment.BottomCenter),
+            clearance = snackbarClearance.value,
+        )
     }
 }

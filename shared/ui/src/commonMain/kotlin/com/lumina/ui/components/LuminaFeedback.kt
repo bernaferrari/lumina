@@ -221,6 +221,8 @@ fun LuminaSnackbarHost(
     hostState: androidx.compose.material3.SnackbarHostState,
     modifier: Modifier = Modifier,
     insetSafeArea: Boolean = true,
+    /** Extra room at the bottom, so a snackbar rises above a floating button instead of covering it. */
+    clearance: androidx.compose.ui.unit.Dp = 0.dp,
 ) {
     androidx.compose.material3.SnackbarHost(
         hostState = hostState,
@@ -232,9 +234,16 @@ fun LuminaSnackbarHost(
                     Modifier
                 },
             )
-            .padding(16.dp)
+            .padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 16.dp + clearance)
             .widthIn(max = 560.dp),
     ) { data ->
         androidx.compose.material3.Snackbar(data, shape = RoundedCornerShape(4.dp))
     }
 }
+
+/**
+ * How far the app-wide snackbar must stay above the bottom edge: a page with a floating
+ * action button sets it while the button shows (Material puts snackbars above the FAB).
+ */
+val LocalSnackbarClearance =
+    androidx.compose.runtime.staticCompositionLocalOf<androidx.compose.runtime.MutableState<androidx.compose.ui.unit.Dp>?> { null }

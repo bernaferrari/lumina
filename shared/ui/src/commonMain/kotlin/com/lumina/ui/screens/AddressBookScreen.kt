@@ -130,6 +130,14 @@ fun AddressBookScreen(
     val hosts = state.addressBook
     // With nothing saved the empty state's Add is the only one, so the page's own steps aside.
     val pageAdd = placement.takeIf { hosts.isNotEmpty() }
+    // The app's snackbar rises above the floating Add instead of covering it.
+    val snackbarClearance = com.lumina.ui.components.LocalSnackbarClearance.current
+    if (snackbarClearance != null && pageAdd == SavedComputersAddPlacement.Floating) {
+        androidx.compose.runtime.DisposableEffect(snackbarClearance) {
+            snackbarClearance.value = 72.dp
+            onDispose { snackbarClearance.value = 0.dp }
+        }
+    }
     // The system bar's "+" too: Swift shows it only while there is a list to add to.
     if (native != null) {
         val hasHosts = hosts.isNotEmpty()
