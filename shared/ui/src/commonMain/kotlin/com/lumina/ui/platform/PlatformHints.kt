@@ -25,3 +25,15 @@ expect val supportsHostAccessPolicies: Boolean
 
 /** Platform id written into interaction event logs. */
 expect val interactionLogPlatformId: String
+
+/** How a modal (Add computer, Rename, Ask to connect...) rises on a phone-sized window. */
+enum class ModalSheetStyle {
+    /** Material 3 bottom sheet: drag handle, extra-large top corners. */
+    Material,
+
+    /** iOS sheet: grabber, a larger corner radius, a centered title and a close button. */
+    Cupertino,
+}
+
+/** This platform's sheet look; desktop only uses it to preview phones. */
+internal expect val modalSheetStyle: ModalSheetStyle

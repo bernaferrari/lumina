@@ -17,3 +17,5 @@ actual val supportsPhoneViewportSetting: Boolean = false
 actual val supportsHostAccessPolicies: Boolean = false
 
 actual val interactionLogPlatformId: String = "ios"
+
+internal actual val modalSheetStyle: ModalSheetStyle = ModalSheetStyle.Cupertino

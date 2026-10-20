@@ -17,3 +17,9 @@ actual val supportsPhoneViewportSetting: Boolean = true
 actual val supportsHostAccessPolicies: Boolean = true
 
 actual val interactionLogPlatformId: String = "desktop"
+
+/** Which phone the touch preview (and the review renders) imitates. */
+internal var desktopSheetStylePreview: ModalSheetStyle = ModalSheetStyle.Material
+
+internal actual val modalSheetStyle: ModalSheetStyle
+    get() = desktopSheetStylePreview

@@ -62,110 +62,6 @@ fun LuminaConnectionDialog(
     maxPanelWidth = maxPanelWidth, footer = footer, modifier = modifier, content = content,
 )
 
-/** The one dialog frame: header with back and close, scrollable body, and an optional footer bar. */
-@Composable
-internal fun LuminaDialogFrame(
-    title: @Composable () -> Unit,
-    onDismiss: () -> Unit,
-    onBack: (() -> Unit)? = null,
-    busy: Boolean = false,
-    scrollKey: Any? = null,
-    fixedHeight: Dp? = null,
-    maxPanelWidth: Dp = 520.dp,
-    footer: (@Composable () -> Unit)? = null,
-    modifier: Modifier = Modifier,
-    scrollContent: Boolean = true,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    DialogHostConstraints { maxWidth, maxHeight ->
-        val panelWidth = (maxWidth - 32.dp).coerceIn(0.dp, maxPanelWidth)
-        val panelHeight = (maxHeight - 32.dp).coerceAtLeast(120.dp)
-        // Properties stay constant: changing them rebuilds the dialog window. Busy state is enforced here instead.
-        val currentBusy by rememberUpdatedState(busy)
-        val currentDismiss by rememberUpdatedState(onDismiss)
-        Dialog(
-            onDismissRequest = { if (!currentBusy) currentDismiss() },
-            properties = remember { DialogProperties(usePlatformDefaultWidth = false) },
-        ) {
-            val frameFocus = remember { FocusRequester() }
-            var frameHasFocus by remember { mutableStateOf(false) }
-            // Restore a keyboard target when a focused action disappears. Focus moving
-            // between children keeps hasFocus true, preserving editable child autofocus.
-            LaunchedEffect(frameHasFocus) {
-                if (!frameHasFocus) {
-                    withFrameNanos { }
-                    if (!frameHasFocus) frameFocus.requestFocus()
-                }
-            }
-            Surface(
-                modifier.focusRequester(frameFocus).onFocusChanged { frameHasFocus = it.hasFocus }.imePadding().width(panelWidth).heightIn(
-                    min = fixedHeight?.coerceAtMost(panelHeight) ?: 0.dp,
-                    max =
-                    fixedHeight?.coerceAtMost(panelHeight) ?: panelHeight,
-                ).onPreviewKeyEvent { event ->
-                    if (!busy && event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
-                        onDismiss()
-                        true
-                    } else {
-                        false
-                    }
-                }.focusable(),
-                shape = RoundedCornerShape(4.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            ) {
-                Column {
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = 56.dp)
-                            .padding(start = if (onBack != null) 6.dp else 20.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (onBack != null) {
-                            IconButton(onClick = onBack, enabled = !busy) {
-                                Icon(OmarchyHomeIcons.Back, stringResource(Res.string.back), Modifier.size(18.dp))
-                            }
-                        }
-                        Box(Modifier.weight(1f)) { title() }
-                        IconButton(onClick = onDismiss, enabled = !busy) {
-                            Icon(OmarchyHomeIcons.Close, stringResource(Res.string.cancel), Modifier.size(18.dp))
-                        }
-                    }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                    Column(
-                        Modifier.weight(
-                            1f,
-                            fill = fixedHeight != null,
-                        ).then(if (scrollContent) Modifier.verticalScroll(key(scrollKey) { rememberScrollState() }) else Modifier).padding(
-                            start = 20.dp,
-                            end = 20.dp,
-                            top = 20.dp,
-                            bottom = 20.dp,
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                        content = content,
-                    )
-                    // The footer node always exists and only its contents change. Adding or removing it
-                    // while the page content also changes corrupts the dialog's layout tree.
-                    val dividerColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-                    Box(
-                        Modifier.fillMaxWidth()
-                            .then(
-                                if (footer != null) {
-                                    Modifier.drawBehind { drawLine(dividerColor, Offset(0f, 0.5f), Offset(size.width, 0.5f), 1f) }
-                                        .padding(horizontal = 20.dp, vertical = 12.dp)
-                                } else {
-                                    Modifier
-                                },
-                            ),
-                        contentAlignment = Alignment.CenterEnd,
-                    ) { footer?.invoke() }
-                }
-            }
-        }
-    }
-}
-
 /**
  * The app's one text field. The label sits above the field and names it for accessibility;
  * pass [showLabel] = false where the context already names it (a search box, a dialog title).
@@ -201,7 +97,7 @@ fun ConnectionFormField(
             value, onValueChange,
             modifier = inputModifier.then(fieldModifier),
             leadingIcon = leadingIcon, trailingIcon = trailingIcon,
-            placeholder = placeholder, singleLine = singleLine, readOnly = !enabled, minLines = minLines, maxLines = maxLines,
+            placeholder = placeholder.besideCaret(), singleLine = singleLine, readOnly = !enabled, minLines = minLines, maxLines = maxLines,
             textStyle = formFieldTextStyle(), shape = RoundedCornerShape(4.dp), colors = colors,
             keyboardOptions = keyboardOptions,
             keyboardActions = keyboardActions ?: KeyboardActions(onDone = { onSubmit?.invoke() }, onGo = { onSubmit?.invoke() }),
@@ -235,7 +131,7 @@ fun ConnectionFormField(
         OutlinedTextField(
             value, onValueChange,
             modifier = inputModifier.then(fieldModifier),
-            placeholder = placeholder, leadingIcon = leadingIcon, trailingIcon = trailingIcon,
+            placeholder = placeholder.besideCaret(), leadingIcon = leadingIcon, trailingIcon = trailingIcon,
             singleLine = true, readOnly = !enabled,
             textStyle = formFieldTextStyle(), shape = RoundedCornerShape(4.dp), colors = colors,
             keyboardOptions = keyboardOptions,
@@ -300,6 +196,15 @@ fun FormFieldHint(text: String, isError: Boolean = false) {
         style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 17.sp, letterSpacing = 0.sp),
         color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
     )
+}
+
+/**
+ * The caret of an empty, focused field is drawn where the text starts. Nudging the placeholder
+ * past it keeps the caret beside the hint's first glyph instead of on top of it.
+ */
+private fun (@Composable () -> Unit)?.besideCaret(): (@Composable () -> Unit)? {
+    val hint = this ?: return null
+    return { Box(Modifier.padding(start = 3.dp)) { hint() } }
 }
 
 @Composable
@@ -399,11 +304,10 @@ fun omarchyTextFieldColors(): TextFieldColors {
 }
 
 /**
- * A session tool (keyboard, files, displays...). On desktop it opens in the shared dialog
- * frame, centred over the picture; on touch devices it rises as a bottom sheet with the same
- * header. [content] is laid out in a scrolling column either way, so it must not scroll itself.
+ * A session tool (keyboard, files, displays...). The shared modal frame: centred over the
+ * picture on desktop and tablets, a bottom sheet on phones. [content] is laid out in a
+ * scrolling column either way, so it must not scroll itself.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LuminaToolSheet(
     title: String,
@@ -412,49 +316,11 @@ fun LuminaToolSheet(
     maxPanelWidth: Dp = 560.dp,
     footer: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
-) {
-    if (!com.lumina.ui.platform.prefersOnScreenKeyboard) {
-        LuminaConnectionDialog(
-            title = title,
-            onDismiss = onDismiss,
-            maxPanelWidth = maxPanelWidth,
-            footer = footer,
-            modifier = modifier,
-            content = content,
-        )
-        return
-    }
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp),
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        tonalElevation = 0.dp,
-        dragHandle = null,
-        modifier = modifier,
-    ) {
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 20.dp, end = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                title,
-                Modifier.weight(1f),
-                style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp, lineHeight = 20.sp, letterSpacing = 0.sp),
-                fontWeight = FontWeight.Medium,
-                maxLines = 2,
-            )
-            IconButton(onClick = onDismiss) { Icon(OmarchyHomeIcons.Close, stringResource(Res.string.cancel), Modifier.size(18.dp)) }
-        }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-        Column(
-            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).imePadding().padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-            content = content,
-        )
-        if (footer != null) {
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-            Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), contentAlignment = Alignment.CenterEnd) { footer() }
-        }
-    }
-}
+) = LuminaConnectionDialog(
+    title = title,
+    onDismiss = onDismiss,
+    maxPanelWidth = maxPanelWidth,
+    footer = footer,
+    modifier = modifier,
+    content = content,
+)
