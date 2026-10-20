@@ -36,11 +36,11 @@ use crate::auth::PasswordWorkError;
 use crate::rate_limit::RateLimiter;
 use crate::sso_store::SsoStore;
 use crate::state::{
-    AppState, RelayEphemeralState, MAX_QUEUE_SIZE_DEFAULT, RATE_MAX_AUTH_FAILURES, RATE_WINDOW,
-    UNUSED_DEVICE_TTL_SEC_DEFAULT,
+    AppState, RelayEphemeralState, SessionRole, MAX_QUEUE_SIZE_DEFAULT, RATE_MAX_AUTH_FAILURES,
+    RATE_WINDOW, UNUSED_DEVICE_TTL_SEC_DEFAULT,
 };
 use crate::store::{RegistrationLimits, RelayStore, StoreError};
-use crate::util::validate_session_token;
+use crate::util::{validate_session_role, SessionRefusal};
 
 /// The one Content-Security-Policy for the browser viewer (`app/web`).
 ///
@@ -138,6 +138,32 @@ macro_rules! db {
 }
 pub(crate) use db;
 
+/// Answer for a session the relay refused to open: 429 `device_session_cap`
+/// when the device already has [`crate::state::MAX_SESSIONS_PER_DEVICE`] open
+/// sessions, 503 `relay_session_capacity` when the relay holds
+/// [`crate::state::MAX_OPEN_SESSIONS`]. Unused sessions are reaped within two
+/// minutes, hence the short `Retry-After`.
+fn session_refused(refusal: SessionRefusal) -> Response {
+    let (status, error, code) = match refusal {
+        SessionRefusal::DeviceCap => (
+            StatusCode::TOO_MANY_REQUESTS,
+            "this device has too many open sessions; try again shortly",
+            "device_session_cap",
+        ),
+        SessionRefusal::RelayCap => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "the relay is at session capacity; try again shortly",
+            "relay_session_capacity",
+        ),
+    };
+    (
+        status,
+        [(header::RETRY_AFTER, HeaderValue::from_static("30"))],
+        Json(json!({ "error": error, "code": code })),
+    )
+        .into_response()
+}
+
 fn too_many_requests() -> Response {
     (
         StatusCode::TOO_MANY_REQUESTS,
@@ -158,12 +184,26 @@ pub(in crate::routes) async fn check_session_token(
     session_id: &str,
     token: &str,
 ) -> Result<bool, Response> {
+    Ok(check_session_role(state, ip, session_id, token)
+        .await?
+        .is_some())
+}
+
+/// [`check_session_token`] that also reports which side of the session
+/// (viewer or host) the token belongs to. `Ok(None)` for a bad token.
+#[allow(clippy::result_large_err)] // axum responses are the natural refusal type here.
+pub(in crate::routes) async fn check_session_role(
+    state: &AppState,
+    ip: &str,
+    session_id: &str,
+    token: &str,
+) -> Result<Option<SessionRole>, Response> {
     refuse_exhausted_auth(state, ip)?;
-    match validate_session_token(state, session_id, token).await {
-        Ok(true) => Ok(true),
-        Ok(false) => {
+    match validate_session_role(state, session_id, token).await {
+        Ok(Some(role)) => Ok(Some(role)),
+        Ok(None) => {
             record_auth_failure(state, ip);
-            Ok(false)
+            Ok(None)
         }
         Err(error) => Err(error.into_response()),
     }
@@ -229,6 +269,7 @@ pub fn build_router(state: AppState, serve_web: bool) -> Router {
         .route("/v1/auth/sso/authorize", get(sso_routes::sso_authorize))
         .route("/v1/auth/sso/callback", get(sso_routes::sso_callback))
         .route("/v1/auth/sso/config", get(sso_routes::sso_config))
+        .route("/v1/auth/sso/nonce", post(sso_routes::sso_nonce))
         .route("/v1/auth/sso/verify", post(sso_routes::sso_verify))
         // Automation REST API (AnyDesk parity) — all auth-gated.
         .route("/v1/api/devices", get(api_routes::api_list_devices))

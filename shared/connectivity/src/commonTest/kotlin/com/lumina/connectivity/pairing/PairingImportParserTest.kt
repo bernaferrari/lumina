@@ -30,7 +30,8 @@ internal fun pairingTestLink(
     credential: String = "secret",
     relayDeviceId: String? = null,
     expiresAtEpochMs: Long? = null,
-    deviceId: String? = null,
+    // Every host export names the enrolled device; null builds a link without one.
+    deviceId: String? = "viewer-1",
     permissions: String = "[\"view\"]",
     relayUrl: String? = null,
     relayRoutingPassword: String? = null,
@@ -184,10 +185,123 @@ class PairingImportParserTest {
         val legacyCase = json.replace("\"view\"", "\"VIEW\"").replace("\"input\"", "\"INPUT\"")
         val legacyLink = "lumina://host?data=${Base64.UrlSafe.encode(legacyCase.encodeToByteArray())}"
         assertEquals(parsed.permissions, PairingImportParser.parse(legacyLink).getOrThrow().permissions)
+        // Like the host's permissions_for_scopes, an unknown scope grants nothing
+        // and does not invalidate the rest of the pairing.
         val unknownPermission = json.replace("file_transfer", "unrecognized_access")
-        assertFalse(
-            PairingImportParser.parse("lumina://host?data=${Base64.UrlSafe.encode(unknownPermission.encodeToByteArray())}").isSuccess,
+        assertEquals(
+            setOf(DeviceTrustPermission.VIEW, DeviceTrustPermission.INPUT, DeviceTrustPermission.CLIPBOARD),
+            PairingImportParser.parse(
+                "lumina://host?data=${Base64.UrlSafe.encode(unknownPermission.encodeToByteArray())}",
+            ).getOrThrow().permissions,
         )
+    }
+
+    @Test
+    fun compactLinkRejectsEveryRepeatedFieldLikeTheHost() {
+        val repeats = listOf(
+            "n" to "other",
+            "a" to "192.0.2.9%3A4433",
+            "f" to "SnMDFPd7s-yqOELbJQc6V11uzWZwiJ9sXqG-8zQNsSw",
+            "c" to "other",
+            "d" to "phone-1",
+            "p" to "view",
+        )
+        for (field in repeats) {
+            val error = PairingImportParser.parse("$compact&${field.first}=${field.second}").exceptionOrNull()
+            assertNotNull(error, "accepted a repeated ${field.first}")
+            assertEquals(
+                "This pairing link repeats the \"${field.first}\" field. Create a new pairing on the computer.",
+                error.message,
+            )
+        }
+        // A repeated field earlier in the link is caught too, not only a trailing one.
+        assertTrue(PairingImportParser.parse(compact.replace("&d=phone-1", "&d=attacker&d=phone-1")).isFailure)
+    }
+
+    @Test
+    fun compactLinkWithoutADeviceIdentityIsAClearImportError() {
+        val expected = "This pairing link has no device identity. Create a new pairing on the computer."
+        for (replacement in listOf("", "&d=", "&d=%20")) {
+            val link = compact.replace("&d=phone-1", replacement)
+            assertEquals(expected, PairingImportParser.parse(link).exceptionOrNull()?.message, link)
+        }
+        for (reserved in listOf("legacy", "anonymous")) {
+            assertEquals(
+                "This pairing link uses a reserved device identity. Create a new pairing on the computer.",
+                PairingImportParser.parse(compact.replace("&d=phone-1", "&d=$reserved")).exceptionOrNull()?.message,
+            )
+        }
+    }
+
+    @Test
+    fun profileLinkWithoutADeviceIdentityIsAClearImportError() {
+        for (deviceId in listOf(null, "", "  ")) {
+            assertEquals(
+                "This pairing link has no device identity. Create a new pairing on the computer.",
+                PairingImportParser.parse(pairingTestLink(deviceId = deviceId)).exceptionOrNull()?.message,
+            )
+        }
+        assertEquals(
+            "This pairing link uses a reserved device identity. Create a new pairing on the computer.",
+            PairingImportParser.parse(pairingTestLink(deviceId = "legacy")).exceptionOrNull()?.message,
+        )
+    }
+
+    @Test
+    fun scopeListsFollowTheHostBoundOfSixteenEntries() {
+        // The host enrolls up to MAX_SCOPES (16) entries; duplicates and names this app
+        // does not know count toward that bound but grant nothing extra.
+        val sixteen = List(MAX_PAIRING_SCOPES) { if (it % 2 == 0) "view" else "future_scope_$it" }
+        val parsed = PairingImportParser.parse(compact.replace("view%2Cinput", sixteen.joinToString("%2C"))).getOrThrow()
+        assertEquals(setOf(DeviceTrustPermission.VIEW), parsed.permissions)
+        val json = PairingImportParser.parse(
+            pairingTestLink(permissions = sixteen.joinToString(",", "[", "]") { "\"$it\"" }),
+        ).getOrThrow()
+        assertEquals(setOf(DeviceTrustPermission.VIEW), json.permissions)
+
+        val tooMany = "This pairing link lists too many permissions. Create a new pairing on the computer."
+        val seventeen = List(MAX_PAIRING_SCOPES + 1) { "view" }
+        assertEquals(
+            tooMany,
+            PairingImportParser.parse(compact.replace("view%2Cinput", seventeen.joinToString("%2C"))).exceptionOrNull()?.message,
+        )
+        assertEquals(
+            tooMany,
+            PairingImportParser.parse(pairingTestLink(permissions = seventeen.joinToString(",", "[", "]") { "\"$it\"" }))
+                .exceptionOrNull()?.message,
+        )
+    }
+
+    @Test
+    fun scopesMatchTheHostAliasesAndNeedOneRecognisedPermission() {
+        val aliases = PairingImportParser.parse(compact.replace("view%2Cinput", "view%2Cfiles%2Cfile_access")).getOrThrow()
+        assertEquals(setOf(DeviceTrustPermission.VIEW, DeviceTrustPermission.FILE_TRANSFER), aliases.permissions)
+        val nothing = "This pairing link grants no permission this app recognizes. Update the app or create a new pairing."
+        assertEquals(nothing, PairingImportParser.parse(compact.replace("view%2Cinput", "root")).exceptionOrNull()?.message)
+        assertEquals(nothing, PairingImportParser.parse(pairingTestLink(permissions = "[]")).exceptionOrNull()?.message)
+        // A missing scope list still means the least privilege, view only.
+        assertEquals(
+            setOf(DeviceTrustPermission.VIEW),
+            PairingImportParser.parse(compact.replace("&p=view%2Cinput", "")).getOrThrow().permissions,
+        )
+    }
+
+    @Test
+    fun profileLinkCredentialRejectsControlCharactersLikeTheHost() {
+        assertFalse(PairingImportParser.parse(pairingTestLink(credential = "sec\\u0007ret")).isSuccess)
+    }
+
+    @Test
+    fun profileLinkWithARepeatedJsonKeyKeepsTheHostsReading() {
+        // The host's --check-pairing reads the payload with serde_json::Value, where the
+        // last duplicate key wins; this parser must not read the other one.
+        val json = """
+            {"version":1,"name":"Omarchy","address":"192.0.2.1:4433",
+            "certificate":"${Base64.Default.encode(validPairingCertificate)}",
+            "credential":"test-credential","deviceId":"first","deviceId":"second","permissions":["view"]}
+        """.trimIndent()
+        val result = PairingImportParser.parse("lumina://host?data=${Base64.UrlSafe.encode(json.encodeToByteArray())}")
+        assertEquals("second", result.getOrThrow().deviceId)
     }
 
     @Test

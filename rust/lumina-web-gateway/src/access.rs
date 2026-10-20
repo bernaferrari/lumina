@@ -143,7 +143,12 @@ fn checked(token: String, source: TokenSource, mut warnings: Vec<String>) -> Res
 }
 
 /// `Ok(None)` when the file doesn't exist. Rejects symlinks, non-regular
-/// files, files other users can access (Unix), oversized and empty files.
+/// files, files owned by another user or accessible to other users (Unix),
+/// oversized and empty files.
+///
+/// On Windows only the symlink, regular-file and size checks apply: the
+/// file's owner and ACL are not inspected, so keep it in a directory only
+/// the gateway's account can read (for example under `%LOCALAPPDATA%`).
 fn read_token_file(path: &Path) -> anyhow::Result<Option<String>> {
     let before = match std::fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
@@ -171,6 +176,7 @@ fn read_token_file(path: &Path) -> anyhow::Result<Option<String>> {
                 path.display()
             );
         }
+        check_token_file_owner(path, metadata.uid(), rustix::process::geteuid().as_raw())?;
         if metadata.mode() & 0o077 != 0 {
             bail!(
                 "Access token file {} is accessible to other users (mode {:o}); run `chmod 600` on it.",
@@ -191,6 +197,19 @@ fn read_token_file(path: &Path) -> anyhow::Result<Option<String>> {
         bail!("Access token file {} is empty.", path.display());
     }
     Ok(Some(token.to_owned()))
+}
+
+/// Another account that owns the token file can rewrite it even at mode
+/// 0600, so only the gateway's effective user may own it.
+#[cfg(unix)]
+fn check_token_file_owner(path: &Path, owner: u32, effective_user: u32) -> anyhow::Result<()> {
+    if owner != effective_user {
+        bail!(
+            "Access token file {} is owned by uid {owner}, not the gateway's user (uid {effective_user}).",
+            path.display()
+        );
+    }
+    Ok(())
 }
 
 fn write_new_token_file(path: &Path, token: &str) -> anyhow::Result<()> {
@@ -610,6 +629,17 @@ mod tests {
         })
         .is_err());
         std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn token_file_owned_by_another_user_is_refused() {
+        let me = rustix::process::geteuid().as_raw();
+        let path = Path::new("token");
+        assert!(check_token_file_owner(path, me, me).is_ok());
+        let error = check_token_file_owner(path, me.wrapping_add(1), me).unwrap_err();
+        assert!(error.to_string().contains("owned by uid"), "{error}");
+        assert!(check_token_file_owner(path, 0, 1000).is_err());
     }
 
     #[test]

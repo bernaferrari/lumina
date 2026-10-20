@@ -1,5 +1,4 @@
 //! Command-line configuration and typed capture choices.
-use super::default_host_name;
 use crate::relay_host;
 use clap::{Parser, ValueEnum};
 use lumina_core::capabilities::VideoCodec;
@@ -298,6 +297,38 @@ pub(crate) struct Args {
     #[arg(long = "allow-cidr", value_name = "CIDR", help_heading = "Network")]
     pub(crate) allow_cidr: Vec<String>,
 
+    /// Largest single file a viewer may upload, e.g. 16G or 500M (binary units).
+    /// Folder uploads count each file. 0 refuses every upload.
+    #[arg(
+        long,
+        value_name = "SIZE",
+        default_value = "16G",
+        value_parser = parse_byte_size,
+        help_heading = "Session rules"
+    )]
+    pub(crate) max_upload_file_size: u64,
+
+    /// Total a viewer connection may upload, counting partial files that were
+    /// cancelled or failed. Folder uploads count against the same total.
+    #[arg(
+        long,
+        value_name = "SIZE",
+        default_value = "64G",
+        value_parser = parse_byte_size,
+        help_heading = "Session rules"
+    )]
+    pub(crate) max_upload_session_size: u64,
+
+    /// Free disk space every upload must leave behind. Default: 5% of the disk,
+    /// at least 1G and at most 4G. Checked at start and again every 64M.
+    #[arg(
+        long,
+        value_name = "SIZE",
+        value_parser = parse_byte_size,
+        help_heading = "Session rules"
+    )]
+    pub(crate) upload_free_space_reserve: Option<u64>,
+
     /// Hard cap on a single viewer session, in minutes. 0 (default) = unlimited.
     #[arg(long, default_value_t = 0, help_heading = "Session rules")]
     pub(crate) max_session_minutes: u64,
@@ -349,6 +380,17 @@ pub(crate) struct Args {
     #[arg(long, default_value_t = false, help_heading = "Session rules")]
     pub(crate) allow_tunnels: bool,
 
+    /// Addresses a tunnel may reach, as an address or CIDR range with an
+    /// optional port (`10.0.0.0/8`, `192.168.1.5:22`, `[fd00::/8]:443`).
+    /// Repeatable. Without it, tunnels reach only this host's loopback
+    /// services. Checked against every resolved address.
+    #[arg(
+        long = "tunnel-allow",
+        value_name = "RANGE[:PORT]",
+        help_heading = "Session rules"
+    )]
+    pub(crate) tunnel_allow: Vec<String>,
+
     /// Allow viewers to start a VPN tunnel (TUN/TAP over QUIC). Off by default.
     /// VPN requires the `vpn` cargo feature at build time and root/admin
     /// privileges (CAP_NET_ADMIN on Linux, sudo on macOS) at runtime; when those
@@ -356,4 +398,163 @@ pub(crate) struct Args {
     /// crashing.
     #[arg(long, default_value_t = false, help_heading = "Session rules")]
     pub(crate) enable_vpn: bool,
+}
+
+/// The command line's verbs (`doctor`, `companion`) are spellings of the
+/// foreground flags they lead to, so both forms keep working.
+pub(crate) fn verbs_to_flags(
+    argv: impl IntoIterator<Item = std::ffi::OsString>,
+) -> Vec<std::ffi::OsString> {
+    let mut argv: Vec<std::ffi::OsString> = argv.into_iter().collect();
+    match argv.get(1).and_then(|verb| verb.to_str()) {
+        Some("doctor") => {
+            argv[1] = "--doctor".into();
+            for argument in argv.iter_mut().skip(2) {
+                if argument == "--json" {
+                    *argument = "--doctor-json".into();
+                }
+            }
+        }
+        Some("companion") => argv[1] = "--companion-only".into(),
+        _ => {}
+    }
+    argv
+}
+
+/// Bytes, optionally with a binary unit: `4096`, `512K`, `500M`, `16G`, `1T`
+/// (`KiB`/`MiB`/`GiB`/`TiB` and a trailing `B` are accepted too).
+pub(crate) fn parse_byte_size(value: &str) -> Result<u64, String> {
+    let trimmed = value.trim();
+    let digits = trimmed
+        .find(|ch: char| !ch.is_ascii_digit())
+        .unwrap_or(trimmed.len());
+    let (number, unit) = trimmed.split_at(digits);
+    let number: u64 = number
+        .parse()
+        .map_err(|_| format!("`{value}` is not a size such as 16G or 500M"))?;
+    let shift = match unit.trim().to_ascii_uppercase().as_str() {
+        "" | "B" => 0,
+        "K" | "KB" | "KIB" => 10,
+        "M" | "MB" | "MIB" => 20,
+        "G" | "GB" | "GIB" => 30,
+        "T" | "TB" | "TIB" => 40,
+        _ => return Err(format!("`{value}` has an unknown unit; use K, M, G or T")),
+    };
+    number
+        .checked_mul(1u64 << shift)
+        .ok_or_else(|| format!("`{value}` is too large"))
+}
+
+impl Args {
+    /// The upload budgets for every viewer connection this host accepts.
+    pub(crate) fn upload_limits(&self) -> lumina_core::file_transfer::UploadLimits {
+        lumina_core::file_transfer::UploadLimits::host_default()
+            .with_max_file_bytes(self.max_upload_file_size)
+            .with_max_session_bytes(self.max_upload_session_size)
+            .with_free_space_reserve(self.upload_free_space_reserve)
+    }
+}
+
+/// The computer's own name, as people already know it: the hostname, else a neutral default.
+fn default_host_name() -> String {
+    let from_os = std::process::Command::new("hostname")
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .and_then(|output| String::from_utf8(output.stdout).ok())
+        .map(|name| name.trim().trim_end_matches(".local").to_owned());
+    from_os
+        .filter(|name| !name.is_empty() && name.len() <= 63 && !name.chars().any(char::is_control))
+        .map(|name| display_host_name(&name))
+        .unwrap_or_else(|| "Lumina Host".to_owned())
+}
+
+/// Host names are usually lowercase ("omarchy"); people read "Omarchy".
+fn display_host_name(name: &str) -> String {
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(first) if name.chars().all(|c| !c.is_uppercase()) => {
+            first.to_uppercase().chain(chars).collect()
+        }
+        _ => name.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod upload_limit_tests {
+    use super::{parse_byte_size, Args};
+    use clap::Parser;
+    use lumina_core::file_transfer::{
+        DEFAULT_MAX_UPLOAD_FILE_BYTES, DEFAULT_MAX_UPLOAD_SESSION_BYTES,
+    };
+
+    #[test]
+    fn sizes_accept_plain_bytes_and_binary_units() {
+        assert_eq!(parse_byte_size("4096"), Ok(4096));
+        assert_eq!(parse_byte_size("512K"), Ok(512 << 10));
+        assert_eq!(parse_byte_size("500m"), Ok(500 << 20));
+        assert_eq!(parse_byte_size("16GiB"), Ok(16 << 30));
+        assert_eq!(parse_byte_size("1T"), Ok(1 << 40));
+        assert_eq!(parse_byte_size("0"), Ok(0));
+        for bad in ["", "G", "1.5G", "-1", "10X", "99999999999T"] {
+            assert!(parse_byte_size(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn upload_limits_default_and_follow_the_flags() {
+        let defaults = Args::parse_from(["lumina-host-agent"]).upload_limits();
+        assert_eq!(defaults.max_file_bytes, DEFAULT_MAX_UPLOAD_FILE_BYTES);
+        assert_eq!(defaults.max_session_bytes, DEFAULT_MAX_UPLOAD_SESSION_BYTES);
+        assert_eq!(defaults.free_space_reserve, None);
+        assert!(defaults.has_free_space_check());
+        let configured = Args::parse_from([
+            "lumina-host-agent",
+            "--max-upload-file-size",
+            "2G",
+            "--max-upload-session-size",
+            "3G",
+            "--upload-free-space-reserve",
+            "512M",
+        ])
+        .upload_limits();
+        assert_eq!(configured.max_file_bytes, 2 << 30);
+        assert_eq!(configured.max_session_bytes, 3 << 30);
+        assert_eq!(configured.free_space_reserve, Some(512 << 20));
+    }
+}
+
+#[cfg(test)]
+mod verb_tests {
+    use super::verbs_to_flags;
+
+    fn rewrite(args: &[&str]) -> Vec<String> {
+        verbs_to_flags(args.iter().map(std::ffi::OsString::from))
+            .into_iter()
+            .map(|argument| argument.into_string().unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn verbs_are_spellings_of_their_flags() {
+        assert_eq!(rewrite(&["agent", "doctor"]), ["agent", "--doctor"]);
+        assert_eq!(
+            rewrite(&["agent", "doctor", "--json"]),
+            ["agent", "--doctor", "--doctor-json"]
+        );
+        assert_eq!(
+            rewrite(&["agent", "companion", "--allow-theme"]),
+            ["agent", "--companion-only", "--allow-theme"]
+        );
+    }
+
+    #[test]
+    fn flags_and_other_arguments_pass_through() {
+        assert_eq!(rewrite(&["agent", "--doctor"]), ["agent", "--doctor"]);
+        assert_eq!(
+            rewrite(&["agent", "--bind", "doctor"]),
+            ["agent", "--bind", "doctor"]
+        );
+        assert_eq!(rewrite(&["agent"]), ["agent"]);
+    }
 }

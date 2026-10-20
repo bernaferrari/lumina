@@ -15,9 +15,19 @@ async fn supervised_direct_peer(
     let host = tokio::spawn(async move {
         let connection = accepting.accept().await.unwrap();
         let mut control = connection.accept_control_stream().await.unwrap();
-        let (_authenticated, admitted_grant) = authenticate_direct_control(&mut control, &trust)
-            .await
-            .unwrap();
+        let identity = lumina_transport::HostIdentity::new(accepting.identity()).unwrap();
+        let host = lumina_transport::handshake::HostProof {
+            identity: &identity,
+            channel_binding: connection.handshake_channel_binding().unwrap(),
+        };
+        let (authenticated, admitted_grant) =
+            authenticate_direct_control(&mut control, Some(host), &trust)
+                .await
+                .unwrap();
+        assert!(
+            authenticated.bound,
+            "a pinned viewer runs the bound handshake"
+        );
         let guard = spawn_trust_supervisor(
             trust,
             admitted_grant,
@@ -36,9 +46,15 @@ async fn supervised_direct_peer(
     .unwrap();
     let client_connection = client.connect(server.local_addr().unwrap()).await.unwrap();
     let mut client_control = client_connection.open_control_stream().await.unwrap();
-    lumina_transport::client_handshake(&mut client_control, credential)
-        .await
-        .unwrap();
+    let pin = lumina_transport::HostPin::new(server.identity().cert().to_vec()).unwrap();
+    lumina_transport::client_handshake_pinned(
+        &mut client_control,
+        &client_connection,
+        credential,
+        &pin,
+    )
+    .await
+    .unwrap();
     let (host_connection, host_control, supervisor) = host.await.unwrap();
     assert!(client_control.crypto_enabled() && host_control.crypto_enabled());
     SupervisedDirectPeer {
@@ -348,7 +364,12 @@ async fn real_direct_authentication(
     let host = tokio::spawn(async move {
         let connection = accepting.accept().await.unwrap();
         let mut control = connection.accept_control_stream().await.unwrap();
-        let result = authenticate_direct_control(&mut control, &trust).await;
+        let identity = lumina_transport::HostIdentity::new(accepting.identity()).unwrap();
+        let host = lumina_transport::handshake::HostProof {
+            identity: &identity,
+            channel_binding: connection.handshake_channel_binding().unwrap(),
+        };
+        let result = authenticate_direct_control(&mut control, Some(host), &trust).await;
         let id = result
             .as_ref()
             .ok()
@@ -371,9 +392,10 @@ async fn real_direct_authentication(
     .unwrap();
     let connection = client.connect(server.local_addr().unwrap()).await.unwrap();
     let mut control = connection.open_control_stream().await.unwrap();
+    let pin = lumina_transport::HostPin::new(server.identity().cert().to_vec()).unwrap();
     let result = tokio::time::timeout(
         Duration::from_secs(3),
-        lumina_transport::client_handshake(&mut control, credential),
+        lumina_transport::client_handshake_pinned(&mut control, &connection, credential, &pin),
     )
     .await
     .expect("the actual direct listener must complete or reject authentication");
@@ -474,6 +496,20 @@ fn viewer_failure_is_scoped_and_capture_recovery_requires_encoded_delivery() {
 }
 
 use super::*;
+use crate::capture_policy::*;
+use crate::direct_session::*;
+use crate::frame_analysis::FrameAnalysis;
+use crate::pairing_cli::*;
+use crate::sharing_state::*;
+use crate::trust_store::{DeviceTrustStore, TrustedCredential};
+use base64::Engine as _;
+use lumina_capture::{CapturedFrame, FrameDiffer};
+use lumina_encode::video::{PendingOutput, VideoEncoderBackend, VideoEncoderConfig};
+use lumina_encode::{compute_motion_diff, MotionMetrics};
+use lumina_transport::quic::{QuicConfig, QuicServer};
+use lumina_transport::tls;
+use std::path::PathBuf;
+use std::time::Duration;
 
 #[test]
 fn video_status_transitions_are_truthful() {
@@ -888,6 +924,8 @@ fn deliberate_static_skips_note_the_idle_healthy_signal() {
     ));
 }
 
+#[cfg(feature = "linux-software-h264")]
+use lumina_capture::DirtyRect;
 #[cfg(feature = "linux-software-h264")]
 #[test]
 fn cpu_h264_static_skip_forced_keyframe_and_failed_encode_recovery() {
@@ -1590,4 +1628,18 @@ fn enabling_companion_flags_later_grants_nothing_to_existing_devices() {
     }
     assert_eq!(store.list().next().unwrap().scopes, pairing_time_scopes);
     let _ = std::fs::remove_dir_all(root);
+}
+
+/// Test helper: an all-true host permission set for intersection tests.
+fn sample_permissions() -> control::HostPermissions {
+    control::HostPermissions {
+        view: true,
+        input: true,
+        clipboard: true,
+        files: true,
+        app_launch: true,
+        theme: true,
+        system: true,
+        admin: true,
+    }
 }

@@ -2,17 +2,21 @@
 //! magic-link sign-in stub.
 
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::IntoResponse;
 use axum::Json;
 use serde_json::json;
 
 use crate::auth::{generate_support_code, generate_totp_secret, totp_provisioning_url};
 use crate::state::{
-    AppState, MagicLinkRequestBody, SupportCodeConnectRequest, SupportCodeCreateRequest,
-    TwoFaActionRequest, TwoFaSetupResponse, RATE_MAX_CONNECT, RATE_MAX_DEFAULT,
-    SUPPORT_CODE_TTL_SEC,
+    AppState, MagicLinkRequestBody, SessionCredentials, SupportCodeConnectRequest,
+    SupportCodeCreateRequest, TwoFaActionRequest, TwoFaSetupResponse,
+    GLOBAL_SUPPORT_FAILURE_BUDGET, MAX_LIVE_SUPPORT_CODES_PER_DEVICE, RATE_MAX_CONNECT,
+    RATE_MAX_DEFAULT, RATE_WINDOW, SUPPORT_CODE_TTL_SEC,
 };
+
+/// Limiter scope of the relay-wide failed-redemption budget.
+const SUPPORT_FAILURE_SCOPE: &str = "support-code-failures";
 use crate::store::StoreError;
 use crate::util::{
     client_ip, device_online, device_token_matches, ice_servers_for_user, now_epoch,
@@ -52,7 +56,11 @@ pub(in crate::routes) async fn create_support_code(
     let (owner, password_hash) = (device.id.clone(), device.password_hash.clone());
     // Plain INSERT + retry on collision: an existing live code is never
     // overwritten (which would silently re-point another device's code).
+    // The device keeps at most MAX_LIVE_SUPPORT_CODES_PER_DEVICE live codes:
+    // its oldest ones are revoked first.
     let code = db!(state, |s| {
+        s.store
+            .retain_newest_support_codes(&owner, MAX_LIVE_SUPPORT_CODES_PER_DEVICE - 1)?;
         for _ in 0..32 {
             let code = generate_support_code(|_| false);
             if s.store
@@ -98,6 +106,27 @@ pub(in crate::routes) async fn connect_support_code(
     if rate_limited(&state, &ip, RATE_MAX_CONNECT) {
         return super::too_many_requests();
     }
+    // Guessing bounds: a failed redemption is a failed authentication for
+    // the source, and all sources together share one failure budget. Both
+    // are checked before the code is looked at, so a correct guess made
+    // after the budget is spent is refused like any other.
+    if let Err(refusal) = super::refuse_exhausted_auth(&state, &ip) {
+        return refusal;
+    }
+    if state
+        .limiter
+        .global_exhausted(SUPPORT_FAILURE_SCOPE, GLOBAL_SUPPORT_FAILURE_BUDGET)
+    {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            [(header::RETRY_AFTER, HeaderValue::from_static("60"))],
+            Json(json!({
+                "error": "too many failed support-code attempts on this relay; try again in a minute",
+                "code": "support_code_throttled",
+            })),
+        )
+            .into_response();
+    }
     // Redemption and the expiry check are one atomic statement: a code can be
     // redeemed at most once, and never after it expired.
     let code = body.code.trim().to_string();
@@ -110,6 +139,10 @@ pub(in crate::routes) async fn connect_support_code(
         s.store.get_device(&device_id)
     });
     let Some(device) = redeemed else {
+        super::record_auth_failure(&state, &ip);
+        state
+            .limiter
+            .record_global(SUPPORT_FAILURE_SCOPE, RATE_WINDOW);
         return (
             StatusCode::UNAUTHORIZED,
             Json(json!({ "error": "invalid or expired code" })),
@@ -124,7 +157,7 @@ pub(in crate::routes) async fn connect_support_code(
             .into_response();
     }
     let session_id = uuid::Uuid::new_v4().to_string();
-    let token = uuid::Uuid::new_v4().to_string();
+    let credentials = SessionCredentials::mint();
     // 32 random bytes, standard base64 — matches password_video_key IKM shape.
     let session_secret = {
         use rand::RngExt;
@@ -134,25 +167,29 @@ pub(in crate::routes) async fn connect_support_code(
     {
         // Open the session across every ephemeral map in one transactional write.
         let mut e = state.ephemeral.write();
-        reserve_session(
+        if let Err(refusal) = reserve_session(
             &mut e,
             &session_id,
             &device.id,
-            &token,
+            &credentials,
             "WEBRTC",
             now_epoch(),
-        );
+        ) {
+            return super::session_refused(refusal);
+        }
         e.session_e2ee_secrets
             .insert(session_id.clone(), session_secret.clone());
     }
-    try_or_respond!(persist_session(&state, &session_id, &device.id, &token, "WEBRTC", &ip).await);
+    try_or_respond!(
+        persist_session(&state, &session_id, &device.id, &credentials, "WEBRTC", &ip).await
+    );
     let relay_endpoint = relay_endpoint(&headers, peer.0, &state.public_scheme);
     (
         StatusCode::OK,
         Json(json!({
             "deviceId": device.id,
             "sessionId": session_id,
-            "token": token,
+            "token": credentials.viewer,
             "relayEndpoint": relay_endpoint,
             "hostCertB64": device.host_cert_b64,
             "iceServers": ice_servers_for_user(&session_id),

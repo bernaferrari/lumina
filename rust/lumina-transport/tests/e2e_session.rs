@@ -666,8 +666,13 @@ async fn cancelled_fragmented_plaintext_receive_preserves_next_record() {
     let client = QuicClient::with_trusted_cert(loopback_config(), &trusted_cert).expect("client");
     let conn = client.connect(server_addr).await.expect("connect");
     let (mut send, _recv) = conn.open_bi_stream().await.expect("open raw control");
-    let first = ControlMessage::chat("fragmented", false).encode();
-    let second = ControlMessage::chat("next", false).encode();
+    // Plaintext before authentication carries only handshake-phase kinds.
+    let handshake = |text: &str| ControlMessage {
+        kind: lumina_core::control::MSG_HANDSHAKE,
+        payload: text.as_bytes().to_vec(),
+    };
+    let first = handshake("fragmented").encode();
+    let second = handshake("next").encode();
     send.write_all(&first[..4]).await.expect("write prefix");
     ready_rx.await.unwrap();
     tokio::time::sleep(std::time::Duration::from_millis(20)).await;
@@ -680,11 +685,8 @@ async fn cancelled_fragmented_plaintext_receive_preserves_next_record() {
         .await
         .expect("host task timeout")
         .expect("host task panic");
-    assert_eq!(
-        first.parse_chat().expect("first payload").text,
-        "fragmented"
-    );
-    assert_eq!(second.parse_chat().expect("second payload").text, "next");
+    assert_eq!(first.payload, b"fragmented");
+    assert_eq!(second.payload, b"next");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

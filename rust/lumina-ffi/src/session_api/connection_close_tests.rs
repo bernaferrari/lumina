@@ -6,7 +6,25 @@ use super::{NativeViewerSession, ENGINE};
 use crate::engine::lock_engine_tests;
 use lumina_core::control::ControlMessage;
 use lumina_transport::quic::{QuicConfig, QuicConnection, QuicServer};
-use lumina_transport::{server_handshake, tls};
+use lumina_transport::tls;
+
+/// The test host's side of the viewer's pinned (version 3) handshake.
+async fn bound_host_handshake(
+    control: &mut lumina_transport::quic::ControlStream,
+    connection: &lumina_transport::QuicConnection,
+    identity: &lumina_transport::HostIdentity,
+) -> lumina_core::error::Result<lumina_transport::AuthenticatedSession> {
+    lumina_transport::server_handshake_quic(
+        control,
+        connection,
+        &[(
+            "owned-loopback-device".to_owned(),
+            CREDENTIAL.as_bytes().to_vec(),
+        )],
+        identity,
+    )
+    .await
+}
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc};
@@ -75,6 +93,7 @@ impl AuthenticatedPeer {
         let (peer_tx, peer_rx) = mpsc::channel();
         let (received_tx, received) = mpsc::channel();
         let task = runtime.spawn(async move {
+            let identity = lumina_transport::HostIdentity::new(server.identity()).unwrap();
             let connection = tokio::time::timeout(DEADLINE, server.accept())
                 .await
                 .expect("owned loopback host accept deadline")
@@ -83,7 +102,7 @@ impl AuthenticatedPeer {
                 .await
                 .expect("owned loopback control stream deadline")
                 .unwrap();
-            server_handshake(&mut control, CREDENTIAL.as_bytes())
+            bound_host_handshake(&mut control, &connection, &identity)
                 .await
                 .expect("real endpoint authentication must succeed");
             assert!(control.crypto_enabled());
@@ -255,6 +274,7 @@ fn connect_to_closed_peer(stage: PeerCloseStage, close_code: u32) -> crate::Lumi
         *AFTER_INTENT.lock() = Some(intent_tx);
     }
     let task = runtime.spawn(async move {
+        let identity = lumina_transport::HostIdentity::new(server.identity()).unwrap();
         let connection = tokio::time::timeout(DEADLINE, server.accept())
             .await
             .expect("rejecting loopback host accept deadline")
@@ -272,9 +292,11 @@ fn connect_to_closed_peer(stage: PeerCloseStage, close_code: u32) -> crate::Lumi
                         (format!("private-loopback-device-{index}"), credential)
                     })
                     .collect::<Vec<_>>();
-                let rejection = lumina_transport::server_handshake_io_with_credentials(
+                let rejection = lumina_transport::server_handshake_quic(
                     &mut control,
+                    &connection,
                     &credentials,
+                    &identity,
                 )
                 .await;
                 assert!(matches!(
@@ -283,7 +305,7 @@ fn connect_to_closed_peer(stage: PeerCloseStage, close_code: u32) -> crate::Lumi
                 ));
             }
             PeerCloseStage::AuthenticatedIntent { video } => {
-                server_handshake(&mut control, CREDENTIAL.as_bytes())
+                bound_host_handshake(&mut control, &connection, &identity)
                     .await
                     .unwrap();
                 assert!(control.crypto_enabled());

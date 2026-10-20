@@ -84,7 +84,7 @@ impl SunshineOpusDecoder {
         #[cfg(not(feature = "audio-encode"))]
         {
             let _ = encoded;
-            return None;
+            None
         }
         #[cfg(feature = "audio-encode")]
         {

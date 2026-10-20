@@ -4,13 +4,21 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use lumina_core::control::ControlMessage;
+use lumina_core::control::{ControlMessage, ControlPhase};
 
 fuzz_target!(|data: &[u8]| {
     if let Ok(message) = ControlMessage::decode(data) {
         // Framing is canonical: a decoded frame re-encodes byte for byte.
         assert_eq!(message.encode(), data);
         exercise(&message);
+    }
+    // Phase-checked decode: anything it accepts is a frame of that phase,
+    // within that phase's size limit.
+    for phase in [ControlPhase::PreAuthentication, ControlPhase::Authenticated] {
+        if let Ok(message) = ControlMessage::decode_in(data, phase) {
+            assert!(phase.permits(message.kind));
+            assert!(message.payload.len() <= phase.max_payload());
+        }
     }
     for companion_deflate in [false, true] {
         if let Ok(message) = lumina_transport::decode_control_plaintext(data, companion_deflate) {

@@ -8,8 +8,8 @@ use axum::Json;
 use serde_json::json;
 
 use crate::state::{
-    ApiCreateSessionRequest, AppState, AuthQuery, DeviceListItem, RATE_MAX_CONNECT,
-    RATE_MAX_DEFAULT,
+    ApiCreateSessionRequest, AppState, AuthQuery, DeviceListItem, SessionCredentials,
+    RATE_MAX_CONNECT, RATE_MAX_DEFAULT,
 };
 use crate::util::{
     bearer_token, client_ip, device_online, device_token_matches, ice_servers_for_user, now_epoch,
@@ -99,28 +99,32 @@ pub(in crate::routes) async fn api_create_session(
             .into_response();
     }
     let session_id = uuid::Uuid::new_v4().to_string();
-    let token = uuid::Uuid::new_v4().to_string();
+    let credentials = SessionCredentials::mint();
     let agreed = body
         .transport
         .filter(|t| !t.is_empty())
         .unwrap_or_else(|| "WEBRTC".into());
     // Open the session across every ephemeral map in one transactional
     // write, then persist it (rolled back on failure).
-    reserve_session(
+    if let Err(refusal) = reserve_session(
         &mut state.ephemeral.write(),
         &session_id,
         &device.id,
-        &token,
+        &credentials,
         &agreed,
         now_epoch(),
+    ) {
+        return super::session_refused(refusal);
+    }
+    try_or_respond!(
+        persist_session(&state, &session_id, &device.id, &credentials, &agreed, &ip).await
     );
-    try_or_respond!(persist_session(&state, &session_id, &device.id, &token, &agreed, &ip).await);
     let relay_endpoint = relay_endpoint(&headers, peer.0, &state.public_scheme);
     (
         StatusCode::OK,
         Json(json!({
             "sessionId": session_id,
-            "token": token,
+            "token": credentials.viewer,
             "deviceId": device.id,
             "relayEndpoint": relay_endpoint,
             "iceServers": ice_servers_for_user(&session_id),

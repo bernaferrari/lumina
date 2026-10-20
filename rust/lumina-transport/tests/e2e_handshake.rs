@@ -16,9 +16,7 @@
 use std::net::SocketAddr;
 
 use lumina_core::error::LuminaError;
-use lumina_crypto::{
-    LABEL_AUDIO_C2S, LABEL_AUDIO_S2C, LABEL_CTRL_C2S, LABEL_CTRL_S2C, LABEL_VIDEO_S2C,
-};
+use lumina_crypto::{LABEL_AUTH, LABEL_CTRL_C2S, LABEL_CTRL_S2C, LABEL_VIDEO_S2C};
 use lumina_transport::{client_handshake, server_handshake, QuicClient, QuicConfig, QuicServer};
 
 /// The shared credential both endpoints know (device access code). It is mixed
@@ -48,12 +46,11 @@ fn install_ring_provider() {
 /// Every per-stream AEAD label, paired with a readable name for assertion
 /// messages. Asserting across the *whole* set is what distinguishes this test
 /// from the single-video-key check in `e2e_session`.
-const ALL_CHANNELS: [(&str, &[u8]); 5] = [
+const ALL_CHANNELS: [(&str, &[u8]); 4] = [
     ("ctrl-c2s", LABEL_CTRL_C2S),
     ("ctrl-s2c", LABEL_CTRL_S2C),
     ("video-s2c", LABEL_VIDEO_S2C),
-    ("audio-s2c", LABEL_AUDIO_S2C),
-    ("audio-c2s", LABEL_AUDIO_C2S),
+    ("auth", LABEL_AUTH),
 ];
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -115,15 +112,14 @@ async fn handshake_establishes_matching_shared_secret_across_all_channels() {
         );
     }
 
-    // 2. The five channels are cryptographically independent: no two share a
+    // 2. The four labels are cryptographically independent: no two share a
     //    key, so their independent monotonic nonce counters can never collide
     //    (a per-channel key is what makes a counter restart at 0 safe).
     let viewer_keys = [
         viewer_secret.key(LABEL_CTRL_C2S),
         viewer_secret.key(LABEL_CTRL_S2C),
         viewer_secret.key(LABEL_VIDEO_S2C),
-        viewer_secret.key(LABEL_AUDIO_S2C),
-        viewer_secret.key(LABEL_AUDIO_C2S),
+        viewer_secret.key(LABEL_AUTH),
     ];
     for i in 0..viewer_keys.len() {
         assert_ne!(
@@ -186,5 +182,50 @@ async fn handshake_rejects_wrong_credential() {
         viewer_result.is_err(),
         "viewer must not establish a session with the wrong credential, got: {:?}",
         viewer_result.as_ref().err()
+    );
+}
+
+/// Version 3 over real QUIC: the viewer pins the host certificate, both sides
+/// bind the TLS exporter, and the host signs with its listener key.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn pinned_quic_handshake_binds_tls_and_proves_the_host_identity() {
+    install_ring_provider();
+    let server = QuicServer::new(loopback_config()).expect("server bind");
+    let server_addr = server.local_addr().expect("local addr");
+    let trusted_cert = server.identity().cert();
+    let identity = lumina_transport::HostIdentity::new(server.identity()).expect("identity");
+    let host = tokio::spawn(async move {
+        let conn = server.accept().await.expect("accept connection");
+        let mut control = conn.accept_control_stream().await.expect("accept control");
+        let authenticated = lumina_transport::server_handshake_quic(
+            &mut control,
+            &conn,
+            &[("viewer-1".to_owned(), CREDENTIAL.to_vec())],
+            &identity,
+        )
+        .await
+        .expect("host handshake");
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        authenticated
+    });
+    let client =
+        QuicClient::with_trusted_cert(loopback_config(), &trusted_cert).expect("client bind");
+    let conn = client.connect(server_addr).await.expect("connect");
+    let mut control = conn.open_control_stream().await.expect("open control");
+    let pin =
+        lumina_transport::HostPin::new(lumina_crypto::cert_fingerprint(&trusted_cert).to_vec())
+            .expect("pin");
+    let viewer_secret = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        lumina_transport::client_handshake_pinned(&mut control, &conn, CREDENTIAL, &pin),
+    )
+    .await
+    .expect("viewer handshake did not complete within 10s")
+    .expect("viewer handshake");
+    let authenticated = host.await.expect("host task panicked");
+    assert!(authenticated.bound);
+    assert_eq!(
+        viewer_secret.key(LABEL_VIDEO_S2C),
+        authenticated.secret.key(LABEL_VIDEO_S2C)
     );
 }

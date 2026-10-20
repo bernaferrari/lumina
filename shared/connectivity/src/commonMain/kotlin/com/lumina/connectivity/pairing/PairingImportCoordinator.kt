@@ -53,7 +53,7 @@ private data class PairingPayload(
     val credential: String,
     val deviceId: String? = null,
     val deviceName: String? = null,
-    val permissions: Set<String> = setOf("view"),
+    val permissions: List<String> = listOf("view"),
     val relayDeviceId: String? = null,
     val expiresAtEpochMs: Long? = null,
     val relayUrl: String? = null,
@@ -66,7 +66,7 @@ data class ParsedPairing(
     val port: Int,
     val certificateDer: ByteArray?,
     val credential: String?,
-    val deviceId: String = "legacy",
+    val deviceId: String,
     val permissions: Set<DeviceTrustPermission> = setOf(DeviceTrustPermission.VIEW),
     val relayDeviceId: String? = null,
     val expiresAtEpochMs: Long? = null,
@@ -393,7 +393,22 @@ class PairingImportCoordinator(
     )
 }
 
-private class PairingInvitationExpiredException : IllegalArgumentException("Invitation expired. Ask the owner for a new invitation.")
+/**
+ * An import failure whose message is safe and useful to show as-is. Every other
+ * parse failure is reported as the generic "Invalid pairing link".
+ */
+private open class PairingImportException(message: String) : IllegalArgumentException(message)
+
+private class PairingInvitationExpiredException : PairingImportException("Invitation expired. Ask the owner for a new invitation.")
+
+/**
+ * Same bound as the host's `MAX_SCOPES` (`lumina-host-agent/src/trust_store.rs`):
+ * the number of scope entries an enrolled device record may carry.
+ */
+internal const val MAX_PAIRING_SCOPES = 16
+
+/** Device ids the host refuses to enroll (`DeviceTrustStore::enroll`), so no invitation can carry them. */
+private val RESERVED_PAIRING_DEVICE_IDS = setOf("legacy", "anonymous")
 
 internal object PairingImportParser {
     @OptIn(ExperimentalEncodingApi::class)
@@ -460,15 +475,9 @@ internal object PairingImportParser {
             require(!looksLikePrivateKey(cert) && cert.decodeToString().contains("PRIVATE KEY", ignoreCase = true).not()) {
                 "Private keys are not accepted"
             }
-            val credential = payload.credential.trim().also { require(it.length in 1..512) }
-            val deviceId = payload.deviceId?.trim()?.takeIf { it.isNotEmpty() } ?: "legacy"
-            require(deviceId.length in 1..128 && deviceId.none { it.isISOControl() })
-            require(payload.permissions.isNotEmpty() && payload.permissions.size <= DeviceTrustPermission.entries.size)
-            // Rust host exports lower-case scope names; older Kotlin payloads used
-            // enum names. Accept both spellings without silently granting unknown scopes.
-            val permissions = payload.permissions.map { scope ->
-                DeviceTrustPermission.fromScope(scope) ?: error("Unknown pairing permission")
-            }.toSet()
+            val credential = payload.credential.trim().also { require(it.length in 1..512 && it.none(Char::isISOControl)) }
+            val deviceId = pairingDeviceId(payload.deviceId)
+            val permissions = pairingPermissions(payload.permissions)
             ParsedPairing(
                 name, parsed?.host.orEmpty(), parsed?.port ?: 4433, cert, credential, deviceId, permissions,
                 relayDeviceId, payload.expiresAtEpochMs, relayUrl, relayRoutingPassword, directP2P = parsed != null,
@@ -476,7 +485,7 @@ internal object PairingImportParser {
         }.fold(
             onSuccess = { Result.success(it) },
             onFailure = {
-                Result.failure(if (it is PairingInvitationExpiredException) it else IllegalArgumentException("Invalid pairing link"))
+                Result.failure(if (it is PairingImportException) it else IllegalArgumentException("Invalid pairing link"))
             },
         )
         return result
@@ -491,11 +500,16 @@ internal object PairingImportParser {
     private fun parseCompact(value: String): ParsedPairing {
         val query = value.substringAfter('?')
         require(query.isNotEmpty() && query.length <= 2_048 && '#' !in query) { "Invalid pairing query" }
-        val fields = query.split('&').associate { part ->
+        val fields = mutableMapOf<String, String>()
+        for (part in query.split('&')) {
             val key = part.substringBefore('=')
             val raw = part.substringAfter('=', missingDelimiterValue = "")
             require(key.length == 1) { "Invalid pairing field" }
-            key to raw.decodeURLQueryComponent(plusIsSpace = true)
+            // The host's `--check-pairing` rejects a repeated field; keeping either
+            // value would let two readers of one link disagree about what it says.
+            if (fields.put(key, raw.decodeURLQueryComponent(plusIsSpace = true)) != null) {
+                throw PairingImportException("This pairing link repeats the \"$key\" field. Create a new pairing on the computer.")
+            }
         }
         val name = fields["n"]?.trim().orEmpty().also { require(it.length in 1..128 && it.none(Char::isISOControl)) }
         val endpoint = parseHostPort(requireNotNull(fields["a"]) { "Pairing endpoint is missing" }, 4433)
@@ -505,13 +519,8 @@ internal object PairingImportParser {
         val fingerprint = Base64.UrlSafe.decode(encodedFingerprint.padEnd(44, '='))
         require(fingerprint.size == 32) { "Invalid fingerprint" }
         val credential = requireNotNull(fields["c"]).trim().also { require(it.length in 1..512 && it.none(Char::isISOControl)) }
-        val deviceId = fields["d"]?.trim()?.takeIf { it.isNotEmpty() } ?: "legacy"
-        require(deviceId.length in 1..128 && deviceId.none(Char::isISOControl))
-        val scopes = fields["p"]?.split(',')?.filter { it.isNotBlank() }?.takeIf { it.isNotEmpty() } ?: listOf("view")
-        require(scopes.size <= DeviceTrustPermission.entries.size)
-        val permissions = scopes.map { scope ->
-            DeviceTrustPermission.fromScope(scope) ?: error("Unknown pairing permission")
-        }.toSet()
+        val deviceId = pairingDeviceId(fields["d"])
+        val permissions = pairingPermissions(fields["p"]?.takeIf { it.isNotBlank() }?.split(',') ?: listOf("view"))
         return ParsedPairing(
             name = name,
             host = endpoint.host,
@@ -522,6 +531,50 @@ internal object PairingImportParser {
             permissions = permissions,
             pinnedFingerprint = fingerprint,
         )
+    }
+
+    /**
+     * Every host export names the enrolled device (`d` / `deviceId`), and the host
+     * authenticates a credential only together with that id. There is no usable
+     * default: the old `legacy` fallback is a reserved id no host enrolls.
+     */
+    private fun pairingDeviceId(raw: String?): String {
+        val deviceId = raw?.trim().orEmpty()
+        if (deviceId.isEmpty()) {
+            throw PairingImportException("This pairing link has no device identity. Create a new pairing on the computer.")
+        }
+        if (deviceId in RESERVED_PAIRING_DEVICE_IDS) {
+            throw PairingImportException("This pairing link uses a reserved device identity. Create a new pairing on the computer.")
+        }
+        require(deviceId.length <= 128 && deviceId.none(Char::isISOControl))
+        return deviceId
+    }
+
+    /**
+     * Mirrors how the host treats a device's scope list: at most [MAX_PAIRING_SCOPES]
+     * entries, duplicates harmless, and a name the host does not recognise grants
+     * nothing (`permissions_for_scopes`, `lumina-host-agent/src/control.rs`) instead
+     * of invalidating the record. Unknown names are dropped here, never mapped to a
+     * permission, so a newer host's extra scope cannot break the import. Recognised:
+     * the host's names, its `files` / `file_access` aliases, and older Kotlin enum
+     * spellings.
+     */
+    private fun pairingPermissions(scopes: List<String>): Set<DeviceTrustPermission> {
+        if (scopes.size > MAX_PAIRING_SCOPES) {
+            throw PairingImportException("This pairing link lists too many permissions. Create a new pairing on the computer.")
+        }
+        val permissions = scopes.mapNotNull { scope ->
+            when (scope) {
+                "files", "file_access" -> DeviceTrustPermission.FILE_TRANSFER
+                else -> DeviceTrustPermission.fromScope(scope)
+            }
+        }.toSet()
+        if (permissions.isEmpty()) {
+            throw PairingImportException(
+                "This pairing link grants no permission this app recognizes. Update the app or create a new pairing.",
+            )
+        }
+        return permissions
     }
 
     private fun looksLikePrivateKey(der: ByteArray): Boolean = der.size >= 6 &&

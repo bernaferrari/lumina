@@ -5,6 +5,7 @@ use std::time::Duration;
 struct HostFixture {
     address: SocketAddr,
     certificate: PathBuf,
+    #[cfg(feature = "software-decode")]
     encoder: Mutex<lumina_encode::vpx::VpxEncoder>,
 }
 impl HostFixture {
@@ -24,6 +25,7 @@ impl HostFixture {
             60,
         )
         .unwrap();
+        #[cfg(feature = "software-decode")]
         let encoder = lumina_encode::vpx::VpxEncoder::new(lumina_encode::VideoEncoderConfig {
             codec: lumina_core::capabilities::VideoCodec::Vp8,
             encode_width: 640,
@@ -35,6 +37,7 @@ impl HostFixture {
         Self {
             address,
             certificate,
+            #[cfg(feature = "software-decode")]
             encoder: Mutex::new(encoder),
         }
     }
@@ -529,7 +532,7 @@ fn sharing_direction_belongs_to_the_admitted_peer_across_replacement_and_restart
     for boundary in ["replace-peer", "rotate-invitation", "restart-host"] {
         let mut host = HostFixture::start();
         let mut credential = host.invitation(30, &["view", "input"]);
-        let (_old_connection, mut old_control) = runtime.block_on(connected(&host, &credential));
+        let (old_connection, mut old_control) = runtime.block_on(connected(&host, &credential));
         runtime.block_on(async {
             old_control
                 .send_message(&ControlMessage::switch_sides())
@@ -546,6 +549,8 @@ fn sharing_direction_belongs_to_the_admitted_peer_across_replacement_and_restart
         });
         assert!(host_switched_sides());
         match boundary {
+            // A live viewer is never taken over, so the old one leaves first.
+            "replace-peer" => old_connection.close(0, b"viewer moved to another device"),
             "rotate-invitation" => credential = host.invitation(30, &["view", "input"]),
             "restart-host" => {
                 drop(host);
@@ -606,12 +611,15 @@ fn sharing_direction_belongs_to_the_admitted_peer_across_replacement_and_restart
     }
 }
 
+#[cfg(feature = "software-decode")]
 struct DecodedPicture(std::sync::mpsc::Sender<crate::LuminaVideoFrame>);
+#[cfg(feature = "software-decode")]
 impl crate::FrameCallback for DecodedPicture {
     fn on_frame(&self, frame: crate::LuminaVideoFrame) {
         let _ = self.0.send(frame);
     }
 }
+#[cfg(feature = "software-decode")]
 #[test]
 fn public_owned_viewer_receives_the_embedded_hosts_actual_codec_and_picture() {
     let _serial = crate::engine::lock_engine_tests();
@@ -900,7 +908,7 @@ fn admitted_old_control_cannot_mutate_the_replacement_direct_session() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let credential = host.invitation(30, &["view", "input"]);
     runtime.block_on(async {
-        let (_connection, mut old_control) = connected(&host, &credential).await;
+        let (old_connection, mut old_control) = connected(&host, &credential).await;
         let pause = Arc::new(ControlDispatchPause {
             entered: tokio::sync::Semaphore::new(0),
             resume: tokio::sync::Semaphore::new(0),
@@ -918,6 +926,8 @@ fn admitted_old_control_cannot_mutate_the_replacement_direct_session() {
             .forget();
         // Keep the same invitation to exercise session replacement, independently
         // of grant revocation. The old action already passed its initial guard.
+        // A live viewer is never taken over, so the old one leaves first.
+        old_connection.close(0, b"viewer moved to another device");
         let (_replacement, mut fresh_control) = connected(&host, &credential).await;
         assert!(!host_switched_sides());
         pause.resume.add_permits(1);
@@ -965,7 +975,7 @@ fn admitted_old_recovery_cannot_request_a_replacement_session_keyframe() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let credential = host.invitation(30, &["view"]);
     runtime.block_on(async {
-        let (_connection, mut old_control) = connected(&host, &credential).await;
+        let (old_connection, mut old_control) = connected(&host, &credential).await;
         assert!(host_take_keyframe_request());
         let pause = Arc::new(ControlDispatchPause {
             entered: tokio::sync::Semaphore::new(0),
@@ -985,6 +995,8 @@ fn admitted_old_recovery_cannot_request_a_replacement_session_keyframe() {
             .unwrap()
             .unwrap()
             .forget();
+        // A live viewer is never taken over, so the old one leaves first.
+        old_connection.close(0, b"viewer moved to another device");
         let (_replacement, mut fresh_control) = connected(&host, &credential).await;
         assert!(host_take_keyframe_request());
         assert!(!host_take_keyframe_request());
@@ -1154,4 +1166,82 @@ impl Drop for FileStatusDirectory {
         let _ = lumina_core::file_transfer::set_incoming_directory(&self.previous);
         let _ = std::fs::remove_dir_all(&self.path);
     }
+}
+
+/// One invitation, one viewer place: another holder of the invitation cannot
+/// take over a connected viewer, but replaces one whose network went silent.
+#[test]
+fn a_live_viewer_is_not_taken_over_but_a_silent_one_is_replaced() {
+    let _serial = crate::engine::lock_engine_tests();
+    let host = HostFixture::start();
+    let credential = host.invitation(60, &["view", "input"]);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+
+    // The first viewer runs on its own runtime so it can later go silent
+    // without sending a close.
+    let first_runtime = tokio::runtime::Runtime::new().unwrap();
+    let (first_connection, _first_control) = first_runtime.block_on(connected(&host, &credential));
+
+    runtime.block_on(async {
+        let (second, mut second_control) = handshake(&host, &credential).await;
+        lumina_transport::session_intent::client_with_cursor_codec_and_profile(
+            &mut second_control,
+            lumina_core::control::StreamConfigPayload {
+                max_width: 640,
+                max_height: 480,
+                bitrate_kbps: 4_000,
+                max_fps: 30,
+                color_space: "SRGB".into(),
+            },
+        )
+        .await
+        .unwrap();
+        // The host checks the current viewer before opening any video.
+        let video = tokio::time::timeout(
+            listener::REPLACEMENT_LIVENESS_WINDOW + deadline(),
+            second.accept_video_stream(),
+        )
+        .await
+        .expect("the second viewer gets an answer");
+        assert!(video.is_err(), "a live viewer must not be taken over");
+        assert!(!first_connection.is_closed());
+        assert!(host_is_viewer_connected());
+        second.close(0, b"refused");
+    });
+
+    // The first viewer's network drops: no close packet, no traffic.
+    drop(first_runtime);
+    runtime.block_on(async {
+        let (_third, _third_control) = connected(&host, &credential).await;
+    });
+    assert!(host_is_viewer_connected());
+}
+
+/// Setup runs beside the accept loop: a peer that connects and then says
+/// nothing does not delay the next viewer.
+#[test]
+fn a_stalled_unauthenticated_peer_does_not_delay_the_next_viewer() {
+    let _serial = crate::engine::lock_engine_tests();
+    let host = HostFixture::start();
+    let credential = host.invitation(30, &["view", "input"]);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        let client = QuicClient::with_trusted_cert(
+            QuicConfig {
+                bind_addr: "127.0.0.1:0".parse().unwrap(),
+                ..Default::default()
+            },
+            &tls::load_certificate(&host.certificate).unwrap(),
+        )
+        .unwrap();
+        // Connected at the QUIC level, but never opens its control stream.
+        let _silent = client.connect(host.address).await.unwrap();
+        let started = std::time::Instant::now();
+        let (_viewer, _control) = connected(&host, &credential).await;
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "the next viewer waited {:?} behind a silent peer",
+            started.elapsed()
+        );
+    });
 }

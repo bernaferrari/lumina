@@ -6,8 +6,8 @@ use std::sync::{
 use tokio::sync::broadcast;
 
 use crate::{
-    capture_fanout::CaptureFanout, encoder_runtime::EncoderRuntime,
-    stream_runtime::StreamRuntimeConfig, SharingState,
+    capture_fanout::CaptureFanout, encoder_runtime::EncoderRuntime, sharing_state::SharingState,
+    stream_runtime::StreamRuntimeConfig,
 };
 use lumina_core::capabilities::VideoCodec;
 use lumina_encode::video::{EncodedVideoFrame, EncoderPreference};
@@ -67,13 +67,22 @@ impl ViewerVideoFactory {
             .spawn(move || {
                 let stopped = stop.clone();
                 let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    crate::run_encode_loop(
-                        display, settings, packets, speed, codec, preference, runtime, state, idle,
-                        capture, stop,
-                    )
+                    crate::encode_loop::run_encode_loop(crate::encode_loop::EncodeLoop {
+                        display_index: display,
+                        stream_config: settings,
+                        packet_tx: packets,
+                        speed_preset: speed,
+                        video_codec: codec,
+                        encoder_preference: preference,
+                        encoder_runtime: runtime,
+                        sharing_state: state,
+                        desktop_idle_signal: idle,
+                        shared_capture: capture,
+                        stop,
+                    })
                 }));
                 if !stopped.load(Ordering::Acquire) {
-                    let status = crate::capture_worker_exit_status(outcome);
+                    let status = crate::capture_policy::capture_worker_exit_status(outcome);
                     tracing::warn!(reason = ?status.reason, "viewer encoder stopped");
                     supervision.set_video(status);
                 }
@@ -89,7 +98,7 @@ pub(crate) struct ViewerVideo {
     stop: Arc<AtomicBool>,
     registration: Option<crate::encoder_runtime::SessionEncoderRegistration>,
     /// Counts this viewer in state.json for as long as it watches.
-    presence: Option<crate::ViewerPresence>,
+    presence: Option<crate::sharing_state::ViewerPresence>,
 }
 impl Drop for ViewerVideo {
     fn drop(&mut self) {

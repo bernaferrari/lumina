@@ -2,7 +2,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 
-use super::{CommittedReceivedFile, IncomingFileTransfers};
+use super::{is_capacity_error, CommittedReceivedFile, IncomingFileTransfers, UploadLimits};
 use crate::control::{
     FileStartPayload, FileTransferFailure as Failure, FileTransferResponse as Response,
     FileTransferState as State,
@@ -22,6 +22,21 @@ pub struct FileTransferReceiver {
 }
 
 impl FileTransferReceiver {
+    /// A receiver enforcing `limits` on everything it accepts.
+    pub fn with_limits(limits: UploadLimits) -> Self {
+        Self {
+            incoming: IncomingFileTransfers::with_limits(limits),
+            outcomes: HashMap::new(),
+            order: VecDeque::new(),
+            committed: HashMap::new(),
+        }
+    }
+    /// Refuse a folder upload up front when its declared total, or one of its
+    /// files, cannot fit the budgets. Each child file is still enforced as it streams.
+    pub fn admit_declared_upload(&self, total_bytes: u64, largest_file: u64) -> bool {
+        largest_file <= self.incoming.limits().max_file_bytes
+            && self.incoming.admit_session_bytes(total_bytes).is_ok()
+    }
     pub fn start(&mut self, start: &FileStartPayload, destination: Option<&Path>) -> Response {
         if let Some(previous) = self.outcomes.get(&start.transfer_id) {
             return previous.clone();
@@ -53,6 +68,9 @@ impl FileTransferReceiver {
             },
             Err(error) => {
                 let failure = match error {
+                    // Size limits and free space reach the viewer as "couldn't save,
+                    // check free space"; the wire enum stays unchanged for old peers.
+                    LuminaError::Io(ref io) if is_capacity_error(io) => Failure::WriteFailed,
                     LuminaError::Io(ref io) if io.kind() == std::io::ErrorKind::AlreadyExists => {
                         Failure::DestinationExists
                     }
@@ -102,6 +120,12 @@ impl FileTransferReceiver {
                 state: State::Accepted,
                 error: None,
             },
+            Err(LuminaError::Io(ref io)) if is_capacity_error(io) => self.failed(
+                &start.transfer_id,
+                0,
+                start.total_bytes,
+                Failure::WriteFailed,
+            ),
             Err(_) => self.failed(
                 &start.transfer_id,
                 0,

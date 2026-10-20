@@ -465,6 +465,7 @@ impl VncClient {
                     username.unwrap_or(""),
                     password.unwrap_or(""),
                 )?;
+                self.verify_security_result()?;
                 Ok(false)
             }
             other => Err(LuminaError::Other(format!(
@@ -1159,5 +1160,48 @@ mod tests {
         client.decode_rectangle(0, 0, 4, 4, ENCODING_TIGHT).unwrap();
         assert_eq!(&client.framebuffer.data[0..4], &[0x80, 0x40, 0, 0xFF]);
         assert_eq!(&client.framebuffer.data[4..8], &[0x80, 0x40, 1, 0xFF]);
+    }
+
+    /// Runs security negotiation for macOS login against a loopback server
+    /// thread that implements the ARD server side and then sends `result`.
+    fn ard_negotiation(result: Vec<u8>) -> (Result<bool>, (String, String)) {
+        let (mut client, mut server_end) = loopback_client(4, 4);
+        let server = std::thread::spawn(move || {
+            let ard = crate::auth_ard::tests::TestServer::oakley();
+            send(&mut server_end, &[1, SECURITY_ARD]);
+            let mut selected = [0u8; 1];
+            server_end.read_exact(&mut selected).unwrap();
+            assert_eq!(selected[0], SECURITY_ARD);
+            send(&mut server_end, &ard.challenge());
+            let mut response = vec![0u8; ard.response_len()];
+            server_end.read_exact(&mut response).unwrap();
+            send(&mut server_end, &result);
+            ard.credentials(&response)
+        });
+        let outcome = client.negotiate_security(
+            Some("hunter2"),
+            Some("alice"),
+            VncAuthMode::MacosLogin,
+            false,
+            None,
+        );
+        (outcome, server.join().unwrap())
+    }
+
+    #[test]
+    fn ard_login_sends_credentials_and_reads_security_result() {
+        let (outcome, credentials) = ard_negotiation(vec![0, 0, 0, 0]);
+        assert!(!outcome.unwrap(), "no TLS upgrade");
+        assert_eq!(credentials, ("alice".to_string(), "hunter2".to_string()));
+    }
+
+    #[test]
+    fn ard_login_failure_reports_server_reason() {
+        let mut result = vec![0, 0, 0, 1, 0, 0, 0, 13];
+        result.extend_from_slice(b"wrong account");
+        let (outcome, credentials) = ard_negotiation(result);
+        let error = outcome.unwrap_err();
+        assert!(error.to_string().contains("wrong account"), "{error}");
+        assert_eq!(credentials, ("alice".to_string(), "hunter2".to_string()));
     }
 }

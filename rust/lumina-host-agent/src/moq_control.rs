@@ -1,16 +1,24 @@
 //! QUIC control-only session while video is published over MoQT.
 
 use std::sync::Arc;
+use std::time::Duration;
 
-use tracing::info;
+use lumina_core::error::LuminaError;
+use tracing::{info, warn};
 
 use crate::control;
 use crate::control_transport::QuicControl;
 use crate::power_action::DisconnectPowerAction;
 use crate::session_limits::SessionLimitPolicy;
 use crate::stream_runtime::StreamRuntimeConfig;
+use crate::trust_store::LiveTrustState;
 
 pub struct MoqControlSession {
+    /// Signs the viewer's bound handshake, as on direct sessions.
+    pub host_identity: Arc<lumina_transport::HostIdentity>,
+    pub live_trust: Arc<LiveTrustState>,
+    /// Taken only after the viewer authenticates.
+    pub viewer_slots: Arc<tokio::sync::Semaphore>,
     pub display_index: Arc<crate::display_selection::DisplaySelection>,
     pub stream_config: Arc<StreamRuntimeConfig>,
     pub on_disconnect: DisconnectPowerAction,
@@ -18,18 +26,27 @@ pub struct MoqControlSession {
     pub audio_rx: tokio::sync::broadcast::Receiver<lumina_encode::EncodedAudioFrame>,
     pub limits: SessionLimitPolicy,
     pub allow_power_actions: bool,
-    pub permissions: control::HostPermissions,
     pub host_policy: control::HostPermissions,
 }
 
 /// Viewer opened only the Lumina control bidi stream (MOQ video on relay).
-/// Session limits, input activity and permissions are enforced by the shared
-/// dispatcher exactly as for direct and relay viewers.
+///
+/// The control stream runs the same authenticated handshake as a direct
+/// session before anything else: the viewer proves a trusted credential, the
+/// channel switches to AEAD records, and only then does the session take a
+/// viewer slot. Permissions are the host policy intersected with the admitted
+/// grant's scopes, and the trust supervisor ends the session on revocation.
+/// `admission` is the pre-authentication budget slot, released once the
+/// viewer has authenticated.
 pub async fn stream_moq_control_only(
     connection: lumina_transport::quic::QuicConnection,
     session: MoqControlSession,
+    admission: Option<lumina_transport::source_budget::SourcePermit>,
 ) -> lumina_core::error::Result<()> {
     let MoqControlSession {
+        host_identity,
+        live_trust,
+        viewer_slots,
         display_index,
         stream_config,
         on_disconnect,
@@ -37,12 +54,59 @@ pub async fn stream_moq_control_only(
         audio_rx,
         limits,
         allow_power_actions,
-        permissions,
         host_policy,
     } = session;
     // The limit clocks start at connection admission, like direct sessions.
     let limits = limits.start_now();
-    let control_stream = connection.accept_control_stream().await?;
+    let mut control_stream =
+        tokio::time::timeout(Duration::from_secs(3), connection.accept_control_stream())
+            .await
+            .map_err(|_| LuminaError::Transport("timed out waiting for control stream".into()))??;
+    let host = lumina_transport::handshake::HostProof {
+        identity: &host_identity,
+        channel_binding: connection.handshake_channel_binding()?,
+    };
+    let authenticated = tokio::time::timeout(
+        Duration::from_secs(8),
+        crate::direct_session::authenticate_direct_control(
+            &mut control_stream,
+            Some(host),
+            &live_trust,
+        ),
+    )
+    .await
+    .map_err(|_| LuminaError::Transport("Authentication timed out".into()))?;
+    let admitted_grant = match authenticated {
+        Ok((_, grant)) => grant,
+        Err(error) => {
+            warn!("MOQ control viewer authentication failed: {error}");
+            if matches!(error, LuminaError::Auth(_)) {
+                connection.close_authentication_failed();
+            }
+            return Err(error);
+        }
+    };
+    drop(admission);
+    let _viewer_slot = viewer_slots.try_acquire_owned().map_err(|_| {
+        LuminaError::Transport("This computer is at its viewer limit. Try again shortly.".into())
+    })?;
+    let _trust_supervisor = crate::direct_session::spawn_trust_supervisor(
+        live_trust,
+        admitted_grant.clone(),
+        session_id.clone(),
+        connection.clone(),
+    );
+    let all = control::HostPermissions {
+        view: true,
+        input: true,
+        clipboard: true,
+        files: true,
+        app_launch: true,
+        theme: true,
+        system: true,
+        admin: true,
+    };
+    let permissions = control::effective_permissions(&host_policy, &admitted_grant.scopes, &all);
     info!(
         "MOQ control channel from {} (video on MoQT relay)",
         connection.remote_address()
@@ -113,15 +177,17 @@ mod limit_tests {
                 .unwrap(),
         );
         let (host, viewer) = (host.unwrap(), viewer.unwrap());
-        let (mut send, _recv) = viewer.open_bi().await.unwrap();
-        // Opening the control stream: a viewer notice the host ignores.
-        send.write_all(&ControlMessage::chat("moq viewer", false).encode())
-            .await
-            .unwrap();
         let (_audio, audio_rx) = tokio::sync::broadcast::channel(1);
+        let (live_trust, root) =
+            trust_with_viewer(&server, &format!("limits-{}", crate::next_session_id()));
         let host_session = tokio::spawn(stream_moq_control_only(
             host,
             MoqControlSession {
+                host_identity: Arc::new(
+                    lumina_transport::HostIdentity::new(server.identity()).unwrap(),
+                ),
+                live_trust,
+                viewer_slots: Arc::new(tokio::sync::Semaphore::new(1)),
                 display_index: Arc::new(crate::display_selection::DisplaySelection::new(0)),
                 stream_config: Arc::new(StreamRuntimeConfig::viewer(640, 360, 1000, 30)),
                 on_disconnect: DisconnectPowerAction::None,
@@ -129,10 +195,19 @@ mod limit_tests {
                 audio_rx,
                 limits,
                 allow_power_actions: false,
-                permissions: no_permissions(),
                 host_policy: no_permissions(),
             },
+            None,
         ));
+        let mut control = viewer_handshake(&viewer, &server, VIEWER_CREDENTIAL)
+            .await
+            .expect("a paired MoQ viewer authenticates");
+        assert!(control.crypto_enabled());
+        // An authenticated notice the host ignores (no permissions).
+        control
+            .send_message(&ControlMessage::chat("moq viewer", false))
+            .await
+            .unwrap();
         let closed = tokio::time::timeout(std::time::Duration::from_secs(4), viewer.closed())
             .await
             .expect("the configured limit must end the MoQ control session");
@@ -141,7 +216,137 @@ mod limit_tests {
             .expect("the MoQ session task unwinds after its limit")
             .unwrap()
             .expect("a limit close is an orderly session end");
+        let _ = std::fs::remove_dir_all(root);
         closed
+    }
+
+    const VIEWER_CREDENTIAL: &[u8] = b"moq-control-fixture-credential";
+
+    fn trust_with_viewer(
+        server: &QuicServer,
+        name: &str,
+    ) -> (Arc<LiveTrustState>, std::path::PathBuf) {
+        let root =
+            std::env::temp_dir().join(format!("lumina-moq-control-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut store = crate::trust_store::DeviceTrustStore::load_or_migrate(
+            root.join("trust.json"),
+            server.identity().cert().as_ref(),
+            None,
+        )
+        .unwrap();
+        store
+            .enroll(
+                "moq-viewer",
+                "MoQ viewer",
+                std::str::from_utf8(VIEWER_CREDENTIAL).unwrap(),
+                &["view".into()],
+            )
+            .unwrap();
+        (Arc::new(LiveTrustState::new(store, None)), root)
+    }
+
+    /// The viewer side of the bound handshake on a raw quinn connection.
+    async fn viewer_handshake(
+        viewer: &quinn::Connection,
+        server: &QuicServer,
+        credential: &[u8],
+    ) -> lumina_core::error::Result<lumina_transport::quic::ControlStream> {
+        let (send, recv) = viewer.open_bi().await.unwrap();
+        let mut control = lumina_transport::quic::ControlStream::new(send, recv);
+        let mut binding = [0u8; 32];
+        viewer
+            .export_keying_material(
+                &mut binding,
+                lumina_transport::quic::HANDSHAKE_EXPORTER_LABEL,
+                b"",
+            )
+            .unwrap();
+        let pin = lumina_transport::HostPin::new(server.identity().cert().to_vec()).unwrap();
+        lumina_transport::handshake::client_handshake_io_bound(
+            &mut control,
+            credential,
+            lumina_transport::handshake::ViewerExpectation {
+                host_pin: &pin,
+                channel_binding: binding,
+            },
+        )
+        .await?;
+        Ok(control)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn moq_control_session_requires_an_authenticated_paired_viewer() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let server = QuicServer::new(QuicConfig {
+            bind_addr: "127.0.0.1:0".parse().unwrap(),
+            ..QuicConfig::default()
+        })
+        .unwrap();
+        let mut endpoint = quinn::Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
+        endpoint.set_default_client_config(
+            tls::client_config_from_cert_with_transport(
+                &server.identity().cert(),
+                tls::transport_config(false, 30_000),
+            )
+            .unwrap(),
+        );
+        let (live_trust, root) = trust_with_viewer(&server, "unpaired");
+        let slots = Arc::new(tokio::sync::Semaphore::new(1));
+        for attempt in ["plaintext", "wrong credential"] {
+            let (host, viewer) = tokio::join!(
+                server.accept(),
+                endpoint
+                    .connect(server.local_addr().unwrap(), "lumina.local")
+                    .unwrap(),
+            );
+            let (host, viewer) = (host.unwrap(), viewer.unwrap());
+            let (_audio, audio_rx) = tokio::sync::broadcast::channel(1);
+            let host_session = tokio::spawn(stream_moq_control_only(
+                host,
+                MoqControlSession {
+                    host_identity: Arc::new(
+                        lumina_transport::HostIdentity::new(server.identity()).unwrap(),
+                    ),
+                    live_trust: live_trust.clone(),
+                    viewer_slots: slots.clone(),
+                    display_index: Arc::new(crate::display_selection::DisplaySelection::new(0)),
+                    stream_config: Arc::new(StreamRuntimeConfig::viewer(640, 360, 1000, 30)),
+                    on_disconnect: DisconnectPowerAction::None,
+                    session_id: format!("moq-unpaired-{}", crate::next_session_id()),
+                    audio_rx,
+                    limits: SessionLimitPolicy {
+                        max_session_millis: None,
+                        idle_timeout_millis: None,
+                    },
+                    allow_power_actions: false,
+                    host_policy: no_permissions(),
+                },
+                None,
+            ));
+            if attempt == "plaintext" {
+                // The old MoQ viewer: control traffic without a handshake.
+                let (mut send, _recv) = viewer.open_bi().await.unwrap();
+                send.write_all(&ControlMessage::input("unauthenticated").encode())
+                    .await
+                    .unwrap();
+            } else {
+                assert!(viewer_handshake(&viewer, &server, b"not-the-pairing")
+                    .await
+                    .is_err());
+            }
+            let result = tokio::time::timeout(std::time::Duration::from_secs(5), host_session)
+                .await
+                .expect("an unauthenticated MoQ viewer is refused promptly")
+                .unwrap();
+            assert!(result.is_err(), "{attempt} must not reach the control loop");
+            assert_eq!(
+                slots.available_permits(),
+                1,
+                "an unauthenticated MoQ viewer never holds a viewer slot"
+            );
+        }
+        let _ = std::fs::remove_dir_all(root);
     }
 
     fn assert_limit_close(error: quinn::ConnectionError) {

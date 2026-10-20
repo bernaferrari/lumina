@@ -118,6 +118,7 @@ pub(crate) fn connect_moq_viewer_for(session: SessionLease) -> Result<(), Lumina
     // salt rides on every encrypted packet, so the Decryptor cannot exist
     // before the first packet arrives. Insert a keying stage that owns the
     // decryptor and forwards plaintext to the pumps.
+    let handshake_credential = moq_credential.clone();
     let (packet_tx, packet_rx) = if moq_credential.is_empty() {
         (subscriber_tx, subscriber_rx)
     } else {
@@ -161,6 +162,15 @@ pub(crate) fn connect_moq_viewer_for(session: SessionLease) -> Result<(), Lumina
     let mut control_stream = runtime
         .block_on(quic_connection.open_control_stream())
         .map_err(|_| LuminaFfiError::ConnectionFailed)?;
+    // The control stream authenticates exactly like a direct session before
+    // any control traffic: the host requires it.
+    let host_pin = lumina_transport::HostPin::new(cert.as_ref().to_vec())?;
+    runtime.block_on(lumina_transport::client_handshake_pinned(
+        &mut control_stream,
+        &quic_connection,
+        &handshake_credential,
+        &host_pin,
+    ))?;
 
     let stream_config = StreamConfigPayload {
         max_width: negotiated_caps.max_width,

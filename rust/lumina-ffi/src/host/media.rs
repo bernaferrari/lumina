@@ -58,6 +58,7 @@ pub fn configure_host_video(
 }
 
 /// Immutable descriptor published only after the application's encoder starts.
+#[cfg(feature = "webrtc")]
 pub(crate) fn host_video_readiness(
 ) -> Result<(VideoCodec, lumina_core::control::StreamConfigPayload), LuminaFfiError> {
     let state = HOST.lock();
@@ -80,6 +81,7 @@ pub(crate) fn host_video_readiness(
 }
 
 /// Apply only the immutable authority that negotiated this capture profile.
+#[cfg(feature = "webrtc")]
 pub(crate) fn host_apply_granted_stream_config(
     grant: &HostGrantSnapshot,
     profile: &lumina_core::control::StreamConfigPayload,

@@ -774,6 +774,24 @@ impl FolderSession {
                     total_bytes: header.total_bytes,
                 };
                 manifest.validate().map_err(|_| Failure::InvalidManifest)?;
+                // The same per-file and per-connection budgets as single uploads;
+                // each child file is enforced again while it streams.
+                let largest = manifest
+                    .entries
+                    .iter()
+                    .map(|entry| entry.size)
+                    .max()
+                    .unwrap_or(0);
+                if !files
+                    .incoming
+                    .admit_declared_upload(manifest.total_bytes, largest)
+                {
+                    tracing::warn!(
+                        "folder upload of {} bytes refused: over the upload limits",
+                        manifest.total_bytes
+                    );
+                    return Err(Failure::WriteFailed);
+                }
                 let anchor = lumina_core::file_browser::home_directory()
                     .ok_or(Failure::DestinationUnavailable)?;
                 let root = destination.join(&manifest.root_name);

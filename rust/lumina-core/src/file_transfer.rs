@@ -1,8 +1,17 @@
 #[cfg(unix)]
 mod catalog;
 mod committed;
+#[cfg(test)]
+mod limit_tests;
+mod limits;
 #[cfg(unix)]
 pub use catalog::{ReceivedFileCatalog, ReceivedFileCatalogEntry};
+pub use limits::{
+    host_upload_limits, is_capacity_error, set_host_upload_limits, DiskSpace, FreeSpaceProbe,
+    UploadLimits, DEFAULT_MAX_UPLOAD_FILE_BYTES, DEFAULT_MAX_UPLOAD_SESSION_BYTES,
+    FREE_SPACE_RECHECK_BYTES, FREE_SPACE_RESERVE_PERCENT, MAX_FREE_SPACE_RESERVE_BYTES,
+    MIN_FREE_SPACE_RESERVE_BYTES,
+};
 #[cfg(unix)]
 mod private;
 mod receiver;
@@ -14,7 +23,7 @@ pub use receiver::FileTransferReceiver;
 use std::sync::Arc;
 
 use std::collections::HashMap;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::LazyLock;
@@ -34,7 +43,33 @@ struct ActiveTransfer {
     /// Contiguous bytes accepted by write_all + flush. Repeated or skipped
     /// offsets cannot inflate this count or create holes in a received file.
     written_bytes: u64,
+    /// Bytes accepted since free space was last probed.
+    unchecked_bytes: u64,
     accepted_digest: AcceptedFileDigest,
+}
+
+impl ActiveTransfer {
+    fn new(
+        file_name: String,
+        total_bytes: u64,
+        path: PathBuf,
+        file: File,
+        destination: AuthenticDestination,
+    ) -> Self {
+        Self {
+            file_name,
+            total_bytes,
+            path,
+            file,
+            destination,
+            written_bytes: 0,
+            unchecked_bytes: 0,
+            accepted_digest: AcceptedFileDigest::new(),
+        }
+    }
+    fn remaining(&self) -> u64 {
+        self.total_bytes.saturating_sub(self.written_bytes)
+    }
 }
 
 /// Digest only successfully accepted contiguous bytes, never declared sizes or paths.
@@ -71,6 +106,10 @@ static ACTIVE_TRANSFERS: LazyLock<Mutex<IncomingFileTransfers>> =
 pub struct IncomingFileTransfers {
     transfers: HashMap<String, ActiveTransfer>,
     cleanup_paths: Vec<ActiveTransfer>,
+    limits: UploadLimits,
+    /// Every byte accepted on this connection, including partial files that
+    /// were removed later.
+    accepted_bytes: u64,
 }
 
 impl Drop for IncomingFileTransfers {
@@ -86,17 +125,77 @@ impl Drop for IncomingFileTransfers {
 }
 
 /// Configure where received files are written (viewer downloads and host uploads).
+/// Directories this creates are `0700` on Unix; existing ones keep their mode.
 pub fn set_incoming_directory(path: impl AsRef<Path>) -> Result<()> {
     let path = path.as_ref().to_path_buf();
-    fs::create_dir_all(&path)?;
+    create_private_dir_all(&path)?;
     *INCOMING_DIR.lock() = path;
+    Ok(())
+}
+
+/// For a directory Lumina owns outright (the host's `~/.lumina/incoming`):
+/// like [`set_incoming_directory`], and on Unix an existing directory owned by
+/// this user is tightened to `0700`, together with its `.lumina` parent.
+pub fn set_private_incoming_directory(path: impl AsRef<Path>) -> Result<()> {
+    let path = path.as_ref();
+    set_incoming_directory(path)?;
+    #[cfg(unix)]
+    {
+        tighten_owned_directory(path)?;
+        if let Some(parent) = path
+            .parent()
+            .filter(|parent| parent.file_name().is_some_and(|name| name == ".lumina"))
+        {
+            tighten_owned_directory(parent)?;
+        }
+    }
     Ok(())
 }
 
 pub fn incoming_directory() -> Result<PathBuf> {
     let dir = INCOMING_DIR.lock().clone();
-    fs::create_dir_all(&dir)?;
+    create_private_dir_all(&dir)?;
     Ok(dir)
+}
+
+/// `create_dir_all`, but every directory it creates is `0700` on Unix.
+fn create_private_dir_all(path: &Path) -> std::io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(path)
+}
+
+/// Remove group and other permissions from a real directory owned by this
+/// user. The directory is opened without following symlinks and changed
+/// through that descriptor; somebody else's directory is left alone.
+#[cfg(unix)]
+fn tighten_owned_directory(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    // Resolve the ancestors (macOS temp and home paths may pass through
+    // symlinks such as /var), but never follow the directory itself.
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+        return Ok(());
+    };
+    let parent = if parent.as_os_str().is_empty() {
+        std::env::current_dir()?
+    } else {
+        parent.canonicalize()?
+    };
+    let directory = crate::folder_transfer::open_anchor(&parent.join(name))?;
+    let metadata = directory.metadata()?;
+    if metadata.uid() != rustix::process::geteuid().as_raw() || metadata.mode() & 0o077 == 0 {
+        return Ok(());
+    }
+    rustix::fs::fchmod(
+        &directory,
+        rustix::fs::Mode::from_raw_mode((metadata.mode() & 0o700) as rustix::fs::RawMode),
+    )?;
+    Ok(())
 }
 
 pub fn register_incoming_transfer(start: &FileStartPayload) -> Result<PathBuf> {
@@ -104,6 +203,58 @@ pub fn register_incoming_transfer(start: &FileStartPayload) -> Result<PathBuf> {
 }
 
 impl IncomingFileTransfers {
+    pub fn with_limits(limits: UploadLimits) -> Self {
+        Self {
+            transfers: HashMap::new(),
+            cleanup_paths: Vec::new(),
+            limits,
+            accepted_bytes: 0,
+        }
+    }
+    pub fn limits(&self) -> &UploadLimits {
+        &self.limits
+    }
+    /// Bytes this connection already accepted plus what its active transfers
+    /// may still write.
+    fn committed_to_session(&self) -> u64 {
+        self.accepted_bytes
+            .saturating_add(self.in_flight_remaining())
+    }
+    fn in_flight_remaining(&self) -> u64 {
+        self.transfers
+            .values()
+            .fold(0, |sum, transfer| sum.saturating_add(transfer.remaining()))
+    }
+    /// Check a declared size against the budgets before anything is created.
+    pub fn admit_declared(&self, declared: u64) -> Result<()> {
+        self.limits
+            .admit_declared(declared, self.committed_to_session())
+            .map_err(LuminaError::Io)
+    }
+    /// Check that `bytes` more fit this connection's session budget.
+    pub fn admit_session_bytes(&self, bytes: u64) -> Result<()> {
+        if self.committed_to_session().saturating_add(bytes) > self.limits.max_session_bytes {
+            return Err(LuminaError::Io(limits::session_exceeded(
+                self.limits.max_session_bytes,
+            )));
+        }
+        Ok(())
+    }
+    /// Probe free space for a newly created destination; remove it if refused.
+    fn admit_space(
+        &self,
+        file: &File,
+        destination: &AuthenticDestination,
+        total: u64,
+    ) -> Result<()> {
+        let needed = total.saturating_add(self.in_flight_remaining());
+        if let Err(error) = self.limits.ensure_space(file, needed) {
+            tracing::warn!("upload refused: {error}");
+            let _ = destination.remove_owned();
+            return Err(LuminaError::Io(error));
+        }
+        Ok(())
+    }
     pub fn register(&mut self, start: &FileStartPayload) -> Result<PathBuf> {
         self.register_to(start, None)
     }
@@ -118,6 +269,10 @@ impl IncomingFileTransfers {
                 Ok(()) => false,
                 Err(error) => error.kind() != std::io::ErrorKind::NotFound,
             });
+        if let Err(error) = self.admit_declared(start.total_bytes) {
+            tracing::warn!("upload refused: {error}");
+            return Err(error);
+        }
         let custom_dir = destination_dir.is_some();
         let dir = match destination_dir {
             Some(path) => {
@@ -141,8 +296,7 @@ impl IncomingFileTransfers {
 
         // Admit the ID before opening anything: a second start must not replace
         // the open file belonging to a transfer already in progress.
-        let transfers = &mut self.transfers;
-        if transfers.contains_key(&start.transfer_id) {
+        if self.transfers.contains_key(&start.transfer_id) {
             return Err(LuminaError::Transport(
                 "transfer already in progress".into(),
             ));
@@ -151,27 +305,50 @@ impl IncomingFileTransfers {
         let path = canonical_dir.join(&unique_name);
         // Exclusive creation refuses existing files and symlinks atomically. Never
         // truncate a chosen destination or follow its symlink before validating it.
-        let mut options = OpenOptions::new();
-        options.create_new(true).write(true).read(true);
+        // The folder was resolved before this point, so an ancestor swapped for a
+        // symlink in between must not redirect the create: on Unix the directory
+        // is opened component by component with O_NOFOLLOW and the file is created
+        // (and later removed) relative to that held descriptor.
         #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let file = options.open(&path)?;
-        let destination = AuthenticDestination::capture(path.clone(), &file)?;
+        let (file, destination) = {
+            let _ = custom_dir;
+            let directory = Arc::new(crate::folder_transfer::open_anchor(&canonical_dir)?);
+            let file = create_exclusive_at(&directory, &unique_name)?;
+            match AuthenticDestination::capture_held(
+                directory.clone(),
+                canonical_dir.clone(),
+                unique_name.clone(),
+                &file,
+            ) {
+                Ok(destination) => (file, destination),
+                Err(error) => {
+                    let _ = rustix::fs::unlinkat(
+                        directory.as_ref(),
+                        unique_name.as_str(),
+                        rustix::fs::AtFlags::empty(),
+                    );
+                    return Err(LuminaError::Io(error));
+                }
+            }
+        };
+        #[cfg(not(unix))]
+        let (file, destination) = {
+            let _ = custom_dir;
+            let file = create_exclusive(&path)?;
+            let destination = AuthenticDestination::capture(path.clone(), &file)?;
+            (file, destination)
+        };
+        self.admit_space(&file, &destination, start.total_bytes)?;
 
-        transfers.insert(
+        self.transfers.insert(
             start.transfer_id.clone(),
-            ActiveTransfer {
-                file_name: unique_name,
-                total_bytes: start.total_bytes,
-                path: path.clone(),
+            ActiveTransfer::new(
+                unique_name,
+                start.total_bytes,
+                path.clone(),
                 file,
                 destination,
-                written_bytes: 0,
-                accepted_digest: AcceptedFileDigest::new(),
-            },
+            ),
         );
         Ok(path)
     }
@@ -188,6 +365,10 @@ impl IncomingFileTransfers {
                 "transfer already in progress".into(),
             ));
         }
+        if let Err(error) = self.admit_declared(start.total_bytes) {
+            tracing::warn!("folder upload entry refused: {error}");
+            return Err(error);
+        }
         let child = directory.create()?;
         let path = directory.path.join(child.name());
         let destination = AuthenticDestination::capture_private(
@@ -196,24 +377,23 @@ impl IncomingFileTransfers {
             child.file(),
         )?;
         let (file, _) = child.into_parts();
+        self.admit_space(&file, &destination, start.total_bytes)?;
         self.transfers.insert(
             start.transfer_id.clone(),
-            ActiveTransfer {
-                file_name: sanitize_file_name(&start.file_name),
-                total_bytes: start.total_bytes,
-                path: path.clone(),
+            ActiveTransfer::new(
+                sanitize_file_name(&start.file_name),
+                start.total_bytes,
+                path.clone(),
                 file,
                 destination,
-                written_bytes: 0,
-                accepted_digest: AcceptedFileDigest::new(),
-            },
+            ),
         );
         Ok(path)
     }
 
     pub fn write(&mut self, transfer_id: &str, offset: u64, data: &[u8]) -> Result<u64> {
-        let transfers = &mut self.transfers;
-        let transfer = transfers
+        let transfer = self
+            .transfers
             .get_mut(transfer_id)
             .ok_or_else(|| LuminaError::Transport(format!("unknown transfer {transfer_id}")))?;
 
@@ -240,6 +420,34 @@ impl IncomingFileTransfers {
             )));
         }
 
+        // Budgets count the bytes actually accepted, not the declared size.
+        if end > self.limits.max_file_bytes {
+            return Err(LuminaError::Io(std::io::Error::new(
+                std::io::ErrorKind::FileTooLarge,
+                format!(
+                    "file exceeds the {} byte upload limit",
+                    self.limits.max_file_bytes
+                ),
+            )));
+        }
+        if self.accepted_bytes.saturating_add(chunk_len) > self.limits.max_session_bytes {
+            return Err(LuminaError::Io(limits::session_exceeded(
+                self.limits.max_session_bytes,
+            )));
+        }
+        // Another writer may fill the disk while this file streams: probe again
+        // before the reserve could be used up.
+        if transfer.unchecked_bytes.saturating_add(chunk_len) >= self.limits.recheck_bytes {
+            if let Err(error) = self
+                .limits
+                .ensure_space(&transfer.file, transfer.remaining())
+            {
+                tracing::warn!("upload aborted: {error}");
+                return Err(LuminaError::Io(error));
+            }
+            transfer.unchecked_bytes = 0;
+        }
+
         transfer.file.seek(SeekFrom::Start(offset))?;
         let write_result = transfer
             .file
@@ -252,6 +460,8 @@ impl IncomingFileTransfers {
         // Only a successful write_all+flush counts toward the durable total.
         transfer.accepted_digest.update(data);
         transfer.written_bytes = end;
+        transfer.unchecked_bytes = transfer.unchecked_bytes.saturating_add(chunk_len);
+        self.accepted_bytes = self.accepted_bytes.saturating_add(chunk_len);
         Ok(end)
     }
 
@@ -349,6 +559,41 @@ impl IncomingFileTransfers {
         )
         .ok()
     }
+}
+
+/// Exclusive creation refuses an existing file or symlink at the leaf.
+#[cfg(not(unix))]
+fn create_exclusive(path: &Path) -> std::io::Result<File> {
+    fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .read(true)
+        .open(path)
+}
+
+/// Create `name` exclusively inside the already-resolved `directory` without
+/// following a symlink anywhere on the way. Every component is opened with
+/// `O_NOFOLLOW | O_DIRECTORY` from `/` (as downloads do), and the leaf is
+/// created relative to the final directory descriptor, so swapping any
+/// ancestor for a symlink after resolution fails instead of redirecting.
+#[cfg(all(unix, test))]
+fn create_exclusive_in(directory: &Path, name: &str) -> std::io::Result<File> {
+    let parent = crate::folder_transfer::open_anchor(directory)?;
+    create_exclusive_at(&parent, name)
+}
+
+/// `openat(O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600)` relative to a held
+/// directory descriptor.
+#[cfg(unix)]
+fn create_exclusive_at(directory: &File, name: &str) -> std::io::Result<File> {
+    use rustix::fs::{openat, Mode, OFlags};
+    let file = openat(
+        directory,
+        name,
+        OFlags::CREATE | OFlags::EXCL | OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::from_raw_mode(0o600),
+    )?;
+    Ok(File::from(file))
 }
 
 pub fn register_incoming_transfer_to(
@@ -478,6 +723,7 @@ pub(crate) fn sanitize_file_name(name: &str) -> String {
     leaf.char_indices()
         .map(|(index, ch)| {
             if ch.is_control()
+                || is_invisible_format_char(ch)
                 || matches!(ch, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
                 || (ch == ' ' && index >= trailing_spaces)
             {
@@ -487,6 +733,25 @@ pub(crate) fn sanitize_file_name(name: &str) -> String {
             }
         })
         .collect()
+}
+
+/// Bidirectional overrides, embeddings and isolates can make
+/// `invoice\u{202E}fdp.exe` display as `invoiceexe.pdf`; zero-width and other
+/// invisible format characters make two different names look identical.
+fn is_invisible_format_char(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{00AD}'                      // soft hyphen
+            | '\u{061C}'                // Arabic letter mark
+            | '\u{180E}'                // Mongolian vowel separator
+            | '\u{200B}'..='\u{200F}'   // zero-width space/non-joiner/joiner, LRM, RLM
+            | '\u{202A}'..='\u{202E}'   // bidi embeddings and overrides
+            | '\u{2060}'..='\u{2064}'   // word joiner, invisible operators
+            | '\u{2066}'..='\u{2069}'   // bidi isolates
+            | '\u{206A}'..='\u{206F}'   // deprecated format controls
+            | '\u{FEFF}'                // zero-width no-break space / BOM
+            | '\u{FFF9}'..='\u{FFFB}' // interlinear annotation
+    )
 }
 
 fn sanitize_transfer_id(name: &str) -> String {
@@ -559,6 +824,110 @@ mod tests {
         assert_eq!(sanitize_file_name("bad<name>?:*.txt"), "bad_name____.txt");
         assert_eq!(sanitize_file_name("control\0.txt"), "control_.txt");
         assert_eq!(sanitize_file_name(""), "received.bin");
+    }
+
+    #[test]
+    fn bidi_controls_and_invisible_format_characters_are_replaced() {
+        // U+202E makes this display as "invoiceexe.pdf".
+        assert_eq!(
+            sanitize_file_name("invoice\u{202E}fdp.exe"),
+            "invoice_fdp.exe"
+        );
+        for invisible in [
+            '\u{200B}', '\u{200C}', '\u{200D}', '\u{200E}', '\u{200F}', '\u{202A}', '\u{202B}',
+            '\u{202C}', '\u{202D}', '\u{202E}', '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}',
+            '\u{061C}', '\u{FEFF}', '\u{2060}', '\u{00AD}',
+        ] {
+            let name = format!("a{invisible}b.txt");
+            assert_eq!(
+                sanitize_file_name(&name),
+                "a_b.txt",
+                "U+{:04X}",
+                invisible as u32
+            );
+        }
+        // Visible scripts written right to left are kept as they are.
+        assert_eq!(sanitize_file_name("تقرير.pdf"), "تقرير.pdf");
+        assert_eq!(sanitize_file_name("דוח.pdf"), "דוח.pdf");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn private_incoming_directory_is_created_and_tightened_to_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let _guard = TEST_GUARD.lock().unwrap_or_else(|error| error.into_inner());
+        let previous = INCOMING_DIR.lock().clone();
+        let root = scratch_incoming_dir();
+        let _cleanup = RemoveOnDrop(root.clone());
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+
+        // Fresh: every directory Lumina creates is 0700.
+        let fresh = root.join("fresh/.lumina/incoming");
+        set_private_incoming_directory(&fresh).unwrap();
+        assert_eq!(mode(&fresh), 0o700);
+        assert_eq!(mode(fresh.parent().unwrap()), 0o700);
+        assert_eq!(mode(&root.join("fresh")), 0o700);
+
+        // Existing and too open: tightened, together with its `.lumina` parent.
+        let existing = root.join("old/.lumina/incoming");
+        fs::create_dir_all(&existing).unwrap();
+        fs::set_permissions(&existing, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(
+            existing.parent().unwrap(),
+            fs::Permissions::from_mode(0o775),
+        )
+        .unwrap();
+        fs::set_permissions(root.join("old"), fs::Permissions::from_mode(0o755)).unwrap();
+        set_private_incoming_directory(&existing).unwrap();
+        assert_eq!(mode(&existing), 0o700);
+        assert_eq!(mode(existing.parent().unwrap()), 0o700);
+        assert_eq!(
+            mode(&root.join("old")),
+            0o755,
+            "unrelated parents are left alone"
+        );
+
+        // A plain incoming directory (a viewer's chosen folder) keeps its mode.
+        let chosen = root.join("Downloads");
+        fs::create_dir_all(&chosen).unwrap();
+        fs::set_permissions(&chosen, fs::Permissions::from_mode(0o755)).unwrap();
+        set_incoming_directory(&chosen).unwrap();
+        assert_eq!(mode(&chosen), 0o755);
+        let _ = set_incoming_directory(&previous);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn partial_removal_is_relative_to_the_held_directory_not_its_path() {
+        let root = scratch_incoming_dir();
+        fs::create_dir_all(root.join("inbox")).unwrap();
+        fs::create_dir_all(root.join("elsewhere")).unwrap();
+        let root = root.canonicalize().unwrap();
+        let _cleanup = RemoveOnDrop(root.clone());
+        let mut transfers = IncomingFileTransfers::default();
+        let start = start_payload("held", "report.txt", 8);
+        let created = transfers
+            .register_to(&start, Some(&root.join("inbox")))
+            .unwrap();
+        transfers.write("held", 0, b"part").unwrap();
+
+        // The destination folder is swapped for a symlink to a folder holding
+        // a different file under the same name.
+        fs::rename(root.join("inbox"), root.join("moved")).unwrap();
+        std::os::unix::fs::symlink(root.join("elsewhere"), root.join("inbox")).unwrap();
+        fs::write(root.join("elsewhere/report.txt"), b"foreign").unwrap();
+        assert_eq!(created, root.join("inbox/report.txt"));
+
+        transfers.cancel("held").unwrap();
+        assert_eq!(
+            fs::read(root.join("elsewhere/report.txt")).unwrap(),
+            b"foreign",
+            "cleanup must not follow the swapped path"
+        );
+        assert!(
+            !root.join("moved/report.txt").exists(),
+            "the owned partial file is removed where it really is"
+        );
     }
 
     #[test]
@@ -659,6 +1028,46 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         assert!(result.is_err(), "a destination symlink must be refused");
         assert_eq!(original.unwrap(), b"keep original content");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn upload_creation_refuses_an_ancestor_swapped_for_a_symlink() {
+        let root = scratch_incoming_dir();
+        fs::create_dir_all(root.join("home/Documents/inbox")).unwrap();
+        fs::create_dir_all(root.join("elsewhere/inbox")).unwrap();
+        let root = root.canonicalize().unwrap();
+        let _cleanup = RemoveOnDrop(root.clone());
+        // The destination as the upload policy resolved it.
+        let resolved = root.join("home/Documents/inbox");
+        drop(create_exclusive_in(&resolved, "before.txt").unwrap());
+        assert!(resolved.join("before.txt").is_file());
+
+        // A local process swaps a component after resolution, before creation.
+        fs::rename(root.join("home/Documents"), root.join("home/moved")).unwrap();
+        std::os::unix::fs::symlink(root.join("elsewhere"), root.join("home/Documents")).unwrap();
+        let error = create_exclusive_in(&resolved, "after.txt").unwrap_err();
+        assert_ne!(error.kind(), std::io::ErrorKind::AlreadyExists, "{error}");
+        assert!(!root.join("elsewhere/inbox/after.txt").exists());
+        assert!(!root.join("home/moved/inbox/after.txt").exists());
+
+        // The final directory itself swapped for a symlink is refused as well.
+        fs::remove_file(root.join("home/Documents")).unwrap();
+        fs::rename(root.join("home/moved"), root.join("home/Documents")).unwrap();
+        fs::rename(&resolved, root.join("home/Documents/old-inbox")).unwrap();
+        std::os::unix::fs::symlink(root.join("elsewhere/inbox"), &resolved).unwrap();
+        assert!(create_exclusive_in(&resolved, "after.txt").is_err());
+        assert!(!root.join("elsewhere/inbox/after.txt").exists());
+    }
+
+    #[cfg(unix)]
+    struct RemoveOnDrop(PathBuf);
+
+    #[cfg(unix)]
+    impl Drop for RemoveOnDrop {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
     }
 
     #[test]

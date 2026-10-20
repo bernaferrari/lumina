@@ -11,9 +11,9 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use lumina_core::control::{
-    AccessAskPayload, AccessDecisionPayload, AccessNoncePayload, AccessRequestPayload,
-    AccessRevealPayload, ControlMessage, ACCESS_EXCHANGE_MAX_BYTES, MSG_ACCESS_ASK,
-    MSG_ACCESS_DECISION, MSG_ACCESS_HOST_NONCE, MSG_ACCESS_REQUEST, MSG_ACCESS_REVEAL,
+    AccessAskPayload, AccessDecisionPayload, AccessNoncePayload, AccessRevealPayload,
+    ControlMessage, ACCESS_EXCHANGE_MAX_BYTES, MSG_ACCESS_ASK, MSG_ACCESS_DECISION,
+    MSG_ACCESS_HOST_NONCE, MSG_ACCESS_REQUEST, MSG_ACCESS_REVEAL,
 };
 use lumina_core::error::{LuminaError, Result};
 use lumina_crypto::access_sas::{
@@ -215,8 +215,8 @@ impl ExchangeFailure {
 /// to send back: legacy requests and other versions are told to update, never asked.
 pub fn parse_ask(message: &ControlMessage) -> std::result::Result<ParsedAsk, &'static str> {
     if message.kind == MSG_ACCESS_REQUEST {
-        // Pre-commitment clients would show a code an attacker can grind. Don't ask.
-        let _ = serde_json::from_slice::<AccessRequestPayload>(&message.payload);
+        // Pre-commitment clients would show a code an attacker can grind. Don't
+        // ask, and don't parse a payload whose content cannot change the answer.
         return Err(
             "Update Lumina on this device to ask this computer. Older versions can't show the security code it needs.",
         );

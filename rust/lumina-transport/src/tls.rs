@@ -319,7 +319,7 @@ struct TrustedCertVerifier {
 /// rustls via the `ring` feature). Built once and reused for every handshake.
 /// Mirrors `lumina-rdp` / `lumina-vnc` TOFU verifiers — never accept signatures
 /// unconditionally.
-static SIGNATURE_ALGS: LazyLock<WebPkiSupportedAlgorithms> =
+pub(crate) static SIGNATURE_ALGS: LazyLock<WebPkiSupportedAlgorithms> =
     LazyLock::new(|| rustls::crypto::ring::default_provider().signature_verification_algorithms);
 
 impl ServerCertVerifier for TrustedCertVerifier {

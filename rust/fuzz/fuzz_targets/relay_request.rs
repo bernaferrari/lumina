@@ -49,6 +49,7 @@ const ROUTES: &[(&str, &str)] = &[
     ("GET", "/v1/webrtc/ice"),
     ("POST", "/v1/auth/magic-link/request"),
     ("GET", "/v1/auth/sso/config"),
+    ("POST", "/v1/auth/sso/nonce"),
     ("POST", "/v1/auth/sso/verify"),
     ("GET", "/v1/auth/sso/callback"),
     ("GET", "/v1/api/devices"),

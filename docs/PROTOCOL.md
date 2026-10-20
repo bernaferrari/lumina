@@ -18,7 +18,7 @@ Byte order is little-endian unless stated otherwise. `||` is concatenation.
 
 | Role | Implementation | Listener / transport | Endpoint authority |
 | --- | --- | --- | --- |
-| Dedicated host | `rust/lumina-host-agent` (`main.rs`, `stream_to_client`) | QUIC, default `0.0.0.0:4433` (`QuicConfig::default`, `rust/lumina-transport/src/quic.rs`); optional relay WebRTC (`relay_host.rs`) | Per-device credentials in the sealed trust store (`trust_store.rs`) |
+| Dedicated host | `rust/lumina-host-agent` (`direct_session.rs`, `stream_to_client`) | QUIC, default `0.0.0.0:4433` (`QuicConfig::default`, `rust/lumina-transport/src/quic.rs`); optional relay WebRTC (`relay_host.rs`) | Per-device credentials in the sealed trust store (`trust_store.rs`) |
 | Embedded host (inside the apps) | `rust/lumina-ffi/src/host.rs`, `host/listener.rs`, `host/grants.rs` | QUIC; relay WebRTC | One owner invitation grant at a time (`HostGrantSnapshot`) |
 | Browser host | `app/web/src/host.js` | Relay WebRTC only | One in-memory invitation credential (`createInvitation`) |
 | Native viewer | `rust/lumina-ffi/src/session_api.rs`, `webrtc_transport.rs`, `access_api.rs`; Kotlin in `shared/` | QUIC (pinned) or relay WebRTC | Credential from a local pairing |
@@ -35,11 +35,16 @@ Two independent layers protect a native direct session:
 1. **TLS 1.3 over QUIC** with a pinned self-signed host certificate. TLS
    authenticates the host to the viewer. There is no TLS client authentication.
 2. **An inner authenticated key exchange** on the control stream that proves both
-   sides know the per-device credential, followed by an inner ChaCha20-Poly1305
-   record layer for control and video.
+   sides know the per-device credential and, for a viewer that holds a pin, binds
+   the outer TLS channel and proves the host holds its pinned certificate's key
+   (handshake version 3), followed by an inner ChaCha20-Poly1305 record layer for
+   control and video.
 
-Relay WebRTC sessions have only layer 2: DTLS fingerprints travel through the relay
-and are not checked against any pin (see [section 10](#10-relay)).
+Relay WebRTC sessions run over DTLS instead of the pinned TLS layer. Their DTLS
+fingerprints travel through the relay, so the version 3 handshake binds both of
+them and the host signs it with its pinned certificate's key: a viewer that holds
+a pin authenticates the host on relay sessions as on direct ones (see
+[section 5](#5-authenticated-session-handshake) and [section 10](#10-relay)).
 
 ## 2. Identities and certificate pinning
 
@@ -67,6 +72,10 @@ and are not checked against any pin (see [section 10](#10-relay)).
 - Kotlin keeps the pin from the invitation: the DER (v1 invitation) or the 32-byte
   fingerprint (v2) (`ParsedPairing.pin`,
   `shared/connectivity/src/commonMain/kotlin/com/lumina/connectivity/pairing/PairingImportCoordinator.kt`).
+- The version 3 handshake checks the host against the same pin with the same rule
+  (`HostPin`, `rust/lumina-transport/src/host_identity.rs`), on QUIC and on relay
+  WebRTC. The host signs with the private key of the certificate its QUIC listener
+  serves (`HostIdentity`).
 
 ### Viewer identity
 
@@ -74,7 +83,7 @@ Viewers have no asymmetric identity. A viewer is a `device_id` plus a symmetric
 credential stored by the host:
 
 - Dedicated host credential: `generate_device_credential` returns `b64(X25519
-  public key of a fresh random secret)`, a 44-character string (`main.rs`). The
+  public key of a fresh random secret)`, a 44-character string (`pairing_cli.rs`). The
   credential bytes used in the handshake are the UTF-8 bytes of that string.
 - Embedded host credential: 64 lowercase hex characters of 32 random bytes
   (`random_hex`, `host/grants.rs`).
@@ -87,7 +96,7 @@ All formats carry the credential in clear. They are private files or QR codes.
 
 ### 3.1 Compact direct invitation (`lumina://pair`, "v2")
 
-Written by `export_pairing_profile` (`main.rs`) when no relay routing id is set:
+Written by `export_pairing_profile` (`pairing_cli.rs`) when no relay routing id is set:
 
 ```text
 lumina://pair?n=<host name>&a=<host:port>&f=<b64url(SHA-256(cert DER))>&c=<credential>&d=<device id>&p=<comma-separated scopes>
@@ -100,15 +109,15 @@ Exported scopes are `view`, `input`, `clipboard`, `file_transfer`, plus `app_lau
 
 | Check | Host (`pairing_validation::verify`) | Kotlin (`PairingImportParser.parseCompact`) |
 | --- | --- | --- |
-| Duplicate keys | Rejected | Last value wins (`associate`) |
+| Duplicate keys | Rejected | Rejected, with an import error naming the field |
 | Query length | Not bounded | At most 2048 characters |
 | `f` | Must equal this host's fingerprint | Regex `[A-Za-z0-9_-]{43}`, 32 bytes |
-| `c` | Must equal the stored credential of an `Active` record | 1..512 characters, no control characters |
-| `d` | Must exist in the store | Defaults to `legacy` when absent |
-| `p` | Must equal the stored scope list exactly | At most `DeviceTrustPermission.entries.size` (9) scopes, each mapped by `DeviceTrustPermission.fromScope` (host names, with `system` to `SYSTEM_ACTIONS` and `admin` to `ADMINISTRATION`); defaults to `view` |
+| `c` | Must equal the stored credential of an `Active` record | 1..512 characters after trimming, no control characters |
+| `d` | Must exist in the store; `legacy` and `anonymous` are never enrolled | Required; missing, empty, `legacy` or `anonymous` is an import error; at most 128 characters after trimming, no control characters |
+| `p` | Required; must equal the stored scope list exactly (enrolment allows 1..16 entries, names unchecked) | At most 16 entries (`MAX_PAIRING_SCOPES`, like `MAX_SCOPES`); each mapped by `DeviceTrustPermission.fromScope` (host names, `system` to `SYSTEM_ACTIONS`, `admin` to `ADMINISTRATION`, older enum spellings) plus the host's `files` and `file_access` aliases; unknown names grant nothing, like `permissions_for_scopes`; at least one recognised scope; missing or empty defaults to `view` |
 | Default port | n/a | 4433 |
 
-`--check-pairing <file>` runs the host-side check (`main.rs`).
+`--check-pairing <file>` runs the host-side check (`pairing_cli.rs`).
 
 ### 3.2 Profile invitation (`lumina://host?data=`, "v1")
 
@@ -119,7 +128,10 @@ Written when a relay routing id is present: `lumina://host?data=` followed by
 `validate_pairing_relay`), `relayRoutingPassword`. Kotlin also accepts an optional
 `expiresAtEpochMs` and rejects an expired invitation. Kotlin limits: link 16384
 characters, `data` 12000 characters, JSON 9000 bytes, certificate DER 64..16384 bytes
-(`PairingImportParser.parse`).
+(`PairingImportParser.parse`). Kotlin requires `deviceId` (missing, empty, `legacy`
+or `anonymous` is an import error), applies the same scope rules as 3.1, and rejects
+control characters in `credential`. A repeated JSON key keeps its last value in both
+the host (`serde_json::Value`) and Kotlin.
 
 ### 3.3 Embedded owner invitation
 
@@ -132,8 +144,16 @@ characters, `data` 12000 characters, JSON 9000 bytes, certificate DER 64..16384 
   (`revoke_grant_locked`).
 - The host enforces a monotonic `Instant` deadline (`host_grant_is_current`).
   `expiresAtEpochMs` is advisory for the receiving UI.
-- The grant is **reusable** until it expires. Each newly authenticated viewer
-  replaces the current one (`"viewer replaced"`, `host/listener.rs`).
+- The grant is **reusable** until it expires, for **one viewer at a time**. A newly
+  authenticated viewer replaces the current one only if that viewer has closed or
+  has received no traffic for 4 s (`REPLACEMENT_LIVENESS_WINDOW`, twice the
+  keep-alive interval), so another holder of the invitation cannot take over a
+  connected viewer while the owner can still reconnect after a network drop.
+  Otherwise the new viewer is refused before any video stream opens
+  (`wait_for_viewer_place`, `host/listener.rs`).
+- Connection setup runs beside the accept loop, at most 4 at once
+  (`MAX_CONCURRENT_SETUPS`); later connections are refused until a slot frees, so
+  a stalled peer delays no one.
 
 ### 3.4 Browser screen invitation
 
@@ -181,7 +201,10 @@ V: on grant, pins the recorded certificate, stores the credential, reconnects no
 ```
 
 All four messages are plaintext control frames protected only by the first-contact
-TLS session. The inner handshake has not run.
+TLS session. The inner handshake has not run. They belong to the pre-authentication
+phase of the control channel ([section 7.1](#71-control-framing)): before
+authentication only these kinds and `MSG_HANDSHAKE` are read or written, each at
+most 16 KiB.
 
 ### Code derivation
 
@@ -219,7 +242,7 @@ themselves, so a connection yields at most one code.
 | Condition | Host behaviour |
 | --- | --- |
 | Feature not configured | `MSG_ACCESS_DECISION` refusal |
-| Legacy kind 56 `MSG_ACCESS_REQUEST` | Refused with an update message; nothing is shown (`parse_ask`) |
+| Legacy kind 56 `MSG_ACCESS_REQUEST` | Refused with an update message without parsing its payload; nothing is shown (`parse_ask`) |
 | Version not 1, payload over 1024 bytes, name over 64 characters, bad hex, all-zero commitment | Refused (`parse_ask`) |
 | Commitment already seen in the last 10 min | Refused (`REMEMBERED_COMMITMENTS` = 256, `COMMITMENT_MEMORY` = 10 min) |
 | Reveal is not kind 60, too large or unreadable | `ExchangeFailure::Malformed`; refusal |
@@ -278,29 +301,70 @@ in `app/web/src/native-handshake.js`.
 
 Each handshake message is one control frame of kind `MSG_HANDSHAKE` (18) whose
 payload is JSON. Before the handshake, QUIC carries plaintext LMNC frames
-([section 7.1](#71-control-framing)).
+([section 7.1](#71-control-framing)). Handshake payloads are read in the
+pre-authentication phase (at most 16 KiB) and parsed under the shared JSON budget
+(`parse_bounded_json`).
 
 | Order | Sender | JSON |
 | --- | --- | --- |
-| 1 | viewer | `ClientHello {version: 2, pubkey: b64(32), random: b64(32)}` |
-| 2 | host | `ServerHello {version: 2, pubkey: b64(32), random: b64(32)}` |
+| 1 | viewer | `ClientHello {version: 2 or 3, pubkey: b64(32), random: b64(32)}` |
+| 2 | host | `ServerHello {version: the viewer's, pubkey: b64(32), random: b64(32)}` |
 | 3 | viewer | `AuthProof {proof: b64(32)}` (client proof) |
-| 4 | host | `AuthProof {proof: b64(32)}` (server proof), only after the client proof verifies |
+| 4 | host | version 2: `AuthProof {proof}`; version 3: `AuthProof {proof, certificate: b64(DER), signature_scheme: u16, signature: b64}`. Sent only after the client proof verifies |
 
-`HANDSHAKE_VERSION = 2`, `HANDSHAKE_RANDOM_LEN = 32`. Any other version fails with an
-update-required error. Both sides use fresh ephemeral X25519 key pairs
+`HANDSHAKE_VERSION = 2` (unbound) and `HANDSHAKE_VERSION_BOUND = 3` (bound),
+`HANDSHAKE_RANDOM_LEN = 32`. Both sides use fresh ephemeral X25519 key pairs
 (`KeyPair::generate`, x25519-dalek `StaticSecret`).
+
+Version selection (`client_handshake_inner`, `server_handshake_inner`,
+`rust/lumina-transport/src/handshake.rs`):
+
+- A viewer that holds a host pin always sends version 3 and requires a version 3
+  reply carrying the pinned certificate and a valid signature. It never falls back
+  to version 2. The native viewer pins on direct QUIC
+  (`client_handshake_pinned`), relay WebRTC (`client_handshake_webrtc_pinned`) and
+  the MoQ control stream.
+- A viewer without a pin sends version 2: a browser-screen pairing (its host is a
+  web page) and the browser viewer (`app/web/src/native-handshake.js`).
+- Hosts answer both versions in kind. The dedicated host, the embedded host and
+  their relay paths always have an identity; a host without one refuses version 3
+  with `NegotiationFailed`. Any other version fails with an update-required error.
+- A host that predates version 3 drops a version 3 hello. The viewer reports a
+  retryable transport error that names the likely cause. Hosts must be updated
+  before viewers.
 
 ### Key schedule
 
 ```text
-transcript = 0x02 || client_pub(32) || client_random(32) || 0x02 || server_pub(32) || server_random(32)   (130 bytes)
+transcript_v2 = 0x02 || client_pub(32) || client_random(32) || 0x02 || server_pub(32) || server_random(32)   (130 bytes)
+transcript_v3 = 0x03 || client_pub(32) || client_random(32) || 0x03 || server_pub(32) || server_random(32)
+                || channel(32) || SHA-256(host certificate DER)(32)                                          (194 bytes)
 dh         = X25519(own_secret, peer_pub); rejected unless was_contributory()
 PRK        = HKDF-Extract(salt = dh, IKM = credential)                      // HMAC-SHA256(dh, credential)
 K(label)   = HKDF-Expand(PRK, info = label || transcript, L = 32)
 K_auth     = K("lumina-v1/auth")
 proof_role = HMAC-SHA256(K_auth, transcript || role)    role = "client" | "server"
+
+channel (QUIC)   = TLS-Exporter(label "EXPORTER-Lumina-handshake-v3", context "" (empty), 32 bytes)
+channel (WebRTC) = SHA-256(field("Lumina DTLS binding v1") || field(F(offer SDP)) || field(F(answer SDP)))
+F(sdp)           = the a=fingerprint: values of that description, trimmed, lowercased,
+                   sorted, deduplicated and joined with "\n"
+host_signature   = Sign(host certificate key, "Lumina handshake v3 host signature\0" || transcript_v3)
 ```
+
+Each side computes the channel binding and the certificate hash from its own
+view: the host from its connection and its own certificate, the viewer from its
+connection and its pin (a 32-byte pin is the hash; otherwise the hash of the
+pinned DER). On WebRTC the viewer's offer and the host's answer are the
+descriptions each side sent and received; the DTLS stack checks each peer's
+certificate against the fingerprint in the remote description, so the binding
+covers the real DTLS endpoints (`dtls_channel_binding`,
+`rust/lumina-transport/src/webrtc.rs`). The viewer checks that the certificate in
+message 4 matches its pin and verifies the signature with the certificate's
+public key, restricted to ECDSA P-256 SHA-256, ECDSA P-384 SHA-384 and Ed25519
+(`HostPin::verify`, `rust/lumina-transport/src/host_identity.rs`). The host signs
+only after the client proof verified, so an unauthenticated peer never obtains a
+signature.
 
 `SessionSecret::derive` (`keys.rs`) rejects a low-order peer key (all-zero shared
 secret).
@@ -310,32 +374,42 @@ secret).
 | `lumina-v1/ctrl/c2s` | `LABEL_CTRL_C2S` | viewer-to-host control records |
 | `lumina-v1/ctrl/s2c` | `LABEL_CTRL_S2C` | host-to-viewer control records |
 | `lumina-v1/video/s2c` | `LABEL_VIDEO_S2C` | host-to-viewer video records |
-| `lumina-v1/audio/s2c` | `LABEL_AUDIO_S2C` | defined; not used by production code |
-| `lumina-v1/audio/c2s` | `LABEL_AUDIO_C2S` | defined; not used by production code |
 | `lumina-v1/auth` | `LABEL_AUTH` | proof key |
+
+Audio has no label of its own: audio frames are control records under the
+control keys.
 
 Proof verification uses `ring::hmac::verify` (constant time). The host tries each
 active credential in turn (at most 256, `server_handshake_inner`) and accepts the
 first whose derived client proof verifies. It does not say which candidate failed.
 On success it returns the matching `credential_id`, which `authenticate_direct_control`
-(`main.rs`) maps back to the admitted grant. The grant is re-read and checked again
+(`direct_session.rs`) maps back to the admitted grant. The grant is re-read and checked again
 before session intent.
 
 Control AEAD keys are installed after message 4 is sent (host) or verified (viewer).
 Message 4 itself is plaintext. WebRTC installs control keys once only.
 
-### What the transcript does not bind
+### What the transcript binds
 
-The transcript does not include the TLS or DTLS channel, the host certificate, the
-`device_id`, ALPN or the session intent. Binding the endpoints relies on the TLS pin
-(direct QUIC) or on knowledge of the credential alone (relay WebRTC).
+Version 3 binds the outer channel (the TLS exporter, which covers the TLS session
+and its ALPN, or both DTLS fingerprints), the host certificate the viewer pinned,
+and through the credential in HKDF-Extract the viewer's pairing. A relay that
+splices two channels gives the sides different transcripts and no proof verifies;
+a credential holder without the pinned key cannot produce the host signature. The
+transcript does not include the `device_id` (the host identifies the device by
+the credential that verifies) or the session intent, which follows under the
+derived control keys.
+
+Version 2 binds none of these. On direct QUIC the TLS pin still authenticates the
+host; on relay WebRTC a version 2 peer authenticates the host by the credential
+alone (see [Known gaps](#known-gaps-and-open-questions)).
 
 ### Timeouts
 
 | Step | Value | Where |
 | --- | --- | --- |
 | TLS handshake on the host | 5 s; at most 64 in flight, 8 per source; stateless Retry first | `QuicServer::accept`, `MAX_PENDING_HANDSHAKES`, `MAX_HANDSHAKES_PER_SOURCE`, `quic.rs` |
-| Host waits for the viewer's control stream | 3 s | `stream_to_client`, `main.rs` |
+| Host waits for the viewer's control stream | 3 s | `stream_to_client`, `direct_session.rs` |
 | Host waits for the first control message | 3 s | same |
 | Host waits for `ClientHello` | 3 s | `server_handshake_inner` |
 | Whole handshake, each side | 10 s (`HANDSHAKE_TIMEOUT`) | `rust/lumina-transport/src/handshake.rs` |
@@ -401,13 +475,24 @@ Transport framing:
 | QUIC bi-stream (`ControlStream`, `quic.rs`) | the raw control frame | `u32 LE record length || record`; record length at most 4 MiB + 29 |
 | WebRTC data channel `lumina-control` (`webrtc.rs`) | one control frame per message | one record per message; at most 64 KiB (`MAX_SCTP_MESSAGE_SIZE`) |
 
+- The two phases have separate kind spaces (`ControlPhase`,
+  `rust/lumina-core/src/control.rs`). Before authentication only `MSG_HANDSHAKE`
+  (18) and the ask-to-connect kinds 56 to 60 exist, at most 16 KiB
+  (`MAX_PRE_AUTH_PAYLOAD_BYTES`), checked from the frame header before the payload
+  is buffered. After authentication kinds 18, 59 and 60 are refused, and 56, 57
+  and 58 carry their authenticated meanings. The phase is the control channel's
+  crypto state, and both rules apply when reading and when writing, on QUIC
+  (`recv_control_message`, `write_control_record`) and WebRTC (`recv_control`,
+  `send_control`). A frame is therefore never read under the other phase's meaning.
 - Payload JSON is parsed with depth 64, 65536 nodes and 4096 items per collection
-  (`MAX_JSON_DEPTH`, `MAX_JSON_NODES`, `MAX_JSON_COLLECTION_ITEMS`), including input.
-  Handshake payloads go straight to `serde_json` without that budget. Access
-  exchange payloads are capped at 1024 bytes before parsing.
+  (`MAX_JSON_DEPTH`, `MAX_JSON_NODES`, `MAX_JSON_COLLECTION_ITEMS`), including input
+  and handshake messages. Access exchange payloads are capped at 1024 bytes before
+  parsing.
 - QUIC writes have a 3 s deadline (`CONTROL_WRITE_TIMEOUT`). A partial write resets
   the stream. One writer task serializes all sends so nonces leave in order
-  (`split_sender`); queue capacity 64. WebRTC `send_control` has no deadline.
+  (`split_sender`); queue capacity 64. WebRTC `send_control` has the same 3 s
+  deadline (`CONTROL_WRITE_TIMEOUT`, `webrtc.rs`); a stalled write retires the
+  connection.
 - Host audio uses a separate drop-oldest queue of 32 frames (`DEMOTED_QUEUE_CAPACITY`)
   with a 3 s write bound (`AUDIO_WRITE_TIMEOUT`).
 - `companion_deflate_v1`: a `MSG_COMPANION_RESPONSE` of at least 32 KiB may be sent
@@ -432,7 +517,7 @@ kind it does not know.
 | 5 / 6 | `MSG_LIST_DISPLAYS` / `MSG_DISPLAY_LIST` | request / reply | `view` |
 | 7 | `MSG_SELECT_DISPLAY` | viewer to host | `view` and control lease |
 | 8 / 9 | `MSG_COLLAB_CURSOR` / `MSG_COLLAB_PARTICIPANT` | both | none (echoed) |
-| 10 | `MSG_AUDIO_FRAME` | both | **none** for viewer-to-host playback |
+| 10 | `MSG_AUDIO_FRAME` | both | `input` for viewer-to-host playback, dropped otherwise; the embedded host never plays viewer audio |
 | 11 | `MSG_VIEWER_VIDEO` | viewer to host | none (logged only) |
 | 12 | `MSG_STREAM_CONFIG` | viewer to host | `view`, lease unless viewer-owned |
 | 13 | `MSG_INPUT` | viewer to host | `input` and control lease |
@@ -443,11 +528,11 @@ kind it does not know.
 | 20 | `MSG_CHAT` | both | none (size logged) |
 | 21 | `MSG_WHITEBOARD` | both | none (logged) |
 | 22 | `MSG_SWITCH_SIDES` | both | not handled by the dedicated host; `input` on the embedded host |
-| 23 | `MSG_SET_SCROLL_DIR` | viewer to host | control lease only |
+| 23 | `MSG_SET_SCROLL_DIR` | viewer to host | `input` and control lease |
 | 24 | `MSG_VIEWER_WAITING` | reserved | nothing emits it |
 | 25 / 26 | `MSG_PERMISSION_REQUEST` / `MSG_PERMISSION_RESPONSE` | | not dispatched |
 | 30 / 31 | `MSG_VPN_START` / `MSG_VPN_STOP` | viewer to host | `admin`, `--enable-vpn`, QUIC only |
-| 40 | `MSG_SESSION_TRANSFER` | viewer to host | none (written to the audit log) |
+| 40 | `MSG_SESSION_TRANSFER` | viewer to host | `view`; validated (`SessionTransferPayload::validate`), then written to the audit log |
 | 41 / 42 | `MSG_TRANSFER_ACCEPT` / `MSG_TRANSFER_DECLINE` | | not dispatched |
 | 48 / 49 | `MSG_SESSION_OPEN` / `MSG_SESSION_OPEN_ACK` | | after authentication |
 | 50 / 51 | `MSG_COMPANION_REQUEST` / `MSG_COMPANION_RESPONSE` | | per action policy and lease |
@@ -455,18 +540,24 @@ kind it does not know.
 | 53 | `MSG_REQUEST_KEYFRAME` | viewer to host | `view`, empty payload |
 | 54 | `MSG_REMOTE_CURSOR` | host to viewer | feature `remote_cursor` |
 | 55 | `MSG_COMPANION_RESPONSE_DEFLATE` | host to viewer | feature `companion_deflate_v1` |
-| 56 | `MSG_ACCESS_REQUEST` (legacy) | viewer to host | **before** authentication; always refused |
-| 56 | `MSG_FILE_CANCEL` (`control/file_status.rs`) | both | **after** authentication |
-| 57 | `MSG_ACCESS_DECISION` | host to viewer | before authentication |
-| 57 | `MSG_FOLDER_REQUEST` (`control/folder_status.rs`, Unix) | viewer to host | after authentication, `files` |
-| 58 | `MSG_ACCESS_ASK` | viewer to host | before authentication |
-| 58 | `MSG_FOLDER_RESPONSE` (`control/folder_status.rs`, Unix) | host to viewer | after authentication |
-| 59 | `MSG_ACCESS_HOST_NONCE` | host to viewer | before authentication |
-| 60 | `MSG_ACCESS_REVEAL` | viewer to host | before authentication |
+| 56 | `MSG_ACCESS_REQUEST` (legacy) | viewer to host | pre-authentication phase only; always refused, payload not parsed |
+| 56 | `MSG_FILE_CANCEL` (`control/file_status.rs`) | both | authenticated phase only |
+| 57 | `MSG_ACCESS_DECISION` | host to viewer | pre-authentication phase only |
+| 57 | `MSG_FOLDER_REQUEST` (`control/folder_status.rs`, Unix) | viewer to host | authenticated phase only, `files` |
+| 58 | `MSG_ACCESS_ASK` | viewer to host | pre-authentication phase only |
+| 58 | `MSG_FOLDER_RESPONSE` (`control/folder_status.rs`, Unix) | host to viewer | authenticated phase only |
+| 59 | `MSG_ACCESS_HOST_NONCE` | host to viewer | pre-authentication phase only |
+| 60 | `MSG_ACCESS_REVEAL` | viewer to host | pre-authentication phase only |
 | 100 | `MSG_POWER_ACTION` | viewer to host | `admin`, `--allow-power-actions`, confirmation |
 
-Kinds 56, 57 and 58 have two meanings, separated only by the authentication phase
-(see [Known gaps](#known-gaps-and-open-questions)).
+Kinds 56, 57 and 58 have one meaning per phase. Every receiver and sender
+enforces the phase of each frame ([section 7.1](#71-control-framing)), so no
+dispatcher sees a frame of the other phase.
+
+`MSG_SESSION_TRANSFER` payloads are at most 8 KiB (`SESSION_TRANSFER_MAX_BYTES`):
+a transfer id of `[A-Za-z0-9._-]`, at most 256 bytes; device names of at most 128
+characters without control, bidi or invisible format characters; a note of at most
+1024 characters.
 
 Companion requests (`rust/lumina-core/src/companion.rs`) are at most 4096 bytes
 (`COMPANION_MAX_REQUEST_BYTES`). Mutations are deduplicated per session by request id
@@ -492,7 +583,7 @@ is also the AEAD associated data (`authenticated_header`):
 The encrypted flag is set before sealing. The receiver requires it and at least 29
 payload bytes (`decrypt_video_packet`, `rust/lumina-crypto/src/session.rs`). The key is
 `K("lumina-v1/video/s2c")` with one `Encryptor` per session, created once in
-`stream_to_client` (`main.rs`) and in the embedded host session (`host/listener.rs`).
+`stream_to_client` (`direct_session.rs`) and in the embedded host session (`host/listener.rs`).
 A video write that blocks for 10 s resets the stream (`VIDEO_WRITE_TIMEOUT`, `quic.rs`).
 
 Delivery modes:
@@ -538,7 +629,9 @@ host-side cooldown.
   It is used by tests and fuzzing, not by the host's parser.
 - Audio is JSON `MSG_AUDIO_FRAME` (10) on the control channel, so it uses the control
   keys. Host to viewer: Opus 48 kHz stereo, 20 ms frames (`lumina-encode/src/audio.rs`).
-  No datagrams are used for input or audio.
+  The dedicated host plays viewer audio only for sessions with `input`
+  (`handle_control_message`, `rust/lumina-host-agent/src/control.rs`). No datagrams
+  are used for input or audio.
 
 ### 7.5 TCP tunnels
 
@@ -549,12 +642,22 @@ stream re-checks the live grant (`tunnel_open_permitted`). Each tunnel is a
 viewer-opened QUIC bi-stream with header
 `0x54 || u16 BE host length (1..255) || host UTF-8 || u16 BE port`, then raw bytes
 (`rust/lumina-core/src/tunnel.rs`, `run_tunnel_acceptor` in `quic.rs`). Tunnels are
-protected by QUIC TLS only, with no inner AEAD. The target is not restricted.
+protected by QUIC TLS only, with no inner AEAD.
+
+Each stream runs in its own task (`TunnelLimits`): the header must arrive within
+5 s, resolving and dialing take at most 10 s, and at most 16 tunnels are open per
+connection, counting streams still sending their header. The target is checked
+after name resolution, against every resolved address: without `--tunnel-allow`
+only this host's loopback (`127.0.0.0/8`, `::1`, IPv4-mapped loopback) is
+reachable; each `--tunnel-allow` entry (an address or CIDR range with an optional
+port, for example `10.0.0.0/8`, `192.168.1.5:22`, `[fd00::/8]:443`) adds a range
+(`TunnelPolicy`, `rust/lumina-host-agent/src/tunnel_policy.rs`). Refused streams
+are stopped and reset with `TUNNEL_REFUSED` (`0x4c555401`).
 
 ### 7.6 MoQ
 
 The dedicated host accepts `--moq-relay` only in anonymous loopback development
-(`anonymous_development_allowed`, `main.rs`), and then publishes with an empty
+(`anonymous_development_allowed`, `pairing_cli.rs`), and then publishes with an empty
 credential, so video is unencrypted. The apps ignore a stored MoQ preference unless
 developer mode is on (`TransportPreference.availableIn`,
 `shared/domain/src/commonMain/kotlin/com/lumina/domain/model/TransportPreference.kt`;
@@ -569,9 +672,10 @@ payload = "LMS1" || session_salt(32) || nonce || ciphertext || tag
 (`salted_password_video_key`, `moq_salt_prefix`, `rust/lumina-crypto/src/keys.rs`.)
 The receiver drops unsalted payloads and uses unordered decryption without replay
 protection (`rust/lumina-ffi/src/moq_transport.rs`). There is no forward secrecy and
-no password stretching. MoQ control-only sessions (`moq_control.rs`) run without the
-inner handshake, with the host's own permissions, and take a viewer slot before any
-authentication.
+no password stretching. MoQ control-only sessions (`moq_control.rs`) run the same
+bound handshake as a direct session on their control stream before any other
+traffic, take a viewer slot only afterwards, are served with the host policy
+intersected with the admitted grant's scopes, and are supervised for revocation.
 
 ## 8. Authorization
 
@@ -582,7 +686,7 @@ Device scopes map to host permissions in `permissions_for_scopes`
 permissions are `host flags AND device scopes AND availability`
 (`effective_permissions`), computed once at admission.
 
-Revocation is enforced by `run_trust_supervisor` (`main.rs`). Every 1 s
+Revocation is enforced by `run_trust_supervisor` (`direct_session.rs`). Every 1 s
 (`TRUST_CHECK_INTERVAL`) it re-reads the trust store. It closes the connection with
 `AUTHENTICATION_CLOSE_CODE` when the admitted grant's credential, scopes or status
 changes, or when the store has not been read successfully for 5 s
@@ -615,15 +719,17 @@ bind without `--require-pairing` and with an empty store
 | Writes | Write `<path>.tmp` (`0600`, `create_new`), fsync, rename; directory `0700`; all reads and writes hold an exclusive lock on `<path>.lock` (`lock_store`) |
 | Failure | A store whose key is missing or wrong is reported and left untouched, never reset |
 | Recovery | If the primary file is missing, a valid same-host `.tmp` is promoted; a present but corrupt primary fails closed (`read_state_with_recovery_locked`) |
-| Migration | `lumina-trust:v2:` (no AAD, sibling `.key`) and plaintext JSON are read once, rewritten as v3, and the v2 key file is deleted (`retire_legacy_key`). The reserved `legacy` and `anonymous` ids never authenticate (`resolve_active`) |
+| Migration | `lumina-trust:v2:` (no AAD, sibling `.key`) and plaintext JSON are read once, rewritten as v3, and the v2 key file is deleted (`retire_legacy_key`), only while the store has no revision anchor. The reserved `legacy` and `anonymous` ids never authenticate (`resolve_active`) |
+| Rollback | Every committed write records its `revision` as the store's anchor next to the wrapping key: the Keychain or Secret Service entry `anchor-<hex of the first 16 bytes of SHA-256(absolute store path)>`, or `<that name>.anchor` in the key directory, holding `LTA1 \|\| u64 LE revision \|\| zeros` (`store_anchor`, `rust/lumina-host-agent/src/trust_key.rs`). The running host also keeps the highest revision it has read. A store with a lower revision, or a v2 or plaintext store once an anchor exists, is refused and left untouched. A store written before anchors existed is anchored on its first read; a store created where an anchored one was removed starts above the anchor (`enforce_revision_anchor`, `next_fresh_revision`) |
 | Limits | 256 records, id and name 128 bytes, credential 4096 bytes (`MAX_RECORDS`, `MAX_ID_LEN`, `MAX_NAME_LEN`, `MAX_CREDENTIAL_LEN`) |
 
 The host also refuses remote file access to its identity directory, trust store and
 side files, trust-key directory, sharing state, relay credentials, pairing exports
 and audit log (`private_paths::protect_host_path`,
 `rust/lumina-host-agent/src/private_paths.rs`). Credentials are stored for
-comparison, not hashed. There is no rollback protection: `revision` is not anchored
-anywhere.
+comparison, not hashed. Rollback protection is as strong as the key store that
+holds the anchor: a process that can write both the store and its key location can
+still lower the anchor (see [Non-goals](#non-goals)).
 
 ### 9.2 Client credential vault
 
@@ -643,10 +749,10 @@ wrapping; iOS this-device-only Keychain (see [SECURITY.md](SECURITY.md)).
 Lumina's own log statements are meant to omit credentials, tokens, pairing links and
 remote free text; trust records have redacting `Debug` implementations
 (`TrustedDevice`, `TrustedCredential`). Secrets are printed only on explicit request
-to stdout. See "Logs and diagnostics" in [SECURITY.md](SECURITY.md). One remaining
-exception: `MSG_SESSION_TRANSFER` (no scope required) writes the viewer-chosen device
-names and transfer id to the audit log (`audit::record_session_transfer`); its
-free-text note is recorded only as `has_message`.
+to stdout. See "Logs and diagnostics" in [SECURITY.md](SECURITY.md).
+`MSG_SESSION_TRANSFER` needs `view`; its validated device names and transfer id are
+written to the audit log (`audit::record_session_transfer`), and its free-text note
+only as `has_message`.
 
 ## 10. Relay
 
@@ -661,18 +767,45 @@ are in [PAIRED_RELAY_PROTOCOL.md](PAIRED_RELAY_PROTOCOL.md). Verified properties
   under `RELAY_STATE_KEY` or a `0600` sidecar key (`store.rs`). Support codes are
   stored in plaintext.
 - The relay sees the routing password, all tokens, SDP (including DTLS fingerprints),
-  ICE candidates and addresses. **DTLS fingerprints are not authenticated** by
-  anything the endpoints check: the native viewer ignores the host certificate on
-  relay sessions (`let _ = cert_path` in `webrtc_connect_viewer_for`,
-  `rust/lumina-ffi/src/webrtc_transport.rs`).
-- Confidentiality and integrity rest on the inner handshake
-  ([section 5](#5-authenticated-session-handshake)) with the local pairing credential.
-  The viewer refuses an empty credential (`AuthFailed`). The str0m backend has no
-  inner handshake and fails closed.
+  ICE candidates and addresses. A native viewer that holds a pin runs the version 3
+  handshake ([section 5](#5-authenticated-session-handshake)): it binds both DTLS
+  fingerprints as signalled and checks the host's signature against its pinned
+  certificate (`webrtc_connect_viewer_for`, `rust/lumina-ffi/src/webrtc_transport.rs`;
+  `client_handshake_webrtc_pinned`). A relay that substitutes a fingerprint to sit
+  in the middle breaks every proof, and a holder of the pairing credential without
+  the host's key cannot impersonate the host. A pin file that cannot be read fails
+  closed; only a pairing without a host identity (a browser screen, empty path) runs
+  version 2.
+- Confidentiality and integrity rest on the inner handshake with the local pairing
+  credential. The viewer refuses an empty credential (`AuthFailed`).
+- Every session has two bearer tokens: a viewer token, returned to whoever opened
+  the session (connect, support-connect, API create, queue promotion, accepted
+  handoff), and a host token, returned only by the device-authenticated
+  `GET /v1/devices/pending` as `sessionToken` (`session_host_tokens`,
+  `sessions.host_token`). `POST /v1/webrtc/signal` takes the side from the token:
+  only the viewer writes `offer`, only the host writes `answer`
+  (`403 signal_role_forbidden`), each at most once (an identical re-post is
+  accepted, otherwise `409 signal_already_set`); ICE entries are stamped `viewer` or
+  `host` from the token. There is no renegotiation path. Only the viewer token may
+  transfer a session (`webrtc_routes.rs`, `session_routes.rs`).
 - The host polls `GET /v1/devices/pending` every 2 s (backing off to 60 s). Each
-  envelope is at most 256 KiB and 128 sessions, with at most 8 connecting at once
+  envelope is at most 256 KiB; the host serves the first 128 sessions of a longer
+  list and logs the overflow once, with at most 8 connecting at once
   (`MAX_PENDING_RESPONSE_BYTES`, `MAX_PENDING_SESSIONS`, `MAX_CONNECTING_SESSIONS`,
-  `relay_host.rs`). The host never calls `/v1/devices/heartbeat`.
+  `relay_host.rs`). The relay keeps at most 32 open sessions per device
+  (`MAX_SESSIONS_PER_DEVICE`, `429 device_session_cap`). A session has at most one
+  pending handoff, and a handoff's session cannot be handed on before it is
+  accepted (`409 transfer_pending`). The host never calls `/v1/devices/heartbeat`.
+- `?rotate_password=true` on `/v1/devices/connect` requires the device owner token
+  (`Authorization: Bearer`); otherwise `403 rotation_requires_owner`.
+- Support codes live 600 s, at most 4 per device. A failed redemption counts against
+  the source's `RATE_MAX_AUTH_FAILURES` and a relay-wide budget of 60 per minute
+  (`429 support_code_throttled`), both checked before the code is looked up.
+- `POST /v1/auth/sso/verify` requires a nonce from `POST /v1/auth/sso/nonce` (single
+  use, 600 s) that matches the ID token's `nonce` claim.
+- Every relay map that can grow is bounded by size and age (sessions and their
+  per-session maps, signals, viewer queues, promoted viewers, pending transfers,
+  SSO states, tokens and nonces); see the limits below.
 
 Relay request limits (`rust/lumina-relay/src/routes.rs`, `rate_limit.rs`, `state.rs`):
 
@@ -680,16 +813,21 @@ Relay request limits (`rust/lumina-relay/src/routes.rs`, `rate_limit.rs`, `state
 | --- | --- |
 | `MAX_REQUEST_BODY_BYTES` | 128 KiB |
 | `MAX_IN_FLIGHT_REQUESTS` / `ADMISSION_QUEUE_TIMEOUT` / `REQUEST_TIMEOUT` | 256 / 1 s / 15 s |
-| `MAX_BUCKETS` / `GLOBAL_BUDGET` | 65536 / 12000 per 60 s |
-| `RATE_MAX_DEFAULT` / `RATE_MAX_CONNECT` / `RATE_MAX_SIGNAL` / `RATE_MAX_AUTH_FAILURES` | 60 / 8 / 600 / 30 per 60 s, per IPv4 address or IPv6 /64 |
+| `MAX_BUCKETS` / `GLOBAL_BUDGET` | 65536 / 12000 per 60 s; above `GLOBAL_CONTENDED_AT` (6000) a source (IPv4 /32, IPv6 /64 and its /48) is held to `GLOBAL_FAIR_SHARE` (93), so exhausting the budget needs at least 65 sources |
+| `RATE_MAX_DEFAULT` / `RATE_MAX_CONNECT` / `RATE_MAX_SIGNAL` / `RATE_MAX_AUTH_FAILURES` | 60 / 8 / 600 / 30 per 60 s, per IPv4 address or IPv6 /64 (auth failures include failed support-code redemptions) |
 | `RATE_MAX_REGISTER` | 10 per 600 s |
-| `SUPPORT_CODE_TTL_SEC` | 3600 s; redemption is single use |
+| `SUPPORT_CODE_TTL_SEC` / `MAX_LIVE_SUPPORT_CODES_PER_DEVICE` / `GLOBAL_SUPPORT_FAILURE_BUDGET` | 600 s, single use / 4 / 60 failures per 60 s relay-wide |
+| `MAX_SESSIONS_PER_DEVICE` / `MAX_OPEN_SESSIONS` | 32 / 65536 |
+| `MAX_PENDING_TRANSFERS` / `PENDING_TRANSFER_TTL_SEC` | 1024 / 600 s (or until the handoff's session is evicted) |
+| `QUEUED_VIEWER_IDLE_TTL_SEC` / `PROMOTED_PICKUP_TTL_SEC` | 180 s / 120 s |
+| SSO `MAX_PENDING_AUTHORIZATIONS` / `MAX_RELAY_TOKENS` / `MAX_PENDING_NONCES` / `NONCE_TTL` | 4096 / 16384 / 4096 / 600 s |
 | `WEBRTC_SIGNAL_TTL_SEC` / `MAX_ICE_CANDIDATES` | 600 s / 64 |
 | `ONLINE_TIMEOUT_SEC` | 90 s |
 | `MAX_QUEUE_SIZE_DEFAULT` | 5 |
 
 Not rate-limited: `/v1/devices/pending`, `/v1/devices/{id}/queue`, transfer
-accept/decline, magic link, `/v1/auth/sso/*` and `/health`.
+accept/decline, magic link, `/v1/auth/sso/callback`, `/v1/auth/sso/config` and
+`/health`.
 
 ## 11. File-access policy
 
@@ -716,29 +854,68 @@ and Windows:
 - paths the host registers at startup (`PROTECTED_HOST_PATHS`, filled by
   `private_paths::protect_host_path`).
 
-Denied for writes only (`EXECUTION_LOCATIONS`): `bin`, `.local/bin`, autostart,
-systemd, `environment.d`, Hyprland, uwsm and fish configuration, shell rc files,
-`.xinitrc`, `.xprofile` and `Library/LaunchAgents`.
+Denied for writes only (`EXECUTION_LOCATIONS` and `RemoteFilePolicy::check`):
+`bin`, `.local/bin`, autostart, systemd, `environment.d`, Hyprland, uwsm and fish
+configuration, shell rc files, `.xinitrc`, `.xprofile` and `Library/LaunchAgents`;
+`Documents/PowerShell` and `Documents/WindowsPowerShell` at any depth (covering
+`OneDrive/Documents`) and under the platform documents folder; `*.desktop` files
+placed directly in `~/Desktop` or the platform desktop folder.
 
 Reads:
 
 - Listings skip hidden and denied entries; a visible symlink into a protected
-  location is hidden. Listings have no entry cap and return raw OS error text.
+  location is hidden. A listing carries at most `MAX_DIR_ENTRIES` (10,000) entries,
+  examines at most `MAX_DIR_SCAN` (100,000) and carries at most `MAX_DIR_LIST_BYTES`
+  (3 MiB) of entries. When it stops early it sets the optional `truncated` field,
+  which is omitted when false. A missing, denied, protected or outside-home path
+  answers `Not found or not available`, and an allowed file answers
+  `Not a folder`. OS error text is never returned.
 - Downloads walk the resolved path with `openat` and `O_NOFOLLOW` and open the file
-  with `O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC`. The opened handle must be a regular
-  file (`open_regular_download`). Non-Unix builds use a plain `File::open`.
+  with `O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC`. On Windows the leaf is opened with
+  `FILE_FLAG_OPEN_REPARSE_POINT` and refused if it is a reparse point. The opened
+  handle must be a regular file (`open_regular_download`).
 
 Writes (uploads), `rust/lumina-core/src/file_transfer.rs`:
 
-- Default destination `~/.lumina/incoming/<sanitized transfer id>_<name>`. A viewer
-  may choose a directory; empty means `~/Downloads` (`resolve_upload_directory`). The
-  final file name is checked against the write rules.
+- Default destination `~/.lumina/incoming/<sanitized transfer id>_<name>`. The host
+  creates it `0700` and tightens an existing one it owns, with its `.lumina` parent
+  (`set_private_incoming_directory`). A viewer may choose a directory; empty means
+  `~/Downloads` (`resolve_upload_directory`). The final file name is checked against
+  the write rules.
 - `sanitize_file_name` keeps the last path segment (`.` and `..` become
-  `received.bin`) and replaces control characters, `< > : " / \ | ? *` and trailing
-  spaces with `_`. Transfer ids keep `[A-Za-z0-9._-]`.
-- Files are created `0600` with `create_new`. An existing file or symlink fails with
-  `DestinationExists`. Single files are written in place, without a temporary name.
-  Partial files are removed on cancel, failure or session end.
+  `received.bin`) and replaces with `_`: control characters; `< > : " / \ | ? *`;
+  trailing spaces; bidi controls (U+061C, U+200E/F, U+202A to U+202E, U+2066 to
+  U+2069); zero-width and other invisible format characters (U+00AD, U+180E, U+200B
+  to U+200D, U+2060 to U+2064, U+206A to U+206F, U+FEFF, U+FFF9 to U+FFFB). Transfer
+  ids keep `[A-Za-z0-9._-]`.
+- On Unix the destination directory is opened with `O_DIRECTORY|O_NOFOLLOW` on
+  every component, and the file is created relative to it with
+  `openat(O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC, 0600)`. Identity checks and
+  partial-file removal (`unlinkat`) use that held descriptor. Other platforms use
+  `create_new`. An existing file or symlink fails with `DestinationExists`. Single
+  files are written in place, without a temporary name. Partial files are removed
+  on cancel, failure or session end.
+- Budgets (`UploadLimits`, `rust/lumina-core/src/file_transfer/limits.rs`), per
+  authenticated connection:
+  - A declared size above the per-file limit, or above the connection limit after
+    the bytes already accepted and those still owed by active transfers, is
+    refused before anything is created.
+  - While streaming, every accepted byte counts against both limits, including
+    bytes of partial files that were later removed. A chunk past the declared size
+    fails.
+  - The destination's filesystem must keep the declared size, plus what other
+    active transfers still owe, plus a reserve free. The reserve is 5% of the
+    filesystem, clamped to 1 to 4 GiB, or `--upload-free-space-reserve`. It is
+    checked at start and every 64 MiB (`f_bavail` via `fstatvfs`; not checked on
+    Windows).
+  - Folder uploads are checked at `SealUpload` and per file.
+  - Every refusal reaches the viewer as `write_failed` and removes the partial file.
+  - Defaults: 16 GiB per file, 64 GiB per connection (`--max-upload-file-size`,
+    `--max-upload-session-size`). Viewers receiving downloads are not limited.
+- The embedded (FFI) host registers its certificate, the app credential key files
+  beside it and in `~/.lumina`, and `~/.lumina` itself
+  (`rust/lumina-ffi/src/host/private_paths.rs`). The private folder cache
+  `lumina-folder-receipts` is a Lumina state root.
 - Folders (Unix only): manifest version 1, at most 4096 entries, depth 64, 2 MiB
   manifest, 255-byte segments (`FolderManifest::validate`,
   `rust/lumina-core/src/folder_transfer.rs`). Data is staged in a private `0700`
@@ -759,13 +936,15 @@ Writes (uploads), `rust/lumina-core/src/file_transfer.rs`:
 | Authenticated viewer slots | `--max-viewers`, default 5 (`DEFAULT_MAX_VIEWERS`) | `rust/lumina-host-agent/src/relay_host.rs`, `cli.rs` |
 | Handshake credential candidates | 256 | `server_handshake_inner`, `rust/lumina-transport/src/handshake.rs` |
 | `HANDSHAKE_TIMEOUT` | 10 s | same |
-| `TRUST_CHECK_INTERVAL` | 1 s | `rust/lumina-host-agent/src/main.rs` |
+| `TRUST_CHECK_INTERVAL` | 1 s | `rust/lumina-host-agent/src/direct_session.rs` |
 | `TRUST_FRESHNESS_GRACE` | 5 s | `rust/lumina-host-agent/src/trust_store.rs` |
 | Ask-to-connect `MAX_PENDING` / `MAX_PER_MINUTE` / per source / per name | 3 / 12 / 3 / 3 | `rust/lumina-host-agent/src/access_request.rs` |
 | `DECLINED_COOL_DOWN` / `ANSWER_WINDOW` | 30 s / 60 s | same |
 | `REMEMBERED_COMMITMENTS` / `COMMITMENT_MEMORY` | 256 / 10 min | same |
 | `EXCHANGE_WAIT` | 10 s | `rust/lumina-transport/src/access.rs` |
 | `ACCESS_EXCHANGE_MAX_BYTES` | 1024 | `rust/lumina-core/src/control.rs` |
+| `MAX_PRE_AUTH_PAYLOAD_BYTES` (any frame before authentication) | 16 KiB | same |
+| `SESSION_TRANSFER_MAX_BYTES` | 8 KiB | same |
 | `MAX_CONTROL_PAYLOAD_BYTES` | 4 MiB | same |
 | `MAX_VIDEO_PAYLOAD_BYTES` | 8 MiB | `rust/lumina-core/src/protocol.rs` |
 | `SESSION_INTENT_MAX_BYTES` | 8 KiB | `rust/lumina-core/src/control.rs` |
@@ -776,17 +955,22 @@ Writes (uploads), `rust/lumina-core/src/file_transfer.rs`:
 | Outbound downloads | 8; 30 s inactivity | `rust/lumina-transport/src/file_transfers.rs` |
 | `MAX_FOLDER_ENTRIES` / depth / manifest | 4096 / 64 / 2 MiB | `rust/lumina-core/src/folder_transfer.rs` |
 | Concurrent folder scans | 2, process-wide (`EnumerationSlot`) | same |
-| Maximum file size | none | `rust/lumina-core/src/file_transfer.rs` |
+| Upload size per file / per connection | 16 GiB / 64 GiB, `--max-upload-file-size` / `--max-upload-session-size` (`DEFAULT_MAX_UPLOAD_FILE_BYTES`, `DEFAULT_MAX_UPLOAD_SESSION_BYTES`) | `rust/lumina-core/src/file_transfer/limits.rs`, `rust/lumina-host-agent/src/cli.rs` |
+| Upload free-space reserve / recheck | 5% of the disk, clamped to 1 to 4 GiB (`--upload-free-space-reserve`) / every 64 MiB (`FREE_SPACE_RECHECK_BYTES`) | `rust/lumina-core/src/file_transfer/limits.rs` |
+| `MAX_DIR_ENTRIES` / `MAX_DIR_SCAN` / `MAX_DIR_LIST_BYTES` | 10,000 / 100,000 / 3 MiB | `rust/lumina-core/src/file_browser.rs` |
 | `CONTROL_WRITE_TIMEOUT` / `AUDIO_WRITE_TIMEOUT` / `VIDEO_WRITE_TIMEOUT` | 3 s / 3 s / 10 s | `rust/lumina-transport/src/quic.rs` |
+| WebRTC `CONTROL_WRITE_TIMEOUT` | 3 s | `rust/lumina-transport/src/webrtc.rs` |
+| Tunnel header / dial / open per connection (`TunnelLimits`) | 5 s / 10 s / 16 | `rust/lumina-transport/src/quic.rs` |
 | `DEMOTED_QUEUE_CAPACITY` | 32 | same |
 | `MAX_SCTP_MESSAGE_SIZE` | 64 KiB | `rust/lumina-transport/src/webrtc.rs` |
 | Datagram reassembly | 4 frames, 16 MiB, 35 ms / 120 ms | `rust/lumina-transport/src/frame_datagrams.rs` |
 | `MAX_TEXT_BYTES` (input text) | 16 KiB | `rust/lumina-host-agent/src/input_injection.rs` |
 | `COMPANION_MAX_REQUEST_BYTES` | 4096 | `rust/lumina-core/src/companion.rs` |
 | `MAX_REPLAY_ENTRIES` / `REPLAY_TTL_MILLIS` | 32 / 30 s | `rust/lumina-host-agent/src/companion_replay.rs` |
-| `MAX_PENDING_RESPONSE_BYTES` / `MAX_PENDING_SESSIONS` / `MAX_CONNECTING_SESSIONS` | 256 KiB / 128 / 8 | `rust/lumina-host-agent/src/relay_host.rs` |
+| `MAX_PENDING_RESPONSE_BYTES` / `MAX_PENDING_SESSIONS` / `MAX_CONNECTING_SESSIONS` | 256 KiB / 128 (longer lists truncated) / 8 | `rust/lumina-host-agent/src/relay_host.rs` |
 | `PRE_AUTH_TIMEOUT` (relay host) | 45 s | same |
 | Embedded invitation lifetime | 1..3600 s | `rust/lumina-ffi/src/host/grants.rs` |
+| Embedded `MAX_CONCURRENT_SETUPS` / `REPLACEMENT_LIVENESS_WINDOW` | 4 / 4 s | `rust/lumina-ffi/src/host/listener.rs` |
 | Browser invitation lifetime | at most 300 s | `app/web/src/host.js` |
 
 Relay server limits are in [section 10](#10-relay). There is no rate limit on
@@ -801,12 +985,15 @@ authenticated control messages, input or keyframe requests.
 | Passive network observer | TLS 1.3 (direct) or DTLS (relay), plus inner ChaCha20-Poly1305 with ephemeral X25519 keys |
 | Active LAN attacker on a paired direct connection | TLS pin on the host certificate, then the credential-bound mutual proof |
 | Unpaired device on the LAN | Pairing is required off loopback. Ask-to-connect is opt-in and rate-limited, and needs a person to compare a six-digit commit-then-reveal code (10^-6 per attempt) |
-| Relay operator or relay compromise | Never receives the endpoint credential. Without it, it cannot complete the inner handshake or read or forge control and video records |
+| Relay operator or relay compromise | Never receives the endpoint credential. Without it, it cannot complete the inner handshake or read or forge control and video records. Even with a leaked credential it cannot impersonate a pinned host: version 3 binds both DTLS fingerprints and requires the host's signature with its pinned certificate key. Signaling roles are enforced per token |
 | Revoked or rotated device | Rejected at admission; live sessions close within the check interval (1 s) |
 | Replay or reordering of records | Strict monotonic counter on every channel except MoQ |
 | Header tampering on video | 25-byte header is AEAD associated data |
 | Pre-authentication resource use | Stateless Retry, per-source handshake and pre-auth budgets, payload caps |
-| Remote file access to secrets | Home-only resolution, deny lists, the host's registered private paths |
+| Remote file access to secrets | Home-only resolution, deny lists, the host's registered private paths (dedicated and embedded hosts), creation under a held directory descriptor |
+| Filling the host's disk | Per-file and per-connection upload budgets enforced on streamed bytes, free-space reserve |
+| Replacing the trust store with an older or unsealed copy | Revision anchor kept with the wrapping key; pre-v3 formats refused once anchored |
+| Pivoting through tunnels | Loopback-only targets unless `--tunnel-allow`, checked after resolution; header deadline and per-connection cap |
 
 ### Non-goals
 
@@ -819,12 +1006,20 @@ authenticated control messages, input or keyframe requests.
   see addresses, timing, sizes, device ids and session lifetimes.
 - **Traffic analysis.** No padding; frame sizes and timing reveal screen activity and
   typing.
-- **Denial of service by an authenticated peer.** Input, keyframe requests, disk use
-  and listings are not throttled.
+- **Denial of service by an authenticated peer.** Input, keyframe requests and
+  listings are not throttled. Disk use is bounded by the upload budgets
+  ([section 11](#11-file-access-policy)).
 - **Low-entropy credentials.** The handshake is not a PAKE. A relay that sits in the
   middle of DTLS sees a client proof and could test credential guesses offline.
   Generated credentials have at least 128 bits of entropy; this matters only for
   user-chosen or legacy secrets.
+- **First contact.** Ask to connect delivers the new credential under the TLS session
+  the person verified with the six-digit code. Each attempt by a man in the middle
+  matches with probability 10^-6, bounded by the admission rate limits
+  ([section 4](#4-ask-to-connect-unpaired-access-request)); there is no stronger
+  out-of-band channel.
+- **Same-user rollback.** The trust store's revision anchor lives in the key store;
+  a process that can write both the store and the key store can roll it back.
 - **MoQ.** Development only: no forward secrecy, a password-only key, no replay
   protection, and plaintext when the credential is empty.
 - **Web viewer code origin.** The page that runs the browser viewer sees keys and
@@ -838,92 +1033,68 @@ authenticated control messages, input or keyframe requests.
    commitment memory, grants). The credential is still delivered under first-contact
    TLS only, and the comparison is done by a person.
 2. **The key schedule and transcript.** `rust/lumina-crypto/src/keys.rs`
-   (`SessionSecret::derive`, `key`), `handshake.rs` (`transcript`). Unusual HKDF use
-   (DH output as salt, credential as IKM); no channel binding.
+   (`SessionSecret::derive`, `key`), `handshake.rs` (`transcript_for`). Unusual HKDF
+   use (DH output as salt, credential as IKM). Version 3 channel binding and host
+   signature: `rust/lumina-transport/src/handshake.rs`, `host_identity.rs`,
+   `dtls_channel_binding` in `webrtc.rs`; version selection and the absence of a
+   fallback for pinned viewers.
 3. **Multi-credential verification.** `server_handshake_inner` in
    `rust/lumina-transport/src/handshake.rs`, with `authenticate_direct_control` in
-   `rust/lumina-host-agent/src/main.rs`.
+   `rust/lumina-host-agent/src/direct_session.rs`.
 4. **The record layer and nonce ownership.** `rust/lumina-crypto/src/cipher.rs`;
    `split_sender` and `write_control_record` in `rust/lumina-transport/src/quic.rs`;
    `Encryptor` lifetimes in `stream_to_client` and `host/listener.rs`.
-5. **Relay sessions without a certificate pin.** `webrtc_connect_viewer_for` in
-   `rust/lumina-ffi/src/webrtc_transport.rs`; `rust/lumina-host-agent/src/relay_host.rs`;
-   relay signaling roles in `rust/lumina-relay/src/routes/`.
+5. **Relay sessions.** The pinned relay handshake in `webrtc_connect_viewer_for`
+   (`rust/lumina-ffi/src/webrtc_transport.rs`) and its host side in
+   `rust/lumina-host-agent/src/relay_host.rs`; the unpinned version 2 path that
+   browser peers still use; relay signaling roles in `rust/lumina-relay/src/routes/`.
 6. **Trust store.** `trust_store.rs` and `trust_key.rs`: v3 header as AAD, key
    source selection and fallback, migration from v2 and plaintext, recovery
    promotion, live freshness policy.
 7. **File access.** `rust/lumina-core/src/file_browser.rs` (`RemoteFilePolicy`, deny
    lists, listing errors), `file_transfer.rs` (create by path after
    canonicalization), `rust/lumina-core/src/folder_transfer.rs`.
-8. **Admin surfaces.** Tunnels (`run_tunnel_acceptor`, unrestricted targets, TLS-only),
+8. **Admin surfaces.** Tunnels (`run_tunnel_acceptor`, `tunnel_policy.rs`, TLS-only),
    power actions and VPN (`rust/lumina-host-agent/src/control.rs`).
+9. **Control phases.** `ControlPhase` in `rust/lumina-core/src/control.rs` and where
+   the transports apply it (`quic/control.rs`, `webrtc.rs`).
 
 ## Known gaps and open questions
 
 ### Protocol and code
 
-1. **Control kinds 56, 57 and 58 are reused.** `MSG_ACCESS_REQUEST` = 56,
-   `MSG_ACCESS_DECISION` = 57 and `MSG_ACCESS_ASK` = 58
-   (`rust/lumina-core/src/control.rs`) collide with `MSG_FILE_CANCEL` = 56
-   (`control/file_status.rs`) and `MSG_FOLDER_REQUEST` = 57 / `MSG_FOLDER_RESPONSE` = 58
-   (`control/folder_status.rs`). Access messages appear only before authentication,
-   file messages only after it. A dispatcher that ever sees both phases would confuse
-   them.
-2. **The access credential travels under first-contact TLS only.** The viewer pins
-   whatever certificate it saw. Security rests on the person comparing the six-digit
-   code; a 10^-6 chance per attempt remains, bounded by the admission rate limits.
-3. **The handshake has no channel binding.** It also does not bind identities.
-4. **Relay WebRTC sessions do not pin the host.** Host authentication is the symmetric
-   credential proof only. Anyone holding a viewer's credential can impersonate the
-   host to that viewer. Signaling roles are not enforced, so any session-token holder
-   can overwrite offer and answer.
-5. **Trust-store rollback.** An older v3 file sealed under the same key is accepted.
-   Plaintext JSON and v2 stores are still read (and migrated).
-6. **Pre-authentication handshake parsing.** Handshake payloads up to 4 MiB are parsed
-   with plain `serde_json`, outside the JSON budget
-   (`rust/lumina-transport/src/handshake.rs`). The legacy kind 56 payload is also
-   parsed, uncapped, and discarded (`parse_ask`, `access.rs`).
-7. **Viewer audio is not permission-gated.** `MSG_AUDIO_FRAME` from any authenticated
-   session, including view-only, is played on the host
-   (`handle_control_message`, `rust/lumina-host-agent/src/control.rs`; `VIEWER_AUDIO_TX`).
-8. **Ungated control kinds.** `MSG_SESSION_TRANSFER` writes viewer-chosen strings to
-   the audit log without a size check or permission. `MSG_SET_SCROLL_DIR` needs only
-   the lease, not `input`.
-9. **Embedded host.** An owner invitation authenticates any number of viewers during
-   its lifetime, and each one replaces the current viewer. The accept loop runs setup
-   inline, so one stalled unauthenticated peer delays others by up to about 12 s
-   (`host/listener.rs`).
-10. **File system.** Uploads have no size limit and no free-space check. Single-file
-    uploads are created by path after canonicalization, so a local attacker could
-    race a directory swap. Listings are unbounded and return raw OS errors, which
-    reveal whether any absolute path exists. The write deny list does not cover
-    Windows PowerShell profiles or `~/Desktop/*.desktop` launchers. File names may
-    contain U+202E. `~/.lumina/incoming` is created with default permissions.
-    Non-Unix downloads do not use `O_NOFOLLOW`. The FFI hosts register no private
-    paths.
-11. **Tunnels.** `run_tunnel_acceptor` reads each header inline with no timeout, so a
-    silent stream stalls later tunnels. There is no concurrency cap, and any target,
-    including loopback, is allowed.
-12. **WebRTC control writes have no deadline**, unlike QUIC's 3 s.
-13. **Kotlin and host disagree on invitations.** The host rejects duplicate query keys;
-    Kotlin keeps the last value. Kotlin defaults a missing `d` to `legacy`, which no
-    host accepts. Kotlin accepts at most 9 scopes (one per `DeviceTrustPermission`)
-    while the host allows up to 16 (`MAX_SCOPES`); every scope the host exports today
-    (at most 8) imports.
-14. **Audio labels are unused.** `LABEL_AUDIO_S2C` and `LABEL_AUDIO_C2S` derive keys
-    that nothing uses. Audio travels on the control keys.
-15. **MoQ in development** publishes plaintext video and runs control-only sessions
-    without authentication, holding a viewer slot (`moq_control.rs`).
-16. **Relay server.**
-    - `transfer_session` lets any session-token holder mint sessions at the per-IP rate.
-      More than 128 pending sessions make the host drop the whole pending list
-      (`parse_pending_sessions`, `relay_host.rs`).
-    - Any admitted viewer that knows the password can rotate it.
-    - About ten IPv4 sources can use up the global request budget.
-    - Support codes are 6 digits, live for 1 h and are not counted as authentication
-      failures.
-    - Some relay maps (promoted viewers, pending transfers) are never evicted.
-    - SSO `/verify` does not check a nonce.
+1. **Browser peers run the unbound handshake.** The browser viewer and browser
+   host (`app/web/src/native-handshake.js`) implement version 2 only, and
+   browser-screen pairings carry no host identity. Those sessions have no channel
+   binding, and on relay WebRTC they authenticate the host by the credential alone,
+   so a holder of the credential can impersonate the host to that viewer.
+2. **Hosts must be updated before viewers.** A viewer that holds a pin requires
+   version 3. A host that predates it drops the hello, and the viewer can only
+   report a retryable transport error that names the likely cause.
+3. **Owner invitations are bearer credentials.** An invitation gives its single
+   viewer place to any holder while the owner's viewer is not connected
+   ([section 3.3](#33-embedded-owner-invitation)).
+4. **File system.** Windows downloads check only the final path component for
+   reparse points, and Windows has no free-space check (the upload budgets still
+   apply). Folder entry names may contain bidi controls: `valid_component`
+   (`folder_transfer.rs`) rejects instead of sanitizing and also gates host folder
+   downloads. A truncated listing is a directory-order subset, not the first
+   entries by name.
+5. **Relay server.**
+    - Raw OIDC ID tokens accepted at `/v1/devices/register` and as the connect-time
+      SSO fallback are not nonce-bound (signature, `iss`, `aud`, `exp` only); only
+      `/verify` binds a relay nonce.
+    - Under contention (global usage above 6000 per minute), heavy legitimate
+      sources such as 5 Hz web signaling pollers are held to 93 requests per minute.
+    - Support codes remain 6 digits; guessing is bounded at 60 failures per minute
+      relay-wide (expected hits at most 60·L/10^6 per minute for L live codes).
+    - A support-code redemption refused by the per-device session cap still
+      consumes the code.
+    - Password rotation through `/v1/devices/connect` still opens a session.
+6. **MoQ in development** publishes unencrypted video under the empty anonymous
+   development credential ([section 7.6](#76-moq)).
+7. **Authenticated peers are not rate-limited.** Input, keyframe requests, session
+   transfer audit records and listings are bounded per message but not throttled.
 
 ### Documentation and comments that disagree with the code
 

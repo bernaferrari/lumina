@@ -6,13 +6,17 @@
 //! breaks the legacy relay.
 
 use axum::extract::{Query, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect};
 use axum::Json;
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::state::AppState;
+use crate::sso::{SsoVerifyError, NONCE_TTL};
+use crate::state::{AppState, RATE_MAX_DEFAULT};
+use crate::util::{client_ip, rate_limited};
+
+use super::PeerAddr;
 
 /// Query params for `GET /v1/auth/sso/callback` (the IdP redirect target).
 #[derive(Deserialize)]
@@ -25,11 +29,16 @@ pub(in crate::routes) struct SsoCallbackQuery {
 }
 
 /// Body for `POST /v1/auth/sso/verify` — a client-supplied ID token (e.g. from
-/// a JS OIDC library that ran the flow itself).
+/// a JS OIDC library that ran the flow itself) and the relay nonce it was
+/// requested with.
 #[derive(Deserialize)]
 pub(in crate::routes) struct SsoVerifyRequest {
     #[serde(alias = "idToken", alias = "token", rename = "id_token")]
     pub id_token: String,
+    /// Nonce from `POST /v1/auth/sso/nonce`, sent to the IdP in the
+    /// authorization request. Required; older clients that omit it get a 400.
+    #[serde(default)]
+    pub nonce: Option<String>,
 }
 
 fn sso_disabled() -> axum::response::Response {
@@ -42,10 +51,17 @@ fn sso_disabled() -> axum::response::Response {
 
 /// `GET /v1/auth/sso/authorize` — 302-redirect the browser to the IdP
 /// authorization endpoint (the relay mints and remembers `state`/`nonce`).
-pub(in crate::routes) async fn sso_authorize(State(state): State<AppState>) -> impl IntoResponse {
+pub(in crate::routes) async fn sso_authorize(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    peer: PeerAddr,
+) -> impl IntoResponse {
     let Some(provider) = state.oidc.as_ref() else {
         return sso_disabled();
     };
+    if rate_limited(&state, &client_ip(&headers, peer.0), RATE_MAX_DEFAULT) {
+        return super::too_many_requests();
+    }
     match provider.authorize_url().await {
         Ok(url) => Redirect::to(&url).into_response(),
         Err(e) => {
@@ -96,23 +112,77 @@ pub(in crate::routes) async fn sso_config(State(state): State<AppState>) -> impl
     }
 }
 
+/// `POST /v1/auth/sso/nonce` — issue a single-use nonce for a client-driven
+/// OIDC flow. The client puts it in its IdP authorization request and returns
+/// it to `/verify` with the resulting ID token within `expiresInSec`.
+pub(in crate::routes) async fn sso_nonce(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    peer: PeerAddr,
+) -> impl IntoResponse {
+    let Some(provider) = state.oidc.as_ref() else {
+        return sso_disabled();
+    };
+    if rate_limited(&state, &client_ip(&headers, peer.0), RATE_MAX_DEFAULT) {
+        return super::too_many_requests();
+    }
+    (
+        StatusCode::OK,
+        Json(json!({
+            "nonce": provider.issue_nonce(),
+            "expiresInSec": NONCE_TTL.as_secs(),
+        })),
+    )
+        .into_response()
+}
+
 /// `POST /v1/auth/sso/verify` — verify a client-supplied ID token and mint a
 /// relay token. Used by JS-side OIDC flows (e.g. `oidc-client-ts`) that perform
 /// the authorization themselves and hand the resulting ID token to the relay.
+/// The token must carry, as its `nonce` claim, a nonce this relay issued from
+/// `/v1/auth/sso/nonce` that has not been used or expired.
 pub(in crate::routes) async fn sso_verify(
     State(state): State<AppState>,
+    headers: HeaderMap,
+    peer: PeerAddr,
     Json(body): Json<SsoVerifyRequest>,
 ) -> impl IntoResponse {
     let Some(provider) = state.oidc.as_ref() else {
         return sso_disabled();
     };
-    match provider.verify_and_mint(body.id_token).await {
+    if rate_limited(&state, &client_ip(&headers, peer.0), RATE_MAX_DEFAULT) {
+        return super::too_many_requests();
+    }
+    let Some(nonce) = body
+        .nonce
+        .as_deref()
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+    else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({
+                "error": "nonce required: request one from POST /v1/auth/sso/nonce, send it to the identity provider, and pass it here with the ID token",
+                "code": "sso_nonce_required",
+            })),
+        )
+            .into_response();
+    };
+    match provider.verify_and_mint(body.id_token, nonce).await {
         Ok((claims, relay_token)) => (
             StatusCode::OK,
             Json(json!({ "relayToken": relay_token, "identity": claims })),
         )
             .into_response(),
-        Err(e) => {
+        Err(SsoVerifyError::Nonce) => (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({
+                "error": "unknown, expired or already used SSO nonce",
+                "code": "sso_nonce_invalid",
+            })),
+        )
+            .into_response(),
+        Err(SsoVerifyError::Token(e)) => {
             tracing::warn!("SSO verify failed: {e}");
             (
                 StatusCode::UNAUTHORIZED,

@@ -254,6 +254,7 @@ pub fn sunshine_pair(
 pub struct SunshineConnection {
     session: Arc<Mutex<Option<Session>>>,
     fps: u32,
+    #[cfg(feature = "software-decode")]
     codec: String,
     #[cfg(feature = "software-decode")]
     video_decoder: Mutex<Option<SunshineVideoDecoder>>,
@@ -362,6 +363,7 @@ impl SunshineConnection {
         Ok(Arc::new(Self {
             session,
             fps,
+            #[cfg(feature = "software-decode")]
             codec: codec_name(&codec).to_owned(),
             #[cfg(feature = "software-decode")]
             video_decoder: Mutex::new(None),
@@ -666,6 +668,7 @@ impl SunshineConnection {
     }
 }
 
+#[cfg(feature = "software-decode")]
 fn codec_name(codec: &lumina_sunshine::Codec) -> &'static str {
     match codec {
         lumina_sunshine::Codec::Av1 => "av1",

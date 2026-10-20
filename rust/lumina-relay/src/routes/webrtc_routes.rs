@@ -8,15 +8,15 @@ use axum::Json;
 use serde_json::{json, Value};
 
 use crate::state::{
-    AppState, AuthQuery, WebRtcSignalPost, WebRtcSignalQuery, MAX_ICE_CANDIDATES, RATE_MAX_DEFAULT,
-    RATE_MAX_SIGNAL,
+    AppState, AuthQuery, SessionRole, WebRtcSignalPost, WebRtcSignalQuery, MAX_ICE_CANDIDATES,
+    RATE_MAX_DEFAULT, RATE_MAX_SIGNAL,
 };
 use crate::util::{
     bearer_token, client_ip, ice_servers_for_user, now_epoch, rate_limited, rate_limited_for,
     resolve_authed_device,
 };
 
-use super::{check_session_token, try_or_respond, PeerAddr};
+use super::{check_session_role, check_session_token, try_or_respond, PeerAddr};
 
 /// `GET /v1/webrtc/signal` — read the current offer/answer/ICE-candidates for a
 /// session's signaling room.
@@ -137,22 +137,45 @@ pub(in crate::routes) async fn webrtc_signal_post(
         )
             .into_response();
     }
-    let authorized = match check_session_token(&state, &ip, &body.session_id, &body.token).await {
-        Ok(authorized) => authorized,
+    let role = match check_session_role(&state, &ip, &body.session_id, &body.token).await {
+        Ok(Some(role)) => role,
+        Ok(None) => {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({ "error": "invalid session token" })),
+            )
+                .into_response();
+        }
         Err(refusal) => return refusal,
     };
-    if !authorized {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(json!({ "error": "invalid session token" })),
-        )
-            .into_response();
+    // Roles: the viewer (offerer) writes the offer, the host (answerer) the
+    // answer. The token decides the side; a client-supplied `peerRole` may
+    // only confirm it.
+    let required = match body.role.as_str() {
+        "offer" => Some(SessionRole::Viewer),
+        "answer" => Some(SessionRole::Host),
+        "ice" => None,
+        _ => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({
+                    "error": "role must be offer, answer or ice",
+                    "code": "signal_role_unknown",
+                })),
+            )
+                .into_response();
+        }
+    };
+    let claimed = body.peer_role.as_deref().map(str::trim).unwrap_or("");
+    if required.is_some_and(|required| required != role)
+        || (!claimed.is_empty() && !claimed.eq_ignore_ascii_case(role.as_str()))
+    {
+        return signal_role_forbidden(&body.role, role);
     }
     let session_id = body.session_id.clone();
     let mut e = state.ephemeral.write();
     let room = e.webrtc_signals.entry(session_id.clone()).or_default();
     let now = now_epoch();
-    room.last_activity = now;
     match body.role.as_str() {
         "offer" | "answer" => {
             let payload = json!({
@@ -160,21 +183,39 @@ pub(in crate::routes) async fn webrtc_signal_post(
                 "role": body.role,
                 "sdp": body.sdp,
             });
-            if body.role == "offer" {
-                room.offer = Some(payload);
+            let slot = if body.role == "offer" {
+                &mut room.offer
             } else {
-                room.answer = Some(payload);
+                &mut room.answer
+            };
+            // Write-once: there is no renegotiation path. An identical
+            // re-post (a client retry) is accepted; a different SDP is not.
+            match slot {
+                Some(existing) if existing.get("sdp") == payload.get("sdp") => {}
+                Some(_) => {
+                    return (
+                        StatusCode::CONFLICT,
+                        Json(json!({
+                            "error": format!("the {} for this session is already set", body.role),
+                            "code": "signal_already_set",
+                        })),
+                    )
+                        .into_response();
+                }
+                None => *slot = Some(payload),
             }
+            room.last_activity = now;
             e.signaled_sessions.insert(session_id.clone());
         }
         "ice" if body.candidate.is_some() => {
+            room.last_activity = now;
             // Bound memory: drop the oldest candidate(s) when the room is full.
             if room.ice.len() >= MAX_ICE_CANDIDATES {
                 let overflow = room.ice.len() - MAX_ICE_CANDIDATES + 1;
                 room.ice.drain(0..overflow);
             }
             room.ice.push(json!({
-                "role": body.peer_role.clone().unwrap_or_else(|| "unknown".into()),
+                "role": role.as_str(),
                 "candidate": body.candidate,
                 "sdpMid": body.sdp_mid,
                 "sdpMLineIndex": body.sdp_mline_index,
@@ -182,9 +223,22 @@ pub(in crate::routes) async fn webrtc_signal_post(
             }));
             e.signaled_sessions.insert(session_id.clone());
         }
-        _ => {}
+        _ => room.last_activity = now,
     }
     (StatusCode::OK, Json(json!({ "ok": true }))).into_response()
+}
+
+fn signal_role_forbidden(signal: &str, role: SessionRole) -> axum::response::Response {
+    let error = match signal {
+        "offer" => "only the session's viewer may post the offer".to_string(),
+        "answer" => "only the host may post the answer".to_string(),
+        _ => format!("this token belongs to the {} side", role.as_str()),
+    };
+    (
+        StatusCode::FORBIDDEN,
+        Json(json!({ "error": error, "code": "signal_role_forbidden" })),
+    )
+        .into_response()
 }
 
 /// `GET /v1/webrtc/ice` — the `RTCIceServer` list for signaling peers.

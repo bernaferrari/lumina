@@ -18,7 +18,6 @@ export const HANDSHAKE_VERSION = 2;
 export const HANDSHAKE_RANDOM_LEN = 32;
 
 export const LABEL_VIDEO_S2C = new TextEncoder().encode("lumina-v1/video/s2c");
-export const LABEL_AUDIO_S2C = new TextEncoder().encode("lumina-v1/audio/s2c");
 export const LABEL_CTRL_S2C = new TextEncoder().encode("lumina-v1/ctrl/s2c");
 export const LABEL_CTRL_C2S = new TextEncoder().encode("lumina-v1/ctrl/c2s");
 export const LABEL_AUTH = new TextEncoder().encode("lumina-v1/auth");
@@ -209,7 +208,6 @@ function validHello(hello) {
  * @returns {Promise<{
  *   videoKey: CryptoKey,
  *   videoRaw: Uint8Array,
- *   audioRaw: Uint8Array,
  *   controlRaw: Uint8Array,
  *   controlSendRaw: Uint8Array,
  * } | null>}
@@ -270,9 +268,8 @@ export async function performNativeClientHandshake(control, password) {
     const transcript = buildTranscript(clientHello, serverHello);
     const credential = new TextEncoder().encode(password ?? "");
 
-    const [videoRaw, audioRaw, controlRaw, controlSendRaw, authKey] = await Promise.all([
+    const [videoRaw, controlRaw, controlSendRaw, authKey] = await Promise.all([
       deriveSessionChannelKey(sharedSecret, credential, LABEL_VIDEO_S2C, transcript),
-      deriveSessionChannelKey(sharedSecret, credential, LABEL_AUDIO_S2C, transcript),
       deriveSessionChannelKey(sharedSecret, credential, LABEL_CTRL_S2C, transcript),
       deriveSessionChannelKey(sharedSecret, credential, LABEL_CTRL_C2S, transcript),
       deriveSessionChannelKey(sharedSecret, credential, LABEL_AUTH, transcript),
@@ -304,7 +301,6 @@ export async function performNativeClientHandshake(control, password) {
     return {
       videoKey: await importSessionKey(videoRaw),
       videoRaw,
-      audioRaw,
       controlRaw,
       controlSendRaw,
     };

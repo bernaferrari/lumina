@@ -19,7 +19,6 @@ use lumina_transport::quic::{ControlStream, QuicConfig, QuicServer, VideoStream}
 use lumina_transport::tls;
 use parking_lot::Mutex;
 
-use crate::server_handshake;
 use crate::{LuminaEncodedPacket, LuminaFfiError};
 
 #[uniffi::export(callback_interface)]
@@ -141,14 +140,20 @@ fn ensure_host_input_drain_thread() {
 
 mod input_admission;
 mod media;
+pub(crate) mod private_paths;
 pub use input_admission::NativeHostInputAdmission;
 pub use media::configure_host_video;
 use media::HostVideoReady;
+#[cfg(feature = "webrtc")]
 pub(crate) use media::{host_apply_granted_stream_config, host_video_readiness};
 mod grants;
+#[cfg(feature = "webrtc")]
+pub(crate) use grants::host_identity;
+#[cfg(any(test, feature = "webrtc"))]
+pub(crate) use grants::resolve_host_grant;
 pub use grants::{create_host_invitation, host_relay_authorization, revoke_host_invitation};
 use grants::{current_host_grant, revoke_grant_locked, HostLifetime};
-pub(crate) use grants::{host_grant_is_current, resolve_host_grant, HostGrantSnapshot};
+pub(crate) use grants::{host_grant_is_current, HostGrantSnapshot};
 
 const PACKET_QUEUE_DEPTH: usize = 4;
 
@@ -179,6 +184,9 @@ struct HostEngineState {
     stream_max_fps: AtomicU32,
     host_grant: Option<HostGrantSnapshot>,
     host_certificate: Option<Vec<u8>>,
+    /// The listener's certificate and key; signs version 3 handshakes on
+    /// both the QUIC listener and relay sessions.
+    host_identity: Option<Arc<lumina_transport::HostIdentity>>,
     video_ready: Option<HostVideoReady>,
     listener_lifetime: Option<Arc<HostLifetime>>,
     /// Bumped every time a new viewer session is installed. Background tasks
@@ -204,6 +212,7 @@ impl Default for HostEngineState {
             stream_max_fps: AtomicU32::new(60),
             host_grant: None,
             host_certificate: None,
+            host_identity: None,
             video_ready: None,
             listener_lifetime: None,
             session_generation: AtomicU64::new(0),
@@ -302,6 +311,7 @@ enum HostInputConnection {
         generation: u64,
         lifetime: Arc<HostLifetime>,
     },
+    #[cfg(feature = "webrtc")]
     Transport(crate::transport_registry::TransportLease),
 }
 
@@ -320,6 +330,7 @@ impl HostInputConnection {
                             && (scope != "input" || !session.switched_sides.load(Ordering::SeqCst))
                     })
             }
+            #[cfg(feature = "webrtc")]
             Self::Transport(transport) => crate::engine::transport_is_current(transport),
         }
     }
@@ -382,6 +393,7 @@ fn enqueue_host_input(json: String, authority: HostInputAuthority) {
     }
 }
 
+#[cfg(feature = "webrtc")]
 pub(crate) fn host_forward_granted_transport_input(
     json: String,
     grant: &HostGrantSnapshot,
@@ -397,6 +409,7 @@ pub(crate) fn host_forward_granted_transport_input(
     );
 }
 
+#[cfg(feature = "webrtc")]
 pub(crate) fn host_forward_granted_transport_clipboard(
     text: String,
     grant: &HostGrantSnapshot,
@@ -715,14 +728,22 @@ pub fn start_host(bind_addr: String, cert_path: String, _fps: u32) -> Result<(),
     };
     tls::write_certificate(&cert_path, server.identity())
         .map_err(|_| LuminaFfiError::ConnectionFailed)?;
+    let host_identity = Arc::new(
+        lumina_transport::HostIdentity::new(server.identity())
+            .map_err(|_| LuminaFfiError::ConnectionFailed)?,
+    );
+    // Before the listener accepts anyone: viewers must never read or replace
+    // the pinned certificate or the app's credential key through file access.
+    private_paths::protect(Some(&cert_path));
     let lifetime = Arc::new(HostLifetime::default());
     #[cfg(test)]
     let _ = lifetime.listener_runtime.set(Arc::downgrade(&runtime));
     state.host_certificate = Some(server.identity().cert().as_ref().to_vec());
+    state.host_identity = Some(host_identity.clone());
     state.listener_lifetime = Some(lifetime.clone());
     state.running.store(true, Ordering::SeqCst);
     drop(state);
-    listener::spawn_listener(runtime, server, lifetime);
+    listener::spawn_listener(runtime, server, host_identity, lifetime);
     Ok(())
 }
 
@@ -735,6 +756,7 @@ pub fn stop_host() -> Result<(), LuminaFfiError> {
         lifetime.stop();
     }
     state.host_certificate = None;
+    state.host_identity = None;
     state.video_ready = None;
     state.keyframe_requested.store(false, Ordering::SeqCst);
     Ok(())
@@ -981,6 +1003,7 @@ pub fn host_take_keyframe_request() -> bool {
     active && state.keyframe_requested.swap(false, Ordering::SeqCst)
 }
 
+#[cfg(feature = "webrtc")]
 pub(crate) fn host_request_granted_keyframe(
     grant: &HostGrantSnapshot,
 ) -> Result<(), LuminaFfiError> {
@@ -992,6 +1015,7 @@ pub(crate) fn host_request_granted_keyframe(
     Ok(())
 }
 
+#[cfg(feature = "webrtc")]
 pub(crate) fn host_apply_granted_selected_display(
     grant: &HostGrantSnapshot,
     index: usize,

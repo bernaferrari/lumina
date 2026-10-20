@@ -11,6 +11,18 @@ use crate::{Decryptor, Encryptor};
 use lumina_core::error::{LuminaError, Result};
 use lumina_core::protocol::VideoPacket;
 
+/// SHA-256 of `data`.
+pub fn sha256(data: &[u8]) -> [u8; 32] {
+    let mut hash = [0u8; 32];
+    hash.copy_from_slice(digest(&SHA256, data).as_ref());
+    hash
+}
+
+/// SHA-256 fingerprint of a certificate DER, the raw form of a 32-byte pin.
+pub fn cert_fingerprint(cert_der: &[u8]) -> [u8; 32] {
+    sha256(cert_der)
+}
+
 /// SHA-256 fingerprint of the host certificate (hex) for trust-on-first-use UI.
 pub fn cert_fingerprint_hex(cert_der: &[u8]) -> String {
     let hash = digest(&SHA256, cert_der);

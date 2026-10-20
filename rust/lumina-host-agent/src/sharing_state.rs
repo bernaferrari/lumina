@@ -1,0 +1,214 @@
+//! Published readiness of the host's shared video service (state.json).
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use parking_lot::Mutex;
+use tracing::warn;
+
+/// Honest readiness of the shared capture/encode worker, published in the
+/// sharing state file (state.json).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum VideoServiceState {
+    /// Worker started; capture or encoder not yet proven.
+    Initializing,
+    /// Capture pipeline and encoder are open and frames flow.
+    Ready,
+    /// Worker stopped (open/encoder failure or panic) with a reason.
+    Failed,
+}
+
+impl VideoServiceState {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Initializing => "initializing",
+            Self::Ready => "ready",
+            Self::Failed => "failed",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct VideoServiceStatus {
+    pub(crate) state: VideoServiceState,
+    pub(crate) reason: Option<String>,
+}
+
+impl VideoServiceStatus {
+    #[cfg(test)]
+    pub(crate) fn is_ready(&self) -> bool {
+        matches!(self.state, VideoServiceState::Ready)
+    }
+    pub(crate) fn initializing() -> Self {
+        Self {
+            state: VideoServiceState::Initializing,
+            reason: None,
+        }
+    }
+
+    pub(crate) fn ready() -> Self {
+        Self {
+            state: VideoServiceState::Ready,
+            reason: None,
+        }
+    }
+
+    pub(crate) fn failed(reason: impl Into<String>) -> Self {
+        Self {
+            state: VideoServiceState::Failed,
+            reason: Some(reason.into()),
+        }
+    }
+}
+
+/// Atomic writer of the sharing state file (state.json).
+///
+/// The file is rewritten (private temp file + rename, same as startup) only
+/// when the video status changes, so consumers that poll it never observe a
+/// torn write and never miss a transition. `videoState` reports the honest
+/// capture/encode readiness instead of implying the whole service is sharing
+/// before the first frame could flow.
+#[derive(Clone)]
+pub(crate) struct SharingState {
+    inner: Arc<SharingStateInner>,
+}
+
+struct SharingStateInner {
+    path: Option<PathBuf>,
+    /// Static fields captured once at startup: nearbyReady, pid, port,
+    /// fingerprint. Kept for compatibility with existing consumers.
+    base: serde_json::Value,
+    video: Mutex<VideoServiceStatus>,
+    parent: Option<SharingState>,
+    /// Viewers watching right now; only the root state's count is published.
+    viewers: std::sync::atomic::AtomicUsize,
+}
+
+/// Holds one viewer in the published count; dropping it releases the seat.
+pub(crate) struct ViewerPresence(SharingState);
+
+impl Drop for ViewerPresence {
+    fn drop(&mut self) {
+        self.0
+            .inner
+            .viewers
+            .fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+        self.0.publish();
+    }
+}
+
+impl SharingState {
+    pub(crate) fn new(path: Option<PathBuf>, base: serde_json::Value) -> Self {
+        let state = Self {
+            inner: Arc::new(SharingStateInner {
+                path,
+                base,
+                video: Mutex::new(VideoServiceStatus::initializing()),
+                parent: None,
+                viewers: std::sync::atomic::AtomicUsize::new(0),
+            }),
+        };
+        state.publish();
+        state
+    }
+
+    /// Whether video should be offered to newly admitted sessions. Video is
+    /// offered while the worker is still initializing (subscribers simply
+    /// wait for the first frame) and withheld once it has failed, leaving
+    /// control-only sessions.
+    pub(crate) fn video_offered(&self) -> bool {
+        self.inner.video.lock().state != VideoServiceState::Failed
+    }
+
+    /// Encoder failures belong to the viewer. Successful encoded delivery can
+    /// prove host readiness, but cannot override a shared capture failure.
+    pub(crate) fn viewer(&self) -> Self {
+        Self {
+            inner: Arc::new(SharingStateInner {
+                path: None,
+                base: serde_json::json!({}),
+                video: Mutex::new(VideoServiceStatus::initializing()),
+                parent: Some(self.clone()),
+                viewers: std::sync::atomic::AtomicUsize::new(0),
+            }),
+        }
+    }
+
+    /// Counts a watching viewer until the returned guard drops; `omarchy` and the
+    /// desktop app read the count from state.json to show who is connected.
+    pub(crate) fn presence(&self) -> ViewerPresence {
+        let root = self.inner.parent.clone().unwrap_or_else(|| self.clone());
+        root.inner
+            .viewers
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        root.publish();
+        ViewerPresence(root)
+    }
+
+    /// Current video status snapshot (test- and rule-facing).
+    pub(crate) fn video(&self) -> VideoServiceStatus {
+        self.inner.video.lock().clone()
+    }
+
+    /// True once the capture/encode worker has proven readiness (test-facing).
+    #[cfg(test)]
+    pub(crate) fn video_ready(&self) -> bool {
+        self.inner.video.lock().is_ready()
+    }
+
+    /// Update the video status and republish the state file on change.
+    pub(crate) fn set_video(&self, next: VideoServiceStatus) {
+        if next.state == VideoServiceState::Ready {
+            if let Some(parent) = &self.inner.parent {
+                // Serialize with capture failure publication. Readiness from
+                // another encoder must never erase that failure.
+                let mut status = parent.inner.video.lock();
+                if status.state != VideoServiceState::Failed && *status != next {
+                    *status = next.clone();
+                    drop(status);
+                    parent.publish();
+                }
+            }
+        }
+        {
+            let mut video = self.inner.video.lock();
+            if *video == next {
+                return;
+            }
+            *video = next;
+        }
+        self.publish();
+    }
+
+    pub(crate) fn publish(&self) {
+        let Some(path) = &self.inner.path else {
+            return;
+        };
+        let mut document = self.inner.base.clone();
+        {
+            let video = self.inner.video.lock();
+            document["serviceRunning"] = serde_json::Value::Bool(true);
+            document["controlReady"] = serde_json::Value::Bool(true);
+            document["videoState"] = serde_json::Value::String(video.state.as_str().to_owned());
+            document["viewers"] = serde_json::json!(self
+                .inner
+                .viewers
+                .load(std::sync::atomic::Ordering::Acquire));
+            if let Some(reason) = &video.reason {
+                document["videoFailReason"] = serde_json::Value::String(reason.clone());
+            }
+        }
+        let bytes = match serde_json::to_vec(&document) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                warn!("failed to encode sharing state: {error}");
+                return;
+            }
+        };
+        let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
+        if let Err(error) = std::fs::write(&tmp, &bytes).and_then(|()| std::fs::rename(&tmp, path))
+        {
+            warn!("failed to update sharing state {}: {error}", path.display());
+        }
+    }
+}

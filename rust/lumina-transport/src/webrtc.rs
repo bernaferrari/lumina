@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use bytes::BytesMut;
+use lumina_core::control::ControlPhase;
 use lumina_core::error::{LuminaError, Result};
 use lumina_crypto::{Decryptor, Encryptor};
 use reqwest::Client;
@@ -25,6 +26,10 @@ type SharedChannel = Arc<Mutex<Option<Arc<dyn DataChannel>>>>;
 /// webrtc-rs rejects data-channel sends above this (SctpMaxMessageSize
 /// default); control messages — including file chunks — must stay under it.
 pub const MAX_SCTP_MESSAGE_SIZE: usize = 64 * 1024;
+
+/// Deadline for one control data-channel write, matching QUIC's
+/// [`crate::quic::CONTROL_WRITE_TIMEOUT`].
+pub const CONTROL_WRITE_TIMEOUT: Duration = Duration::from_secs(3);
 
 // Per-channel budget, shared by native video/control construction. File credit
 // separately limits each task to one outstanding chunk; this bounds other sends.
@@ -128,9 +133,54 @@ pub struct WebRtcConnection {
     control_crypto: parking_lot::Mutex<Option<(Encryptor, Decryptor)>>,
     rtt_ms: Arc<AtomicU64>,
     file_transfer_status: AtomicBool,
+    /// Hash of both DTLS fingerprints as this side signalled and received
+    /// them; bound into the version 3 session handshake.
+    handshake_binding: [u8; 32],
+}
+
+/// Channel binding for a relay WebRTC session.
+///
+/// The DTLS stack verifies each peer's certificate against the fingerprint in
+/// the remote description, so binding both descriptions' fingerprints binds
+/// the actual DTLS endpoints. A relay that rewrites either fingerprint to sit
+/// in the middle gives the two sides different values, and the inner
+/// handshake fails.
+pub fn dtls_channel_binding(offer_sdp: &str, answer_sdp: &str) -> Result<[u8; 32]> {
+    fn fingerprints(sdp: &str) -> Result<String> {
+        let mut lines: Vec<String> = sdp
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("a=fingerprint:"))
+            .map(|value| value.trim().to_ascii_lowercase())
+            .collect();
+        lines.sort();
+        lines.dedup();
+        if lines.is_empty() {
+            return Err(LuminaError::Auth(
+                "the session description has no DTLS fingerprint".into(),
+            ));
+        }
+        Ok(lines.join("\n"))
+    }
+    let mut context = ring::digest::Context::new(&ring::digest::SHA256);
+    for part in [
+        "Lumina DTLS binding v1".to_owned(),
+        fingerprints(offer_sdp)?,
+        fingerprints(answer_sdp)?,
+    ] {
+        context.update(&(part.len() as u32).to_be_bytes());
+        context.update(part.as_bytes());
+    }
+    let mut binding = [0u8; 32];
+    binding.copy_from_slice(context.finish().as_ref());
+    Ok(binding)
 }
 
 impl WebRtcConnection {
+    /// See [`dtls_channel_binding`].
+    pub fn handshake_channel_binding(&self) -> [u8; 32] {
+        self.handshake_binding
+    }
+
     fn require_open(&self) -> Result<()> {
         if self._lifetime.tasks.is_cancelled() {
             return Err(LuminaError::Transport("webrtc connection closed".into()));
@@ -241,10 +291,15 @@ impl WebRtcConnection {
             .await
             .ok_or_else(|| LuminaError::Transport("webrtc control channel closed".into()))?;
         self.require_open()?;
-        match self.control_crypto.lock().as_mut() {
-            Some((_, decryptor)) => decryptor.decrypt_packet(&payload),
-            None => Ok(payload),
-        }
+        let (frame, phase) = match self.control_crypto.lock().as_mut() {
+            Some((_, decryptor)) => (
+                decryptor.decrypt_packet(&payload)?,
+                ControlPhase::Authenticated,
+            ),
+            None => (payload, ControlPhase::PreAuthentication),
+        };
+        phase.check_frame(&frame)?;
+        Ok(frame)
     }
 
     /// Commit directional endpoint keys exactly once. Reinstalling keys could
@@ -291,6 +346,14 @@ impl WebRtcConnection {
             .ok_or_else(|| LuminaError::Transport("webrtc control channel not ready".into()))?;
         let encrypted = {
             let mut crypto = self.control_crypto.lock();
+            // Never send an authenticated-only kind in plaintext, or a
+            // handshake or ask-to-connect kind inside the authenticated channel.
+            let phase = if crypto.is_some() {
+                ControlPhase::Authenticated
+            } else {
+                ControlPhase::PreAuthentication
+            };
+            phase.check_frame(payload)?;
             if let Some((encryptor, _)) = crypto.as_mut() {
                 // Reject before consuming a nonce. 12-byte nonce + 16-byte tag.
                 if payload.len() > MAX_SCTP_MESSAGE_SIZE - 28 {
@@ -311,11 +374,27 @@ impl WebRtcConnection {
                 MAX_SCTP_MESSAGE_SIZE
             )));
         }
-        channel
-            .send(BytesMut::from(payload))
-            .await
-            .map_err(|error| LuminaError::Transport(error.to_string()))?;
-        Ok(())
+        bounded_control_write(channel.send(BytesMut::from(payload)), || self.retire()).await
+    }
+}
+
+/// Same bound as a QUIC control write. A record whose nonce was spent but
+/// whose write stalled cannot be retracted, so the connection is retired
+/// (`retire`) rather than letting later records queue behind it.
+async fn bounded_control_write<T, E: std::fmt::Display>(
+    write: impl std::future::Future<Output = std::result::Result<T, E>>,
+    retire: impl FnOnce(),
+) -> Result<()> {
+    match tokio::time::timeout(CONTROL_WRITE_TIMEOUT, write).await {
+        Ok(result) => result
+            .map(|_| ())
+            .map_err(|error| LuminaError::Transport(error.to_string())),
+        Err(_) => {
+            retire();
+            Err(LuminaError::Transport(
+                "webrtc control channel write stalled".into(),
+            ))
+        }
     }
 }
 
@@ -441,7 +520,7 @@ async fn connect(config: WebRtcConfig, role: &str) -> Result<WebRtcConnection> {
         ));
     }
 
-    if role == "viewer" {
+    let handshake_binding = if role == "viewer" {
         let offer = peer.create_offer(None).await.map_err(transport_err)?;
         peer.set_local_description(offer.clone())
             .await
@@ -453,7 +532,7 @@ async fn connect(config: WebRtcConfig, role: &str) -> Result<WebRtcConnection> {
                 session_id: config.session_id.clone(),
                 role: "offer".into(),
                 token: signal_token(&config),
-                sdp: Some(offer.sdp),
+                sdp: Some(offer.sdp.clone()),
                 candidate: None,
                 sdp_mid: None,
                 sdp_mline_index: None,
@@ -463,9 +542,11 @@ async fn connect(config: WebRtcConfig, role: &str) -> Result<WebRtcConnection> {
 
         let answer =
             wait_for_sdp(&client, &config, "answer", RTCSessionDescription::answer).await?;
+        let binding = dtls_channel_binding(&offer.sdp, &answer.sdp)?;
         peer.set_remote_description(answer)
             .await
             .map_err(transport_err)?;
+        binding
     } else {
         let offer = wait_for_sdp(&client, &config, "offer", RTCSessionDescription::offer).await?;
         peer.set_remote_description(offer.clone())
@@ -482,14 +563,15 @@ async fn connect(config: WebRtcConfig, role: &str) -> Result<WebRtcConnection> {
                 session_id: config.session_id.clone(),
                 role: "answer".into(),
                 token: signal_token(&config),
-                sdp: Some(answer.sdp),
+                sdp: Some(answer.sdp.clone()),
                 candidate: None,
                 sdp_mid: None,
                 sdp_mline_index: None,
             },
         )
         .await?;
-    }
+        dtls_channel_binding(&offer.sdp, &answer.sdp)?
+    };
 
     collect_remote_ice(&client, &config, &peer, &state_rx).await?;
     wait_until_connected(&state_rx).await?;
@@ -509,6 +591,7 @@ async fn connect(config: WebRtcConfig, role: &str) -> Result<WebRtcConnection> {
         file_transfer_status: AtomicBool::new(false),
         control_crypto: parking_lot::Mutex::new(None),
         rtt_ms,
+        handshake_binding,
     })
 }
 
@@ -1017,7 +1100,25 @@ mod tests {
             file_transfer_status: AtomicBool::new(false),
             control_crypto: parking_lot::Mutex::new(None),
             rtt_ms,
+            handshake_binding: [0; 32],
         }
+    }
+
+    #[test]
+    fn dtls_binding_covers_both_fingerprints_and_ignores_formatting() {
+        let offer = "v=0\r\na=fingerprint:sha-256 AA:BB\r\na=setup:actpass\r\n";
+        let answer = "v=0\r\na=fingerprint:sha-256 CC:DD\r\n";
+        let binding = dtls_channel_binding(offer, answer).unwrap();
+        // Same fingerprints, other case, order and repetition: same binding.
+        let restated = "a=fingerprint:sha-256 cc:dd\na=fingerprint:sha-256 CC:DD\n";
+        assert_eq!(dtls_channel_binding(offer, restated).unwrap(), binding);
+        // A relay substituting either side's fingerprint changes it.
+        let forged = "a=fingerprint:sha-256 EE:FF\r\n";
+        assert_ne!(dtls_channel_binding(forged, answer).unwrap(), binding);
+        assert_ne!(dtls_channel_binding(offer, forged).unwrap(), binding);
+        // Roles are not interchangeable, and a description without one fails.
+        assert_ne!(dtls_channel_binding(answer, offer).unwrap(), binding);
+        assert!(dtls_channel_binding("v=0\r\n", answer).is_err());
     }
 
     #[tokio::test]
@@ -1092,6 +1193,72 @@ mod tests {
                 .is_err(),
             "key reinstallation must never reset a nonce counter"
         );
+        connection.close().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stalled_control_write_fails_within_the_deadline_and_retires_the_connection() {
+        let retired = std::sync::atomic::AtomicBool::new(false);
+        let started = tokio::time::Instant::now();
+        let result = bounded_control_write(
+            std::future::pending::<std::result::Result<usize, String>>(),
+            || retired.store(true, Ordering::SeqCst),
+        )
+        .await;
+        assert!(matches!(result, Err(LuminaError::Transport(_))));
+        assert_eq!(started.elapsed(), CONTROL_WRITE_TIMEOUT);
+        assert!(retired.load(Ordering::SeqCst));
+
+        let quick = bounded_control_write(async { Ok::<_, String>(3usize) }, || {
+            panic!("a completed write must not retire the connection")
+        })
+        .await;
+        assert!(quick.is_ok());
+    }
+
+    #[tokio::test]
+    async fn control_kinds_are_read_only_in_their_own_phase() {
+        use lumina_core::control::{ControlMessage, MSG_ACCESS_REVEAL, MSG_HANDSHAKE, MSG_INPUT};
+        let peer = real_peer().await;
+        let (_state_tx, state_rx) = watch::channel(RTCPeerConnectionState::Connected);
+        let mut connection = connection_with_sampler(peer, state_rx);
+        let (wire, receive) = mpsc::channel(8);
+        connection.control_rx = Mutex::new(receive);
+        let frame = |kind| {
+            ControlMessage {
+                kind,
+                payload: b"{}".to_vec(),
+            }
+            .encode()
+        };
+
+        // Before authentication: handshake frames pass, authenticated-only
+        // kinds are refused in both directions.
+        wire.send(frame(MSG_HANDSHAKE)).await.unwrap();
+        assert!(connection.recv_control().await.is_ok());
+        wire.send(frame(MSG_INPUT)).await.unwrap();
+        assert!(connection.recv_control().await.is_err());
+        assert!(connection.send_control(&frame(MSG_INPUT)).await.is_err());
+
+        // After authentication: a sealed handshake or reveal frame is refused.
+        let receive_key = [0x73; 32];
+        connection
+            .enable_control_crypto(&[0x41; 32], &receive_key)
+            .unwrap();
+        let mut remote = Encryptor::new(&receive_key);
+        for kind in [MSG_HANDSHAKE, MSG_ACCESS_REVEAL] {
+            wire.send(remote.encrypt(&frame(kind)).unwrap())
+                .await
+                .unwrap();
+            assert!(
+                connection.recv_control().await.is_err(),
+                "kind {kind} must never be read after authentication"
+            );
+        }
+        wire.send(remote.encrypt(&frame(MSG_INPUT)).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(connection.recv_control().await.unwrap(), frame(MSG_INPUT));
         connection.close().await;
     }
 

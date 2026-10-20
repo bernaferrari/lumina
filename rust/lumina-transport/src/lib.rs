@@ -4,6 +4,7 @@ mod datagram_video;
 pub mod file_transfers;
 pub mod frame_datagrams;
 pub mod handshake;
+pub mod host_identity;
 pub mod latest;
 pub mod metrics;
 pub mod quic;
@@ -11,8 +12,6 @@ mod quic_diagnostics;
 pub mod relay;
 pub mod session_intent;
 pub mod source_budget;
-#[cfg(feature = "str0m-webrtc")]
-pub mod str0m_webrtc;
 pub mod tls;
 pub mod video_fragment;
 mod video_receipts;
@@ -23,19 +22,20 @@ pub mod vpn;
 pub mod webrtc;
 
 pub use handshake::{
-    client_handshake, server_handshake, server_handshake_io_with_credentials, AuthenticatedSession,
+    client_handshake, client_handshake_pinned, server_handshake, server_handshake_io_bound,
+    server_handshake_io_with_credentials, server_handshake_quic, AuthenticatedSession,
+    HostIdentity, HostPin,
 };
 #[cfg(feature = "webrtc")]
 pub use handshake::{
-    server_handshake_webrtc, server_handshake_webrtc_with_credentials, WebRtcHandshakeIo,
+    client_handshake_webrtc_pinned, server_handshake_webrtc, server_handshake_webrtc_bound,
+    server_handshake_webrtc_with_credentials, WebRtcHandshakeIo,
 };
 pub use latest::{coalesce_latest_broadcast, LatestSlot};
 pub use lumina_core::protocol::VideoPacket;
 pub use metrics::{StreamMetricsSampler, StreamMetricsSnapshot};
 pub use quic::{QuicClient, QuicConfig, QuicConnection, QuicServer, VideoStream};
 pub use relay::{RelayConfig, RelayConnector};
-#[cfg(feature = "str0m-webrtc")]
-pub use str0m_webrtc::{Str0mConfig, Str0mConnection};
 pub use tls::SelfSigned;
 #[cfg(feature = "webrtc")]
 pub use webrtc::{WebRtcConfig, WebRtcConnection};

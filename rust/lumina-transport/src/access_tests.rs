@@ -1,5 +1,6 @@
 use super::*;
 use crate::quic::{QuicConnection, QuicServer};
+use lumina_core::control::AccessRequestPayload;
 
 fn server() -> (QuicServer, SocketAddr) {
     let server = QuicServer::new(QuicConfig {
@@ -225,6 +226,12 @@ fn legacy_requests_and_other_versions_are_told_to_update() {
         .unwrap(),
     };
     assert!(parse_ask(&legacy).unwrap_err().contains("Update Lumina"));
+    // The legacy payload is never parsed: unreadable bytes get the same answer.
+    let garbage = ControlMessage {
+        kind: MSG_ACCESS_REQUEST,
+        payload: vec![b'['; 16 * 1024],
+    };
+    assert!(parse_ask(&garbage).unwrap_err().contains("Update Lumina"));
     let ask = |version: u32, commitment: String, device_name: String| ControlMessage {
         kind: MSG_ACCESS_ASK,
         payload: serde_json::to_vec(&AccessAskPayload {

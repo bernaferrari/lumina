@@ -157,12 +157,14 @@ async fn connect_with_rotate_password_returns_new_and_invalidates_old() {
         StatusCode::OK
     );
 
-    // Connect with rotation: a fresh plaintext password comes back in the body.
+    // Connect with rotation (owner token required): a fresh plaintext
+    // password comes back in the body.
     let connect = Request::builder()
         .method("POST")
         .uri("/v1/devices/connect?rotate_password=true")
         .header("content-type", "application/json")
         .header("host", "relay.test:8080")
+        .header("authorization", format!("Bearer {token}"))
         .body(Body::from(format!(
             r#"{{"deviceId":"{device_id}","password":"{old_password}"}}"#
         )))
@@ -2140,6 +2142,8 @@ async fn pending_poll_stops_refreshing_unsignaled_ghost_sessions() {
         e.sessions.insert("ghost_sess".into(), device_id.clone());
         e.session_tokens
             .insert("ghost_sess".into(), "ghost_tok".into());
+        e.session_host_tokens
+            .insert("ghost_sess".into(), "ghost_host_tok".into());
         e.session_activity.insert("ghost_sess".into(), opened_at);
         e.session_created.insert("ghost_sess".into(), opened_at);
     }
@@ -2315,26 +2319,32 @@ async fn webrtc_ice_endpoint_requires_auth_and_mints_turn_credentials() {
 #[tokio::test]
 async fn webrtc_signal_ice_entries_are_role_tagged_and_cursor_paged() {
     let state = test_state();
-    state
-        .ephemeral
-        .write()
-        .session_tokens
-        .insert("sess_ice".into(), "tok_ice".into());
+    {
+        let mut e = state.ephemeral.write();
+        e.session_tokens.insert("sess_ice".into(), "tok_ice".into());
+        e.session_host_tokens
+            .insert("sess_ice".into(), "tok_ice_host".into());
+    }
     let app = build_router(state, false);
 
-    let post_ice = |candidate: &str, peer_role: Option<&str>| {
+    let post_ice = |token: &str, candidate: &str, peer_role: Option<&str>| {
         let peer = peer_role
             .map(|r| format!(r#", "peerRole":"{r}""#))
             .unwrap_or_default();
         format!(
-            r#"{{"sessionId":"sess_ice","token":"tok_ice","role":"ice","candidate":"{candidate}"{peer}}}"#
+            r#"{{"sessionId":"sess_ice","token":"{token}","role":"ice","candidate":"{candidate}"{peer}}}"#
         )
     };
 
+    // The role is taken from the token; a matching peerRole is accepted.
     let (status, _j) = post_json(
         app.clone(),
         "/v1/webrtc/signal",
-        post_ice("candidate:1 1 udp 1 1.2.3.4 1 typ host", Some("host")),
+        post_ice(
+            "tok_ice_host",
+            "candidate:1 1 udp 1 1.2.3.4 1 typ host",
+            Some("host"),
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -2342,18 +2352,36 @@ async fn webrtc_signal_ice_entries_are_role_tagged_and_cursor_paged() {
     let (status, _j) = post_json(
         app.clone(),
         "/v1/webrtc/signal",
-        post_ice("candidate:2 1 udp 1 5.6.7.8 2 typ host", Some("viewer")),
+        post_ice(
+            "tok_ice",
+            "candidate:2 1 udp 1 5.6.7.8 2 typ host",
+            Some("viewer"),
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
     std::thread::sleep(std::time::Duration::from_millis(5));
+    // Older clients omit peerRole: the relay stamps the token's side.
     let (status, _j) = post_json(
         app.clone(),
         "/v1/webrtc/signal",
-        post_ice("candidate:3 1 udp 1 9.9.9.9 3 typ host", None),
+        post_ice("tok_ice", "candidate:3 1 udp 1 9.9.9.9 3 typ host", None),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
+    // A viewer token cannot pose as the host.
+    let (status, json) = post_json(
+        app.clone(),
+        "/v1/webrtc/signal",
+        post_ice(
+            "tok_ice",
+            "candidate:4 1 udp 1 6.6.6.6 4 typ host",
+            Some("host"),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(json["code"].as_str(), Some("signal_role_forbidden"));
 
     // Auth still required for reads.
     let (status, _j) = get_json(
@@ -2376,7 +2404,7 @@ async fn webrtc_signal_ice_entries_are_role_tagged_and_cursor_paged() {
     assert_eq!(entries.len(), 3);
     assert_eq!(entries[0]["role"].as_str(), Some("host"));
     assert_eq!(entries[1]["role"].as_str(), Some("viewer"));
-    assert_eq!(entries[2]["role"].as_str(), Some("unknown"));
+    assert_eq!(entries[2]["role"].as_str(), Some("viewer"));
     let ts1 = entries[0]["ts"].as_f64().expect("ts on first entry");
     let ts2 = entries[1]["ts"].as_f64().expect("ts on second entry");
     assert!(ts2 > ts1, "timestamps must be monotonic");

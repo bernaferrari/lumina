@@ -4,6 +4,10 @@ mod folder_status;
 pub use folder_status::*;
 mod file_status;
 pub use file_status::*;
+mod json;
+/// Bounded JSON parsing for payloads read before authentication (handshake).
+pub use json::parse_json as parse_bounded_json;
+use json::*;
 
 use serde::de::{
     DeserializeOwned, Deserializer, Error as DeError, IgnoredAny, MapAccess, SeqAccess, Visitor,
@@ -117,6 +121,92 @@ pub const MSG_ACCESS_HOST_NONCE: u8 = 59;
 pub const MSG_ACCESS_REVEAL: u8 = 60;
 /// Largest serialized ask, nonce or reveal payload a peer accepts.
 pub const ACCESS_EXCHANGE_MAX_BYTES: usize = 1024;
+/// Largest plaintext payload either side reads before the inner handshake has
+/// authenticated the channel: handshake messages (including the host
+/// certificate and its signature) and the ask-to-connect exchange.
+pub const MAX_PRE_AUTH_PAYLOAD_BYTES: usize = 16 * 1024;
+
+/// The two halves of a control channel.
+///
+/// Kinds 56, 57 and 58 have one meaning before authentication (ask to connect)
+/// and another after it (file cancel, folder request and response). The kind
+/// spaces are kept apart by phase: every receiver decodes against the phase it
+/// is in ([`ControlMessage::decode_in`]) and every sender checks the phase it
+/// writes in, so a frame of one half can never be read as a frame of the other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ControlPhase {
+    /// Plaintext frames before the inner handshake completes.
+    PreAuthentication,
+    /// AEAD records after mutual authentication.
+    Authenticated,
+}
+
+impl ControlPhase {
+    /// Whether `kind` may appear in this phase.
+    ///
+    /// Before authentication only the handshake and the ask-to-connect kinds
+    /// exist. After it, the handshake and the kinds used only by ask to
+    /// connect (host nonce, reveal) are refused; 56, 57 and 58 carry their
+    /// authenticated meaning.
+    pub fn permits(self, kind: u8) -> bool {
+        match self {
+            Self::PreAuthentication => matches!(
+                kind,
+                MSG_HANDSHAKE
+                    | MSG_ACCESS_REQUEST
+                    | MSG_ACCESS_DECISION
+                    | MSG_ACCESS_ASK
+                    | MSG_ACCESS_HOST_NONCE
+                    | MSG_ACCESS_REVEAL
+            ),
+            Self::Authenticated => !matches!(
+                kind,
+                MSG_HANDSHAKE | MSG_ACCESS_HOST_NONCE | MSG_ACCESS_REVEAL
+            ),
+        }
+    }
+
+    /// Largest payload a frame may carry in this phase.
+    pub fn max_payload(self) -> usize {
+        match self {
+            Self::PreAuthentication => MAX_PRE_AUTH_PAYLOAD_BYTES,
+            Self::Authenticated => MAX_CONTROL_PAYLOAD_BYTES,
+        }
+    }
+
+    /// Check an encoded frame's header (magic, kind and declared length)
+    /// without copying its payload.
+    pub fn check_frame(self, bytes: &[u8]) -> Result<()> {
+        if bytes.len() < 9 || bytes[..4] != CONTROL_MAGIC {
+            return Err(LuminaError::Transport("invalid control frame".into()));
+        }
+        let declared = u32::from_le_bytes([bytes[5], bytes[6], bytes[7], bytes[8]]);
+        self.check(bytes[4], usize::try_from(declared).unwrap_or(usize::MAX))
+    }
+
+    /// Refuse a frame of `kind` and `payload_len` that does not belong here.
+    pub fn check(self, kind: u8, payload_len: usize) -> Result<()> {
+        if !self.permits(kind) {
+            return Err(LuminaError::Transport(match self {
+                Self::PreAuthentication => {
+                    format!("control kind {kind} is not valid before authentication")
+                }
+                Self::Authenticated => {
+                    format!("control kind {kind} is not valid after authentication")
+                }
+            }));
+        }
+        if payload_len > self.max_payload() {
+            return Err(LuminaError::Transport(match self {
+                Self::PreAuthentication => {
+                    "control payload exceeds the pre-authentication limit".to_owned()
+                }
+                Self::Authenticated => "control payload exceeds configured limit".to_owned(),
+            }));
+        }
+        Ok(())
+    }
+}
 pub const SESSION_FEATURE_VIDEO_DATAGRAMS: &str = "video_datagrams_fec_v1";
 pub const SESSION_FEATURE_VIDEO_RECEIPTS: &str = "video_receipts_v1";
 
@@ -557,6 +647,62 @@ pub struct SessionTransferPayload {
     pub message: Option<String>,
 }
 
+/// Largest serialized [`SessionTransferPayload`] a host reads.
+pub const SESSION_TRANSFER_MAX_BYTES: usize = 8 * 1024;
+/// Longest device name a session transfer may name.
+pub const SESSION_TRANSFER_MAX_NAME_CHARS: usize = 128;
+/// Longest handoff note a session transfer may carry.
+pub const SESSION_TRANSFER_MAX_NOTE_CHARS: usize = 1024;
+
+impl SessionTransferPayload {
+    /// The host writes these fields to its log and audit record, so they are
+    /// bounded, the transfer id keeps `[A-Za-z0-9._-]`, and device names carry
+    /// no control, bidi or invisible format characters.
+    pub fn validate(&self) -> std::result::Result<(), String> {
+        let id_ok = !self.transfer_id.is_empty()
+            && self.transfer_id.len() <= MAX_TRANSFER_ID_BYTES
+            && self
+                .transfer_id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'));
+        if !id_ok {
+            return Err("invalid session transfer id".into());
+        }
+        for name in [&self.from_device, &self.to_device] {
+            if name.chars().count() > SESSION_TRANSFER_MAX_NAME_CHARS
+                || name.chars().any(is_unsafe_display_char)
+            {
+                return Err("invalid session transfer device name".into());
+            }
+        }
+        if self
+            .message
+            .as_ref()
+            .is_some_and(|note| note.chars().count() > SESSION_TRANSFER_MAX_NOTE_CHARS)
+        {
+            return Err("session transfer note is too long".into());
+        }
+        Ok(())
+    }
+}
+
+/// Control characters and the Unicode bidi and invisible format characters
+/// that can make logged text read differently from what it contains.
+fn is_unsafe_display_char(character: char) -> bool {
+    character.is_control()
+        || matches!(
+            character,
+            '\u{00AD}'
+                | '\u{061C}'
+                | '\u{180E}'
+                | '\u{200B}'..='\u{200F}'
+                | '\u{202A}'..='\u{202E}'
+                | '\u{2060}'..='\u{206F}'
+                | '\u{FEFF}'
+                | '\u{FFF9}'..='\u{FFFB}'
+        )
+}
+
 /// Configuration for a VPN tunnel, carried by [`MSG_VPN_START`]. Both peers
 /// create a TUN device on this subnet: the host takes the first usable address
 /// (`.1`) and the viewer the second (`.2`). Creating a TUN device requires
@@ -855,6 +1001,15 @@ impl ControlMessage {
         })
     }
 
+    /// [`decode`](Self::decode), then refuse a frame that does not belong to
+    /// `phase` (see [`ControlPhase`]).
+    pub fn decode_in(bytes: &[u8], phase: ControlPhase) -> Result<Self> {
+        phase.check_frame(bytes)?;
+        let message = Self::decode(bytes)?;
+        phase.check(message.kind, message.payload.len())?;
+        Ok(message)
+    }
+
     pub fn parse_clipboard(&self) -> Result<ClipboardPayload> {
         parse_json(&self.payload)
     }
@@ -1053,7 +1208,14 @@ impl ControlMessage {
     }
 
     pub fn parse_session_transfer(&self) -> Result<SessionTransferPayload> {
-        parse_json(&self.payload)
+        if self.payload.len() > SESSION_TRANSFER_MAX_BYTES {
+            return Err(LuminaError::Transport(
+                "session transfer payload exceeds its limit".into(),
+            ));
+        }
+        let payload: SessionTransferPayload = parse_json(&self.payload)?;
+        payload.validate().map_err(LuminaError::Transport)?;
+        Ok(payload)
     }
 
     /// Build a [`MSG_VPN_START`] request carrying the tunnel configuration.
@@ -1107,565 +1269,5 @@ fn validate_text_field(
     Ok(())
 }
 
-#[derive(Default)]
-struct JsonBudget {
-    depth: usize,
-    nodes: usize,
-}
-
-impl JsonBudget {
-    fn visit<E: DeError>(&mut self) -> std::result::Result<(), E> {
-        self.nodes = self
-            .nodes
-            .checked_add(1)
-            .ok_or_else(|| E::custom("JSON node budget overflow"))?;
-        if self.nodes > MAX_JSON_NODES {
-            return Err(E::custom("JSON node budget exceeded"));
-        }
-        Ok(())
-    }
-
-    fn enter<E: DeError>(&mut self) -> std::result::Result<(), E> {
-        self.depth = self
-            .depth
-            .checked_add(1)
-            .ok_or_else(|| E::custom("JSON nesting depth overflow"))?;
-        if self.depth > MAX_JSON_DEPTH {
-            return Err(E::custom("JSON nesting depth exceeded"));
-        }
-        Ok(())
-    }
-
-    fn leave(&mut self) {
-        self.depth = self.depth.saturating_sub(1);
-    }
-}
-
-struct JsonShapeSeed<'a> {
-    budget: &'a mut JsonBudget,
-}
-
-impl<'de> serde::de::DeserializeSeed<'de> for JsonShapeSeed<'_> {
-    type Value = ();
-
-    fn deserialize<D>(self, deserializer: D) -> std::result::Result<Self::Value, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        deserializer.deserialize_any(JsonShapeVisitor {
-            budget: self.budget,
-        })
-    }
-}
-
-struct JsonShapeVisitor<'a> {
-    budget: &'a mut JsonBudget,
-}
-
-impl<'de> Visitor<'de> for JsonShapeVisitor<'_> {
-    type Value = ();
-
-    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("a bounded JSON value")
-    }
-
-    fn visit_bool<E>(self, _: bool) -> std::result::Result<Self::Value, E>
-    where
-        E: DeError,
-    {
-        self.budget.visit()
-    }
-
-    fn visit_i64<E>(self, _: i64) -> std::result::Result<Self::Value, E>
-    where
-        E: DeError,
-    {
-        self.budget.visit()
-    }
-
-    fn visit_u64<E>(self, _: u64) -> std::result::Result<Self::Value, E>
-    where
-        E: DeError,
-    {
-        self.budget.visit()
-    }
-
-    fn visit_f64<E>(self, _: f64) -> std::result::Result<Self::Value, E>
-    where
-        E: DeError,
-    {
-        self.budget.visit()
-    }
-
-    fn visit_str<E>(self, value: &str) -> std::result::Result<Self::Value, E>
-    where
-        E: DeError,
-    {
-        self.budget.visit()?;
-        if value.len() > MAX_CONTROL_PAYLOAD_BYTES {
-            return Err(E::custom("JSON string exceeds control payload limit"));
-        }
-        Ok(())
-    }
-
-    fn visit_borrowed_str<E>(self, value: &'de str) -> std::result::Result<Self::Value, E>
-    where
-        E: DeError,
-    {
-        self.visit_str(value)
-    }
-
-    fn visit_string<E>(self, value: String) -> std::result::Result<Self::Value, E>
-    where
-        E: DeError,
-    {
-        self.visit_str(&value)
-    }
-
-    fn visit_none<E>(self) -> std::result::Result<Self::Value, E>
-    where
-        E: DeError,
-    {
-        self.budget.visit()
-    }
-
-    fn visit_unit<E>(self) -> std::result::Result<Self::Value, E>
-    where
-        E: DeError,
-    {
-        self.budget.visit()
-    }
-
-    fn visit_some<D>(self, deserializer: D) -> std::result::Result<Self::Value, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        deserializer.deserialize_any(self)
-    }
-
-    fn visit_newtype_struct<D>(self, deserializer: D) -> std::result::Result<Self::Value, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        deserializer.deserialize_any(self)
-    }
-
-    fn visit_seq<A>(self, mut sequence: A) -> std::result::Result<Self::Value, A::Error>
-    where
-        A: SeqAccess<'de>,
-    {
-        self.budget.visit()?;
-        self.budget.enter()?;
-        let mut items = 0usize;
-        while sequence
-            .next_element_seed(JsonShapeSeed {
-                budget: self.budget,
-            })?
-            .is_some()
-        {
-            items = items
-                .checked_add(1)
-                .ok_or_else(|| A::Error::custom("JSON collection item budget overflow"))?;
-            if items > MAX_JSON_COLLECTION_ITEMS {
-                return Err(A::Error::custom("JSON collection item budget exceeded"));
-            }
-        }
-        self.budget.leave();
-        Ok(())
-    }
-
-    fn visit_map<A>(self, mut map: A) -> std::result::Result<Self::Value, A::Error>
-    where
-        A: MapAccess<'de>,
-    {
-        self.budget.visit()?;
-        self.budget.enter()?;
-        let mut entries = 0usize;
-        while map.next_key::<IgnoredAny>()?.is_some() {
-            entries = entries
-                .checked_add(1)
-                .ok_or_else(|| A::Error::custom("JSON object item budget overflow"))?;
-            if entries > MAX_JSON_COLLECTION_ITEMS {
-                return Err(A::Error::custom("JSON object item budget exceeded"));
-            }
-            map.next_value_seed(JsonShapeSeed {
-                budget: self.budget,
-            })?;
-        }
-        self.budget.leave();
-        Ok(())
-    }
-}
-
-fn validate_json_shape(payload: &[u8]) -> Result<()> {
-    if payload.len() > MAX_CONTROL_PAYLOAD_BYTES {
-        return Err(LuminaError::Transport(
-            "JSON payload exceeds configured limit".into(),
-        ));
-    }
-    let mut budget = JsonBudget::default();
-    let mut deserializer = serde_json::Deserializer::from_slice(payload);
-    deserializer
-        .deserialize_any(JsonShapeVisitor {
-            budget: &mut budget,
-        })
-        .map_err(|error| LuminaError::Transport(error.to_string()))?;
-    deserializer
-        .end()
-        .map_err(|error| LuminaError::Transport(error.to_string()))
-}
-
-fn parse_json<T: DeserializeOwned>(payload: &[u8]) -> Result<T> {
-    validate_json_shape(payload)?;
-    serde_json::from_slice(payload).map_err(|error| LuminaError::Transport(error.to_string()))
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn round_trips_control_messages() {
-        let original = ControlMessage::clipboard("hello lumina");
-        let encoded = original.encode();
-        let decoded = ControlMessage::decode(&encoded).expect("decode");
-        assert_eq!(decoded.kind, MSG_CLIPBOARD);
-        assert_eq!(decoded.clipboard_text().expect("text"), "hello lumina");
-    }
-
-    #[test]
-    fn round_trips_desktop_idle_production_statement() {
-        let encoded = ControlMessage::desktop_idle_healthy().encode();
-        let decoded = ControlMessage::decode(&encoded).expect("decode");
-        assert_eq!(decoded.kind, MSG_DESKTOP_IDLE);
-        assert!(
-            decoded.payload.is_empty(),
-            "the idle statement carries no payload by design"
-        );
-    }
-
-    #[test]
-    fn session_intent_preserves_legacy_wire_shape() {
-        let payload = SessionOpenPayload::legacy(true);
-        assert_eq!(serde_json::to_vec(&payload).unwrap(), br#"{"video":true}"#);
-
-        let ack = SessionOpenAckPayload::accepted_for(&payload, true);
-        assert_eq!(serde_json::to_vec(&ack).unwrap(), br#"{"video":true}"#);
-
-        let decoded: SessionOpenPayload = serde_json::from_slice(br#"{"video":false}"#).unwrap();
-        assert_eq!(decoded, SessionOpenPayload::legacy(false));
-    }
-
-    #[test]
-    fn session_intent_versioned_shape_round_trips() {
-        let payload = SessionOpenPayload::versioned(true);
-        let encoded = serde_json::to_vec(&payload).unwrap();
-        assert_eq!(
-            encoded,
-            br#"{"protocol_version":1,"features":["video"],"video":true}"#
-        );
-        assert_eq!(
-            serde_json::from_slice::<SessionOpenPayload>(&encoded).unwrap(),
-            payload
-        );
-    }
-
-    #[test]
-    fn unsupported_session_version_ack_is_stable_and_bounded() {
-        let ack = SessionOpenAckPayload::unsupported_version(99);
-        let encoded = serde_json::to_vec(&ack).unwrap();
-        assert!(encoded.len() <= SESSION_INTENT_MAX_BYTES);
-        assert_eq!(
-            encoded,
-            br#"{"error":{"code":"unsupported_version","message":"Update the host and viewer to a compatible protocol version.","supported_versions":[1],"received_version":99}}"#
-        );
-        assert_eq!(
-            ack.error.as_ref().unwrap().code,
-            SESSION_UNSUPPORTED_VERSION_CODE
-        );
-    }
-
-    #[test]
-    fn round_trips_clipboard_image_payload() {
-        let payload = ClipboardPayload::image("image/png", b"\x89PNG\r\n\x1a\n").expect("image");
-        let original = ControlMessage::clipboard_payload(&payload);
-        let decoded = ControlMessage::decode(&original.encode()).expect("decode");
-        let parsed = decoded.parse_clipboard().expect("clipboard");
-        assert_eq!(parsed.mime_type.as_deref(), Some("image/png"));
-        assert_eq!(parsed.image_bytes().expect("bytes"), b"\x89PNG\r\n\x1a\n");
-    }
-
-    #[test]
-    fn clipboard_image_decode_rejects_payloads_over_the_raw_image_limit() {
-        let oversized = vec![0u8; ClipboardPayload::MAX_IMAGE_BYTES + 1];
-        let encoded = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, oversized);
-        let payload = ClipboardPayload {
-            text: String::new(),
-            mime_type: Some("image/png".into()),
-            image_base64: Some(encoded),
-        };
-        assert!(payload.image_bytes().is_none());
-    }
-
-    #[test]
-    fn round_trips_display_list() {
-        let displays = vec![
-            DisplayInfo {
-                index: 0,
-                width: 1920,
-                height: 1080,
-                name: "Built-in".into(),
-                primary: true,
-            },
-            DisplayInfo {
-                index: 1,
-                width: 2560,
-                height: 1440,
-                name: "External".into(),
-                primary: false,
-            },
-        ];
-        let original = ControlMessage::display_list(&displays);
-        let decoded = ControlMessage::decode(&original.encode()).expect("decode");
-        assert_eq!(decoded.parse_display_list().expect("list"), displays);
-    }
-
-    #[test]
-    fn round_trips_file_chunk() {
-        let original = ControlMessage::file_chunk("xfer_42", 128, b"chunk-bytes", false);
-        let decoded = ControlMessage::decode(&original.encode()).expect("decode");
-        let (id, offset, eof, data) = decoded.parse_file_chunk().expect("chunk");
-        assert_eq!(id, "xfer_42");
-        assert_eq!(offset, 128);
-        assert!(!eof);
-        assert_eq!(data, b"chunk-bytes");
-    }
-
-    #[test]
-    fn rejects_oversized_or_trailing_control_frames() {
-        let mut oversized = Vec::from(CONTROL_MAGIC);
-        oversized.push(MSG_CHAT);
-        oversized.extend_from_slice(
-            &u32::try_from(MAX_CONTROL_PAYLOAD_BYTES + 1)
-                .expect("test limit fits")
-                .to_le_bytes(),
-        );
-        assert!(ControlMessage::decode(&oversized).is_err());
-
-        let mut trailing = ControlMessage::chat("bounded", false).encode();
-        trailing.push(0xff);
-        assert!(ControlMessage::decode(&trailing).is_err());
-    }
-
-    #[test]
-    fn rejects_oversized_file_chunk_id_and_data() {
-        let oversized_id = "x".repeat(MAX_TRANSFER_ID_BYTES + 1);
-        let id_message = ControlMessage::file_chunk(&oversized_id, 0, b"x", false);
-        assert!(id_message.parse_file_chunk().is_err());
-
-        let oversized_data = vec![0u8; FILE_CHUNK_SIZE + 1];
-        let data_message = ControlMessage::file_chunk("xfer_42", 0, &oversized_data, false);
-        assert!(data_message.parse_file_chunk().is_err());
-    }
-
-    #[test]
-    fn rejects_non_boolean_file_chunk_flags_and_control_ids() {
-        let message = ControlMessage::file_chunk("xfer_42", 0, b"chunk", false);
-        let flag_offset = 4 + "xfer_42".len() + 8;
-        for flag in 0u8..=u8::MAX {
-            let mut malformed = message.clone();
-            malformed.payload[flag_offset] = flag;
-            let parsed = malformed.parse_file_chunk();
-            assert_eq!(parsed.is_ok(), flag <= 1, "unexpected EOF flag {flag}");
-        }
-
-        for control in [b'\0', b'\n', b'\r', 0x7f] {
-            let mut payload = ControlMessage::file_chunk("xfer_42", 0, b"x", false);
-            payload.payload[4] = control;
-            assert!(payload.parse_file_chunk().is_err());
-        }
-    }
-
-    #[test]
-    fn rejects_json_shapes_that_exceed_the_collection_budget() {
-        let mut payload = Vec::with_capacity(MAX_JSON_COLLECTION_ITEMS * 2 + 2);
-        payload.push(b'[');
-        for index in 0..=MAX_JSON_COLLECTION_ITEMS {
-            if index != 0 {
-                payload.push(b',');
-            }
-            payload.extend_from_slice(b"null");
-        }
-        payload.push(b']');
-        let message = ControlMessage {
-            kind: MSG_WHITEBOARD,
-            payload,
-        };
-        assert!(message.parse_whiteboard().is_err());
-    }
-
-    #[test]
-    fn input_parser_requires_one_bounded_json_value() {
-        let valid = ControlMessage::input(r#"{"kind":"key"}"#);
-        assert_eq!(valid.parse_input_json().unwrap(), r#"{"kind":"key"}"#);
-        assert!(ControlMessage::input("not-json")
-            .parse_input_json()
-            .is_err());
-    }
-
-    #[test]
-    fn round_trips_chat() {
-        let original = ControlMessage::chat("hello from viewer", false);
-        let encoded = original.encode();
-        let decoded = ControlMessage::decode(&encoded).expect("decode");
-        assert_eq!(decoded.kind, MSG_CHAT);
-        let parsed = decoded.parse_chat().expect("chat");
-        assert_eq!(parsed.text, "hello from viewer");
-        assert!(!parsed.from_host);
-        assert!(parsed.timestamp_us > 0);
-    }
-    #[test]
-    fn round_trips_whiteboard() {
-        let paths = vec![WhiteboardPath {
-            points: vec![(0.1, 0.2), (0.3, 0.4)],
-            color: 0xFFFF0000,
-            width: 3.0,
-            clear: false,
-        }];
-        let original = ControlMessage::whiteboard(&paths);
-        let encoded = original.encode();
-        let decoded = ControlMessage::decode(&encoded).expect("decode");
-        assert_eq!(decoded.kind, MSG_WHITEBOARD);
-        let parsed = decoded.parse_whiteboard().expect("whiteboard");
-        assert_eq!(parsed.len(), 1);
-        assert!((parsed[0].points[0].0 - 0.1).abs() < 1e-6);
-        assert!((parsed[0].points[0].1 - 0.2).abs() < 1e-6);
-        assert_eq!(parsed[0].color, 0xFFFF0000);
-        assert!((parsed[0].width - 3.0).abs() < 1e-6);
-        assert!(!parsed[0].clear);
-    }
-
-    #[test]
-    fn round_trips_switch_sides() {
-        let original = ControlMessage::switch_sides();
-        assert_eq!(original.kind, MSG_SWITCH_SIDES);
-        assert!(original.payload.is_empty());
-        let decoded = ControlMessage::decode(&original.encode()).expect("decode");
-        assert_eq!(decoded.kind, MSG_SWITCH_SIDES);
-        assert!(decoded.payload.is_empty());
-    }
-
-    #[test]
-    fn round_trips_scroll_dir() {
-        for reversed in [false, true] {
-            let original = ControlMessage::set_scroll_dir(reversed);
-            assert_eq!(original.kind, MSG_SET_SCROLL_DIR);
-            let decoded = ControlMessage::decode(&original.encode()).expect("decode");
-            assert_eq!(decoded.kind, MSG_SET_SCROLL_DIR);
-            assert_eq!(decoded.parse_scroll_dir().expect("scroll dir"), reversed);
-        }
-    }
-    #[test]
-    fn round_trips_permission_request_and_response() {
-        let request = ControlMessage::permission_request(&PermissionRequestPayload {
-            action: "file_transfer".into(),
-            reason: "I need to upload a file".into(),
-        });
-        let decoded = ControlMessage::decode(&request.encode()).expect("decode");
-        assert_eq!(decoded.kind, MSG_PERMISSION_REQUEST);
-        let parsed = decoded.parse_permission_request().expect("request");
-        assert_eq!(parsed.action, "file_transfer");
-        assert_eq!(parsed.reason, "I need to upload a file");
-
-        let response = ControlMessage::permission_response(&PermissionResponsePayload {
-            action: "file_transfer".into(),
-            granted: true,
-            scope: PermissionScope::Once,
-        });
-        let decoded = ControlMessage::decode(&response.encode()).expect("decode");
-        assert_eq!(decoded.kind, MSG_PERMISSION_RESPONSE);
-        let parsed = decoded.parse_permission_response().expect("response");
-        assert!(parsed.granted);
-        assert_eq!(parsed.scope, PermissionScope::Once);
-        // serde renders the scope via the renamed variants.
-        let raw = serde_json::to_string(&PermissionScope::Always).unwrap();
-        assert_eq!(raw, "\"always\"");
-    }
-
-    #[test]
-    fn round_trips_viewer_waiting() {
-        let original = ControlMessage::viewer_waiting(&ViewerWaitingPayload {
-            device_id: "dev-1".into(),
-            position: 3,
-            estimated_wait_seconds: 180,
-        });
-        let decoded = ControlMessage::decode(&original.encode()).expect("decode");
-        assert_eq!(decoded.kind, MSG_VIEWER_WAITING);
-        let parsed = decoded.parse_viewer_waiting().expect("waiting");
-        assert_eq!(parsed.device_id, "dev-1");
-        assert_eq!(parsed.position, 3);
-        assert_eq!(parsed.estimated_wait_seconds, 180);
-    }
-
-    #[test]
-    fn round_trips_session_transfer() {
-        let payload = SessionTransferPayload {
-            transfer_id: "xfer_99".into(),
-            from_device: "viewer-a".into(),
-            to_device: "viewer-b".into(),
-            message: Some("Escalating to senior support".into()),
-        };
-        for original in [
-            ControlMessage::session_transfer(&payload),
-            ControlMessage::transfer_accept(&payload),
-            ControlMessage::transfer_decline(&payload),
-        ] {
-            let decoded = ControlMessage::decode(&original.encode()).expect("decode");
-            let parsed = decoded.parse_session_transfer().expect("transfer");
-            assert_eq!(parsed, payload);
-        }
-        assert_eq!(
-            ControlMessage::session_transfer(&payload).kind,
-            MSG_SESSION_TRANSFER
-        );
-        assert_eq!(
-            ControlMessage::transfer_accept(&payload).kind,
-            MSG_TRANSFER_ACCEPT
-        );
-        assert_eq!(
-            ControlMessage::transfer_decline(&payload).kind,
-            MSG_TRANSFER_DECLINE
-        );
-
-        // An omitted message round-trips as None.
-        let no_msg = SessionTransferPayload {
-            transfer_id: "xfer_1".into(),
-            from_device: "a".into(),
-            to_device: "b".into(),
-            message: None,
-        };
-        let decoded = ControlMessage::decode(&ControlMessage::session_transfer(&no_msg).encode())
-            .expect("decode");
-        assert_eq!(
-            decoded.parse_session_transfer().expect("transfer").message,
-            None
-        );
-    }
-
-    #[test]
-    fn round_trips_vpn_config() {
-        let config = VpnConfig {
-            tunnel_name: "luminavpn0".into(),
-            mtu: 1400,
-            subnet: "10.8.0.0/24".into(),
-        };
-        let start = ControlMessage::vpn_start(&config);
-        assert_eq!(start.kind, MSG_VPN_START);
-        let decoded = ControlMessage::decode(&start.encode()).expect("decode");
-        assert_eq!(decoded.parse_vpn_config().expect("config"), config);
-
-        let stop = ControlMessage::vpn_stop();
-        assert_eq!(stop.kind, MSG_VPN_STOP);
-        assert!(stop.payload.is_empty());
-    }
-}
+mod tests;

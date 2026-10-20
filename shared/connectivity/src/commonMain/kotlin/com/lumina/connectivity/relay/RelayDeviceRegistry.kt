@@ -185,10 +185,19 @@ class KtorRelayDeviceRegistry(
 
     override suspend fun rotatePassword(relayUrl: String, deviceId: String, password: String): String =
         relayServiceCall("password rotation") {
+            // The relay rotates only for the device owner: its registration
+            // token, not just the routing password a viewer also knows.
+            val config = configRepository.getConfig().connectivity
+            val ownerToken = config.relayDeviceToken?.takeIf {
+                it.isNotBlank() &&
+                    config.relayUrl?.trimEnd('/') == relayUrl.trimEnd('/') &&
+                    config.relayDeviceId == deviceId
+            } ?: error("Register this device with the connection server before rotating its password")
             val connection: RelayDeviceConnection =
                 client
                     .post("$relayUrl/v1/devices/connect") {
                         parameter("rotate_password", "true")
+                        header(HttpHeaders.Authorization, "Bearer $ownerToken")
                         contentType(ContentType.Application.Json)
                         setBody(
                             buildMap {

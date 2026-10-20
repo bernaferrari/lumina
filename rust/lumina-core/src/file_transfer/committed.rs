@@ -21,6 +21,10 @@ pub(super) struct AuthenticDestination {
     private: Option<(Arc<super::PrivateReceiveDirectory>, String)>,
     #[cfg(unix)]
     anchored: Option<(Arc<AnchoredDirectory>, String)>,
+    /// An ordinary destination directory held open since creation. Identity
+    /// checks and cleanup are relative to this descriptor, never the pathname.
+    #[cfg(unix)]
+    held: Option<(Arc<File>, String)>,
     root: PathBuf,
     #[cfg(unix)]
     original_file: Metadata,
@@ -32,6 +36,8 @@ pub(super) struct AuthenticDestination {
     original_root: Arc<Mutex<Option<same_file::Handle>>>,
 }
 impl AuthenticDestination {
+    /// Pathname-based identity; Unix receivers use [`Self::capture_held`].
+    #[cfg_attr(unix, allow(dead_code))]
     pub(super) fn capture(path: PathBuf, file: &File) -> io::Result<Self> {
         let root = path.parent().ok_or_else(invalid)?.to_path_buf();
         #[cfg(unix)]
@@ -51,9 +57,32 @@ impl AuthenticDestination {
             private: None,
             #[cfg(unix)]
             anchored: None,
+            #[cfg(unix)]
+            held: None,
             root,
             original_file,
             original_root,
+        };
+        result.validate()?;
+        Ok(result)
+    }
+    /// `file` was created as `leaf` relative to the held `directory` descriptor
+    /// that was opened from `root` without following symlinks.
+    #[cfg(unix)]
+    pub(super) fn capture_held(
+        directory: Arc<File>,
+        root: PathBuf,
+        leaf: String,
+        file: &File,
+    ) -> io::Result<Self> {
+        let result = Self {
+            path: root.join(&leaf),
+            private: None,
+            anchored: None,
+            original_file: file.metadata()?,
+            original_root: directory.metadata()?,
+            held: Some((directory, leaf)),
+            root,
         };
         result.validate()?;
         Ok(result)
@@ -71,6 +100,7 @@ impl AuthenticDestination {
             original_root: directory.file.metadata()?,
             private: Some((directory, leaf)),
             anchored: None,
+            held: None,
         };
         result.validate()?;
         Ok(result)
@@ -83,6 +113,10 @@ impl AuthenticDestination {
         #[cfg(unix)]
         if let Some((directory, leaf)) = &self.anchored {
             return directory.open_regular(leaf)?.metadata();
+        }
+        #[cfg(unix)]
+        if let Some((directory, leaf)) = &self.held {
+            return open_held_leaf(directory, leaf)?.metadata();
         }
         fs::symlink_metadata(&self.path)
     }
@@ -102,6 +136,20 @@ impl AuthenticDestination {
             directory.validate()?;
             let path = self.current_metadata()?;
             return if path.is_file() && same_file(&path, &self.original_file) {
+                Ok(())
+            } else {
+                Err(invalid())
+            };
+        }
+        #[cfg(unix)]
+        if let Some((directory, _)) = &self.held {
+            let held = directory.metadata()?;
+            let path = self.current_metadata()?;
+            return if held.is_dir()
+                && same_file(&held, &self.original_root)
+                && path.is_file()
+                && same_file(&path, &self.original_file)
+            {
                 Ok(())
             } else {
                 Err(invalid())
@@ -160,6 +208,15 @@ impl AuthenticDestination {
                 if let Some((directory, leaf)) = &self.private {
                     return directory.remove(leaf, &self.original_file);
                 }
+                #[cfg(unix)]
+                if let Some((directory, leaf)) = &self.held {
+                    return rustix::fs::unlinkat(
+                        directory.as_ref(),
+                        leaf.as_str(),
+                        rustix::fs::AtFlags::empty(),
+                    )
+                    .map_err(io::Error::from);
+                }
                 fs::remove_file(&self.path)
             }
             Err(error)
@@ -171,6 +228,19 @@ impl AuthenticDestination {
             Err(error) => Err(error),
         }
     }
+}
+
+/// Open `leaf` inside the held directory without following a symlink or
+/// blocking on a FIFO that replaced it.
+#[cfg(unix)]
+fn open_held_leaf(directory: &File, leaf: &str) -> io::Result<File> {
+    use rustix::fs::{Mode, OFlags};
+    Ok(File::from(rustix::fs::openat(
+        directory,
+        leaf,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?))
 }
 
 #[cfg(unix)]
@@ -312,6 +382,7 @@ impl CommittedReceivedFile {
             path: incoming.path.join(&witness.leaf),
             private: None,
             anchored: Some((incoming.clone(), witness.leaf.clone())),
+            held: None,
             root: incoming.path.clone(),
             original_file: committed_metadata.clone(),
             original_root: incoming.file.metadata()?,

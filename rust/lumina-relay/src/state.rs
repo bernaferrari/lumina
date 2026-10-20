@@ -111,9 +111,13 @@ impl AppState {
 pub struct RelayEphemeralState {
     /// Live session_id -> owning device id (ephemeral hot index).
     pub sessions: HashMap<String, String>,
-    /// session_id -> bearer token used to authorize signal/heartbeat traffic
-    /// (auth cache; stays in memory).
+    /// session_id -> viewer-role bearer token (the token `connect` and
+    /// `support-connect` return). Auth cache; the ledger is durable.
     pub session_tokens: HashMap<String, String>,
+    /// session_id -> host-role bearer token. Handed out only by the
+    /// device-authenticated `GET /v1/devices/pending` poll, so only the host
+    /// may post the SDP answer and host ICE candidates.
+    pub session_host_tokens: HashMap<String, String>,
     /// session_id -> last activity epoch-seconds (drives eviction).
     pub session_activity: HashMap<String, f64>,
     /// session_id -> creation epoch-seconds. Anchors the ghost rules: an
@@ -140,6 +144,46 @@ pub struct RelayEphemeralState {
     /// accept/decline. Drives the relay-side coordination of session transfers
     /// without disconnecting the host; also persisted in the durable ledger.
     pub pending_transfers: HashMap<String, TransferRequest>,
+}
+
+/// Which side of a relay session a session bearer token belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionRole {
+    /// The connecting viewer (offerer). Holds the token returned by
+    /// `/v1/devices/connect`, `/v1/devices/support-connect` and friends.
+    Viewer,
+    /// The host device (answerer). Holds the token returned by the
+    /// device-authenticated pending poll.
+    Host,
+}
+
+impl SessionRole {
+    /// The wire name stamped onto ICE entries (`"viewer"` / `"host"`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Viewer => "viewer",
+            Self::Host => "host",
+        }
+    }
+}
+
+/// The two bearer tokens minted for every relay session.
+#[derive(Clone, Debug)]
+pub struct SessionCredentials {
+    /// Viewer-role token, returned to whoever opened the session.
+    pub viewer: String,
+    /// Host-role token, returned only to the host device's pending poll.
+    pub host: String,
+}
+
+impl SessionCredentials {
+    /// Two independent random UUIDv4 tokens.
+    pub fn mint() -> Self {
+        Self {
+            viewer: uuid::Uuid::new_v4().to_string(),
+            host: uuid::Uuid::new_v4().to_string(),
+        }
+    }
 }
 
 /// An in-flight session transfer (handoff) coordinated by the relay. Mirrored
@@ -416,6 +460,11 @@ pub struct QueuedViewer {
     pub transport: String,
     #[serde(skip)]
     pub viewer_ip_hash: String,
+    /// Last time the viewer polled its queue position (epoch seconds). A
+    /// viewer that stops polling for [`QUEUED_VIEWER_IDLE_TTL_SEC`] is
+    /// dropped from the queue.
+    #[serde(skip)]
+    pub last_seen: f64,
 }
 
 /// A queued viewer that has been promoted to a live session; the viewer
@@ -428,6 +477,9 @@ pub struct PromotedSession {
     /// The viewer's queue token, retained so the promotion is authenticated on
     /// pickup by the rightful viewer.
     pub viewer_token: String,
+    /// When the promotion happened (epoch seconds). Uncollected promotions
+    /// are dropped after [`PROMOTED_PICKUP_TTL_SEC`].
+    pub promoted_at: f64,
 }
 
 /// Body for `PUT /v1/sessions/{id}/notes` — update notes/tags on the most
@@ -526,7 +578,18 @@ pub const RATE_MAX_SIGNAL: usize = 600;
 pub const RATE_MAX_AUTH_FAILURES: usize = 30;
 /// Default retention for registered-but-never-used devices.
 pub const UNUSED_DEVICE_TTL_SEC_DEFAULT: f64 = 24.0 * 3600.0;
-pub const SUPPORT_CODE_TTL_SEC: f64 = 3600.0;
+/// Lifetime of a support code. Ten minutes covers reading a code out over
+/// the phone; the browser invitation it is minted for lives at most five.
+pub const SUPPORT_CODE_TTL_SEC: f64 = 600.0;
+/// Live support codes per device. Minting another revokes the oldest, which
+/// bounds how many codes a guesser can hit at once.
+pub const MAX_LIVE_SUPPORT_CODES_PER_DEVICE: usize = 4;
+/// Failed support-code redemptions relay-wide per [`RATE_WINDOW`]. Once spent,
+/// every redemption is refused (429) until the window slides, so distributed
+/// guessing of the 10^6 code space is bounded no matter how many sources
+/// take part. Each failure also counts against the source's
+/// [`RATE_MAX_AUTH_FAILURES`].
+pub const GLOBAL_SUPPORT_FAILURE_BUDGET: u64 = 60;
 /// Max ICE candidates buffered per WebRTC room (memory bound).
 pub const MAX_ICE_CANDIDATES: usize = 64;
 pub const WEBRTC_SIGNAL_TTL_SEC: f64 = 600.0;
@@ -544,3 +607,22 @@ pub const SESSION_UNSIGNALED_TOUCH_GRACE_SEC: f64 = 30.0;
 /// Hard age at which an unsignaled ghost session is evicted even if the
 /// device is online and polling for it.
 pub const SESSION_UNSIGNALED_EVICTION_SEC: f64 = 120.0;
+/// Open relay sessions one device may have at once (live + pending). Every
+/// open session appears in the host's pending poll, so this stays well below
+/// the host agent's `MAX_PENDING_SESSIONS` (128); new sessions beyond it are
+/// refused with 429 `device_session_cap`.
+pub const MAX_SESSIONS_PER_DEVICE: usize = 32;
+/// Open relay sessions relay-wide; more are refused with 503
+/// `relay_session_capacity`.
+pub const MAX_OPEN_SESSIONS: usize = 65_536;
+/// A queued viewer that has not polled its position for this long is
+/// dropped from the connection queue.
+pub const QUEUED_VIEWER_IDLE_TTL_SEC: f64 = 180.0;
+/// A promoted viewer must collect its session credentials within this
+/// window (the minted session is reaped as a ghost at the same age).
+pub const PROMOTED_PICKUP_TTL_SEC: f64 = SESSION_UNSIGNALED_EVICTION_SEC;
+/// In-flight session handoffs relay-wide; more are refused with 503.
+pub const MAX_PENDING_TRANSFERS: usize = 1024;
+/// A handoff the target has not accepted or declined within this window
+/// expires (it also expires as soon as its minted session is evicted).
+pub const PENDING_TRANSFER_TTL_SEC: f64 = 600.0;

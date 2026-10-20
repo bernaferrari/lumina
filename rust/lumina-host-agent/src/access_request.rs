@@ -427,10 +427,10 @@ fn enroll(
 ) -> anyhow::Result<(String, String, Vec<String>)> {
     let scopes = granted_scopes(&settings.scopes, grant);
     anyhow::ensure!(!scopes.is_empty(), "nothing to grant");
-    let credential = crate::generate_device_credential()?;
+    let credential = crate::pairing_cli::generate_device_credential()?;
     let device_id = format!(
         "viewer-{}",
-        crate::generate_device_credential()?.replace(['/', '+', '='], "")
+        crate::pairing_cli::generate_device_credential()?.replace(['/', '+', '='], "")
     );
     let mut store = crate::trust_store::DeviceTrustStore::load_or_migrate(
         &settings.trust_store,
@@ -500,7 +500,7 @@ fn valid_id(id: &str) -> bool {
 
 fn question_id() -> String {
     loop {
-        let id: String = crate::generate_device_credential()
+        let id: String = crate::pairing_cli::generate_device_credential()
             .unwrap_or_default()
             .chars()
             .filter(char::is_ascii_alphanumeric)

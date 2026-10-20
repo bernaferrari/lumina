@@ -19,6 +19,14 @@
 //! not know it cannot derive the keys nor forge an auth proof. After the
 //! handshake, every control/video/audio record is AEAD-sealed with per-stream
 //! subkeys derived from the [`SessionSecret`].
+//!
+//! Version 3 ([`HANDSHAKE_VERSION_BOUND`]) also binds the outer channel and the
+//! host identity: the transcript ends with a [`HandshakeBinding`] (a TLS or DTLS
+//! channel binding and the SHA-256 of the host certificate the viewer pinned),
+//! and the host's final message carries its certificate and a signature over
+//! [`host_signature_message`] made with the certificate's private key. Version 2
+//! ([`HANDSHAKE_VERSION`]) is the unbound form, still spoken by the browser
+//! implementation and by viewers that hold no host pin.
 
 use base64::Engine;
 use serde::{Deserialize, Serialize};
@@ -28,8 +36,25 @@ use ring::rand::SecureRandom;
 
 use crate::keys::{KeyPair, SessionSecret, ROLE_CLIENT, ROLE_SERVER};
 
+/// The unbound handshake: credential proofs only, no channel or host binding.
 pub const HANDSHAKE_VERSION: u8 = 2;
+/// The bound handshake: channel binding and host certificate in the transcript,
+/// plus a host signature in the final message.
+pub const HANDSHAKE_VERSION_BOUND: u8 = 3;
 pub const HANDSHAKE_RANDOM_LEN: usize = 32;
+/// Domain separation for the version 3 host signature.
+pub const HOST_SIGNATURE_CONTEXT: &[u8] = b"Lumina handshake v3 host signature\0";
+
+/// What a version 3 transcript binds besides the two hellos. Each side
+/// computes it from its own view; under an active attack the views differ and
+/// every proof fails.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HandshakeBinding {
+    /// TLS exporter (QUIC) or hash of both DTLS fingerprints (WebRTC).
+    pub channel: [u8; 32],
+    /// SHA-256 of the host certificate DER: the host's own, or the viewer's pin.
+    pub host_certificate_sha256: [u8; 32],
+}
 
 /// A peer that failed authentication (host-side abort reason).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,9 +110,18 @@ pub struct ServerHello {
     pub random: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AuthProof {
     pub proof: String,
+    /// Version 3 server proof only: `b64(host certificate DER)`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub certificate: Option<String>,
+    /// Version 3 server proof only: TLS 1.3 `SignatureScheme` code point.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature_scheme: Option<u16>,
+    /// Version 3 server proof only: `b64(signature over host_signature_message)`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature: Option<String>,
 }
 
 impl ClientHello {
@@ -100,6 +134,16 @@ impl ClientHello {
     }
 }
 
+impl ClientHello {
+    /// A version 3 hello: the viewer will require a bound, host-signed handshake.
+    pub fn new_bound(keypair: &KeyPair) -> Result<Self> {
+        Ok(Self {
+            version: HANDSHAKE_VERSION_BOUND,
+            ..Self::new(keypair)?
+        })
+    }
+}
+
 impl ServerHello {
     pub fn new(keypair: &KeyPair) -> Result<Self> {
         Ok(Self {
@@ -108,15 +152,41 @@ impl ServerHello {
             random: random_b64()?,
         })
     }
+
+    /// A hello answering `client` in its own version.
+    pub fn answering(keypair: &KeyPair, client: &ClientHello) -> Result<Self> {
+        Ok(Self {
+            version: client.version,
+            ..Self::new(keypair)?
+        })
+    }
 }
 
-/// Canonical transcript binding both hellos (version || pubkey || random).
+/// Canonical version 2 transcript binding both hellos (version || pubkey || random).
 pub fn transcript(client: &ClientHello, server: &ServerHello) -> Result<Vec<u8>> {
+    transcript_for(client, server, None)
+}
+
+/// Canonical transcript for either version.
+///
+/// Version 2 must have no binding; version 3 must have one, which is appended
+/// as `channel(32) || host_certificate_sha256(32)` (194 bytes in total). Both
+/// hellos must carry the same version.
+pub fn transcript_for(
+    client: &ClientHello,
+    server: &ServerHello,
+    binding: Option<&HandshakeBinding>,
+) -> Result<Vec<u8>> {
     let cp = b64_decode(&client.pubkey)?;
     let cr = b64_decode(&client.random)?;
     let sp = b64_decode(&server.pubkey)?;
     let sr = b64_decode(&server.random)?;
-    if client.version != HANDSHAKE_VERSION || server.version != HANDSHAKE_VERSION {
+    let expected = if binding.is_some() {
+        HANDSHAKE_VERSION_BOUND
+    } else {
+        HANDSHAKE_VERSION
+    };
+    if client.version != expected || server.version != expected {
         return Err(LuminaError::NegotiationFailed(
             "Update Lumina on both devices to establish this secure connection".into(),
         ));
@@ -135,7 +205,20 @@ pub fn transcript(client: &ClientHello, server: &ServerHello) -> Result<Vec<u8>>
     t.push(server.version);
     t.extend_from_slice(&sp);
     t.extend_from_slice(&sr);
+    if let Some(binding) = binding {
+        t.extend_from_slice(&binding.channel);
+        t.extend_from_slice(&binding.host_certificate_sha256);
+    }
     Ok(t)
+}
+
+/// The exact bytes a version 3 host signs: [`HOST_SIGNATURE_CONTEXT`] followed
+/// by the bound transcript, which already ends with the certificate hash.
+pub fn host_signature_message(transcript: &[u8]) -> Vec<u8> {
+    let mut message = Vec::with_capacity(HOST_SIGNATURE_CONTEXT.len() + transcript.len());
+    message.extend_from_slice(HOST_SIGNATURE_CONTEXT);
+    message.extend_from_slice(transcript);
+    message
 }
 
 /// Viewer-side: derive the session secret from its keypair and the host hello.
@@ -145,7 +228,18 @@ pub fn client_session_secret(
     server_hello: &ServerHello,
     credential: &[u8],
 ) -> Result<SessionSecret> {
-    let transcript = transcript(client_hello, server_hello)?;
+    client_session_secret_for(client_keypair, client_hello, server_hello, credential, None)
+}
+
+/// Viewer-side, either version (see [`transcript_for`]).
+pub fn client_session_secret_for(
+    client_keypair: &KeyPair,
+    client_hello: &ClientHello,
+    server_hello: &ServerHello,
+    credential: &[u8],
+    binding: Option<&HandshakeBinding>,
+) -> Result<SessionSecret> {
+    let transcript = transcript_for(client_hello, server_hello, binding)?;
     let server_pub = b64_decode(&server_hello.pubkey)?;
     SessionSecret::derive(client_keypair, &server_pub, credential, &transcript)
 }
@@ -157,7 +251,18 @@ pub fn server_session_secret(
     server_hello: &ServerHello,
     credential: &[u8],
 ) -> Result<SessionSecret> {
-    let transcript = transcript(client_hello, server_hello)?;
+    server_session_secret_for(server_keypair, client_hello, server_hello, credential, None)
+}
+
+/// Host-side, either version (see [`transcript_for`]).
+pub fn server_session_secret_for(
+    server_keypair: &KeyPair,
+    client_hello: &ClientHello,
+    server_hello: &ServerHello,
+    credential: &[u8],
+    binding: Option<&HandshakeBinding>,
+) -> Result<SessionSecret> {
+    let transcript = transcript_for(client_hello, server_hello, binding)?;
     let client_pub = b64_decode(&client_hello.pubkey)?;
     SessionSecret::derive(server_keypair, &client_pub, credential, &transcript)
 }
@@ -166,6 +271,7 @@ pub fn server_session_secret(
 pub fn client_proof(secret: &SessionSecret) -> AuthProof {
     AuthProof {
         proof: b64_encode(&secret.auth_proof(ROLE_CLIENT)),
+        ..AuthProof::default()
     }
 }
 
@@ -173,6 +279,7 @@ pub fn client_proof(secret: &SessionSecret) -> AuthProof {
 pub fn server_proof(secret: &SessionSecret) -> AuthProof {
     AuthProof {
         proof: b64_encode(&secret.auth_proof(ROLE_SERVER)),
+        ..AuthProof::default()
     }
 }
 
@@ -196,11 +303,13 @@ fn random_b64() -> Result<String> {
     Ok(b64_encode(&bytes))
 }
 
-fn b64_encode(bytes: &[u8]) -> String {
+/// Standard base64 with padding, as used by every handshake field.
+pub fn b64_encode(bytes: &[u8]) -> String {
     base64::engine::general_purpose::STANDARD.encode(bytes)
 }
 
-fn b64_decode(s: &str) -> Result<Vec<u8>> {
+/// Inverse of [`b64_encode`].
+pub fn b64_decode(s: &str) -> Result<Vec<u8>> {
     base64::engine::general_purpose::STANDARD
         .decode(s)
         .map_err(|e| LuminaError::Crypto(e.to_string()))
@@ -250,6 +359,93 @@ mod tests {
 
         let c_proof = client_proof(&client_secret);
         assert!(!verify_client(&host_secret, &c_proof));
+    }
+
+    fn binding(channel: u8, host: u8) -> HandshakeBinding {
+        HandshakeBinding {
+            channel: [channel; 32],
+            host_certificate_sha256: [host; 32],
+        }
+    }
+
+    #[test]
+    fn bound_handshake_agrees_only_when_both_views_of_the_binding_match() {
+        let client_kp = KeyPair::generate().unwrap();
+        let host_kp = KeyPair::generate().unwrap();
+        let client_hello = ClientHello::new_bound(&client_kp).unwrap();
+        let server_hello = ServerHello::answering(&host_kp, &client_hello).unwrap();
+        assert_eq!(server_hello.version, HANDSHAKE_VERSION_BOUND);
+        let credential = b"bound-fixture";
+        let viewer = client_session_secret_for(
+            &client_kp,
+            &client_hello,
+            &server_hello,
+            credential,
+            Some(&binding(1, 2)),
+        )
+        .unwrap();
+        let host = server_session_secret_for(
+            &host_kp,
+            &client_hello,
+            &server_hello,
+            credential,
+            Some(&binding(1, 2)),
+        )
+        .unwrap();
+        assert!(verify_client(&host, &client_proof(&viewer)));
+        assert!(verify_server(&viewer, &server_proof(&host)));
+
+        // A relay that splices two channels, or a host other than the pinned
+        // one, gives the sides different transcripts and no proof verifies.
+        for other in [binding(9, 2), binding(1, 9)] {
+            let host = server_session_secret_for(
+                &host_kp,
+                &client_hello,
+                &server_hello,
+                credential,
+                Some(&other),
+            )
+            .unwrap();
+            assert!(!verify_client(&host, &client_proof(&viewer)));
+        }
+    }
+
+    #[test]
+    fn transcript_versions_and_bindings_cannot_be_mixed() {
+        let client_kp = KeyPair::generate().unwrap();
+        let host_kp = KeyPair::generate().unwrap();
+        let unbound = ClientHello::new(&client_kp).unwrap();
+        let bound = ClientHello::new_bound(&client_kp).unwrap();
+        let unbound_reply = ServerHello::answering(&host_kp, &unbound).unwrap();
+        let bound_reply = ServerHello::answering(&host_kp, &bound).unwrap();
+        assert_eq!(transcript(&unbound, &unbound_reply).unwrap().len(), 130);
+        assert_eq!(
+            transcript_for(&bound, &bound_reply, Some(&binding(1, 2)))
+                .unwrap()
+                .len(),
+            194
+        );
+        // A bound hello needs a binding, an unbound one must not have one, and
+        // a downgraded reply is refused.
+        assert!(transcript_for(&bound, &bound_reply, None).is_err());
+        assert!(transcript_for(&unbound, &unbound_reply, Some(&binding(1, 2))).is_err());
+        assert!(transcript_for(&bound, &unbound_reply, Some(&binding(1, 2))).is_err());
+        let message = host_signature_message(&[7; 194]);
+        assert!(message.starts_with(HOST_SIGNATURE_CONTEXT));
+        assert_eq!(message.len(), HOST_SIGNATURE_CONTEXT.len() + 194);
+    }
+
+    #[test]
+    fn unbound_proofs_serialize_without_version_3_fields() {
+        let client_kp = KeyPair::generate().unwrap();
+        let host_kp = KeyPair::generate().unwrap();
+        let hello = ClientHello::new(&client_kp).unwrap();
+        let reply = ServerHello::new(&host_kp).unwrap();
+        let secret = client_session_secret(&client_kp, &hello, &reply, b"x").unwrap();
+        let json = serde_json::to_string(&server_proof(&secret)).unwrap();
+        assert!(json.starts_with("{\"proof\":") && !json.contains("signature"));
+        let parsed: AuthProof = serde_json::from_str(r#"{"proof":"AA=="}"#).unwrap();
+        assert!(parsed.certificate.is_none() && parsed.signature.is_none());
     }
 
     #[test]
