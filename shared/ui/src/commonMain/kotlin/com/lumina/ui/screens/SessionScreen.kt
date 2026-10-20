@@ -293,7 +293,7 @@ fun SessionScreen(
     val density = LocalDensity.current
     var headerHeight by remember { mutableStateOf(80.dp) }
     var controlsHeight by remember { mutableStateOf(88.dp) }
-    val sessionTitle = connection.hostDisplayName.ifBlank { hostId }
+    val sessionTitle = com.lumina.ui.text.computerDisplayName(connection.hostDisplayName.ifBlank { hostId })
     val pathLabel = connection.connectionPath?.let { connectivityPathLabel(it) }?.asString()
 
     // One theme authority (RVW-U): the preference resolves once and every surface
@@ -469,6 +469,8 @@ fun SessionScreen(
                                         connection.pendingCertTrust != null,
                                     onCancel = { viewModel.disconnect() },
                                     modifier = Modifier.fillMaxSize().padding(top = 80.dp),
+                                    title = sessionTitle,
+                                    pathLabel = pathLabel,
                                 )
                             }
                         }

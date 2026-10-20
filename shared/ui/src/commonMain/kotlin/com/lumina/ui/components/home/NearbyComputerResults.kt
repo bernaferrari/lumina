@@ -81,7 +81,7 @@ internal fun NearbyComputerResults(
             hosts.forEachIndexed { index, host ->
                 if (index > 0) LuminaChoiceDivider()
                 LuminaChoiceRow(
-                    host.displayName,
+                    com.lumina.ui.text.computerDisplayName(host.displayName),
                     { onSelect(host.id) },
                     icon = host.homeDeviceIcon(),
                     detail = host.address,

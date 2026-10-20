@@ -308,7 +308,7 @@ private fun LuminaHostRow(
     }
     val sunshine = host.id.startsWith("sunshine://")
     ComputerConnectionRow(
-        title = host.displayName,
+        title = com.lumina.ui.text.computerDisplayName(host.displayName),
         // Sunshine alone doesn't tell us the operating system, so show the address instead.
         subtitle = if (sunshine) {
             stringResource(Res.string.home_value_pair, host.address ?: host.id.removePrefix("sunshine://"), where)

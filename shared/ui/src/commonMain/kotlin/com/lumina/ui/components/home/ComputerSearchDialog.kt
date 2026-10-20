@@ -76,7 +76,7 @@ internal fun RemoteHost.computerSearchDetail(platformLabel: String): String {
 internal fun RemoteHost.computerSearchEntry(platformLabel: String, deviceLabel: String, onConnect: () -> Unit): ComputerSearchEntry =
     ComputerSearchEntry(
         "lumina:$id",
-        displayName,
+        com.lumina.ui.text.computerDisplayName(displayName),
         computerSearchDetail(platformLabel),
         icon = homeDeviceIcon(),
         kindLabel = if (isUnverifiedTailnetDevice(this)) deviceLabel else null,

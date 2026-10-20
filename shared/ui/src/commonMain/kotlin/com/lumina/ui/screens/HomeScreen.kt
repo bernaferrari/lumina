@@ -342,7 +342,7 @@ fun HomeScreen(
         LuminaExpressiveDialog(
             visible = true,
             onDismiss = { pendingDeleteHostId = null },
-            title = l10nRemove.fill(host.displayName),
+            title = l10nRemove.fill(com.lumina.ui.text.computerDisplayName(host.displayName)),
             confirmLabel = l10nRemove2,
             destructive = true,
             onConfirm = {
@@ -593,7 +593,7 @@ fun HomeScreen(
                             onSetTransport = { host, preference -> viewModel.setSavedHostTransport(host.id, preference) },
                             onRename = { host ->
                                 renameHostId = host.id
-                                renameHostName = host.displayName
+                                renameHostName = com.lumina.ui.text.computerDisplayName(host.displayName)
                             },
                             onRemove = { pendingDeleteHostId = it.id },
                             otherComputers = { offset, count ->
