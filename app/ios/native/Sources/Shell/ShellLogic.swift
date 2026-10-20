@@ -60,3 +60,12 @@ final class LuminaNavigator {
     func push(_ route: Any) { path.append(Page(route: route as AnyObject)) }
     func pop() { if !path.isEmpty { path.removeLast() } }
 }
+
+/// What a pushed page tells the system bar about itself while it is shown.
+@available(iOS 26.0, *)
+@Observable
+final class PageChrome {
+    /// The page's own toolbar button. Hidden until the page says it has a use, so an empty
+    /// Saved computers never shows a "+" beside its own Add button.
+    var showsButton = false
+}

@@ -57,21 +57,7 @@ struct NativeNavigationRoot: View {
                     }
                 }
                 .navigationDestination(for: LuminaNavigator.Page.self) { page in
-                    // Edge to edge, so the theme background runs under the Liquid Glass bar.
-                    // Compose pads content by the view's safe area, which includes the bar,
-                    // the home indicator and the keyboard.
-                    PageView(route: page.route, navigator: navigator)
-                        .ignoresSafeArea()
-                        .navigationTitle(MainViewControllerKt.pageTitle(route: page.route))
-                        .toolbarTitleDisplayMode(.inline)
-                        .toolbar {
-                            // A page's own action (Saved computers: Add) sits trailing, as on Home.
-                            if let button = MainViewControllerKt.pageToolbarButton(route: page.route) {
-                                ToolbarItemGroup(placement: .topBarTrailing) {
-                                    Button("Add computer", systemImage: "plus") { send(button) }
-                                }
-                            }
-                        }
+                    PageScreen(route: page.route, navigator: navigator)
                 }
         }
         .tint(navigator.accent)
@@ -83,7 +69,36 @@ struct NativeNavigationRoot: View {
         MainViewControllerKt.homeCommand(button: button)
     }
 
-    /// A page's button is a Kotlin enum (PageToolbarButton) too, so Swift can only send what that page
+}
+
+/// One pushed page: Compose draws it, the system bar carries its title and its own button.
+@available(iOS 26.0, *)
+private struct PageScreen: View {
+    let route: AnyObject
+    let navigator: LuminaNavigator
+    @State private var chrome = PageChrome()
+
+    var body: some View {
+        // Edge to edge, so the theme background runs under the Liquid Glass bar.
+        // Compose pads content by the view's safe area, which includes the bar,
+        // the home indicator and the keyboard.
+        PageView(route: route, navigator: navigator, chrome: chrome)
+            .ignoresSafeArea()
+            .navigationTitle(MainViewControllerKt.pageTitle(route: route))
+            .toolbarTitleDisplayMode(.inline)
+            .toolbar {
+                // A page's own action (Saved computers: Add) sits trailing, as on Home. The page
+                // says when it has a use: with no computers saved, the empty state's Add button
+                // is the one way in, and a second "+" in the bar would only repeat it.
+                if chrome.showsButton, let button = MainViewControllerKt.pageToolbarButton(route: route) {
+                    ToolbarItemGroup(placement: .topBarTrailing) {
+                        Button("Add computer", systemImage: "plus") { send(button) }
+                    }
+                }
+            }
+    }
+
+    /// A page's button is a Kotlin enum (PageToolbarButton), so Swift can only send what that page
     /// handles. Saved computers' Add is the only one so far, hence the single label above.
     private func send(_ button: PageToolbarButton) {
         MainViewControllerKt.pageCommand(button: button)
@@ -121,12 +136,14 @@ private struct HomeRoot: UIViewControllerRepresentable {
 private struct PageView: UIViewControllerRepresentable {
     let route: AnyObject
     let navigator: LuminaNavigator
+    let chrome: PageChrome
 
     func makeUIViewController(context: Context) -> UIViewController {
         MainViewControllerKt.PageViewController(
             route: route,
             onPush: { next in navigator.push(next) },
-            onPop: { navigator.pop() }
+            onPop: { navigator.pop() },
+            onToolbarVisible: { visible in chrome.showsButton = visible.boolValue }
         )
     }
 

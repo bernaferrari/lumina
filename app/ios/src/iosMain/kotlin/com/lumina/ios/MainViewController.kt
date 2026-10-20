@@ -119,13 +119,19 @@ fun NativeRootViewController(
 
 /** One page pushed on the system's navigation stack, drawn by Compose. */
 @Suppress("ktlint:standard:function-naming")
-fun PageViewController(route: Any, onPush: (Any) -> Unit, onPop: () -> Unit): UIViewController = ComposeUIViewController {
+fun PageViewController(
+    route: Any,
+    onPush: (Any) -> Unit,
+    onPop: () -> Unit,
+    onToolbarVisible: (Boolean) -> Unit,
+): UIViewController = ComposeUIViewController {
     ensureKoin()
     LuminaApp(
         nativeNavigation = NativeNavigation(
             push = { onPush(it) },
             pop = onPop,
             pageCommands = pageCommands.commands,
+            onPageToolbarVisible = onToolbarVisible,
             home = nativeHome,
         ),
         page = route,

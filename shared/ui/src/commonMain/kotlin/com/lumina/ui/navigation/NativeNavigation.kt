@@ -47,6 +47,11 @@ class NativeNavigation(
     val homeCommands: Flow<HomeToolbarCommand> = emptyFlow(),
     /** Taps on a page's own toolbar button (see [pageToolbarCommand]), each delivered once. */
     val pageCommands: Flow<PageToolbarCommand> = emptyFlow(),
+    /**
+     * Whether the page's own toolbar button has a use right now. Saved computers hides its "+"
+     * while the list is empty, where the empty state's Add button is the one way in.
+     */
+    val onPageToolbarVisible: (Boolean) -> Unit = {},
     /** Root Home's model, shared by the root and every page pushed over it. */
     val home: NativeHomeModel = NativeHomeModel(),
 )

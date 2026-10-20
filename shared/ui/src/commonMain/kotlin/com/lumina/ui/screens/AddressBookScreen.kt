@@ -129,6 +129,11 @@ fun AddressBookScreen(
     val hosts = state.addressBook
     // With nothing saved the empty state's Add is the only one, so the page's own steps aside.
     val pageAdd = placement.takeIf { hosts.isNotEmpty() }
+    // The system bar's "+" too: Swift shows it only while there is a list to add to.
+    if (native != null) {
+        val hasHosts = hosts.isNotEmpty()
+        LaunchedEffect(native, hasHosts) { native.onPageToolbarVisible(hasHosts) }
+    }
 
     Scaffold(
         modifier = Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -179,6 +184,9 @@ fun AddressBookScreen(
                     onClick = { showAddDialog = true },
                     expanded = expanded,
                     modifier = Modifier.testTag(SAVED_COMPUTERS_ADD_TAG),
+                    // The page's one primary action wears the accent, like Add on Home, in every theme.
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
                 )
             }
         },
@@ -351,6 +359,7 @@ internal const val SAVED_COMPUTERS_EMPTY_ADD_TAG = "saved-computers-empty-add"
 private fun SavedHostRow(host: SavedHost, onConnect: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
     val l10nOptionsFor = stringResource(Res.string.screens_options_for)
     val accent = host.colorHex?.let(::parseHexColor) ?: MaterialTheme.colorScheme.primary
+    val name = com.lumina.ui.text.computerDisplayName(host.displayName)
     var menuOpen by remember { mutableStateOf(false) }
     Surface(
         onClick = onConnect,
@@ -363,12 +372,12 @@ private fun SavedHostRow(host: SavedHost, onConnect: () -> Unit, onEdit: () -> U
         Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Surface(color = accent.copy(alpha = 0.15f), shape = RoundedCornerShape(4.dp), modifier = Modifier.size(40.dp)) {
                 Box(contentAlignment = Alignment.Center) {
-                    Text((host.displayName.firstOrNull() ?: '?').uppercaseChar().toString(), style = MaterialTheme.typography.titleLarge)
+                    Text((name.firstOrNull() ?: '?').uppercaseChar().toString(), style = MaterialTheme.typography.titleLarge)
                 }
             }
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(host.displayName, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(
                     friendlyPlatformLabel(host.platform).asString(),
                     style = MaterialTheme.typography.bodyMedium,
@@ -384,9 +393,14 @@ private fun SavedHostRow(host: SavedHost, onConnect: () -> Unit, onEdit: () -> U
                 }
             }
             Box {
-                IconButton(onClick = {
-                    menuOpen = true
-                }) { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.More, l10nOptionsFor.fill(host.displayName)) }
+                IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(48.dp)) {
+                    Icon(
+                        com.lumina.ui.components.home.OmarchyHomeIcons.More,
+                        l10nOptionsFor.fill(name),
+                        Modifier.size(20.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 OmarchyDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                     OmarchyDropdownMenuItem(text = { Text(stringResource(Res.string.ab_edit_title)) }, onClick = {
                         menuOpen = false

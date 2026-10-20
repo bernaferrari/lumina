@@ -122,14 +122,21 @@ internal object OmarchyHomeIcons {
         horizontalLineTo(19f)
     }
 
-    val More = icon("OmarchyMore") {
-        moveTo(5f, 12f)
-        lineTo(5.01f, 12f)
-        moveTo(12f, 12f)
-        lineTo(12.01f, 12f)
-        moveTo(19f, 12f)
-        lineTo(19.01f, 12f)
-    }
+    /** Three dots drawn heavier than the line icons: at 1.6 they shrank to specks next to them. */
+    val More = ImageVector.Builder("OmarchyMore", 24.dp, 24.dp, 24f, 24f).apply {
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 3.2f,
+            strokeLineCap = StrokeCap.Round,
+        ) {
+            moveTo(5f, 12f)
+            lineTo(5.01f, 12f)
+            moveTo(12f, 12f)
+            lineTo(12.01f, 12f)
+            moveTo(19f, 12f)
+            lineTo(19.01f, 12f)
+        }
+    }.build()
 
     val Close = icon("OmarchyClose") {
         moveTo(6f, 6f)
