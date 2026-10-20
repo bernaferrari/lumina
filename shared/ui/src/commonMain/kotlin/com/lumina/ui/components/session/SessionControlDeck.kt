@@ -108,6 +108,8 @@ internal fun SessionControlDeck(
     fileTransferUnavailableReason: String? = null,
     actionStatus: String? = null,
     actionFailed: Boolean = false,
+    /** [actionStatus] confirms a focus or workspace switch the picture already shows. */
+    actionIsNavigation: Boolean = false,
     canUndo: Boolean = false,
     onUndo: () -> Unit = {},
     fullScreen: Boolean = false,
@@ -685,9 +687,7 @@ internal fun SessionControlDeck(
                                     errorMessage == null &&
                                     !watchOnly &&
                                     status.isNotBlank() &&
-                                    !status.startsWith("Focused ") &&
-                                    !status.startsWith("Switched to ") &&
-                                    !status.startsWith("Workspace ")
+                                    !actionIsNavigation
                             }?.let { status ->
                                 NativeVideoOverlay(Alignment.TopCenter) {
                                     Text(

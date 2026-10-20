@@ -36,7 +36,16 @@ import com.lumina.ui.res.msg_your_computer_took_too_long_to
 import com.lumina.ui.text.UiText
 import com.lumina.ui.text.uiText
 
-data class CompanionActionFeedback(val message: UiText, val undo: DesktopCompanionAction? = null, val failed: Boolean = false)
+/**
+ * What a desktop action did, for the session to say. [navigation] marks a focus or workspace
+ * switch: the picture already shows it, so the video overlay does not repeat it.
+ */
+data class CompanionActionFeedback(
+    val message: UiText,
+    val undo: DesktopCompanionAction? = null,
+    val failed: Boolean = false,
+    val navigation: Boolean = false,
+)
 
 internal data class CompanionActionFailure(val feedback: CompanionActionFeedback, val availabilityError: UiText?)
 
@@ -167,7 +176,7 @@ private fun confirmedWorkspaceFeedback(
     } else {
         before?.workspaces?.firstOrNull { it.active }?.id != active.id
     }
-    return confirmed.takeIf { it }?.let { CompanionActionFeedback(uiText(Res.string.msg_workspace_opened, active.id)) }
+    return confirmed.takeIf { it }?.let { CompanionActionFeedback(uiText(Res.string.msg_workspace_opened, active.id), navigation = true) }
 }
 
 private fun confirmedFocusFeedback(
@@ -186,12 +195,12 @@ private fun confirmedFocusFeedback(
         val previousAddress = before?.windows?.firstOrNull { it.focused }?.address ?: return null
         val focused = after.windows.firstOrNull { it.focused } ?: return null
         if (focused.address == previousAddress) return null
-        return CompanionActionFeedback(uiText(Res.string.msg_switched_to, focused.displayLabel()))
+        return CompanionActionFeedback(uiText(Res.string.msg_switched_to, focused.displayLabel()), navigation = true)
     }
 
     val target = action.target ?: return null
     val focused = after.windows.firstOrNull { it.address == target && it.focused } ?: return null
-    return CompanionActionFeedback(uiText(Res.string.msg_switched_to, focused.displayLabel()))
+    return CompanionActionFeedback(uiText(Res.string.msg_switched_to, focused.displayLabel()), navigation = true)
 }
 
 private fun confirmedWindowStateFeedback(

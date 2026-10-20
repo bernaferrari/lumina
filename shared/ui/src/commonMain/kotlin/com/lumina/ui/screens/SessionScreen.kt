@@ -566,6 +566,7 @@ fun SessionScreen(
                             ),
                             actionStatus = companion.companionFeedback?.message?.asString(),
                             actionFailed = companion.companionFeedback?.failed == true,
+                            actionIsNavigation = companion.companionFeedback?.navigation == true,
                             canUndo =
                             !companion.companionLoading && companion.companionFeedback?.validUndo(companion.companionSnapshot) != null,
                             onUndo = { viewModel.undoDesktopMove() },
