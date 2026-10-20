@@ -35,6 +35,7 @@ import com.lumina.ui.components.LuminaRelayConnectCard
 import com.lumina.ui.components.LuminaSupportCodeConnectCard
 import com.lumina.ui.components.OmarchyButton
 import com.lumina.ui.components.OmarchyOutlinedButton
+import com.lumina.ui.components.modalAction
 import com.lumina.ui.platform.LuminaBackHandler
 import com.lumina.ui.platform.prefersOnScreenKeyboard
 import com.lumina.ui.platform.readClipboardText
@@ -190,30 +191,19 @@ internal fun OmarchySetupSheet(
         footer = when {
             preview != null -> (
                 {
-                    OmarchyButton(onClick = onConfirm, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
+                    OmarchyButton(onClick = onConfirm, enabled = !busy, modifier = Modifier.modalAction()) {
                         Text(stringResource(if (busy) Res.string.ux_adding else Res.string.ux_add_open))
                     }
                 }
                 )
+            // One primary action in the footer; Paste lives in the field it fills.
             page == AddComputerPage.Connect -> (
                 {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OmarchyOutlinedButton(
-                            onClick = {
-                                val text = readClipboardText()
-                                clipboardEmpty = text.isNullOrBlank()
-                                if (!text.isNullOrBlank()) {
-                                    address = text.trim()
-                                    pairingErrorDismissed = true
-                                }
-                            },
-                            enabled = !busy,
-                            modifier = Modifier.heightIn(min = 48.dp),
-                        ) { Text(stringResource(Res.string.add_paste)) }
                         OmarchyButton(
                             onClick = ::submitAddress,
                             enabled = address.isNotBlank() && !busy && (typedId == null || (relayEnabled && idPassword.isNotBlank())),
-                            modifier = Modifier.heightIn(min = 48.dp),
+                            modifier = Modifier.modalAction(),
                         ) {
                             Text(
                                 stringResource(
@@ -236,7 +226,7 @@ internal fun OmarchySetupSheet(
                             history.clear()
                             page = AddComputerPage.Choices
                         },
-                        modifier = Modifier.heightIn(min = 48.dp),
+                        modifier = Modifier.modalAction(),
                     ) { Text(stringResource(Res.string.add_setup_ready)) }
                 }
                 )
@@ -315,6 +305,14 @@ internal fun OmarchySetupSheet(
                         clipboardEmpty = clipboardEmpty,
                         addressInvalid = addressInvalid,
                         onSubmit = ::submitAddress,
+                        onPaste = {
+                            val text = readClipboardText()
+                            clipboardEmpty = text.isNullOrBlank()
+                            if (!text.isNullOrBlank()) {
+                                address = text.trim()
+                                pairingErrorDismissed = true
+                            }
+                        },
                         prefillNote = when {
                             initialAddress.isBlank() -> null
                             initialName.isNotBlank() -> stringResource(Res.string.add_address_prefill_from, initialName)
@@ -412,6 +410,7 @@ private fun AddressOrInvitation(
     clipboardEmpty: Boolean,
     addressInvalid: Boolean,
     onSubmit: () -> Unit,
+    onPaste: () -> Unit,
     /** Where a prefilled address came from, so the prefill is legible and checkable. */
     prefillNote: String? = null,
     isId: Boolean = false,
@@ -443,6 +442,16 @@ private fun AddressOrInvitation(
         isError = addressInvalid,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go, autoCorrectEnabled = false),
         onSubmit = onSubmit,
+        // Paste sits in the empty field it would fill, and steps aside once there's text.
+        trailingIcon = if (value.isBlank() && !busy) {
+            {
+                com.lumina.ui.components.OmarchyTextButton(onClick = onPaste, modifier = Modifier.padding(end = 4.dp)) {
+                    Text(stringResource(Res.string.add_paste))
+                }
+            }
+        } else {
+            null
+        },
         // Quiet until there's something to say about what was typed.
         supportingText = if (value.isBlank() && !clipboardEmpty) {
             null

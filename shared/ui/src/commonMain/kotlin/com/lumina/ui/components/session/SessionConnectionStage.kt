@@ -19,77 +19,95 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lumina.domain.model.ConnectionStatus
 import com.lumina.ui.components.OmarchyTextButton
+import com.lumina.ui.components.modalAction
 import com.lumina.ui.res.*
 import com.lumina.ui.text.asString
 import com.lumina.ui.text.fill
 import org.jetbrains.compose.resources.stringResource
 
-/** A connection has no desktop controls until there is a session to control. */
+/**
+ * A connection inside the session, before it has a picture (a reconnect, or a session opened
+ * straight into its own window). It is the same panel as [SessionConnectDialog] over Home,
+ * with the same words and the same Cancel, just not modal: the session's own controls stay
+ * reachable around it.
+ */
 @Composable
 internal fun SessionConnectionStage(
     status: ConnectionStatus,
     awaitingAuthentication: Boolean,
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
+    title: String? = null,
+    pathLabel: String? = null,
 ) {
-    val l10nWaitingForSignIn = stringResource(Res.string.session_waiting_for_sign_in)
-    val l10nReconnecting = stringResource(Res.string.session_reconnecting)
-    val l10nSessionEnded = stringResource(Res.string.session_session_ended)
-    val l10nConnecting = stringResource(Res.string.session_connecting)
-    val l10nReturnToYourComputers = stringResource(Res.string.session_return_to_your_computers_to_connect)
-    val l10nYourDesktopWillAppear = stringResource(Res.string.session_your_desktop_will_appear_here_when)
-    val l10nBackToComputers = stringResource(Res.string.session_back_to_computers)
-    val l10nCancelConnection = stringResource(Res.string.session_cancel_connection)
-    Box(modifier, contentAlignment = Alignment.Center) {
-        Column(
-            Modifier.widthIn(max = 360.dp).padding(24.dp).semantics { liveRegion = LiveRegionMode.Polite },
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+    val ended = status == ConnectionStatus.DISCONNECTED
+    Box(modifier.padding(16.dp), contentAlignment = Alignment.TopCenter) {
+        com.lumina.ui.components.LuminaInlinePanel(
+            title = title,
+            maxWidth = 420.dp,
+            footer = when {
+                awaitingAuthentication -> null
+                ended -> ({
+                    com.lumina.ui.components.OmarchyButton(onClick = onCancel, modifier = Modifier.modalAction()) {
+                        Text(stringResource(Res.string.session_back_to_computers))
+                    }
+                })
+                else -> ({ OmarchyTextButton(onClick = onCancel, modifier = Modifier.modalAction()) { Text(stringResource(Res.string.cancel)) } })
+            },
         ) {
-            Icon(
-                com.lumina.ui.components.home.OmarchyHomeIcons.Monitor,
-                null,
-                Modifier.size(32.dp),
+            ConnectionStatusBlock(
+                icon = com.lumina.ui.components.home.OmarchyHomeIcons.Computer,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                when {
-                    awaitingAuthentication -> l10nWaitingForSignIn
-                    status == ConnectionStatus.RECONNECTING -> l10nReconnecting
-                    status == ConnectionStatus.DISCONNECTED -> l10nSessionEnded
-                    else -> l10nConnecting
+                headline = when {
+                    awaitingAuthentication -> stringResource(Res.string.session_waiting_for_sign_in)
+                    status == ConnectionStatus.RECONNECTING -> stringResource(Res.string.session_reconnecting)
+                    status == ConnectionStatus.NEGOTIATING -> stringResource(Res.string.session_securing_the_connection)
+                    ended -> stringResource(Res.string.session_session_ended)
+                    else -> stringResource(Res.string.session_connecting)
                 },
-                style = MaterialTheme.typography.titleMedium,
-                textAlign = TextAlign.Center,
+                detail = when {
+                    awaitingAuthentication -> null
+                    ended -> stringResource(Res.string.session_return_to_your_computers_to_connect)
+                    pathLabel != null -> pathLabel
+                    else -> stringResource(Res.string.session_your_desktop_will_appear_here_when)
+                },
+                progress = !ended,
             )
-            if (!awaitingAuthentication) {
-                Text(
-                    if (status ==
-                        ConnectionStatus.DISCONNECTED
-                    ) {
-                        l10nReturnToYourComputers
-                    } else {
-                        l10nYourDesktopWillAppear
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
-                if (status != ConnectionStatus.DISCONNECTED) {
-                    LinearProgressIndicator(Modifier.width(120.dp).height(2.dp))
-                }
-                OmarchyTextButton(onClick = onCancel) {
-                    Text(
-                        if (status ==
-                            ConnectionStatus.DISCONNECTED
-                        ) {
-                            l10nBackToComputers
-                        } else {
-                            l10nCancelConnection
-                        },
-                    )
-                }
-            }
+        }
+    }
+}
+
+/**
+ * What a connection is doing: an icon, a one-line headline and what it means. Start-aligned
+ * like every other dialog body, so a long explanation reads as a paragraph.
+ */
+@Composable
+private fun ConnectionStatusBlock(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    tint: androidx.compose.ui.graphics.Color,
+    headline: String,
+    detail: String?,
+    progress: Boolean,
+    extra: (@Composable () -> Unit)? = null,
+) {
+    Column(
+        Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, Modifier.size(20.dp), tint = tint)
+            Text(headline, style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp, letterSpacing = 0.sp))
+        }
+        if (detail != null) {
+            Text(
+                detail,
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp, letterSpacing = 0.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        extra?.invoke()
+        if (progress) {
+            LinearProgressIndicator(Modifier.padding(top = 6.dp).fillMaxWidth().height(2.dp))
         }
     }
 }
@@ -112,16 +130,6 @@ internal fun SessionConnectDialog(
     onAsk: (() -> Unit)? = null,
     onCancelAsk: () -> Unit = {},
 ) {
-    val l10nScreenSharingUnavailable = stringResource(Res.string.session_screen_sharing_unavailable)
-    val l10nPairWithThisComputer = stringResource(Res.string.session_pair_with_this_computer_first)
-    val l10nStartingScreenSharing = stringResource(Res.string.session_starting_screen_sharing)
-    val l10nSecuringTheConnection = stringResource(Res.string.session_securing_the_connection)
-    val l10nReconnecting = stringResource(Res.string.session_reconnecting)
-    val l10nConnecting = stringResource(Res.string.session_connecting)
-    val l10nCheckThatTheComputer = stringResource(Res.string.session_check_that_the_computer_is_awake)
-    val l10nConnectedWaitingForThe = stringResource(Res.string.session_connected_waiting_for_the_computer_s)
-    val l10nStillTryingCheckThe = stringResource(Res.string.session_still_trying_check_the_address_and)
-    val l10nReaching = stringResource(Res.string.session_reaching)
     val failed = status == ConnectionStatus.ERROR
     // Not an error so much as a first step: say what to do, and don't offer a retry that can't work.
     val unpaired = failed && errorMessage == com.lumina.ui.viewmodel.NOT_PAIRED_MESSAGE
@@ -144,71 +152,50 @@ internal fun SessionConnectDialog(
         footer = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (unpaired) {
-                    com.lumina.ui.components.OmarchyButton(onClick = onCancel, modifier = Modifier.heightIn(min = 40.dp)) {
+                    com.lumina.ui.components.OmarchyButton(onClick = onCancel, modifier = Modifier.modalAction()) {
                         Text(stringResource(Res.string.companion_got_it))
                     }
                 } else if (failed) {
-                    OmarchyTextButton(onClick = onCancel) { Text(stringResource(Res.string.ab_back_cd)) }
-                    com.lumina.ui.components.OmarchyButton(onClick = onRetry, modifier = Modifier.heightIn(min = 40.dp)) {
+                    OmarchyTextButton(onClick = onCancel, modifier = Modifier.modalAction()) { Text(stringResource(Res.string.ab_back_cd)) }
+                    com.lumina.ui.components.OmarchyButton(onClick = onRetry, modifier = Modifier.modalAction()) {
                         Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Refresh, null, Modifier.size(16.dp))
                         Text(stringResource(Res.string.ux_try_again), Modifier.padding(start = 8.dp))
                     }
                 } else {
-                    com.lumina.ui.components.OmarchyOutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 40.dp)) {
-                        Text(stringResource(Res.string.cancel))
-                    }
+                    OmarchyTextButton(onClick = onCancel, modifier = Modifier.modalAction()) { Text(stringResource(Res.string.cancel)) }
                 }
             }
         },
     ) {
-        Column(
-            Modifier.fillMaxWidth().padding(vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Icon(
-                if (failed && !unpaired) {
-                    com.lumina.ui.components.home.OmarchyHomeIcons.Warning
-                } else {
-                    com.lumina.ui.components.home.OmarchyHomeIcons.Computer
-                },
-                null,
-                Modifier.size(24.dp),
-                tint = when {
-                    unpaired -> MaterialTheme.colorScheme.primary
-                    failed -> MaterialTheme.colorScheme.error
-                    else -> MaterialTheme.colorScheme.onSurfaceVariant
-                },
-            )
-            Text(
-                when {
-                    pictureUnavailable -> l10nScreenSharingUnavailable
-                    unpaired -> l10nPairWithThisComputer
-                    failed -> stringResource(Res.string.access_could_not_connect)
-                    waitingForPicture -> l10nStartingScreenSharing
-                    status == ConnectionStatus.NEGOTIATING -> l10nSecuringTheConnection
-                    status == ConnectionStatus.RECONNECTING -> l10nReconnecting
-                    else -> l10nConnecting
-                },
-                style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp, letterSpacing = 0.sp),
-                textAlign = TextAlign.Center,
-            )
-            Text(
-                when {
-                    failed -> errorMessage ?: l10nCheckThatTheComputer
-                    waitingForPicture -> l10nConnectedWaitingForThe
-                    slow -> l10nStillTryingCheckThe
-                    pathLabel != null -> pathLabel
-                    else -> l10nReaching.fill(title)
-                },
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, letterSpacing = 0.sp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-            )
-            if (!failed) {
-                LinearProgressIndicator(Modifier.padding(top = 6.dp).width(96.dp).height(2.dp))
-            }
-        }
+        ConnectionStatusBlock(
+            icon = if (failed && !unpaired) {
+                com.lumina.ui.components.home.OmarchyHomeIcons.Warning
+            } else {
+                com.lumina.ui.components.home.OmarchyHomeIcons.Computer
+            },
+            tint = when {
+                unpaired -> MaterialTheme.colorScheme.primary
+                failed -> MaterialTheme.colorScheme.error
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            headline = when {
+                pictureUnavailable -> stringResource(Res.string.session_screen_sharing_unavailable)
+                unpaired -> stringResource(Res.string.session_pair_with_this_computer_first)
+                failed -> stringResource(Res.string.access_could_not_connect)
+                waitingForPicture -> stringResource(Res.string.session_starting_screen_sharing)
+                status == ConnectionStatus.NEGOTIATING -> stringResource(Res.string.session_securing_the_connection)
+                status == ConnectionStatus.RECONNECTING -> stringResource(Res.string.session_reconnecting)
+                else -> stringResource(Res.string.session_connecting)
+            },
+            detail = when {
+                failed -> errorMessage ?: stringResource(Res.string.session_check_that_the_computer_is_awake)
+                waitingForPicture -> stringResource(Res.string.session_connected_waiting_for_the_computer_s)
+                slow -> stringResource(Res.string.session_still_trying_check_the_address_and)
+                pathLabel != null -> pathLabel
+                else -> stringResource(Res.string.session_reaching).fill(title)
+            },
+            progress = !failed,
+        )
     }
 }
 
@@ -216,6 +203,9 @@ internal fun SessionConnectDialog(
  * A computer this device isn't paired with: ask the person there, like AnyDesk's accept
  * prompt but with no password to read out. Both screens show the same six-digit code, made
  * fresh for this request by both sides, so nobody in between can pose as the computer.
+ *
+ * The panel is titled by what it does ("Ask to connect"); the computer's name is said once,
+ * in the headline, rather than in both the title and the headline.
  */
 @Composable
 private fun AskToConnectDialog(
@@ -225,7 +215,6 @@ private fun AskToConnectDialog(
     onCancelAsk: () -> Unit,
     onBack: () -> Unit,
 ) {
-    val l10nAskAgain = stringResource(Res.string.session_ask_again)
     val l10nAskToConnect = stringResource(Res.string.session_ask_to_connect)
     val waiting = access != null && access.error == null
     val refused = access?.error != null
@@ -238,81 +227,59 @@ private fun AskToConnectDialog(
         title
     }
     com.lumina.ui.components.LuminaConnectionDialog(
-        title = title,
+        title = l10nAskToConnect,
         onDismiss = { if (waiting) onCancelAsk() else onBack() },
         maxPanelWidth = 420.dp,
         footer = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (waiting) {
-                    com.lumina.ui.components.OmarchyOutlinedButton(onClick = onCancelAsk, modifier = Modifier.heightIn(min = 40.dp)) {
-                        Text(stringResource(Res.string.cancel))
-                    }
+                    OmarchyTextButton(onClick = onCancelAsk, modifier = Modifier.modalAction()) { Text(stringResource(Res.string.cancel)) }
                 } else {
-                    OmarchyTextButton(onClick = onBack) { Text(stringResource(Res.string.ab_back_cd)) }
-                    com.lumina.ui.components.OmarchyButton(onClick = onAsk, modifier = Modifier.heightIn(min = 40.dp)) {
-                        Text(if (refused) l10nAskAgain else l10nAskToConnect)
+                    OmarchyTextButton(onClick = onBack, modifier = Modifier.modalAction()) { Text(stringResource(Res.string.ab_back_cd)) }
+                    com.lumina.ui.components.OmarchyButton(onClick = onAsk, modifier = Modifier.modalAction()) {
+                        Text(if (refused) stringResource(Res.string.session_ask_again) else l10nAskToConnect)
                     }
                 }
             }
         },
     ) {
-        Column(
-            Modifier.fillMaxWidth().padding(vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Icon(
-                if (refused) {
-                    com.lumina.ui.components.home.OmarchyHomeIcons.Warning
-                } else {
-                    com.lumina.ui.components.home.OmarchyHomeIcons.Computer
-                },
-                null,
-                Modifier.size(24.dp),
-                tint = if (refused) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-            )
-            Text(
-                when {
-                    refused && access.declined == true -> stringResource(Res.string.access_not_allowed)
-                    refused -> stringResource(Res.string.access_could_not_connect)
-                    waiting && access.code == null -> stringResource(Res.string.access_asking, name)
-                    waiting -> stringResource(Res.string.access_waiting, name)
-                    else -> stringResource(Res.string.access_ask)
-                },
-                style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp, letterSpacing = 0.sp),
-                textAlign = TextAlign.Center,
-            )
-            Text(
-                when {
-                    refused -> access.error.asString()
-                    waiting && access.code == null -> stringResource(Res.string.access_reaching, name)
-                    waiting -> stringResource(Res.string.access_compare, name)
-                    else ->
-                        stringResource(Res.string.access_not_paired, name)
-                },
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, letterSpacing = 0.sp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-            )
-            val code = access?.code
-            if (waiting && code != null) {
-                val securityCodeDescription = stringResource(Res.string.access_security_code, spokenSecurityCode(code))
-                Text(
-                    code,
-                    softWrap = false,
-                    maxLines = 1,
-                    style = MaterialTheme.typography.headlineSmall.copy(
-                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-                        letterSpacing = 1.sp,
-                    ),
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.semantics { contentDescription = securityCodeDescription },
-                )
-            }
-            if (waiting) {
-                LinearProgressIndicator(Modifier.padding(top = 6.dp).width(96.dp).height(2.dp))
-            }
-        }
+        val code = access?.code
+        ConnectionStatusBlock(
+            icon = if (refused) com.lumina.ui.components.home.OmarchyHomeIcons.Warning else com.lumina.ui.components.home.OmarchyHomeIcons.Computer,
+            tint = if (refused) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+            headline = when {
+                refused && access.declined == true -> stringResource(Res.string.access_not_allowed)
+                refused -> stringResource(Res.string.access_could_not_connect)
+                waiting && access.code == null -> stringResource(Res.string.access_asking, name)
+                waiting -> stringResource(Res.string.access_waiting, name)
+                else -> name
+            },
+            detail = when {
+                refused -> access.error.asString()
+                waiting && access.code == null -> stringResource(Res.string.access_reaching, name)
+                waiting -> stringResource(Res.string.access_compare, name)
+                else -> stringResource(Res.string.access_not_paired, name)
+            },
+            progress = waiting,
+            extra = if (waiting && code != null) {
+                {
+                    val securityCodeDescription = stringResource(Res.string.access_security_code, spokenSecurityCode(code))
+                    Text(
+                        code,
+                        softWrap = false,
+                        maxLines = 1,
+                        style = MaterialTheme.typography.headlineSmall.copy(
+                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                            letterSpacing = 2.sp,
+                        ),
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(vertical = 4.dp).semantics { contentDescription = securityCodeDescription },
+                    )
+                }
+            } else {
+                null
+            },
+        )
     }
 }
 

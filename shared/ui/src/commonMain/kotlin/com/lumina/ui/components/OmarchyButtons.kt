@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonColors
@@ -153,3 +154,9 @@ fun OmarchyElevatedButton(
         content = content,
     )
 }
+
+/**
+ * The height every action in a dialog or sheet footer shares, so a filled Connect and a text
+ * Cancel beside it line up, and a phone's thumb gets a full 48dp target.
+ */
+fun Modifier.modalAction(): Modifier = heightIn(min = 48.dp)

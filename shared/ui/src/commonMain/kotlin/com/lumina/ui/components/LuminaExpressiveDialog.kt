@@ -51,8 +51,7 @@ fun LuminaExpressiveDialog(
                     OmarchyTextButton(
                         onClick = ::dismiss,
                         enabled = !handled,
-                        shape = RoundedCornerShape(4.dp),
-                        modifier = Modifier.heightIn(min = 48.dp),
+                        modifier = Modifier.modalAction(),
                     ) {
                         Text(dismissLabel)
                     }
@@ -60,8 +59,7 @@ fun LuminaExpressiveDialog(
                 OmarchyButton(
                     onClick = ::confirm,
                     enabled = confirmEnabled && !handled,
-                    shape = RoundedCornerShape(4.dp),
-                    modifier = Modifier.heightIn(min = 48.dp),
+                    modifier = Modifier.modalAction(),
                     // Irreversible actions read as such: an error-colored confirm, never the accent.
                     colors = if (destructive) {
                         androidx.compose.material3.ButtonDefaults.buttonColors(
