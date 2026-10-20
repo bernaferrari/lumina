@@ -161,13 +161,8 @@ fun AddressBookScreen(
                                 contentDescription = stringResource(Res.string.ux_add_computer),
                             )
                         }
-                        SavedComputersAddPlacement.Header -> Box(Modifier.padding(end = 12.dp)) {
-                            AddComputerButton(
-                                onAdd = { showAddDialog = true },
-                                label = stringResource(Res.string.ux_add_computer),
-                                modifier = Modifier.testTag(SAVED_COMPUTERS_ADD_TAG),
-                            )
-                        }
+                        // Desktop's Add sits beside the search, on the list's own edge (as on Home),
+                        // not in the far corner of a wide window.
                         else -> Unit
                     }
                 },
@@ -221,12 +216,25 @@ fun AddressBookScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     item {
-                        LuminaSearchField(
-                            query = query,
-                            onQueryChange = { query = it },
-                            label = stringResource(Res.string.ui_find_a_computer_8d3410),
-                            modifier = Modifier.padding(bottom = 8.dp),
-                        )
+                        Row(
+                            Modifier.padding(bottom = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            LuminaSearchField(
+                                query = query,
+                                onQueryChange = { query = it },
+                                label = stringResource(Res.string.ui_find_a_computer_8d3410),
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (pageAdd == SavedComputersAddPlacement.Header) {
+                                AddComputerButton(
+                                    onAdd = { showAddDialog = true },
+                                    label = stringResource(Res.string.ux_add_computer),
+                                    modifier = Modifier.testTag(SAVED_COMPUTERS_ADD_TAG),
+                                )
+                            }
+                        }
                     }
                     val matchingHosts = hosts.filter {
                         query.isBlank() || it.displayName.contains(query, true) || it.notes.contains(query, true)

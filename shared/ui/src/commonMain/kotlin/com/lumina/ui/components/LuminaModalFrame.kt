@@ -1,5 +1,7 @@
 package com.lumina.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.Spring
@@ -7,8 +9,6 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.scaleIn
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterTransition
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
@@ -369,7 +369,10 @@ private fun LuminaSheetFrame(
 @Composable
 private fun SheetHandle(cupertino: Boolean) {
     val color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (cupertino) 0.3f else 0.4f)
-    Box(Modifier.fillMaxWidth().padding(top = if (cupertino) 6.dp else 12.dp, bottom = if (cupertino) 2.dp else 6.dp), contentAlignment = Alignment.Center) {
+    Box(
+        Modifier.fillMaxWidth().padding(top = if (cupertino) 6.dp else 12.dp, bottom = if (cupertino) 2.dp else 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
         Box(
             Modifier.size(width = if (cupertino) 36.dp else 32.dp, height = if (cupertino) 5.dp else 4.dp)
                 .clip(CircleShape)

@@ -9,9 +9,14 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -203,5 +208,33 @@ private fun feedbackColors(tone: LuminaFeedbackTone): Triple<Color, Color, Image
                 scheme.inverseOnSurface,
                 com.lumina.ui.components.home.OmarchyHomeIcons.Info,
             )
+    }
+}
+
+/**
+ * The app's one snackbar: inset from the safe area (home indicator, navigation bar, keyboard)
+ * instead of sitting on it, the same 4dp corners as every card, and no wider than a phone so
+ * it reads as a message on a desktop window too.
+ */
+@Composable
+fun LuminaSnackbarHost(
+    hostState: androidx.compose.material3.SnackbarHostState,
+    modifier: Modifier = Modifier,
+    insetSafeArea: Boolean = true,
+) {
+    androidx.compose.material3.SnackbarHost(
+        hostState = hostState,
+        modifier = modifier
+            .then(
+                if (insetSafeArea) {
+                    Modifier.windowInsetsPadding(WindowInsets.safeDrawing)
+                } else {
+                    Modifier
+                },
+            )
+            .padding(16.dp)
+            .widthIn(max = 560.dp),
+    ) { data ->
+        androidx.compose.material3.Snackbar(data, shape = RoundedCornerShape(4.dp))
     }
 }

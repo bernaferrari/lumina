@@ -14,7 +14,6 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lumina.domain.model.ConnectionStatus
@@ -52,7 +51,11 @@ internal fun SessionConnectionStage(
                         Text(stringResource(Res.string.session_back_to_computers))
                     }
                 })
-                else -> ({ OmarchyTextButton(onClick = onCancel, modifier = Modifier.modalAction()) { Text(stringResource(Res.string.cancel)) } })
+                else -> ({
+                    OmarchyTextButton(onClick = onCancel, modifier = Modifier.modalAction()) {
+                        Text(stringResource(Res.string.cancel))
+                    }
+                })
             },
         ) {
             ConnectionStatusBlock(
@@ -245,7 +248,11 @@ private fun AskToConnectDialog(
     ) {
         val code = access?.code
         ConnectionStatusBlock(
-            icon = if (refused) com.lumina.ui.components.home.OmarchyHomeIcons.Warning else com.lumina.ui.components.home.OmarchyHomeIcons.Computer,
+            icon = if (refused) {
+                com.lumina.ui.components.home.OmarchyHomeIcons.Warning
+            } else {
+                com.lumina.ui.components.home.OmarchyHomeIcons.Computer
+            },
             tint = if (refused) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
             headline = when {
                 refused && access.declined == true -> stringResource(Res.string.access_not_allowed)

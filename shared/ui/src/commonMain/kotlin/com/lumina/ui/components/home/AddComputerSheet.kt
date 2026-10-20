@@ -433,7 +433,13 @@ private fun AddressOrInvitation(
         value = value,
         onValueChange = onValueChange,
         label = stringResource(Res.string.add_address_or_invite),
-        placeholder = { Text(stringResource(Res.string.add_address_placeholder)) },
+        placeholder = {
+            Text(
+                stringResource(Res.string.add_address_placeholder),
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
+        },
         modifier = Modifier.fillMaxWidth(),
         focusRequester = focus,
         singleLine = !isPairingInvitation(value),
