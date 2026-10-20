@@ -517,7 +517,7 @@ fn verify_rejects_plain_prefix_and_bare_plaintext() {
 }
 
 #[tokio::test]
-async fn unauthenticated_create_session_is_rejected() {
+async fn legacy_create_session_is_retired() {
     let state = test_state();
     let app = build_router(state, false);
     let req = Request::builder()
@@ -527,7 +527,7 @@ async fn unauthenticated_create_session_is_rejected() {
         .body(Body::from(r#"{"hostId":"anything"}"#))
         .expect("request");
     let resp = app.oneshot(req).await.expect("oneshot");
-    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(resp.status(), StatusCode::GONE);
     let body = resp.into_body().collect().await.expect("body").to_bytes();
     let json: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
     assert!(json.get("token").is_none(), "must not mint token: {json}");

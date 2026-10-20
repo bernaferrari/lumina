@@ -70,6 +70,8 @@ pub(crate) enum ControlSink {
     WebRtc(Arc<WebRtcConnection>),
     #[cfg(test)]
     Memory(tokio::sync::mpsc::UnboundedSender<ControlMessage>),
+    #[cfg(test)]
+    MemoryBounded(tokio::sync::mpsc::Sender<ControlMessage>),
 }
 
 impl From<SharedControlSender> for ControlSink {
@@ -79,6 +81,19 @@ impl From<SharedControlSender> for ControlSink {
 }
 
 impl ControlSink {
+    /// JSON payload allowance after the control header and authenticated record
+    /// overhead. Preflight optional bulk updates without spending a nonce or
+    /// treating an unsupported local size as a broken connection.
+    pub(crate) fn accepts_message(&self, message: &ControlMessage) -> bool {
+        let limit = match self {
+            Self::WebRtc(_) => lumina_transport::webrtc::MAX_SCTP_MESSAGE_SIZE - 28 - 5,
+            #[cfg(test)]
+            Self::MemoryBounded(_) => lumina_transport::webrtc::MAX_SCTP_MESSAGE_SIZE - 28 - 5,
+            _ => lumina_core::control::MAX_CONTROL_PAYLOAD_BYTES,
+        };
+        message.payload.len() <= limit
+    }
+
     pub(crate) async fn send_message(&self, message: &ControlMessage) -> Result<()> {
         match self {
             Self::Quic(sender) => sender.send_message(message).await,
@@ -86,6 +101,11 @@ impl ControlSink {
             #[cfg(test)]
             Self::Memory(sender) => sender
                 .send(message.clone())
+                .map_err(|_| LuminaError::Transport("memory control peer closed".into())),
+            #[cfg(test)]
+            Self::MemoryBounded(sender) => sender
+                .send(message.clone())
+                .await
                 .map_err(|_| LuminaError::Transport("memory control peer closed".into())),
         }
     }

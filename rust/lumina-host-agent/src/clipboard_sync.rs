@@ -16,13 +16,88 @@ use std::borrow::Cow;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::io::Cursor;
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use arboard::{Clipboard, ImageData};
 use image::{DynamicImage, ImageFormat};
 use lumina_core::control::ClipboardPayload;
 use tracing::warn;
+
+/// One in-flight clipboard write plus one newest pending value. A slow image
+/// write must not discard the screenshot (or text) copied immediately after it.
+pub(crate) struct HostClipboardRelay {
+    latest: tokio::sync::watch::Sender<Option<HostClipboardChange>>,
+    _task: crate::session_media::SessionTask,
+}
+
+impl HostClipboardRelay {
+    pub(crate) fn new(
+        sink: crate::control_transport::ControlSink,
+        close: crate::session_limits::SessionCloser,
+        session_id: String,
+    ) -> Self {
+        let (latest, receiver) = tokio::sync::watch::channel(None);
+        let task = tokio::spawn(async move {
+            let result = relay_host_clipboard(receiver, move |change| {
+                let sink = sink.clone();
+                let session_id = session_id.clone();
+                async move { deliver_host_clipboard(&sink, &session_id, change).await }
+            })
+            .await;
+            if let Err(error) = result {
+                warn!("host clipboard relay failed: {error}");
+                close();
+            }
+        });
+        Self {
+            latest,
+            _task: crate::session_media::SessionTask(task),
+        }
+    }
+
+    pub(crate) fn publish(&self, change: HostClipboardChange) {
+        self.latest.send_replace(Some(change));
+    }
+}
+
+async fn deliver_host_clipboard(
+    sink: &crate::control_transport::ControlSink,
+    session_id: &str,
+    change: HostClipboardChange,
+) -> lumina_core::error::Result<()> {
+    let payload = match change {
+        HostClipboardChange::Text(text) => ClipboardPayload::text_only(text),
+        HostClipboardChange::Image(payload) => payload,
+    };
+    let message = lumina_core::control::ControlMessage::clipboard_payload(&payload);
+    if !sink.accepts_message(&message) {
+        warn!("host clipboard update exceeds this transport's record limit; skipping");
+        return Ok(());
+    }
+    sink.send_message(&message).await?;
+    crate::audit::record_clipboard_sync(session_id, "to_viewer");
+    Ok(())
+}
+
+async fn relay_host_clipboard<F, Write>(
+    mut latest: tokio::sync::watch::Receiver<Option<HostClipboardChange>>,
+    mut send: F,
+) -> lumina_core::error::Result<()>
+where
+    F: FnMut(HostClipboardChange) -> Write,
+    Write: std::future::Future<Output = lumina_core::error::Result<()>>,
+{
+    while latest.changed().await.is_ok() {
+        // Release the watch read guard before awaiting the transport. Producers
+        // may then replace stale pending content while this write is blocked.
+        let change = latest.borrow_and_update().clone();
+        if let Some(change) = change {
+            send(change).await?;
+        }
+    }
+    Ok(())
+}
 
 /// How often the worker looks for host clipboard changes.
 pub(crate) const POLL_INTERVAL: Duration = Duration::from_secs(1);
@@ -115,6 +190,18 @@ pub(crate) struct HostClipboardWatch {
 }
 
 impl HostClipboardWatch {
+    /// Establish the existing clipboard as this worker's baseline. Connecting
+    /// does not replace the viewer's local clipboard with an old host snapshot.
+    /// This runs on the clipboard thread before any queued viewer updates.
+    pub(crate) fn prime(&mut self, backend: &mut dyn ClipboardBackend) {
+        self.known_text = backend.text().filter(|text| !text.is_empty());
+        self.known_image = if self.known_text.is_none() {
+            backend.image().as_ref().map(raw_image_hash)
+        } else {
+            None
+        };
+    }
+
     /// One poll. Text takes priority over an image, as before; an image is
     /// encoded only after its raw hash proves it changed.
     pub(crate) fn poll(
@@ -126,14 +213,20 @@ impl HostClipboardWatch {
                 return None;
             }
             self.known_text = Some(text.clone());
+            self.known_image = None;
             return Some(HostClipboardChange::Text(text));
         }
-        let image = backend.image()?;
+        let Some(image) = backend.image() else {
+            self.known_text = None;
+            self.known_image = None;
+            return None;
+        };
         let hash = raw_image_hash(&image);
         if self.known_image == Some(hash) {
             return None;
         }
         self.known_image = Some(hash);
+        self.known_text = None;
         self.png_encodes += 1;
         let png = rgba_to_png(&image)?;
         match ClipboardPayload::image("image/png", &png) {
@@ -160,6 +253,7 @@ impl HostClipboardWatch {
             match decode_image_for_clipboard(mime, &bytes) {
                 Some(image) => {
                     self.known_image = Some(raw_image_hash(&image));
+                    self.known_text = None;
                     backend.set_image(image);
                 }
                 None => warn!("unsupported clipboard image mime type: {mime}"),
@@ -167,6 +261,7 @@ impl HostClipboardWatch {
         }
         if !payload.text.is_empty() {
             self.known_text = Some(payload.text.clone());
+            self.known_image = None;
             backend.set_text(&payload.text);
         }
     }
@@ -179,7 +274,7 @@ impl HostClipboardWatch {
 
 /// One session's clipboard thread. Dropping the worker stops the thread.
 pub(crate) struct ClipboardWorker {
-    commands: Sender<ClipboardPayload>,
+    commands: Arc<lumina_transport::LatestSlot<ClipboardPayload>>,
     changes: tokio::sync::mpsc::Receiver<HostClipboardChange>,
 }
 
@@ -189,7 +284,8 @@ impl ClipboardWorker {
     }
 
     pub(crate) fn spawn_with(backend: impl ClipboardBackend, interval: Duration) -> Self {
-        let (commands, command_rx) = std::sync::mpsc::channel();
+        let commands = Arc::new(lumina_transport::LatestSlot::new());
+        let command_rx = commands.clone();
         let (change_tx, changes) = tokio::sync::mpsc::channel(4);
         if let Err(error) = std::thread::Builder::new()
             .name("lumina-clipboard".to_owned())
@@ -203,7 +299,7 @@ impl ClipboardWorker {
 
     /// Hand a viewer update to the worker; never blocks the caller.
     pub(crate) fn apply_from_viewer(&self, payload: ClipboardPayload) {
-        let _ = self.commands.send(payload);
+        self.commands.publish(payload);
     }
 
     /// Next host change; `None` once the worker stopped.
@@ -212,23 +308,30 @@ impl ClipboardWorker {
     }
 }
 
+impl Drop for ClipboardWorker {
+    fn drop(&mut self) {
+        self.commands.close();
+    }
+}
+
 fn run_worker(
     mut backend: impl ClipboardBackend,
     interval: Duration,
-    commands: Receiver<ClipboardPayload>,
+    commands: Arc<lumina_transport::LatestSlot<ClipboardPayload>>,
     changes: tokio::sync::mpsc::Sender<HostClipboardChange>,
 ) {
     let mut watch = HostClipboardWatch::default();
-    let mut next_poll = Instant::now();
+    watch.prime(&mut backend);
+    let mut next_poll = Instant::now() + interval;
     loop {
-        match commands.recv_timeout(next_poll.saturating_duration_since(Instant::now())) {
-            Ok(payload) => {
-                watch.apply_from_viewer(&mut backend, &payload);
-                continue;
-            }
-            Err(RecvTimeoutError::Timeout) => {}
-            // The session dropped its worker.
-            Err(RecvTimeoutError::Disconnected) => return,
+        let pending =
+            commands.wait_take_timeout(next_poll.saturating_duration_since(Instant::now()));
+        if commands.is_closed() {
+            return;
+        }
+        if let Some(payload) = pending {
+            watch.apply_from_viewer(&mut backend, &payload);
+            continue;
         }
         next_poll = Instant::now() + interval;
         if let Some(change) = watch.poll(&mut backend) {
@@ -273,7 +376,123 @@ fn decode_image_for_clipboard(mime_type: &str, bytes: &[u8]) -> Option<ImageData
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Arc;
+
+    #[tokio::test]
+    async fn oversized_clipboard_content_is_skipped_and_the_next_small_update_delivers() {
+        let (sender, mut received) = tokio::sync::mpsc::channel(1);
+        let sink = crate::control_transport::ControlSink::MemoryBounded(sender);
+        let large_text =
+            HostClipboardChange::Text("a".repeat(lumina_transport::webrtc::MAX_SCTP_MESSAGE_SIZE));
+        let large_image = HostClipboardChange::Image(
+            ClipboardPayload::image(
+                "image/png",
+                &vec![0; lumina_transport::webrtc::MAX_SCTP_MESSAGE_SIZE],
+            )
+            .unwrap(),
+        );
+        for large in [large_text, large_image] {
+            deliver_host_clipboard(&sink, "size-test", large)
+                .await
+                .unwrap();
+            assert!(
+                received.try_recv().is_err(),
+                "an unsupported record never reaches the writer"
+            );
+        }
+        deliver_host_clipboard(
+            &sink,
+            "size-test",
+            HostClipboardChange::Text("small copy".into()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            received
+                .recv()
+                .await
+                .unwrap()
+                .parse_clipboard()
+                .unwrap()
+                .text,
+            "small copy"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_stalled_image_write_delivers_the_latest_pending_image_then_text() {
+        let (changes, receiver) = tokio::sync::watch::channel(None);
+        let (written, mut received) = tokio::sync::mpsc::unbounded_channel();
+        let gate = Arc::new(tokio::sync::Semaphore::new(0));
+        let blocked = gate.clone();
+        let relay = tokio::spawn(relay_host_clipboard(receiver, move |change| {
+            let written = written.clone();
+            let gate = blocked.clone();
+            async move {
+                written.send(change).unwrap();
+                gate.acquire().await.unwrap().forget();
+                Ok(())
+            }
+        }));
+        let image = |bytes: &[u8]| {
+            HostClipboardChange::Image(ClipboardPayload::image("image/png", bytes).unwrap())
+        };
+        let first = image(b"first");
+        changes.send_replace(Some(first.clone()));
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(1), received.recv())
+                .await
+                .unwrap(),
+            Some(first),
+        );
+        changes.send_replace(Some(image(b"superseded")));
+        let newest = image(b"newest");
+        changes.send_replace(Some(newest.clone()));
+        gate.add_permits(1);
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(1), received.recv())
+                .await
+                .unwrap(),
+            Some(newest)
+        );
+        let text = HostClipboardChange::Text("text after screenshot".into());
+        changes.send_replace(Some(text.clone()));
+        gate.add_permits(1);
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(1), received.recv())
+                .await
+                .unwrap(),
+            Some(text)
+        );
+        gate.add_permits(1);
+        drop(changes);
+        relay.await.unwrap().unwrap();
+        assert!(received.recv().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn retired_host_clipboard_relay_cancels_a_pending_write() {
+        let (messages, _receiver) = tokio::sync::mpsc::channel(1);
+        let sink = crate::control_transport::ControlSink::MemoryBounded(messages.clone());
+        messages
+            .send(lumina_core::control::ControlMessage::clipboard(
+                "block writer",
+            ))
+            .await
+            .unwrap();
+        let relay = HostClipboardRelay::new(sink, Arc::new(|| {}), "retired-clipboard".into());
+        relay.publish(HostClipboardChange::Text("pending old session".into()));
+        tokio::task::yield_now().await;
+        let task = relay._task.0.abort_handle();
+        drop(relay);
+        tokio::time::timeout(Duration::from_secs(1), async {
+            while !task.is_finished() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(messages.capacity(), 0, "no stale clipboard write completed");
+    }
 
     /// Deterministic RGBA fixture: distinct channels per pixel with alpha
     /// sweeping the full 0..=255 range, at odd (non-power-of-two) sizes.
@@ -301,6 +520,7 @@ mod tests {
     struct FakeState {
         text: Option<String>,
         image: Option<ImageData<'static>>,
+        text_reads: usize,
         image_reads: usize,
     }
 
@@ -309,7 +529,9 @@ mod tests {
 
     impl ClipboardBackend for FakeClipboard {
         fn text(&mut self) -> Option<String> {
-            self.0.lock().text.clone()
+            let mut state = self.0.lock();
+            state.text_reads += 1;
+            state.text.clone()
         }
         fn image(&mut self) -> Option<ImageData<'static>> {
             let mut state = self.0.lock();
@@ -324,6 +546,80 @@ mod tests {
             state.text = None;
             state.image = Some(image);
         }
+    }
+
+    #[test]
+    fn existing_host_text_is_primed_without_forwarding_then_real_copy_is_emitted() {
+        let mut backend = FakeClipboard::default();
+        backend.set_text("existing host clipboard");
+        let mut watch = HostClipboardWatch::default();
+        watch.prime(&mut backend);
+        assert_eq!(watch.poll(&mut backend), None);
+        backend.set_text("first real copy");
+        assert_eq!(
+            watch.poll(&mut backend),
+            Some(HostClipboardChange::Text("first real copy".into()))
+        );
+    }
+
+    #[test]
+    fn existing_host_image_is_primed_without_encoding_then_real_copy_is_emitted() {
+        let mut backend = FakeClipboard::default();
+        backend.set_image(sample_image(5, 5));
+        let mut watch = HostClipboardWatch::default();
+        watch.prime(&mut backend);
+        assert_eq!(watch.poll(&mut backend), None);
+        assert_eq!(watch.png_encodes(), 0);
+        backend.set_image(sample_image(6, 5));
+        assert!(matches!(
+            watch.poll(&mut backend),
+            Some(HostClipboardChange::Image(_))
+        ));
+        assert_eq!(watch.png_encodes(), 1);
+    }
+
+    #[test]
+    fn empty_host_clipboard_is_primed_without_losing_the_first_real_copy() {
+        let mut backend = FakeClipboard::default();
+        let mut watch = HostClipboardWatch::default();
+        watch.prime(&mut backend);
+        assert_eq!(watch.poll(&mut backend), None);
+        backend.set_text("first real copy");
+        assert_eq!(
+            watch.poll(&mut backend),
+            Some(HostClipboardChange::Text("first real copy".into()))
+        );
+    }
+
+    #[test]
+    fn worker_primes_before_applying_a_queued_viewer_update() {
+        struct OrderedClipboard {
+            primed: bool,
+            applied: std::sync::mpsc::SyncSender<bool>,
+        }
+        impl ClipboardBackend for OrderedClipboard {
+            fn text(&mut self) -> Option<String> {
+                self.primed = true;
+                Some("existing host content".into())
+            }
+            fn image(&mut self) -> Option<ImageData<'static>> {
+                None
+            }
+            fn set_image(&mut self, _: ImageData<'static>) {}
+            fn set_text(&mut self, _: &str) {
+                self.applied.send(self.primed).unwrap();
+            }
+        }
+        let (applied, observed) = std::sync::mpsc::sync_channel(1);
+        let worker = ClipboardWorker::spawn_with(
+            OrderedClipboard {
+                primed: false,
+                applied,
+            },
+            Duration::from_secs(1),
+        );
+        worker.apply_from_viewer(ClipboardPayload::text_only("viewer copy"));
+        assert!(observed.recv_timeout(Duration::from_secs(2)).unwrap());
     }
 
     #[test]
@@ -379,11 +675,61 @@ mod tests {
         assert_eq!(backend.0.lock().image_reads, reads);
     }
 
+    #[test]
+    fn copying_previous_content_after_switching_clipboard_format_is_a_change() {
+        let mut backend = FakeClipboard::default();
+        let mut watch = HostClipboardWatch::default();
+        backend.set_text("first text");
+        assert!(matches!(
+            watch.poll(&mut backend),
+            Some(HostClipboardChange::Text(_))
+        ));
+        let image = sample_image(5, 5);
+        backend.set_image(image.clone());
+        assert!(matches!(
+            watch.poll(&mut backend),
+            Some(HostClipboardChange::Image(_))
+        ));
+        backend.set_text("first text");
+        assert!(
+            matches!(watch.poll(&mut backend), Some(HostClipboardChange::Text(_))),
+            "a previous text becomes new content after an image"
+        );
+        backend.set_image(image);
+        assert!(
+            matches!(
+                watch.poll(&mut backend),
+                Some(HostClipboardChange::Image(_))
+            ),
+            "a previous image becomes new content after text"
+        );
+        assert_eq!(watch.poll(&mut backend), None);
+    }
+
+    #[test]
+    fn copying_previous_text_after_an_empty_clipboard_is_a_change() {
+        let mut backend = FakeClipboard::default();
+        let mut watch = HostClipboardWatch::default();
+        backend.set_text("copy again");
+        assert!(watch.poll(&mut backend).is_some());
+        backend.0.lock().text = None;
+        assert_eq!(watch.poll(&mut backend), None);
+        backend.set_text("copy again");
+        assert!(watch.poll(&mut backend).is_some());
+    }
+
     #[tokio::test]
     async fn worker_thread_reports_changes_and_stops_with_its_owner() {
         let backend = FakeClipboard::default();
         let shared = backend.0.clone();
         let mut worker = ClipboardWorker::spawn_with(backend, Duration::from_millis(10));
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while shared.lock().text_reads == 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("worker establishes its existing-clipboard baseline");
         shared.lock().text = Some("host text".into());
         let change = tokio::time::timeout(Duration::from_secs(2), worker.next_change())
             .await
@@ -408,6 +754,54 @@ mod tests {
         })
         .await
         .expect("dropping the worker ends its thread");
+    }
+
+    #[test]
+    fn a_busy_clipboard_backend_retains_only_the_latest_viewer_update() {
+        struct HeldClipboard {
+            started: std::sync::mpsc::SyncSender<()>,
+            release: std::sync::mpsc::Receiver<()>,
+            writes: Arc<parking_lot::Mutex<Vec<String>>>,
+        }
+        impl ClipboardBackend for HeldClipboard {
+            fn text(&mut self) -> Option<String> {
+                None
+            }
+            fn image(&mut self) -> Option<ImageData<'static>> {
+                None
+            }
+            fn set_image(&mut self, _: ImageData<'static>) {}
+            fn set_text(&mut self, text: &str) {
+                if text == "held write" {
+                    self.started.send(()).unwrap();
+                    self.release.recv_timeout(Duration::from_secs(5)).unwrap();
+                }
+                self.writes.lock().push(text.into());
+            }
+        }
+        let (started, observed) = std::sync::mpsc::sync_channel(1);
+        let (release, held) = std::sync::mpsc::sync_channel(1);
+        let writes = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let worker = ClipboardWorker::spawn_with(
+            HeldClipboard {
+                started,
+                release: held,
+                writes: writes.clone(),
+            },
+            Duration::from_millis(10),
+        );
+        worker.apply_from_viewer(ClipboardPayload::text_only("held write"));
+        observed.recv_timeout(Duration::from_secs(5)).unwrap();
+        for index in 0..1000 {
+            worker.apply_from_viewer(ClipboardPayload::text_only(format!("update {index}")));
+        }
+        release.send(()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while writes.lock().len() < 2 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        drop(worker);
+        assert_eq!(*writes.lock(), ["held write", "update 999"]);
     }
 
     #[test]

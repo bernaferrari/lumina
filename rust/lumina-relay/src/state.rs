@@ -407,15 +407,6 @@ pub struct MagicLinkRequestBody {
     pub email: String,
 }
 
-#[derive(Deserialize)]
-pub struct CreateSessionRequest {
-    #[serde(alias = "hostId")]
-    pub host_id: String,
-    /// Required device password (same credential as `/v1/devices/connect`).
-    #[serde(default)]
-    pub password: Option<String>,
-}
-
 /// One row in the append-only session-history log, written on every successful
 /// session connect. The viewer IP is stored only as a SHA-256 hash for privacy.
 #[derive(Clone, Serialize)]

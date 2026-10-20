@@ -6,102 +6,33 @@ use axum::response::IntoResponse;
 use axum::Json;
 use serde_json::{json, Value};
 
-use crate::auth::verify_password_off_thread;
 use crate::state::{
-    AppState, CloseSessionRequest, CreateSessionRequest, HistoryQuery, NotesUpdateRequest,
-    SessionCredentials, SessionRole, TransferActionRequest, TransferIncomingQuery, TransferRequest,
-    TransferSessionRequest, MAX_PENDING_TRANSFERS, PENDING_TRANSFER_TTL_SEC, RATE_MAX_CONNECT,
-    RATE_MAX_DEFAULT, SESSION_HISTORY_DEFAULT_LIMIT,
+    AppState, CloseSessionRequest, HistoryQuery, NotesUpdateRequest, SessionCredentials,
+    SessionRole, TransferActionRequest, TransferIncomingQuery, TransferRequest,
+    TransferSessionRequest, MAX_PENDING_TRANSFERS, PENDING_TRANSFER_TTL_SEC, RATE_MAX_DEFAULT,
+    SESSION_HISTORY_DEFAULT_LIMIT,
 };
 use crate::store::TransferRecord;
 use crate::util::{
-    bearer_token, client_ip, constant_time_eq, device_online, device_token_matches, forget_session,
-    ice_servers_for_user, now_epoch, persist_session, promote_queued_viewer, rate_limited,
-    relay_endpoint, reserve_session, resolve_authed_device, validate_session_token,
+    bearer_token, client_ip, constant_time_eq, device_token_matches, forget_session, now_epoch,
+    persist_session, promote_queued_viewer, rate_limited, reserve_session, resolve_authed_device,
+    validate_session_token,
 };
 
 use super::{
     check_session_role, db, record_auth_failure, refuse_exhausted_auth, try_or_respond, PeerAddr,
 };
 
-/// `POST /v1/sessions` — **deprecated** alias for opening a viewer session.
-///
-/// Requires the device password (same gate as `POST /v1/devices/connect`). The
-/// unauthenticated mint that previously lived here has been removed.
-pub(in crate::routes) async fn create_session(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    peer: PeerAddr,
-    Json(body): Json<CreateSessionRequest>,
-) -> impl IntoResponse {
-    let ip = client_ip(&headers, peer.0);
-    if rate_limited(&state, &ip, RATE_MAX_CONNECT) {
-        return super::too_many_requests();
-    }
-    // Password is required. Accept either `password` (preferred) or a legacy
-    // body that only had hostId — the latter is always unauthorized now.
-    let password = body.password.as_deref().unwrap_or("").trim();
-    if password.is_empty() {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(json!({ "error": "authentication required" })),
-        )
-            .into_response();
-    }
-    let host_id = body.host_id.clone();
-    let Some(device) = db!(state, |s| s.store.get_device(&host_id)) else {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(json!({ "error": "invalid device credentials" })),
-        )
-            .into_response();
-    };
-    if device.password_hash.is_empty()
-        || !try_or_respond!(
-            verify_password_off_thread(password.to_owned(), device.password_hash.clone()).await
-        )
-    {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(json!({ "error": "invalid device credentials" })),
-        )
-            .into_response();
-    }
-    if !device_online(device.last_seen) {
-        return (
-            StatusCode::NOT_FOUND,
-            Json(json!({ "error": "device offline" })),
-        )
-            .into_response();
-    }
-    let session_id = uuid::Uuid::new_v4().to_string();
-    let credentials = SessionCredentials::mint();
-    if let Err(refusal) = reserve_session(
-        &mut state.ephemeral.write(),
-        &session_id,
-        &device.id,
-        &credentials,
-        "WEBRTC",
-        now_epoch(),
-    ) {
-        return super::session_refused(refusal);
-    }
-    try_or_respond!(
-        persist_session(&state, &session_id, &device.id, &credentials, "WEBRTC", &ip).await
-    );
-    let relay_endpoint = relay_endpoint(&headers, peer.0, &state.public_scheme);
+/// The password-only legacy mint is retired. Password-based viewers must use
+/// device admission, which also enforces the device's second factor and SSO policy.
+pub(in crate::routes) async fn create_session() -> impl IntoResponse {
     (
-        StatusCode::OK,
+        StatusCode::GONE,
         Json(json!({
-            "sessionId": session_id,
-            "token": credentials.viewer,
-            "relayEndpoint": relay_endpoint,
-            "hostCertB64": device.host_cert_b64,
-            "iceServers": ice_servers_for_user(&session_id),
-            "agreedTransport": "WEBRTC",
+            "error": "Use /v1/devices/connect to open a session",
+            "code": "session_endpoint_retired",
         })),
     )
-        .into_response()
 }
 
 /// `GET /v1/sessions/{id}` — session **metadata** only (never the bearer token).

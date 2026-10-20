@@ -1,9 +1,11 @@
+#[path = "audio_playback_pcm.rs"]
+mod pcm;
+
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 use std::thread;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::SampleFormat;
-use lumina_encode::AudioDecoder;
 use tracing::warn;
 
 pub fn spawn_viewer_audio_playback() -> SyncSender<(u32, u8, Vec<u8>)> {
@@ -25,27 +27,16 @@ fn run_playback(rx: Receiver<(u32, u8, Vec<u8>)>) -> anyhow::Result<()> {
     let sample_format = config.sample_format();
     let sample_rate = config.sample_rate();
     let channels = config.channels();
-    let mut decoder: Option<AudioDecoder> = None;
-    let mut decoder_rate = 0u32;
-    let mut decoder_channels = 0u8;
+    let mut converter = pcm::PcmConverter::new(sample_rate, channels)
+        .ok_or_else(|| anyhow::anyhow!("unsupported output sample rate or channel count"))?;
     let (pcm_tx, pcm_rx) = sync_channel::<Vec<i16>>(4);
+    let mut playback = pcm::PcmOutput::default();
 
     let stream = match sample_format {
         SampleFormat::F32 => device.build_output_stream(
             config.config(),
             move |output: &mut [f32], _| {
-                let Ok(pcm) = pcm_rx.try_recv() else {
-                    for sample in output.iter_mut() {
-                        *sample = 0.0;
-                    }
-                    return;
-                };
-                let ch = usize::from(channels.max(1));
-                for (index, slot) in output.iter_mut().enumerate() {
-                    let pcm_index = index % ch.min(pcm.len());
-                    let value = pcm.get(pcm_index).copied().unwrap_or(0);
-                    *slot = f32::from(value) / f32::from(i16::MAX);
-                }
+                playback.fill_f32(output, || pcm_rx.try_recv().ok());
             },
             |error| warn!("viewer audio output error: {error}"),
             None,
@@ -53,17 +44,7 @@ fn run_playback(rx: Receiver<(u32, u8, Vec<u8>)>) -> anyhow::Result<()> {
         SampleFormat::I16 => device.build_output_stream(
             config.config(),
             move |output: &mut [i16], _| {
-                let Ok(pcm) = pcm_rx.try_recv() else {
-                    for sample in output.iter_mut() {
-                        *sample = 0;
-                    }
-                    return;
-                };
-                let ch = usize::from(channels.max(1));
-                for (index, slot) in output.iter_mut().enumerate() {
-                    let pcm_index = index % ch.min(pcm.len());
-                    *slot = pcm.get(pcm_index).copied().unwrap_or(0);
-                }
+                playback.fill_i16(output, || pcm_rx.try_recv().ok());
             },
             |error| warn!("viewer audio output error: {error}"),
             None,
@@ -73,26 +54,13 @@ fn run_playback(rx: Receiver<(u32, u8, Vec<u8>)>) -> anyhow::Result<()> {
     stream.play()?;
 
     while let Ok((rate, ch, payload)) = rx.recv() {
-        if decoder.is_none() || decoder_rate != rate || decoder_channels != ch {
-            decoder = AudioDecoder::new(rate, ch).ok();
-            decoder_rate = rate;
-            decoder_channels = ch;
-        }
-        let Some(dec) = decoder.as_mut() else {
-            continue;
-        };
-        if let Ok(pcm) = dec.decode(&payload) {
+        if let Some(pcm) = converter.convert(rate, ch, &payload) {
             if !pcm.is_empty() {
                 let _ = pcm_tx.try_send(pcm);
             }
-        } else if payload.len() >= 2 && payload.len() % 2 == 0 {
-            let mut pcm = Vec::with_capacity(payload.len() / 2);
-            for chunk in payload.as_chunks::<2>().0 {
-                pcm.push(i16::from_le_bytes([chunk[0], chunk[1]]));
-            }
-            let _ = pcm_tx.try_send(pcm);
+        } else {
+            warn!("invalid viewer PCM audio record");
         }
-        let _ = sample_rate;
     }
     Ok(())
 }

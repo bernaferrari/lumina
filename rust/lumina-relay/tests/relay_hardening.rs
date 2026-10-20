@@ -138,6 +138,61 @@ fn signal(session_id: &str, token: &str, role: &str, sdp: &str) -> Value {
 // ── A. Signaling roles ──────────────────────────────────────────────────────
 
 #[tokio::test]
+async fn legacy_session_mint_cannot_bypass_second_factor_or_enterprise_admission() {
+    let state = test_state();
+    let app = build_router(state.clone(), false);
+    let (device, password, _) = register_online(&app, "legacy-admission-host").await;
+    let secret = lumina_relay::auth::generate_totp_secret();
+    state.store.set_device_totp(&device, Some(&secret)).unwrap();
+
+    let (canonical, _) = post_json(
+        &app,
+        "/v1/devices/connect",
+        serde_json::json!({ "deviceId": device, "password": password }),
+    )
+    .await;
+    assert_eq!(canonical, StatusCode::UNAUTHORIZED);
+    let (status, body) = post_json(
+        &app,
+        "/v1/sessions",
+        serde_json::json!({ "hostId": device, "password": password }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::GONE);
+    assert!(body.get("token").is_none());
+    assert!(state.ephemeral.read().sessions.is_empty());
+
+    state.store.set_device_totp(&device, None).unwrap();
+    state
+        .sso_store
+        .link_device(
+            &device,
+            &lumina_relay::sso::OidcClaims {
+                subject: "isolated-owner".into(),
+                email: None,
+                groups: vec!["isolated-group".into()],
+            },
+        )
+        .unwrap();
+    let (canonical, _) = post_json(
+        &app,
+        "/v1/devices/connect",
+        serde_json::json!({ "deviceId": device, "password": password }),
+    )
+    .await;
+    assert_eq!(canonical, StatusCode::FORBIDDEN);
+    let (status, body) = post_json(
+        &app,
+        "/v1/sessions",
+        serde_json::json!({ "hostId": device, "password": password }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::GONE);
+    assert!(body.get("token").is_none());
+    assert!(state.ephemeral.read().sessions.is_empty());
+}
+
+#[tokio::test]
 async fn only_the_viewer_offers_only_the_host_answers_and_sdp_is_write_once() {
     let app = build_router(test_state(), false);
     let (device_id, password, device_token) = register_online(&app, "roles-host").await;

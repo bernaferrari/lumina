@@ -1,14 +1,16 @@
 #[path = "companion_outbound.rs"]
 mod companion_outbound;
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+#[cfg(test)]
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use crate::audio_playback;
 use crate::audit;
-use crate::clipboard_sync::{ClipboardWorker, HostClipboardChange};
+use crate::clipboard_sync::{ClipboardWorker, HostClipboardChange, HostClipboardRelay};
 use crate::input_injection;
 use lumina_capture::list_displays;
 use lumina_core::companion::CompanionActionKind;
@@ -299,12 +301,9 @@ struct SessionLoop {
     cursor_logged: bool,
     cursor_initial: bool,
     cursor_tick: time::Interval,
-    // At most one clipboard-image payload may be writing at a time; while one
-    // is in flight a newer poll result is skipped (superseded), never queued.
-    clipboard_image_in_flight: Arc<AtomicBool>,
+    clipboard_relay: HostClipboardRelay,
     _audio_task: crate::session_media::SessionTask,
     companion_outbound: companion_outbound::CompanionOutbound,
-    reply_sink: crate::control_transport::ControlSink,
     // This connection's notification-content subscription. Every companion
     // request restates it (legacy absence = unsubscribed); that session's
     // snapshot responses carry titles/bodies/summaries only while true.
@@ -382,7 +381,8 @@ impl SessionLoop {
             audio_rx,
         );
 
-        let clipboard_image_in_flight = Arc::new(AtomicBool::new(false));
+        let clipboard_relay =
+            HostClipboardRelay::new(reply_sink, transport.closer(), session_id.to_owned());
 
         // A watch retains one latest state, including its complete image for late subscribers.
         let mut cursor_tick = time::interval(Duration::from_millis(16));
@@ -391,10 +391,9 @@ impl SessionLoop {
             cursor_logged: false,
             cursor_initial: true,
             cursor_tick,
-            clipboard_image_in_flight,
+            clipboard_relay,
             _audio_task,
             companion_outbound,
-            reply_sink,
             notification_content_subscribed,
             companion_replay,
             _fallback_media_rx,
@@ -456,7 +455,7 @@ impl SessionLoop {
                 }
                 _ = self.input_status_poll.tick() => self.poll_input_status(context)?,
                 change = next_clipboard_change(&mut self.clipboard) => {
-                    self.forward_clipboard_change(change, context.session_id)?;
+                    self.forward_clipboard_change(change);
                 }
                 listing = self.background.join_next(), if !self.background.is_empty() => {
                     match listing {
@@ -638,69 +637,13 @@ impl SessionLoop {
         Ok(())
     }
 
-    fn forward_clipboard_change(
-        &mut self,
-        change: Option<HostClipboardChange>,
-        session_id: &str,
-    ) -> Result<()> {
+    fn forward_clipboard_change(&mut self, change: Option<HostClipboardChange>) {
         match change {
             None => {
                 warn!("host clipboard worker stopped; clipboard sync to the viewer is off");
                 self.clipboard = None;
             }
-            Some(HostClipboardChange::Text(text)) => {
-                let length = text.len();
-                self.companion_outbound
-                    .enqueue_message(ControlMessage::clipboard(text))?;
-                info!("clipboard queued to viewer ({length} chars)");
-                audit::record_clipboard_sync(session_id, "to_viewer");
-            }
-            Some(HostClipboardChange::Image(image_payload)) => {
-                self.forward_clipboard_image(image_payload, session_id)
-            }
-        }
-        Ok(())
-    }
-
-    fn forward_clipboard_image(
-        &self,
-        image_payload: lumina_core::control::ClipboardPayload,
-        session_id: &str,
-    ) {
-        let byte_count = image_payload
-            .image_bytes()
-            .map(|bytes| bytes.len())
-            .unwrap_or(0);
-        // Clipboard images can be megabytes. Forward them on a
-        // spawned task and allow at most one payload in
-        // flight: while one is still writing, a newer change
-        // supersedes it and is skipped instead of queueing
-        // behind the control loop.
-        if self
-            .clipboard_image_in_flight
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .is_ok()
-        {
-            let sender = self.reply_sink.clone();
-            let in_flight = self.clipboard_image_in_flight.clone();
-            let audit_session = session_id.to_owned();
-            tokio::spawn(async move {
-                let result = sender
-                    .send_message(&ControlMessage::clipboard_payload(&image_payload))
-                    .await;
-                in_flight.store(false, Ordering::Release);
-                match result {
-                    Ok(()) => {
-                        info!("clipboard image synced to viewer ({byte_count} bytes)");
-                        audit::record_clipboard_sync(&audit_session, "to_viewer");
-                    }
-                    Err(error) => {
-                        warn!("failed to push host clipboard image to viewer: {error}")
-                    }
-                }
-            });
-        } else {
-            info!("clipboard image update skipped: previous payload still in flight");
+            Some(change) => self.clipboard_relay.publish(change),
         }
     }
 
