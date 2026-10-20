@@ -449,7 +449,7 @@ lumina-host-agent share pair</string>
     <string name="ux_keyboard">Keyboard</string>
     <string name="ux_more">More</string>
     <string name="ux_screen_setup">Set up screen viewing</string>
-    <string name="ux_screen_setup_body">Windows, workspaces and shortcuts already work. To see the screen too, turn on Sunshine on the remote computer.</string>
+    <string name="ux_screen_setup_body">Windows and shortcuts work now. Turn on Sunshine there to see the screen.</string>
     <string name="ux_screen_pair_body">Sunshine supplies the live screen. Start pairing to create a PIN, then enter it in Sunshine on %1$s. You only need to do this once.</string>
     <string name="ux_start_pairing">Create pairing PIN</string>
     <string name="ux_pairing_busy">Waiting for approval…</string>

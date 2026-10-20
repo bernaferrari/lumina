@@ -57,7 +57,6 @@ import com.lumina.ui.components.LuminaSessionFloatingToolbar
 import com.lumina.ui.components.LuminaViewportPresetBar
 import com.lumina.ui.components.OmarchyAlertDialog
 import com.lumina.ui.components.OmarchyButton
-import com.lumina.ui.components.OmarchyFilledTonalButton
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.components.sessionStatusHint
 import com.lumina.ui.platform.prefersOnScreenKeyboard
@@ -246,14 +245,16 @@ internal fun SessionErrorOverlay(message: String, onRetry: () -> Unit, onLeave: 
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
                 textAlign = TextAlign.Center,
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                OmarchyFilledTonalButton(onClick = onLeave) {
+            // One primary action; leaving is the quiet one, as in every Lumina modal footer.
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                com.lumina.ui.components.OmarchyTextButton(onClick = onLeave, modifier = Modifier.heightIn(min = 48.dp)) {
                     Text(stringResource(Res.string.session_go_back))
                 }
-                OmarchyButton(onClick = onRetry) {
+                OmarchyButton(onClick = onRetry, modifier = Modifier.heightIn(min = 48.dp)) {
                     Icon(
                         com.lumina.ui.components.home.OmarchyHomeIcons.Refresh,
-                        contentDescription = stringResource(Res.string.session_try_again),
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(stringResource(Res.string.session_try_again))

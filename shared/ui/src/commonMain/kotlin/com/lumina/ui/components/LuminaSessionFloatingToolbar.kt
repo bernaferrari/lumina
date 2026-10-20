@@ -392,10 +392,11 @@ fun LuminaSessionFloatingToolbar(
                 Box(Modifier.width(1.dp).height(24.dp).background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)))
             }
             if (!browserScreenViewOnly) {
+                // A mode switch, not an on/off: the label names the current mode, so it isn't
+                // also highlighted (a lit "Trackpad" next to an unlit "Touch" read as on/off).
                 SessionDockAction(
                     label = pointerMode.localizedLabel(),
                     icon = icons.Pointer,
-                    selected = pointerMode == RemotePointerMode.TRACKPAD,
                     onClick = onTogglePointerMode,
                     modifier = Modifier.weight(1f),
                     inline = inline,
@@ -581,8 +582,14 @@ private fun SessionDockAction(
     Box(
         modifier
             .heightIn(min = 52.dp)
-            .background(if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f) else Color.Transparent)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            // An inset, rounded fill, so an active tool reads as a lit key inside the dock
+            // rather than a slab cut against its border.
+            .padding(4.dp)
+            .background(
+                if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else Color.Transparent,
+                RoundedCornerShape(3.dp),
+            )
             .semantics {
                 if (selected) stateDescription = l10nOn
                 if (!enabled) disabledReason?.let { stateDescription = l10nUnavailable.fill(it) }
