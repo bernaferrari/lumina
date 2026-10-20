@@ -6,10 +6,15 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -587,9 +592,13 @@ fun SessionScreen(
                             onDiagnosticReconnect = { viewModel.retryConnect() },
                             modifier =
                             if (sharedDeck) {
+                                // The Scaffold pads for the status bar and home indicator only; on a
+                                // phone turned sideways the camera cutout sits at a side edge, and the
+                                // deck's bar and buttons must clear it (the picture is letterboxed there anyway).
                                 Modifier
                                     .align(Alignment.Center)
                                     .fillMaxWidth()
+                                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
                             } else {
                                 Modifier
                                     .align(Alignment.BottomCenter)

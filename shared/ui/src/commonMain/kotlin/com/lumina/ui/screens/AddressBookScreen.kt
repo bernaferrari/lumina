@@ -63,9 +63,9 @@ import com.lumina.ui.components.home.ComputerConnectionRow
 import com.lumina.ui.components.home.ComputerRowTone
 import com.lumina.ui.components.home.RdpMachineRow
 import com.lumina.ui.components.home.VncMachineRow
+import com.lumina.ui.components.home.computerGroupRow
 import com.lumina.ui.components.home.computerGroupRowPosition
 import com.lumina.ui.components.home.rememberAddComputerFlowState
-import com.lumina.ui.components.home.computerGroupRow
 import com.lumina.ui.navigation.LocalNativeNavigation
 import com.lumina.ui.navigation.PageToolbarCommand
 import com.lumina.ui.platform.SavedComputersAddPlacement
