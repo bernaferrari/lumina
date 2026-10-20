@@ -632,7 +632,13 @@ internal fun CompanionStreamKeyboard(
 ) {
     var draft by remember { mutableStateOf("") }
     if (!visible) return
-    ModalBottomSheet(onDismissRequest = onDismiss, dragHandle = null, shape = RoundedCornerShape(4.dp), tonalElevation = 0.dp) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        dragHandle = { com.lumina.ui.components.LuminaSheetDragHandle() },
+        shape = com.lumina.ui.components.luminaSheetShape(),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        tonalElevation = 0.dp,
+    ) {
         Box(Modifier.imePadding()) {
             CompanionStreamKeyboard(
                 visible = true,

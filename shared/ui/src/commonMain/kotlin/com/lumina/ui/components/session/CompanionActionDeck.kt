@@ -246,7 +246,7 @@ private fun DeckPad(
             role = Role.Button
             unavailableState?.let { stateDescription = it }
         },
-        shape = RoundedCornerShape(if (compact) 4.dp else 8.dp),
+        shape = RoundedCornerShape(4.dp),
         color = colors.primary.copy(
             alpha = if (pressed) {
                 0.22f
@@ -370,14 +370,15 @@ private fun DeckEditor(
     onDismiss: () -> Unit,
 ) {
     ModalBottomSheet(
-        shape = RoundedCornerShape(4.dp),
+        shape = com.lumina.ui.components.luminaSheetShape(),
         tonalElevation = 0.dp,
         onDismissRequest = onDismiss,
         sheetState = rememberBottomSheetState(
             initialValue = SheetValue.Hidden,
             enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
         ),
-        dragHandle = null,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        dragHandle = { com.lumina.ui.components.LuminaSheetDragHandle() },
     ) {
         DeckEditorContent(
             catalog = catalog,
@@ -476,7 +477,7 @@ internal fun DeckEditorContent(
                 onCheckedChange = { onToggle(favorite) },
                 color = MaterialTheme.colorScheme.surface,
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(4.dp),
             ) {
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(vertical = 8.dp),

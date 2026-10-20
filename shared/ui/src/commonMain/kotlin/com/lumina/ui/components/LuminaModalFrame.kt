@@ -428,3 +428,14 @@ internal fun modalTitleStyle() = MaterialTheme.typography.titleMedium.copy(
     fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
     letterSpacing = 0.sp,
 )
+
+/** The platform sheet's top corners, for the few sheets that build their own content. */
+@Composable
+internal fun luminaSheetShape(): androidx.compose.ui.graphics.Shape {
+    val corner = if (modalSheetStyle == ModalSheetStyle.Cupertino) 38.dp else 28.dp
+    return RoundedCornerShape(topStart = corner, topEnd = corner)
+}
+
+/** The platform sheet's handle (Material's drag handle or iOS's grabber), for those same sheets. */
+@Composable
+internal fun LuminaSheetDragHandle() = SheetHandle(modalSheetStyle == ModalSheetStyle.Cupertino)
