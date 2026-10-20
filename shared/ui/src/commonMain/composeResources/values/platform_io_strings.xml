@@ -86,6 +86,8 @@
     <string name="pio_checks_wait_until_sessions_end">Checks wait until your connections and sharing have ended.</string>
     <string name="pio_stable_releases_from_github">Stable releases from GitHub.</string>
     <string name="pio_lumina_updates">Lumina updates</string>
+    <string name="pio_updates_source_build_title">Built from source</string>
+    <string name="pio_updates_source_build_body">Updates arrive with installed releases. This copy was built from source, so update it the way you built it: pull and rebuild.</string>
     <string name="pio_sharing_host_updates">Sharing host updates</string>
     <string name="pio_installed_version">Installed version %1$s</string>
     <string name="pio_lumina_version_available">Lumina %1$s is available</string>

@@ -74,6 +74,8 @@
     <string name="pio_checks_wait_until_sessions_end">[Çĥéçķš ŵåîţ ûñţîļ ýöûŕ çöññéçţîöñš åñđ šĥåŕîñĝ ĥåṽé éñđéđ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé]</string>
     <string name="pio_stable_releases_from_github">[Šţåƀļé ŕéļéåšéš ƒŕöɱ ĜîţĤûƀ. öñé ţŵö ţĥŕéé]</string>
     <string name="pio_lumina_updates">[Ļûɱîñå ûþđåţéš öñé ţŵö]</string>
+    <string name="pio_updates_source_build_title">[Ɓûîļţ ƒŕöɱ šöûŕçé öñé ţŵö]</string>
+    <string name="pio_updates_source_build_body">[Ûþđåţéš åŕŕîṽé ŵîţĥ îñšţåļļéđ ŕéļéåšéš. Ţĥîš çöþý ŵåš ƀûîļţ ƒŕöɱ šöûŕçé, šö ûþđåţé îţ ţĥé ŵåý ýöû ƀûîļţ îţ: þûļļ åñđ ŕéƀûîļđ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ šéṽéñ éîĝĥţ]</string>
     <string name="pio_sharing_host_updates">[Šĥåŕîñĝ ĥöšţ ûþđåţéš öñé ţŵö]</string>
     <string name="pio_installed_version">[Îñšţåļļéđ ṽéŕšîöñ %1$s öñé ţŵö]</string>
     <string name="pio_lumina_version_available">[Ļûɱîñå %1$s îš åṽåîļåƀļé öñé ţŵö]</string>

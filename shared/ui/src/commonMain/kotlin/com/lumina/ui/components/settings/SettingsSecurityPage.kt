@@ -128,28 +128,11 @@ internal fun SettingsSecurityPage(
         title = stringResource(Res.string.ui_session_privacy_58bca2),
         subtitle = stringResource(Res.string.ui_screen_input_and_clipboard_data_are_encr_fb2c96),
     )
-    SettingsGroupItem {
-        Row(
-            modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                imageVector = OmarchyHomeIcons.Lock,
-                contentDescription = null,
-                modifier = Modifier.size(20.dp),
-                tint = MaterialTheme.colorScheme.primary,
-            )
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(stringResource(Res.string.ui_encrypted_by_default_e19c61), style = MaterialTheme.typography.titleSmall)
-                Text(
-                    stringResource(Res.string.ui_connection_servers_can_route_a_session_but_th_1fbde8),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-    }
+    SettingsInfoRow(
+        icon = OmarchyHomeIcons.Lock,
+        title = stringResource(Res.string.ui_encrypted_by_default_e19c61),
+        description = stringResource(Res.string.ui_connection_servers_can_route_a_session_but_th_1fbde8),
+    )
 
     SettingsSectionHeader(
         title = stringResource(Res.string.ui_host_protection_762128),

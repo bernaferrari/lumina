@@ -194,6 +194,27 @@ internal fun SettingsRowText(title: String, description: String?, modifier: Modi
 
 private val RowPadding = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
 
+/**
+ * A row that states something rather than changing it (encryption, a build without updates):
+ * an icon, then the same title and description type as every other row.
+ */
+@Composable
+internal fun SettingsInfoRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    description: String?,
+    iconTint: Color = MaterialTheme.colorScheme.primary,
+) {
+    Row(
+        Modifier.fillMaxWidth().settingsContainer().heightIn(min = 60.dp).then(RowPadding),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, Modifier.size(20.dp), tint = iconTint)
+        SettingsRowText(title, description, Modifier.weight(1f))
+    }
+}
+
 @Composable
 internal fun SettingsActionRow(
     title: String,

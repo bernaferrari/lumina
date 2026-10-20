@@ -10,6 +10,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import com.lumina.ui.components.settings.SettingsActionRow
 import com.lumina.ui.components.settings.SettingsGroup
+import com.lumina.ui.components.settings.SettingsInfoRow
 import com.lumina.ui.components.settings.SettingsSectionHeader
 import com.lumina.ui.components.settings.SettingsToggle
 import com.lumina.ui.res.*
@@ -121,6 +122,16 @@ internal actual fun PlatformUpdateSettings() {
         title = stringResource(if (mac) Res.string.pio_lumina_updates else Res.string.pio_sharing_host_updates),
         subtitle = state.installed?.let { stringResource(Res.string.pio_installed_version, it) },
     )
+    // A build from source has no updater. Say so plainly instead of showing every control greyed out.
+    if (!state.available && !working) {
+        SettingsInfoRow(
+            icon = com.lumina.ui.components.home.OmarchyHomeIcons.Info,
+            title = stringResource(Res.string.pio_updates_source_build_title),
+            description = stringResource(Res.string.pio_updates_source_build_body),
+            iconTint = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        return
+    }
     SettingsGroup {
         SettingsActionRow(
             title = state.offered?.let { stringResource(Res.string.pio_lumina_version_available, it) }
