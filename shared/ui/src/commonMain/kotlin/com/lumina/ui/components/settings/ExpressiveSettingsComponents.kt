@@ -486,7 +486,7 @@ internal fun SettingsDisclosure(label: String, expanded: Boolean, onToggle: () -
     Row(
         Modifier.clip(SettingsShape).clickable(role = Role.Button, onClick = onToggle)
             .semantics { stateDescription = if (expanded) l10nExpanded else l10nCollapsed }
-            .heightIn(min = 40.dp).padding(start = 2.dp, end = 8.dp),
+            .heightIn(min = 48.dp).padding(start = 2.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -627,7 +627,7 @@ internal fun SettingsRowAction(label: String, onClick: () -> Unit, destructive: 
     Text(
         label,
         Modifier.clip(SettingsShape).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .heightIn(min = 36.dp).padding(horizontal = 10.dp, vertical = 9.dp),
+            .heightIn(min = 48.dp).padding(horizontal = 10.dp, vertical = 9.dp),
         style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, letterSpacing = 0.sp),
         color = when {
             !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)

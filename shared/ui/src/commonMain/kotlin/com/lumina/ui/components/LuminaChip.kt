@@ -63,7 +63,7 @@ fun LuminaChip(
         horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        leadingIcon?.let { Icon(it, null, Modifier.size(15.dp), tint = content) }
+        leadingIcon?.let { Icon(it, null, Modifier.size(16.dp), tint = content) }
         Text(label, color = content, style = chipTextStyle(), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
@@ -82,7 +82,7 @@ fun LuminaKeyCap(label: String, onClick: () -> Unit, modifier: Modifier = Modifi
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val tint = if (enabled) colors.onSurface else colors.onSurface.copy(alpha = 0.38f)
-        icon?.let { Icon(it, null, Modifier.size(15.dp), tint = tint) }
+        icon?.let { Icon(it, null, Modifier.size(16.dp), tint = tint) }
         Text(label, color = tint, style = chipTextStyle(), maxLines = 1)
     }
 }

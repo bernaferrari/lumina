@@ -384,7 +384,7 @@ internal fun AddComputerButton(onAdd: () -> Unit, label: String, modifier: Modif
         modifier = modifier.heightIn(min = 44.dp),
         contentPadding = PaddingValues(start = 14.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
     ) {
-        Icon(OmarchyHomeIcons.Add, null, Modifier.size(17.dp))
+        Icon(OmarchyHomeIcons.Add, null, Modifier.size(16.dp))
         Spacer(Modifier.width(8.dp))
         Text(
             label,

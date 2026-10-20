@@ -108,7 +108,7 @@ internal fun LuminaChoiceRow(
 internal fun LuminaInlineLink(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Row(
         modifier.clip(RoundedCornerShape(3.dp)).clickable(role = Role.Button, onClick = onClick)
-            .heightIn(min = 40.dp).padding(start = 2.dp, end = 8.dp),
+            .heightIn(min = 48.dp).padding(start = 2.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -117,7 +117,7 @@ internal fun LuminaInlineLink(label: String, onClick: () -> Unit, modifier: Modi
             style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, lineHeight = 18.sp, letterSpacing = 0.sp),
             color = MaterialTheme.colorScheme.primary,
         )
-        Icon(OmarchyHomeIcons.Forward, null, Modifier.size(12.dp), tint = MaterialTheme.colorScheme.primary)
+        Icon(OmarchyHomeIcons.Forward, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
     }
 }
 

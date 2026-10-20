@@ -528,7 +528,7 @@ private fun SessionToolGroupSection(group: SessionToolGroup, items: List<Session
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    Icon(action.icon, null, Modifier.size(17.dp), tint = if (action.enabled) tint else tint.copy(alpha = 0.4f))
+                    Icon(action.icon, null, Modifier.size(18.dp), tint = if (action.enabled) tint else tint.copy(alpha = 0.4f))
                     Column(Modifier.weight(1f)) {
                         Text(
                             action.label,
@@ -599,7 +599,7 @@ private fun SessionDockAction(
         }
         if (inline) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(17.dp))
+                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
                 text()
             }
         } else {
@@ -608,7 +608,7 @@ private fun SessionDockAction(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier.padding(vertical = 8.dp),
             ) {
-                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(17.dp))
+                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
                 text()
             }
         }
