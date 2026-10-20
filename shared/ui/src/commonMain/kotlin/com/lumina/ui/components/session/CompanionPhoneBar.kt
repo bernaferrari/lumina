@@ -77,6 +77,8 @@ internal fun CompanionPhoneBar(
     onWindows: () -> Unit,
     onCycleWindow: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    /** The picture's state when it isn't simply live (connecting, video off): replaces the window detail. */
+    status: String? = null,
 ) {
     val l10nTapForAllWorkspaces = stringResource(Res.string.session_tap_for_all_workspaces_swipe_to)
     val l10nWorkspaceOf = stringResource(Res.string.sui_workspace_of)
@@ -209,17 +211,30 @@ internal fun CompanionPhoneBar(
                     } else {
                         null
                     }
-                    Text(
-                        if (focusedApp != null && onThisWorkspace != null) {
-                            stringResource(Res.string.sui_value_pair, focusedApp, onThisWorkspace)
-                        } else {
-                            focusedApp ?: onThisWorkspace ?: l10nTapForWindows
-                        },
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                        color = fg.copy(alpha = 0.6f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    if (status != null) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Box(Modifier.size(6.dp).background(MaterialTheme.colorScheme.tertiary, RoundedCornerShape(50)))
+                            Text(
+                                status,
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                color = fg.copy(alpha = 0.8f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    } else {
+                        Text(
+                            if (focusedApp != null && onThisWorkspace != null) {
+                                stringResource(Res.string.sui_value_pair, focusedApp, onThisWorkspace)
+                            } else {
+                                focusedApp ?: onThisWorkspace ?: l10nTapForWindows
+                            },
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                            color = fg.copy(alpha = 0.6f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         }

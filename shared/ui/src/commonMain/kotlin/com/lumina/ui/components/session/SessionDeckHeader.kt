@@ -72,6 +72,21 @@ internal fun SessionDeckHeader(
     val scheme = MaterialTheme.colorScheme
     val fg = scheme.onSurface
     val accent = scheme.primary
+    // A Sunshine-only session is CONNECTED before its video exists;
+    // the header must not claim more than the stream knows.
+    val substate = if (nativeVideo != null) {
+        nativeVideo.status?.asString()
+    } else {
+        sunshineDeckSubstate(
+            videoOnly = videoOnly,
+            companionControls = snapshot?.supported == true,
+            videoEnabled = sunshineVideoEnabled,
+            identityAvailable = sunshineIdentityAvailable,
+            phase = sunshineState.phase,
+            error = sunshineError,
+            videoStalled = videoStalled,
+        )?.let { stringResource(it) }
+    }
     Row(
         Modifier.fillMaxWidth().background(scheme.surface).heightIn(min = 56.dp).padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -85,6 +100,8 @@ internal fun SessionDeckHeader(
                 onMenu = { openToolSection("menu") },
                 onWorkspace = goToWorkspace,
                 onWindows = openWindows,
+                // Connecting, reconnecting or video off reads where the window name would.
+                status = substate,
                 onCycleWindow = { step ->
                     companionWindowNeighbor(snapshot, step)?.let {
                         onInvokeAction(
@@ -166,23 +183,7 @@ internal fun SessionDeckHeader(
                         modifier = Modifier.weight(1f, fill = false),
                     )
                 }
-                // A Sunshine-only session is CONNECTED before its video exists;
-                // the header must not claim more than the stream knows.
-                (
-                    if (nativeVideo != null) {
-                        nativeVideo.status?.asString()
-                    } else {
-                        sunshineDeckSubstate(
-                            videoOnly = videoOnly,
-                            companionControls = snapshot?.supported == true,
-                            videoEnabled = sunshineVideoEnabled,
-                            identityAvailable = sunshineIdentityAvailable,
-                            phase = sunshineState.phase,
-                            error = sunshineError,
-                            videoStalled = videoStalled,
-                        )?.let { stringResource(it) }
-                    }
-                    )?.let { substate ->
+                substate?.let { substate ->
                     Text(
                         substate,
                         style = MaterialTheme.typography.labelMedium,
