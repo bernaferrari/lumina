@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -30,9 +32,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lumina.ui.components.LuminaExpressiveDialog
@@ -100,8 +104,15 @@ fun SettingsScreen(
                 }
             },
         ) { padding ->
+            // The bottom inset (home indicator, navigation bar) pads the scrolling content, not
+            // the page: rows scroll under it to the window's edge instead of being cut off above it.
+            val layoutDirection = LocalLayoutDirection.current
             Box(
-                modifier = Modifier.fillMaxSize().padding(padding),
+                modifier = Modifier.fillMaxSize().padding(
+                    start = padding.calculateStartPadding(layoutDirection),
+                    top = padding.calculateTopPadding(),
+                    end = padding.calculateEndPadding(layoutDirection),
+                ),
                 contentAlignment = Alignment.TopCenter,
             ) {
                 SettingsBody(
@@ -112,6 +123,7 @@ fun SettingsScreen(
                         if (destination == SettingsPage.Overview) onBack() else onOpenSection(destination.route)
                     },
                     modifier = Modifier.widthIn(max = 680.dp).fillMaxHeight(),
+                    bottomInset = padding.calculateBottomPadding(),
                 )
             }
         }
@@ -133,6 +145,8 @@ internal fun SettingsBody(
     modifier: Modifier = Modifier,
     onComparePerformance: (() -> Unit)? = null,
     performanceUnavailableReason: String? = null,
+    /** Window inset under the page's end, added inside the scrolling content. */
+    bottomInset: Dp = 0.dp,
 ) {
     val l10nRemove = stringResource(Res.string.screens_remove_2)
     val state by viewModel.container.stateFlow.collectAsState()
@@ -170,7 +184,7 @@ internal fun SettingsBody(
         modifier =
         modifier
             .verticalScroll(pageScrollState)
-            .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 40.dp),
+            .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 40.dp + bottomInset),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         val settings = state.settings.copy(relayUrl = relayUrlDraft, allowCidrList = allowCidrDraft)
