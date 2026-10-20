@@ -313,7 +313,9 @@ private fun LuminaSheetFrame(
     val statusBar = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
     val bottomInset = with(density) { WindowInsets.safeDrawing.getBottom(this).toDp() }
     val topGap = statusBar.coerceAtLeast(24.dp) + if (cupertino) 12.dp else 8.dp
-    val maxSheetHeight = (windowHeight - topGap - bottomInset).coerceAtLeast(160.dp)
+    // The handle sits above this column, so its height comes off too.
+    val handleHeight = if (cupertino) 13.dp else 22.dp
+    val maxSheetHeight = (windowHeight - topGap - bottomInset - handleHeight).coerceAtLeast(160.dp)
     ModalBottomSheet(
         onDismissRequest = { if (!currentBusy) currentDismiss() },
         sheetState = sheetState,
