@@ -64,7 +64,19 @@ class SavedComputersScreenTest {
     }
 
     @Test
-    fun underTheSystemBarTheToolbarsPlusOpensAdd() = withHomeModel(saved = 2) { vm ->
+    fun addingFromSavedComputersSavesWithoutConnecting() = withHomeModel(saved = 0) { vm ->
+        vm.saveAddress("studio.local")
+        val saved = runBlocking { withTimeout(5_000) { vm.container.stateFlow.first { it.addressBook.isNotEmpty() } } }
+        val entry = saved.addressBook.single()
+        assertTrue(entry.hostId == "studio.local" && entry.displayName == "Studio", "Saved by address, named as Lumina shows it: $entry")
+        assertTrue(
+            saved.connectionStatus == com.lumina.domain.model.ConnectionStatus.DISCONNECTED,
+            "Saving opens no session",
+        )
+    }
+
+    @Test
+    fun underTheSystemBarTheToolbarsPlusOpensAdd()= withHomeModel(saved = 2) { vm ->
         val commands = PageCommandQueue()
         val native = NativeNavigation(push = {}, pop = {}, pageCommands = commands.commands)
         UiScene(390, 844, vm) {

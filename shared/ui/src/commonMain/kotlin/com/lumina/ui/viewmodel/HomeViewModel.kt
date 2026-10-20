@@ -516,7 +516,7 @@ class HomeViewModel(
             postSideEffect(HomeSideEffect.ShowMessage(uiText(Res.string.msg_enter_an_ip_address_or_hostname)))
             return@intent
         }
-        upsertAddressBookEntry(trimmed, trimmed, null)
+        upsertAddressBookEntry(trimmed, computerDisplayName(trimmed), null)
     }
 
     /** Saved computers' Add, from a Lumina ID: its password is stored the way connecting stores it. */
