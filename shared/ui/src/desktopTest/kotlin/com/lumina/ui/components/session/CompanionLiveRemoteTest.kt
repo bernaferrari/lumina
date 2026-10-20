@@ -11,6 +11,19 @@ import com.lumina.engine.sunshine.SunshineStreamState
 import com.lumina.ui.res.Res
 import com.lumina.ui.res.msg_input_couldn_t_reach_the_computer
 import com.lumina.ui.res.msg_input_outcome_uncertain
+import com.lumina.ui.res.msg_sunshine_could_not_be_reached
+import com.lumina.ui.res.session_details
+import com.lumina.ui.res.session_go_live
+import com.lumina.ui.res.session_pair_with_sunshine
+import com.lumina.ui.res.sui_video_off_body_sunshine
+import com.lumina.ui.res.ui_dismiss_input_interruption_notice_928648
+import com.lumina.ui.res.ui_preview_324b13
+import com.lumina.ui.res.ui_remote_input_was_interrupted_c105bc
+import com.lumina.ui.res.ui_retry_connection_eccee4
+import com.lumina.ui.res.ui_video_is_off_78d58e
+import com.lumina.ui.res.ux_screen_setup
+import com.lumina.ui.res.ux_start_pairing
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.text.uiText
 import com.lumina.ui.text.verbatim
 import com.lumina.ui.theme.LuminaTheme
@@ -39,14 +52,21 @@ class CompanionLiveRemoteTest {
         }
         try {
             scene.render()
-            val pair = scene.nodes().single { it.hasText("Set up screen viewing") && it.config.getOrNull(SemanticsActions.OnClick) != null }
+            val pair = scene.nodes().single {
+                it.hasText(l10n(Res.string.ux_screen_setup)) &&
+                    it.config.getOrNull(SemanticsActions.OnClick) != null
+            }
             pair.config[SemanticsActions.OnClick].action!!.invoke()
             Snapshot.sendApplyNotifications()
             scene.render()
-            scene.nodes().single { it.hasText("Create pairing PIN") && it.config.getOrNull(SemanticsActions.OnClick) != null }
+            scene.nodes().single { it.hasText(l10n(Res.string.ux_start_pairing)) && it.config.getOrNull(SemanticsActions.OnClick) != null }
                 .config[SemanticsActions.OnClick].action!!.invoke()
             assertEquals(1, pairingRequests)
-            assertFalse(scene.nodes().any { it.hasText("Go live") || it.hasText("Preview") })
+            assertFalse(
+                scene.nodes().any {
+                    it.hasText(l10n(Res.string.session_go_live)) || it.hasText(l10n(Res.string.ui_preview_324b13))
+                },
+            )
         } finally {
             scene.close()
         }
@@ -70,9 +90,12 @@ class CompanionLiveRemoteTest {
         }
         try {
             scene.render()
-            assertTrue(scene.nodes().any { it.hasText("Sunshine could not be reached.") })
-            assertFalse(scene.nodes().any { it.hasText("Pair with Sunshine") })
-            scene.nodes().single { it.hasText("Retry connection") && it.config.getOrNull(SemanticsActions.OnClick) != null }
+            assertTrue(scene.nodes().any { it.hasText(l10n(Res.string.msg_sunshine_could_not_be_reached)) })
+            assertFalse(scene.nodes().any { it.hasText(l10n(Res.string.session_pair_with_sunshine)) })
+            scene.nodes().single {
+                it.hasText(l10n(Res.string.ui_retry_connection_eccee4)) &&
+                    it.config.getOrNull(SemanticsActions.OnClick) != null
+            }
                 .config[SemanticsActions.OnClick].action!!.invoke()
             assertEquals(1, retries)
         } finally {
@@ -97,8 +120,8 @@ class CompanionLiveRemoteTest {
         }
         try {
             scene.render()
-            assertTrue(scene.nodes().any { it.hasText("Video is off") })
-            assertTrue(scene.nodes().any { it.hasText("Turn video back on to see and control this computer.") })
+            assertTrue(scene.nodes().any { it.hasText(l10n(Res.string.ui_video_is_off_78d58e)) })
+            assertTrue(scene.nodes().any { it.hasText(l10n(Res.string.sui_video_off_body_sunshine)) })
             assertFalse(scene.nodes().any { it.hasText("You can still switch windows and use desktop actions.") })
         } finally {
             scene.close()
@@ -137,13 +160,13 @@ class CompanionLiveRemoteTest {
             // ONE state line — not a stack of toasts.
             assertEquals(
                 1,
-                scene.nodes().count { it.hasText("Remote input was interrupted") },
+                scene.nodes().count { it.hasText(l10n(Res.string.ui_remote_input_was_interrupted_c105bc)) },
             )
             // Per-batch diagnostics live behind Details (exact text nodes).
             assertFalse(
-                scene.nodes().any { it.hasText("Input couldn’t reach the computer: broken pipe") },
+                scene.nodes().any { it.hasText(l10n(Res.string.msg_input_couldn_t_reach_the_computer, "broken pipe")) },
             )
-            scene.nodes().single { it.hasText("Details") && it.config.getOrNull(SemanticsActions.OnClick) != null }
+            scene.nodes().single { it.hasText(l10n(Res.string.session_details)) && it.config.getOrNull(SemanticsActions.OnClick) != null }
                 .config[SemanticsActions.OnClick].action!!.invoke()
             // AnimatedVisibility needs a few frames to compose the details.
             Snapshot.sendApplyNotifications()
@@ -160,7 +183,10 @@ class CompanionLiveRemoteTest {
 
             // Dismissing is the user's call.
             scene.nodes().single {
-                it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Dismiss input interruption notice") == true
+                it.config.getOrNull(
+                    SemanticsProperties.ContentDescription,
+                )?.contains(l10n(Res.string.ui_dismiss_input_interruption_notice_928648)) ==
+                    true
             }.config[SemanticsActions.OnClick].action!!.invoke()
             scene.render(5 * 16_666_667L)
             assertEquals(1, dismissed)

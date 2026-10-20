@@ -13,6 +13,42 @@ import com.lumina.connectivity.pairing.PairingPreview
 import com.lumina.domain.model.PairingAuthorityKind
 import com.lumina.domain.model.Platform
 import com.lumina.domain.model.RemoteHost
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.add_address_or_invite
+import com.lumina.ui.res.add_other
+import com.lumina.ui.res.add_other_title
+import com.lumina.ui.res.add_scan
+import com.lumina.ui.res.add_setup
+import com.lumina.ui.res.add_setup_guide
+import com.lumina.ui.res.add_setup_ready
+import com.lumina.ui.res.add_setup_step2_title
+import com.lumina.ui.res.add_setup_terminal
+import com.lumina.ui.res.add_setup_terminal_hide
+import com.lumina.ui.res.add_setup_title
+import com.lumina.ui.res.back
+import com.lumina.ui.res.cancel
+import com.lumina.ui.res.connect
+import com.lumina.ui.res.home_opens_in_nconnection_server
+import com.lumina.ui.res.msg_invalid_pairing_link
+import com.lumina.ui.res.nearby_empty_title
+import com.lumina.ui.res.nearby_error_title
+import com.lumina.ui.res.nearby_results_title
+import com.lumina.ui.res.nearby_search_again
+import com.lumina.ui.res.nearby_searching_title
+import com.lumina.ui.res.nearby_use_address
+import com.lumina.ui.res.status_connecting
+import com.lumina.ui.res.ui_view_this_browser_s_shared_screen_keyboard_mouse_d941d3
+import com.lumina.ui.res.ux_add_computer
+import com.lumina.ui.res.ux_add_open
+import com.lumina.ui.res.ux_adding
+import com.lumina.ui.res.ux_connection_code_title
+import com.lumina.ui.res.ux_copy_command
+import com.lumina.ui.res.ux_nearby
+import com.lumina.ui.res.ux_review_computer
+import com.lumina.ui.res.ux_support_code_title
+import com.lumina.ui.res.ux_vnc
+import com.lumina.ui.res.ux_windows_remote_desktop
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import java.io.File
 import kotlin.test.*
@@ -101,7 +137,7 @@ class AddComputerFlowTest {
             draw()
         }
         fun back() {
-            nodes().single { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Back") == true }
+            nodes().single { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(l10n(Res.string.back)) == true }
                 .config[SemanticsActions.OnClick].action!!.invoke()
             draw()
         }
@@ -120,16 +156,16 @@ class AddComputerFlowTest {
     }
 
     @Test fun supportCodeKeepsItsValueAndInlineFailureUntilTheUserRetries() = Sheet(makeBusyOnRequest = true).use { sheet ->
-        sheet.click("Use VNC, RDP or a support code")
-        sheet.click("Support code")
+        sheet.click(l10n(Res.string.add_other))
+        sheet.click(l10n(Res.string.ux_support_code_title))
         sheet.input("12 34 56")
-        sheet.pointerClick("Connect")
+        sheet.pointerClick(l10n(Res.string.connect))
         assertEquals(listOf("support:123456"), sheet.calls)
-        assertTrue(sheet.button("Connecting…").config.contains(SemanticsProperties.Disabled))
+        assertTrue(sheet.button(l10n(Res.string.status_connecting)).config.contains(SemanticsProperties.Disabled))
         val input = sheet.nodes().single { it.config.getOrNull(SemanticsProperties.EditableText) != null }
         assertEquals("123456", input.config[SemanticsProperties.EditableText].text)
         assertTrue(input.config.contains(SemanticsProperties.Disabled), "The retained code becomes read-only while connecting")
-        sheet.pointerClick("Connecting…")
+        sheet.pointerClick(l10n(Res.string.status_connecting))
         input.config[SemanticsActions.OnImeAction].action!!.invoke()
         sheet.draw()
         assertEquals(1, sheet.calls.size, "Click and IME Go cannot submit a busy one-time code again")
@@ -145,7 +181,7 @@ class AddComputerFlowTest {
         )
         sheet.input("654321")
         assertFalse(sheet.hasText(sheet.supportCodeError!!), "Editing a new code hides the old failure")
-        sheet.pointerClick("Connect")
+        sheet.pointerClick(l10n(Res.string.connect))
         assertEquals(listOf("support:123456", "support:654321"), sheet.calls)
         sheet.supportCodeBusy = false
         sheet.draw()
@@ -159,65 +195,65 @@ class AddComputerFlowTest {
     ).use { sheet ->
         val scanned = "lumina://host?data=broken-scan"
         sheet.scannedText = scanned
-        sheet.pointerClick("Scan code")
+        sheet.pointerClick(l10n(Res.string.add_scan))
         assertEquals(listOf("preview:$scanned"), sheet.calls)
-        assertTrue(sheet.hasText("ID or address"))
+        assertTrue(sheet.hasText(l10n(Res.string.add_address_or_invite)))
         sheet.busy = false
         sheet.error = "Invalid pairing link"
         sheet.draw()
-        assertTrue(sheet.hasText("Invalid pairing link"))
+        assertTrue(sheet.hasText(l10n(Res.string.msg_invalid_pairing_link)))
         val input = sheet.nodes().single { it.config.getOrNull(SemanticsProperties.EditableText) != null }
         assertEquals(scanned, input.config[SemanticsProperties.EditableText].text)
         sheet.input("lumina://host?data=corrected-scan")
-        assertFalse(sheet.hasText("Invalid pairing link"))
-        sheet.pointerClick("Review computer")
+        assertFalse(sheet.hasText(l10n(Res.string.msg_invalid_pairing_link)))
+        sheet.pointerClick(l10n(Res.string.ux_review_computer))
         assertEquals(listOf("preview:$scanned", "preview:lumina://host?data=corrected-scan"), sheet.calls)
         assertFalse(sheet.calls.contains("dismiss"))
     }
 
     @Test fun pairingErrorClearsDuringCorrectionAndDoesNotLeakToAddressEntry() = Sheet().use { sheet ->
-        sheet.click("ID or address")
+        sheet.click(l10n(Res.string.add_address_or_invite))
         sheet.input("lumina://not-a-pairing-link")
-        sheet.click("Review computer")
+        sheet.click(l10n(Res.string.ux_review_computer))
         assertEquals(listOf("preview:lumina://not-a-pairing-link"), sheet.calls)
         sheet.error = "Invalid pairing link"
         sheet.draw()
-        assertTrue(sheet.hasText("Invalid pairing link"))
+        assertTrue(sheet.hasText(l10n(Res.string.msg_invalid_pairing_link)))
         sheet.input("  lumina://host?data=corrected  ")
-        assertFalse(sheet.hasText("Invalid pairing link"), "An old pairing error must clear while correcting its input")
-        sheet.click("Review computer")
+        assertFalse(sheet.hasText(l10n(Res.string.msg_invalid_pairing_link)), "An old pairing error must clear while correcting its input")
+        sheet.click(l10n(Res.string.ux_review_computer))
         assertEquals("preview:lumina://host?data=corrected", sheet.calls.last())
         sheet.error = "This pairing link expired"
         sheet.draw()
         assertTrue(sheet.hasText("This pairing link expired"))
         sheet.back()
-        sheet.click("It isn’t set up yet")
+        sheet.click(l10n(Res.string.add_setup))
         assertFalse(sheet.hasText("This pairing link expired"), "Pairing errors must not follow you to another page")
     }
 
     @Test fun busyPairingAndTrustConfirmationDoNotDispatchTwice() = Sheet(makeBusyOnRequest = true).use { sheet ->
-        sheet.click("ID or address")
+        sheet.click(l10n(Res.string.add_address_or_invite))
         sheet.input("lumina://host?data=test")
-        sheet.pointerClick("Review computer")
+        sheet.pointerClick(l10n(Res.string.ux_review_computer))
         assertEquals(1, sheet.calls.size)
-        assertTrue(sheet.button("Adding computer…").config.contains(SemanticsProperties.Disabled))
-        sheet.pointerClick("Adding computer…")
+        assertTrue(sheet.button(l10n(Res.string.ux_adding)).config.contains(SemanticsProperties.Disabled))
+        sheet.pointerClick(l10n(Res.string.ux_adding))
         assertEquals(1, sheet.calls.size)
         sheet.preview = PairingPreview("Test computer", "192.0.2.1", "test-fingerprint", true)
         sheet.busy = false
         sheet.draw()
         assertEquals(1, sheet.calls.size, "Identity preview requires explicit confirmation")
-        sheet.pointerClick("Add and open")
-        sheet.pointerClick("Adding computer…")
+        sheet.pointerClick(l10n(Res.string.ux_add_open))
+        sheet.pointerClick(l10n(Res.string.ux_adding))
         assertEquals(listOf("preview:lumina://host?data=test", "confirm"), sheet.calls)
     }
 
     @Test fun browserInvitationIsReviewedAndConfirmedAsViewOnlyWithoutInventingACertificate() = Sheet().use { sheet ->
         val invitation = "https://viewer.example.test/screen#code=123456&device=123456789&key=" +
             "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA%3D&relay=https%3A%2F%2Frelay.example.test"
-        sheet.click("ID or address")
+        sheet.click(l10n(Res.string.add_address_or_invite))
         sheet.input(invitation)
-        sheet.pointerClick("Review computer")
+        sheet.pointerClick(l10n(Res.string.ux_review_computer))
         assertEquals(listOf("preview:$invitation"), sheet.calls)
         sheet.preview = PairingPreview(
             name = "Browser screen",
@@ -230,36 +266,38 @@ class AddComputerFlowTest {
             relayOrigin = "https://relay.example.test",
         )
         sheet.draw()
-        assertTrue(sheet.hasText("View this browser’s shared screen. Keyboard, mouse, clipboard, sound and files are unavailable."))
-        assertTrue(sheet.hasText("Opens in: https://viewer.example.test\nConnection server: https://relay.example.test"))
+        assertTrue(sheet.hasText(l10n(Res.string.ui_view_this_browser_s_shared_screen_keyboard_mouse_d941d3)))
+        assertTrue(
+            sheet.hasText(l10n(Res.string.home_opens_in_nconnection_server, "https://viewer.example.test", "https://relay.example.test")),
+        )
         assertFalse(sheet.hasText("Identity details"))
         assertEquals(1, sheet.calls.size, "A browser invitation still needs explicit owner and role confirmation")
-        sheet.pointerClick("Add and open")
+        sheet.pointerClick(l10n(Res.string.ux_add_open))
         assertEquals(listOf("preview:$invitation", "confirm"), sheet.calls)
     }
 
     @Test fun availableConnectionMethodsDispatchExactCallbacksAndBackReturnsToServices() = Sheet().use { sheet ->
-        sheet.click("Find nearby computers")
+        sheet.click(l10n(Res.string.ux_nearby))
         assertEquals(listOf("discover"), sheet.calls)
         sheet.back()
-        sheet.click("Use VNC, RDP or a support code")
-        sheet.click("Windows Remote Desktop")
-        sheet.click("VNC")
+        sheet.click(l10n(Res.string.add_other))
+        sheet.click(l10n(Res.string.ux_windows_remote_desktop))
+        sheet.click(l10n(Res.string.ux_vnc))
         assertEquals(listOf("discover", "rdp", "vnc"), sheet.calls)
-        assertFalse(sheet.hasText("Lumina ID"), "Lumina IDs belong to ID or address, not other services")
-        sheet.click("Support code")
+        assertFalse(sheet.hasText(l10n(Res.string.ux_connection_code_title)), "Lumina IDs belong to ID or address, not other services")
+        sheet.click(l10n(Res.string.ux_support_code_title))
         sheet.input("12 34 56")
-        sheet.click("Connect")
+        sheet.click(l10n(Res.string.connect))
         assertEquals("support:123456", sheet.calls.last())
         sheet.back()
-        assertTrue(sheet.hasText("More ways to connect"))
+        assertTrue(sheet.hasText(l10n(Res.string.add_other_title)))
         sheet.back()
-        assertTrue(sheet.hasText("Add computer"))
+        assertTrue(sheet.hasText(l10n(Res.string.ux_add_computer)))
     }
 
     @Test fun missingRelayShowsRecoveryWithoutPretendingToConnect() = Sheet(relayEnabled = false).use { sheet ->
-        sheet.click("Use VNC, RDP or a support code")
-        assertFalse(sheet.hasText("Support code"))
+        sheet.click(l10n(Res.string.add_other))
+        assertFalse(sheet.hasText(l10n(Res.string.ux_support_code_title)))
         assertTrue(sheet.calls.isEmpty())
     }
 
@@ -269,65 +307,65 @@ class AddComputerFlowTest {
                 it.text.contains("lumina-host-agent share pair")
             } == true
         }
-        sheet.click("It isn’t set up yet")
-        assertTrue(sheet.hasText("On the other computer"))
-        assertTrue(sheet.hasText("Turn on sharing"))
+        sheet.click(l10n(Res.string.add_setup))
+        assertTrue(sheet.hasText(l10n(Res.string.add_setup_title)))
+        assertTrue(sheet.hasText(l10n(Res.string.add_setup_step2_title)))
         sheet.capture("add-setup")
         assertFalse(hasSetupCommand(), "The beginner path must not expose a shell command by default")
-        assertFalse(sheet.hasText("Copy commands"))
+        assertFalse(sheet.hasText(l10n(Res.string.ux_copy_command)))
 
-        sheet.click("Set up from a terminal")
+        sheet.click(l10n(Res.string.add_setup_terminal))
         assertTrue(hasSetupCommand())
-        assertTrue(sheet.hasText("Copy commands"))
-        assertTrue(sheet.hasText("Open setup guide"))
-        sheet.click("Hide terminal setup")
+        assertTrue(sheet.hasText(l10n(Res.string.ux_copy_command)))
+        assertTrue(sheet.hasText(l10n(Res.string.add_setup_guide)))
+        sheet.click(l10n(Res.string.add_setup_terminal_hide))
         assertFalse(hasSetupCommand(), "Technical details must collapse without leaving the helper")
 
         assertFalse(sheet.hasText("Use its pairing link"), "The guide doesn’t repeat the ways to add a computer")
-        sheet.click("It’s ready")
-        assertTrue(sheet.hasText("It isn’t set up yet"), "Ready returns to the ways to add it")
-        sheet.click("ID or address")
+        sheet.click(l10n(Res.string.add_setup_ready))
+        assertTrue(sheet.hasText(l10n(Res.string.add_setup)), "Ready returns to the ways to add it")
+        sheet.click(l10n(Res.string.add_address_or_invite))
         assertEquals(1, sheet.nodes().count { it.config.getOrNull(SemanticsActions.SetText) != null })
-        assertTrue(sheet.button("Connect").config.contains(SemanticsProperties.Disabled))
+        assertTrue(sheet.button(l10n(Res.string.connect)).config.contains(SemanticsProperties.Disabled))
         sheet.input("lumina://host?data=abc")
-        assertTrue(sheet.hasText("Review computer"), "The action names what an invitation will do")
+        assertTrue(sheet.hasText(l10n(Res.string.ux_review_computer)), "The action names what an invitation will do")
         assertTrue(sheet.calls.isEmpty(), "Getting help must not enroll or connect a computer")
 
         sheet.back()
-        assertTrue(sheet.hasText("It isn’t set up yet"), "After the guide, Back goes to the choices, not through the guide again")
-        sheet.click("ID or address")
-        sheet.click("ID or address")
+        assertTrue(sheet.hasText(l10n(Res.string.add_setup)), "After the guide, Back goes to the choices, not through the guide again")
+        sheet.click(l10n(Res.string.add_address_or_invite))
+        sheet.click(l10n(Res.string.add_address_or_invite))
         sheet.input(" studio.local ")
-        sheet.click("Connect")
+        sheet.click(l10n(Res.string.connect))
         assertEquals(listOf("address:studio.local"), sheet.calls, "Experts keep a direct address path")
     }
 
     @Test fun nearbyKeepsProgressErrorsAndResultsInsideTheAddFlow() = Sheet().use { sheet ->
         sheet.discovering = true
-        sheet.click("Find nearby computers")
+        sheet.click(l10n(Res.string.ux_nearby))
         assertEquals(listOf("discover"), sheet.calls)
-        assertTrue(sheet.hasText("Looking for computers…"))
-        assertTrue(sheet.button("Search again").config.contains(SemanticsProperties.Disabled))
+        assertTrue(sheet.hasText(l10n(Res.string.nearby_searching_title)))
+        assertTrue(sheet.button(l10n(Res.string.nearby_search_again)).config.contains(SemanticsProperties.Disabled))
         sheet.discovering = false
         sheet.discoveryError = "Check local network access, then try again."
         sheet.draw()
-        assertTrue(sheet.hasText("Couldn’t search this network"))
+        assertTrue(sheet.hasText(l10n(Res.string.nearby_error_title)))
         assertTrue(sheet.hasText("Check local network access, then try again."))
-        assertFalse(sheet.hasText("No computers found yet"))
-        sheet.click("Search again")
+        assertFalse(sheet.hasText(l10n(Res.string.nearby_empty_title)))
+        sheet.click(l10n(Res.string.nearby_search_again))
         assertEquals(listOf("discover", "discover"), sheet.calls)
         sheet.discoveryError = null
         sheet.draw()
-        assertTrue(sheet.hasText("No computers found yet"))
+        assertTrue(sheet.hasText(l10n(Res.string.nearby_empty_title)))
         sheet.capture("nearby-empty")
         sheet.hosts = listOf(RemoteHost("studio", "Studio computer", Platform.LINUX, address = "192.168.1.8"))
         sheet.draw()
-        assertTrue(sheet.hasText("Choose a computer to connect"))
+        assertTrue(sheet.hasText(l10n(Res.string.nearby_results_title)))
         sheet.capture("nearby-results")
         sheet.click("Studio computer")
         assertEquals("host:studio", sheet.calls.last())
-        sheet.click("Use an address")
-        assertTrue(sheet.hasText("ID or address"))
+        sheet.click(l10n(Res.string.nearby_use_address))
+        assertTrue(sheet.hasText(l10n(Res.string.add_address_or_invite)))
         assertFalse(sheet.calls.contains("dismiss"))
     }
 
@@ -335,15 +373,20 @@ class AddComputerFlowTest {
         // Opened straight on a page (nearby, or back from the Windows PC form), Back lands on the
         // Add computer choices instead of closing the dialog.
         Sheet(startWithNearby = true).use { sheet ->
-            assertTrue(sheet.hasText("Find nearby computers"))
+            assertTrue(sheet.hasText(l10n(Res.string.ux_nearby)))
             sheet.back()
             assertTrue(sheet.calls.isEmpty())
-            assertTrue(sheet.hasText("It isn’t set up yet"))
+            assertTrue(sheet.hasText(l10n(Res.string.add_setup)))
         }
         Sheet().use { sheet ->
-            assertTrue(sheet.hasText("Add computer"))
-            assertFalse(sheet.nodes().any { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Back") == true })
-            sheet.nodes().single { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Cancel") == true }
+            assertTrue(sheet.hasText(l10n(Res.string.ux_add_computer)))
+            assertFalse(
+                sheet.nodes().any {
+                    it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(l10n(Res.string.back)) ==
+                        true
+                },
+            )
+            sheet.nodes().single { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(l10n(Res.string.cancel)) == true }
                 .config[SemanticsActions.OnClick].action!!.invoke()
             assertEquals(listOf("dismiss"), sheet.calls)
         }

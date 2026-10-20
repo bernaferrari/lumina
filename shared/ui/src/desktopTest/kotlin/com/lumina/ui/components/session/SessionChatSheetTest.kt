@@ -9,6 +9,9 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Density
 import com.lumina.engine.protocol.ChatMessage
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.session_send_cd
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import java.io.File
 import kotlin.test.*
@@ -36,7 +39,7 @@ class SessionChatSheetTest {
             val sendButton = nodes().first { node ->
                 node.config.getOrNull(SemanticsActions.OnClick) != null &&
                     descendants(node).any {
-                        it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Send") == true
+                        it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(l10n(Res.string.session_send_cd)) == true
                     }
             }
             val point = sendButton.boundsInRoot.center
@@ -73,7 +76,7 @@ class SessionChatSheetTest {
             fun sendButton() = nodes().first { node ->
                 node.config.getOrNull(SemanticsActions.OnClick) != null &&
                     descendants(node).any {
-                        it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Send") == true
+                        it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(l10n(Res.string.session_send_cd)) == true
                     }
             }
             fun input(text: String) {

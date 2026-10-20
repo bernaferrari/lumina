@@ -49,7 +49,26 @@ import com.lumina.ui.components.home.computerGroupRow
 import com.lumina.ui.components.home.computerGroupRowPosition
 import com.lumina.ui.components.session.NativeDeckVideo
 import com.lumina.ui.components.session.SessionControlDeck
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.common_qr_code
+import com.lumina.ui.res.fine_arrange
+import com.lumina.ui.res.session_keyboard
+import com.lumina.ui.res.session_notifications_2
+import com.lumina.ui.res.session_omarchy_menu
+import com.lumina.ui.res.session_open_windows
+import com.lumina.ui.res.session_search_windows_and_actions
+import com.lumina.ui.res.session_trackpad
+import com.lumina.ui.res.session_use_lumina_s_keyboard
+import com.lumina.ui.res.session_windows
+import com.lumina.ui.res.sui_notifications_count
+import com.lumina.ui.res.sui_workspace_of
+import com.lumina.ui.res.ui_capture_share_3da814
+import com.lumina.ui.res.ui_pinned_f93121
+import com.lumina.ui.res.ui_pointer_bc5de0
+import com.lumina.ui.res.ui_view_69bd4e
+import com.lumina.ui.res.ux_more
 import com.lumina.ui.screens.OmarchyThemePicker
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import com.lumina.ui.theme.omarchyWebsiteTheme
 import com.lumina.ui.theme.omarchyWebsiteThemes
@@ -213,10 +232,10 @@ class MarketingShotsTest {
         try {
             shot("phone-session", 390, 844, "gruvbox") { Deck("gruvbox") }
             shot("phone-windows", 390, 844, "gruvbox", actions = {
-                click("Lumina — README, open windows")
+                click(l10n(Res.string.session_open_windows, "Lumina — README"))
             }) { Deck("gruvbox") }
             shot("phone-keyboard", 390, 844, "gruvbox", actions = {
-                click("Keyboard")
+                click(l10n(Res.string.session_keyboard))
             }) { Deck("gruvbox") }
         } finally {
             landingScreen = null
@@ -340,41 +359,43 @@ class MarketingShotsTest {
         shot("deck-live", 1440, 900) { Deck("tokyo-night") }
         shot("deck-ws2", 1440, 900) { Deck("tokyo-night", workspace = 2) }
         shot("deck-windows", 1440, 900) { Deck("tokyo-night", pinned = true) }
-        shot("deck-windows-loose", 1440, 900, actions = { click("Windows") }) { Deck("tokyo-night") }
-        shot("deck-palette", 1440, 900, actions = { click("Search windows and actions") }) { Deck("tokyo-night") }
+        shot("deck-windows-loose", 1440, 900, actions = { click(l10n(Res.string.session_windows)) }) { Deck("tokyo-night") }
+        shot("deck-palette", 1440, 900, actions = { click(l10n(Res.string.session_search_windows_and_actions)) }) { Deck("tokyo-night") }
         shot("deck-palette-theme", 1440, 900, actions = {
-            click("Search windows and actions")
+            click(l10n(Res.string.session_search_windows_and_actions))
             type("theme")
         }) { Deck("tokyo-night") }
-        shot("deck-tools", 1440, 900, actions = { click("Omarchy menu") }) { Deck("tokyo-night") }
-        shot("deck-more", 1440, 900, actions = { click("More") }) { Deck("tokyo-night") }
-        shot("deck-omarchy-menu", 1440, 900, actions = { click("Omarchy menu") }) { Deck("tokyo-night") }
+        shot("deck-tools", 1440, 900, actions = { click(l10n(Res.string.session_omarchy_menu)) }) { Deck("tokyo-night") }
+        shot("deck-more", 1440, 900, actions = { click(l10n(Res.string.ux_more)) }) { Deck("tokyo-night") }
+        shot("deck-omarchy-menu", 1440, 900, actions = { click(l10n(Res.string.session_omarchy_menu)) }) { Deck("tokyo-night") }
         shot("deck-tools-folder", 1440, 900, actions = {
-            click("Omarchy menu")
+            click(l10n(Res.string.session_omarchy_menu))
             click("Style")
         }) { Deck("tokyo-night") }
         shot("deck-tools-controls", 1440, 900, actions = {
-            click("Omarchy menu")
-            click("Pinned")
+            click(l10n(Res.string.session_omarchy_menu))
+            click(l10n(Res.string.ui_pinned_f93121))
         }) { Deck("tokyo-night") }
         // Every theme, so the website can show the session in whichever one a visitor picks.
         for (theme in omarchyWebsiteThemes.map { it.id }) {
             shot("deck-live-$theme", 1440, 900, theme) { Deck(theme) }
             shot("deck-windows-$theme", 1440, 900, theme) { Deck(theme, pinned = true) }
             shot("deck-palette-theme-$theme", 1440, 900, theme, actions = {
-                click("Search windows and actions")
+                click(l10n(Res.string.session_search_windows_and_actions))
                 type("theme")
             }) { Deck(theme) }
         }
         shot("phone-deck", 390, 844) { Deck("tokyo-night") }
-        shot("phone-deck-windows", 390, 844, actions = { click("hyprland.rs — nvim, open windows") }) { Deck("tokyo-night") }
-        shot("phone-deck-spread", 390, 844, actions = { click("Workspace 1 of 4") }) { Deck("tokyo-night") }
+        shot("phone-deck-windows", 390, 844, actions = {
+            click(l10n(Res.string.session_open_windows, "hyprland.rs — nvim"))
+        }) { Deck("tokyo-night") }
+        shot("phone-deck-spread", 390, 844, actions = { click(l10n(Res.string.sui_workspace_of, "1", "4")) }) { Deck("tokyo-night") }
         shot("phone-deck-ws2", 390, 844) { Deck("tokyo-night", workspace = 2) }
-        shot("phone-deck-keyboard", 390, 844, actions = { click("Keyboard") }) { Deck("tokyo-night") }
-        shot("phone-deck-trackpad", 390, 844, actions = { click("Trackpad") }) { Deck("tokyo-night") }
+        shot("phone-deck-keyboard", 390, 844, actions = { click(l10n(Res.string.session_keyboard)) }) { Deck("tokyo-night") }
+        shot("phone-deck-trackpad", 390, 844, actions = { click(l10n(Res.string.session_trackpad)) }) { Deck("tokyo-night") }
         shot("phone-deck-luminakeys", 390, 844, actions = {
-            click("Keyboard")
-            click("Use Lumina’s keyboard")
+            click(l10n(Res.string.session_keyboard))
+            click(l10n(Res.string.session_use_lumina_s_keyboard))
         }) { Deck("tokyo-night") }
     }
 
@@ -390,36 +411,38 @@ class MarketingShotsTest {
             )
         }
         shot("r-more-view", 1440, 900, actions = {
-            click("More")
-            click("View")
+            click(l10n(Res.string.ux_more))
+            click(l10n(Res.string.ui_view_69bd4e))
         }) { Deck("tokyo-night") }
         shot("r-more-capture", 1440, 900, actions = {
-            click("More")
-            click("Capture & share")
+            click(l10n(Res.string.ux_more))
+            click(l10n(Res.string.ui_capture_share_3da814))
         }) { Deck("tokyo-night") }
         shot("r-more-pointer", 1440, 900, actions = {
-            click("More")
-            click("Pointer")
+            click(l10n(Res.string.ux_more))
+            click(l10n(Res.string.ui_pointer_bc5de0))
         }) { Deck("tokyo-night") }
-        shot("r-notifications", 1440, 900, actions = { click("Notifications, 2") }) { Deck("tokyo-night", tweak = notes) }
+        shot("r-notifications", 1440, 900, actions = {
+            click(l10n(Res.string.session_notifications_2, "2"))
+        }) { Deck("tokyo-night", tweak = notes) }
         shot("r-arrange", 1440, 900, actions = {
-            click("Windows")
-            click("Arrange windows…")
+            click(l10n(Res.string.session_windows))
+            click(l10n(Res.string.fine_arrange))
         }) { Deck("tokyo-night") }
-        shot("r-keyboard", 1440, 900, actions = { click("Keyboard") }) { Deck("tokyo-night") }
+        shot("r-keyboard", 1440, 900, actions = { click(l10n(Res.string.session_keyboard)) }) { Deck("tokyo-night") }
         shot("r-locked", 1440, 900) { Deck("tokyo-night", tweak = { it.copy(locked = true) }) }
         shot("r-palette-empty", 1440, 900, actions = {
-            click("Search windows and actions")
+            click(l10n(Res.string.session_search_windows_and_actions))
             type("zzzz")
         }) { Deck("tokyo-night") }
-        shot("r-phone-menu", 390, 844, actions = { click("Omarchy menu") }) { Deck("tokyo-night") }
-        shot("r-phone-more", 390, 844, actions = { click("More") }) { Deck("tokyo-night") }
+        shot("r-phone-menu", 390, 844, actions = { click(l10n(Res.string.session_omarchy_menu)) }) { Deck("tokyo-night") }
+        shot("r-phone-more", 390, 844, actions = { click(l10n(Res.string.ux_more)) }) { Deck("tokyo-night") }
         shot("r-phone-notifications", 390, 844, actions = {
-            click("More")
-            click("Notifications · 2")
+            click(l10n(Res.string.ux_more))
+            click(l10n(Res.string.sui_notifications_count, "2"))
         }) { Deck("tokyo-night", tweak = notes) }
         shot("r-light", 1440, 900, "white") { Deck("white") }
-        shot("r-light-menu", 1440, 900, "white", actions = { click("Omarchy menu") }) { Deck("white") }
+        shot("r-light-menu", 1440, 900, "white", actions = { click(l10n(Res.string.session_omarchy_menu)) }) { Deck("white") }
     }
 
     @Composable
@@ -469,7 +492,7 @@ class MarketingShotsTest {
                 password = "k7f-29x",
             )
         }
-        shot("invite-qr", 1440, 900, actions = { click("QR code") }) {
+        shot("invite-qr", 1440, 900, actions = { click(l10n(Res.string.common_qr_code)) }) {
             Home(1440)
             com.lumina.ui.components.LuminaInvitationSheet(
                 visible = true,

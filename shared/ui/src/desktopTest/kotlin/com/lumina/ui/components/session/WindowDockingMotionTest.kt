@@ -20,6 +20,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Density
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.session_pin_windows_panel_to_left
+import com.lumina.ui.res.session_unpin_windows_panel
+import com.lumina.ui.res.session_windows
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -111,16 +116,16 @@ class WindowDockingMotionTest {
         Fixture(reduceMotion = false).use { fixture ->
             fixture.advance(20)
             val fullVideo = fixture.video()
-            fixture.activate("Windows")
+            fixture.activate(l10n(Res.string.session_windows))
             fixture.advance(20)
-            fixture.activate("Pin Windows panel to left")
+            fixture.activate(l10n(Res.string.session_pin_windows_panel_to_left))
             fixture.advance(6)
             val midpoint = fixture.video()
             assertTrue(midpoint.left in 1f..299f, "Pin must change actual video width gradually")
             assertTrue(fixture.busy)
             assertEquals(1, fixture.panels().size)
             fixture.pressVideoCenter()
-            fixture.activate("Unpin Windows panel")
+            fixture.activate(l10n(Res.string.session_unpin_windows_panel))
             fixture.recomposeCurrentFrame()
             assertEquals(midpoint.left, fixture.video().left, 1f, "Changing target at zero elapsed time cannot change actual bounds")
             val reversalFrames = List(8) {
@@ -146,14 +151,14 @@ class WindowDockingMotionTest {
         Fixture(reduceMotion = true).use { fixture ->
             fixture.advance(4)
             val fullVideo = fixture.video()
-            fixture.activate("Windows")
+            fixture.activate(l10n(Res.string.session_windows))
             fixture.advance(4)
-            fixture.activate("Pin Windows panel to left")
+            fixture.activate(l10n(Res.string.session_pin_windows_panel_to_left))
             fixture.advance(4)
             assertEquals(300f, fixture.video().left, 1f)
             assertFalse(fixture.busy)
             fixture.pressVideoCenter()
-            fixture.activate("Unpin Windows panel")
+            fixture.activate(l10n(Res.string.session_unpin_windows_panel))
             fixture.advance(4)
             assertEquals(fullVideo, fixture.video())
             assertEquals(1, fixture.panels().size)

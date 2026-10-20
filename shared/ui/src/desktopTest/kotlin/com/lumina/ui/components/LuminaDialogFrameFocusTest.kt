@@ -27,6 +27,9 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.cancel
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import java.awt.Canvas
 import kotlin.test.Test
@@ -176,7 +179,7 @@ class LuminaDialogFrameFocusTest {
             val close = dialogNodes().single { node ->
                 node.config.getOrNull(SemanticsActions.OnClick) != null &&
                     descendants(node).any {
-                        it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Cancel") == true
+                        it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(l10n(Res.string.cancel)) == true
                     }
             }
             scene.sendPointerEvent(PointerEventType.Press, close.boundsInRoot.center, type = PointerType.Mouse)

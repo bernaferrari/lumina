@@ -14,6 +14,10 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
 import com.lumina.domain.model.RemoteDisplay
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.cancel
+import com.lumina.ui.res.ui_displays_98d152
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -76,7 +80,7 @@ class LuminaDisplayPickerSheetTest {
         fun closeButton() = nodes().first { node ->
             node.config.getOrNull(SemanticsProperties.Role) == Role.Button &&
                 descendants(node).any {
-                    "Cancel" in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+                    l10n(Res.string.cancel) in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
                 }
         }
 
@@ -108,7 +112,7 @@ class LuminaDisplayPickerSheetTest {
         assertFalse(picker.visible)
         assertFalse(
             picker.nodes().any {
-                it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == "Displays" } == true
+                it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == l10n(Res.string.ui_displays_98d152) } == true
             },
         )
     }

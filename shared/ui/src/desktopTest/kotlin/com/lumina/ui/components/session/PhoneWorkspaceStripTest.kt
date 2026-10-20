@@ -14,6 +14,12 @@ import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.engine.protocol.DesktopCompanionWindow
 import com.lumina.engine.protocol.DesktopCompanionWorkspace
 import com.lumina.ui.platform.desktopTouchPreview
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.session_omarchy_menu
+import com.lumina.ui.res.session_workspace
+import com.lumina.ui.res.sui_workspace_of
+import com.lumina.ui.res.ui_menu_57f5f5
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -51,7 +57,9 @@ class PhoneWorkspaceStripTest {
                 scene.render(it * 50_000_000L)
             }
             val folded = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }.single {
-                it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Workspace 1 of 4") == true &&
+                it.config.getOrNull(
+                    SemanticsProperties.ContentDescription,
+                )?.contains(l10n(Res.string.sui_workspace_of, "1", "4")) == true &&
                     it.config.getOrNull(SemanticsActions.OnClick) != null
             }
             folded.config[SemanticsActions.OnClick].action!!.invoke()
@@ -61,7 +69,7 @@ class PhoneWorkspaceStripTest {
             }
             val nodes = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
             val cell = nodes.single {
-                it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Workspace 3") == true &&
+                it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(l10n(Res.string.session_workspace, "3")) == true &&
                     it.config.getOrNull(SemanticsActions.OnClick) != null
             }
             assertTrue(cell.boundsInRoot.height >= 44f && cell.boundsInRoot.width >= 44f, "A thumb-sized target")
@@ -70,7 +78,10 @@ class PhoneWorkspaceStripTest {
             assertEquals("3", actions.single().target)
 
             // The Waybar-style launcher leads the row and opens the Omarchy menu in Tools.
-            val menu = nodes.single { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Omarchy menu") == true }
+            val menu = nodes.single {
+                it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(l10n(Res.string.session_omarchy_menu)) ==
+                    true
+            }
             assertTrue(menu.boundsInRoot.right <= cell.boundsInRoot.left, "The menu leads the workspaces, as on Waybar")
             menu.config[SemanticsActions.OnClick].action!!.invoke()
             repeat(10) {
@@ -78,7 +89,7 @@ class PhoneWorkspaceStripTest {
                 scene.render((20 + it) * 50_000_000L)
             }
             val tab = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }.single {
-                it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == "Menu" } == true &&
+                it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == l10n(Res.string.ui_menu_57f5f5) } == true &&
                     it.config.getOrNull(SemanticsActions.OnClick) != null
             }
             assertEquals(true, tab.config.getOrNull(SemanticsProperties.Selected))

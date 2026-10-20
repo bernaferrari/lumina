@@ -12,6 +12,9 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
 import com.lumina.engine.sunshine.SunshineInputEvent
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.session_enter
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -35,7 +38,7 @@ class RemoteKeyActivationTest {
             Snapshot.sendApplyNotifications()
             repeat(4) { scene.render() }
             val enter = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }.single {
-                it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Enter") == true &&
+                it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(l10n(Res.string.session_enter)) == true &&
                     it.config.getOrNull(SemanticsActions.OnClick) != null
             }
             enter.config[SemanticsActions.OnClick].action!!.invoke()

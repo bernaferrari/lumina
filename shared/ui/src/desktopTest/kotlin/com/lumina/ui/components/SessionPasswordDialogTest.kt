@@ -10,6 +10,14 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Density
 import com.lumina.domain.model.VncAuthMode
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.auth_hide_password
+import com.lumina.ui.res.auth_password
+import com.lumina.ui.res.auth_show_password
+import com.lumina.ui.res.cancel
+import com.lumina.ui.res.connect
+import com.lumina.ui.res.field_username
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import com.lumina.ui.theme.omarchyWebsiteThemes
 import java.io.File
@@ -38,7 +46,7 @@ class SessionPasswordDialogTest {
     private fun ImageComposeScene.connectButton() = nodes().first { node ->
         node.config.getOrNull(SemanticsActions.OnClick) != null &&
             descendants(node).any {
-                it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == "Connect" } == true
+                it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == l10n(Res.string.connect) } == true
             }
     }
 
@@ -62,27 +70,27 @@ class SessionPasswordDialogTest {
                 val needsUsername = mode == VncAuthMode.AUTO || mode == VncAuthMode.MACOS_LOGIN
                 assertEquals(if (needsUsername) 2 else 1, scene.nodes().count { it.config.getOrNull(SemanticsActions.SetText) != null })
                 if (needsUsername) {
-                    scene.input("Username", "alice")
-                    scene.field("Username").config[SemanticsActions.OnImeAction].action!!.invoke()
+                    scene.input(l10n(Res.string.field_username), "alice")
+                    scene.field(l10n(Res.string.field_username)).config[SemanticsActions.OnImeAction].action!!.invoke()
                     scene.draw()
-                    assertTrue(scene.field("Password").config[SemanticsProperties.Focused])
+                    assertTrue(scene.field(l10n(Res.string.auth_password)).config[SemanticsProperties.Focused])
                 }
-                scene.input("Password", " pass with spaces ")
-                assertTrue(scene.field("Password").config.contains(SemanticsProperties.Password))
-                scene.named("Show password").config[SemanticsActions.OnClick].action!!.invoke()
+                scene.input(l10n(Res.string.auth_password), " pass with spaces ")
+                assertTrue(scene.field(l10n(Res.string.auth_password)).config.contains(SemanticsProperties.Password))
+                scene.named(l10n(Res.string.auth_show_password)).config[SemanticsActions.OnClick].action!!.invoke()
                 scene.draw()
                 assertEquals(
                     " pass with spaces ",
-                    scene.field("Password").config[SemanticsProperties.EditableText].text,
+                    scene.field(l10n(Res.string.auth_password)).config[SemanticsProperties.EditableText].text,
                     "Reveal must display the password while retaining the secure keyboard type",
                 )
-                assertTrue(scene.field("Password").config[SemanticsProperties.Focused])
-                scene.named("Hide password").config[SemanticsActions.OnClick].action!!.invoke()
+                assertTrue(scene.field(l10n(Res.string.auth_password)).config[SemanticsProperties.Focused])
+                scene.named(l10n(Res.string.auth_hide_password)).config[SemanticsActions.OnClick].action!!.invoke()
                 scene.draw()
-                assertTrue(scene.field("Password").config.contains(SemanticsProperties.Password))
+                assertTrue(scene.field(l10n(Res.string.auth_password)).config.contains(SemanticsProperties.Password))
                 assertNotEquals(
                     " pass with spaces ",
-                    scene.field("Password").config[SemanticsProperties.EditableText].text,
+                    scene.field(l10n(Res.string.auth_password)).config[SemanticsProperties.EditableText].text,
                     "Hiding again must restore masked display text",
                 )
                 System.getenv("LUMINA_ONBOARDING_SCREENSHOTS")?.let { path ->
@@ -113,13 +121,13 @@ class SessionPasswordDialogTest {
             }
             try {
                 scene.draw()
-                scene.input("Username", "alice")
-                scene.field("Username").config[SemanticsActions.OnImeAction].action!!.invoke()
+                scene.input(l10n(Res.string.field_username), "alice")
+                scene.field(l10n(Res.string.field_username)).config[SemanticsActions.OnImeAction].action!!.invoke()
                 scene.draw()
-                scene.input("Password", "sample-password")
-                assertTrue(scene.field("Password").config[SemanticsProperties.Focused])
-                assertFalse(scene.field("Username").config.getOrNull(SemanticsProperties.Focused) == true)
-                assertEquals("alice", scene.field("Username").config[SemanticsProperties.EditableText].text)
+                scene.input(l10n(Res.string.auth_password), "sample-password")
+                assertTrue(scene.field(l10n(Res.string.auth_password)).config[SemanticsProperties.Focused])
+                assertFalse(scene.field(l10n(Res.string.field_username)).config.getOrNull(SemanticsProperties.Focused) == true)
+                assertEquals("alice", scene.field(l10n(Res.string.field_username)).config[SemanticsProperties.EditableText].text)
                 assertFalse(scene.connectButton().config.contains(SemanticsProperties.Disabled))
                 assertTrue(scene.connectButton().boundsInRoot.bottom <= height)
                 System.getenv("LUMINA_ONBOARDING_SCREENSHOTS")?.let { path ->
@@ -146,7 +154,7 @@ class SessionPasswordDialogTest {
             }
             try {
                 scene.draw()
-                scene.input("Password", "secret")
+                scene.input(l10n(Res.string.auth_password), "secret")
                 val button = scene.connectButton()
                 assertTrue(button.boundsInRoot.height >= 48f)
                 assertTrue(button.boundsInRoot.bottom <= height)
@@ -155,9 +163,9 @@ class SessionPasswordDialogTest {
                     File(path).mkdirs()
                     File(path, "rdp-sign-in-$width-$height.png").writeBytes(scene.render(System.nanoTime()).encodeToData()!!.bytes)
                 }
-                scene.field("Password").config[SemanticsActions.OnImeAction].action!!.invoke()
+                scene.field(l10n(Res.string.auth_password)).config[SemanticsActions.OnImeAction].action!!.invoke()
                 assertEquals(Triple("secret", "alice", "CORP"), submitted)
-                scene.named("Cancel").config[SemanticsActions.OnClick].action!!.invoke()
+                scene.named(l10n(Res.string.cancel)).config[SemanticsActions.OnClick].action!!.invoke()
                 assertTrue(dismissed)
             } finally {
                 scene.close()

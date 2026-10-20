@@ -10,6 +10,15 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Density
 import com.lumina.connectivity.pairing.PairingPreview
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.add_address_or_invite
+import com.lumina.ui.res.add_address_prefill
+import com.lumina.ui.res.add_address_prefill_from
+import com.lumina.ui.res.cancel
+import com.lumina.ui.res.connect
+import com.lumina.ui.res.ux_add_open
+import com.lumina.ui.res.ux_identity_details
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import java.io.File
 import kotlin.test.*
@@ -77,23 +86,23 @@ class AddComputerSheetTest {
     @Test
     fun desktopChoicesStayBoundedAndNavigationDoesNotConnect() = withSheet { scene, calls ->
         scene.capture("lumina-onboarding")
-        val choice = scene.button("ID or address").boundsInRoot
+        val choice = scene.button(l10n(Res.string.add_address_or_invite)).boundsInRoot
         assertTrue(choice.width in 400f..520f, "Desktop choices must be compact, not stretched across the window")
         assertEquals(640f, choice.center.x, absoluteTolerance = 1f)
         assertTrue(choice.top >= 24f && choice.bottom <= 696f)
-        scene.click("ID or address")
-        assertTrue(scene.nodes().any { it.hasText("ID or address") })
+        scene.click(l10n(Res.string.add_address_or_invite))
+        assertTrue(scene.nodes().any { it.hasText(l10n(Res.string.add_address_or_invite)) })
         assertTrue(calls.isEmpty(), "Choosing an input method must not begin a connection")
     }
 
     @Test
     fun addressConnectTrimsTheSubmittedValue() = withSheet { scene, calls ->
-        scene.click("ID or address")
+        scene.click(l10n(Res.string.add_address_or_invite))
         scene.nodes().single { it.config.getOrNull(SemanticsActions.SetText) != null }
             .config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("  192.168.0.169  "))
         scene.draw()
         assertTrue(calls.isEmpty())
-        scene.click("Connect")
+        scene.click(l10n(Res.string.connect))
         assertEquals(listOf("address:192.168.0.169"), calls)
     }
 
@@ -105,11 +114,11 @@ class AddComputerSheetTest {
     ) { scene, calls ->
         assertEquals("100.101.102.103", scene.addressField().editableText())
         assertTrue(
-            scene.nodes().any { it.hasText("From the tailnet peer “studio” — check the address before connecting.") },
+            scene.nodes().any { it.hasText(l10n(Res.string.add_address_prefill_from, "studio")) },
             "The prefill must say which peer it came from",
         )
         assertTrue(calls.isEmpty(), "A prefill is a starting point, never an automatic connection")
-        scene.click("Connect")
+        scene.click(l10n(Res.string.connect))
         assertEquals(listOf("address:100.101.102.103"), calls, "Submitting the prefill goes through the same explicit verification flow")
     }
 
@@ -119,7 +128,7 @@ class AddComputerSheetTest {
         initialAddress = "100.101.102.103",
     ) { scene, _ ->
         assertEquals("100.101.102.103", scene.addressField().editableText())
-        assertTrue(scene.nodes().any { it.hasText("From a tailnet peer — check the address before connecting.") })
+        assertTrue(scene.nodes().any { it.hasText(l10n(Res.string.add_address_prefill)) })
     }
 
     @Test
@@ -166,7 +175,7 @@ class AddComputerSheetTest {
     @Test
     fun busyCloseCannotDismissThePendingOperation() = withSheet(busy = true) { scene, calls ->
         val close = scene.nodes().single {
-            it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Cancel") == true
+            it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(l10n(Res.string.cancel)) == true
         }
         assertTrue(close.config.contains(SemanticsProperties.Disabled))
         val point = close.boundsInRoot.center
@@ -183,10 +192,10 @@ class AddComputerSheetTest {
         assertTrue(scene.nodes().any { it.hasText("Studio computer") })
         assertTrue(scene.nodes().any { it.hasText("192.168.0.169") })
         assertTrue(calls.isEmpty(), "Displaying an identity preview must not grant trust")
-        scene.click("Verify computer identity")
+        scene.click(l10n(Res.string.ux_identity_details))
         assertTrue(scene.nodes().any { it.hasText("1234 5678 90AB CDEF") })
         assertTrue(calls.isEmpty())
-        scene.click("Add and open")
+        scene.click(l10n(Res.string.ux_add_open))
         assertEquals(listOf("confirm"), calls)
     }
 
@@ -194,10 +203,10 @@ class AddComputerSheetTest {
     fun compactLargeTextKeepsHeaderReachableAndFormScrollable() {
         listOf(390 to 640, 844 to 390).forEach { (width, height) ->
             withSheet(width = width, height = height, fontScale = 1.5f) { scene, _ ->
-                scene.click("ID or address")
+                scene.click(l10n(Res.string.add_address_or_invite))
                 scene.capture("lumina-onboarding-${width}x$height")
                 val close = scene.nodes().single {
-                    it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Cancel") == true
+                    it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(l10n(Res.string.cancel)) == true
                 }.touchBoundsInRoot
                 assertTrue(close.width >= 44f && close.height >= 44f)
                 assertTrue(close.left >= 0f && close.right <= width && close.top >= 0f && close.bottom <= height)
@@ -206,12 +215,12 @@ class AddComputerSheetTest {
                 // ScrollBy schedules a coroutine; give native frame dispatch a
                 // bounded opportunity to apply it before measuring the target.
                 val deadline = System.nanoTime() + 1_000_000_000L
-                while (scene.button("Connect").boundsInRoot.height < 44f && System.nanoTime() < deadline) {
+                while (scene.button(l10n(Res.string.connect)).boundsInRoot.height < 44f && System.nanoTime() < deadline) {
                     Thread.sleep(10)
                     scene.draw()
                 }
                 scene.capture("lumina-onboarding-${width}x$height-scrolled")
-                val connect = scene.button("Connect").boundsInRoot
+                val connect = scene.button(l10n(Res.string.connect)).boundsInRoot
                 assertTrue(connect.height >= 44f, "The submit action must remain reachable after scrolling at ${width}x$height: $connect")
                 assertTrue(connect.left >= 0f && connect.right <= width && connect.top >= 0f && connect.bottom <= height)
             }

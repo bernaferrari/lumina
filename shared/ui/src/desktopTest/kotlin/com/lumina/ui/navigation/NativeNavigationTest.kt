@@ -6,6 +6,9 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.unit.Density
 import androidx.navigation3.runtime.NavKey
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.home_lumina
+import com.lumina.ui.res.ui_saved_computers_206ac1
 import com.lumina.ui.screens.SettingsPage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -19,7 +22,6 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
-import org.jetbrains.compose.resources.getString
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -41,9 +43,9 @@ class NativeNavigationTest {
     fun pageTitlesNameEachPage() {
         assertEquals(SettingsPage.Overview.title, luminaPageTitle(LuminaSettingsRoute))
         assertEquals(SettingsPage.fromRoute("network").title, luminaPageTitle(LuminaSettingsDetailRoute("network")))
-        assertEquals("Saved computers", runBlocking { getString(luminaPageTitle(LuminaAddressBookRoute)) })
-        assertEquals("Lumina", runBlocking { getString(luminaPageTitle(LuminaHomeRoute)) })
-        assertEquals("Lumina", runBlocking { getString(luminaPageTitle(Any())) })
+        assertEquals(Res.string.ui_saved_computers_206ac1, luminaPageTitle(LuminaAddressBookRoute))
+        assertEquals(Res.string.home_lumina, luminaPageTitle(LuminaHomeRoute))
+        assertEquals(Res.string.home_lumina, luminaPageTitle(Any()))
     }
 
     @Test

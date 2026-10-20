@@ -7,6 +7,10 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Density
 import com.lumina.domain.model.Platform
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.ab_device_id
+import com.lumina.ui.res.save
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import java.io.File
 import kotlin.test.*
@@ -45,7 +49,7 @@ class AddressBookEditorTest {
                 val fields = scene.nodes().filter { it.config.getOrNull(SemanticsActions.SetText) != null }
                 assertEquals(2, fields.size, "Only name and notes are editable when editing an existing computer")
                 val deviceId = scene.nodes().single {
-                    it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Device ID / host") == true
+                    it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(l10n(Res.string.ab_device_id)) == true
                 }
                 assertTrue(deviceId.config.contains(SemanticsProperties.Disabled))
                 assertNull(deviceId.config.getOrNull(SemanticsActions.SetText))
@@ -57,7 +61,7 @@ class AddressBookEditorTest {
                 val save = scene.nodes().first {
                     it.config.getOrNull(SemanticsActions.OnClick) != null &&
                         descendants(it).any { child ->
-                            child.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == "Save" } == true
+                            child.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == l10n(Res.string.save) } == true
                         }
                 }
                 assertTrue(save.boundsInRoot.height >= 48f)

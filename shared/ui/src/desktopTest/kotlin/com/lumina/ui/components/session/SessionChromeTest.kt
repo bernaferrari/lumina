@@ -10,6 +10,9 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.lumina.domain.model.ConnectionStatus
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.session_sign_in_required
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import java.io.File
 import kotlin.test.*
@@ -40,7 +43,7 @@ class SessionChromeTest {
                 val image = scene.render(System.nanoTime())
                 val nodes = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
                 val texts = nodes.flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.map { it.text }
-                assertTrue("Sign-in required" in texts)
+                assertTrue(l10n(Res.string.session_sign_in_required) in texts)
                 assertFalse(texts.any { it.contains("0 ms") || it.contains("Unknown") })
                 val buttons = nodes.filter { it.config.getOrNull(SemanticsActions.OnClick) != null }
                 assertEquals(2, buttons.size)

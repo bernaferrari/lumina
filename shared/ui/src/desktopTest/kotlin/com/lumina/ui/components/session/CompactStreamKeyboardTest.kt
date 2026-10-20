@@ -23,6 +23,22 @@ import com.lumina.engine.sunshine.*
 import com.lumina.ui.platform.SessionDesktopKeys
 import com.lumina.ui.platform.composeKeyCode
 import com.lumina.ui.platform.sessionFocusedHardwareInput
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.companion_close_keyboard
+import com.lumina.ui.res.fine_compose_text
+import com.lumina.ui.res.fine_remote_keyboard
+import com.lumina.ui.res.on_screen_keyboard
+import com.lumina.ui.res.session_arrow_down
+import com.lumina.ui.res.session_arrow_left
+import com.lumina.ui.res.session_arrow_right
+import com.lumina.ui.res.session_arrow_up
+import com.lumina.ui.res.session_backspace
+import com.lumina.ui.res.session_enter
+import com.lumina.ui.res.session_keyboard
+import com.lumina.ui.res.sui_key_ctrl
+import com.lumina.ui.res.ui_remote_desktop_video_3d41ec
+import com.lumina.ui.res.ui_view_69bd4e
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.io.File
@@ -45,15 +61,15 @@ class CompactStreamKeyboardTest {
         }
     }
     private fun ImageComposeScene.activate(label: String) {
-        if (label == "Keyboard" &&
+        if (label == l10n(Res.string.session_keyboard) &&
             nodes().none {
                 descendants(it).any { child -> child.named(label) || child.text(label) } &&
                     it.config.getOrNull(SemanticsActions.OnClick) != null
             }
         ) {
             activate("More")
-            activate("View")
-            activate("On-screen keyboard")
+            activate(l10n(Res.string.ui_view_69bd4e))
+            activate(l10n(Res.string.on_screen_keyboard))
             return
         }
         (
@@ -81,22 +97,26 @@ class CompactStreamKeyboardTest {
         }
         try {
             scene.draw("compact-keyboard-expanded")
-            val panel = scene.nodes().single { it.named("Remote keyboard") }.boundsInRoot
+            val panel = scene.nodes().single { it.named(l10n(Res.string.fine_remote_keyboard)) }.boundsInRoot
             assertTrue(panel.width <= 440f && panel.height <= 180f)
             assertFalse(scene.nodes().any { it.text("· 192.168.18.205") || it.text("Connected") })
-            val up = scene.nodes().single { it.named("Arrow up") }.boundsInRoot
-            val down = scene.nodes().single { it.named("Arrow down") }.boundsInRoot
+            val up = scene.nodes().single { it.named(l10n(Res.string.session_arrow_up)) }.boundsInRoot
+            val down = scene.nodes().single { it.named(l10n(Res.string.session_arrow_down)) }.boundsInRoot
             assertTrue(up.center.y < down.center.y && kotlin.math.abs(up.center.x - down.center.x) < 1f)
-            scene.activate("Ctrl")
-            scene.activate("Arrow right")
+            scene.activate(l10n(Res.string.sui_key_ctrl))
+            scene.activate(l10n(Res.string.session_arrow_right))
             assertEquals(streamKeyChord(0x27, setOf(0xA2)), batches.single())
             assertFalse(scene.nodes().any { it.named("Minimize keyboard") })
-            scene.activate("Close keyboard")
+            scene.activate(l10n(Res.string.companion_close_keyboard))
             scene.draw("compact-keyboard-closed")
-            assertFalse(scene.nodes().any { it.named("Remote keyboard") || it.named("Arrow up") })
+            assertFalse(
+                scene.nodes().any {
+                    it.named(l10n(Res.string.fine_remote_keyboard)) || it.named(l10n(Res.string.session_arrow_up))
+                },
+            )
             visible = true
             scene.draw()
-            assertTrue(scene.nodes().any { it.named("Arrow up") })
+            assertTrue(scene.nodes().any { it.named(l10n(Res.string.session_arrow_up)) })
         } finally {
             scene.close()
         }
@@ -112,7 +132,14 @@ class CompactStreamKeyboardTest {
             }
             try {
                 scene.draw("compact-keyboard-$width")
-                val keys = listOf("Arrow up", "Arrow left", "Arrow down", "Arrow right", "Backspace", "Enter")
+                val keys = listOf(
+                    l10n(Res.string.session_arrow_up),
+                    l10n(Res.string.session_arrow_left),
+                    l10n(Res.string.session_arrow_down),
+                    l10n(Res.string.session_arrow_right),
+                    l10n(Res.string.session_backspace),
+                    l10n(Res.string.session_enter),
+                )
                     .associateWith { name -> scene.nodes().single { it.named(name) }.boundsInRoot }
                 val up = keys.getValue("Arrow up")
                 val down = keys.getValue("Arrow down")
@@ -165,7 +192,7 @@ class CompactStreamKeyboardTest {
             }
         }
         fun focusVideo() {
-            val video = scene.nodes().single { it.named("Remote desktop video") }.boundsInRoot
+            val video = scene.nodes().single { it.named(l10n(Res.string.ui_remote_desktop_video_3d41ec)) }.boundsInRoot
             val point = Offset(video.left + 80f, video.top + 80f)
             scene.sendPointerEvent(PointerEventType.Press, point, type = PointerType.Mouse)
             scene.sendPointerEvent(PointerEventType.Release, point, type = PointerType.Mouse)
@@ -176,20 +203,20 @@ class CompactStreamKeyboardTest {
             focusVideo()
             keyboardRequest++
             scene.draw()
-            val expanded = scene.nodes().single { it.named("Remote keyboard") }.boundsInRoot
+            val expanded = scene.nodes().single { it.named(l10n(Res.string.fine_remote_keyboard)) }.boundsInRoot
             assertTrue(expanded.width <= 440f && expanded.right > 930f && expanded.bottom > 570f)
-            val videoBounds = scene.nodes().single { it.named("Remote desktop video") }.boundsInRoot
+            val videoBounds = scene.nodes().single { it.named(l10n(Res.string.ui_remote_desktop_video_3d41ec)) }.boundsInRoot
             batches.clear()
             scene.remoteKey(Key.DirectionRight, KeyEventType.KeyDown)
             scene.remoteKey(Key.DirectionRight, KeyEventType.KeyUp)
             assertEquals(listOf(SunshineInputEvent.Key(0x27, true), SunshineInputEvent.Key(0x27, false)), batches.flatten())
-            assertFalse(scene.nodes().any { it.named("Arrow up") })
-            assertEquals(videoBounds, scene.nodes().single { it.named("Remote desktop video") }.boundsInRoot)
-            assertFalse(scene.nodes().any { it.named("Remote keyboard") })
+            assertFalse(scene.nodes().any { it.named(l10n(Res.string.session_arrow_up)) })
+            assertEquals(videoBounds, scene.nodes().single { it.named(l10n(Res.string.ui_remote_desktop_video_3d41ec)) }.boundsInRoot)
+            assertFalse(scene.nodes().any { it.named(l10n(Res.string.fine_remote_keyboard)) })
             scene.draw("compact-keyboard-floating-closed")
             keyboardRequest++
             scene.draw()
-            scene.activate("Send text…")
+            scene.activate(l10n(Res.string.fine_compose_text))
             assertTrue(
                 scene.nodes().any {
                     it.config.getOrNull(SemanticsProperties.EditableText) != null &&
@@ -289,27 +316,42 @@ class CompactStreamKeyboardTest {
             keyboardRequest++
             scene.draw()
             val video = videoBounds()
-            val keycap = scene.nodes().single { it.named("Arrow right") }.boundsInRoot.center
+            val keycap = scene.nodes().single { it.named(l10n(Res.string.session_arrow_right)) }.boundsInRoot.center
             scene.sendPointerEvent(PointerEventType.Press, keycap, type = PointerType.Mouse)
             scene.sendPointerEvent(PointerEventType.Release, keycap, type = PointerType.Mouse)
             scene.draw()
             assertEquals(streamKeyChord(0x27), batches.single(), "A keycap dispatches one chord")
-            assertTrue(scene.nodes().any { it.named("Remote keyboard") }, "On-screen keycaps must keep the keyboard open")
+            assertTrue(
+                scene.nodes().any {
+                    it.named(l10n(Res.string.fine_remote_keyboard))
+                },
+                "On-screen keycaps must keep the keyboard open",
+            )
             focusVideo()
             batches.clear()
             scene.remoteKey(Key.DirectionRight, KeyEventType.KeyDown)
             scene.remoteKey(Key.DirectionRight, KeyEventType.KeyUp)
             assertEquals(listOf(SunshineInputEvent.Key(0x27, true), SunshineInputEvent.Key(0x27, false)), batches.flatten())
-            assertFalse(scene.nodes().any { it.named("Remote keyboard") }, "Physical native typing must hide the floating panel")
+            assertFalse(
+                scene.nodes().any {
+                    it.named(l10n(Res.string.fine_remote_keyboard))
+                },
+                "Physical native typing must hide the floating panel",
+            )
             assertEquals(video, videoBounds(), "Hiding keyboard must not change video bounds")
             keyboardRequest++
             scene.draw()
-            scene.activate("Send text…")
+            scene.activate(l10n(Res.string.fine_compose_text))
             batches.clear()
             scene.remoteKey(Key.B, KeyEventType.KeyDown, 'b')
             scene.remoteKey(Key.B, KeyEventType.KeyUp, 'b')
             assertTrue(batches.isEmpty(), "Local composer typing must not reach native hardware input")
-            assertTrue(scene.nodes().any { it.named("Remote keyboard") }, "Local composer typing must keep its panel open")
+            assertTrue(
+                scene.nodes().any {
+                    it.named(l10n(Res.string.fine_remote_keyboard))
+                },
+                "Local composer typing must keep its panel open",
+            )
             focusVideo()
             assertFalse(
                 scene.nodes().any {
@@ -322,7 +364,7 @@ class CompactStreamKeyboardTest {
             scene.remoteKey(Key.DirectionLeft, KeyEventType.KeyDown)
             scene.remoteKey(Key.DirectionLeft, KeyEventType.KeyUp)
             assertEquals(listOf(SunshineInputEvent.Key(0x25, true), SunshineInputEvent.Key(0x25, false)), batches.flatten())
-            assertFalse(scene.nodes().any { it.named("Remote keyboard") })
+            assertFalse(scene.nodes().any { it.named(l10n(Res.string.fine_remote_keyboard)) })
             assertEquals(video, videoBounds())
         } finally {
             scene.close()

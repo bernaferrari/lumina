@@ -7,6 +7,10 @@ import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.Density
 import com.lumina.engine.protocol.*
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.session_choose_a_window
+import com.lumina.ui.res.ui_next_window_in_this_workspace_ba7330
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import kotlin.test.*
 
@@ -43,7 +47,7 @@ class CompanionCarouselTest {
         try {
             settle()
             fun focusedTile() = all().single {
-                it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Choose a window") ==
+                it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(l10n(Res.string.session_choose_a_window)) ==
                     true
             }
             assertEquals(195f, focusedTile().boundsInRoot.center.x, 1f, "Focus stays centered even when two windows share the monitor")
@@ -54,7 +58,9 @@ class CompanionCarouselTest {
             settle()
             assertTrue(actions.isEmpty(), "Tapping the focused app must not resend focus")
             val arrow = all().single {
-                it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Next window in this workspace") ==
+                it.config.getOrNull(
+                    SemanticsProperties.ContentDescription,
+                )?.contains(l10n(Res.string.ui_next_window_in_this_workspace_ba7330)) ==
                     true
             }
             arrow.config[SemanticsActions.OnClick].action!!.invoke()

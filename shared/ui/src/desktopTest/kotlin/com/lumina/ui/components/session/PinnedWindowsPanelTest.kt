@@ -22,6 +22,16 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Density
 import com.lumina.engine.protocol.DesktopCompanionAction
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.fine_close_windows
+import com.lumina.ui.res.msg_viewport
+import com.lumina.ui.res.session_floating_windows_panel
+import com.lumina.ui.res.session_open
+import com.lumina.ui.res.session_pin_windows_panel_to_left
+import com.lumina.ui.res.session_pinned_windows_panel
+import com.lumina.ui.res.session_unpin_windows_panel
+import com.lumina.ui.res.session_windows
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import java.io.File
 import kotlin.test.Test
@@ -91,7 +101,7 @@ class PinnedWindowsPanelTest {
                     )
                 }
             }
-            fun picture() = scene.nodes().single { it.named("Native picture viewport") }.boundsInRoot
+            fun picture() = scene.nodes().single { it.named(l10n(Res.string.msg_viewport, "Native picture")) }.boundsInRoot
             fun clickPictureCenter() {
                 val point = picture().center
                 scene.sendPointerEvent(
@@ -109,11 +119,11 @@ class PinnedWindowsPanelTest {
                 scene.draw()
                 val original = picture()
                 clickPictureCenter()
-                scene.activate("Windows")
-                scene.activate("Pin Windows panel to left")
+                scene.activate(l10n(Res.string.session_windows))
+                scene.activate(l10n(Res.string.session_pin_windows_panel_to_left))
                 scene.draw("windows-pinned-$width")
                 assertTrue(pinned)
-                val panel = scene.nodes().single { it.named("Pinned Windows panel") }.boundsInRoot
+                val panel = scene.nodes().single { it.named(l10n(Res.string.session_pinned_windows_panel)) }.boundsInRoot
                 val video = picture()
                 assertEquals(0f, panel.left)
                 assertEquals(300f, panel.width, 1f)
@@ -123,20 +133,22 @@ class PinnedWindowsPanelTest {
                 assertTrue(video.width < original.width - 290f)
                 clickPictureCenter()
                 val count = presses.size
-                val unpin = scene.nodes().single { it.named("Unpin Windows panel") }.boundsInRoot.center
+                val unpin = scene.nodes().single { it.named(l10n(Res.string.session_unpin_windows_panel)) }.boundsInRoot.center
                 scene.sendPointerEvent(PointerEventType.Press, unpin, type = PointerType.Mouse)
                 scene.sendPointerEvent(PointerEventType.Release, unpin, type = PointerType.Mouse)
                 scene.draw()
                 assertFalse(pinned)
                 assertEquals(count, presses.size, "Local sidebar controls cannot send a remote click")
                 assertEquals(original, picture(), "Unpin restores full video width behind the floating sidebar")
-                val floating = scene.nodes().single { it.named("Floating Windows panel") }.boundsInRoot
+                val floating = scene.nodes().single { it.named(l10n(Res.string.session_floating_windows_panel)) }.boundsInRoot
                 assertEquals(12f, floating.left, 1f)
                 assertEquals(64f, floating.top, 1f)
                 assertEquals(300f, floating.width, 1f)
                 assertTrue(floating.right < width / 2f, "Unpin must retain left placement rather than open a centered modal")
                 scene.draw("windows-unpinned-$width")
-                val terminal = scene.nodes().single { it.named("Open Project terminal, Ghostty") }.boundsInRoot.center
+                val terminal = scene.nodes().single {
+                    it.named(l10n(Res.string.session_open, "Project terminal", "Ghostty"))
+                }.boundsInRoot.center
                 scene.sendPointerEvent(
                     PointerEventType.Press,
                     terminal,
@@ -148,7 +160,7 @@ class PinnedWindowsPanelTest {
                 assertEquals("focus_window", actions.last().type)
                 assertEquals("b", actions.last().target)
                 assertEquals(count, presses.size, "A floating window selection cannot send a remote video click")
-                scene.activate("Close windows")
+                scene.activate(l10n(Res.string.fine_close_windows))
                 assertEquals(original, picture())
             } finally {
                 scene.close()

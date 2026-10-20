@@ -8,6 +8,10 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.Density
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.connect
+import com.lumina.ui.res.ux_remove_computer
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import java.io.File
 import kotlin.test.*
@@ -47,7 +51,7 @@ class ComputerConnectionRowTest {
                 val address = scene.nodes().single { it.hasText("192.0.2.10:4433") }.boundsInRoot
                 assertTrue(address.left >= 0 && address.right <= width)
                 // Desktop reveals a Connect hint on hover; touch rows connect on tap without extra chrome.
-                assertEquals(width >= 840, scene.nodes().any { it.hasText("Connect") })
+                assertEquals(width >= 840, scene.nodes().any { it.hasText(l10n(Res.string.connect)) })
                 val options = scene.nodes().filter { node ->
                     node.config.getOrNull(SemanticsActions.OnClick) != null &&
                         descendants(node).any {
@@ -70,12 +74,12 @@ class ComputerConnectionRowTest {
                 Snapshot.sendApplyNotifications()
                 scene.render(System.nanoTime())
                 val deadline = System.nanoTime() + 500_000_000L
-                while (scene.nodes().none { it.hasText("Remove computer") } && System.nanoTime() < deadline) {
+                while (scene.nodes().none { it.hasText(l10n(Res.string.ux_remove_computer)) } && System.nanoTime() < deadline) {
                     Thread.sleep(10)
                     Snapshot.sendApplyNotifications()
                     scene.render(System.nanoTime())
                 }
-                assertTrue(scene.nodes().any { it.hasText("Remove computer") }, "Management menu must open")
+                assertTrue(scene.nodes().any { it.hasText(l10n(Res.string.ux_remove_computer)) }, "Management menu must open")
                 assertEquals(1, connections, "Opening management must not connect again")
             } finally {
                 scene.close()

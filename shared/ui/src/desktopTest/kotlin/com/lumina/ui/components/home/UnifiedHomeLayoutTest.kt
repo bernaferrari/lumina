@@ -16,6 +16,16 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.lumina.domain.model.*
 import com.lumina.ui.components.LuminaOmarchyBackdrop
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.add_setup_step1_title
+import com.lumina.ui.res.home_lumina
+import com.lumina.ui.res.home_search_computers
+import com.lumina.ui.res.home_settings_cd
+import com.lumina.ui.res.home_vnc
+import com.lumina.ui.res.ux_add_computer
+import com.lumina.ui.res.ux_home_empty_title
+import com.lumina.ui.res.ux_nearby
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import com.lumina.ui.theme.omarchyWebsiteTheme
 import java.io.File
@@ -116,16 +126,21 @@ class UnifiedHomeLayoutTest {
                 assertTrue(row.boundsInRoot.height in 56f..96f, "Computer rows stay compact")
                 assertTrue(row.boundsInRoot.width <= 800f)
                 assertEquals(1, scene.nodes().count { it.hasText("Studio") })
-                assertTrue(scene.nodes().any { it.hasText("VNC") }, "Other protocols carry a visible badge")
-                assertTrue(scene.nodes().any { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Lumina") == true })
+                assertTrue(scene.nodes().any { it.hasText(l10n(Res.string.home_vnc)) }, "Other protocols carry a visible badge")
+                assertTrue(
+                    scene.nodes().any {
+                        it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(l10n(Res.string.home_lumina)) ==
+                            true
+                    },
+                )
                 assertTrue(scene.nodes().any { it.hasLabel("Share this computer") })
-                assertTrue(scene.nodes().any { it.hasLabel("Settings") })
-                assertFalse(scene.nodes().any { it.hasText("Find nearby computers") }, "Nearby lives inside Add, not beside the list")
+                assertTrue(scene.nodes().any { it.hasLabel(l10n(Res.string.home_settings_cd)) })
+                assertFalse(scene.nodes().any { it.hasText(l10n(Res.string.ux_nearby)) }, "Nearby lives inside Add, not beside the list")
                 assertFalse(scene.nodes().any { it.hasLabel("Address book") }, "Saved computers live in Settings")
                 val add = scene.nodes().first { it.hasText(if (width >= 840) "Add computer" else "Add") }
                 assertTrue(add.boundsInRoot.bottom <= row.boundsInRoot.top, "Add sits in the heading above the list")
                 scene.click("Studio")
-                scene.click("Find a computer")
+                scene.click(l10n(Res.string.home_search_computers))
                 scene.click(if (width >= 840) "Add computer" else "Add")
                 assertEquals(listOf("studio", "search", "add"), calls)
             } finally {
@@ -149,14 +164,14 @@ class UnifiedHomeLayoutTest {
                 Snapshot.sendApplyNotifications()
                 scene.render(System.nanoTime())
                 scene.saveAs("home-empty-$width-$height")
-                val add = scene.nodes().single { it.hasText("Add computer") }
-                val title = scene.nodes().single { it.hasText("No computers yet.") }
+                val add = scene.nodes().single { it.hasText(l10n(Res.string.ux_add_computer)) }
+                val title = scene.nodes().single { it.hasText(l10n(Res.string.ux_home_empty_title)) }
                 assertTrue(title.boundsInRoot.bottom <= add.boundsInRoot.top)
                 assertTrue(add.boundsInRoot.bottom < height, "The first action stays visible")
                 assertTrue(kotlin.math.abs(add.boundsInRoot.center.x - width / 2f) < 2f, "The first action is centered")
-                scene.click("Add computer")
+                scene.click(l10n(Res.string.ux_add_computer))
                 assertEquals(1, added)
-                assertFalse(scene.nodes().any { it.hasText("Get Lumina there") }, "Setup lives inside Add computer")
+                assertFalse(scene.nodes().any { it.hasText(l10n(Res.string.add_setup_step1_title)) }, "Setup lives inside Add computer")
             } finally {
                 scene.close()
             }

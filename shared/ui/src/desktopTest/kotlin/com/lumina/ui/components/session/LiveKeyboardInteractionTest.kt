@@ -12,6 +12,12 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.Density
 import com.lumina.engine.sunshine.SunshineInputEvent
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.fine_send_text
+import com.lumina.ui.res.sui_key_ctrl
+import com.lumina.ui.res.sui_key_shift
+import com.lumina.ui.res.sui_key_super
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import java.awt.Canvas
 import kotlin.test.*
@@ -68,7 +74,7 @@ class LiveKeyboardInteractionTest {
             assertEquals("", scene.field().config[SemanticsProperties.EditableText].text, "No committed text remains in the input")
             assertFalse(
                 scene.nodes().any {
-                    it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == "Send text" } == true
+                    it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == l10n(Res.string.fine_send_text) } == true
                 },
             )
         } finally {
@@ -80,11 +86,11 @@ class LiveKeyboardInteractionTest {
         val batches = mutableListOf<List<SunshineInputEvent>>()
         val scene = keyboard(batches)
         try {
-            scene.activate("Ctrl")
-            scene.activate("Shift")
+            scene.activate(l10n(Res.string.sui_key_ctrl))
+            scene.activate(l10n(Res.string.sui_key_shift))
             scene.type("C")
             assertEquals(streamKeyChord(67, setOf(17, 16)), batches.single())
-            scene.activate("Super")
+            scene.activate(l10n(Res.string.sui_key_super))
             scene.type(" ")
             assertEquals(streamKeyChord(32, setOf(91)), batches.last())
             scene.type("x")
@@ -118,8 +124,8 @@ class LiveKeyboardInteractionTest {
         val batches = mutableListOf<List<SunshineInputEvent>>()
         val scene = keyboard(batches)
         try {
-            scene.activate("Ctrl")
-            scene.activate("Shift")
+            scene.activate(l10n(Res.string.sui_key_ctrl))
+            scene.activate(l10n(Res.string.sui_key_shift))
             scene.typePhysical(Key.C, 'c')
             assertEquals(listOf(streamKeyChord(67, setOf(17, 16))), batches, "A shortcut must not also emit a typed character")
             scene.typePhysical(Key.A, 'a')

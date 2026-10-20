@@ -9,7 +9,11 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
 import com.lumina.ui.components.session.SessionTransferDialog
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.protocol_computer_address
+import com.lumina.ui.res.ui_pin_3adadd
 import com.lumina.ui.security.SetPinDialog
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -34,7 +38,7 @@ class DialogAutoFocusTest {
         }
     }
 
-    @Test fun pinDialogFocusesThePin() = assertEquals("PIN", focusedField { SetPinDialog(true, {}, {}) })
+    @Test fun pinDialogFocusesThePin() = assertEquals(l10n(Res.string.ui_pin_3adadd), focusedField { SetPinDialog(true, {}, {}) })
 
     @Test fun transferDialogFocusesTheDevice() = assertEquals(
         "Lumina ID",
@@ -43,5 +47,10 @@ class DialogAutoFocusTest {
         }?.let { if (it.contains("device", true)) "Lumina ID" else it },
     )
 
-    @Test fun addVncFocusesTheAddress() = assertEquals("Computer address", focusedField { LuminaAddVncMachineSheet(true, {}, {}) })
+    @Test fun addVncFocusesTheAddress() = assertEquals(
+        l10n(Res.string.protocol_computer_address),
+        focusedField {
+            LuminaAddVncMachineSheet(true, {}, {})
+        },
+    )
 }

@@ -15,6 +15,12 @@ import androidx.compose.ui.unit.dp
 import com.lumina.engine.protocol.DesktopCompanionAction
 import com.lumina.engine.protocol.DesktopCompanionAsset
 import com.lumina.engine.protocol.DesktopCompanionMenuItem
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.continue_label
+import com.lumina.ui.res.session_browse
+import com.lumina.ui.res.session_loading_apps_and_commands
+import com.lumina.ui.res.session_session_tools
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import kotlinx.coroutines.CompletableDeferred
 import kotlin.test.*
@@ -120,14 +126,14 @@ class CompanionMenuDialogTest {
         fun texts() = scene.nodes().flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.map { it.text }
         try {
             scene.settle()
-            assertTrue("Loading apps and commands…" in texts())
+            assertTrue(l10n(Res.string.session_loading_apps_and_commands) in texts())
             assertFalse(texts().any { it.contains("no menu items") })
             scene.nodes().single { it.config.getOrNull(SemanticsActions.SetText) != null }
                 .config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("Browser"))
             scene.settle()
             ready = true
             scene.settle()
-            assertFalse("Loading apps and commands…" in texts())
+            assertFalse(l10n(Res.string.session_loading_apps_and_commands) in texts())
             assertFalse(scene.nodes().any { it.named("Run Editor") }, "Search survives catalog readiness")
             scene.click("Run Browser")
             assertEquals(listOf(browser), actions)
@@ -154,9 +160,11 @@ class CompanionMenuDialogTest {
         }
         try {
             scene.settle()
-            val bounds = scene.nodes().single { it.config.getOrNull(SemanticsProperties.PaneTitle) == "Session tools" }.boundsInRoot
+            val bounds = scene.nodes().single {
+                it.config.getOrNull(SemanticsProperties.PaneTitle) == l10n(Res.string.session_session_tools)
+            }.boundsInRoot
             assertTrue(bounds.height < 340f, "A two-row menu should wrap its content, not reserve a tall blank panel: $bounds")
-            scene.click("Browse Apps")
+            scene.click(l10n(Res.string.session_browse, "Apps"))
             assertTrue(actions.isEmpty(), "Folder navigation is local")
             assertTrue(scene.nodes().any { it.named("Run Editor") })
             scene.click("Run Editor")
@@ -185,7 +193,7 @@ class CompanionMenuDialogTest {
         }
         try {
             scene.settle()
-            scene.click("Browse Apps")
+            scene.click(l10n(Res.string.session_browse, "Apps"))
             scene.nodes().single { it.config.getOrNull(SemanticsActions.SetText) != null }
                 .config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("Browser"))
             scene.settle()
@@ -196,7 +204,7 @@ class CompanionMenuDialogTest {
             assertTrue(scene.nodes().any { it.named("Run Editor") })
             scene.key(Key.Escape)
             assertEquals(0, dismissed, "Escape returns to the menu root before closing")
-            assertTrue(scene.nodes().any { it.named("Browse Apps") })
+            assertTrue(scene.nodes().any { it.named(l10n(Res.string.session_browse, "Apps")) })
             scene.key(Key.Escape)
             assertEquals(1, dismissed)
         } finally {
@@ -229,7 +237,7 @@ class CompanionMenuDialogTest {
             items = items.map { it.copy(action = DesktopCompanionAction("menu_action", "system.reboot")) }
             scene.settle()
             val continueButton = scene.nodes().single {
-                it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == "Continue" } == true &&
+                it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == l10n(Res.string.continue_label) } == true &&
                     it.config.getOrNull(SemanticsActions.OnClick) != null
             }
             assertNotNull(continueButton.config.getOrNull(SemanticsProperties.Disabled))

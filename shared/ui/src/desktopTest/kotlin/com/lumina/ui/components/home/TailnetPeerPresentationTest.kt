@@ -19,7 +19,9 @@ import com.lumina.domain.model.HostRouteKind
 import com.lumina.domain.model.Platform
 import com.lumina.domain.model.RemoteHost
 import com.lumina.ui.res.Res
+import com.lumina.ui.res.home_computer
 import com.lumina.ui.res.home_device_kind
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.text.resolve
 import com.lumina.ui.theme.LuminaTheme
 import com.lumina.ui.viewmodel.friendlyPlatformLabel
@@ -100,8 +102,8 @@ class TailnetPeerPresentationTest {
         try {
             scene.draw()
             scene.draw()
-            assertTrue(scene.nodes().any { it.hasText("Device") })
-            assertFalse(scene.nodes().any { it.hasText("Computer") })
+            assertTrue(scene.nodes().any { it.hasText(l10n(Res.string.home_device_kind)) })
+            assertFalse(scene.nodes().any { it.hasText(l10n(Res.string.home_computer)) })
             assertTrue(scene.nodes().any { it.hasText(entry.detail) })
             scene.sendKeyEvent(KeyEvent(Key.Enter, KeyEventType.KeyDown))
             scene.sendKeyEvent(KeyEvent(Key.Enter, KeyEventType.KeyUp))

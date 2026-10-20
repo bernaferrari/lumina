@@ -23,6 +23,10 @@ import com.lumina.domain.model.ConnectionStatus
 import com.lumina.domain.model.RemotePointerMode
 import com.lumina.ui.components.LuminaSessionFloatingToolbar
 import com.lumina.ui.components.SessionToolbarPlacement
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.common_disconnect
+import com.lumina.ui.res.ux_more
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import com.lumina.ui.theme.omarchyWebsiteTheme
 import java.io.File
@@ -92,7 +96,10 @@ class SessionChromeGalleryTest {
                 save("session-connected")
                 val more = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }.first { node ->
                     node.config.getOrNull(SemanticsActions.OnClick) != null &&
-                        descendants(node).any { it.config.getOrNull(SemanticsProperties.Text)?.any { t -> t.text == "More" } == true }
+                        descendants(node).any {
+                            it.config.getOrNull(SemanticsProperties.Text)?.any { t -> t.text == l10n(Res.string.ux_more) } ==
+                                true
+                        }
                 }
                 more.config[SemanticsActions.OnClick].action!!.invoke()
                 repeat(20) { draw() }
@@ -101,7 +108,7 @@ class SessionChromeGalleryTest {
                 save("session-tools")
                 val texts = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
                     .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty().map { t -> t.text } }
-                assertTrue("Disconnect" in texts && "INPUT" in texts, "More opens the grouped Session panel")
+                assertTrue(l10n(Res.string.common_disconnect) in texts && "INPUT" in texts, "More opens the grouped Session panel")
             } finally {
                 scene.close()
             }

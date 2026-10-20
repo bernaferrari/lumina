@@ -14,6 +14,10 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.Density
 import com.lumina.domain.model.Platform
 import com.lumina.domain.model.RemoteHost
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.home_lumina
+import com.lumina.ui.res.home_search_computers
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import kotlin.test.*
 
@@ -68,7 +72,7 @@ class HomeSearchShortcutTest {
             assertEquals(2, openings, "Command+K must work again after closing search")
             key(Key.Escape)
             val search = nodes().single {
-                it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Find a computer") == true
+                it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(l10n(Res.string.home_search_computers)) == true
             }
             assertTrue(search.config[SemanticsActions.RequestFocus].action!!.invoke())
             draw()
@@ -76,7 +80,10 @@ class HomeSearchShortcutTest {
             assertEquals(3, openings, "Shortcut must propagate from a focused home toolbar action")
             key(Key.Escape)
             assertFalse(searchVisible, "Escape must close the third search before the logo click")
-            val logo = nodes().single { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Lumina") == true }
+            val logo = nodes().single {
+                it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(l10n(Res.string.home_lumina)) ==
+                    true
+            }
             scene.sendPointerEvent(PointerEventType.Press, logo.boundsInRoot.center, type = PointerType.Mouse)
             scene.sendPointerEvent(PointerEventType.Release, logo.boundsInRoot.center, type = PointerType.Mouse)
             draw()
@@ -84,7 +91,7 @@ class HomeSearchShortcutTest {
             assertEquals(4, openings, "Clicking the logo must not disable the shortcut")
             key(Key.Escape)
             val searchButton = nodes().single {
-                it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Find a computer") == true
+                it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(l10n(Res.string.home_search_computers)) == true
             }
             scene.sendPointerEvent(PointerEventType.Press, searchButton.boundsInRoot.center, type = PointerType.Mouse)
             scene.sendPointerEvent(PointerEventType.Release, searchButton.boundsInRoot.center, type = PointerType.Mouse)

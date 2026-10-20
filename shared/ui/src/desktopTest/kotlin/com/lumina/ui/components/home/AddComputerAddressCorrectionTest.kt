@@ -15,6 +15,12 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Density
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.connect
+import com.lumina.ui.res.msg_invalid_pairing_link
+import com.lumina.ui.res.ux_adding
+import com.lumina.ui.res.ux_review_computer
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -121,7 +127,7 @@ class AddComputerAddressCorrectionTest {
         val invalid = " <redacted> "
         sheet.input(invalid)
         sheet.assertNoAddressError()
-        sheet.click("Connect")
+        sheet.click(l10n(Res.string.connect))
         assertTrue(sheet.visible, "A rejected address must keep the Add computer form open")
         assertEquals(invalid, sheet.value(), "Rejecting an address must preserve the exact entered value")
         assertTrue(sheet.calls.isEmpty())
@@ -132,7 +138,7 @@ class AddComputerAddressCorrectionTest {
         sheet.input(" pc.local:4434 ")
         sheet.assertNoAddressError()
         assertTrue(sheet.calls.isEmpty(), "Correcting a value must not connect automatically")
-        sheet.click("Connect")
+        sheet.click(l10n(Res.string.connect))
         assertEquals(listOf("address:pc.local:4434"), sheet.calls)
         assertFalse(sheet.visible, "An accepted value keeps the existing dismissal behavior")
     }
@@ -158,25 +164,28 @@ class AddComputerAddressCorrectionTest {
     @Test
     fun invalidManualSubmitKeepsTheOldPairingErrorDismissedAndInvitationCorrectionReviews() = Sheet().use { sheet ->
         sheet.input("lumina://not-a-pairing-link")
-        sheet.click("Review computer")
+        sheet.click(l10n(Res.string.ux_review_computer))
         assertEquals(listOf("preview:lumina://not-a-pairing-link"), sheet.calls)
         assertTrue(sheet.visible)
         sheet.error = "Invalid pairing link"
         sheet.draw()
-        assertTrue(sheet.hasText("Invalid pairing link"))
+        assertTrue(sheet.hasText(l10n(Res.string.msg_invalid_pairing_link)))
 
         sheet.input("bad host")
-        assertFalse(sheet.hasText("Invalid pairing link"))
-        sheet.click("Connect")
+        assertFalse(sheet.hasText(l10n(Res.string.msg_invalid_pairing_link)))
+        sheet.click(l10n(Res.string.connect))
         assertTrue(sheet.visible, "Changing input routes must not submit an invalid plain address")
         assertEquals(listOf("preview:lumina://not-a-pairing-link"), sheet.calls)
-        assertFalse(sheet.hasText("Invalid pairing link"), "A plain-address error must not resurrect an old pairing error")
+        assertFalse(
+            sheet.hasText(l10n(Res.string.msg_invalid_pairing_link)),
+            "A plain-address error must not resurrect an old pairing error",
+        )
         sheet.assertAddressError()
 
         sheet.input(" lumina://host?data=corrected ")
         sheet.assertNoAddressError()
-        assertFalse(sheet.hasText("Invalid pairing link"))
-        sheet.click("Review computer")
+        assertFalse(sheet.hasText(l10n(Res.string.msg_invalid_pairing_link)))
+        sheet.click(l10n(Res.string.ux_review_computer))
         assertEquals(
             listOf("preview:lumina://not-a-pairing-link", "preview:lumina://host?data=corrected"),
             sheet.calls,
@@ -197,7 +206,7 @@ class AddComputerAddressCorrectionTest {
             Sheet().use { sheet ->
                 sheet.input(value)
                 sheet.assertNoAddressError()
-                sheet.click("Connect")
+                sheet.click(l10n(Res.string.connect))
                 assertEquals(listOf("address:${value.trim()}"), sheet.calls, value)
                 assertFalse(sheet.visible, value)
             }
@@ -210,9 +219,9 @@ class AddComputerAddressCorrectionTest {
         sheet.input(value)
         sheet.busy = true
         sheet.draw()
-        assertTrue(sheet.button("Adding computer…").config.contains(SemanticsProperties.Disabled))
+        assertTrue(sheet.button(l10n(Res.string.ux_adding)).config.contains(SemanticsProperties.Disabled))
         assertTrue(sheet.field().config.contains(SemanticsProperties.Disabled))
-        sheet.click("Adding computer…")
+        sheet.click(l10n(Res.string.ux_adding))
         sheet.field().config.getOrNull(SemanticsActions.OnImeAction)?.action?.invoke()
         sheet.draw()
         assertTrue(sheet.visible)

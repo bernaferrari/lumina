@@ -21,6 +21,11 @@ import androidx.compose.ui.platform.WindowInfo
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.Density
 import com.lumina.domain.model.StreamMetrics
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.session_frame_age
+import com.lumina.ui.res.session_no_recent_measurements
+import com.lumina.ui.res.session_readings_paused
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.io.File
@@ -149,7 +154,7 @@ class SessionPerformanceOverlayTest {
                 "Initial $initial, handle $start, dragged $moved; remote clicks $remoteClicks",
             )
             assertTrue(moved.top > initial.top && moved.bottom <= 800)
-            scene.click(scene.nodes().single { it.text("Frame age") }.boundsInRoot.center)
+            scene.click(scene.nodes().single { it.text(l10n(Res.string.session_frame_age)) }.boundsInRoot.center)
             assertEquals(0, remoteClicks, "Graph labels and dragging must never click the remote")
             scene.click(Offset(1100f, 450f))
             assertEquals(1, remoteClicks, "The rest of the picture must remain interactive")
@@ -218,7 +223,12 @@ class SessionPerformanceOverlayTest {
         }
         try {
             awaitSubscriptions(1)
-            assertTrue(scene.nodes().any { it.text("No recent measurements") }, "A cached StateFlow value is not a fresh reading")
+            assertTrue(
+                scene.nodes().any {
+                    it.text(l10n(Res.string.session_no_recent_measurements))
+                },
+                "A cached StateFlow value is not a fresh reading",
+            )
             metrics.value = StreamMetrics(presentedFps = 61.0, latencyMs = 12.0)
             val readingDeadline = System.nanoTime() + 1_500_000_000
             while (scene.nodes().none { it.text("61") } && System.nanoTime() < readingDeadline) {
@@ -228,10 +238,15 @@ class SessionPerformanceOverlayTest {
             assertTrue(scene.nodes().any { it.text("61") }, "A new report must reach the bounded sampler")
             focused = false
             awaitSubscriptions(0)
-            assertTrue(scene.nodes().any { it.text("Readings paused") })
+            assertTrue(scene.nodes().any { it.text(l10n(Res.string.session_readings_paused)) })
             focused = true
             awaitSubscriptions(1)
-            assertTrue(scene.nodes().any { it.text("No recent measurements") }, "Resume must wait for a fresh report")
+            assertTrue(
+                scene.nodes().any {
+                    it.text(l10n(Res.string.session_no_recent_measurements))
+                },
+                "Resume must wait for a fresh report",
+            )
             visible = false
             awaitSubscriptions(0)
             visible = true

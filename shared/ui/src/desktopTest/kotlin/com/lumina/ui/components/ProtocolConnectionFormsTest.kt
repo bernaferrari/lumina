@@ -8,6 +8,22 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Density
 import com.lumina.domain.model.*
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.cancel
+import com.lumina.ui.res.field_name
+import com.lumina.ui.res.field_password_optional
+import com.lumina.ui.res.field_port
+import com.lumina.ui.res.field_username
+import com.lumina.ui.res.protocol_computer_address
+import com.lumina.ui.res.protocol_discard
+import com.lumina.ui.res.protocol_discard_title
+import com.lumina.ui.res.protocol_invalid_address
+import com.lumina.ui.res.protocol_options
+import com.lumina.ui.res.protocol_ssh_username
+import com.lumina.ui.res.rdp_save
+import com.lumina.ui.res.rdp_sftp_title
+import com.lumina.ui.res.rdp_update
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import java.io.File
 import kotlin.test.*
@@ -83,7 +99,7 @@ class ProtocolConnectionFormsTest {
                 try {
                     scene.draw()
                     val editorOwnerCount = scene.semanticsOwners.size
-                    if (action != "blankBack") scene.input("Computer address", "workstation.local")
+                    if (action != "blankBack") scene.input(l10n(Res.string.protocol_computer_address), "workstation.local")
                     scene.toggle(if (action == "discardClose") "Cancel" else "Back")
                     if (action == "blankBack") {
                         assertEquals(1, backs)
@@ -92,16 +108,19 @@ class ProtocolConnectionFormsTest {
                     } else {
                         assertEquals(0, backs)
                         assertEquals(0, closes)
-                        scene.settleUntil { scene.nodes().any { it.text("Discard changes?") } }
+                        scene.settleUntil { scene.nodes().any { it.text(l10n(Res.string.protocol_discard_title)) } }
                         if (action == "cancelBack") {
-                            scene.click("Cancel")
+                            scene.click(l10n(Res.string.cancel))
                             scene.settleUntil { scene.semanticsOwners.size == editorOwnerCount }
                             assertTrue(visible)
                             assertEquals(0, backs)
                             assertEquals(0, closes)
-                            assertEquals("workstation.local", scene.field("Computer address").config[SemanticsProperties.EditableText].text)
+                            assertEquals(
+                                "workstation.local",
+                                scene.field(l10n(Res.string.protocol_computer_address)).config[SemanticsProperties.EditableText].text,
+                            )
                         } else {
-                            scene.click("Discard")
+                            scene.click(l10n(Res.string.protocol_discard))
                             scene.settleUntil { !visible }
                             assertEquals(if (action == "discardBack") 1 else 0, backs)
                             assertEquals(if (action == "discardClose") 1 else 0, closes)
@@ -128,9 +147,9 @@ class ProtocolConnectionFormsTest {
             }
             try {
                 scene.draw()
-                if (protocol == "rdp") scene.input("Username", "alice")
-                scene.click("Connection options")
-                scene.input("Port", "6000")
+                if (protocol == "rdp") scene.input(l10n(Res.string.field_username), "alice")
+                scene.click(l10n(Res.string.protocol_options))
+                scene.input(l10n(Res.string.field_port), "6000")
                 for ((input, expected) in listOf(
                     "pc.local" to ("pc.local" to 6000),
                     "pc.local:6001" to ("pc.local" to 6001),
@@ -138,9 +157,9 @@ class ProtocolConnectionFormsTest {
                     "2001:db8::1" to ("2001:db8::1" to 6000),
                     "$protocol://[2001:db8::1]:6003" to ("2001:db8::1" to 6003),
                 )) {
-                    scene.input("Computer address", input)
-                    assertFalse(scene.button("Save computer").config.contains(SemanticsProperties.Disabled), input)
-                    scene.click("Save computer")
+                    scene.input(l10n(Res.string.protocol_computer_address), input)
+                    assertFalse(scene.button(l10n(Res.string.rdp_save)).config.contains(SemanticsProperties.Disabled), input)
+                    scene.click(l10n(Res.string.rdp_save))
                     assertEquals(expected, saved.last(), input)
                 }
                 val count = saved.size
@@ -153,15 +172,15 @@ class ProtocolConnectionFormsTest {
                     "$protocol://user@pc.local",
                     "$protocol://pc.local/path",
                 )) {
-                    scene.input("Computer address", invalid)
-                    assertTrue(scene.button("Save computer").config.contains(SemanticsProperties.Disabled), invalid)
-                    scene.field("Computer address").config[SemanticsActions.OnImeAction].action!!.invoke()
+                    scene.input(l10n(Res.string.protocol_computer_address), invalid)
+                    assertTrue(scene.button(l10n(Res.string.rdp_save)).config.contains(SemanticsProperties.Disabled), invalid)
+                    scene.field(l10n(Res.string.protocol_computer_address)).config[SemanticsActions.OnImeAction].action!!.invoke()
                     scene.draw()
                     assertEquals(count, saved.size, invalid)
-                    assertTrue(scene.nodes().any { it.text("Enter a computer name or IP address, optionally followed by a port.") })
+                    assertTrue(scene.nodes().any { it.text(l10n(Res.string.protocol_invalid_address)) })
                 }
-                scene.input("Computer address", "recovered.local")
-                scene.click("Save computer")
+                scene.input(l10n(Res.string.protocol_computer_address), "recovered.local")
+                scene.click(l10n(Res.string.rdp_save))
                 assertEquals("recovered.local" to 6000, saved.last())
             } finally {
                 scene.close()
@@ -185,18 +204,18 @@ class ProtocolConnectionFormsTest {
             scene.draw()
             scene.capture("rdp-default")
             assertEquals(3, scene.nodes().count { it.config.getOrNull(SemanticsActions.SetText) != null })
-            assertTrue(scene.button("Save computer").config.contains(SemanticsProperties.Disabled))
-            scene.input("Computer address", "  workstation.local  ")
-            scene.input("Username", "  alice  ")
-            scene.input("Password (optional)", " pass with spaces ")
-            scene.field("Password (optional)").config[SemanticsActions.OnImeAction].action!!.invoke()
+            assertTrue(scene.button(l10n(Res.string.rdp_save)).config.contains(SemanticsProperties.Disabled))
+            scene.input(l10n(Res.string.protocol_computer_address), "  workstation.local  ")
+            scene.input(l10n(Res.string.field_username), "  alice  ")
+            scene.input(l10n(Res.string.field_password_optional), " pass with spaces ")
+            scene.field(l10n(Res.string.field_password_optional)).config[SemanticsActions.OnImeAction].action!!.invoke()
             assertEquals(1, saved.size)
             assertEquals("workstation.local", saved.single().first.host)
             assertEquals("workstation.local", saved.single().first.name)
             assertEquals("alice", saved.single().first.username)
             assertEquals(3389, saved.single().first.port)
             assertEquals(" pass with spaces ", saved.single().second)
-            val button = scene.button("Save computer").boundsInRoot
+            val button = scene.button(l10n(Res.string.rdp_save)).boundsInRoot
             assertTrue(button.height >= 48f && button.right > 640f, "Save sits at the right of the dialog footer")
         } finally {
             scene.close()
@@ -215,16 +234,16 @@ class ProtocolConnectionFormsTest {
         }
         try {
             scene.draw()
-            scene.input("Computer address", "pc.local")
-            scene.input("Username", "alice")
-            scene.click("Connection options")
-            scene.input("Port", "0")
-            assertTrue(scene.button("Save computer").config.contains(SemanticsProperties.Disabled))
-            scene.input("Port", "3390")
-            scene.toggle("OpenSSH file access")
-            scene.input("SSH username", "files")
+            scene.input(l10n(Res.string.protocol_computer_address), "pc.local")
+            scene.input(l10n(Res.string.field_username), "alice")
+            scene.click(l10n(Res.string.protocol_options))
+            scene.input(l10n(Res.string.field_port), "0")
+            assertTrue(scene.button(l10n(Res.string.rdp_save)).config.contains(SemanticsProperties.Disabled))
+            scene.input(l10n(Res.string.field_port), "3390")
+            scene.toggle(l10n(Res.string.rdp_sftp_title))
+            scene.input(l10n(Res.string.protocol_ssh_username), "files")
             scene.capture("rdp-advanced")
-            scene.click("Save computer")
+            scene.click(l10n(Res.string.rdp_save))
             val machine = assertNotNull(saved)
             val tunnel = assertNotNull(machine.sshTunnel)
             assertEquals(3390, machine.port)
@@ -251,13 +270,13 @@ class ProtocolConnectionFormsTest {
         try {
             scene.draw()
             scene.capture("vnc-advanced")
-            scene.click("Update computer")
+            scene.click(l10n(Res.string.rdp_update))
             assertEquals(original, saved)
-            scene.input("Name", "Edited")
-            scene.toggle("Cancel")
+            scene.input(l10n(Res.string.field_name), "Edited")
+            scene.toggle(l10n(Res.string.cancel))
             assertEquals(0, dismissals)
-            assertTrue(scene.nodes().any { it.text("Discard changes?") })
-            scene.click("Discard")
+            assertTrue(scene.nodes().any { it.text(l10n(Res.string.protocol_discard_title)) })
+            scene.click(l10n(Res.string.protocol_discard))
             assertEquals(1, dismissals)
         } finally {
             scene.close()
@@ -271,12 +290,12 @@ class ProtocolConnectionFormsTest {
                 scene.draw()
                 scene.capture("vnc-default-${width}x$height")
                 assertEquals(1, scene.nodes().count { it.config.getOrNull(SemanticsActions.SetText) != null })
-                scene.click("Connection options")
+                scene.click(l10n(Res.string.protocol_options))
                 scene.capture("vnc-advanced-${width}x$height")
                 val close = scene.nodes().single {
-                    it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Cancel") == true
+                    it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(l10n(Res.string.cancel)) == true
                 }.touchBoundsInRoot
-                val save = scene.button("Save computer").boundsInRoot
+                val save = scene.button(l10n(Res.string.rdp_save)).boundsInRoot
                 assertTrue(close.height >= 44 && close.top >= 0 && close.bottom <= height)
                 assertTrue(
                     save.height >= 48 && save.top >= 0 && save.bottom <= height,

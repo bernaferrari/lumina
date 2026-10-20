@@ -9,6 +9,10 @@ import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.Density
 import com.lumina.engine.sunshine.SunshineInputEvent
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.session_arrow_right
+import com.lumina.ui.res.sui_key_ctrl
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import kotlin.test.*
 
@@ -27,7 +31,10 @@ class RemoteKeyHoldTest {
         try {
             draw()
             val arrow = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
-                .single { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Arrow right") == true }
+                .single {
+                    it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(l10n(Res.string.session_arrow_right)) ==
+                        true
+                }
             val point = arrow.boundsInRoot.center
             scene.sendPointerEvent(PointerEventType.Press, point, type = PointerType.Touch)
             val deadline = System.nanoTime() + 1_300_000_000L
@@ -48,7 +55,7 @@ class RemoteKeyHoldTest {
             draw()
             assertEquals(heldCount + 1, chords.size, "A following short tap must still send exactly once")
             val ctrl = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
-                .single { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Ctrl") == true }
+                .single { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(l10n(Res.string.sui_key_ctrl)) == true }
             ctrl.config[SemanticsActions.OnClick].action!!.invoke()
             draw()
             scene.sendPointerEvent(PointerEventType.Press, point, type = PointerType.Touch)

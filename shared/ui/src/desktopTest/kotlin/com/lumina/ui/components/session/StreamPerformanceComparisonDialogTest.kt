@@ -9,8 +9,17 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
 import com.lumina.ui.res.Res
+import com.lumina.ui.res.msg_gpu
 import com.lumina.ui.res.msg_restore_previous_mode
 import com.lumina.ui.res.msg_the_test_couldn_t_finish_try
+import com.lumina.ui.res.session_details
+import com.lumina.ui.res.session_mode_applied
+import com.lumina.ui.res.session_perf_mode_encoded
+import com.lumina.ui.res.session_testing_of
+import com.lumina.ui.res.ui_run_again_3e310b
+import com.lumina.ui.res.ui_use_selected_mode_61fe1f
+import com.lumina.ui.res.ui_video_encoded_93b8fe
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.text.uiText
 import com.lumina.ui.text.verbatim
 import com.lumina.ui.theme.LuminaTheme
@@ -63,19 +72,19 @@ class StreamPerformanceComparisonDialogTest {
         try {
             scene.draw()
             val text = scene.text()
-            assertTrue(text.contains("Video encoded"))
+            assertTrue(text.contains(l10n(Res.string.ui_video_encoded_93b8fe)))
             assertTrue(!text.contains("excludes audio, network overhead and retransmissions"))
             assertTrue(text.contains("8.00 ms"))
             val rates = scene.nodes().flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }
                 .count { it.text == "1.50 MB/s" }
             assertEquals(2, rates, "Different trial durations must normalize equal payload rates to equal displayed data")
-            scene.activate("Details")
+            scene.activate(l10n(Res.string.session_details))
             assertTrue(scene.text().contains("excludes audio, network overhead and retransmissions"))
             assertTrue(scene.text().contains("not click-to-screen delay"))
-            assertTrue(scene.text().contains("CPU: 5.00 s · 7.50 MB encoded"))
-            assertTrue(scene.text().contains("GPU: 6.00 s · 9.00 MB encoded"))
-            scene.activate("GPU")
-            scene.activate("Use selected mode")
+            assertTrue(scene.text().contains(l10n(Res.string.session_perf_mode_encoded, "CPU", "5.00", "7.50")))
+            assertTrue(scene.text().contains(l10n(Res.string.session_perf_mode_encoded, "GPU", "6.00", "9.00")))
+            scene.activate(l10n(Res.string.msg_gpu))
+            scene.activate(l10n(Res.string.ui_use_selected_mode_61fe1f))
             assertEquals("gpu", applied)
         } finally {
             scene.close()
@@ -104,9 +113,9 @@ class StreamPerformanceComparisonDialogTest {
         try {
             scene.draw()
             val text = scene.nodes().flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.joinToString { it.text }
-            assertTrue(text.contains("GPU mode applied."))
+            assertTrue(text.contains(l10n(Res.string.session_mode_applied, "GPU")))
             assertTrue(text.contains("1.30 MB/s"))
-            scene.activate("Run again")
+            scene.activate(l10n(Res.string.ui_run_again_3e310b))
             assertEquals(1, starts)
             assertEquals(0, applications)
         } finally {
@@ -133,10 +142,10 @@ class StreamPerformanceComparisonDialogTest {
         }
         try {
             scene.draw()
-            assertTrue(scene.text().contains("The test couldn’t finish. Try again."))
+            assertTrue(scene.text().contains(l10n(Res.string.msg_the_test_couldn_t_finish_try)))
             assertTrue(!scene.text().contains("5000"))
-            assertTrue(!scene.text().contains("Use selected mode"))
-            scene.activate("Details")
+            assertTrue(!scene.text().contains(l10n(Res.string.ui_use_selected_mode_61fe1f)))
+            scene.activate(l10n(Res.string.session_details))
             assertTrue(scene.text().contains("Timed out waiting for 5000 ms"))
         } finally {
             scene.close()
@@ -163,10 +172,10 @@ class StreamPerformanceComparisonDialogTest {
         }
         try {
             scene.draw()
-            assertTrue(scene.text().contains("Testing GPU · 2 of 2"))
+            assertTrue(scene.text().contains(l10n(Res.string.session_testing_of, "GPU", "2", "2")))
             val progress = scene.nodes().mapNotNull { it.config.getOrNull(SemanticsProperties.ProgressBarRangeInfo) }.single()
             assertEquals(.5f, progress.current)
-            assertTrue(!scene.text().contains("Use selected mode"))
+            assertTrue(!scene.text().contains(l10n(Res.string.ui_use_selected_mode_61fe1f)))
         } finally {
             scene.close()
         }

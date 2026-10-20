@@ -23,6 +23,14 @@ import androidx.compose.ui.unit.dp
 import com.lumina.domain.model.CompanionDeckLayout
 import com.lumina.domain.model.CompanionFavorite
 import com.lumina.engine.protocol.*
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.companion_deck_layout_content_description
+import com.lumina.ui.res.menu_open_item
+import com.lumina.ui.res.session_omarchy_menu
+import com.lumina.ui.res.session_previous_workspace
+import com.lumina.ui.res.ui_pinned_f93121
+import com.lumina.ui.res.ui_run_on_the_computer_in_one_tap_9bb48c
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import com.lumina.ui.theme.omarchyWebsiteThemes
 import kotlinx.coroutines.runBlocking
@@ -196,11 +204,14 @@ class CompanionDeckLayoutTest {
             }
             try {
                 scene.draw("initial-$width")
-                scene.nodes().single { it.hasLabel("Omarchy menu") && it.config.getOrNull(SemanticsActions.OnClick) != null }
+                scene.nodes().single {
+                    it.hasLabel(l10n(Res.string.session_omarchy_menu)) &&
+                        it.config.getOrNull(SemanticsActions.OnClick) != null
+                }
                     .config[SemanticsActions.OnClick].action!!.invoke()
                 scene.draw("menu-$width")
                 val tab = scene.nodes().single {
-                    it.hasLabel("Pinned") &&
+                    it.hasLabel(l10n(Res.string.ui_pinned_f93121)) &&
                         it.config.getOrNull(SemanticsActions.OnClick) != null
                 }
                 assertTrue(tab.config[SemanticsActions.OnClick].action!!.invoke())
@@ -250,9 +261,9 @@ class CompanionDeckLayoutTest {
         }
         try {
             settle()
-            button("Omarchy menu").config[SemanticsActions.OnClick].action!!.invoke()
+            button(l10n(Res.string.session_omarchy_menu)).config[SemanticsActions.OnClick].action!!.invoke()
             settle()
-            button("Pinned").config[SemanticsActions.OnClick].action!!.invoke()
+            button(l10n(Res.string.ui_pinned_f93121)).config[SemanticsActions.OnClick].action!!.invoke()
             settle()
             val scroller = scene.nodes().single {
                 it.config.getOrNull(SemanticsProperties.VerticalScrollAxisRange) != null &&
@@ -267,7 +278,7 @@ class CompanionDeckLayoutTest {
             val consumed = runBlocking(clock) { scroller.config[SemanticsActions.ScrollByOffset](Offset(0f, 420f)) }
             assertTrue(consumed.y > 0f, "Larger text must remain scrollable rather than shrinking its targets")
             settle()
-            val last = button("Open theme menu")
+            val last = button(l10n(Res.string.menu_open_item, "theme menu"))
             assertTrue(
                 last.boundsInRoot.width >= 48f && last.boundsInRoot.height >= 48f,
                 "A scrolled control keeps its complete hit target",
@@ -306,12 +317,12 @@ class CompanionDeckLayoutTest {
             }
             try {
                 settle()
-                button("Omarchy menu").config[SemanticsActions.OnClick].action!!.invoke()
+                button(l10n(Res.string.session_omarchy_menu)).config[SemanticsActions.OnClick].action!!.invoke()
                 settle()
-                button("Pinned").config[SemanticsActions.OnClick].action!!.invoke()
+                button(l10n(Res.string.ui_pinned_f93121)).config[SemanticsActions.OnClick].action!!.invoke()
                 settle()
-                val title = scene.nodes().single { it.hasLabel("Run on the computer in one tap.") }.boundsInRoot
-                val tabs = button("Pinned").boundsInRoot
+                val title = scene.nodes().single { it.hasLabel(l10n(Res.string.ui_run_on_the_computer_in_one_tap_9bb48c)) }.boundsInRoot
+                val tabs = button(l10n(Res.string.ui_pinned_f93121)).boundsInRoot
                 assertTrue(title.top - tabs.bottom in 0f..32f, "The deck header must follow its tab without an empty feedback gap")
                 val scroller = scene.nodes().single {
                     it.config.getOrNull(SemanticsProperties.VerticalScrollAxisRange) != null &&
@@ -326,7 +337,7 @@ class CompanionDeckLayoutTest {
                 val consumed = runBlocking(clock) { scroller.config[SemanticsActions.ScrollByOffset](Offset(0f, 420f)) }
                 if (height == 312) assertTrue(consumed.y > 0f, "A short window must allow access to the seventh control")
                 settle()
-                val last = button("Open theme menu")
+                val last = button(l10n(Res.string.menu_open_item, "theme menu"))
                 val scrollBounds = scroller.boundsInRoot
                 assertTrue(
                     last.boundsInRoot.width >= 48f && last.boundsInRoot.height >= 48f,
@@ -366,10 +377,16 @@ class CompanionDeckLayoutTest {
         try {
             scene.constraints = Constraints.fixed(390, 844)
             scene.draw("editor-portrait")
-            val row = scene.nodes().single { it.hasLabel("Previous workspace") && it.config.getOrNull(SemanticsActions.OnClick) != null }
+            val row = scene.nodes().single {
+                it.hasLabel(l10n(Res.string.session_previous_workspace)) &&
+                    it.config.getOrNull(SemanticsActions.OnClick) != null
+            }
             assertTrue(row.config[SemanticsActions.OnClick].action!!.invoke())
             val threeColumnChoice = scene.nodes().single {
-                it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Deck layout 3 columns") == true
+                it.config.getOrNull(
+                    SemanticsProperties.ContentDescription,
+                )?.contains(l10n(Res.string.companion_deck_layout_content_description, "3 columns")) ==
+                    true
             }
             assertEquals(Role.RadioButton, threeColumnChoice.config[SemanticsProperties.Role])
             assertTrue(threeColumnChoice.config[SemanticsActions.OnClick].action!!.invoke())
@@ -381,7 +398,7 @@ class CompanionDeckLayoutTest {
             assertEquals(
                 ToggleableState.On,
                 scene.nodes().single {
-                    it.hasLabel("Previous workspace")
+                    it.hasLabel(l10n(Res.string.session_previous_workspace))
                 }.config[SemanticsProperties.ToggleableState],
             )
             scene.constraints = Constraints.fixed(640, 180)

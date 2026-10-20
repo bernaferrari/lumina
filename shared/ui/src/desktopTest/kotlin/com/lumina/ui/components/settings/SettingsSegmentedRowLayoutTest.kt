@@ -16,6 +16,10 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.ui_frame_rate_68e19e
+import com.lumina.ui.res.ui_frames_per_second_auto_adjusts_up_to_60_2fc13b
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import com.lumina.ui.viewmodel.HomeSettingsState
 import kotlin.test.Test
@@ -42,8 +46,8 @@ class SettingsSegmentedRowLayoutTest {
         }
         try {
             scene.draw()
-            val title = scene.text("Frame rate")
-            val help = scene.text("Frames per second. Auto adjusts up to 60.")
+            val title = scene.text(l10n(Res.string.ui_frame_rate_68e19e))
+            val help = scene.text(l10n(Res.string.ui_frames_per_second_auto_adjusts_up_to_60_2fc13b))
             assertEquals(1, title.layout().lineCount, "Frame rate must not split in a wide settings dialog")
             assertTrue(help.layout().lineCount <= 2, "The help must not become a narrow column: ${help.boundsInRoot}")
             assertTrue(help.boundsInRoot.width >= 240f, "The choices must reserve room for explanatory text")
@@ -74,7 +78,7 @@ class SettingsSegmentedRowLayoutTest {
             }
             try {
                 scene.draw()
-                assertEquals(1, scene.text("Frame rate").layout().lineCount)
+                assertEquals(1, scene.text(l10n(Res.string.ui_frame_rate_68e19e)).layout().lineCount)
                 for ((value, label) in options) {
                     val choice = scene.nodes().single {
                         it.config.getOrNull(SemanticsProperties.Role) == androidx.compose.ui.semantics.Role.RadioButton &&

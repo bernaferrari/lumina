@@ -24,8 +24,20 @@ import com.lumina.engine.protocol.FileTransferProgress
 import com.lumina.engine.protocol.FileTransferState
 import com.lumina.engine.protocol.TransferDirection
 import com.lumina.ui.res.Res
+import com.lumina.ui.res.cancel
+import com.lumina.ui.res.file_transfer_retry_saving
+import com.lumina.ui.res.msg_complete
 import com.lumina.ui.res.msg_couldn_t_save_try_saving_again
+import com.lumina.ui.res.msg_finishing
 import com.lumina.ui.res.msg_finishing_download
+import com.lumina.ui.res.msg_stopping
+import com.lumina.ui.res.session_preparing
+import com.lumina.ui.res.session_save_file
+import com.lumina.ui.res.session_try_again
+import com.lumina.ui.res.ui_dismiss_transfer_dd5203
+import com.lumina.ui.res.ui_file_transfers_d65ed3
+import com.lumina.ui.res.ui_open_received_folder_f23ca5
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.text.isText
 import com.lumina.ui.theme.LuminaTheme
 import com.lumina.ui.viewmodel.SessionConnectionState
@@ -125,7 +137,10 @@ class SessionFileTransfersTest {
         }
         fun descendants(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::descendants)
         fun dialogNodes() = scene.semanticsOwners.map { descendants(it.rootSemanticsNode) }.single { nodes ->
-            nodes.any { node -> node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == "File transfers" } == true }
+            nodes.any { node ->
+                node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == l10n(Res.string.ui_file_transfers_d65ed3) } ==
+                    true
+            }
         }
         try {
             draw()
@@ -133,7 +148,7 @@ class SessionFileTransfersTest {
             val retry = nodes.single { node ->
                 node.config.getOrNull(SemanticsActions.OnClick) != null &&
                     descendants(node).any { child ->
-                        child.config.getOrNull(SemanticsProperties.Text)?.any { it.text == "Retry saving" } ==
+                        child.config.getOrNull(SemanticsProperties.Text)?.any { it.text == l10n(Res.string.file_transfer_retry_saving) } ==
                             true
                     }
             }
@@ -165,7 +180,7 @@ class SessionFileTransfersTest {
             )
             assertFalse(
                 dialogNodes().any { node ->
-                    node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == "Retry saving" } ==
+                    node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == l10n(Res.string.file_transfer_retry_saving) } ==
                         true
                 },
             )
@@ -182,9 +197,9 @@ class SessionFileTransfersTest {
             receivedFileToken = "received-0000000000000001",
         ),
     ) {
-        tap(button("Save file…"))
+        tap(button(l10n(Res.string.session_save_file)))
         assertEquals(listOf("received-0000000000000001"), exportedTokens)
-        val preparing = button("Preparing…")
+        val preparing = button(l10n(Res.string.session_preparing))
         assertTrue(preparing.config.contains(SemanticsProperties.Disabled))
         tap(preparing)
         assertEquals(1, exportedTokens.size)
@@ -219,8 +234,8 @@ class SessionFileTransfersTest {
                 ),
             )
         draw()
-        assertFalse(button("Save file…").config.contains(SemanticsProperties.Disabled))
-        tap(button("Save file…"))
+        assertFalse(button(l10n(Res.string.session_save_file)).config.contains(SemanticsProperties.Disabled))
+        tap(button(l10n(Res.string.session_save_file)))
         assertEquals(listOf("received-0000000000000001"), exportedTokens)
         exportSupported = false
         draw()
@@ -232,7 +247,7 @@ class SessionFileTransfersTest {
     fun completedDownloadRevealsReceivedFolderWithoutOpeningIndividualFilename() = fixture(
         active().copy(direction = TransferDirection.DOWNLOAD, state = FileTransferState.Completed, fileName = "../../foreign.sh"),
     ) {
-        tap(button("Open received folder"))
+        tap(button(l10n(Res.string.ui_open_received_folder_f23ca5)))
         assertEquals(1, receivedFolderReveals)
         assertTrue(dismissals.isEmpty())
         assertEquals(FileTransferState.Completed, state.transfers.fileTransfers.single().state)
@@ -273,14 +288,14 @@ class SessionFileTransfersTest {
 
     @Test
     fun cancelRequestsOwnedTransferOnceAndDisablesWhileStopping() = fixture(active(canCancel = true)) {
-        tap(button("Cancel"))
+        tap(button(l10n(Res.string.cancel)))
         assertEquals(listOf("transfer-1"), cancellations)
         assertEquals(FileTransferState.Cancelling, state.transfers.fileTransfers.single().state)
-        val stopping = button("Cancel")
+        val stopping = button(l10n(Res.string.cancel))
         assertTrue(stopping.config.contains(SemanticsProperties.Disabled))
         tap(stopping)
         assertEquals(listOf("transfer-1"), cancellations, "Disabled cancellation must not send another request")
-        assertTrue(texts().any { it == "Stopping notes.txt…" })
+        assertTrue(texts().any { it == l10n(Res.string.msg_stopping, "notes.txt") })
         assertTrue(dismissButtons().isEmpty(), "Pending cancellation must remain visible until a terminal result")
     }
 
@@ -295,7 +310,7 @@ class SessionFileTransfersTest {
 
     @Test
     fun failedUploadRetryOpensPickerWithoutDismissingOrClaimingCompletion() = fixture(failed(TransferDirection.UPLOAD)) {
-        tap(button("Try again"))
+        tap(button(l10n(Res.string.session_try_again)))
         assertEquals(1, uploadRetries)
         assertEquals(0, downloadRetries)
         assertEquals(FileTransferState.Failed, state.transfers.fileTransfers.single().state)
@@ -308,7 +323,7 @@ class SessionFileTransfersTest {
     fun interruptedDownloadRetryOpensRemoteFinder() = fixture(
         failed(TransferDirection.DOWNLOAD).copy(state = FileTransferState.Interrupted, error = FileTransferFailure.Disconnected),
     ) {
-        tap(button("Try again"))
+        tap(button(l10n(Res.string.session_try_again)))
         assertEquals(0, uploadRetries)
         assertEquals(1, downloadRetries)
         assertEquals(FileTransferState.Interrupted, state.transfers.fileTransfers.single().state)
@@ -344,7 +359,7 @@ class SessionFileTransfersTest {
             ),
         )
         draw()
-        assertTrue("Finishing notes.txt…" in texts())
+        assertTrue(l10n(Res.string.msg_finishing, "notes.txt") in texts())
         assertTrue(dismissButtons().isEmpty())
         state = state.copy(
             transfers = state.transfers.copy(
@@ -352,7 +367,7 @@ class SessionFileTransfersTest {
             ),
         )
         draw()
-        assertTrue("notes.txt · Complete" in texts())
+        assertTrue(l10n(Res.string.msg_complete, "notes.txt") in texts())
         tap(dismissButtons().single())
         assertEquals(listOf("transfer-1"), dismissals)
         assertTrue(state.transfers.fileTransfers.isEmpty())
@@ -376,7 +391,7 @@ class SessionFileTransfersTest {
         tap(dismissButtons.maxBy { it.boundsInRoot.center.y })
         assertEquals(listOf("failed-file"), dismissals)
         assertEquals(listOf("completed-file"), state.transfers.fileTransfers.map { it.transferId })
-        assertTrue("complete.txt · Complete" in texts())
+        assertTrue(l10n(Res.string.msg_complete, "complete.txt") in texts())
     }
 
     @Test
@@ -389,7 +404,7 @@ class SessionFileTransfersTest {
             fontScale = 1.5f,
         ) {
             assertTrue(texts().any { filename in it }, "Ellipsis must retain the complete accessible status")
-            val retry = button("Try again")
+            val retry = button(l10n(Res.string.session_try_again))
             val dismiss = dismissButtons().single()
             for (action in listOf(retry, dismiss)) {
                 val bounds = action.boundsInRoot
@@ -532,7 +547,10 @@ class SessionFileTransfersTest {
 
         fun dismissButtons() = nodes().filter { node ->
             node.config.getOrNull(SemanticsActions.OnClick) != null &&
-                descendants(node).any { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Dismiss transfer") == true }
+                descendants(node).any {
+                    it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(l10n(Res.string.ui_dismiss_transfer_dd5203)) ==
+                        true
+                }
         }
     }
 }

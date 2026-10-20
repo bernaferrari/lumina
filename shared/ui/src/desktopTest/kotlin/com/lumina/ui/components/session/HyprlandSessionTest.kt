@@ -19,6 +19,10 @@ import com.lumina.engine.protocol.DesktopCompanionShortcut
 import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.engine.protocol.DesktopCompanionWindow
 import com.lumina.engine.protocol.DesktopCompanionWorkspace
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.session_back_to_the_computer_s_screen
+import com.lumina.ui.res.sui_palette_screen_on_title
+import com.lumina.ui.testing.l10n
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -171,8 +175,14 @@ class DeviceScreenTest {
         assertEquals(DesktopCompanionAction("app_mode", "0x1 1170x2532@3"), appModeAction(base, "0x1", "1170x2532@3"))
         val withScreen = base.copy(virtualDisplay = com.lumina.engine.protocol.DesktopCompanionVirtualDisplay("LUMINA-1", 1170, 2532, 300))
         assertEquals(DesktopCompanionAction("app_mode", "0x1"), appModeAction(withScreen, "0x1", "1170x2532@3"))
-        assertEquals("Back to the computer’s screen", paletteEntries(withScreen, virtualDisplayLab = true).first().title)
-        assertEquals("Make a screen for this device", paletteEntries(base, "1170x2532@3", virtualDisplayLab = true).first().title)
+        assertEquals(
+            l10n(Res.string.session_back_to_the_computer_s_screen),
+            paletteEntries(withScreen, virtualDisplayLab = true).first().title,
+        )
+        assertEquals(
+            l10n(Res.string.sui_palette_screen_on_title),
+            paletteEntries(base, "1170x2532@3", virtualDisplayLab = true).first().title,
+        )
     }
 
     @Test fun virtualOutputEntriesAreHiddenUnlessTheLabFlagIsOn() {

@@ -26,6 +26,12 @@ import com.lumina.engine.protocol.DesktopCompanionAction
 import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.engine.protocol.DesktopCompanionWindow
 import com.lumina.engine.protocol.DesktopCompanionWorkspace
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.menu_open_item
+import com.lumina.ui.res.session_move_here
+import com.lumina.ui.res.session_workspace
+import com.lumina.ui.res.sui_arrange_release_to_move
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import com.lumina.ui.theme.omarchyWebsiteTheme
 import java.io.File
@@ -184,8 +190,8 @@ class WindowArrangeTest {
         val scene = panel({ snapshot }, actions)
         try {
             scene.shot("panel")
-            val row = scene.named("Open Project terminal").boundsInRoot
-            val web = scene.named("Workspace 2, Web").boundsInRoot
+            val row = scene.named(l10n(Res.string.menu_open_item, "Project terminal")).boundsInRoot
+            val web = scene.named(l10n(Res.string.session_workspace, "2, Web")).boundsInRoot
             fun pointer(type: PointerEventType, at: Offset) {
                 scene.sendPointerEvent(type, at, type = PointerType.Mouse)
                 scene.frame()
@@ -193,14 +199,17 @@ class WindowArrangeTest {
             pointer(PointerEventType.Press, row.center)
             for (step in 1..12) pointer(PointerEventType.Move, row.center + (web.center - row.center) * (step / 12f))
             scene.shot("drag-over-workspace")
-            assertTrue("Release to move to 2 · Web" in scene.texts(), "The status line says what release will do")
-            assertTrue("Move here" in scene.texts(), "The target workspace says it will take the window")
+            assertTrue(
+                l10n(Res.string.sui_arrange_release_to_move, "2 · Web") in scene.texts(),
+                "The status line says what release will do",
+            )
+            assertTrue(l10n(Res.string.session_move_here) in scene.texts(), "The target workspace says it will take the window")
             pointer(PointerEventType.Release, web.center)
             scene.shot("drag-released-pending")
             assertEquals("0xb@2", actions.single().target)
             assertEquals(COMPANION_MOVE_WINDOW_CAPABILITY, actions.single().type)
             assertEquals(1L, actions.single().generation)
-            val movedRow = scene.named("Open Project terminal").boundsInRoot
+            val movedRow = scene.named(l10n(Res.string.menu_open_item, "Project terminal")).boundsInRoot
             assertTrue(movedRow.top > web.top, "The row is shown under its new workspace before the host answers")
 
             snapshot =
@@ -217,7 +226,7 @@ class WindowArrangeTest {
         val scene = panel({ arrangeFixture() }, actions)
         try {
             scene.frame()
-            val row = scene.named("Open Today").boundsInRoot
+            val row = scene.named(l10n(Res.string.menu_open_item, "Today")).boundsInRoot
             scene.sendPointerEvent(PointerEventType.Press, row.center, type = PointerType.Mouse)
             scene.sendPointerEvent(PointerEventType.Move, row.center + Offset(0f, 40f), type = PointerType.Mouse)
             scene.sendPointerEvent(PointerEventType.Move, Offset(row.center.x, 810f), type = PointerType.Mouse)
@@ -235,7 +244,7 @@ class WindowArrangeTest {
         val scene = panel({ arrangeFixture() }, actions)
         try {
             scene.frame()
-            scene.named("Open camera.rs").config[SemanticsActions.RequestFocus].action!!.invoke()
+            scene.named(l10n(Res.string.menu_open_item, "camera.rs")).config[SemanticsActions.RequestFocus].action!!.invoke()
             scene.frame()
             scene.shot("keyboard-focused")
             scene.key(Key.Spacebar)
@@ -246,7 +255,7 @@ class WindowArrangeTest {
             assertEquals("0xa@0xb@after", actions.single().target)
             assertEquals(COMPANION_REORDER_WINDOW_CAPABILITY, actions.single().type)
 
-            scene.named("Open Today").config[SemanticsActions.RequestFocus].action!!.invoke()
+            scene.named(l10n(Res.string.menu_open_item, "Today")).config[SemanticsActions.RequestFocus].action!!.invoke()
             scene.frame()
             scene.key(Key.Three)
             assertEquals("0xc@3", actions.last().target)

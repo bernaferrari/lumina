@@ -72,6 +72,27 @@ import com.lumina.ui.platform.ReceivedFileExportOutcome
 import com.lumina.ui.platform.ReceivedFilesHistory
 import com.lumina.ui.platform.exportReceivedFileSnapshot
 import com.lumina.ui.preview.HostPreviewStore
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.cancel
+import com.lumina.ui.res.common_disconnect
+import com.lumina.ui.res.msg_cancelled
+import com.lumina.ui.res.msg_complete
+import com.lumina.ui.res.pio_file_saved
+import com.lumina.ui.res.session_save_file
+import com.lumina.ui.res.ui_browse_remote_files_91539c
+import com.lumina.ui.res.ui_capture_share_3da814
+import com.lumina.ui.res.ui_dismiss_transfer_dd5203
+import com.lumina.ui.res.ui_file_transfers_d65ed3
+import com.lumina.ui.res.ui_message_text_is_hidden_for_this_computer_c11476
+import com.lumina.ui.res.ui_no_received_files_260dc5
+import com.lumina.ui.res.ui_notifications_753a22
+import com.lumina.ui.res.ui_received_files_0d5314
+import com.lumina.ui.res.ui_remote_desktop_video_3d41ec
+import com.lumina.ui.res.ui_remove_from_history_5c3f6c
+import com.lumina.ui.res.ui_send_file_b6c178
+import com.lumina.ui.res.ui_send_image_b6efd3
+import com.lumina.ui.res.ux_more
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.text.verbatim
 import com.lumina.ui.theme.LuminaTheme
 import com.lumina.ui.viewmodel.SessionUiState
@@ -126,26 +147,26 @@ class SessionScreenFileTransferIntegrationTest {
                 // The real current-owner observer registers an independently validated local receipt.
                 // Native EOF authority has separate live/Rust gates; this test exercises actual route retirement.
                 fixture.await { fixture.history.entries.value.singleOrNull()?.token == fixture.authorizedToken }
-                fixture.tap(fixture.buttonNamed("More"))
-                fixture.tap(fixture.buttonText("Disconnect"))
+                fixture.tap(fixture.buttonNamed(l10n(Res.string.ux_more)))
+                fixture.tap(fixture.buttonText(l10n(Res.string.common_disconnect)))
                 fixture.await { fixture.vm.container.stateFlow.value.connection.connectionStatus == ConnectionStatus.DISCONNECTED }
                 fixture.awaitNoTransientLayers()
                 fixture.await { fixture.buttonsNamed("Received files").size == 1 }
                 fixture.await { fixture.videoBoundsOrEmpty().isEmpty() }
                 assertEquals(1, fixture.history.entries.value.size)
                 assertTrue(fixture.videoBoundsOrEmpty().isEmpty(), "The session route and its video have actually left the NavHost")
-                fixture.tap(fixture.buttonNamed("Received files"))
+                fixture.tap(fixture.buttonNamed(l10n(Res.string.ui_received_files_0d5314)))
                 assertTrue("Local résumé.txt" in fixture.texts())
                 fixture.saveHistoryScreenshot()
                 assertTrue(fixture.buttonsText("Save file…").single().config.getOrNull(SemanticsProperties.Disabled) == null)
-                fixture.tap(fixture.buttonText("Save file…"))
+                fixture.tap(fixture.buttonText(l10n(Res.string.session_save_file)))
                 fixture.await { fixture.exportedBytes.size == 1 && fixture.history.exportingTokens.value.isEmpty() }
                 assertContentEquals(fixture.expectedBytes, fixture.exportedBytes.single())
                 fixture.assertReadersClosedExactlyOnce()
-                fixture.await { "File saved." in fixture.texts() }
-                fixture.tap(fixture.buttonNamed("Remove from history"))
+                fixture.await { l10n(Res.string.pio_file_saved) in fixture.texts() }
+                fixture.tap(fixture.buttonNamed(l10n(Res.string.ui_remove_from_history_5c3f6c)))
                 fixture.await { fixture.history.entries.value.isEmpty() && fixture.forgottenTokens.contains(fixture.authorizedToken) }
-                assertTrue("No received files" in fixture.texts())
+                assertTrue(l10n(Res.string.ui_no_received_files_260dc5) in fixture.texts())
                 fixture.escape()
                 assertTrue(fixture.buttonsNamed("Received files").isEmpty(), "An empty local history adds no permanent Home control")
                 assertTrue(fixture.engine.inputs.isEmpty(), "Home file actions do not reach the disconnected engine")
@@ -166,7 +187,7 @@ class SessionScreenFileTransferIntegrationTest {
                     // This companion fixture has no Sunshine stream. Do not invent a live video surface.
                     null
                 }
-                fixture.tap(fixture.buttonNamed("File transfers"))
+                fixture.tap(fixture.buttonNamed(l10n(Res.string.ui_file_transfers_d65ed3)))
                 fixture.awaitTransferDialog()
                 fixture.tap(fixture.transferButtonText("Cancel"))
                 fixture.await {
@@ -181,8 +202,8 @@ class SessionScreenFileTransferIntegrationTest {
                 }
                 fixture.engine.cancelGate.complete(Unit)
                 fixture.await { fixture.vm.container.stateFlow.value.transfers.fileTransfers.single().state == FileTransferState.Cancelled }
-                assertTrue(fixture.texts().any { it == "notes.txt · Cancelled" })
-                fixture.tap(fixture.buttonNamed("Dismiss transfer"))
+                assertTrue(fixture.texts().any { it == l10n(Res.string.msg_cancelled, "notes.txt") })
+                fixture.tap(fixture.buttonNamed(l10n(Res.string.ui_dismiss_transfer_dd5203)))
                 fixture.await { fixture.vm.container.stateFlow.value.transfers.fileTransfers.isEmpty() }
                 // StateFlow publication and the screen's next rendered frame are separate.
                 fixture.await { fixture.buttonsNamed("File transfers").isEmpty() }
@@ -218,9 +239,9 @@ class SessionScreenFileTransferIntegrationTest {
                         ),
                     )
                 }
-                fixture.tap(fixture.buttonNamed("File transfers"))
+                fixture.tap(fixture.buttonNamed(l10n(Res.string.ui_file_transfers_d65ed3)))
                 fixture.awaitTransferDialog()
-                assertTrue("notes.txt · Complete" in fixture.texts())
+                assertTrue(l10n(Res.string.msg_complete, "notes.txt") in fixture.texts())
                 assertTrue(fixture.transferButtonsText("Try again").isEmpty())
                 assertEquals(
                     "received-fixture-local-token",
@@ -228,9 +249,9 @@ class SessionScreenFileTransferIntegrationTest {
                 )
                 fixture.escape()
             }
-            fixture.tap(fixture.buttonNamed("File transfers"))
+            fixture.tap(fixture.buttonNamed(l10n(Res.string.ui_file_transfers_d65ed3)))
             fixture.awaitTransferDialog()
-            fixture.tap(fixture.buttonNamed("Dismiss transfer"))
+            fixture.tap(fixture.buttonNamed(l10n(Res.string.ui_dismiss_transfer_dd5203)))
             fixture.await { fixture.vm.container.stateFlow.value.transfers.fileTransfers.isEmpty() }
             assertTrue(fixture.buttonsNamed("File transfers").isEmpty(), "An empty history must leave no reserved panel")
         }
@@ -242,12 +263,12 @@ class SessionScreenFileTransferIntegrationTest {
             fixture.publish(active().copy(state = FileTransferState.Failed, error = FileTransferFailure.TimedOut))
             fixture.openFileMenu()
             assertFalse(
-                fixture.buttonText("Send image…").config.contains(SemanticsProperties.Disabled),
+                fixture.buttonText(l10n(Res.string.ui_send_image_b6efd3)).config.contains(SemanticsProperties.Disabled),
                 "Image upload uses file authority, not semantic companion support",
             )
-            assertFalse(fixture.buttonText("Send file…").config.contains(SemanticsProperties.Disabled))
-            assertFalse(fixture.buttonText("Browse remote files").config.contains(SemanticsProperties.Disabled))
-            fixture.tap(fixture.buttonText("Browse remote files"))
+            assertFalse(fixture.buttonText(l10n(Res.string.ui_send_file_b6c178)).config.contains(SemanticsProperties.Disabled))
+            assertFalse(fixture.buttonText(l10n(Res.string.ui_browse_remote_files_91539c)).config.contains(SemanticsProperties.Disabled))
+            fixture.tap(fixture.buttonText(l10n(Res.string.ui_browse_remote_files_91539c)))
             fixture.await { fixture.vm.container.stateFlow.value.transfers.finderVisible && fixture.engine.directoryCalls.isNotEmpty() }
             runBlocking { fixture.vm.closeRemoteFinder().join() }
             fixture.awaitNoTransientLayers()
@@ -264,10 +285,10 @@ class SessionScreenFileTransferIntegrationTest {
                     )
                 }
                 fixture.openFileMenu()
-                assertTrue(fixture.buttonText("Send image…").config.contains(SemanticsProperties.Disabled))
-                assertTrue(fixture.buttonText("Send file…").config.contains(SemanticsProperties.Disabled))
-                assertTrue(fixture.buttonText("Browse remote files").config.contains(SemanticsProperties.Disabled))
-                val history = fixture.buttonText("File transfers")
+                assertTrue(fixture.buttonText(l10n(Res.string.ui_send_image_b6efd3)).config.contains(SemanticsProperties.Disabled))
+                assertTrue(fixture.buttonText(l10n(Res.string.ui_send_file_b6c178)).config.contains(SemanticsProperties.Disabled))
+                assertTrue(fixture.buttonText(l10n(Res.string.ui_browse_remote_files_91539c)).config.contains(SemanticsProperties.Disabled))
+                val history = fixture.buttonText(l10n(Res.string.ui_file_transfers_d65ed3))
                 assertFalse(history.config.contains(SemanticsProperties.Disabled), "Local history is not a remote file operation")
                 fixture.tap(history)
                 fixture.awaitTransferDialog()
@@ -298,18 +319,18 @@ class SessionScreenFileTransferIntegrationTest {
             fixture.publish(active())
             fixture.awaitNativePicture()
             val videoBefore = fixture.videoBounds()
-            val collapsedSummary = fixture.buttonNamed("File transfers").boundsInRoot
-            val indicator = fixture.buttonNamed("Notifications")
+            val collapsedSummary = fixture.buttonNamed(l10n(Res.string.ui_file_transfers_d65ed3)).boundsInRoot
+            val indicator = fixture.buttonNamed(l10n(Res.string.ui_notifications_753a22))
             assertFalse(
                 collapsedSummary.overlaps(indicator.boundsInRoot),
                 "The notification header and transfer status need distinct hit areas",
             )
             fixture.tap(indicator)
             repeat(6) { fixture.draw() }
-            assertTrue("Message text is hidden for this computer." in fixture.texts())
+            assertTrue(l10n(Res.string.ui_message_text_is_hidden_for_this_computer_c11476) in fixture.texts())
             val bannerRowBottom = fixture.textBounds("Pop up new ones").maxOf { it.bottom }
-            assertTrue(fixture.buttonNamed("File transfers").boundsInRoot.top >= bannerRowBottom)
-            fixture.tap(fixture.buttonNamed("File transfers"))
+            assertTrue(fixture.buttonNamed(l10n(Res.string.ui_file_transfers_d65ed3)).boundsInRoot.top >= bannerRowBottom)
+            fixture.tap(fixture.buttonNamed(l10n(Res.string.ui_file_transfers_d65ed3)))
             fixture.awaitTransferDialog()
             assertTrue(
                 fixture.transferButtonsText("Cancel").isNotEmpty(),
@@ -318,9 +339,9 @@ class SessionScreenFileTransferIntegrationTest {
             assertEquals(videoBefore, fixture.videoBounds())
             assertTrue(fixture.engine.inputs.isEmpty(), "Local status and dialog clicks must not reach the remote desktop")
             fixture.escape()
-            fixture.tap(fixture.buttonNamed("Notifications"))
+            fixture.tap(fixture.buttonNamed(l10n(Res.string.ui_notifications_753a22)))
             repeat(6) { fixture.draw() }
-            assertEquals(collapsedSummary, fixture.buttonNamed("File transfers").boundsInRoot)
+            assertEquals(collapsedSummary, fixture.buttonNamed(l10n(Res.string.ui_file_transfers_d65ed3)).boundsInRoot)
         }
     }
 
@@ -555,8 +576,14 @@ class SessionScreenFileTransferIntegrationTest {
         private fun transferDialogNodes(): List<SemanticsNode> = scene.semanticsOwners
             .map { descendants(it.rootSemanticsNode) }
             .singleOrNull { owner ->
-                owner.any { it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == "File transfers" } == true } &&
-                    owner.any { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Cancel") == true }
+                owner.any {
+                    it.config.getOrNull(SemanticsProperties.Text)?.any { text ->
+                        text.text ==
+                            l10n(Res.string.ui_file_transfers_d65ed3)
+                    } ==
+                        true
+                } &&
+                    owner.any { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(l10n(Res.string.cancel)) == true }
             }.orEmpty()
         fun awaitTransferDialog() = await { transferDialogNodes().isNotEmpty() }
         fun transferButtonsText(label: String) = transferDialogNodes().filter { node ->
@@ -573,17 +600,20 @@ class SessionScreenFileTransferIntegrationTest {
         fun awaitNativePicture() = await {
             vm.frameFlow.value != null &&
                 nodes().any {
-                    it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Remote desktop video") == true
+                    it.config.getOrNull(
+                        SemanticsProperties.ContentDescription,
+                    )?.contains(l10n(Res.string.ui_remote_desktop_video_3d41ec)) ==
+                        true
                 }
         }
         fun textBounds(label: String): List<Rect> = nodes().filter {
             it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == label } == true
         }.map { it.boundsInRoot }
         fun videoBounds(): List<Rect> = nodes().filter {
-            it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Remote desktop video") == true
+            it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(l10n(Res.string.ui_remote_desktop_video_3d41ec)) == true
         }.map { it.boundsInRoot }.also { assertTrue(it.isNotEmpty(), "The real screen must mount video") }
         fun videoBoundsOrEmpty(): List<Rect> = nodes().filter {
-            it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Remote desktop video") == true
+            it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(l10n(Res.string.ui_remote_desktop_video_3d41ec)) == true
         }.map { it.boundsInRoot }
         fun tap(node: SemanticsNode) {
             val point = node.boundsInRoot.center
@@ -598,8 +628,8 @@ class SessionScreenFileTransferIntegrationTest {
         }
         fun openFileMenu() {
             awaitNoTransientLayers()
-            tap(buttonNamed("More"))
-            tap(buttonText("Capture & share"))
+            tap(buttonNamed(l10n(Res.string.ux_more)))
+            tap(buttonText(l10n(Res.string.ui_capture_share_3da814)))
             await { buttonsText("Send file…").size == 1 && buttonsText("Browse remote files").size == 1 }
         }
         override fun close() {

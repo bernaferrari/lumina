@@ -13,6 +13,10 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.cancel
+import com.lumina.ui.res.ui_save_to_device_eaf8bd
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -70,15 +74,15 @@ class ReceivedFileDialogTest {
                         true
                 },
             )
-            tap(button("Save to device"))
+            tap(button(l10n(Res.string.ui_save_to_device_eaf8bd)))
             assertEquals(listOf("save"), actions)
             assertTrue(nodes().any { it.config.getOrNull(SemanticsProperties.Text)?.any { value -> value.text == "37%" } == true })
-            val cancel = button("Cancel")
+            val cancel = button(l10n(Res.string.cancel))
             assertTrue(cancel.boundsInRoot.height >= 48f)
             tap(cancel)
             assertEquals(listOf("save", "cancel"), actions)
-            assertTrue(button("Cancel").config.contains(SemanticsProperties.Disabled))
-            tap(button("Cancel"))
+            assertTrue(button(l10n(Res.string.cancel)).config.contains(SemanticsProperties.Disabled))
+            tap(button(l10n(Res.string.cancel)))
             assertEquals(listOf("save", "cancel"), actions)
         } finally {
             scene.close()

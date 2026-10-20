@@ -16,6 +16,12 @@ import androidx.compose.ui.unit.Density
 import com.lumina.domain.model.ConnectionStatus
 import com.lumina.engine.protocol.VideoFrame
 import com.lumina.ui.platform.nativeVideoRequiresPresentationSurface
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.access_could_not_connect
+import com.lumina.ui.res.session_reconnecting
+import com.lumina.ui.res.session_screen_sharing_unavailable
+import com.lumina.ui.res.session_starting_screen_sharing
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlin.test.Test
@@ -70,7 +76,7 @@ class SessionConnectionPresentationTest {
             overHome = true
             scene.settle()
             assertEquals(1, established)
-            assertTrue("Starting screen sharing…" in scene.texts())
+            assertTrue(l10n(Res.string.session_starting_screen_sharing) in scene.texts())
             frames.value = frame(2)
             scene.settle()
             assertEquals(2, established, "A bridge connection still needs its own decoded picture")
@@ -103,11 +109,11 @@ class SessionConnectionPresentationTest {
             status = ConnectionStatus.CONNECTED
             scene.settle()
             assertEquals(0, established, "An authenticated connection with no decoded picture must retain progress")
-            assertTrue("Starting screen sharing…" in scene.texts())
+            assertTrue(l10n(Res.string.session_starting_screen_sharing) in scene.texts())
             frames.value = frame(1)
             scene.settle()
             assertEquals(1, established)
-            assertFalse("Starting screen sharing…" in scene.texts())
+            assertFalse(l10n(Res.string.session_starting_screen_sharing) in scene.texts())
             frames.value = frame(2)
             scene.settle()
             assertEquals(1, established, "Every subsequent frame must not repeat navigation")
@@ -143,8 +149,8 @@ class SessionConnectionPresentationTest {
             scene.settle()
             pictureError = "Couldn’t receive the computer’s screen. Try again."
             scene.settle()
-            assertTrue("Screen sharing unavailable" in scene.texts())
-            assertFalse("Couldn’t connect" in scene.texts(), "Screen failure must not claim authentication failed")
+            assertTrue(l10n(Res.string.session_screen_sharing_unavailable) in scene.texts())
+            assertFalse(l10n(Res.string.access_could_not_connect) in scene.texts(), "Screen failure must not claim authentication failed")
             scene.invoke("Try again")
             assertEquals(1, retries)
             scene.settle()
@@ -191,7 +197,7 @@ class SessionConnectionPresentationTest {
             scene.invoke("Cancel")
             scene.settle()
             assertEquals(1, cancellations)
-            assertFalse("Reconnecting…" in scene.texts(), "Cancel must not wait for engine teardown to hide progress")
+            assertFalse(l10n(Res.string.session_reconnecting) in scene.texts(), "Cancel must not wait for engine teardown to hide progress")
         } finally {
             scene.close()
         }

@@ -14,6 +14,12 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
 import com.lumina.engine.protocol.RemoteDirectoryListing
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.common_couldn_t_open_folder
+import com.lumina.ui.res.ui_dismiss_48845b
+import com.lumina.ui.res.ui_remote_files_86ff18
+import com.lumina.ui.res.ux_try_again
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -65,10 +71,10 @@ class LuminaRemoteFinderErrorTest {
             it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == label } == true
         }
         fun bounds() = mapOf(
-            "panel_title" to text("Remote files").boundsInRoot,
-            "error_title" to text("Couldn’t open folder").boundsInRoot,
-            "retry" to button("Try again").boundsInRoot,
-            "dismiss" to button("Dismiss").boundsInRoot,
+            "panel_title" to text(l10n(Res.string.ui_remote_files_86ff18)).boundsInRoot,
+            "error_title" to text(l10n(Res.string.common_couldn_t_open_folder)).boundsInRoot,
+            "retry" to button(l10n(Res.string.ux_try_again)).boundsInRoot,
+            "dismiss" to button(l10n(Res.string.ui_dismiss_48845b)).boundsInRoot,
         )
         fun tap(node: SemanticsNode) {
             val point = node.boundsInRoot.center
@@ -85,18 +91,18 @@ class LuminaRemoteFinderErrorTest {
                 "Remote folders cannot show discovery troubleshooting",
             )
             val before = bounds()
-            tap(button("Try again"))
+            tap(button(l10n(Res.string.ux_try_again)))
             assertEquals(1, refreshes)
             assertTrue(loading)
             assertEquals(before, bounds(), "Retry must retain the error surface and button positions while waiting")
-            assertTrue(button("Try again").config.contains(SemanticsProperties.Disabled))
-            tap(button("Try again"))
+            assertTrue(button(l10n(Res.string.ux_try_again)).config.contains(SemanticsProperties.Disabled))
+            tap(button(l10n(Res.string.ux_try_again)))
             assertEquals(1, refreshes, "A pending directory retry cannot submit another request")
             loading = false
             draw()
             assertEquals(before, bounds())
-            assertFalse(button("Try again").config.contains(SemanticsProperties.Disabled))
-            tap(button("Try again"))
+            assertFalse(button(l10n(Res.string.ux_try_again)).config.contains(SemanticsProperties.Disabled))
+            tap(button(l10n(Res.string.ux_try_again)))
             assertEquals(2, refreshes, "A settled request restores manual retry")
         } finally {
             scene.close()

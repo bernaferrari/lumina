@@ -7,6 +7,11 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.platform_pair_a_device
+import com.lumina.ui.res.platform_start_sharing_2
+import com.lumina.ui.res.platform_visible_nearby
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import com.lumina.ui.theme.omarchyWebsiteThemes
 import java.io.File
@@ -43,14 +48,17 @@ class DesktopSharingPanelTest {
                 descendants(node).flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.joinToString { it.text }
             assertFalse(nodes.any { text(it).contains("Connection code") })
             assertFalse(nodes.any { text(it).contains("Relay address") })
-            val start = nodes.first { it.config.getOrNull(SemanticsActions.OnClick) != null && text(it) == "Start sharing" }
+            val start = nodes.first {
+                it.config.getOrNull(SemanticsActions.OnClick) != null &&
+                    text(it) == l10n(Res.string.platform_start_sharing_2)
+            }
             assertTrue(start.boundsInRoot.bottom <= 760f)
             val initialActionBounds = start.boundsInRoot
             start.config[SemanticsActions.OnClick].action!!.invoke()
             assertEquals(1, startCount)
             assertTrue(initialActionBounds.width > 0f)
             val toggle = nodes.first {
-                it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Visible nearby") == true &&
+                it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(l10n(Res.string.platform_visible_nearby)) == true &&
                     it.config.getOrNull(SemanticsActions.OnClick) != null
             }
             assertTrue(toggle.boundsInRoot.width > 380f, "The whole visibility row must be clickable")
@@ -103,9 +111,9 @@ class DesktopSharingPanelTest {
                     fun texts() = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
                         .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty().map { t -> t.text } }
                     // Off: one setting and two ways to begin. On: copyable addresses and pairing.
-                    assertTrue(texts().contains("Visible nearby"))
+                    assertTrue(texts().contains(l10n(Res.string.platform_visible_nearby)))
                     assertEquals(running, texts().contains("100.74.12.5"), "The address shows only while sharing is on")
-                    assertTrue(texts().contains("Pair a device"))
+                    assertTrue(texts().contains(l10n(Res.string.platform_pair_a_device)))
                     assertTrue(texts().contains(if (running) "100.74.12.5" else "Connected"), "Tailscale is always shown as a status")
                     assertTrue(texts().none { it.length > 70 }, "No sentences to read: ${texts().filter { it.length > 70 }}")
                     if (running) {

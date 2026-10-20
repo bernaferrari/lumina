@@ -13,6 +13,10 @@ import androidx.compose.ui.unit.Density
 import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.engine.sunshine.SunshineInputEvent
 import com.lumina.engine.sunshine.SunshineStreamState
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.session_enter
+import com.lumina.ui.res.ui_remote_desktop_video_3d41ec
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -64,7 +68,8 @@ class LiteralInputJourneyTest {
             // 16:9 frame letterboxes a tall box), away from its centered
             // turn-video-on button, rides the session connection.
             val video = scene.nodes().single {
-                it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Remote desktop video") == true
+                it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(l10n(Res.string.ui_remote_desktop_video_3d41ec)) ==
+                    true
             }
             val bounds = video.boundsInRoot
             val videoAspect = 1280f / 720f
@@ -94,7 +99,7 @@ class LiteralInputJourneyTest {
             scene.draw()
             scene.nodes().single {
                 descendants(it).any { child ->
-                    child.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Enter") ==
+                    child.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(l10n(Res.string.session_enter)) ==
                         true ||
                         child.hasText("↵")
                 } &&

@@ -13,6 +13,12 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
 import com.lumina.engine.protocol.DesktopCompanionNotification
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.session_about_these_readings
+import com.lumina.ui.res.session_close_performance_graphs
+import com.lumina.ui.res.session_notifications
+import com.lumina.ui.res.session_position_performance_graphs
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -53,7 +59,11 @@ class TouchTargetSizeTest {
             scene.settle()
             // An icon button draws a 40dp container and extends its touch target to 48dp
             // around the centre; squeezing its slot below 48dp made neighbours share taps.
-            val buttons = listOf("About these readings", "Position performance graphs", "Close performance graphs")
+            val buttons = listOf(
+                l10n(Res.string.session_about_these_readings),
+                l10n(Res.string.session_position_performance_graphs),
+                l10n(Res.string.session_close_performance_graphs),
+            )
                 .map { label ->
                     val center = scene.button(label).boundsInRoot.center
                     label to Rect(center.x - 24f, center.y - 24f, center.x + 24f, center.y + 24f)
@@ -85,7 +95,7 @@ class TouchTargetSizeTest {
         }
         try {
             scene.settle()
-            val indicator = scene.button("Notifications")
+            val indicator = scene.button(l10n(Res.string.session_notifications))
             assertEquals(Role.Button, indicator.config.getOrNull(SemanticsProperties.Role))
             assertTrue(indicator.boundsInRoot.height >= 48f, "Indicator target was ${indicator.boundsInRoot}")
         } finally {

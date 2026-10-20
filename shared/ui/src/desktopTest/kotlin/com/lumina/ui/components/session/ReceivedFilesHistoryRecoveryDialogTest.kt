@@ -13,6 +13,17 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
 import com.lumina.engine.files.ReceivedCatalogRecovery
 import com.lumina.ui.platform.ReceivedFileHistoryEntry
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.msg_finishing
+import com.lumina.ui.res.received_files_load_failed
+import com.lumina.ui.res.received_files_loading
+import com.lumina.ui.res.session_save_file
+import com.lumina.ui.res.session_try_again_2
+import com.lumina.ui.res.ui_no_received_files_260dc5
+import com.lumina.ui.res.ui_received_files_0d5314
+import com.lumina.ui.res.ui_remove_from_history_5c3f6c
+import com.lumina.ui.res.ui_some_downloads_didn_t_finish_8084f8
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -30,13 +41,13 @@ class ReceivedFilesHistoryRecoveryDialogTest {
                 error = "Couldn’t load the list of received files. The files themselves are safe in the received folder.",
             ),
         ).use { fixture ->
-            assertTrue(fixture.hasText("Couldn’t load received files"))
-            assertFalse(fixture.hasText("No received files"))
-            fixture.tap(fixture.button("Try again"))
+            assertTrue(fixture.hasText(l10n(Res.string.received_files_load_failed)))
+            assertFalse(fixture.hasText(l10n(Res.string.ui_no_received_files_260dc5)))
+            fixture.tap(fixture.button(l10n(Res.string.session_try_again_2)))
             assertEquals(listOf("recover"), fixture.actions)
             fixture.update(ReceivedCatalogRecovery(loading = true))
-            assertTrue(fixture.hasText("Loading received files…"))
-            assertFalse(fixture.hasText("No received files"))
+            assertTrue(fixture.hasText(l10n(Res.string.received_files_loading)))
+            assertFalse(fixture.hasText(l10n(Res.string.ui_no_received_files_260dc5)))
             assertFalse(fixture.hasButton("Try again"), "Loading is distinct from a failed list")
         }
     }
@@ -44,16 +55,16 @@ class ReceivedFilesHistoryRecoveryDialogTest {
     @Test
     fun firstDownloadThatNeedsFinishingShowsRetryRatherThanAnIndefiniteProgressState() {
         Fixture(ReceivedCatalogRecovery(loading = false, pendingCount = 1, retryableCount = 1)).use { fixture ->
-            assertTrue(fixture.hasText("Some downloads didn’t finish"))
-            assertFalse(fixture.hasText("Finishing 1 downloads…"))
-            fixture.assertVisibleTarget(fixture.button("Try again"))
-            fixture.tap(fixture.button("Try again"))
+            assertTrue(fixture.hasText(l10n(Res.string.ui_some_downloads_didn_t_finish_8084f8)))
+            assertFalse(fixture.hasText(l10n(Res.string.msg_finishing, "1 downloads")))
+            fixture.assertVisibleTarget(fixture.button(l10n(Res.string.session_try_again_2)))
+            fixture.tap(fixture.button(l10n(Res.string.session_try_again_2)))
             assertEquals(listOf("retry-finishing"), fixture.actions)
             fixture.update(ReceivedCatalogRecovery(loading = false, pendingCount = 1, retryableCount = 0))
-            assertTrue(fixture.hasText("Finishing 1 downloads…"))
+            assertTrue(fixture.hasText(l10n(Res.string.msg_finishing, "1 downloads")))
             assertFalse(fixture.hasButton("Try again"))
             fixture.update(ReceivedCatalogRecovery(loading = false))
-            assertTrue(fixture.hasText("No received files"))
+            assertTrue(fixture.hasText(l10n(Res.string.ui_no_received_files_260dc5)))
             assertEquals(0, fixture.dismissals)
         }
     }
@@ -64,8 +75,8 @@ class ReceivedFilesHistoryRecoveryDialogTest {
             ReceivedCatalogRecovery(loading = false, pendingCount = 2, retryableCount = 2),
             listOf(ReceivedFileHistoryEntry("fresh-token", "", "Computer", "notes.txt", 3)),
         ).use { fixture ->
-            val retry = fixture.button("Try again")
-            val save = fixture.button("Save file…")
+            val retry = fixture.button(l10n(Res.string.session_try_again_2))
+            val save = fixture.button(l10n(Res.string.session_save_file))
             val remove = fixture.removeButton()
             listOf(retry, save, remove).forEach(fixture::assertVisibleTarget)
             assertFalse(retry.boundsInRoot.overlaps(save.boundsInRoot))
@@ -75,7 +86,7 @@ class ReceivedFilesHistoryRecoveryDialogTest {
             fixture.update(ReceivedCatalogRecovery(loading = true))
             assertTrue(fixture.hasText("notes.txt"), "A recovery indicator does not erase an already received file")
             assertFalse(fixture.hasButton("Try again"))
-            fixture.tap(fixture.button("Save file…"))
+            fixture.tap(fixture.button(l10n(Res.string.session_save_file)))
             assertEquals(listOf("retry-finishing", "save:fresh-token"), fixture.actions)
             assertEquals(0, fixture.dismissals)
         }
@@ -118,7 +129,10 @@ class ReceivedFilesHistoryRecoveryDialogTest {
         }
         private fun descendants(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::descendants)
         private fun dialogNodes() = scene.semanticsOwners.map { descendants(it.rootSemanticsNode) }.single { nodes ->
-            nodes.any { it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == "Received files" } == true }
+            nodes.any {
+                it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == l10n(Res.string.ui_received_files_0d5314) } ==
+                    true
+            }
         }
         fun hasText(label: String) = dialogNodes().any { node ->
             node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == label } == true
@@ -134,7 +148,8 @@ class ReceivedFilesHistoryRecoveryDialogTest {
         fun removeButton() = dialogNodes().single { node ->
             node.config.getOrNull(SemanticsActions.OnClick) != null &&
                 descendants(node).any {
-                    it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Remove from history") == true
+                    it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(l10n(Res.string.ui_remove_from_history_5c3f6c)) ==
+                        true
                 }
         }
         fun assertVisibleTarget(node: SemanticsNode) {

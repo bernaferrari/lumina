@@ -10,6 +10,14 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
 import com.lumina.domain.model.RemotePointerMode
 import com.lumina.ui.components.LuminaSessionFloatingToolbar
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.common_chat
+import com.lumina.ui.res.common_disconnect
+import com.lumina.ui.res.common_screenshot
+import com.lumina.ui.res.common_unavailable
+import com.lumina.ui.res.common_view_only
+import com.lumina.ui.res.sui_send_file
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import java.io.File
 import kotlin.test.Test
@@ -56,7 +64,13 @@ class SessionDockTest {
         val scene = scene(events)
         try {
             scene.settle()
-            for (label in listOf("Disconnect", "View only", "Chat", "Screenshot", "Send file")) {
+            for (label in listOf(
+                l10n(Res.string.common_disconnect),
+                l10n(Res.string.common_view_only),
+                l10n(Res.string.common_chat),
+                l10n(Res.string.common_screenshot),
+                l10n(Res.string.sui_send_file),
+            )) {
                 scene.action("More").config[SemanticsActions.OnClick].action!!.invoke()
                 scene.settle()
                 scene.action(label).config[SemanticsActions.OnClick].action!!.invoke()
@@ -76,7 +90,10 @@ class SessionDockTest {
             scene.settle()
             val paste = scene.action("Paste")
             assertNotNull(paste.config.getOrNull(SemanticsProperties.Disabled))
-            assertEquals("Unavailable: Clipboard access is not allowed.", paste.config.getOrNull(SemanticsProperties.StateDescription))
+            assertEquals(
+                l10n(Res.string.common_unavailable, "Clipboard access is not allowed."),
+                paste.config.getOrNull(SemanticsProperties.StateDescription),
+            )
             for (label in listOf(RemotePointerMode.TRACKPAD.label, "Keyboard", "Paste", "More")) {
                 val bounds = scene.action(label).boundsInRoot
                 assertTrue(bounds.left >= 0f && bounds.right <= 390f, "$label exceeds the phone width: $bounds")

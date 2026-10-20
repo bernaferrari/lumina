@@ -11,6 +11,12 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
 import com.lumina.ui.platform.ReceivedFileHistoryEntry
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.session_saving
+import com.lumina.ui.res.ui_cancel_save_766fb0
+import com.lumina.ui.res.ui_received_files_0d5314
+import com.lumina.ui.res.ui_remove_from_history_5c3f6c
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -22,7 +28,12 @@ class ReceivedFilesHistoryDialogTest {
     @Test
     fun narrowBusyHistoryAtLargeFontRetainsVisibleSeparateFullSizeActions() {
         Fixture().use { fixture ->
-            val actions = listOf(fixture.button("Cancel save"), fixture.button("Saving…"), fixture.removeButton())
+            val actions =
+                listOf(
+                    fixture.button(l10n(Res.string.ui_cancel_save_766fb0)),
+                    fixture.button(l10n(Res.string.session_saving)),
+                    fixture.removeButton(),
+                )
             for (action in actions) {
                 val bounds = action.boundsInRoot
                 assertTrue(bounds.width >= 48f && bounds.height >= 48f, "History actions retain 48dp targets: $bounds")
@@ -37,16 +48,16 @@ class ReceivedFilesHistoryDialogTest {
                     )
                 }
             }
-            assertTrue(fixture.button("Saving…").config.contains(SemanticsProperties.Disabled))
+            assertTrue(fixture.button(l10n(Res.string.session_saving)).config.contains(SemanticsProperties.Disabled))
         }
     }
 
     @Test
     fun narrowBusyHistoryPointerHitsCancelAndRemoveWithoutStartingAnotherSave() {
         Fixture().use { fixture ->
-            fixture.tap(fixture.button("Saving…"))
+            fixture.tap(fixture.button(l10n(Res.string.session_saving)))
             assertTrue(fixture.actions.isEmpty(), "The disabled Save action cannot start another picker")
-            fixture.tap(fixture.button("Cancel save"))
+            fixture.tap(fixture.button(l10n(Res.string.ui_cancel_save_766fb0)))
             assertEquals(listOf("cancel:received-test-token"), fixture.actions)
             fixture.tap(fixture.removeButton())
             assertEquals(
@@ -89,7 +100,10 @@ class ReceivedFilesHistoryDialogTest {
         }
         private fun descendants(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::descendants)
         private fun dialogNodes() = scene.semanticsOwners.map { descendants(it.rootSemanticsNode) }.single { nodes ->
-            nodes.any { it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == "Received files" } == true }
+            nodes.any {
+                it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == l10n(Res.string.ui_received_files_0d5314) } ==
+                    true
+            }
         }
         fun button(label: String) = dialogNodes().single { node ->
             node.config.getOrNull(SemanticsActions.OnClick) != null &&
@@ -98,7 +112,8 @@ class ReceivedFilesHistoryDialogTest {
         fun removeButton() = dialogNodes().single { node ->
             node.config.getOrNull(SemanticsActions.OnClick) != null &&
                 descendants(node).any {
-                    it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Remove from history") == true
+                    it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(l10n(Res.string.ui_remove_from_history_5c3f6c)) ==
+                        true
                 }
         }
         fun tap(node: SemanticsNode) {

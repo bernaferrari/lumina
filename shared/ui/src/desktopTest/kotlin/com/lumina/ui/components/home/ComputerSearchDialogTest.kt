@@ -10,6 +10,12 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Density
 import com.lumina.domain.model.*
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.back
+import com.lumina.ui.res.close
+import com.lumina.ui.res.home_search_computers
+import com.lumina.ui.res.home_search_empty
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.text.resolve
 import com.lumina.ui.theme.LuminaTheme
 import com.lumina.ui.theme.omarchyWebsiteTheme
@@ -99,8 +105,8 @@ class ComputerSearchDialogTest {
     @Test fun searchHasOneDismissActionAndAppBarOpensSearch() {
         Search().use { search ->
             val descriptions = search.nodes().flatMap { it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }
-            assertFalse("Back" in descriptions)
-            assertEquals(1, descriptions.count { it == "Close" })
+            assertFalse(l10n(Res.string.back) in descriptions)
+            assertEquals(1, descriptions.count { it == l10n(Res.string.close) })
         }
         var opened = false
         val scene = ImageComposeScene(800, 400, Density(1f)) {
@@ -117,7 +123,7 @@ class ComputerSearchDialogTest {
             scene.render(System.nanoTime())
             val nodes = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
             val button = nodes.first {
-                "Find a computer" in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() &&
+                l10n(Res.string.home_search_computers) in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() &&
                     it.config.getOrNull(SemanticsActions.OnClick) != null
             }
             button.config[SemanticsActions.OnClick].action!!.invoke()
@@ -139,7 +145,12 @@ class ComputerSearchDialogTest {
         try {
             noSearchScene.render(System.nanoTime())
             val nodes = noSearchScene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
-            assertFalse(nodes.any { "Find a computer" in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() })
+            assertFalse(
+                nodes.any {
+                    l10n(Res.string.home_search_computers) in
+                        it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+                },
+            )
         } finally {
             noSearchScene.close()
         }
@@ -178,7 +189,7 @@ class ComputerSearchDialogTest {
             search.input("missing")
             search.key(Key.Enter)
             assertTrue(search.calls.isEmpty())
-            assertTrue(search.text("Nothing matches"))
+            assertTrue(search.text(l10n(Res.string.home_search_empty)))
             search.key(Key.Escape)
             assertEquals(listOf("dismiss"), search.calls)
         }

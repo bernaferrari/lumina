@@ -30,6 +30,13 @@ import com.lumina.ui.components.settings.SettingsOverviewPage
 import com.lumina.ui.components.settings.SettingsSecurityPage
 import com.lumina.ui.components.settings.SettingsStreamingPage
 import com.lumina.ui.components.settings.SettingsTrustedDevicesPage
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.aui_picture_quality_summary
+import com.lumina.ui.res.settings_resolution_cap
+import com.lumina.ui.res.ui_optional_ceiling_for_slower_connections__3d618d
+import com.lumina.ui.res.ui_soften_a_resized_picture_turn_off_for_pi_fe9b3c
+import com.lumina.ui.res.ux_advanced_video
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import com.lumina.ui.theme.omarchyWebsiteTheme
 import com.lumina.ui.viewmodel.HomeSettingsState
@@ -56,11 +63,11 @@ class SettingsPagesLayoutTest {
             scene.render().close()
             val texts = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
                 .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.map { it.text }
-            assertTrue("Adjusts automatically. Applies to your next connection." in texts)
-            assertFalse("Resolution cap" in texts, "Optional ceilings do not compete with picture choices")
+            assertTrue(l10n(Res.string.aui_picture_quality_summary, "Adjusts automatically") in texts)
+            assertFalse(l10n(Res.string.settings_resolution_cap) in texts, "Optional ceilings do not compete with picture choices")
             val advanced = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
                 .single { node ->
-                    node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == "Advanced video options" } &&
+                    node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == l10n(Res.string.ux_advanced_video) } &&
                         node.config.getOrNull(SemanticsActions.OnClick) != null
                 }
             advanced.config[SemanticsActions.OnClick].action!!.invoke()
@@ -68,8 +75,8 @@ class SettingsPagesLayoutTest {
             scene.render().close()
             val expandedTexts = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
                 .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.map { it.text }
-            assertTrue("Optional ceiling for slower connections. Applies to your next connection." in expandedTexts)
-            assertTrue("Soften a resized picture. Turn off for pixel-sharp text." in texts)
+            assertTrue(l10n(Res.string.ui_optional_ceiling_for_slower_connections__3d618d) in expandedTexts)
+            assertTrue(l10n(Res.string.ui_soften_a_resized_picture_turn_off_for_pi_fe9b3c) in texts)
         } finally {
             scene.close()
         }

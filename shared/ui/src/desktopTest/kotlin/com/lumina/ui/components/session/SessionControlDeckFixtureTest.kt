@@ -24,6 +24,16 @@ import com.lumina.engine.protocol.DesktopCompanionMenuItem
 import com.lumina.engine.protocol.DesktopCompanionNotification
 import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.engine.sunshine.SunshineStreamState
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.fine_text_sending
+import com.lumina.ui.res.msg_desktop_accepted_action
+import com.lumina.ui.res.session_close_menu
+import com.lumina.ui.res.session_omarchy_menu
+import com.lumina.ui.res.session_session_tools
+import com.lumina.ui.res.session_workspaces
+import com.lumina.ui.res.ui_pair_sunshine_4ee945
+import com.lumina.ui.res.ui_retry_connection_eccee4
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import com.lumina.ui.viewmodel.withNotificationContentConsent
 import kotlin.test.Test
@@ -95,7 +105,8 @@ class SessionControlDeckFixtureTest {
                         it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == label } == true ||
                             (
                                 label == "Tools" &&
-                                    "Omarchy menu" in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+                                    l10n(Res.string.session_omarchy_menu) in
+                                    it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
                                 )
                         ) &&
                         it.config.getOrNull(SemanticsActions.OnClick) != null
@@ -107,7 +118,7 @@ class SessionControlDeckFixtureTest {
             }
             fun dockButton() = assertNotNull(
                 scene.nodes().singleOrNull {
-                    it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Omarchy menu") == true &&
+                    it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(l10n(Res.string.session_omarchy_menu)) == true &&
                         it.config.getOrNull(SemanticsActions.OnClick) != null
                 },
                 "The Tools dock action must be measurable before and after the modal",
@@ -116,7 +127,7 @@ class SessionControlDeckFixtureTest {
                 editorRow().boundsInRoot,
                 assertNotNull(
                     scene.nodes().singleOrNull {
-                        it.config.getOrNull(SemanticsProperties.PaneTitle) == "Session tools"
+                        it.config.getOrNull(SemanticsProperties.PaneTitle) == l10n(Res.string.session_session_tools)
                     },
                     "The active tools panel must expose its measured pane bounds",
                 ).boundsInRoot,
@@ -138,11 +149,14 @@ class SessionControlDeckFixtureTest {
                 assertTrue(before.first().height >= 48f, "A menu action retains its complete hit target")
                 invoke("Editor")
                 assertEquals(listOf(launch), actions)
-                assertTrue("Sending…" in scene.texts(), "The active dialog must expose the actual action progress")
+                assertTrue(l10n(Res.string.fine_text_sending) in scene.texts(), "The active dialog must expose the actual action progress")
                 assertEquals(before, geometry(), "Pending feedback must not move the menu, panel or picture")
                 status = "Desktop accepted action"
                 settle()
-                assertTrue("Desktop accepted action" in scene.texts(), "The action result must stay visible while the dialog is open")
+                assertTrue(
+                    l10n(Res.string.msg_desktop_accepted_action) in scene.texts(),
+                    "The action result must stay visible while the dialog is open",
+                )
                 assertEquals(before, geometry())
                 status = "Action failed"
                 settle()
@@ -151,7 +165,10 @@ class SessionControlDeckFixtureTest {
                 assertEquals(listOf(launch), actions, "Feedback updates must not invoke or retry the remote action")
                 assertTrue(pictureMounted, "The modal keeps the native picture mounted throughout feedback")
                 assertEquals(1, pictureMounts, "Opening tools and action feedback must not remount the native presenter")
-                scene.nodes().single { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Close menu") == true }
+                scene.nodes().single {
+                    it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(l10n(Res.string.session_close_menu)) ==
+                        true
+                }
                     .config[SemanticsActions.OnClick].action!!.invoke()
                 settle()
                 assertEquals(originalDock, dockButton().boundsInRoot, "Closing the modal restores the dock at its original anchor")
@@ -186,7 +203,12 @@ class SessionControlDeckFixtureTest {
                 scene.draw()
                 assertTrue(probes == 0, "Native sessions never probe Sunshine")
                 assertTrue("Native picture" in scene.texts(), "Pause retains the native presenter")
-                assertFalse(scene.texts().any { it.contains("Pair Sunshine") }, "Native credentials need no Sunshine pairing")
+                assertFalse(
+                    scene.texts().any {
+                        it.contains(l10n(Res.string.ui_pair_sunshine_4ee945))
+                    },
+                    "Native credentials need no Sunshine pairing",
+                )
                 scene.nodes().single { node ->
                     node.config.getOrNull(SemanticsProperties.TestTag) == "session-more"
                 }.config[SemanticsActions.OnClick].action!!.invoke()
@@ -232,7 +254,7 @@ class SessionControlDeckFixtureTest {
         try {
             scene.draw()
             assertTrue("Native picture before metadata" in scene.texts())
-            assertFalse(scene.texts().any { it.contains("Pair Sunshine") })
+            assertFalse(scene.texts().any { it.contains(l10n(Res.string.ui_pair_sunshine_4ee945)) })
         } finally {
             scene.close()
         }
@@ -284,7 +306,7 @@ class SessionControlDeckFixtureTest {
             val initialProbes = probes
             assertTrue(initialProbes == 1, "Sunshine-only startup probes once to surface reachability errors")
             scene.nodes().single { node ->
-                node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == "Retry connection" } == true &&
+                node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == l10n(Res.string.ui_retry_connection_eccee4) } == true &&
                     node.config.getOrNull(SemanticsActions.OnClick) != null
             }.config[SemanticsActions.OnClick].action!!.invoke()
             assertTrue(streamStarts == 1, "Retry must attempt the Sunshine stream, including its live probe")
@@ -318,7 +340,7 @@ class SessionControlDeckFixtureTest {
             scene.draw()
             val texts = scene.texts()
             assertFalse("Code" in texts, "No workspace chip on a Sunshine-only placeholder")
-            assertFalse("Workspaces" in texts, "No workspace affordance at all without the companion API")
+            assertFalse(l10n(Res.string.session_workspaces) in texts, "No workspace affordance at all without the companion API")
             assertFalse(scene.descriptions().any { it.startsWith("Notifications") }, "No notification bell on a Sunshine-only placeholder")
         } finally {
             scene.close()

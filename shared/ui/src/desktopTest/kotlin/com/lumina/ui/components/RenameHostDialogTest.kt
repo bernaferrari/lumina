@@ -10,6 +10,9 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.Density
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.ab_display_name
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import kotlin.test.*
 
@@ -47,7 +50,7 @@ class RenameHostDialogTest {
             assertFalse(
                 nodes().any {
                     it.config.getOrNull(SemanticsProperties.Text)?.any { text ->
-                        text.text == "Display name" ||
+                        text.text == l10n(Res.string.ab_display_name) ||
                             text.text.startsWith("This name appears")
                     } ==
                         true

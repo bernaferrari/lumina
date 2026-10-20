@@ -7,6 +7,12 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Density
 import com.lumina.engine.sunshine.SunshineInputEvent
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.session_use_lumina_s_keyboard
+import com.lumina.ui.res.sui_key_ctrl
+import com.lumina.ui.res.sui_key_shift
+import com.lumina.ui.res.sui_key_super
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import kotlin.test.*
 
@@ -45,12 +51,12 @@ class CompanionTypingStripInteractionTest {
             scene.type("Olá 😀")
             assertEquals(listOf(SunshineInputEvent.Text("Olá 😀")), batches.single())
             batches.clear()
-            scene.activate("Ctrl")
-            scene.activate("Shift")
+            scene.activate(l10n(Res.string.sui_key_ctrl))
+            scene.activate(l10n(Res.string.sui_key_shift))
             scene.type("C")
             assertEquals(streamKeyChord(67, setOf(17, 16)), batches.single())
             batches.clear()
-            scene.activate("Super")
+            scene.activate(l10n(Res.string.sui_key_super))
             scene.type(" ")
             assertEquals(streamKeyChord(32, setOf(91)), batches.single())
             scene.type("x")
@@ -64,12 +70,12 @@ class CompanionTypingStripInteractionTest {
         val batches = mutableListOf<List<SunshineInputEvent>>()
         val scene = keyboard(batches)
         try {
-            scene.activate("Use Lumina’s keyboard")
-            scene.activate("Ctrl")
+            scene.activate(l10n(Res.string.session_use_lumina_s_keyboard))
+            scene.activate(l10n(Res.string.sui_key_ctrl))
             scene.activate("⇧")
             scene.activate("C")
             assertEquals(streamKeyChord(67, setOf(17, 16)), batches.single())
-            scene.activate("Super")
+            scene.activate(l10n(Res.string.sui_key_super))
             scene.activate(" ")
             assertEquals(streamKeyChord(32, setOf(91)), batches.last())
             scene.activate("x")
@@ -99,7 +105,7 @@ class CompanionTypingStripInteractionTest {
         val batches = mutableListOf<List<SunshineInputEvent>>()
         val scene = keyboard(batches)
         try {
-            scene.activate("Shift")
+            scene.activate(l10n(Res.string.sui_key_shift))
             scene.activate("←")
             assertEquals(streamKeyChord(37, setOf(16)), batches.single())
             scene.type("c")

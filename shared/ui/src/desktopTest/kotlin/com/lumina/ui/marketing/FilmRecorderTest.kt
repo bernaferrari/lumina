@@ -60,6 +60,14 @@ import com.lumina.engine.protocol.DesktopCompanionWindow
 import com.lumina.engine.protocol.DesktopCompanionWorkspace
 import com.lumina.ui.components.session.NativeDeckVideo
 import com.lumina.ui.components.session.SessionControlDeck
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.home_theme
+import com.lumina.ui.res.session_close_menu
+import com.lumina.ui.res.session_omarchy_menu
+import com.lumina.ui.res.session_search_windows_and_actions
+import com.lumina.ui.res.session_windows
+import com.lumina.ui.res.sui_workspace_of
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import com.lumina.ui.theme.omarchyWebsiteTheme
 import com.lumina.ui.theme.omarchyWebsiteThemes
@@ -678,24 +686,24 @@ class FilmRecorderTest {
                 take.mark("focus")
                 take.hold(1.3)
                 // Spread the workspaces and tap back to 1.
-                take.click("Workspace 2 of 4")
+                take.click(l10n(Res.string.sui_workspace_of, "2", "4"))
                 take.mark("spread")
                 take.hold(0.6)
                 take.click("1")
                 take.mark("back")
                 take.hold(1.4)
                 // Open the Omarchy menu and pick a theme: both screens repaint.
-                take.click("Omarchy menu")
+                take.click(l10n(Res.string.session_omarchy_menu))
                 take.mark("menu")
                 take.hold(0.7)
                 take.click("Style")
                 take.hold(0.4)
-                take.click("Theme")
+                take.click(l10n(Res.string.home_theme))
                 take.hold(0.5)
                 take.click("Gruvbox")
                 take.mark("theme")
                 take.hold(1.4)
-                take.click("Close menu")
+                take.click(l10n(Res.string.session_close_menu))
                 take.hold(1.6)
                 take.leave()
                 take.hold(0.6)
@@ -718,7 +726,7 @@ class FilmRecorderTest {
             take.mark("workspace")
             take.hold(1.4)
             // Open every window, then search like you would on Omarchy.
-            take.click("Search windows and actions")
+            take.click(l10n(Res.string.session_search_windows_and_actions))
             take.mark("search")
             take.hold(0.5)
             take.type("spotify")
@@ -728,7 +736,7 @@ class FilmRecorderTest {
             take.hold(1.2)
             take.click("1")
             take.hold(1.0)
-            take.click("Windows", last = true)
+            take.click(l10n(Res.string.session_windows), last = true)
             take.mark("windows")
             take.hold(2.0)
             take.leave()

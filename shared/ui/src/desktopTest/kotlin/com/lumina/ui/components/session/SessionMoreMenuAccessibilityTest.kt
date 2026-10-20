@@ -19,6 +19,16 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
 import com.lumina.ui.components.home.OmarchyHomeIcons
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.session_back_to_session_menu
+import com.lumina.ui.res.session_unavailable
+import com.lumina.ui.res.ui_disconnect_ed28e0
+import com.lumina.ui.res.ui_pointer_bc5de0
+import com.lumina.ui.res.ui_reconnect_6988b1
+import com.lumina.ui.res.ui_settings_c7f73b
+import com.lumina.ui.res.ui_undo_39fc72
+import com.lumina.ui.res.ui_view_69bd4e
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -32,7 +42,15 @@ class SessionMoreMenuAccessibilityTest {
     fun topLevelNavigationAndActionsExposeButtonRoles() {
         withMenu { menu ->
             menu.open()
-            for (label in listOf("View", "Capture", "Pointer", "Undo", "Settings", "Reconnect", "Disconnect")) {
+            for (label in listOf(
+                l10n(Res.string.ui_view_69bd4e),
+                "Capture",
+                l10n(Res.string.ui_pointer_bc5de0),
+                l10n(Res.string.ui_undo_39fc72),
+                l10n(Res.string.ui_settings_c7f73b),
+                l10n(Res.string.ui_reconnect_6988b1),
+                l10n(Res.string.ui_disconnect_ed28e0),
+            )) {
                 assertEquals(
                     Role.Button,
                     menu.action(label).config.getOrNull(SemanticsProperties.Role),
@@ -47,10 +65,10 @@ class SessionMoreMenuAccessibilityTest {
     fun sectionRowsRetainRoleSelectionAndUnavailableReason() {
         withMenu { menu ->
             menu.open()
-            menu.click("View")
+            menu.click(l10n(Res.string.ui_view_69bd4e))
             val back = menu.action("View")
             assertEquals(Role.Button, back.config.getOrNull(SemanticsProperties.Role))
-            assertEquals("Back to session menu", back.config.getOrNull(SemanticsProperties.StateDescription))
+            assertEquals(l10n(Res.string.session_back_to_session_menu), back.config.getOrNull(SemanticsProperties.StateDescription))
             val selected = menu.action("Selected mode")
             assertEquals(Role.Button, selected.config.getOrNull(SemanticsProperties.Role))
             assertEquals(true, selected.config.getOrNull(SemanticsProperties.Selected))
@@ -58,7 +76,10 @@ class SessionMoreMenuAccessibilityTest {
             assertEquals(Role.Button, unavailable.config.getOrNull(SemanticsProperties.Role))
             assertEquals(false, unavailable.config.getOrNull(SemanticsProperties.Selected))
             assertNotNull(unavailable.config.getOrNull(SemanticsProperties.Disabled))
-            assertEquals("Unavailable: This mode is not supported.", unavailable.config.getOrNull(SemanticsProperties.StateDescription))
+            assertEquals(
+                l10n(Res.string.session_unavailable, "This mode is not supported."),
+                unavailable.config.getOrNull(SemanticsProperties.StateDescription),
+            )
             assertTrue(menu.events.isEmpty())
         }
     }
@@ -67,7 +88,7 @@ class SessionMoreMenuAccessibilityTest {
     fun pointerHonorsDisabledStateAndDispatchesEnabledActionOnce() {
         withMenu { menu ->
             menu.open()
-            menu.click("View")
+            menu.click(l10n(Res.string.ui_view_69bd4e))
             menu.pointerClick("Unavailable mode")
             assertTrue(menu.events.isEmpty())
             assertTrue(menu.hasAction("Selected mode"), "A disabled row must leave its menu open")
@@ -75,7 +96,7 @@ class SessionMoreMenuAccessibilityTest {
             assertEquals(listOf("remote:mode"), menu.events)
             assertFalse(menu.hasAction("Selected mode"), "An enabled action must dismiss its menu")
             menu.open()
-            menu.pointerClick("Settings")
+            menu.pointerClick(l10n(Res.string.ui_settings_c7f73b))
             assertEquals(listOf("remote:mode", "local:settings"), menu.events)
             assertFalse(menu.hasAction("Settings"))
         }
@@ -87,7 +108,10 @@ class SessionMoreMenuAccessibilityTest {
             menu.open()
             menu.key(Key.Tab)
             menu.key(Key.Enter)
-            assertEquals("Back to session menu", menu.action("View").config.getOrNull(SemanticsProperties.StateDescription))
+            assertEquals(
+                l10n(Res.string.session_back_to_session_menu),
+                menu.action("View").config.getOrNull(SemanticsProperties.StateDescription),
+            )
             assertTrue(menu.events.isEmpty(), "Keyboard section navigation must not execute an action")
             menu.key(Key.Escape)
             assertTrue(menu.hasAction("Settings"), "The first Escape must return from the section")
@@ -103,7 +127,10 @@ class SessionMoreMenuAccessibilityTest {
             menu.open()
             menu.key(Key.Tab)
             menu.key(Key.Enter)
-            assertEquals("Back to session menu", menu.action("View").config.getOrNull(SemanticsProperties.StateDescription))
+            assertEquals(
+                l10n(Res.string.session_back_to_session_menu),
+                menu.action("View").config.getOrNull(SemanticsProperties.StateDescription),
+            )
             menu.key(Key.DirectionLeft)
             assertTrue(menu.hasAction("Settings"), "The section handler must receive keyboard events after navigation")
             assertTrue(menu.events.isEmpty())
@@ -114,7 +141,7 @@ class SessionMoreMenuAccessibilityTest {
     fun outsideClickDismissesTheWholeSectionWithoutInvokingAnAction() {
         withMenu { menu ->
             menu.open()
-            menu.click("View")
+            menu.click(l10n(Res.string.ui_view_69bd4e))
             menu.pointerOutside()
             assertFalse(menu.hasAction("Selected mode"))
             assertFalse(menu.hasAction("Settings"), "Outside dismissal must not navigate back to the root menu")

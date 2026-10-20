@@ -6,6 +6,9 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.Density
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.ui_copy_link_dbf362
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import kotlin.test.*
 
@@ -68,7 +71,7 @@ class SharedDialogSurfacesTest {
                 scene.nodes().none { node -> node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == "Copy app link" } == true },
                 "One link, not two to choose between",
             )
-            val copy = scene.button("Copy link")
+            val copy = scene.button(l10n(Res.string.ui_copy_link_dbf362))
             assertTrue(copy.boundsInRoot.height >= 48f)
             assertTrue(copy.boundsInRoot.bottom <= 520f)
             copy.config[SemanticsActions.OnClick].action!!.invoke()

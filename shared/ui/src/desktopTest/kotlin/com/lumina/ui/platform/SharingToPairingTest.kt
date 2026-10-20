@@ -11,6 +11,10 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.platform_copy_invitation
+import com.lumina.ui.res.platform_pair_a_device
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import kotlin.test.Test
 import kotlin.test.assertTrue
@@ -54,12 +58,18 @@ class SharingToPairingTest {
             draw()
             nodes().first { node ->
                 node.config.getOrNull(SemanticsActions.OnClick) != null &&
-                    descendants(node).any { it.config.getOrNull(SemanticsProperties.Text)?.any { t -> t.text == "Pair a device" } == true }
+                    descendants(node).any {
+                        it.config.getOrNull(SemanticsProperties.Text)?.any { t ->
+                            t.text ==
+                                l10n(Res.string.platform_pair_a_device)
+                        } ==
+                            true
+                    }
             }.config[SemanticsActions.OnClick].action!!.invoke()
             repeat(5) { draw() }
             val texts = nodes().flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty().map { t -> t.text } }
             assertTrue(errors.isEmpty(), "No composition errors: $errors")
-            assertTrue("Copy invitation" in texts, "The pairing dialog is shown: $texts")
+            assertTrue(l10n(Res.string.platform_copy_invitation) in texts, "The pairing dialog is shown: $texts")
         } finally {
             Thread.setDefaultUncaughtExceptionHandler(previous)
             scene.close()

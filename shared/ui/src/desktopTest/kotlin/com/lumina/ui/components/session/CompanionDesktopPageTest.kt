@@ -13,6 +13,9 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.lumina.engine.protocol.*
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.ui_window_carousel_swipe_to_switch_windows_23373d
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import java.io.File
 import kotlin.test.*
@@ -51,7 +54,7 @@ class CompanionDesktopPageTest {
                     val carousel = nodes().single {
                         it.config.getOrNull(
                             SemanticsProperties.ContentDescription,
-                        )?.contains("Window carousel. Swipe to switch windows.") ==
+                        )?.contains(l10n(Res.string.ui_window_carousel_swipe_to_switch_windows_23373d)) ==
                             true
                     }
                     val bounds = carousel.boundsInRoot

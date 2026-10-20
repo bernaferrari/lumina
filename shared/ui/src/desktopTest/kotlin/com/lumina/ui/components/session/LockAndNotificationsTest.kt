@@ -13,6 +13,19 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Density
 import com.lumina.engine.protocol.DesktopCompanionNotification
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.session_diagnostic_codec_unavailable
+import com.lumina.ui.res.session_pop_up_new_ones
+import com.lumina.ui.res.session_show_message_text
+import com.lumina.ui.res.session_unlocking
+import com.lumina.ui.res.sui_host_is_locked
+import com.lumina.ui.res.ui_message_text_is_hidden_for_this_computer_c11476
+import com.lumina.ui.res.ui_no_notifications_cbce20
+import com.lumina.ui.res.ui_the_computer_s_notifications_couldn_t_be_read_2e4500
+import com.lumina.ui.res.ui_turn_on_screen_viewing_to_unlock_it_from_here_368e35
+import com.lumina.ui.res.ui_type_your_password_on_the_stream_keyboard_to__6831a3
+import com.lumina.ui.res.ui_unlock_4ac709
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import java.io.File
 import kotlin.test.Test
@@ -33,18 +46,24 @@ class LockAndNotificationsTest {
         }
         try {
             repeat(3) { scene.render(it * 16_000_000L) }
-            assertTrue("Omarchy is locked" in scene.texts())
+            assertTrue(l10n(Res.string.sui_host_is_locked, "Omarchy") in scene.texts())
             val field = scene.nodes().first { it.config.getOrNull(SemanticsActions.SetText) != null }
             field.config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("hunter2"))
             scene.render(100_000_000L)
             scene.nodes().first {
                 it.config.getOrNull(SemanticsActions.OnClick) != null &&
-                    descendants(it).any { d -> d.config.getOrNull(SemanticsProperties.Text)?.any { t -> t.text == "Unlock" } == true }
+                    descendants(it).any { d ->
+                        d.config.getOrNull(SemanticsProperties.Text)?.any { t ->
+                            t.text ==
+                                l10n(Res.string.ui_unlock_4ac709)
+                        } ==
+                            true
+                    }
             }
                 .config[SemanticsActions.OnClick].action!!.invoke()
             scene.render(200_000_000L)
             assertEquals(listOf("hunter2"), typed)
-            assertTrue("Unlocking…" in scene.texts())
+            assertTrue(l10n(Res.string.session_unlocking) in scene.texts())
             System.getenv("LUMINA_ONBOARDING_SCREENSHOTS")?.let {
                 File(it).mkdirs()
                 File(it, "lock-screen.png").writeBytes(scene.render(300_000_000L).encodeToData()!!.bytes)
@@ -58,7 +77,7 @@ class LockAndNotificationsTest {
         val scene = ImageComposeScene(800, 600, Density(1f)) { LuminaTheme { CompanionLockScreen("Omarchy", onUnlock = null) } }
         try {
             scene.render()
-            assertTrue("Turn on screen viewing to unlock it from here." in scene.texts())
+            assertTrue(l10n(Res.string.ui_turn_on_screen_viewing_to_unlock_it_from_here_368e35) in scene.texts())
             assertTrue(scene.nodes().none { it.config.getOrNull(SemanticsActions.SetText) != null })
         } finally {
             scene.close()
@@ -72,9 +91,9 @@ class LockAndNotificationsTest {
         }
         try {
             scene.render()
-            assertTrue("Omarchy is locked" in scene.texts())
+            assertTrue(l10n(Res.string.sui_host_is_locked, "Omarchy") in scene.texts())
             // The honest locked state stays; typing moves to the streamed screen.
-            assertTrue("Type your password on the stream keyboard to unlock." in scene.texts())
+            assertTrue(l10n(Res.string.ui_type_your_password_on_the_stream_keyboard_to__6831a3) in scene.texts())
             assertTrue(scene.nodes().none { it.config.getOrNull(SemanticsActions.SetText) != null })
         } finally {
             scene.close()
@@ -120,7 +139,7 @@ class LockAndNotificationsTest {
                 .config[SemanticsActions.OnClick].action!!.invoke()
             repeat(10) { scene.render(100_000_000L + it * 64_000_000L) }
             assertTrue("Lunch?" in scene.texts(), "The inbox lists the host’s notifications")
-            assertTrue("Pop up new ones" in scene.texts(), "The one consent toggle lives in the inbox")
+            assertTrue(l10n(Res.string.session_pop_up_new_ones) in scene.texts(), "The one consent toggle lives in the inbox")
         } finally {
             scene.close()
         }
@@ -144,7 +163,7 @@ class LockAndNotificationsTest {
             quiet.nodes().first { it.config.getOrNull(SemanticsActions.OnClick) != null }
                 .config[SemanticsActions.OnClick].action!!.invoke()
             repeat(4) { quiet.render(16_000_000L + it * 64_000_000L) }
-            assertTrue("No notifications" in quiet.texts())
+            assertTrue(l10n(Res.string.ui_no_notifications_cbce20) in quiet.texts())
             assertFalse("couldn’t be read" in quiet.texts())
         } finally {
             quiet.close()
@@ -162,12 +181,12 @@ class LockAndNotificationsTest {
         }
         try {
             outage.render()
-            assertTrue("Unavailable" in outage.texts(), "The indicator shows the provider state")
+            assertTrue(l10n(Res.string.session_diagnostic_codec_unavailable) in outage.texts(), "The indicator shows the provider state")
             outage.nodes().first { it.config.getOrNull(SemanticsActions.OnClick) != null }
                 .config[SemanticsActions.OnClick].action!!.invoke()
             repeat(4) { outage.render(16_000_000L + it * 64_000_000L) }
-            assertTrue("The computer’s notifications couldn’t be read." in outage.texts())
-            assertFalse("No notifications" in outage.texts(), "An outage is not an empty inbox")
+            assertTrue(l10n(Res.string.ui_the_computer_s_notifications_couldn_t_be_read_2e4500) in outage.texts())
+            assertFalse(l10n(Res.string.ui_no_notifications_cbce20) in outage.texts(), "An outage is not an empty inbox")
         } finally {
             outage.close()
         }
@@ -192,10 +211,13 @@ class LockAndNotificationsTest {
             scene.nodes().first { it.config.getOrNull(SemanticsActions.OnClick) != null }
                 .config[SemanticsActions.OnClick].action!!.invoke()
             repeat(4) { scene.render(System.nanoTime() + it * 64_000_000L) }
-            assertTrue("Message text is hidden for this computer." in scene.texts(), "Content off is distinct from empty")
-            assertFalse("No notifications" in scene.texts(), "Content off must not read as an empty inbox")
-            assertTrue("Show message text" in scene.texts(), "The consent switch sits next to the banner switch")
-            assertTrue("Pop up new ones" in scene.texts())
+            assertTrue(
+                l10n(Res.string.ui_message_text_is_hidden_for_this_computer_c11476) in scene.texts(),
+                "Content off is distinct from empty",
+            )
+            assertFalse(l10n(Res.string.ui_no_notifications_cbce20) in scene.texts(), "Content off must not read as an empty inbox")
+            assertTrue(l10n(Res.string.session_show_message_text) in scene.texts(), "The consent switch sits next to the banner switch")
+            assertTrue(l10n(Res.string.session_pop_up_new_ones) in scene.texts())
         } finally {
             scene.close()
         }
