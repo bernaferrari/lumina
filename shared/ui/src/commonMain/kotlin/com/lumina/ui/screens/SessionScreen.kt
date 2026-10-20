@@ -302,11 +302,15 @@ fun SessionScreen(
     val resolvedHostTheme = resolveHostTheme(companion.companionSnapshot?.theme, config.app.matchHostTheme)
     val sessionColorScheme =
         resolveSessionAppearance(companion.companionSnapshot?.theme, config.app.matchHostTheme, MaterialTheme.colorScheme)
-    if (connection.companionMode || connection.nativeVideoSession) {
-        CompanionSystemBars(
-            background = sessionColorScheme.background,
-            darkIcons = sessionColorScheme.background.luminance() > 0.5f,
-        )
+    // Every session, VNC and Remote Desktop included, wears its own bars (and takes the
+    // whole screen on a phone turned on its side).
+    val sessionBackground = if (connection.companionMode || connection.nativeVideoSession) {
+        sessionColorScheme.background
+    } else {
+        MaterialTheme.colorScheme.background
+    }
+    if (!overHome) {
+        CompanionSystemBars(background = sessionBackground, darkIcons = sessionBackground.luminance() > 0.5f)
     }
 
     val connected = connection.connectionStatus == ConnectionStatus.CONNECTED

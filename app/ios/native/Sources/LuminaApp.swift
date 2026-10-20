@@ -41,6 +41,11 @@ struct NativeNavigationRoot: View {
         NavigationStack(path: $navigator.path) {
             HomeRoot(navigator: navigator)
                 .ignoresSafeArea()
+                // A session takes the screen: the home indicator fades while the remote is
+                // used, and a swipe up from the bottom edge reaches the remote's own controls
+                // first (a second swipe still goes home), as in games and video players.
+                .persistentSystemOverlays(navigator.immersive ? .hidden : .automatic)
+                .defersSystemGestures(on: navigator.immersive ? .bottom : [])
                 .navigationTitle("Lumina")
                 .toolbarTitleDisplayMode(.inline)
                 .toolbar(navigator.immersive ? .hidden : .visible, for: .navigationBar)
