@@ -1,7 +1,6 @@
 package com.lumina.ui.screens
 
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,7 +16,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -31,7 +29,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -47,13 +44,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lumina.domain.model.Platform
@@ -63,9 +57,15 @@ import com.lumina.ui.components.LuminaConnectionDialog
 import com.lumina.ui.components.LuminaExpressiveDialog
 import com.lumina.ui.components.LuminaSearchField
 import com.lumina.ui.components.OmarchyButton
-import com.lumina.ui.components.OmarchyDropdownMenu
-import com.lumina.ui.components.OmarchyDropdownMenuItem
 import com.lumina.ui.components.home.AddComputerButton
+import com.lumina.ui.components.home.AddComputerFlow
+import com.lumina.ui.components.home.AddComputerOutcome
+import com.lumina.ui.components.home.ComputerConnectionRow
+import com.lumina.ui.components.home.ComputerRowTone
+import com.lumina.ui.components.home.RdpMachineRow
+import com.lumina.ui.components.home.VncMachineRow
+import com.lumina.ui.components.home.computerGroupRowPosition
+import com.lumina.ui.components.home.rememberAddComputerFlowState
 import com.lumina.ui.components.home.computerGroupRow
 import com.lumina.ui.navigation.LocalNativeNavigation
 import com.lumina.ui.navigation.PageToolbarCommand
@@ -78,23 +78,12 @@ import com.lumina.ui.viewmodel.HomeViewModel
 import com.lumina.ui.viewmodel.friendlyPlatformLabel
 import org.jetbrains.compose.resources.stringResource
 
-private data class AddressBookColor(val name: String, val hex: String)
-
-/** Balanced tonal accents: distinctive without reading as status or error colors. */
-private val ADDRESS_BOOK_COLORS =
-    listOf(
-        AddressBookColor("Cobalt", "#5277E8"),
-        AddressBookColor("Jade", "#2A9D78"),
-        AddressBookColor("Saffron", "#C98820"),
-        AddressBookColor("Coral", "#D8616B"),
-        AddressBookColor("Iris", "#846DD6"),
-        AddressBookColor("Lagoon", "#2796A6"),
-    )
-
 /**
- * Saved computers: every computer in the address book, to connect, edit or remove, and Add.
- * Add sits where each platform expects it ([SavedComputersAddPlacement]); with no computers
- * yet the empty state's own button is the one way to add.
+ * Saved computers: every computer in the address book (and saved VNC and Remote Desktop
+ * connections), to connect, edit or remove, and Add. Add sits where each platform expects it
+ * ([SavedComputersAddPlacement]); with no computers yet the empty state's own button is the
+ * one way to add. Add is Home's own flow ([AddComputerFlow]), ending with the computer saved
+ * here instead of opened.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -108,12 +97,21 @@ fun AddressBookScreen(
     val listState = rememberLazyListState()
 
     var query by rememberSaveable { mutableStateOf("") }
-    var showAddDialog by rememberSaveable { mutableStateOf(false) }
+    val addFlow = rememberAddComputerFlowState()
     var editingHostId by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingDeleteId by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingDeleteVncId by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingDeleteRdpId by rememberSaveable { mutableStateOf<String?>(null) }
     // The dialogs re-resolve their host from the book, so only the id is saved.
     val editing = editingHostId?.let { id -> state.addressBook.firstOrNull { it.id == id } }
     val pendingDelete = pendingDeleteId?.let { id -> state.addressBook.firstOrNull { it.id == id } }
+    val pendingDeleteVnc = pendingDeleteVncId?.let { id -> state.vncMachines.firstOrNull { it.id == id } }
+    val pendingDeleteRdp = pendingDeleteRdpId?.let { id -> state.rdpMachines.firstOrNull { it.id == id } }
+    val hostReachability by viewModel.hostReachability.collectAsState()
+    val openAdd = {
+        viewModel.clearSupportCodeFeedback()
+        addFlow.show()
+    }
 
     // iOS 26: the system draws the bar, its title, back button and "+"; taps on "+" arrive here.
     val native = LocalNativeNavigation.current
@@ -121,15 +119,16 @@ fun AddressBookScreen(
         LaunchedEffect(native) {
             native.pageCommands.collect { command ->
                 when (command) {
-                    PageToolbarCommand.ADD_COMPUTER -> showAddDialog = true
+                    PageToolbarCommand.ADD_COMPUTER -> openAdd()
                 }
             }
         }
     }
     val placement = if (native != null) SavedComputersAddPlacement.SystemToolbar else addPlacement
     val hosts = state.addressBook
+    val savedCount = hosts.size + state.vncMachines.size + state.rdpMachines.size
     // With nothing saved the empty state's Add is the only one, so the page's own steps aside.
-    val pageAdd = placement.takeIf { hosts.isNotEmpty() }
+    val pageAdd = placement.takeIf { savedCount > 0 }
     // The app's snackbar rises above the floating Add instead of covering it.
     val snackbarClearance = com.lumina.ui.components.LocalSnackbarClearance.current
     if (snackbarClearance != null && pageAdd == SavedComputersAddPlacement.Floating) {
@@ -140,7 +139,7 @@ fun AddressBookScreen(
     }
     // The system bar's "+" too: Swift shows it only while there is a list to add to.
     if (native != null) {
-        val hasHosts = hosts.isNotEmpty()
+        val hasHosts = savedCount > 0
         LaunchedEffect(native, hasHosts) { native.onPageToolbarVisible(hasHosts) }
     }
 
@@ -162,7 +161,7 @@ fun AddressBookScreen(
                 actions = {
                     when (pageAdd) {
                         SavedComputersAddPlacement.TopBarIcon -> IconButton(
-                            onClick = { showAddDialog = true },
+                            onClick = openAdd,
                             modifier = Modifier.testTag(SAVED_COMPUTERS_ADD_TAG),
                         ) {
                             Icon(
@@ -185,7 +184,7 @@ fun AddressBookScreen(
                 ExtendedFloatingActionButton(
                     text = { Text(stringResource(Res.string.ux_add_computer)) },
                     icon = { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Add, contentDescription = null) },
-                    onClick = { showAddDialog = true },
+                    onClick = openAdd,
                     expanded = expanded,
                     modifier = Modifier.testTag(SAVED_COMPUTERS_ADD_TAG),
                     // The page's one primary action wears the accent, like Add on Home, in every theme.
@@ -204,13 +203,14 @@ fun AddressBookScreen(
             end = padding.calculateEndPadding(layoutDirection),
         )
         val bottomInset = padding.calculateBottomPadding()
-        if (hosts.isEmpty()) {
+        if (savedCount == 0) {
             SavedComputersEmpty(
-                onAdd = { showAddDialog = true },
+                onAdd = openAdd,
                 modifier = Modifier.fillMaxSize().then(pagePadding).padding(bottom = bottomInset),
             )
         } else {
-            Box(Modifier.fillMaxSize().then(pagePadding), contentAlignment = Alignment.TopCenter) {
+            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().then(pagePadding), contentAlignment = Alignment.TopCenter) {
+                val desktopLayout = maxWidth >= 840.dp
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.widthIn(max = 760.dp).fillMaxSize(),
@@ -236,18 +236,21 @@ fun AddressBookScreen(
                                 modifier = Modifier.weight(1f),
                             )
                             if (pageAdd == SavedComputersAddPlacement.Header) {
+                                // As tall as the search beside it, so the two read as one row.
                                 AddComputerButton(
-                                    onAdd = { showAddDialog = true },
+                                    onAdd = openAdd,
                                     label = stringResource(Res.string.ux_add_computer),
-                                    modifier = Modifier.testTag(SAVED_COMPUTERS_ADD_TAG),
+                                    modifier = Modifier.heightIn(min = 56.dp).testTag(SAVED_COMPUTERS_ADD_TAG),
                                 )
                             }
                         }
                     }
-                    val matchingHosts = hosts.filter {
-                        query.isBlank() || it.displayName.contains(query, true) || it.notes.contains(query, true)
-                    }
-                    if (matchingHosts.isEmpty()) {
+                    fun matches(vararg text: String) = query.isBlank() || text.any { it.contains(query, true) }
+                    val matchingHosts = hosts.filter { matches(it.displayName, it.notes, it.hostId) }
+                    val matchingVnc = state.vncMachines.filter { matches(it.name, it.host) }
+                    val matchingRdp = state.rdpMachines.filter { matches(it.name, it.host) }
+                    val matchCount = matchingHosts.size + matchingVnc.size + matchingRdp.size
+                    if (matchCount == 0) {
                         item {
                             Text(
                                 stringResource(Res.string.ui_no_computers_match_your_search_103c5f),
@@ -256,52 +259,60 @@ fun AddressBookScreen(
                             )
                         }
                     }
-                    // One grouped list with hairlines between rows, like Home's computers and Settings.
+                    // One grouped list with hairlines between rows, and the same rows as Home's computers.
                     itemsIndexed(matchingHosts, key = { _, host -> host.id }) { index, host ->
+                        val known = (state.hosts + state.savedHosts).firstOrNull { it.id == host.hostId }
                         SavedHostRow(
                             host = host,
-                            position = com.lumina.ui.components.home.computerGroupRowPosition(index, matchingHosts.size),
+                            online = known?.online == true || hostReachability[host.hostId]?.online == true,
+                            desktopLayout = desktopLayout,
+                            modifier = Modifier.computerGroupRow(computerGroupRowPosition(index, matchCount)),
                             onConnect = { viewModel.connectToSavedHost(host) },
                             onEdit = { editingHostId = host.id },
                             onDelete = { pendingDeleteId = host.id },
                         )
+                    }
+                    itemsIndexed(matchingVnc, key = { _, machine -> "vnc-${machine.id}" }) { index, machine ->
+                        Box(Modifier.fillMaxWidth().computerGroupRow(computerGroupRowPosition(matchingHosts.size + index, matchCount))) {
+                            VncMachineRow(
+                                machine = machine,
+                                onConnect = { viewModel.connectToVncMachine(machine) },
+                                onWake = machine.wakeMacAddress?.let { { viewModel.wakeVncMachine(machine) } },
+                                onEdit = { addFlow.editingVncId = machine.id },
+                                onRemove = { pendingDeleteVncId = machine.id },
+                                desktopLayout = desktopLayout,
+                            )
+                        }
+                    }
+                    itemsIndexed(matchingRdp, key = { _, machine -> "rdp-${machine.id}" }) { index, machine ->
+                        val position = computerGroupRowPosition(matchingHosts.size + matchingVnc.size + index, matchCount)
+                        Box(Modifier.fillMaxWidth().computerGroupRow(position)) {
+                            RdpMachineRow(
+                                machine = machine,
+                                onConnect = { viewModel.connectToRdpMachine(machine) },
+                                onWake = machine.wakeMacAddress?.let { { viewModel.wakeRdpMachine(machine) } },
+                                onEdit = { addFlow.editingRdpId = machine.id },
+                                onRemove = { pendingDeleteRdpId = machine.id },
+                                desktopLayout = desktopLayout,
+                            )
+                        }
                     }
                 }
             }
         }
     }
 
-    if (showAddDialog) {
-        AddressBookEntryDialog(
-            title = stringResource(Res.string.ab_add_title),
-            initialHostId = "",
-            initialDisplayName = "",
-            initialPlatform = Platform.WEB,
-            initialNotes = "",
-            initialColorHex = null,
-            hostIdEditable = true,
-            onDismiss = { showAddDialog = false },
-            onConfirm = { hostId, name, platform, notes, color ->
-                viewModel.addSavedHost(hostId, name, platform, notes, color)
-                showAddDialog = false
-            },
-        )
-    }
+    AddComputerFlow(addFlow, viewModel, AddComputerOutcome.Save)
 
     editing?.let { host ->
         AddressBookEntryDialog(
-            title = stringResource(Res.string.ab_edit_title),
-            initialHostId = host.hostId,
+            hostId = host.hostId,
             initialDisplayName = host.displayName,
             initialPlatform = host.platform,
             initialNotes = host.notes,
-            initialColorHex = host.colorHex,
-            hostIdEditable = false,
             onDismiss = { editingHostId = null },
-            onConfirm = { _, name, platform, notes, color ->
-                viewModel.updateSavedHost(
-                    host.copy(displayName = name, platform = platform, notes = notes, colorHex = color),
-                )
+            onConfirm = { name, platform, notes ->
+                viewModel.updateSavedHost(host.copy(displayName = name.ifBlank { host.displayName }, platform = platform, notes = notes))
                 editingHostId = null
             },
         )
@@ -311,7 +322,7 @@ fun AddressBookScreen(
         LuminaExpressiveDialog(
             visible = true,
             onDismiss = { pendingDeleteId = null },
-            title = stringResource(Res.string.ab_remove_title, host.displayName),
+            title = stringResource(Res.string.ab_remove_title, com.lumina.ui.text.computerDisplayName(host.displayName)),
             confirmLabel = stringResource(Res.string.remove),
             destructive = true,
             onConfirm = {
@@ -326,36 +337,74 @@ fun AddressBookScreen(
             )
         }
     }
+
+    pendingDeleteVnc?.let { machine ->
+        LuminaExpressiveDialog(
+            visible = true,
+            onDismiss = { pendingDeleteVncId = null },
+            title = stringResource(Res.string.screens_remove).fill(machine.name),
+            confirmLabel = stringResource(Res.string.screens_remove_2),
+            destructive = true,
+            onConfirm = {
+                viewModel.deleteVncMachine(machine)
+                pendingDeleteVncId = null
+            },
+        ) {
+            Text(stringResource(Res.string.ui_this_removes_the_saved_vnc_connection_and_its_0486e3))
+        }
+    }
+
+    pendingDeleteRdp?.let { machine ->
+        LuminaExpressiveDialog(
+            visible = true,
+            onDismiss = { pendingDeleteRdpId = null },
+            title = stringResource(Res.string.screens_remove).fill(machine.name),
+            confirmLabel = stringResource(Res.string.screens_remove_2),
+            destructive = true,
+            onConfirm = {
+                viewModel.deleteRdpMachine(machine)
+                pendingDeleteRdpId = null
+            },
+        ) {
+            Text(stringResource(Res.string.ui_this_removes_the_saved_rdp_connection_and_its_cab35c))
+        }
+    }
 }
 
-/** Nothing saved yet: what this page is for, and the one button that fills it. */
+/** Nothing saved yet: what this page is for, and the one button that fills it. Home's empty state, smaller. */
 @Composable
 private fun SavedComputersEmpty(onAdd: () -> Unit, modifier: Modifier = Modifier) {
     Column(
-        modifier = modifier.padding(32.dp),
+        modifier = modifier.padding(horizontal = 32.dp, vertical = 24.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Icon(
-            com.lumina.ui.components.home.OmarchyHomeIcons.Route,
-            contentDescription = null,
-            modifier = Modifier.size(56.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.height(16.dp))
+        Box(
+            Modifier.size(56.dp)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(4.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                com.lumina.ui.components.home.OmarchyHomeIcons.Computer,
+                contentDescription = null,
+                modifier = Modifier.size(24.dp),
+                tint = MaterialTheme.colorScheme.primary,
+            )
+        }
+        Spacer(Modifier.height(20.dp))
         Text(
             stringResource(Res.string.ab_no_saved),
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurface,
             textAlign = TextAlign.Center,
         )
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(6.dp))
         Text(
             stringResource(Res.string.ab_no_saved_desc),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
-            modifier = Modifier.widthIn(max = 360.dp),
+            modifier = Modifier.widthIn(max = 320.dp),
         )
         Spacer(Modifier.height(24.dp))
         AddComputerButton(
@@ -372,83 +421,29 @@ internal const val SAVED_COMPUTERS_ADD_TAG = "saved-computers-add"
 /** Test tag of the empty state's Add. */
 internal const val SAVED_COMPUTERS_EMPTY_ADD_TAG = "saved-computers-empty-add"
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+/** A saved computer, drawn as Home draws its computers: the same row, dot, detail and options. */
 @Composable
 private fun SavedHostRow(
     host: SavedHost,
-    position: com.lumina.ui.components.home.ComputerGroupRowPosition,
+    online: Boolean,
+    desktopLayout: Boolean,
     onConnect: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    val l10nOptionsFor = stringResource(Res.string.screens_options_for)
-    val accent = host.colorHex?.let(::parseHexColor) ?: MaterialTheme.colorScheme.primary
-    val name = com.lumina.ui.text.computerDisplayName(host.displayName)
-    var menuOpen by remember { mutableStateOf(false) }
-    Box(
-        Modifier.fillMaxWidth()
-            .computerGroupRow(position)
-            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onConnect),
-    ) {
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(start = 16.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Surface(color = accent.copy(alpha = 0.15f), shape = RoundedCornerShape(4.dp), modifier = Modifier.size(40.dp)) {
-                Box(contentAlignment = Alignment.Center) {
-                    Text((name.firstOrNull() ?: '?').uppercaseChar().toString(), style = MaterialTheme.typography.titleMedium)
-                }
-            }
-            Spacer(Modifier.width(14.dp))
-            // The same name and detail type as Home's computer rows.
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    name,
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontSize = 15.sp,
-                        lineHeight = 20.sp,
-                        fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
-                        letterSpacing = 0.sp,
-                    ),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    friendlyPlatformLabel(host.platform).asString(),
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 0.sp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (host.notes.isNotBlank()) {
-                    Text(
-                        host.notes,
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            Box {
-                IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(48.dp)) {
-                    Icon(
-                        com.lumina.ui.components.home.OmarchyHomeIcons.More,
-                        l10nOptionsFor.fill(name),
-                        Modifier.size(20.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                OmarchyDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    OmarchyDropdownMenuItem(text = { Text(stringResource(Res.string.ab_edit_title)) }, onClick = {
-                        menuOpen = false
-                        onEdit()
-                    })
-                    OmarchyDropdownMenuItem(text = { Text(stringResource(Res.string.ui_remove_from_library_8e7161)) }, onClick = {
-                        menuOpen = false
-                        onDelete()
-                    })
-                }
-            }
-        }
-    }
+    val platform = friendlyPlatformLabel(host.platform).asString()
+    ComputerConnectionRow(
+        title = com.lumina.ui.text.computerDisplayName(host.displayName),
+        subtitle = if (host.notes.isBlank()) platform else stringResource(Res.string.home_value_pair, platform, host.notes),
+        tone = if (online) ComputerRowTone.Ready else ComputerRowTone.Quiet,
+        onConnect = onConnect,
+        onEdit = onEdit,
+        onRemove = onDelete,
+        editLabel = stringResource(Res.string.ab_edit_title),
+        desktopLayout = desktopLayout,
+        modifier = modifier,
+    )
 }
 
 /** [Platform] saved through its enum name, so a choice outlives recomposition. */
@@ -457,34 +452,31 @@ private val platformSaver = Saver<Platform, String>(
     restore = { runCatching { Platform.valueOf(it) }.getOrDefault(Platform.WEB) },
 )
 
+/**
+ * Edits a saved computer: the name it goes by, a note, and what kind of computer it is. Its
+ * ID or address shows for reference; adding a computer goes through Add computer instead.
+ */
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun AddressBookEntryDialog(
-    title: String,
-    initialHostId: String,
+    hostId: String,
     initialDisplayName: String,
     initialPlatform: Platform,
     initialNotes: String,
-    initialColorHex: String?,
-    hostIdEditable: Boolean,
     onDismiss: () -> Unit,
-    onConfirm: (hostId: String, displayName: String, platform: Platform, notes: String, colorHex: String?) -> Unit,
+    onConfirm: (displayName: String, platform: Platform, notes: String) -> Unit,
 ) {
-    var hostId by rememberSaveable(title) { mutableStateOf(initialHostId) }
-    var name by rememberSaveable(title) { mutableStateOf(initialDisplayName) }
-    var notes by rememberSaveable(title) { mutableStateOf(initialNotes) }
-    var platform by rememberSaveable(title, stateSaver = platformSaver) { mutableStateOf(initialPlatform) }
-    var selectedColor by rememberSaveable(title) {
-        mutableStateOf(if (ADDRESS_BOOK_COLORS.any { it.hex == initialColorHex }) initialColorHex else null)
-    }
+    var name by rememberSaveable(hostId) { mutableStateOf(initialDisplayName) }
+    var notes by rememberSaveable(hostId) { mutableStateOf(initialNotes) }
+    var platform by rememberSaveable(hostId, stateSaver = platformSaver) { mutableStateOf(initialPlatform) }
 
     LuminaConnectionDialog(
         onDismiss = onDismiss,
-        title = title,
+        title = stringResource(Res.string.ab_edit_title),
         footer = {
             OmarchyButton(
-                onClick = { onConfirm(hostId.trim(), name.trim(), platform, notes.trim(), selectedColor) },
-                enabled = hostId.isNotBlank(),
+                onClick = { onConfirm(name.trim(), platform, notes.trim()) },
+                enabled = name.isNotBlank(),
                 modifier = Modifier.heightIn(min = 48.dp),
                 shape = RoundedCornerShape(4.dp),
             ) { Text(stringResource(Res.string.save)) }
@@ -492,15 +484,15 @@ internal fun AddressBookEntryDialog(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
             ConnectionFormField(
-                autoFocus = true,
                 value = hostId,
-                onValueChange = { if (hostIdEditable) hostId = it },
+                onValueChange = {},
                 label = stringResource(Res.string.ab_device_id),
                 singleLine = true,
-                enabled = hostIdEditable,
+                enabled = false,
                 modifier = Modifier.fillMaxWidth(),
             )
             ConnectionFormField(
+                autoFocus = true,
                 value = name,
                 onValueChange = { name = it },
                 label = stringResource(Res.string.ab_display_name),
@@ -531,9 +523,7 @@ internal fun AddressBookEntryDialog(
                             onClick = { platform = p },
                             modifier = Modifier.border(
                                 1.dp,
-                                if (p ==
-                                    platform
-                                ) {
+                                if (p == platform) {
                                     MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
                                 } else {
                                     MaterialTheme.colorScheme.outlineVariant
@@ -548,11 +538,4 @@ internal fun AddressBookEntryDialog(
             }
         }
     }
-}
-
-/** Parses a `#RRGGBB` / `#AARRGGBB` hex string to a Compose [Color]; null on malformed input. */
-private fun parseHexColor(hex: String): Color? {
-    val normalized = hex.removePrefix("#")
-    val value = normalized.toLongOrNull(16) ?: return null
-    return Color(if (normalized.length == 6) (0xFF000000L or value) else value)
 }

@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="screens_options_for">Options for %1$s</string>
     <string name="screens_done">Done</string>
     <string name="screens_couldn_t_open_received_files_check">Couldn’t open received files. Check your file manager and try again.</string>
     <string name="screens_remove">Remove %1$s?</string>

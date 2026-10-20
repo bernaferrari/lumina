@@ -36,6 +36,7 @@ internal class HomeSharingActions(
     private val connectToRelayWithSupportCode: (code: String) -> Unit,
     private val connectToRelayDevice: (deviceId: String, password: String) -> Unit,
     private val connectToHost: (hostId: String) -> Unit,
+    private val saveHost: (hostId: String) -> Unit = {},
 ) {
     private var pendingPairingRaw: String? = null
 
@@ -202,9 +203,10 @@ internal class HomeSharingActions(
         reduce { state.copy(pendingInvitation = null) }
     }
 
-    fun previewPairing(raw: String) = host.intent {
+    /** [saveOnly]: Saved computers' Add, where confirming saves the computer instead of opening it. */
+    fun previewPairing(raw: String, saveOnly: Boolean = false) = host.intent {
         pendingPairingRaw = raw
-        reduce { state.copy(pairingPreview = null, pairingError = null, pairingBusy = true) }
+        reduce { state.copy(pairingPreview = null, pairingError = null, pairingBusy = true, pairingSaveOnly = saveOnly) }
         pairingImport.previewPairing(raw).fold(
             onSuccess = { preview ->
                 reduce { state.copy(pairingPreview = preview, pairingBusy = false) }
@@ -224,8 +226,9 @@ internal class HomeSharingActions(
         pairingImport.importPairing(raw).fold(
             onSuccess = { host ->
                 pendingPairingRaw = null
-                reduce { state.copy(pairingPreview = null, pairingBusy = false) }
-                connectToHost(host.id)
+                val saveOnly = state.pairingSaveOnly
+                reduce { state.copy(pairingPreview = null, pairingBusy = false, pairingSaveOnly = false) }
+                if (saveOnly) saveHost(host.id) else connectToHost(host.id)
             },
             onFailure = { error ->
                 reduce {
@@ -241,7 +244,7 @@ internal class HomeSharingActions(
 
     fun dismissPairing() = host.intent {
         pendingPairingRaw = null
-        reduce { state.copy(pairingPreview = null, pairingError = null, pairingBusy = false) }
+        reduce { state.copy(pairingPreview = null, pairingError = null, pairingBusy = false, pairingSaveOnly = false) }
     }
 }
 

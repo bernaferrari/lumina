@@ -8,7 +8,7 @@ import com.lumina.ui.navigation.PageCommandQueue
 import com.lumina.ui.navigation.PageToolbarCommand
 import com.lumina.ui.platform.SavedComputersAddPlacement
 import com.lumina.ui.res.Res
-import com.lumina.ui.res.ab_device_id
+import com.lumina.ui.res.add_address_or_invite
 import com.lumina.ui.res.ab_no_saved
 import com.lumina.ui.res.ui_saved_computers_206ac1
 import com.lumina.ui.testing.UiScene
@@ -46,7 +46,7 @@ class SavedComputersScreenTest {
                 assertNotNull(scene.tagged(SAVED_COMPUTERS_EMPTY_ADD_TAG), "$placement: the empty state's Add")
                 assertNull(scene.tagged(SAVED_COMPUTERS_ADD_TAG), "$placement: no second Add beside the empty state's")
                 scene.click(SAVED_COMPUTERS_EMPTY_ADD_TAG)
-                assertTrue(text(Res.string.ab_device_id) in scene.texts(), "$placement: Add opens the dialog")
+                assertTrue(text(Res.string.add_address_or_invite) in scene.texts(), "$placement: Add opens Home's Add computer")
             }
         }
     }
@@ -58,7 +58,7 @@ class SavedComputersScreenTest {
                 assertTrue(text(Res.string.ui_saved_computers_206ac1) in scene.texts(), "$placement: the page is called Saved computers")
                 assertNull(scene.tagged(SAVED_COMPUTERS_EMPTY_ADD_TAG), "$placement: no empty state")
                 scene.click(SAVED_COMPUTERS_ADD_TAG)
-                assertTrue(text(Res.string.ab_device_id) in scene.texts(), "$placement: Add opens the dialog")
+                assertTrue(text(Res.string.add_address_or_invite) in scene.texts(), "$placement: Add opens Home's Add computer")
             }
         }
     }
@@ -75,7 +75,7 @@ class SavedComputersScreenTest {
             commands.send(PageToolbarCommand.ADD_COMPUTER)
             Thread.sleep(100)
             scene.settle()
-            assertTrue(text(Res.string.ab_device_id) in scene.texts(), "The toolbar's + opens the dialog")
+            assertTrue(text(Res.string.add_address_or_invite) in scene.texts(), "The toolbar's + opens Add computer")
         }
     }
 }

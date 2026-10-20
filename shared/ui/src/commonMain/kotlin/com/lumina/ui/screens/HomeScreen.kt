@@ -27,8 +27,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.lumina.domain.model.RemoteHost
-import com.lumina.ui.components.LuminaAddRdpMachineSheet
-import com.lumina.ui.components.LuminaAddVncMachineSheet
 import com.lumina.ui.components.LuminaExpressiveDialog
 import com.lumina.ui.components.LuminaInvitationSheet
 import com.lumina.ui.components.LuminaLoadingIndicator
@@ -40,7 +38,6 @@ import com.lumina.ui.components.home.FloatingAddComputerButton
 import com.lumina.ui.components.home.HomeAddPlacement
 import com.lumina.ui.components.home.LuminaHomeBar
 import com.lumina.ui.components.home.OmarchyHome
-import com.lumina.ui.components.home.OmarchySetupSheet
 import com.lumina.ui.components.home.RdpMachineRow
 import com.lumina.ui.components.home.VncMachineRow
 import com.lumina.ui.components.home.computerGroupRow
@@ -168,8 +165,6 @@ fun HomeScreen(
     }
     var renameHostId by rememberSaveable { mutableStateOf<String?>(null) }
     var renameHostName by rememberSaveable { mutableStateOf("") }
-    var editingVncId by rememberSaveable { mutableStateOf<String?>(null) }
-    var editingRdpId by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingDeleteVncId by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingDeleteRdpId by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingDeleteHostId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -177,20 +172,11 @@ fun HomeScreen(
     var playingRecording by remember { mutableStateOf<SessionRecording?>(null) }
     var recordings by remember { mutableStateOf<List<SessionRecording>>(emptyList()) }
     var showAndroidShareOnboarding by rememberSaveable { mutableStateOf(false) }
-    var showOmarchySetup by rememberSaveable { mutableStateOf(false) }
+    val addFlow = com.lumina.ui.components.home.rememberAddComputerFlowState()
     var showComputerSearch by rememberSaveable { mutableStateOf(false) }
     var searchSeed by rememberSaveable { mutableStateOf("") }
-    var startWithNearby by rememberSaveable { mutableStateOf(false) }
-    var startWithServices by rememberSaveable { mutableStateOf(false) }
-    var startWithAddress by rememberSaveable { mutableStateOf(false) }
-    // The candidate prefill for the address page: set when a tailnet candidate
-    // row routes into explicit address entry, cleared with the other start flags.
-    var setupInitialAddress by rememberSaveable { mutableStateOf("") }
-    var setupInitialName by rememberSaveable { mutableStateOf("") }
     // Edited and pending entities are kept as ids and re-resolved from state, so the
     // dialogs survive recomposition without saving the objects themselves.
-    val editingVnc = editingVncId?.let { id -> state.vncMachines.firstOrNull { it.id == id } }
-    val editingRdp = editingRdpId?.let { id -> state.rdpMachines.firstOrNull { it.id == id } }
     val pendingDeleteVnc = pendingDeleteVncId?.let { id -> state.vncMachines.firstOrNull { it.id == id } }
     val pendingDeleteRdp = pendingDeleteRdpId?.let { id -> state.rdpMachines.firstOrNull { it.id == id } }
     val pendingDeleteHost = pendingDeleteHostId?.let { id -> computers.firstOrNull { it.id == id } }
@@ -204,18 +190,7 @@ fun HomeScreen(
     ) {
         viewModel.completeOnboarding()
         viewModel.clearSupportCodeFeedback()
-        startWithNearby = nearby
-        startWithServices = services
-        startWithAddress = address
-        setupInitialAddress = initialAddress
-        setupInitialName = initialName
-        showOmarchySetup = true
-    }
-
-    // Keep the code and its error in context until the server accepts it. This also
-    // clears saved dialog visibility when returning from the resulting session.
-    LaunchedEffect(state.supportCodeLaunchRevision) {
-        if (state.supportCodeLaunchRevision > 0) showOmarchySetup = false
+        addFlow.show(nearby, services, address, initialAddress, initialName)
     }
 
     // A tailnet candidate is presence, not a Lumina endpoint: connecting to one
@@ -264,47 +239,7 @@ fun HomeScreen(
         },
     )
 
-    LuminaAddVncMachineSheet(
-        visible = state.addVncMachineSheetVisible || editingVnc != null,
-        onDismiss = {
-            editingVncId = null
-            viewModel.closeAddVncMachineSheet()
-        },
-        onSave = {
-            editingVncId = null
-            viewModel.saveVncMachine(it)
-        },
-        existing = editingVnc,
-        onBack = if (editingVnc == null) {
-            {
-                viewModel.closeAddVncMachineSheet()
-                openAddComputer(services = true)
-            }
-        } else {
-            null
-        },
-    )
-
-    LuminaAddRdpMachineSheet(
-        visible = state.addRdpMachineSheetVisible || editingRdp != null,
-        onDismiss = {
-            editingRdpId = null
-            viewModel.closeAddRdpMachineSheet()
-        },
-        onSave = { machine, password ->
-            editingRdpId = null
-            viewModel.saveRdpMachine(machine, password)
-        },
-        existing = editingRdp,
-        onBack = if (editingRdp == null) {
-            {
-                viewModel.closeAddRdpMachineSheet()
-                openAddComputer(services = true)
-            }
-        } else {
-            null
-        },
-    )
+    com.lumina.ui.components.home.AddComputerFlow(addFlow, viewModel, com.lumina.ui.components.home.AddComputerOutcome.Open)
 
     pendingDeleteVnc?.let { machine ->
         LuminaExpressiveDialog(
@@ -386,79 +321,6 @@ fun HomeScreen(
         deviceId = state.relayDeviceId,
         password = state.relayDevicePassword,
     )
-
-    if (showOmarchySetup || state.pairingPreview != null) {
-        OmarchySetupSheet(
-            startWithNearby = startWithNearby,
-            startWithServices = startWithServices,
-            startWithAddress = startWithAddress,
-            preview = state.pairingPreview,
-            initialAddress = setupInitialAddress,
-            initialName = setupInitialName,
-            error = state.pairingError?.asString(),
-            busy = state.pairingBusy,
-            supportCodeBusy = state.supportCodeBusy,
-            supportCodeError = state.supportCodeError?.asString(),
-            relayEnabled = !state.relayUrl.isNullOrBlank(),
-            nearbyHosts = state.nearbyHosts,
-            discovering = state.isDiscovering,
-            discoveryError = state.discoveryError?.asString(),
-            onSelectHost = { hostId ->
-                showOmarchySetup = false
-                viewModel.connectToHost(hostId)
-            },
-            onDiscover = { viewModel.discoverHosts(localOnly = true) },
-            onAddress = { address ->
-                showOmarchySetup = false
-                viewModel.connectToAddress(address)
-            },
-            onCode = { id, password ->
-                showOmarchySetup = false
-                viewModel.connectToRelayDevice(id, password)
-            },
-            onSupportCode = { code ->
-                viewModel.connectToRelayWithSupportCode(code)
-            },
-            onPreview = { viewModel.previewPairing(it) },
-            onConfirm = {
-                showOmarchySetup = false
-                viewModel.confirmPairing()
-            },
-            onDismiss = {
-                viewModel.completeOnboarding()
-                startWithNearby = false
-                startWithServices = false
-                startWithAddress = false
-                setupInitialAddress = ""
-                setupInitialName = ""
-                showOmarchySetup = false
-                viewModel.dismissPairing()
-                viewModel.clearSupportCodeFeedback()
-            },
-            onVnc = {
-                viewModel.completeOnboarding()
-                startWithNearby = false
-                startWithServices = false
-                startWithAddress = false
-                setupInitialAddress = ""
-                setupInitialName = ""
-                showOmarchySetup = false
-                viewModel.dismissPairing()
-                viewModel.openAddVncMachineSheet()
-            },
-            onRdp = {
-                viewModel.completeOnboarding()
-                startWithNearby = false
-                startWithServices = false
-                startWithAddress = false
-                setupInitialAddress = ""
-                setupInitialName = ""
-                showOmarchySetup = false
-                viewModel.dismissPairing()
-                viewModel.openAddRdpMachineSheet()
-            },
-        )
-    }
 
     if (showComputerSearch) {
         val entries = computers.map { host ->
@@ -612,7 +474,7 @@ fun HomeScreen(
                                         remember(machine) { { viewModel.connectToVncMachine(machine) } }
                                     val onWakeVnc: (() -> Unit)? =
                                         remember(machine) { machine.wakeMacAddress?.let { { viewModel.wakeVncMachine(machine) } } }
-                                    val onEditVnc = remember(machine.id) { { editingVncId = machine.id } }
+                                    val onEditVnc = remember(machine.id) { { addFlow.editingVncId = machine.id } }
                                     val onRemoveVnc = remember(machine.id) { { pendingDeleteVncId = machine.id } }
                                     Box(
                                         Modifier.fillMaxWidth()
@@ -634,7 +496,7 @@ fun HomeScreen(
                                         remember(machine) { { viewModel.connectToRdpMachine(machine) } }
                                     val onWakeRdp: (() -> Unit)? =
                                         remember(machine) { machine.wakeMacAddress?.let { { viewModel.wakeRdpMachine(machine) } } }
-                                    val onEditRdp = remember(machine.id) { { editingRdpId = machine.id } }
+                                    val onEditRdp = remember(machine.id) { { addFlow.editingRdpId = machine.id } }
                                     val onRemoveRdp = remember(machine.id) { { pendingDeleteRdpId = machine.id } }
                                     Box(
                                         Modifier.fillMaxWidth()

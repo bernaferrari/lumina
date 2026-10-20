@@ -60,8 +60,7 @@
     <string name="address_book_title">Address Book</string>
     <string name="ab_back_cd">Back</string>
     <string name="ab_no_saved">No saved computers yet</string>
-    <string name="ab_no_saved_desc">Connect to a device and it’s saved automatically, or add one manually.</string>
-    <string name="ab_add_title">Add computer</string>
+    <string name="ab_no_saved_desc">Computers you connect to stay here.</string>
     <string name="ab_edit_title">Edit computer</string>
     <string name="ab_remove_title">Remove %1$s?</string>
     <string name="ab_remove_desc">This removes the entry from your address book. Credentials are kept separately.</string>
@@ -69,9 +68,6 @@
     <string name="ab_display_name">Display name</string>
     <string name="ab_notes_optional">Notes (optional)</string>
     <string name="ab_platform">Platform</string>
-    <string name="ab_accent_color">Accent color</string>
-    <string name="ab_edit_cd">Edit</string>
-    <string name="ab_delete_cd">Delete</string>
 
     <!-- Settings -->
     <string name="settings_title">Settings</string>
@@ -520,7 +516,6 @@ lumina-host-agent share pair</string>
     <string name="ui_revoke_access_ab292d">Revoke access</string>
     <string name="ui_invitation_copied_send_it_privately_a80c0c">Invitation copied. Send it privately.</string>
     <string name="ui_no_computers_match_your_search_103c5f">No computers match your search.</string>
-    <string name="ui_remove_from_library_8e7161">Remove from library</string>
     <string name="ui_grant_screen_capture_and_remote_control_acces_96fa00">Grant screen capture and remote-control access, then start sharing.</string>
     <string name="ui_this_removes_the_saved_vnc_connection_and_its_0486e3">This removes the saved VNC connection and its stored credentials.</string>
     <string name="ui_this_removes_the_saved_rdp_connection_and_its_cab35c">This removes the saved RDP connection and its stored credentials.</string>

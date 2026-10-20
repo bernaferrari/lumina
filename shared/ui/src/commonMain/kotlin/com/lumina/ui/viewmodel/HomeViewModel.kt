@@ -58,6 +58,7 @@ import com.lumina.ui.res.msg_updated
 import com.lumina.ui.res.msg_welcome_back_continue_with_or_find
 import com.lumina.ui.res.msg_your_computer
 import com.lumina.ui.text.UiText
+import com.lumina.ui.text.computerDisplayName
 import com.lumina.ui.text.resolve
 import com.lumina.ui.text.uiText
 import com.lumina.ui.text.verbatim
@@ -145,6 +146,7 @@ class HomeViewModel(
             connectToRelayWithSupportCode = { code -> connectToRelayWithSupportCode(code, inlineFeedback = false) },
             connectToRelayDevice = { deviceId, password -> connectToRelayDevice(deviceId, password) },
             connectToHost = { hostId -> connectToHost(hostId) },
+            saveHost = { hostId -> saveComputer(hostId) },
         )
 
     /** Release every collector and poller owned by this factory-scoped model. */
@@ -470,7 +472,7 @@ class HomeViewModel(
         val trimmed = displayName.trim()
         if (trimmed.isEmpty()) return@intent
         homeConnect.renameSavedHost(hostId, trimmed)
-        postSideEffect(HomeSideEffect.ShowMessage(uiText(Res.string.msg_renamed_to, trimmed)))
+        postSideEffect(HomeSideEffect.ShowMessage(uiText(Res.string.msg_renamed_to, computerDisplayName(trimmed))))
         discoverHosts(showErrors = false)
     }
 
@@ -494,14 +496,71 @@ class HomeViewModel(
                 iconEmoji = existing?.iconEmoji,
             ),
         )
-        postSideEffect(HomeSideEffect.ShowMessage(uiText(Res.string.msg_saved, trimmedName)))
+        postSideEffect(HomeSideEffect.ShowMessage(uiText(Res.string.msg_saved, computerDisplayName(trimmedName))))
+    }
+
+    /**
+     * Saved computers' Add: keep a computer the Add flow found (nearby, or just paired) in
+     * the address book without connecting to it. Its notes, color and icon survive a re-add.
+     */
+    fun saveComputer(hostId: String) = intent {
+        val host = (state.nearbyHosts + state.hosts + state.savedHosts).find { it.id == hostId } ?: hostRepository.getHost(hostId)
+        host?.let { hostRepository.upsertHost(it) }
+        upsertAddressBookEntry(hostId, host?.displayName?.takeIf { it.isNotBlank() } ?: hostId, host?.platform)
+    }
+
+    /** Saved computers' Add, from "ID or address": the address is kept as typed, not connected to. */
+    fun saveAddress(address: String) = intent {
+        val trimmed = homeConnect.validateManualAddress(address)
+        if (trimmed == null) {
+            postSideEffect(HomeSideEffect.ShowMessage(uiText(Res.string.msg_enter_an_ip_address_or_hostname)))
+            return@intent
+        }
+        upsertAddressBookEntry(trimmed, trimmed, null)
+    }
+
+    /** Saved computers' Add, from a Lumina ID: its password is stored the way connecting stores it. */
+    fun saveRelayDevice(deviceId: String, password: String) = intent {
+        val trimmedId = homeConnect.validateRelayDeviceId(deviceId)
+        val trimmedPassword = password.trim()
+        if (trimmedId == null || trimmedPassword.isEmpty()) {
+            val message = if (trimmedId == null) Res.string.msg_enter_a_9_digit_lumina_id else Res.string.msg_enter_the_device_password
+            postSideEffect(HomeSideEffect.ShowMessage(uiText(message)))
+            return@intent
+        }
+        val displayName = (state.hosts + state.savedHosts).find { it.id == trimmedId }?.displayName ?: trimmedId
+        homeConnect.saveRelayDevicePassword(trimmedId, trimmedPassword, displayName)
+        upsertAddressBookEntry(trimmedId, displayName, null)
+    }
+
+    private suspend fun Syntax<HomeState, HomeSideEffect>.upsertAddressBookEntry(
+        hostId: String,
+        displayName: String,
+        platform: Platform?,
+    ) {
+        interactionLogger.action("screen.address_book", "address_book.add", mapOf("host_id" to hostId))
+        val existing = state.addressBook.find { it.hostId == hostId }
+        val name = existing?.displayName?.takeIf { it.isNotBlank() && it != hostId } ?: displayName
+        savedHostRepository.upsert(
+            SavedHost(
+                id = existing?.id ?: hostId,
+                hostId = hostId,
+                displayName = name,
+                platform = platform ?: existing?.platform ?: Platform.WEB,
+                lastConnected = existing?.lastConnected ?: Clock.System.now().toString(),
+                notes = existing?.notes.orEmpty(),
+                colorHex = existing?.colorHex,
+                iconEmoji = existing?.iconEmoji,
+            ),
+        )
+        postSideEffect(HomeSideEffect.ShowMessage(uiText(Res.string.msg_saved, computerDisplayName(name))))
     }
 
     /** Edit an existing address-book entry (notes / color / display name / platform). */
     fun updateSavedHost(host: SavedHost) = intent {
         interactionLogger.action("screen.address_book", "address_book.update", mapOf("host_id" to host.hostId))
         savedHostRepository.upsert(host)
-        postSideEffect(HomeSideEffect.ShowMessage(uiText(Res.string.msg_updated, host.displayName)))
+        postSideEffect(HomeSideEffect.ShowMessage(uiText(Res.string.msg_updated, computerDisplayName(host.displayName))))
     }
 
     fun removeFromAddressBook(id: String) = intent {
@@ -576,14 +635,6 @@ class HomeViewModel(
     /** Relay readiness copy for host/onboarding surfaces (Settings, share sheet). */
     suspend fun relayOnboardingStatus() = homeConnect.relayOnboardingHint(configRepository.getConfig())
 
-    fun openAddVncMachineSheet() = intent {
-        reduce { state.copy(addVncMachineSheetVisible = true) }
-    }
-
-    fun closeAddVncMachineSheet() = intent {
-        reduce { state.copy(addVncMachineSheetVisible = false) }
-    }
-
     fun saveVncMachine(machine: VncMachine) = machines.saveVncMachine(machine)
 
     fun deleteVncMachine(machine: VncMachine) = machines.deleteVncMachine(machine)
@@ -603,14 +654,6 @@ class HomeViewModel(
             )
         }
         postSideEffect(HomeSideEffect.NavigateToSession(machine.hostEndpointId()))
-    }
-
-    fun openAddRdpMachineSheet() = intent {
-        reduce { state.copy(addRdpMachineSheetVisible = true) }
-    }
-
-    fun closeAddRdpMachineSheet() = intent {
-        reduce { state.copy(addRdpMachineSheetVisible = false) }
     }
 
     fun saveRdpMachine(machine: RdpMachine, password: String? = null) = machines.saveRdpMachine(machine, password)
@@ -707,7 +750,7 @@ class HomeViewModel(
 
     fun clearPendingInvitation() = sharingActions.clearPendingInvitation()
 
-    fun previewPairing(raw: String) = sharingActions.previewPairing(raw)
+    fun previewPairing(raw: String, saveOnly: Boolean = false) = sharingActions.previewPairing(raw, saveOnly)
 
     fun confirmPairing() = sharingActions.confirmPairing()
 

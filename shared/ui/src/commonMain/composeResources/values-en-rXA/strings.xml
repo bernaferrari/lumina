@@ -54,8 +54,7 @@
     <string name="address_book_title">[Åđđŕéšš Ɓööķ öñé]</string>
     <string name="ab_back_cd">[Ɓåçķ öñé]</string>
     <string name="ab_no_saved">[Ñö šåṽéđ çöɱþûţéŕš ýéţ öñé ţŵö]</string>
-    <string name="ab_no_saved_desc">[Çöññéçţ ţö å đéṽîçé åñđ îţ’š šåṽéđ åûţöɱåţîçåļļý, öŕ åđđ öñé ɱåñûåļļý. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé]</string>
-    <string name="ab_add_title">[Åđđ çöɱþûţéŕ öñé]</string>
+    <string name="ab_no_saved_desc">[Çöɱþûţéŕš ýöû çöññéçţ ţö šţåý ĥéŕé. öñé ţŵö ţĥŕéé]</string>
     <string name="ab_edit_title">[Éđîţ çöɱþûţéŕ öñé ţŵö]</string>
     <string name="ab_remove_title">[Ŕéɱöṽé %1$s? öñé]</string>
     <string name="ab_remove_desc">[Ţĥîš ŕéɱöṽéš ţĥé éñţŕý ƒŕöɱ ýöûŕ åđđŕéšš ƀööķ. Çŕéđéñţîåļš åŕé ķéþţ šéþåŕåţéļý. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ]</string>
@@ -63,9 +62,6 @@
     <string name="ab_display_name">[Đîšþļåý ñåɱé öñé]</string>
     <string name="ab_notes_optional">[Ñöţéš (öþţîöñåļ) öñé ţŵö]</string>
     <string name="ab_platform">[Þļåţƒöŕɱ öñé]</string>
-    <string name="ab_accent_color">[Åççéñţ çöļöŕ öñé]</string>
-    <string name="ab_edit_cd">[Éđîţ öñé]</string>
-    <string name="ab_delete_cd">[Đéļéţé öñé]</string>
     <string name="settings_title">[Šéţţîñĝš öñé]</string>
     <string name="settings_done">[Đöñé öñé]</string>
     <string name="settings_intro">[Þéŕšöñåļîžé đîšçöṽéŕý, šţŕéåɱîñĝ, åñđ þŕîṽåçý. öñé ţŵö ţĥŕéé ƒöûŕ]</string>
@@ -496,7 +492,6 @@
     <string name="ui_revoke_access_ab292d">[Ŕéṽöķé åççéšš öñé ţŵö]</string>
     <string name="ui_invitation_copied_send_it_privately_a80c0c">[Îñṽîţåţîöñ çöþîéđ. Šéñđ îţ þŕîṽåţéļý. öñé ţŵö ţĥŕéé]</string>
     <string name="ui_no_computers_match_your_search_103c5f">[Ñö çöɱþûţéŕš ɱåţçĥ ýöûŕ šéåŕçĥ. öñé ţŵö ţĥŕéé]</string>
-    <string name="ui_remove_from_library_8e7161">[Ŕéɱöṽé ƒŕöɱ ļîƀŕåŕý öñé ţŵö]</string>
     <string name="ui_grant_screen_capture_and_remote_control_acces_96fa00">[Ĝŕåñţ šçŕééñ çåþţûŕé åñđ ŕéɱöţé-çöñţŕöļ åççéšš, ţĥéñ šţåŕţ šĥåŕîñĝ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé]</string>
     <string name="ui_this_removes_the_saved_vnc_connection_and_its_0486e3">[Ţĥîš ŕéɱöṽéš ţĥé šåṽéđ ṼÑÇ çöññéçţîöñ åñđ îţš šţöŕéđ çŕéđéñţîåļš. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé]</string>
     <string name="ui_this_removes_the_saved_rdp_connection_and_its_cab35c">[Ţĥîš ŕéɱöṽéš ţĥé šåṽéđ ŔĐÞ çöññéçţîöñ åñđ îţš šţöŕéđ çŕéđéñţîåļš. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé]</string>

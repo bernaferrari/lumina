@@ -101,6 +101,17 @@ class HomeConnectCoordinator(
         }
     }
 
+    /**
+     * Keeps a Lumina ID's password the way [prepareRelayDeviceConnect] does, so the saved
+     * computer opens later exactly as one connected from Home would, without connecting now.
+     */
+    suspend fun saveRelayDevicePassword(deviceId: String, password: String, displayName: String) {
+        credentialVault.saveRelayPassword(deviceId, displayName, password)
+        configRepository.updateConfig { config ->
+            config.copy(viewer = config.viewer.copy(relayConnectPassword = password))
+        }
+    }
+
     suspend fun prepareHostConnect(hostId: String, displayName: String, host: RemoteHost?) {
         host?.let { hostRepository.upsertHost(it.copy(online = true)) }
         rememberLastHost(hostId, displayName)

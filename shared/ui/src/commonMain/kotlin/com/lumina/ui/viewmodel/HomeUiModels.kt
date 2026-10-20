@@ -128,13 +128,13 @@ data class HomeState(
     val invitationWebUrl: String? = null,
     val isGeneratingInvitation: Boolean = false,
     val vncMachines: List<VncMachine> = emptyList(),
-    val addVncMachineSheetVisible: Boolean = false,
     val rdpMachines: List<RdpMachine> = emptyList(),
-    val addRdpMachineSheetVisible: Boolean = false,
     val configHydrated: Boolean = false,
     val pairingPreview: PairingPreview? = null,
     val pairingError: UiText? = null,
     val pairingBusy: Boolean = false,
+    /** The pending [pairingPreview] came from Saved computers' Add: confirming saves, never connects. */
+    val pairingSaveOnly: Boolean = false,
     val supportCodeBusy: Boolean = false,
     val supportCodeError: UiText? = null,
     /** Advances only after the one-time code was accepted and a session launch was requested. */

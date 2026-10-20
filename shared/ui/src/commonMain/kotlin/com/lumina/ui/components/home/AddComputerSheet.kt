@@ -96,6 +96,11 @@ internal fun OmarchySetupSheet(
     supportCodeBusy: Boolean = false,
     supportCodeError: String? = null,
     codeScanner: @Composable ((String) -> Unit) -> (() -> Unit)? = { rememberCodeScanner(it) },
+    /**
+     * Saved computers' Add: the same pages, but finishing saves the computer instead of opening
+     * it, so the one-time support code (which only opens a session) steps aside.
+     */
+    saveOnly: Boolean = false,
 ) {
     val l10nPassword = stringResource(Res.string.home_password)
     val startPage = when {
@@ -192,7 +197,15 @@ internal fun OmarchySetupSheet(
             preview != null -> (
                 {
                     OmarchyButton(onClick = onConfirm, enabled = !busy, modifier = Modifier.modalAction()) {
-                        Text(stringResource(if (busy) Res.string.ux_adding else Res.string.ux_add_open))
+                        Text(
+                            stringResource(
+                                when {
+                                    busy -> Res.string.ux_adding
+                                    saveOnly -> Res.string.save
+                                    else -> Res.string.ux_add_open
+                                },
+                            ),
+                        )
                     }
                 }
                 )
@@ -210,6 +223,7 @@ internal fun OmarchySetupSheet(
                                     when {
                                         busy -> Res.string.ux_adding
                                         isPairingInvitation(address) -> Res.string.ux_review_computer
+                                        saveOnly -> Res.string.save
                                         else -> Res.string.connect
                                     },
                                 ),
@@ -283,7 +297,10 @@ internal fun OmarchySetupSheet(
                             detail = stringResource(Res.string.add_setup_detail),
                         )
                     }
-                    LuminaInlineLink(stringResource(Res.string.add_other), onClick = { go(AddComputerPage.Other) })
+                    LuminaInlineLink(
+                        stringResource(if (saveOnly) Res.string.add_other_services else Res.string.add_other),
+                        onClick = { go(AddComputerPage.Other) },
+                    )
                 }
                 AddComputerPage.Nearby -> NearbyComputerResults(
                     nearbyHosts,
@@ -352,7 +369,7 @@ internal fun OmarchySetupSheet(
                             detail = stringResource(Res.string.ux_vnc_body),
                         )
                         // Lumina IDs live in "ID or address"; only other services belong here.
-                        if (relayEnabled) {
+                        if (relayEnabled && !saveOnly) {
                             LuminaChoiceDivider()
                             LuminaChoiceRow(
                                 stringResource(Res.string.ux_support_code_title),

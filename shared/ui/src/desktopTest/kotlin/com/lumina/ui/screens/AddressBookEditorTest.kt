@@ -30,8 +30,8 @@ class AddressBookEditorTest {
             val scene = ImageComposeScene(width, height, Density(1f, scale)) {
                 LuminaTheme {
                     AddressBookEntryDialog(
-                        "Edit computer", "host-123", "Studio", Platform.LINUX, "Desk", "#5277E8", false, {},
-                        { id, name, platform, notes, color -> saved = listOf(id, name, platform, notes, color) },
+                        "host-123", "Studio", Platform.LINUX, "Desk", {},
+                        { name, platform, notes -> saved = listOf(name, platform, notes) },
                     )
                 }
             }
@@ -72,7 +72,7 @@ class AddressBookEditorTest {
                     File(path, "address-book-$width-$height.png").writeBytes(scene.render(System.nanoTime()).encodeToData()!!.bytes)
                 }
                 save.config[SemanticsActions.OnClick].action!!.invoke()
-                assertEquals(listOf("host-123", "Workstation", Platform.LINUX, "Desk", "#5277E8"), saved)
+                assertEquals(listOf("Workstation", Platform.LINUX, "Desk"), saved)
             } finally {
                 scene.close()
             }

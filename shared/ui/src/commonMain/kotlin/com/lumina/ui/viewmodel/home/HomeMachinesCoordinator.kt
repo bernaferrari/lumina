@@ -32,7 +32,6 @@ class HomeMachinesCoordinator(
     fun saveVncMachine(machine: VncMachine) = host.intent {
         homeConnect.saveVncMachine(machine)
         refreshVncMachines()
-        reduce { state.copy(addVncMachineSheetVisible = false) }
         postSideEffect(HomeSideEffect.ShowMessage(uiText(Res.string.msg_saved, machine.name)))
     }
 
@@ -45,7 +44,6 @@ class HomeMachinesCoordinator(
     fun saveRdpMachine(machine: RdpMachine, password: String?) = host.intent {
         homeConnect.saveRdpMachine(machine, password)
         refreshRdpMachines()
-        reduce { state.copy(addRdpMachineSheetVisible = false) }
         postSideEffect(HomeSideEffect.ShowMessage(uiText(Res.string.msg_saved, machine.name)))
     }
 

@@ -22,6 +22,7 @@
     <string name="add_setup">It isn’t set up yet</string>
     <string name="add_setup_detail">Install Lumina on it first, then come back</string>
     <string name="add_other">Use VNC, RDP or a support code</string>
+    <string name="add_other_services">Use VNC or Remote Desktop</string>
     <string name="add_address_help">Type the other computer’s Lumina ID or address, or paste an invitation link.</string>
     <string name="add_address_placeholder">482 913 076 or studio.local</string>
     <string name="add_address_hint">Lumina uses port 4433 unless you add one, like studio.local:4433.</string>

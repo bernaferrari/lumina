@@ -226,6 +226,21 @@ class ReviewShotsTest {
             }
             runBlocking { withTimeout(5_000) { vm.container.stateFlow.first { it.addressBook.size == 3 } } }
             savedComputerShots("list", vm)
+            // Add is Home's own flow; it rises over the list and returns to it once saved.
+            shot("saved-computers-add-desktop", 1100, 760, vm = vm, actions = { clickTag("saved-computers-add") }) {
+                com.lumina.ui.screens.AddressBookScreen(onBack = {}, viewModel = vm, addPlacement = SavedComputersAddPlacement.Header)
+            }
+            shot("saved-computers-add-android", 390, 844, vm = vm, actions = { clickTag("saved-computers-add") }) {
+                com.lumina.ui.screens.AddressBookScreen(onBack = {}, viewModel = vm, addPlacement = SavedComputersAddPlacement.Floating)
+            }
+            shot("saved-computers-add-iphone", 402, 874, vm = vm, actions = { clickTag("saved-computers-add") }) {
+                com.lumina.ui.screens.AddressBookScreen(onBack = {}, viewModel = vm, addPlacement = SavedComputersAddPlacement.TopBarIcon)
+            }
+            sizes("saved-computers-edit", iphone = true) { n, w, h ->
+                shot(n, w, h) {
+                    com.lumina.ui.screens.AddressBookEntryDialog("192.168.1.20", "omarchy", Platform.LINUX, "Desk in the studio", {}, { _, _, _ -> })
+                }
+            }
         } finally {
             runBlocking { close() }
         }
