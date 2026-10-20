@@ -352,6 +352,13 @@ class HomeNativeSessionRoutingTest {
         return fixture.vm to { fixture.close() }
     }
 
+    /** [navigationFixture] with [computers] already known, for renders of a Home that has some. */
+    internal suspend fun navigationFixture(computers: List<RemoteHost>): Pair<HomeViewModel, suspend () -> Unit> {
+        val fixture = harness(collectEffects = false)
+        computers.forEach { fixture.hosts.upsertHost(it) }
+        return fixture.vm to { fixture.close() }
+    }
+
     private suspend fun harness(
         autoConnect: Boolean = false,
         saved: SavedHost? = null,

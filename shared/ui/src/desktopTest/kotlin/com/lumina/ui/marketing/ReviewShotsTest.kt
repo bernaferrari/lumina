@@ -111,6 +111,12 @@ class ReviewShotsTest {
         val dir = out ?: return
         dir.mkdirs()
         com.lumina.ui.platform.desktopTouchPreview = width < 600
+        // "-iphone" renders show the iOS sheet; every other phone render shows Android's.
+        com.lumina.ui.platform.desktopSheetStylePreview = if (name.endsWith("-iphone")) {
+            com.lumina.ui.platform.ModalSheetStyle.Cupertino
+        } else {
+            com.lumina.ui.platform.ModalSheetStyle.Material
+        }
         val koin = koinApplication {
             modules(
                 module {
@@ -147,12 +153,15 @@ class ReviewShotsTest {
         } finally {
             scene.close()
             com.lumina.ui.platform.desktopTouchPreview = false
+            com.lumina.ui.platform.desktopSheetStylePreview = com.lumina.ui.platform.ModalSheetStyle.Material
         }
     }
 
-    private fun sizes(name: String, block: (String, Int, Int) -> Unit) {
+    /** Desktop and Android phone; [iphone] adds the iOS phone too, for anything that rises as a sheet. */
+    private fun sizes(name: String, iphone: Boolean = false, block: (String, Int, Int) -> Unit) {
         block("$name-desktop", 1100, 760)
         block("$name-phone", 390, 844)
+        if (iphone) block("$name-iphone", 402, 874)
     }
 
     @Test fun settings() {
@@ -176,6 +185,28 @@ class ReviewShotsTest {
         try {
             sizes("home-first-run") { name, w, h ->
                 shot(name, w, h, vm = vm) { com.lumina.ui.screens.HomeScreen(viewModel = vm) }
+            }
+        } finally {
+            runBlocking { close() }
+        }
+        report()
+    }
+
+    /** Home with computers on it, in dark and light Omarchy palettes. */
+    @Test fun homeWithComputers() {
+        if (out == null) return
+        val computers = listOf(
+            com.lumina.domain.model.RemoteHost("omarchy-id", "omarchy", Platform.LINUX, online = true, address = "192.168.1.20"),
+            com.lumina.domain.model.RemoteHost("studio-id", "Studio", Platform.MACOS, online = false, address = "studio.local"),
+            com.lumina.domain.model.RemoteHost("den-id", "den-pc", Platform.WINDOWS, online = true, address = "192.168.1.31"),
+        )
+        val (vm, close) = runBlocking { HomeNativeSessionRoutingTest().navigationFixture(computers) }
+        try {
+            runBlocking { withTimeout(5_000) { vm.container.stateFlow.first { (it.hosts + it.savedHosts).size >= 3 } } }
+            for (theme in listOf("tokyo-night", "flexoki-light", "gruvbox")) {
+                sizes("home-computers-$theme") { name, w, h ->
+                    shot(name, w, h, theme = theme, vm = vm) { com.lumina.ui.screens.HomeScreen(viewModel = vm) }
+                }
             }
         } finally {
             runBlocking { close() }
@@ -241,25 +272,25 @@ class ReviewShotsTest {
 
     @Test fun addComputer() {
         if (out == null) return
-        sizes("add") { n, w, h -> shot(n, w, h) { Setup() } }
-        sizes("add-nearby") { n, w, h -> shot(n, w, h) { Setup(startWithNearby = true) } }
-        sizes("add-address") { n, w, h -> shot(n, w, h) { Setup(startWithAddress = true) } }
-        sizes("add-services") { n, w, h -> shot(n, w, h) { Setup(startWithServices = true) } }
-        sizes("add-setup") { n, w, h -> shot(n, w, h, actions = { click(l10n(Res.string.add_setup)) }) { Setup() } }
-        sizes("add-setup-terminal") { n, w, h ->
+        sizes("add", iphone = true) { n, w, h -> shot(n, w, h) { Setup() } }
+        sizes("add-nearby", iphone = true) { n, w, h -> shot(n, w, h) { Setup(startWithNearby = true) } }
+        sizes("add-address", iphone = true) { n, w, h -> shot(n, w, h) { Setup(startWithAddress = true) } }
+        sizes("add-services", iphone = true) { n, w, h -> shot(n, w, h) { Setup(startWithServices = true) } }
+        sizes("add-setup", iphone = true) { n, w, h -> shot(n, w, h, actions = { click(l10n(Res.string.add_setup)) }) { Setup() } }
+        sizes("add-setup-terminal", iphone = true) { n, w, h ->
             shot(n, w, h, actions = {
                 click(l10n(Res.string.add_setup))
                 click(l10n(Res.string.add_setup_terminal))
             }) { Setup() }
         }
-        sizes("vnc") { n, w, h ->
+        sizes("vnc", iphone = true) { n, w, h ->
             shot(n, w, h) { com.lumina.ui.components.LuminaAddVncMachineSheet(visible = true, onDismiss = {}, onSave = {}) }
         }
-        sizes("rename") { n, w, h ->
+        sizes("rename", iphone = true) { n, w, h ->
             shot(n, w, h) { com.lumina.ui.components.LuminaRenameHostDialog(true, "omarchy", {}, {}) }
         }
         for ((name, qr) in listOf("invite" to false, "invite-qr" to true)) {
-            sizes(name) { n, w, h ->
+            sizes(name, iphone = true) { n, w, h ->
                 shot(n, w, h, actions = { if (qr) click(l10n(Res.string.common_qr_code)) }) {
                     com.lumina.ui.components.LuminaInvitationSheet(
                         visible = true,
@@ -274,8 +305,8 @@ class ReviewShotsTest {
                 }
             }
         }
-        sizes("add-id") { n, w, h -> shot(n, w, h, actions = { type("482 913 076") }) { Setup(startWithAddress = true) } }
-        sizes("share-onboarding") { n, w, h ->
+        sizes("add-id", iphone = true) { n, w, h -> shot(n, w, h, actions = { type("482 913 076") }) { Setup(startWithAddress = true) } }
+        sizes("share-onboarding", iphone = true) { n, w, h ->
             shot(n, w, h) {
                 com.lumina.ui.platform.HostOnboardingSheet(visible = true, onDismiss = {}, onStartSharing = { Result.success(Unit) })
             }
@@ -289,10 +320,10 @@ class ReviewShotsTest {
             Triple("connecting", ConnectionStatus.CONNECTING, null),
             Triple("failed", ConnectionStatus.ERROR, "The other computer didn’t answer. Make sure Lumina is sharing there and try again."),
         )) {
-            sizes("session-$label") { n, w, h ->
+            sizes("session-$label", iphone = true) { n, w, h ->
                 shot(n, w, h) {
                     com.lumina.ui.components.session.SessionConnectDialog(
-                        title = "omarchy",
+                        title = "Omarchy",
                         pathLabel = "On this network",
                         status = status,
                         errorMessage = error,
@@ -304,11 +335,11 @@ class ReviewShotsTest {
         }
         for ((label, access) in listOf(
             "ask" to null,
-            "ask-waiting" to com.lumina.ui.viewmodel.AccessAskUi(verbatim("Omarchy"), code = "637 681 455"),
+            "ask-waiting" to com.lumina.ui.viewmodel.AccessAskUi(verbatim("Omarchy"), code = "482 913"),
             "ask-declined" to
-                com.lumina.ui.viewmodel.AccessAskUi(verbatim("Omarchy"), code = "637 681 455", error = verbatim("Declined on Omarchy.")),
+                com.lumina.ui.viewmodel.AccessAskUi(verbatim("Omarchy"), code = "482 913", error = verbatim("Declined on Omarchy.")),
         )) {
-            sizes("session-$label") { n, w, h ->
+            sizes("session-$label", iphone = true) { n, w, h ->
                 shot(n, w, h) {
                     com.lumina.ui.components.session.SessionConnectDialog(
                         title = "Omarchy",
@@ -325,10 +356,17 @@ class ReviewShotsTest {
         }
         sizes("session-stage") { n, w, h ->
             shot(n, w, h) {
-                com.lumina.ui.components.session.SessionConnectionStage(ConnectionStatus.CONNECTING, false, {}, Modifier.fillMaxSize())
+                com.lumina.ui.components.session.SessionConnectionStage(
+                    ConnectionStatus.CONNECTING,
+                    false,
+                    {},
+                    Modifier.fillMaxSize(),
+                    title = "Omarchy",
+                    pathLabel = "On this network",
+                )
             }
         }
-        sizes("session-chat") { n, w, h ->
+        sizes("session-chat", iphone = true) { n, w, h ->
             shot(n, w, h) {
                 com.lumina.ui.components.session.SessionChatSheet(
                     true,
@@ -341,11 +379,43 @@ class ReviewShotsTest {
                 )
             }
         }
-        sizes("session-transfer") { n, w, h ->
+        sizes("session-transfer", iphone = true) { n, w, h ->
             shot(n, w, h) { com.lumina.ui.components.session.SessionTransferDialog({}, { _, _ -> }) }
         }
-        sizes("error-card") { n, w, h ->
-            shot(n, w, h) { com.lumina.ui.components.LuminaErrorCard("No computers answered on this network.", {}, {}) }
+        // An error lives in the sheet whose step failed: here, a folder that wouldn't open.
+        sizes("error-in-sheet", iphone = true) { n, w, h ->
+            shot(n, w, h) {
+                com.lumina.ui.components.LuminaRemoteFinderSheet(
+                    visible = true,
+                    loading = false,
+                    listing = com.lumina.engine.protocol.RemoteDirectoryListing(
+                        currentPath = "/home/omarchy/Projects",
+                        parentPath = "/home/omarchy",
+                        error = "Permission denied",
+                    ),
+                    onDismiss = {},
+                    onRefresh = {},
+                    onNavigateUp = {},
+                    onOpenPath = {},
+                    onDownloadFile = {},
+                    onUploadHere = {},
+                )
+            }
+        }
+        sizes("session-stage-reconnecting") { n, w, h ->
+            shot(n, w, h) {
+                com.lumina.ui.components.session.SessionConnectionStage(
+                    ConnectionStatus.RECONNECTING,
+                    false,
+                    {},
+                    Modifier.fillMaxSize(),
+                    title = "Omarchy",
+                    pathLabel = "On this network",
+                )
+            }
+        }
+        sizes("session-deck") { n, w, h ->
+            shot(n, w, h) { com.lumina.ui.components.session.SessionControlDeckPreview() }
         }
         report()
     }
