@@ -13,6 +13,17 @@ import {
   writeSessionCredential,
 } from "./credentials.js";
 
+const RELAY_URL_KEY = "lumina.ssoRelayUrl";
+const LOGIN_RELAY_URL_KEY = "lumina.ssoLoginRelayUrl";
+
+function relayOrigin(value) {
+  try {
+    const url = new URL(value);
+    const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+    return !url.username && !url.password && (url.protocol === "https:" || (url.protocol === "http:" && local)) ? url.origin : null;
+  } catch { return null; }
+}
+
 // The relay token minted on SSO login is a short-lived bearer credential, and
 // the identity blob describes that session; both are tab-scoped
 // (sessionStorage, see credentials.js). Copies older builds left in
@@ -24,8 +35,9 @@ import {
  *
  * @returns {string | null}
  */
-export function getRelayToken() {
-  return readSessionCredential(RELAY_TOKEN_KEY);
+export function getRelayToken(baseUrl = relayBaseUrl()) {
+  const bound = readSessionCredential(RELAY_URL_KEY);
+  return bound && relayOrigin(baseUrl) === bound ? readSessionCredential(RELAY_TOKEN_KEY) : null;
 }
 
 /**
@@ -62,6 +74,8 @@ export function isSsoAuthenticated() {
 export function clearSsoSession() {
   removeSessionCredential(RELAY_TOKEN_KEY);
   removeSessionCredential(SSO_IDENTITY_KEY);
+  removeSessionCredential(RELAY_URL_KEY);
+  removeSessionCredential(LOGIN_RELAY_URL_KEY);
 }
 
 /**
@@ -85,7 +99,10 @@ export async function fetchSsoConfig(baseUrl = relayBaseUrl()) {
  * relay's `/v1/auth/sso/authorize`, which in turn 302-redirects to the IdP.
  */
 export function startSsoLogin(baseUrl = relayBaseUrl()) {
-  window.location.href = `${baseUrl}/v1/auth/sso/authorize`;
+  const origin = relayOrigin(baseUrl);
+  if (!origin) throw new Error("Use a secure relay address to sign in.");
+  writeSessionCredential(LOGIN_RELAY_URL_KEY, origin);
+  window.location.href = `${origin}/v1/auth/sso/authorize`;
 }
 
 /**
@@ -100,6 +117,7 @@ export function consumeSsoFragment() {
   const params = new URLSearchParams(window.location.search);
   const errCode = params.get("sso_error");
   if (errCode) {
+    removeSessionCredential(LOGIN_RELAY_URL_KEY);
     // Clean the query so the error doesn't persist on refresh.
     params.delete("sso_error");
     const q = params.toString();
@@ -121,12 +139,17 @@ export function consumeSsoFragment() {
   const m = hash.match(/[#&]sso_token=([^&]+)/);
   if (!m) return { token: null, error: null };
 
-  const token = decodeURIComponent(m[1]);
-  if (token) {
-    writeSessionCredential(RELAY_TOKEN_KEY, token);
-    // Clear the fragment so the token does not remain in the URL bar.
-    window.history.replaceState(null, "", window.location.pathname + window.location.search);
-    return { token, error: null };
+  // Strip even malformed callbacks before surfacing an error. Bind the bearer
+  // to the relay selected before navigating away, never an invitation's relay.
+  window.history.replaceState(null, "", window.location.pathname + window.location.search);
+  const origin = relayOrigin(readSessionCredential(LOGIN_RELAY_URL_KEY));
+  removeSessionCredential(LOGIN_RELAY_URL_KEY);
+  let token;
+  try { token = decodeURIComponent(m[1]); } catch { token = null; }
+  if (!origin || !token || token.length > 16_384 || /[\u0000-\u001f\u007f]/.test(token)) {
+    return { token: null, error: "Sign-in could not be confirmed. Start sign-in again from this tab." };
   }
-  return { token: null, error: null };
+  writeSessionCredential(RELAY_TOKEN_KEY, token);
+  writeSessionCredential(RELAY_URL_KEY, origin);
+  return { token, error: null };
 }

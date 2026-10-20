@@ -62,6 +62,7 @@ import {
   makeParticipantId,
 } from "./session-state.js";
 import { createSessionControl } from "./session-control.js";
+import { createHeldInput } from "./held-input.js";
 import { createSessionCollab } from "./session-collab.js";
 import { createSessionFiles, setupDragDrop } from "./session-files.js";
 import { createSessionDisplays } from "./session-displays.js";
@@ -83,6 +84,8 @@ const participantName = "Web viewer";
 
 const sessionUi = createDefaultSessionUi();
 const state = createDefaultTransportState();
+let releaseHeldInput = () => {};
+let connectionAttempt = 0;
 
 // Audio helpers are initialized after `els` (DOM refs) below; placeholders until then.
 let sessionAudio = null;
@@ -145,6 +148,7 @@ const els = {
   btnPaste: $("btn-paste"),
   btnKeyboard: $("btn-keyboard"),
   btnAudio: $("btn-audio"),
+  btnMic: $("btn-mic"),
   btnDisplay: $("btn-display"),
   btnFiles: $("btn-files"),
   btnCollab: $("btn-collab"),
@@ -236,11 +240,14 @@ sessionAudio = createSessionAudio({
   getState: () => state,
 });
 
-async function ingestVideoPacket(packet) {
+async function ingestVideoPacket(packet, isCurrent = () => true) {
+  const attempt = connectionAttempt;
+  const current = () => attempt === connectionAttempt && isCurrent();
   latestVideoSlot.publish(packet, async (latest) => {
-    const decoded = await decodePacket(latest);
-    if (!decoded) return;
-    if (await decoder.decode(decoded)) {
+    if (!current()) return;
+    const decoded = await decodePacket(latest, current);
+    if (!decoded || !current()) return;
+    if (await decoder.decode(decoded) && current()) {
       showOverlay("", false);
       renderCollabCursors();
     }
@@ -368,13 +375,15 @@ function handleSessionEvent(event) {
   }
 }
 
-function handleJsonMessage(data) {
+function handleJsonMessage(data, isCurrent = () => true) {
+  if (!isCurrent()) return;
   switch (data.type) {
     case "gateway_ready":
       setStatus(`Gateway ready · ${data.host ?? "host"}`);
       applyGatewayE2eeEvent(data, state, {
         getPassword: () => els.relayPassword?.value ?? "",
         setStatus,
+        isCurrent,
       }).catch((error) => console.warn("gateway e2ee event failed", error));
       break;
     case "connected":
@@ -392,6 +401,7 @@ function handleJsonMessage(data) {
       applyGatewayE2eeEvent(data, state, {
         getPassword: () => els.relayPassword?.value ?? "",
         setStatus,
+        isCurrent,
       }).catch(() => {});
       if (state.e2eeMode !== "gateway-native-fs") {
         setStatus("Connected", "ok");
@@ -438,7 +448,8 @@ async function prepareE2ee(password) {
 }
 
 
-async function decodePacket(packet) {
+async function decodePacket(packet, isCurrent = () => true) {
+  if (!isCurrent()) return null;
   if (!packet.encrypted) {
     return state.webrtc && state.e2eeReady ? null : packet;
   }
@@ -455,13 +466,14 @@ async function decodePacket(packet) {
     };
   } catch (error) {
     console.warn("decrypt failed", error);
-    showOverlay("Could not decrypt video frame", true);
+    if (isCurrent()) showOverlay("Could not decrypt video frame", true);
     return null;
   }
 }
 
-async function ensureCodecs() {
+async function ensureCodecs(isCurrent = () => true) {
   const codecs = await probeDecoderSupport();
+  if (!isCurrent()) return false;
   if (codecs.length === 0) {
     setStatus("This browser cannot display the remote screen. Try an up-to-date browser or the native Lumina app.", "error");
     return false;
@@ -473,8 +485,9 @@ async function ensureCodecs() {
 // one-time wormhole (support-code) flow. Both end with a relay session
 // ({ sessionId, token, relayEndpoint, iceServers }) that the viewer signs in
 // with; the difference is only how that session was obtained.
-async function connectRelaySession(session) {
-  const password = state.lastEndpointPairing?.credential;
+async function connectRelaySession(session, pairing = state.lastEndpointPairing, attempt = connectionAttempt) {
+  if (attempt !== connectionAttempt) return;
+  const password = pairing?.credential;
   if (!password) throw new Error("Use this computer's pairing link to connect securely.");
 
   const viewer = new LuminaWebRtcViewer({
@@ -484,29 +497,35 @@ async function connectRelaySession(session) {
     iceServers: session.iceServers,
     password,
     onVideoPacket: (buffer) => {
+      if (viewer !== state.webrtc || viewer.closed || attempt !== connectionAttempt) return;
       const packet = parseVideoPacket(buffer);
       if (!packet) return;
-      ingestVideoPacket(packet);
+      ingestVideoPacket(packet, () => viewer === state.webrtc && !viewer.closed && attempt === connectionAttempt);
     },
     onClipboard: (text) => {
+      if (viewer !== state.webrtc || viewer.closed || attempt !== connectionAttempt) return;
       handleSessionEvent({ type: "clipboard", text });
     },
     onAudioPcm: ({ pcm, sample_rate, channels }) => {
+      if (viewer !== state.webrtc || viewer.closed || attempt !== connectionAttempt) return;
       handleSessionEvent({ type: "audio_pcm", pcm, sample_rate, channels });
     },
     onDisplays: (displays) => {
+      if (viewer !== state.webrtc || viewer.closed || attempt !== connectionAttempt) return;
       handleSessionEvent({ type: "displays", displays });
     },
     onCollabCursor: (cursor) => {
+      if (viewer !== state.webrtc || viewer.closed || attempt !== connectionAttempt) return;
       handleSessionEvent({ type: "collab_cursor", ...cursor });
     },
     onFileEvent: (event) => {
+      if (viewer !== state.webrtc || viewer.closed || attempt !== connectionAttempt) return;
       handleSessionEvent(event);
     },
     onE2ee: ({ mode, videoKey, videoCodec }) => {
       // Identity guard: a viewer that was already replaced (or torn down) must
       // not touch session state — its handshake result is stale.
-      if (viewer !== state.webrtc || viewer.closed) return;
+      if (viewer !== state.webrtc || viewer.closed || attempt !== connectionAttempt) return;
       state.e2eeMode = mode;
       if (mode === "webrtc-native-fs" && videoKey) {
         decoder.setCodec(videoCodec);
@@ -526,7 +545,7 @@ async function connectRelaySession(session) {
     onConnectionState: (connectionState) => {
       // Identity guard: only the viewer that still owns the session reacts.
       // The transport retires itself before reporting its terminal state.
-      if (viewer !== state.webrtc) return;
+      if (viewer !== state.webrtc || attempt !== connectionAttempt) return;
       if (connectionState === "connected") {
         setStatus("Verifying computer…", "connecting");
       }
@@ -545,6 +564,7 @@ async function connectRelaySession(session) {
   setPathChip("Relay");
   try {
     await viewer.connect();
+    if (attempt !== connectionAttempt || viewer !== state.webrtc) { viewer.disconnect(); return; }
     // Refresh TURN REST credentials before expiry on long sessions. Wormhole
     // codes are one-time (there is no reusable credential), so skip them.
     const expiry = session.turnCredentialExpiry
@@ -557,7 +577,7 @@ async function connectRelaySession(session) {
     }
   } catch (error) {
     console.warn("webrtc connect failed", error);
-    if (viewer !== state.webrtc) return;
+    if (viewer !== state.webrtc || attempt !== connectionAttempt) return;
     state.connected = false;
     resetAudioState();
     sessionFiles.clearFileTransfers();
@@ -600,12 +620,13 @@ async function connectRelay(deviceId, password, pairing = state.lastEndpointPair
     els.relayPassword.focus();
     return;
   }
-  if (!(await ensureCodecs())) return;
   if (!pairing || pairing.deviceId !== deviceId || pairing.credential === password ||
       (pairing.expiresAtEpochMs !== undefined && pairing.expiresAtEpochMs <= Date.now())) {
     showFieldError(els.hostInput, $("host-input-error"), "Paste the pairing link from this computer, then connect.");
     return;
   }
+  const attempt = ++connectionAttempt;
+  if (!(await ensureCodecs(() => attempt === connectionAttempt))) return;
 
   if (pairing.relayUrl) {
     setRelayBaseUrl(pairing.relayUrl);
@@ -628,8 +649,10 @@ async function connectRelay(deviceId, password, pairing = state.lastEndpointPair
     const session = await connectToRelayDevice(deviceId, password, relayBaseUrl(), {
       oidcToken: getRelayToken(),
     });
-    await connectRelaySession(session);
+    if (attempt !== connectionAttempt) return;
+    await connectRelaySession(session, pairing, attempt);
   } catch (error) {
+    if (attempt !== connectionAttempt) return;
     console.warn("relay connect failed", error);
     setStatus(error.message || "Relay connect failed", "error");
     showOverlay(error.message || "Could not connect via relay", true, { showReconnect: true });
@@ -645,7 +668,9 @@ async function connectWormhole(code) {
     showFieldError(els.hostInput, $("host-input-error"), "Ask the computer owner for its pairing link, then paste it here.");
     return;
   }
-  if (!(await ensureCodecs())) return;
+  const attempt = ++connectionAttempt;
+  const pairing = state.lastEndpointPairing;
+  if (!(await ensureCodecs(() => attempt === connectionAttempt))) return;
 
   beginRelayConnect({
     hostLabel: `code ${code}`,
@@ -656,9 +681,11 @@ async function connectWormhole(code) {
 
   try {
     const session = await connectSupportCode(relayBaseUrl(), code);
-    if (session?.deviceId !== state.lastEndpointPairing.deviceId) throw new Error("This invitation is for another computer. Use its pairing link.");
-    await connectRelaySession(session);
+    if (attempt !== connectionAttempt) return;
+    if (session?.deviceId !== pairing.deviceId) throw new Error("This invitation is for another computer. Use its pairing link.");
+    await connectRelaySession(session, pairing, attempt);
   } catch (error) {
+    if (attempt !== connectionAttempt) return;
     console.warn("wormhole connect failed", error);
     setStatus(error.message || "Wormhole connect failed", "error");
     showOverlay(error.message || "Could not connect with that code", true);
@@ -713,6 +740,7 @@ function setShareStatus(text, isError = false) {
 }
 
 function teardownTransports() {
+  releaseHeldInput();
   state.connected = false;
   resetAudioState();
   if (sessionCollab.collabEnabled) {
@@ -735,6 +763,7 @@ async function connect(wsUrl, hostLabel) {
     return;
   }
 
+  const attempt = ++connectionAttempt;
   suppressAutoReconnect = false;
   userInitiatedDisconnect = false;
   // Only retire the countdown timers; a reconnect cycle in flight keeps its
@@ -744,6 +773,7 @@ async function connect(wsUrl, hostLabel) {
   resetSessionUi();
 
   const gatewayCodecs = await probeDecoderSupport();
+  if (attempt !== connectionAttempt) return;
   if (gatewayCodecs.length === 0) {
     setStatus("This browser cannot display the remote screen. Try an up-to-date browser or the native Lumina app.", "error");
     return;
@@ -773,6 +803,7 @@ async function connect(wsUrl, hostLabel) {
   socket.binaryType = "arraybuffer";
   state.socket = socket;
   socket.addEventListener("open", () => {
+    if (socket !== state.socket || attempt !== connectionAttempt) return;
     localStorage.setItem("lumina.wsUrl", wsUrl);
     els.wsUrl.value = wsUrl;
     // Tab-scoped (sessionStorage) and only for the gateway that issued it.
@@ -789,9 +820,11 @@ async function connect(wsUrl, hostLabel) {
   });
 
   socket.addEventListener("message", async (event) => {
+    if (socket !== state.socket || attempt !== connectionAttempt) return;
+    const current = () => socket === state.socket && attempt === connectionAttempt;
     if (typeof event.data === "string") {
       try {
-        handleJsonMessage(JSON.parse(event.data));
+        handleJsonMessage(JSON.parse(event.data), current);
       } catch (error) {
         console.warn("bad json", error);
       }
@@ -800,12 +833,12 @@ async function connect(wsUrl, hostLabel) {
 
     const packet = parseVideoPacket(event.data);
     if (!packet) return;
-    ingestVideoPacket(packet);
+    ingestVideoPacket(packet, current);
   });
 
   socket.addEventListener("close", () => {
     // Stale socket from a superseded connect — the current session owns the UI.
-    if (socket !== state.socket) return;
+    if (socket !== state.socket || attempt !== connectionAttempt) return;
     // Intentional disconnect: fully ignore the close event (no error status,
     // no overlay) — the user already went back to the connect screen.
     if (userInitiatedDisconnect) return;
@@ -822,7 +855,7 @@ async function connect(wsUrl, hostLabel) {
   });
 
   socket.addEventListener("error", () => {
-    if (socket !== state.socket) return;
+    if (socket !== state.socket || attempt !== connectionAttempt) return;
     setStatus("Connection failed — is Lumina running on that computer?", "error");
     // The close handler (which always follows) drives the overlay/reconnect.
   });
@@ -851,6 +884,7 @@ function reconnect() {
 }
 
 function disconnect() {
+  connectionAttempt += 1;
   suppressAutoReconnect = true;
   // Mark the teardown user-initiated BEFORE closing the transports so the
   // socket close event is fully ignored (no error status, no overlay).
@@ -948,7 +982,13 @@ function hostMouseButton(eventButton) {
 }
 
 function bindInput() {
-  const activeButtons = new Map();
+  const held = createHeldInput({ captureTransport: sessionControl.captureTransport, keyEvent, mouseButton });
+  releaseHeldInput = held.releaseAll;
+  els.canvas.addEventListener("blur", held.releaseAll);
+  window.addEventListener("blur", held.releaseAll);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) held.releaseAll(); });
+  // A key may be released over a toolbar after leaving the video surface.
+  window.addEventListener("keyup", event => held.releaseKey(event.code));
 
   // Track focus inside the canvas container: while the video canvas is
   // focused, Esc is forwarded to the host (key 27) rather than disconnecting.
@@ -973,9 +1013,8 @@ function bindInput() {
     const mapped = pointer(event);
     if (!mapped) return;
     const button = hostMouseButton(event.button);
-    activeButtons.set(event.pointerId, button);
     sendInput(mouseMove(mapped.x, mapped.y));
-    sendInput(mouseButton(button, true));
+    held.pressButton(event.pointerId, button);
     if (sessionCollab.collabEnabled) reportCollabCursor(event.clientX, event.clientY, true);
   });
 
@@ -988,16 +1027,13 @@ function bindInput() {
   });
 
   const releasePointer = (event) => {
-    if (state.watchOnly) return;
-    const button = activeButtons.get(event.pointerId);
-    if (button == null) return;
-    activeButtons.delete(event.pointerId);
-    sendInput(mouseButton(button, false));
+    held.releaseButton(event.pointerId);
     if (sessionCollab.collabEnabled) reportCollabCursor(event.clientX, event.clientY, false);
   };
 
   els.canvas.addEventListener("pointerup", releasePointer);
   els.canvas.addEventListener("pointercancel", releasePointer);
+  els.canvas.addEventListener("lostpointercapture", releasePointer);
 
   els.canvas.addEventListener(
     "wheel",
@@ -1017,7 +1053,8 @@ function bindInput() {
     const code = hostKeyCode(event);
     if (code == null) return;
     event.preventDefault();
-    sendInput(keyEvent(code, event.type === "keydown"));
+    if (event.type === "keydown") held.pressKey(event.code, code);
+    else held.releaseKey(event.code);
   };
 
   els.canvas.addEventListener("keydown", forwardKey);
@@ -1129,6 +1166,7 @@ function bindChrome() {
   });
 
   els.btnWatch.addEventListener("click", () => {
+    releaseHeldInput();
     state.watchOnly = !state.watchOnly;
     els.btnWatch.setAttribute("aria-pressed", String(state.watchOnly));
     els.btnWatch.textContent = state.watchOnly ? "Watch only · on" : "Watch only";
@@ -1143,6 +1181,8 @@ function bindChrome() {
     els.btnAudio.setAttribute("aria-pressed", String(enabled));
     els.btnAudio.textContent = enabled ? "Audio · on" : "Audio";
   });
+
+  els.btnMic.addEventListener("click", () => sessionAudio.toggleMicrophone());
 
   els.btnDisplay.addEventListener("click", () => {
     renderDisplayPicker();

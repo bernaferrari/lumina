@@ -26,7 +26,7 @@ function service() {
   c.Qt = { callLater: fn => c.later.push(fn) };
   Object.defineProperty(c, "active", { get: () => c._desired === -1 ? c.running : c._desired === 1 });
   for (const name of ["parseDevices", "answer", "forget", "lastUsedLabel", "parseStatus", "runAction",
-    "pair", "ensurePairing", "expirePairing", "finishPairing", "parsePair", "clearPairing"] ) {
+    "start", "stop", "toggleSharing", "pair", "ensurePairing", "expirePairing", "finishPairing", "parsePair", "clearPairing"] ) {
     const match = source.match(new RegExp(`  function ${name}\\(([^)]*)\\) \\{\\n([\\s\\S]*?)\\n  \\}`));
     assert.ok(match, name);
     vm.runInContext(`function ${name}(${match[1]}) {${match[2]}\n}`, c);
@@ -39,6 +39,23 @@ function test(name, run) {
   try { run(); console.log(`PASS: ${name}`); }
   catch (e) { failures++; console.error(`FAIL: ${name}: ${e.message}`); }
 }
+test("a busy sharing action cannot claim that a rejected opposite toggle succeeded", () => {
+  const c = service();
+  c.toggleSharing();
+  assert.equal(c._desired, 1);
+  assert.equal(c.actionProcess.command.join(" "), "lumina-host-agent share start");
+  c.toggleSharing();
+  assert.equal(c._desired, 1, "rejected stop must not display sharing as off");
+  c.parseStatus('{"running":true}');
+  assert.equal(c.active, true);
+  assert.equal(c._desired, -1);
+  c.actionProcess.running = false;
+  c.toggleSharing();
+  assert.equal(c._desired, 0);
+  c.toggleSharing();
+  assert.equal(c._desired, 0, "rejected start must not display sharing as on");
+});
+
 test("answered question stays dismissed through stale status", () => {
   const c = service();
   const question = { id: "one", name: "iPad", code: "123 456" };

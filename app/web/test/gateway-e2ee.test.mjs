@@ -49,4 +49,15 @@ const ui = {
   }
 }
 
+// Key derivation completing after retirement must not repopulate shared keys.
+{
+  const state = makeState();
+  let current = true;
+  const pending = preparePasswordE2ee("controlled-password", state, () => current);
+  current = false;
+  await pending;
+  assert.equal(state.sessionCryptoKey, null);
+  assert.equal(state.e2eeReady, false);
+}
+
 console.log("gateway-e2ee.test.mjs ok");

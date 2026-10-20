@@ -42,7 +42,16 @@ export function createSessionControl({ getState }) {
         return false;
       }
     }
-    return { isCurrent, send, sendDrained };
+    function sendInput(payload) {
+      if (!isCurrent()) return false;
+      try {
+        if (transport === "relay") return endpoint.sendControl(encodeControlInput(payload));
+        if (endpoint.readyState !== WebSocket.OPEN) return false;
+        endpoint.send(payload);
+        return true;
+      } catch { return false; }
+    }
+    return { isCurrent, send, sendDrained, sendInput };
   }
 
   function sendInput(payload) {

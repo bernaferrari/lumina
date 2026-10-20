@@ -1,6 +1,6 @@
 // Only public application resources belong in the offline cache. Live relay
 // state and authorization must always reach the network unchanged.
-const CACHE = "lumina-web-v6";
+const CACHE = "lumina-web-v7";
 const STORAGE_DEADLINE_MS = 2000;
 const PUBLIC_STATIC = new Set([
   '/',
@@ -36,6 +36,7 @@ const PUBLIC_STATIC = new Set([
   '/src/errors.js',
   '/src/gateway-e2ee.js',
   '/src/host.js',
+  '/src/held-input.js',
   '/src/keyboard.js',
   '/src/latest-slot.js',
   '/src/native-handshake.js',

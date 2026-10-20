@@ -46,6 +46,8 @@ async function pickSupportedCodec(codecs, width, height) {
 export class StreamDecoder {
   constructor(onFrame, codec = null) {
     this.onFrame = onFrame;
+    this.generation = 0;
+    this.configuring = null;
     this.selectedCodec = codec;
     this.decoder = null;
     this.configured = false;
@@ -78,34 +80,46 @@ export class StreamDecoder {
     }
 
     const selected = this.selectedCodec;
+    if (this.configuring?.codec === selected && this.configuring.width === width && this.configuring.height === height) {
+      return this.configuring.promise;
+    }
     this.close();
     this.selectedCodec = selected;
-
-    for (const candidate of CODEC_CANDIDATES.filter(candidate => candidate.label === selected)) {
-      const chosen = await pickSupportedCodec(candidate.codecs, width, height);
-      if (!chosen) continue;
-
-      this.decoder = new VideoDecoder({
-        output: (frame) => {
-          // StreamCanvas.present() owns the frame lifecycle from here — it
-          // closes on replace/dispose. Closing here would destroy frames the
-          // canvas is still about to draw (or is currently displaying).
-          this.onFrame(frame);
-        },
-        error: (error) => {
-          console.error(`${candidate.label} decode error`, error);
-        },
-      });
-      this.decoder.configure(chosen.config);
-      this.activeCodec = candidate.label;
-      this.configured = true;
-      this.configuredWidth = width;
-      this.configuredHeight = height;
-      this.flushPendingChunks();
-      return true;
-    }
-
-    return false;
+    const generation = this.generation;
+    const setup = { codec: selected, width, height, promise: null };
+    this.configuring = setup;
+    setup.promise = (async () => {
+      try {
+        for (const candidate of CODEC_CANDIDATES.filter(candidate => candidate.label === selected)) {
+          const chosen = await pickSupportedCodec(candidate.codecs, width, height);
+          if (generation !== this.generation || this.configuring !== setup) return false;
+          if (!chosen) continue;
+          const decoder = new VideoDecoder({
+            output: (frame) => {
+              if (generation !== this.generation || this.decoder !== decoder) { frame.close(); return; }
+              // StreamCanvas owns accepted frames until replacement or disposal.
+              this.onFrame(frame);
+            },
+            error: (error) => {
+              if (generation === this.generation) console.error(`${candidate.label} decode error`, error);
+            },
+          });
+          try { decoder.configure(chosen.config); }
+          catch { decoder.close(); return false; }
+          this.decoder = decoder;
+          this.activeCodec = candidate.label;
+          this.configured = true;
+          this.configuredWidth = width;
+          this.configuredHeight = height;
+          this.flushPendingChunks();
+          return true;
+        }
+        return false;
+      } finally {
+        if (this.configuring === setup) this.configuring = null;
+      }
+    })();
+    return setup.promise;
   }
 
   flushPendingChunks() {
@@ -119,7 +133,9 @@ export class StreamDecoder {
 
   async decode(packet) {
     if (!this.supported || packet.encrypted) return false;
-    if (!(await this.ensure(packet.width, packet.height))) return false;
+    const configured = this.ensure(packet.width, packet.height);
+    const generation = this.generation;
+    if (!(await configured) || generation !== this.generation || !this.decoder) return false;
 
     // Decode-queue gating: once the queue is backed up, skip non-keyframes and
     // resume only on the next keyframe (mid-GOP deltas would decode to
@@ -151,6 +167,8 @@ export class StreamDecoder {
   }
 
   close() {
+    this.generation += 1;
+    this.configuring = null;
     this.selectedCodec = null;
     this.pendingChunks = [];
     this.needsKeyframe = false;

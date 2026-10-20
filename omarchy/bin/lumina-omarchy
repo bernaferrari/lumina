@@ -19,8 +19,10 @@
 set -o pipefail
 
 PLUGIN_ID="lumina"
-PLUGIN_DIR="$HOME/.config/omarchy/plugins/$PLUGIN_ID"
-MENU_FILE="$HOME/.config/omarchy/extensions/omarchy-menu.jsonc"
+CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}"
+[[ $CONFIG_DIR == /* ]] || CONFIG_DIR="$HOME/.config"
+PLUGIN_DIR="$CONFIG_DIR/omarchy/plugins/$PLUGIN_ID"
+MENU_FILE="$CONFIG_DIR/omarchy/extensions/omarchy-menu.jsonc"
 MENU_BEGIN="  // lumina:begin (managed by lumina-omarchy; edits here are replaced)"
 MENU_END="  // lumina:end"
 UFW_COMMENT="lumina"

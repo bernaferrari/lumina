@@ -133,6 +133,17 @@ if [[ -n "${PACMAN_ERROR:-}" ]]; then printf '%s\\n' "$PACMAN_ERROR" >&2; exit 1
     assert 'sudo pacman' not in calls, 'nothing missing means no administrator prompt'
     assert (home / '.local/bin/lumina-host-agent').exists()
 
+    # Bar and menu installs use the same XDG directory as the host/updater.
+    custom_config = root / 'custom-config'
+    custom_menu = custom_config / 'omarchy/extensions/omarchy-menu.jsonc'
+    write(custom_menu, '{"custom.editor":{"label":"Editor"}}', 0o600)
+    default_menu = home / '.config/omarchy/extensions/omarchy-menu.jsonc'
+    default_before = default_menu.read_bytes()
+    _, calls = install(XDG_CONFIG_HOME=str(custom_config), TAGS=tags)
+    assert 'setup.lumina' in custom_menu.read_text() and 'custom.editor' in custom_menu.read_text()
+    assert (custom_config / 'omarchy/plugins/lumina/manifest.json').is_file()
+    assert default_menu.read_bytes() == default_before, 'custom XDG install must not rewrite the default menu'
+
     # Re-runs reuse the shallow clone and fetch whatever is requested now.
     for extra, expected in (({'LUMINA_BRANCH': 'feature/x'}, 'feature/x'), ({'LUMINA_REF': COMMIT}, COMMIT),
                             ({'LUMINA_REF': 'v0.9.0', 'LUMINA_BRANCH': 'ignored'}, 'v0.9.0'), ({}, 'main')):

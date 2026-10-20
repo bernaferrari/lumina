@@ -27,7 +27,7 @@ export const LEGACY_LOCAL_CREDENTIAL_KEYS = Object.freeze([
   HOST_DEVICE_TOKEN_KEY,
 ]);
 
-/** @type {Map<string, string>} Used only when sessionStorage is unavailable. */
+/** @type {Map<string, string | null>} Failed writes and deletion tombstones override storage. */
 const memory = new Map();
 
 function sessionStore() {
@@ -43,6 +43,7 @@ function sessionStore() {
  * @returns {string | null} The stored credential, or `null` when absent/empty.
  */
 export function readSessionCredential(key) {
+  if (memory.has(key)) return memory.get(key) || null;
   const store = sessionStore();
   if (store) {
     try {
@@ -70,10 +71,12 @@ export function writeSessionCredential(key, value) {
 
 /** @param {string} key */
 export function removeSessionCredential(key) {
-  memory.delete(key);
+  // If removal is blocked, never read the old bearer back during this page.
+  memory.set(key, null);
   try {
-    sessionStore()?.removeItem(key);
-  } catch { /* nothing persisted */ }
+    const store = sessionStore();
+    if (store) { store.removeItem(key); memory.delete(key); }
+  } catch { /* the tombstone keeps the credential signed out in memory */ }
 }
 
 /**

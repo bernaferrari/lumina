@@ -19,6 +19,20 @@ const CONTROL_MAGIC = "LMNC";
  * @type {{ key: string, decoder: AudioDecoder, pending: { resolve: (planes: Float32Array[]) => void, reject: (error: unknown) => void }[] } | null}
  */
 let opusDecoder = null;
+const MAX_PENDING_AUDIO_FRAMES = 64;
+const AUDIO_DECODE_TIMEOUT_MS = 1000;
+
+function closeOpusDecoder(state, error) {
+  if (!state) return;
+  if (opusDecoder === state) opusDecoder = null;
+  for (const waiter of state.pending.splice(0)) waiter.reject(error);
+  if (state.decoder?.state !== "closed") state.decoder?.close();
+}
+
+/** Retire queued audio at session teardown; it must not survive into a new host. */
+export function resetControlAudio() {
+  closeOpusDecoder(opusDecoder, new Error("Audio session ended"));
+}
 
 /**
  * @param {number} sampleRate
@@ -30,7 +44,7 @@ function getOpusDecoder(sampleRate, channels) {
   if (typeof AudioDecoder !== "function" || typeof EncodedAudioChunk !== "function") {
     throw new Error("WebCodecs AudioDecoder is unavailable");
   }
-  if (opusDecoder && opusDecoder.decoder.state !== "closed") opusDecoder.decoder.close();
+  closeOpusDecoder(opusDecoder, new Error("Audio format changed"));
   /** @type {NonNullable<typeof opusDecoder>} */
   const state = { key, pending: [], decoder: /** @type {any} */ (null) };
   state.decoder = new AudioDecoder({
@@ -51,11 +65,15 @@ function getOpusDecoder(sampleRate, channels) {
       }
     },
     error(error) {
-      for (const waiter of state.pending.splice(0)) waiter.reject(error);
-      if (opusDecoder === state) opusDecoder = null;
+      closeOpusDecoder(state, error);
     },
   });
-  state.decoder.configure({ codec: "opus", sampleRate, numberOfChannels: channels });
+  try {
+    state.decoder.configure({ codec: "opus", sampleRate, numberOfChannels: channels });
+  } catch (error) {
+    closeOpusDecoder(state, error);
+    throw error;
+  }
   opusDecoder = state;
   return state;
 }
@@ -70,9 +88,24 @@ function getOpusDecoder(sampleRate, channels) {
  */
 function decodeOpus(bytes, sampleRate, channels, timestampUs) {
   const state = getOpusDecoder(sampleRate, channels);
+  if (state.pending.length >= MAX_PENDING_AUDIO_FRAMES) {
+    closeOpusDecoder(state, new Error("Audio decoder fell behind"));
+    return Promise.reject(new Error("Audio decoder fell behind"));
+  }
   return new Promise((resolve, reject) => {
-    state.pending.push({ resolve, reject });
-    state.decoder.decode(new EncodedAudioChunk({ type: "key", timestamp: timestampUs, data: bytes }));
+    const timer = setTimeout(() => closeOpusDecoder(state, new Error("Audio decoder timed out")), AUDIO_DECODE_TIMEOUT_MS);
+    const waiter = {
+      resolve(value) { clearTimeout(timer); resolve(value); },
+      reject(error) { clearTimeout(timer); reject(error); },
+    };
+    state.pending.push(waiter);
+    try {
+      state.decoder.decode(new EncodedAudioChunk({ type: "key", timestamp: timestampUs, data: bytes }));
+    } catch (error) {
+      // The rejected packet must not consume the next packet's decoded output.
+      state.pending.splice(state.pending.indexOf(waiter), 1);
+      waiter.reject(error);
+    }
   });
 }
 

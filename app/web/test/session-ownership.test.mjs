@@ -257,10 +257,38 @@ function microphone(t, f) {
   return { audio, permission, stream, contexts, get stopped() { return stopped; } };
 }
 
+test("speaker playback never requests or starts the microphone", async t => {
+  const f = fixture(t);
+  const mic = microphone(t, f);
+  let requests = 0;
+  navigator.mediaDevices.getUserMedia = () => { requests += 1; return mic.permission.promise; };
+  let starts = 0, stops = 0;
+  await mic.audio.toggleAudio(() => { starts += 1; }, () => { stops += 1; });
+  assert.equal(mic.audio.audioEnabled, true);
+  assert.equal(mic.audio.microphoneEnabled, false);
+  assert.equal(requests, 0);
+  assert.equal(mic.contexts.length, 0);
+  await mic.audio.toggleAudio(() => { starts += 1; }, () => { stops += 1; });
+  assert.deepEqual({ starts, stops }, { starts: 1, stops: 1 });
+});
+
+test("cancelling a pending microphone request keeps the microphone off after permission arrives", async t => {
+  const f = fixture(t);
+  const mic = microphone(t, f);
+  const pending = mic.audio.toggleMicrophone();
+  assert.equal(mic.audio.microphoneEnabled, true);
+  await mic.audio.toggleMicrophone();
+  mic.permission.resolve(mic.stream);
+  await pending;
+  assert.equal(mic.audio.microphoneEnabled, false);
+  assert.equal(mic.stopped, 1);
+  assert.equal(mic.contexts.length, 0);
+});
+
 test("microphone permission granted after disconnect stops every track without creating audio processing", async t => {
   const f = fixture(t);
   const mic = microphone(t, f);
-  const pending = mic.audio.toggleAudio();
+  const pending = mic.audio.toggleMicrophone();
   f.state.connected = false;
   mic.audio.resetAudioState();
   mic.permission.resolve(mic.stream);
@@ -273,7 +301,7 @@ test("microphone permission granted after disconnect stops every track without c
 test("pending microphone permission belongs to its original computer", async t => {
   const f = fixture(t);
   const mic = microphone(t, f);
-  const pending = mic.audio.toggleAudio();
+  const pending = mic.audio.toggleMicrophone();
   f.replace();
   mic.permission.resolve(mic.stream);
   await pending;
@@ -285,7 +313,7 @@ test("pending microphone permission belongs to its original computer", async t =
 test("active microphone callback cannot send to a replacement computer", async t => {
   const f = fixture(t);
   const mic = microphone(t, f);
-  const pending = mic.audio.toggleAudio();
+  const pending = mic.audio.toggleMicrophone();
   mic.permission.resolve(mic.stream);
   await pending;
   const callback = mic.contexts[0].processor.onaudioprocess;
@@ -299,14 +327,14 @@ test("active microphone callback cannot send to a replacement computer", async t
 test("an already queued callback from a stopped microphone cannot stop its replacement", async t => {
   const f = fixture(t);
   const mic = microphone(t, f);
-  const pending = mic.audio.toggleAudio();
+  const pending = mic.audio.toggleMicrophone();
   mic.permission.resolve(mic.stream);
   await pending;
   const oldCallback = mic.contexts[0].processor.onaudioprocess;
-  await mic.audio.toggleAudio();
+  await mic.audio.toggleMicrophone();
   let replacementStopped = false;
   navigator.mediaDevices.getUserMedia = async () => ({ getTracks: () => [{ stop() { replacementStopped = true; } }] });
-  await mic.audio.toggleAudio();
+  await mic.audio.toggleMicrophone();
   oldCallback({ inputBuffer: { getChannelData: () => Float32Array.of(0.1) } });
   assert.equal(replacementStopped, false);
   assert.equal(mic.contexts[1].closed, undefined);
@@ -319,8 +347,9 @@ const appSource = readFileSync(new URL("../src/app.js", import.meta.url), "utf8"
 
 function appLifecycle(f, mic) {
   const context = vm.createContext({
-    state: f.state, sessionUi: f.ui, sessionFiles: f.files,
+    state: f.state, sessionUi: f.ui, sessionFiles: f.files, connectionAttempt: 0, attempt: 0,
     resetAudioState: () => mic?.audio.resetAudioState(),
+    releaseHeldInput() {},
     sessionDisplays: { selectedDisplayIndex: 0 }, sessionCollab: { collabEnabled: false },
     renderCollabCursors() {}, renderDisplayPicker() {}, updateDisplayButton() {},
     latestVideoSlot: { clear() {} }, decoder: { close() {} }, stream: { dispose() {} },
@@ -347,7 +376,7 @@ test("the real app reset retires pending file reads even when its transport is r
 test("the real app teardown immediately retires microphone capture and pending uploads", async t => {
   const f = fixture(t);
   const mic = microphone(t, f);
-  const capture = mic.audio.toggleAudio();
+  const capture = mic.audio.toggleMicrophone();
   mic.permission.resolve(mic.stream);
   await capture;
   const read = deferred();
@@ -367,7 +396,7 @@ test("the real app teardown immediately retires microphone capture and pending u
 test("the real relay terminal callback retires an already closed current transport", async t => {
   const f = fixture(t);
   const mic = microphone(t, f);
-  const capture = mic.audio.toggleAudio();
+  const capture = mic.audio.toggleMicrophone();
   mic.permission.resolve(mic.stream);
   await capture;
   const context = appLifecycle(f, mic);
@@ -394,7 +423,7 @@ test("the real relay terminal callback retires an already closed current transpo
 test("the real gateway close callback retires pending audio permission and file reads", async t => {
   const f = fixture(t);
   const mic = microphone(t, f);
-  const capture = mic.audio.toggleAudio();
+  const capture = mic.audio.toggleMicrophone();
   const read = deferred();
   const upload = f.files.uploadSelectedFile({ name: "private.bin", arrayBuffer: () => read.promise });
   const context = appLifecycle(f, mic);

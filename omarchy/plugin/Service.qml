@@ -241,16 +241,14 @@ Item {
   }
 
   function start() {
-    if (!installed) return
+    if (!installed || !runAction([agent, "share", "start"], "Starting…")) return
     _desired = 1
-    runAction([agent, "share", "start"], "Starting…")
   }
 
   function stop() {
-    if (!installed) return
+    if (!installed || !runAction([agent, "share", "stop"], "")) return
     _desired = 0
     clearPairing()
-    runAction([agent, "share", "stop"], "")
   }
 
   function toggleSharing() {
@@ -260,7 +258,7 @@ Item {
 
   // Nearby can only change while stopped, so a running share restarts around it.
   function setNearby(on) {
-    if (!installed) return
+    if (!installed || actionProcess.running) return
     var value = on ? "on" : "off"
     nearbyEnabled = on
     if (running) {

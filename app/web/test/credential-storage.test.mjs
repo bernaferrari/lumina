@@ -16,6 +16,7 @@ const local = new MemoryStorage();
 const session = new MemoryStorage();
 globalThis.localStorage = local;
 globalThis.sessionStorage = session;
+globalThis.location = { origin: "https://viewer.example" };
 
 const credentials = await import("../src/credentials.js");
 const sso = await import("../src/sso.js");
@@ -80,7 +81,7 @@ test("the SSO relay token from the callback fragment is tab-scoped and stripped"
   reset();
   const { result, replaced, href } = withLocation(
     "https://viewer.example/?x=1#sso_token=controlled%2Btoken",
-    () => sso.consumeSsoFragment(),
+    () => { sso.startSsoLogin("https://viewer.example"); return sso.consumeSsoFragment(); },
   );
   assert.deepEqual(result, { token: "controlled+token", error: null });
   assert.deepEqual(replaced, ["/?x=1"]);
@@ -195,4 +196,56 @@ test("no viewer module keeps a credential in localStorage", async () => {
   assert.match(bootstrap, /^function bootstrap\(\) \{\s*(?:\/\/[^\n]*\n\s*)*purgeLegacyCredentials\(\);/);
   assert.match(bootstrap, /parseGatewayFragment\(location\.hash\)/);
   assert.match(bootstrap, /if \(invitation \|\| wormholeCode \|\| gatewayLink\) history\.replaceState\(null, "", location\.pathname \+ location\.search\);/);
+});
+
+
+test("SSO credentials are never sent to another relay operator", () => {
+  reset();
+  withLocation("https://viewer.example/#sso_token=controlled-token", () => {
+    sso.startSsoLogin("https://relay-a.example");
+    sso.consumeSsoFragment();
+  });
+  assert.equal(sso.getRelayToken("https://relay-a.example"), "controlled-token");
+  assert.equal(sso.getRelayToken("https://relay-b.example"), null);
+  assert.equal(sso.getRelayToken("https://relay-a.example.attacker.test"), null);
+  assert.equal(sso.getRelayToken("http://relay-a.example"), null);
+});
+
+test("unsolicited and malformed SSO callbacks are stripped without throwing", () => {
+  reset();
+  const unsolicited = withLocation("https://viewer.example/#sso_token=controlled-token", () => sso.consumeSsoFragment());
+  assert.equal(unsolicited.result.token, null);
+  assert.ok(unsolicited.result.error);
+  assert.equal(unsolicited.href, "https://viewer.example/");
+  const malformed = withLocation("https://viewer.example/#sso_token=%broken", () => {
+    sso.startSsoLogin("https://relay-a.example");
+    return sso.consumeSsoFragment();
+  });
+  assert.equal(malformed.result.token, null);
+  assert.ok(malformed.result.error);
+  assert.equal(malformed.href, "https://viewer.example/");
+});
+
+
+test("write-denied storage cannot hide newer memory credentials or undo sign-out", () => {
+  reset();
+  const backing = new Map([["controlled-key", "stale-token"]]);
+  globalThis.sessionStorage = {
+    getItem(key) { return backing.get(key) ?? null; },
+    setItem() { throw new Error("quota"); },
+    removeItem() { throw new Error("blocked"); },
+  };
+  try {
+    credentials.writeSessionCredential("controlled-key", "fresh-token");
+    assert.equal(credentials.readSessionCredential("controlled-key"), "fresh-token");
+    credentials.writeSessionCredential("new-controlled-key", "new-token");
+    assert.equal(credentials.readSessionCredential("new-controlled-key"), "new-token");
+    credentials.removeSessionCredential("controlled-key");
+    assert.equal(credentials.readSessionCredential("controlled-key"), null);
+    assert.equal(backing.get("controlled-key"), "stale-token");
+  } finally {
+    globalThis.sessionStorage = session;
+    credentials.removeSessionCredential("controlled-key");
+    credentials.removeSessionCredential("new-controlled-key");
+  }
 });

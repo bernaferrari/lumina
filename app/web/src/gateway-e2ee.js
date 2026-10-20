@@ -34,6 +34,8 @@ import {
  * @param {{ getPassword: () => string, setStatus: (t: string, tone?: string) => void }} ui
  */
 export async function applyGatewayE2eeEvent(data, state, ui) {
+  const isCurrent = ui.isCurrent ?? (() => true);
+  if (!isCurrent()) return;
   if (data.e2ee_mode) {
     state.e2eeMode = data.e2ee_mode;
   }
@@ -45,13 +47,13 @@ export async function applyGatewayE2eeEvent(data, state, ui) {
       ui.setStatus(`Gateway ready · native FS E2EE · ${data.host ?? "host"}`, "ok");
       return;
     }
-    const password = ui.getPassword().trim();
+    const password = ui.getPassword();
     if (password) {
       try {
-        await preparePasswordE2ee(password, state);
+        await preparePasswordE2ee(password, state, isCurrent);
       } catch (error) {
         console.warn("e2ee init failed", error);
-        ui.setStatus("Encrypted stream setup failed", "error");
+        if (isCurrent()) ui.setStatus("Encrypted stream setup failed", "error");
       }
     } else {
       console.warn("gateway E2EE requires the device password (or gateway --device-password)");
@@ -68,10 +70,12 @@ export async function applyGatewayE2eeEvent(data, state, ui) {
  * @param {string} password
  * @param {GatewayE2eeState} state
  */
-export async function preparePasswordE2ee(password, state) {
+export async function preparePasswordE2ee(password, state, isCurrent = () => true) {
   // importSessionKey selects WebCrypto or pure-JS ChaCha20-Poly1305 automatically.
   const sessionKey = await sessionKeyFromPassword(password);
-  state.sessionCryptoKey = await importSessionKey(sessionKey);
+  const imported = await importSessionKey(sessionKey);
+  if (!isCurrent()) return;
+  state.sessionCryptoKey = imported;
   state.e2eeReady = true;
   state.e2eeMode = state.e2eeMode || "password-browser";
 }
