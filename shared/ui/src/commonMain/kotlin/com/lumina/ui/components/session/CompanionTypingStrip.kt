@@ -284,20 +284,27 @@ private val remoteArrowKeysInOrder = listOf("←" to 37, "↓" to 40, "↑" to 3
 @Composable
 private fun StripKey(label: String, enabled: Boolean, latched: Boolean = false, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
+    // The cap stays 36dp to fit the bar; the touch target is the bar's full 48dp.
     Box(
         Modifier
-            .heightIn(min = 36.dp)
-            .widthIn(min = 36.dp)
-            .background(if (latched) colors.primary else colors.surfaceContainerHighest, RoundedCornerShape(5.dp))
+            .heightIn(min = 48.dp)
             .semantics { selected = latched }
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 8.dp),
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            label,
-            style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium),
-            color = if (latched) colors.onPrimary else colors.onSurface,
-        )
+        Box(
+            Modifier
+                .heightIn(min = 36.dp)
+                .widthIn(min = 36.dp)
+                .background(if (latched) colors.primary else colors.surfaceContainerHighest, RoundedCornerShape(4.dp))
+                .padding(horizontal = 8.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium),
+                color = if (latched) colors.onPrimary else colors.onSurface,
+            )
+        }
     }
 }

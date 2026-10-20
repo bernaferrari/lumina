@@ -56,6 +56,12 @@ internal fun CompanionTrackpadPanel(
 
     val colors = MaterialTheme.colorScheme
     var padSize by remember { mutableStateOf(Size.Zero) }
+    // 190dp on a phone held upright; on its side the pad shares ~390dp with the bar and the
+    // picture, so it takes under a third of the height instead of most of what's left.
+    val windowHeight = with(androidx.compose.ui.platform.LocalDensity.current) {
+        androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.height.toDp()
+    }
+    val padHeight = (windowHeight * 0.3f).coerceIn(110.dp, 190.dp)
     val send by rememberUpdatedState(onInput)
     val swipe by rememberUpdatedState(onWorkspaceSwipe)
     Column(
@@ -79,7 +85,7 @@ internal fun CompanionTrackpadPanel(
             Modifier
                 .padding(start = 10.dp, end = 10.dp, bottom = 10.dp)
                 .fillMaxWidth()
-                .height(190.dp)
+                .height(padHeight)
                 .background(colors.onSurface.copy(alpha = 0.04f), RoundedCornerShape(4.dp))
                 .border(1.dp, colors.outlineVariant, RoundedCornerShape(4.dp))
                 .onSizeChanged { padSize = Size(it.width.toFloat(), it.height.toFloat()) }
