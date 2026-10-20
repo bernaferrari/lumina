@@ -75,14 +75,17 @@ fun LuminaRemoteKeyboardSheet(
                     Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Paste, null, Modifier.size(16.dp))
                     Text(stringResource(Res.string.ui_from_clipboard_03d901), Modifier.padding(start = 6.dp))
                 }
-                OmarchyButton(onClick = ::send, enabled = draft.isNotEmpty(), modifier = Modifier.heightIn(min = 44.dp)) {
+                OmarchyButton(onClick = ::send, enabled = draft.isNotEmpty(), modifier = Modifier.heightIn(min = 48.dp)) {
                     Text(if (deliveryMode == RemoteTextDeliveryMode.PASTE) l10nPasteText else l10nTypeText)
                 }
             }
         },
     ) {
         com.lumina.ui.components.settings.ConnectedChoiceRow(
-            options = listOf(RemoteTextDeliveryMode.TYPE to "Type", RemoteTextDeliveryMode.PASTE to "Paste"),
+            options = listOf(
+                RemoteTextDeliveryMode.TYPE to stringResource(Res.string.sui_type),
+                RemoteTextDeliveryMode.PASTE to stringResource(Res.string.sui_paste),
+            ),
             selected = deliveryMode,
             modifier = Modifier.fillMaxWidth(),
             onSelected = { deliveryMode = it },

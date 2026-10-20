@@ -65,6 +65,7 @@
     <string name="sui_tool_group_advanced">Advanced</string>
     <string name="sui_send_file">Send file</string>
     <string name="sui_paste">Paste</string>
+    <string name="sui_type">Type</string>
     <!-- File sizes, finder, display picker -->
     <string name="sui_size_mb">%1$s MB</string>
     <string name="sui_size_kb">%1$s KB</string>

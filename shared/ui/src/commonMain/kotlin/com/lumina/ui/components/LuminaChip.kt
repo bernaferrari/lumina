@@ -72,8 +72,10 @@ fun LuminaChip(
 @Composable
 fun LuminaKeyCap(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null, enabled: Boolean = true) {
     val colors = MaterialTheme.colorScheme
+    // A fingertip needs the full 48dp; a pointer is fine with a tighter, denser row.
+    val minKey = if (com.lumina.ui.platform.prefersOnScreenKeyboard) 48.dp else 40.dp
     Row(
-        modifier.heightIn(min = 40.dp).widthIn(min = 40.dp).clip(ChipShape)
+        modifier.heightIn(min = minKey).widthIn(min = minKey).clip(ChipShape)
             .background(colors.surfaceContainerHigh)
             .border(1.dp, colors.outlineVariant, ChipShape)
             .clickable(enabled = enabled, role = Role.Button, onClickLabel = label, onClick = onClick)
