@@ -11,6 +11,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.heightIn
@@ -608,11 +609,23 @@ internal fun SessionControlDeck(
                                 NativeVideoOverlay(Alignment.TopCenter) {
                                     Row(
                                         Modifier.padding(top = videoAreaTop + 8.dp, start = 12.dp, end = 12.dp)
-                                            .widthIn(max = 560.dp).background(scheme.surfaceContainerHigh)
-                                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                                            .widthIn(max = 560.dp)
+                                            .background(scheme.surfaceContainerHigh, androidx.compose.foundation.shape.RoundedCornerShape(4.dp))
+                                            .border(Dp.Hairline, scheme.outlineVariant, androidx.compose.foundation.shape.RoundedCornerShape(4.dp))
+                                            .padding(horizontal = 12.dp, vertical = 6.dp)
                                             .semantics { liveRegion = LiveRegionMode.Polite },
                                         verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
+                                        // View only says what it is with the same eye as its switch in the menu.
+                                        if (errorMessage == null) {
+                                            Icon(
+                                                com.lumina.ui.components.home.OmarchyHomeIcons.Eye,
+                                                null,
+                                                Modifier.size(14.dp),
+                                                tint = scheme.onSurfaceVariant,
+                                            )
+                                        }
                                         Text(
                                             errorMessage ?: l10nViewOnly,
                                             Modifier.weight(1f, fill = false),
