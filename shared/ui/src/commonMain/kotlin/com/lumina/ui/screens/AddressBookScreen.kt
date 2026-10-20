@@ -427,7 +427,9 @@ private fun SavedHostRow(
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val platform = friendlyPlatformLabel(host.platform).asString()
+    // An entry saved from an address doesn't know its operating system ("Web" is that
+    // unknown): its address or ID says more about which computer it is.
+    val platform = if (host.platform == Platform.WEB) host.hostId else friendlyPlatformLabel(host.platform).asString()
     ComputerConnectionRow(
         title = com.lumina.ui.text.computerDisplayName(host.displayName),
         subtitle = if (host.notes.isBlank()) platform else stringResource(Res.string.home_value_pair, platform, host.notes),
