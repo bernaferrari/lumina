@@ -363,7 +363,8 @@ internal fun CompanionLiveRemote(
                         ThumbButton(
                             com.lumina.ui.components.home.OmarchyHomeIcons.Trackpad,
                             l10nTrackpad,
-                            enabled = !interactionsBlocked,
+                            // The trackpad drives the remote pointer: like the keyboard, it needs input.
+                            enabled = phoneKeyboardEnabled && !interactionsBlocked,
                             onClick = ::openTrackpad,
                         )
                         ThumbButton(
