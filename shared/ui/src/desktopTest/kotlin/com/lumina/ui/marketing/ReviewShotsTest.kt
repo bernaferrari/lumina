@@ -238,6 +238,10 @@ class ReviewShotsTest {
         shot("saved-computers-$state-android", 390, 844, vm = vm) {
             com.lumina.ui.screens.AddressBookScreen(onBack = {}, viewModel = vm, addPlacement = SavedComputersAddPlacement.Floating)
         }
+        // The floating Add must read as the primary action in light palettes too.
+        shot("saved-computers-$state-light-android", 390, 844, theme = "flexoki-light", vm = vm) {
+            com.lumina.ui.screens.AddressBookScreen(onBack = {}, viewModel = vm, addPlacement = SavedComputersAddPlacement.Floating)
+        }
         shot("saved-computers-$state-ios", 390, 844, vm = vm) {
             com.lumina.ui.screens.AddressBookScreen(onBack = {}, viewModel = vm, addPlacement = SavedComputersAddPlacement.TopBarIcon)
         }

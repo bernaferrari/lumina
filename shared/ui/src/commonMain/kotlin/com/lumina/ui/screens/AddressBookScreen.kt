@@ -1,7 +1,7 @@
 package com.lumina.ui.screens
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,7 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -66,6 +66,7 @@ import com.lumina.ui.components.OmarchyButton
 import com.lumina.ui.components.OmarchyDropdownMenu
 import com.lumina.ui.components.OmarchyDropdownMenuItem
 import com.lumina.ui.components.home.AddComputerButton
+import com.lumina.ui.components.home.computerGroupRow
 import com.lumina.ui.navigation.LocalNativeNavigation
 import com.lumina.ui.navigation.PageToolbarCommand
 import com.lumina.ui.platform.SavedComputersAddPlacement
@@ -213,11 +214,10 @@ fun AddressBookScreen(
                         // Room for the floating Add, so the last row clears it.
                         bottom = bottomInset + if (pageAdd == SavedComputersAddPlacement.Floating) 96.dp else 24.dp,
                     ),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     item {
                         Row(
-                            Modifier.padding(bottom = 8.dp),
+                            Modifier.padding(bottom = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -248,9 +248,11 @@ fun AddressBookScreen(
                             )
                         }
                     }
-                    items(matchingHosts, key = { it.id }) { host ->
+                    // One grouped list with hairlines between rows, like Home's computers and Settings.
+                    itemsIndexed(matchingHosts, key = { _, host -> host.id }) { index, host ->
                         SavedHostRow(
                             host = host,
+                            position = com.lumina.ui.components.home.computerGroupRowPosition(index, matchingHosts.size),
                             onConnect = { viewModel.connectToSavedHost(host) },
                             onEdit = { editingHostId = host.id },
                             onDelete = { pendingDeleteId = host.id },
@@ -364,31 +366,48 @@ internal const val SAVED_COMPUTERS_EMPTY_ADD_TAG = "saved-computers-empty-add"
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun SavedHostRow(host: SavedHost, onConnect: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
+private fun SavedHostRow(
+    host: SavedHost,
+    position: com.lumina.ui.components.home.ComputerGroupRowPosition,
+    onConnect: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+) {
     val l10nOptionsFor = stringResource(Res.string.screens_options_for)
     val accent = host.colorHex?.let(::parseHexColor) ?: MaterialTheme.colorScheme.primary
     val name = com.lumina.ui.text.computerDisplayName(host.displayName)
     var menuOpen by remember { mutableStateOf(false) }
-    Surface(
-        onClick = onConnect,
-        modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        contentColor = MaterialTheme.colorScheme.onSurface,
+    Box(
+        Modifier.fillMaxWidth()
+            .computerGroupRow(position)
+            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onConnect),
     ) {
-        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(start = 16.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Surface(color = accent.copy(alpha = 0.15f), shape = RoundedCornerShape(4.dp), modifier = Modifier.size(40.dp)) {
                 Box(contentAlignment = Alignment.Center) {
-                    Text((name.firstOrNull() ?: '?').uppercaseChar().toString(), style = MaterialTheme.typography.titleLarge)
+                    Text((name.firstOrNull() ?: '?').uppercaseChar().toString(), style = MaterialTheme.typography.titleMedium)
                 }
             }
-            Spacer(Modifier.width(16.dp))
+            Spacer(Modifier.width(14.dp))
+            // The same name and detail type as Home's computer rows.
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(
+                    name,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = 15.sp,
+                        lineHeight = 20.sp,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                        letterSpacing = 0.sp,
+                    ),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 Text(
                     friendlyPlatformLabel(host.platform).asString(),
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 0.sp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 if (host.notes.isNotBlank()) {
