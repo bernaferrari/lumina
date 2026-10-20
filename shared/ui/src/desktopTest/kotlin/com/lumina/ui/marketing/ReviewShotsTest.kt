@@ -105,12 +105,13 @@ class ReviewShotsTest {
         height: Int,
         theme: String = "tokyo-night",
         vm: HomeViewModel? = null,
+        touch: Boolean = width < 600,
         actions: ImageComposeScene.() -> Unit = {},
         content: @Composable () -> Unit,
     ) {
         val dir = out ?: return
         dir.mkdirs()
-        com.lumina.ui.platform.desktopTouchPreview = width < 600
+        com.lumina.ui.platform.desktopTouchPreview = touch
         // "-iphone" renders show the iOS sheet; every other phone render shows Android's.
         com.lumina.ui.platform.desktopSheetStylePreview = if (name.endsWith("-iphone")) {
             com.lumina.ui.platform.ModalSheetStyle.Cupertino
@@ -420,6 +421,131 @@ class ReviewShotsTest {
         }
         sizes("session-deck") { n, w, h ->
             shot(n, w, h) { com.lumina.ui.components.session.SessionControlDeckPreview() }
+        }
+        report()
+    }
+
+    private fun ImageComposeScene.clickTag(tag: String) {
+        val node = nodes().first { it.config.getOrNull(SemanticsProperties.TestTag) == tag }
+        node.config[SemanticsActions.OnClick].action!!.invoke()
+        settle()
+    }
+
+    /** A stand-in remote Hyprland desktop: Waybar, a tall window and two stacked ones. */
+    @Composable
+    private fun StandInDesktop(modifier: Modifier = Modifier) {
+        androidx.compose.foundation.Canvas(modifier.fillMaxSize()) {
+            drawRect(androidx.compose.ui.graphics.Color(0xFF1A1B26))
+            drawRect(androidx.compose.ui.graphics.Color(0xFF16161E), size = androidx.compose.ui.geometry.Size(size.width, size.height * 0.035f))
+            val gap = size.width * 0.012f
+            val top = size.height * 0.035f + gap
+            val tall = androidx.compose.ui.geometry.Size(size.width * 0.58f - gap * 1.5f, size.height - top - gap)
+            drawRect(androidx.compose.ui.graphics.Color(0xFF24283B), androidx.compose.ui.geometry.Offset(gap, top), tall)
+            val rightX = gap * 2 + tall.width
+            val rightW = size.width - rightX - gap
+            val half = (tall.height - gap) / 2
+            drawRect(androidx.compose.ui.graphics.Color(0xFF2F3549), androidx.compose.ui.geometry.Offset(rightX, top), androidx.compose.ui.geometry.Size(rightW, half))
+            drawRect(androidx.compose.ui.graphics.Color(0xFF24283B), androidx.compose.ui.geometry.Offset(rightX, top + half + gap), androidx.compose.ui.geometry.Size(rightW, half))
+            drawRect(androidx.compose.ui.graphics.Color(0xFF7AA2F7), androidx.compose.ui.geometry.Offset(gap, top), androidx.compose.ui.geometry.Size(tall.width, 2f))
+        }
+    }
+
+    @Composable
+    private fun LiveDeck(
+        live: Boolean = true,
+        enabled: Boolean = true,
+        connected: Boolean = true,
+        error: String? = null,
+        watchOnly: Boolean = false,
+        stalled: Boolean = false,
+        graphs: Boolean = false,
+    ) {
+        val video = com.lumina.ui.components.session.NativeDeckVideo(
+            enabled = enabled,
+            changing = false,
+            live = live,
+            connected = connected,
+            error = error,
+            width = 2560,
+            height = 1440,
+            touchMode = false,
+            audioSupported = true,
+            audioEnabled = true,
+            onEnabledChange = {},
+            onTouchModeChange = {},
+            onFit = {},
+            onToggleAudio = {},
+            surface = { StandInDesktop() },
+        )
+        val samples = (0 until 50).map { i ->
+            com.lumina.ui.components.session.SessionPerformanceSample(
+                timeMs = i * 500L,
+                fps = 58.0 + (i % 5),
+                presented = true,
+                roundTripMs = 9.0 + (i % 7),
+                frameAgeMs = 22.0 + (i % 9),
+            )
+        }
+        com.lumina.ui.components.session.SessionControlDeckPreview(
+            nativeVideo = video,
+            watchOnly = watchOnly,
+            videoStalled = stalled,
+            performanceOverlay = if (graphs) {
+                { modifier -> com.lumina.ui.components.session.SessionPerformanceGraphs(samples, true, true, {}, modifier) }
+            } else {
+                null
+            },
+        )
+    }
+
+    /** Sizes for the session: desktop, phone portrait and phone landscape (touch). */
+    private fun sessionSizes(name: String, block: (String, Int, Int, Boolean) -> Unit) {
+        block("$name-desktop", 1100, 760, false)
+        block("$name-phone", 390, 844, true)
+        block("$name-landscape", 844, 390, true)
+    }
+
+    /** The live session deck: what people look at for hours. Dark and light, every size. */
+    @Test fun sessionDeck() {
+        if (out == null) return
+        for (theme in listOf("tokyo-night", "flexoki-light")) {
+            val t = if (theme == "tokyo-night") "dark" else "light"
+            sessionSizes("deck-live-$t") { n, w, h, touch -> shot(n, w, h, theme = theme, touch = touch) { LiveDeck() } }
+            sessionSizes("deck-windows-$t") { n, w, h, touch ->
+                shot(n, w, h, theme = theme, touch = touch, actions = { clickTag("session-windows") }) { LiveDeck() }
+            }
+            sessionSizes("deck-more-$t") { n, w, h, touch ->
+                shot(n, w, h, theme = theme, touch = touch, actions = { clickTag("session-more") }) { LiveDeck() }
+            }
+            sessionSizes("deck-graphs-$t") { n, w, h, touch -> shot(n, w, h, theme = theme, touch = touch) { LiveDeck(graphs = true) } }
+        }
+        sessionSizes("deck-starting") { n, w, h, touch -> shot(n, w, h, touch = touch) { LiveDeck(live = false) } }
+        sessionSizes("deck-video-off") { n, w, h, touch -> shot(n, w, h, touch = touch) { LiveDeck(enabled = false) } }
+        sessionSizes("deck-view-only") { n, w, h, touch -> shot(n, w, h, touch = touch) { LiveDeck(watchOnly = true) } }
+        sessionSizes("deck-stalled") { n, w, h, touch -> shot(n, w, h, touch = touch) { LiveDeck(stalled = true) } }
+        sessionSizes("deck-lost") { n, w, h, touch ->
+            shot(n, w, h, touch = touch) { LiveDeck(connected = false, live = false) }
+        }
+        sessionSizes("session-error") { n, w, h, touch ->
+            shot(n, w, h, touch = touch) {
+                Box(Modifier.fillMaxSize()) {
+                    StandInDesktop(Modifier.fillMaxSize())
+                    com.lumina.ui.components.session.SessionErrorOverlay(
+                        message = "The connection to Omarchy was lost.",
+                        onRetry = {},
+                        onLeave = {},
+                        modifier = Modifier.align(androidx.compose.ui.Alignment.Center),
+                    )
+                }
+            }
+        }
+        sessionSizes("session-keyboard") { n, w, h, touch ->
+            shot(n, w, h, touch = touch) {
+                Box(Modifier.fillMaxSize()) {
+                    StandInDesktop(Modifier.fillMaxSize())
+                    com.lumina.ui.components.LuminaRemoteKeyboardSheet(visible = true, onDismiss = {}, onSendText = { _, _ -> }, onReadClipboard = { null })
+                }
+            }
         }
         report()
     }

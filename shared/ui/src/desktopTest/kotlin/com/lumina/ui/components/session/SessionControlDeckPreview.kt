@@ -19,10 +19,21 @@ import com.lumina.engine.protocol.DesktopCompanionWorkspace
  * compact control surface.
  */
 @Composable
-fun SessionControlDeckPreview() {
+internal fun SessionControlDeckPreview(
+    nativeVideo: NativeDeckVideo? = null,
+    watchOnly: Boolean = false,
+    videoStalled: Boolean = false,
+    performanceOverlay: (@Composable (androidx.compose.ui.Modifier) -> Unit)? = null,
+) {
     SessionControlDeck(
         visible = true,
         fullScreen = true,
+        nativeVideo = nativeVideo,
+        videoStalled = videoStalled,
+        performanceGraphsVisible = performanceOverlay != null,
+        onPerformanceGraphsChange = {},
+        performanceOverlay = performanceOverlay,
+        sessionInputAvailable = nativeVideo != null,
         hostName = "Omarchy",
         favorites = listOf(
             com.lumina.domain.model.CompanionFavorite(
@@ -46,7 +57,7 @@ fun SessionControlDeckPreview() {
         },
         loading = false,
         errorMessage = null,
-        watchOnly = false,
+        watchOnly = watchOnly,
         onRefresh = {},
         onDismiss = {},
         onDisconnect = {},
