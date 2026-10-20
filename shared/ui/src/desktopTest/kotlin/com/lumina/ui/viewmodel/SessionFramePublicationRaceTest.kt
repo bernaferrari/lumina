@@ -1,6 +1,7 @@
 package com.lumina.ui.viewmodel
 
 import com.lumina.domain.model.NegotiatedSession
+import com.lumina.domain.model.RemoteDisplay
 import com.lumina.domain.model.StreamMetrics
 import com.lumina.domain.model.TransportType
 import com.lumina.domain.model.ViewportPreset
@@ -11,7 +12,9 @@ import com.lumina.engine.protocol.FileTransferRequest
 import com.lumina.engine.protocol.InputEvent
 import com.lumina.engine.protocol.ProtocolEngine
 import com.lumina.engine.protocol.VideoFrame
+import com.lumina.ui.viewmodel.session.SessionDisplayController
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -20,6 +23,8 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.orbitmvi.orbit.OrbitContainerHost
+import org.orbitmvi.orbit.orbitContainer
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
@@ -29,6 +34,58 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class SessionFramePublicationRaceTest {
+    @Test fun retiredObserverCannotPublishAnAlreadyQueuedDisplayCatalog() = verifyDisplayOwnerChange("retire")
+
+    @Test fun replacedEngineCannotReceiveAPreviouslyQueuedDisplayCatalog() = verifyDisplayOwnerChange("replace")
+
+    @Test fun reusedEngineGenerationCannotReceiveAPreviouslyQueuedDisplayCatalog() = verifyDisplayOwnerChange("generation")
+
+    private fun verifyDisplayOwnerChange(change: String) = runBlocking {
+        val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+        val engine = FrameEngine()
+        val publication = SessionFramePublication()
+        val host = object : OrbitContainerHost<SessionUiState, SessionUiState, SessionSideEffect> {
+            override val container = scope.orbitContainer<SessionUiState, SessionSideEffect>(SessionUiState())
+        }
+        var currentEngine: ProtocolEngine = engine
+        val controller = SessionDisplayController(host) { currentEngine }
+        val callbackEntered = CountDownLatch(1)
+        val releaseCallback = CountDownLatch(1)
+        val publicationFinished = CountDownLatch(1)
+        val observer = SessionEngineObserver(
+            scope = scope, framePublication = publication,
+            onFrameCaptured = { _, _ -> }, onMetrics = {}, onHostIdle = {}, onFrame = { _, _, _, _ -> },
+            onDisplays = { owner, displays, isCurrent ->
+                callbackEntered.countDown()
+                check(releaseCallback.await(5, TimeUnit.SECONDS))
+                // Collector cancellation cannot recall a queued Orbit intent.
+                controller.onDisplays(displays) { isCurrent() && currentEngine === owner }
+                    .invokeOnCompletion { publicationFinished.countDown() }
+            },
+            onClipboardPreview = { _, _ -> }, onFileTransfer = { _, _ -> }, onRemoteAudio = { _, _ -> },
+            onCollabCursor = {}, onClipboardSyncActive = {}, onChat = {}, onConnectionEvent = { _, _ -> },
+        )
+        try {
+            observer.observe(engine) { ViewportPreset.Full }
+            withTimeout(5_000) { engine.displays.subscriptionCount.first { it > 0 } }
+            engine.displays.emit(listOf(RemoteDisplay(0, 1920, 1080, "Retired output")))
+            assertTrue(callbackEntered.await(5, TimeUnit.SECONDS))
+            when (change) {
+                "retire" -> observer.stopObserving()
+                "replace" -> currentEngine = FrameEngine()
+                "generation" -> engine.sessionGeneration++
+            }
+            releaseCallback.countDown()
+            assertTrue(publicationFinished.await(5, TimeUnit.SECONDS))
+            assertTrue(host.container.stateFlow.value.display.displays.isEmpty())
+            assertNull(host.container.stateFlow.value.display.selectedDisplayName)
+        } finally {
+            releaseCallback.countDown()
+            observer.stopObserving()
+            scope.cancel()
+        }
+    }
+
     @Test fun stoppedInFlightFrameCannotRepopulateClearedSink() = verifyRetirement(replace = false)
 
     @Test fun replacedInFlightFrameCannotOverwriteNewOwnerPicture() = verifyRetirement(replace = true)
@@ -63,7 +120,7 @@ class SessionFramePublicationRaceTest {
                 }
                 if (frame.timestampUs == 1L) oldFinished.countDown() else newPublished.countDown()
             },
-            onDisplays = {}, onClipboardPreview = { _, _ -> }, onFileTransfer = { _, _ -> },
+            onDisplays = { _, _, _ -> }, onClipboardPreview = { _, _ -> }, onFileTransfer = { _, _ -> },
             onRemoteAudio = { _, _ -> }, onCollabCursor = {}, onClipboardSyncActive = {},
             onChat = {}, onConnectionEvent = { _, _ -> },
         )
@@ -106,10 +163,13 @@ class SessionFramePublicationRaceTest {
     private fun frame(timestampUs: Long) = VideoFrame(2, 2, timestampUs, ByteArray(16), 8)
 
     private class FrameEngine : ProtocolEngine {
+        override var sessionGeneration = 1L
         override val transport = TransportType.QUIC
         override val isConnected = true
         val frames = MutableSharedFlow<VideoFrame>()
+        val displays = MutableSharedFlow<List<RemoteDisplay>>()
         override fun observeVideoFrames() = frames
+        override fun observeDisplays() = displays
         override fun observeMetrics() = emptyFlow<StreamMetrics>()
         override suspend fun connect(session: NegotiatedSession) = Result.success(Unit)
         override suspend fun disconnect() = Result.success(Unit)

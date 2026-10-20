@@ -18,6 +18,10 @@ internal open class SessionFeatureTestEngine : ProtocolEngine {
     override var isConnected = true
     override var sessionGeneration = 1L
     override val scrollDirectionHandledByHost = true
+
+    // Positive feature fixtures explicitly model a peer that advertised these actions.
+    override var supportsSwitchSides = true
+    override var supportsSessionTransfer = true
     var chat: suspend (String) -> Unit = {}
     var whiteboard: suspend (String) -> Unit = {}
     var switchSides: suspend () -> Unit = {}

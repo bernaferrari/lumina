@@ -29,6 +29,8 @@ class ProtocolEngineContractTest {
     @Test
     fun default_optional_operations_fail_instead_of_reporting_success() = runBlocking {
         val engine = MinimalEngine()
+        assertFalse(engine.supportsSwitchSides)
+        assertFalse(engine.supportsSessionTransfer)
 
         listOf(
             engine.selectDisplay(0),
@@ -41,10 +43,34 @@ class ProtocolEngineContractTest {
             engine.sendStreamConfig(1920, 1080, 4_000, 60, "srgb"),
             engine.sendPermissionRequest("input", "testing"),
             engine.sendPermissionResponse("input", granted = false, PermissionScope.ONCE),
+            engine.requestSwitchSides(),
+            engine.sendSessionTransfer("transfer", "from", "to", null),
             engine.listRemoteDirectory(),
             engine.downloadRemoteFile("remote.txt"),
             engine.uploadFileToRemote("local.txt", ""),
         ).forEach(::assertUnsupported)
+    }
+
+    @Test
+    fun peer_actions_require_explicit_current_companion_advertisement() {
+        val cache = CompanionSnapshotCache()
+        cache.reset(1)
+        val request = cache.begin(1)
+        val snapshot = cache.complete(
+            request,
+            DesktopCompanionSnapshot(
+                schema = 1,
+                supported = true,
+                videoEnabled = true,
+                capabilities = listOf(SWITCH_SIDES_CAPABILITY, SESSION_TRANSFER_CAPABILITY),
+            ),
+        )
+        assertTrue(snapshot.supportsSessionAction(SWITCH_SIDES_CAPABILITY))
+        assertTrue(snapshot.supportsSessionAction(SESSION_TRANSFER_CAPABILITY))
+        assertFalse(snapshot.copy(supported = false).supportsSessionAction(SWITCH_SIDES_CAPABILITY))
+        assertFalse(snapshot.copy(capabilities = emptyList()).supportsSessionAction(SESSION_TRANSFER_CAPABILITY))
+        cache.reset(2)
+        assertNull(cache.current(), "A replacement host cannot inherit the previous peer's advertisement")
     }
 
     @Test

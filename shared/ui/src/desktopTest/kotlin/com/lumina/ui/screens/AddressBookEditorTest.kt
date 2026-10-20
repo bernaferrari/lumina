@@ -30,7 +30,11 @@ class AddressBookEditorTest {
             val scene = ImageComposeScene(width, height, Density(1f, scale)) {
                 LuminaTheme {
                     AddressBookEntryDialog(
-                        "host-123", "Studio", Platform.LINUX, "Desk", {},
+                        "host-123",
+                        "Studio",
+                        Platform.LINUX,
+                        "Desk",
+                        {},
                         { name, platform, notes -> saved = listOf(name, platform, notes) },
                     )
                 }

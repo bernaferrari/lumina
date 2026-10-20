@@ -23,8 +23,10 @@ import com.lumina.ui.res.msg_recording_couldn_t_be_saved_check
 import com.lumina.ui.res.msg_saved_screenshot_to
 import com.lumina.ui.res.msg_saved_to
 import com.lumina.ui.res.msg_screenshot_copied
+import com.lumina.ui.res.msg_session_transfer_not_supported
 import com.lumina.ui.res.msg_session_transfer_requested
 import com.lumina.ui.res.msg_shutting_down_remote_host
+import com.lumina.ui.res.msg_switch_sides_not_supported
 import com.lumina.ui.res.msg_the_other_computer_refused_that_power
 import com.lumina.ui.res.msg_together_mode_isn_t_available_for
 import com.lumina.ui.res.msg_together_mode_off
@@ -325,6 +327,10 @@ class SessionFeatureController(
         if (state.connection.browserScreenViewOnly) return@intent
         if (state.connection.connectionStatus != ConnectionStatus.CONNECTED) return@intent
         val engine = engineProvider()?.takeIf { it.isConnected } ?: return@intent
+        if (!engine.supportsSwitchSides) {
+            postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.msg_switch_sides_not_supported)))
+            return@intent
+        }
         val owner = SessionEngineOwner(engine, state.connection.hostId)
         try {
             engine.requestSwitchSides().getOrThrow()
@@ -344,9 +350,13 @@ class SessionFeatureController(
     fun transferSession(targetDeviceId: String, message: String?) = host.intent {
         if (state.connection.browserScreenViewOnly) return@intent
         if (state.connection.connectionStatus != ConnectionStatus.CONNECTED) return@intent
+        val engine = engineProvider()?.takeIf { it.isConnected } ?: return@intent
+        if (!engine.supportsSessionTransfer) {
+            postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.msg_session_transfer_not_supported)))
+            return@intent
+        }
         val transferId = "xfer-" + Random.nextLong(0, Long.MAX_VALUE).toString(16)
         interactionLogger.action("screen.session", "session.transfer", mapOf("target" to targetDeviceId))
-        val engine = engineProvider()?.takeIf { it.isConnected } ?: return@intent
         val owner = SessionEngineOwner(engine, state.connection.hostId)
         val result = engine.sendSessionTransfer(transferId, state.connection.hostId, targetDeviceId, message)
         (result.exceptionOrNull() as? CancellationException)?.let { throw it }

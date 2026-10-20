@@ -57,6 +57,7 @@ class SessionDisplayControllerTest {
         display = SessionDisplayState(
             displays = displays,
             selectedDisplayIndex = 2,
+            selectedDisplayName = "Main",
             displayPickerVisible = true,
         ),
     )
@@ -173,6 +174,7 @@ class SessionDisplayControllerTest {
                 initial.copy(
                     display = initial.display.copy(
                         selectedDisplayIndex = 7,
+                        selectedDisplayName = "Studio",
                         displayPickerVisible = false,
                     ),
                 ),
@@ -378,6 +380,75 @@ class SessionDisplayControllerTest {
             runCurrent()
             assertEquals(initial, fixture.host.container.stateFlow.value)
             assertTrue(fixture.effects.isEmpty())
+        }
+    }
+
+    @Test
+    fun reorderedCatalogKeepsTheSameOutputInsteadOfItsOldSlot() = runTest {
+        withController { fixture ->
+            fixture.controller.onDisplays(listOf(displays[1].copy(index = 2), displays[0].copy(index = 7))).join()
+            val display = fixture.host.container.stateFlow.value.display
+            assertEquals(7, display.selectedDisplayIndex)
+            assertEquals("Main", display.selectedDisplayName)
+            assertTrue(fixture.engine!!.selections.isEmpty(), "A catalog update must never select another monitor on the host")
+        }
+    }
+
+    @Test
+    fun unplugAndIndexReuseStayUnavailableUntilTheOriginalOutputReturns() = runTest {
+        withController { fixture ->
+            fixture.controller.onDisplays(listOf(displays[1].copy(index = 2))).join()
+            assertEquals(-1, fixture.host.container.stateFlow.value.display.selectedDisplayIndex)
+            assertEquals("Main", fixture.host.container.stateFlow.value.display.selectedDisplayName)
+            fixture.controller.onDisplays(listOf(displays[1].copy(index = 2), displays[0].copy(index = 11))).join()
+            assertEquals(11, fixture.host.container.stateFlow.value.display.selectedDisplayIndex)
+            assertEquals("Main", fixture.host.container.stateFlow.value.display.selectedDisplayName)
+            assertTrue(fixture.engine!!.selections.isEmpty())
+        }
+    }
+
+    @Test
+    fun ambiguousOutputNamesNeverChooseTheFirstMatch() = runTest {
+        withController { fixture ->
+            fixture.controller.onDisplays(listOf(displays[0], displays[0].copy(index = 7))).join()
+            assertEquals(-1, fixture.host.container.stateFlow.value.display.selectedDisplayIndex)
+            assertEquals("Main", fixture.host.container.stateFlow.value.display.selectedDisplayName)
+            assertTrue(fixture.engine!!.selections.isEmpty())
+        }
+    }
+
+    @Test
+    fun explicitSelectionCanReplaceAnUnavailableOutputAndThenFollowItsNewIndex() = runTest {
+        withController { fixture ->
+            fixture.controller.onDisplays(listOf(displays[1])).join()
+            assertEquals(-1, fixture.host.container.stateFlow.value.display.selectedDisplayIndex)
+            fixture.controller.selectDisplay(7).join()
+            assertEquals("Studio", fixture.host.container.stateFlow.value.display.selectedDisplayName)
+            fixture.controller.onDisplays(listOf(displays[1].copy(index = 11))).join()
+            assertEquals(11, fixture.host.container.stateFlow.value.display.selectedDisplayIndex)
+            assertEquals(listOf(7), fixture.engine!!.selections)
+        }
+    }
+
+    @Test
+    fun cyclingAnUnavailableSelectionOpensThePickerEvenWithOneRemainingOutput() = runTest {
+        withController(state = initial.copy(display = initial.display.copy(displayPickerVisible = false))) { fixture ->
+            fixture.controller.onDisplays(listOf(displays[1])).join()
+            fixture.controller.cycleDisplay().join()
+            assertTrue(fixture.host.container.stateFlow.value.display.displayPickerVisible)
+            assertEquals(-1, fixture.host.container.stateFlow.value.display.selectedDisplayIndex)
+            assertTrue(fixture.engine!!.selections.isEmpty(), "Opening recovery is not consent to select a replacement")
+        }
+    }
+
+    @Test
+    fun catalogRetiredBetweenIntentAdmissionAndReductionCannotPublish() = runTest {
+        withController { fixture ->
+            var ownershipReads = 0
+            fixture.controller.onDisplays(listOf(displays[1])) { ++ownershipReads == 1 }.join()
+            assertEquals(2, ownershipReads, "Publication rechecks the same owner inside the reducer")
+            assertEquals(initial, fixture.host.container.stateFlow.value)
+            assertTrue(fixture.engine!!.selections.isEmpty())
         }
     }
 }

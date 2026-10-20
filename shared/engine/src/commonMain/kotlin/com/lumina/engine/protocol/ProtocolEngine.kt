@@ -153,6 +153,11 @@ interface ProtocolEngine {
     suspend fun sendWhiteboard(pathsJson: String): Result<Unit> =
         unsupportedProtocolOperation("Shared drawing is unavailable for this transport")
 
+    /** True only when the authenticated peer explicitly advertises this action. */
+    val supportsSwitchSides: Boolean get() = false
+
+    val supportsSessionTransfer: Boolean get() = false
+
     suspend fun requestSwitchSides(): Result<Unit> = unsupportedProtocolOperation("Switching sides is unavailable for this transport")
 
     suspend fun sendSessionTransfer(transferId: String, fromDevice: String, toDevice: String, message: String?): Result<Unit> =
@@ -214,6 +219,12 @@ interface ProtocolEngine {
 
     suspend fun sendAudioFrame(frame: AudioFrame): Result<Unit>
 }
+
+/** Optional peer actions advertised in the existing companion capability list. Unknown hosts opt out. */
+const val SWITCH_SIDES_CAPABILITY = "switch_sides"
+const val SESSION_TRANSFER_CAPABILITY = "session_transfer"
+
+fun DesktopCompanionSnapshot.supportsSessionAction(action: String): Boolean = supported && action in capabilities
 
 /** Stable categories for an operation result without changing the Result<T> API. */
 enum class ProtocolOperationFailureKind {

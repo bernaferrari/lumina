@@ -204,7 +204,10 @@ fun AddressBookScreen(
                 modifier = Modifier.fillMaxSize().then(pagePadding).padding(bottom = bottomInset),
             )
         } else {
-            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().then(pagePadding), contentAlignment = Alignment.TopCenter) {
+            androidx.compose.foundation.layout.BoxWithConstraints(
+                Modifier.fillMaxSize().then(pagePadding),
+                contentAlignment = Alignment.TopCenter,
+            ) {
                 val desktopLayout = maxWidth >= 840.dp
                 LazyColumn(
                     state = listState,

@@ -76,7 +76,7 @@ class SavedComputersScreenTest {
     }
 
     @Test
-    fun underTheSystemBarTheToolbarsPlusOpensAdd()= withHomeModel(saved = 2) { vm ->
+    fun underTheSystemBarTheToolbarsPlusOpensAdd() = withHomeModel(saved = 2) { vm ->
         val commands = PageCommandQueue()
         val native = NativeNavigation(push = {}, pop = {}, pageCommands = commands.commands)
         UiScene(390, 844, vm) {

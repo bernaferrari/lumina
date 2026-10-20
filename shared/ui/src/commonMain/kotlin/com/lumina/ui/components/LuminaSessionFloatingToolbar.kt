@@ -80,6 +80,7 @@ fun LuminaSessionFloatingToolbar(
     onCycleDisplay: () -> Unit,
     onToggleViewport: () -> Unit,
     displayCount: Int = 1,
+    displaySelectionAvailable: Boolean = true,
     onClipboard: () -> Unit,
     onRemoteFinder: () -> Unit,
     onFileTransfer: () -> Unit,
@@ -124,6 +125,7 @@ fun LuminaSessionFloatingToolbar(
     onToggleAnnotation: () -> Unit = {},
     annotationMode: Boolean = false,
     onSwitchSides: () -> Unit = {},
+    switchSidesSupported: Boolean = false,
     onToggleReverseScroll: () -> Unit = {},
     reverseScroll: Boolean = false,
     onTunnels: () -> Unit = {},
@@ -227,10 +229,9 @@ fun LuminaSessionFloatingToolbar(
                 ),
             )
             // Screen
-            // Only offer a display switch when there is another display to switch to.
+            // A disconnected output needs an explicit replacement even when only one remains.
             if (!browserScreenViewOnly &&
-                displayCount >
-                1
+                (displayCount > 1 || displayCount > 0 && !displaySelectionAvailable)
             ) {
                 add(SessionOverflowAction(l10nSwitchDisplay, icons.Monitor, onClick = onCycleDisplay, group = SessionToolGroup.Screen))
             }
@@ -312,7 +313,9 @@ fun LuminaSessionFloatingToolbar(
                 )
             }
             // Advanced
-            add(SessionOverflowAction(l10nSwitchSides, icons.Swap, onClick = onSwitchSides, group = SessionToolGroup.Advanced))
+            if (switchSidesSupported) {
+                add(SessionOverflowAction(l10nSwitchSides, icons.Swap, onClick = onSwitchSides, group = SessionToolGroup.Advanced))
+            }
             if (onTransferSession !=
                 null
             ) {

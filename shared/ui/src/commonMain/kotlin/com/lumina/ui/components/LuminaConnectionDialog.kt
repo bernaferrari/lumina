@@ -87,7 +87,7 @@ fun ConnectionFormField(
             value, onValueChange,
             modifier = inputModifier.then(fieldModifier),
             leadingIcon = leadingIcon, trailingIcon = trailingIcon,
-            placeholder = placeholder.besideCaret(), singleLine = singleLine, readOnly = !enabled, minLines = minLines, maxLines = maxLines,
+            placeholder = besideCaret(placeholder), singleLine = singleLine, readOnly = !enabled, minLines = minLines, maxLines = maxLines,
             textStyle = formFieldTextStyle(), shape = RoundedCornerShape(4.dp), colors = colors,
             keyboardOptions = keyboardOptions,
             keyboardActions = keyboardActions ?: KeyboardActions(onDone = { onSubmit?.invoke() }, onGo = { onSubmit?.invoke() }),
@@ -121,7 +121,7 @@ fun ConnectionFormField(
         OutlinedTextField(
             value, onValueChange,
             modifier = inputModifier.then(fieldModifier),
-            placeholder = placeholder.besideCaret(), leadingIcon = leadingIcon, trailingIcon = trailingIcon,
+            placeholder = besideCaret(placeholder), leadingIcon = leadingIcon, trailingIcon = trailingIcon,
             singleLine = true, readOnly = !enabled,
             textStyle = formFieldTextStyle(), shape = RoundedCornerShape(4.dp), colors = colors,
             keyboardOptions = keyboardOptions,
@@ -192,8 +192,8 @@ fun FormFieldHint(text: String, isError: Boolean = false) {
  * The caret of an empty, focused field is drawn where the text starts. Nudging the placeholder
  * past it keeps the caret beside the hint's first glyph instead of on top of it.
  */
-private fun (@Composable () -> Unit)?.besideCaret(): (@Composable () -> Unit)? {
-    val hint = this ?: return null
+private fun besideCaret(placeholder: (@Composable () -> Unit)?): (@Composable () -> Unit)? {
+    val hint = placeholder ?: return null
     return { Box(Modifier.padding(start = 3.dp)) { hint() } }
 }
 

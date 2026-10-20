@@ -31,6 +31,7 @@ import com.lumina.domain.model.ConnectionStatus
 import com.lumina.domain.model.ConnectivityPath
 import com.lumina.domain.model.LuminaConfig
 import com.lumina.domain.model.NegotiatedSession
+import com.lumina.domain.model.RemoteDisplay
 import com.lumina.domain.model.RemoteHost
 import com.lumina.domain.model.ResolvedEndpoint
 import com.lumina.domain.model.StreamMetrics
@@ -55,6 +56,8 @@ import com.lumina.engine.protocol.InputEvent
 import com.lumina.engine.protocol.ProtocolEngine
 import com.lumina.engine.protocol.ProtocolEngineFactory
 import com.lumina.engine.protocol.RemoteDirectoryListing
+import com.lumina.engine.protocol.SESSION_TRANSFER_CAPABILITY
+import com.lumina.engine.protocol.SWITCH_SIDES_CAPABILITY
 import com.lumina.engine.protocol.TransferDirection
 import com.lumina.engine.protocol.VideoFrame
 import com.lumina.engine.rust.RustEngineBridge
@@ -75,6 +78,9 @@ import com.lumina.ui.preview.HostPreviewStore
 import com.lumina.ui.res.Res
 import com.lumina.ui.res.cancel
 import com.lumina.ui.res.common_disconnect
+import com.lumina.ui.res.common_switch_display
+import com.lumina.ui.res.common_switch_sides
+import com.lumina.ui.res.common_transfer_session
 import com.lumina.ui.res.msg_cancelled
 import com.lumina.ui.res.msg_complete
 import com.lumina.ui.res.pio_file_saved
@@ -91,6 +97,7 @@ import com.lumina.ui.res.ui_remote_desktop_video_3d41ec
 import com.lumina.ui.res.ui_remove_from_history_5c3f6c
 import com.lumina.ui.res.ui_send_file_b6c178
 import com.lumina.ui.res.ui_send_image_b6efd3
+import com.lumina.ui.res.ui_view_69bd4e
 import com.lumina.ui.res.ux_more
 import com.lumina.ui.testing.l10n
 import com.lumina.ui.text.verbatim
@@ -133,6 +140,67 @@ import kotlin.test.assertTrue
  * the owned protocol interface is in-memory, and no native file/OS export is claimed. */
 @OptIn(ExperimentalComposeUiApi::class, InternalComposeUiApi::class)
 class SessionScreenFileTransferIntegrationTest {
+    @Test fun legacySessionMenuOffersPeerActionsOnlyAfterExplicitAdvertisement() {
+        for (supported in listOf(false, true)) {
+            Fixture().use { fixture ->
+                fixture.engine.supportsSwitchSides = supported
+                fixture.engine.supportsSessionTransfer = supported
+                fixture.showShared(native = false)
+                fixture.update {
+                    it.copy(
+                        connection = it.connection.copy(companionMode = false),
+                        companion = it.companion.copy(
+                            companionDeckVisible = false,
+                            companionSnapshot = fixture.engine.snapshot.copy(
+                                supported = supported,
+                                capabilities = if (supported) listOf(SWITCH_SIDES_CAPABILITY, SESSION_TRANSFER_CAPABILITY) else emptyList(),
+                            ),
+                        ),
+                    )
+                }
+                fixture.tap(fixture.buttonText(l10n(Res.string.ux_more)))
+                if (supported) {
+                    assertTrue(fixture.buttonsText(l10n(Res.string.common_transfer_session)).isNotEmpty())
+                    fixture.tap(fixture.buttonText(l10n(Res.string.common_switch_sides)))
+                    fixture.await { fixture.engine.switchSidesCount.get() == 1 }
+                } else {
+                    assertTrue(fixture.buttonsText(l10n(Res.string.common_switch_sides)).isEmpty())
+                    assertTrue(fixture.buttonsText(l10n(Res.string.common_transfer_session)).isEmpty())
+                    assertEquals(0, fixture.engine.switchSidesCount.get())
+                }
+            }
+        }
+    }
+
+    @Test fun unpluggedDisplayCanBeReplacedFromTheRealNativeAndLegacySessionMenus() {
+        for (native in listOf(true, false)) {
+            Fixture().use { fixture ->
+                fixture.showShared(native)
+                fixture.update {
+                    it.copy(
+                        connection = it.connection.copy(companionMode = false),
+                        companion = it.companion.copy(companionDeckVisible = false),
+                        display = it.display.copy(
+                            displays = listOf(RemoteDisplay(index = 7, width = 1920, height = 1080, name = "Remaining screen")),
+                            selectedDisplayIndex = -1,
+                            selectedDisplayName = "Unplugged screen",
+                        ),
+                    )
+                }
+                fixture.tap(
+                    if (native) fixture.buttonNamed(l10n(Res.string.ux_more)) else fixture.buttonText(l10n(Res.string.ux_more)),
+                )
+                if (native) fixture.tap(fixture.buttonText(l10n(Res.string.ui_view_69bd4e)))
+                fixture.tap(fixture.buttonText(l10n(Res.string.common_switch_display)))
+                fixture.tap(fixture.buttonText("Remaining screen"))
+                fixture.await { fixture.vm.container.stateFlow.value.display.selectedDisplayIndex == 7 }
+                assertEquals(listOf(7), fixture.engine.displaySelections.toList())
+                assertEquals("Remaining screen", fixture.vm.container.stateFlow.value.display.selectedDisplayName)
+                assertFalse(fixture.vm.container.stateFlow.value.display.displayPickerVisible)
+            }
+        }
+    }
+
     @Test fun actualDisconnectNavigationKeepsLocalHistoryAndSaveReachableWithoutRemoteAuthority() {
         repeat(3) {
             Fixture(navigation = true).use { fixture ->
@@ -666,6 +734,9 @@ class SessionScreenFileTransferIntegrationTest {
     }
 
     private class Engine : ProtocolEngine {
+        override var supportsSwitchSides = false
+        override var supportsSessionTransfer = false
+        val switchSidesCount = AtomicInteger()
         override val transport = TransportType.VNC
         private var connected = false
         val connectionCount = AtomicInteger()
@@ -674,6 +745,7 @@ class SessionScreenFileTransferIntegrationTest {
         val cancelled = ConcurrentLinkedQueue<String>()
         val inputs = ConcurrentLinkedQueue<InputEvent>()
         val directoryCalls = ConcurrentLinkedQueue<String>()
+        val displaySelections = ConcurrentLinkedQueue<Int>()
         val cancelGate = CompletableDeferred<Unit>()
         var snapshot = DesktopCompanionSnapshot(schema = 1, supported = false, videoEnabled = false, generation = 1)
         override suspend fun connect(session: NegotiatedSession): Result<Unit> {
@@ -695,6 +767,14 @@ class SessionScreenFileTransferIntegrationTest {
             return Result.success(Unit)
         }
         override suspend fun sendClipboard(data: ClipboardPayload) = Result.success(Unit)
+        override suspend fun requestSwitchSides(): Result<Unit> {
+            switchSidesCount.incrementAndGet()
+            return Result.success(Unit)
+        }
+        override suspend fun selectDisplay(index: Int): Result<Unit> {
+            displaySelections.add(index)
+            return Result.success(Unit)
+        }
         override suspend fun requestFileTransfer(request: FileTransferRequest) = Result.success(FileTransferHandle("new", 100))
         override suspend fun cancelFileTransfer(transferId: String): Result<Unit> {
             cancelled.add(transferId)

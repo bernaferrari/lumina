@@ -157,6 +157,8 @@
     <string name="msg_saved_screenshot_to">[Šåṽéđ šçŕééñšĥöţ ţö %1$s öñé ţŵö]</string>
     <string name="msg_couldn_t_capture_screenshot">[Çöûļđñ’ţ çåþţûŕé šçŕééñšĥöţ öñé ţŵö ţĥŕéé]</string>
     <string name="msg_couldn_t_switch_sides_try_again">[Çöûļđñ’ţ šŵîţçĥ šîđéš. Ţŕý åĝåîñ. öñé ţŵö ţĥŕéé]</string>
+    <string name="msg_switch_sides_not_supported">[Šŵîţçĥîñĝ šîđéš îšñ’ţ åṽåîļåƀļé öñ ţĥîš çöɱþûţéŕ. öñé ţŵö ţĥŕéé ƒöûŕ]</string>
+    <string name="msg_session_transfer_not_supported">[Šéššîöñ ţŕåñšƒéŕ îšñ’ţ åṽåîļåƀļé öñ ţĥîš çöɱþûţéŕ. öñé ţŵö ţĥŕéé ƒöûŕ]</string>
     <string name="msg_session_transfer_requested">[Šéššîöñ ţŕåñšƒéŕ ŕéǫûéšţéđ öñé ţŵö ţĥŕéé]</string>
     <string name="msg_transfer_failed">[Ţŕåñšƒéŕ ƒåîļéđ öñé ţŵö]</string>
     <string name="msg_vpn_tunnel_started">[ṼÞÑ ţûññéļ šţåŕţéđ öñé ţŵö]</string>

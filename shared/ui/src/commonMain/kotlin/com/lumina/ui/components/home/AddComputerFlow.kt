@@ -55,7 +55,13 @@ internal class AddComputerFlowState(
     var editingRdpId by mutableStateOf(editingRdpId)
 
     /** Opens Add computer, optionally on one of its pages with an address already filled in. */
-    fun show(nearby: Boolean = false, services: Boolean = false, address: Boolean = false, initialAddress: String = "", initialName: String = "") {
+    fun show(
+        nearby: Boolean = false,
+        services: Boolean = false,
+        address: Boolean = false,
+        initialAddress: String = "",
+        initialName: String = "",
+    ) {
         startWithNearby = nearby
         startWithServices = services
         startWithAddress = address

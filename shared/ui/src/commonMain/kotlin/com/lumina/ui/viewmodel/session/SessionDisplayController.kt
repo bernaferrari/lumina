@@ -25,24 +25,34 @@ class SessionDisplayController(
     private val engineProvider: () -> ProtocolEngine?,
 ) {
 
-    /** The engine reported its displays; keep the selection when it still exists. */
-    fun onDisplays(displays: List<RemoteDisplay>) = host.intent {
+    /** Catalog slots may reorder or be reused; only the same named output keeps the selection. */
+    fun onDisplays(displays: List<RemoteDisplay>, isCurrent: () -> Boolean = { true }) = host.intent {
+        if (!isCurrent()) return@intent
         reduce {
-            val keepSelection = displays.any { it.index == state.display.selectedDisplayIndex }
+            if (!isCurrent()) return@reduce state
+            val selectedName = state.display.selectedDisplayName
+                ?: state.display.displays.singleOrNull { it.index == state.display.selectedDisplayIndex }?.name?.takeIf { it.isNotBlank() }
+            val selected = if (selectedName != null) {
+                // Connector names are unique on Omarchy. An ambiguous friendly
+                // label on another host must not silently choose a different monitor.
+                displays.filter { it.name == selectedName }.singleOrNull()
+            } else {
+                displays.singleOrNull { it.index == state.display.selectedDisplayIndex }
+                    ?: displays.firstOrNull().takeIf { state.display.displays.isEmpty() }
+            }
             state.copy(
                 display = state.display.copy(
                     displays = displays,
-                    selectedDisplayIndex = when {
-                        keepSelection -> state.display.selectedDisplayIndex
-                        else -> displays.firstOrNull()?.index ?: 0
-                    },
+                    selectedDisplayIndex = selected?.index ?: -1,
+                    selectedDisplayName = selectedName ?: selected?.name?.takeIf { it.isNotBlank() },
                 ),
             )
         }
     }
 
     fun showDisplayPicker() = host.intent {
-        if (state.display.displays.size <= 1) return@intent
+        if (state.display.displays.isEmpty()) return@intent
+        if (state.display.displays.size == 1 && state.display.displays.any { it.index == state.display.selectedDisplayIndex }) return@intent
         reduce {
             state.copy(
                 display = state.display.copy(
@@ -70,7 +80,7 @@ class SessionDisplayController(
     fun cycleDisplay() = host.intent {
         val displays = state.display.displays
         if (displays.isEmpty()) return@intent
-        if (displays.size > 2) {
+        if (displays.size > 2 || displays.none { it.index == state.display.selectedDisplayIndex }) {
             reduce {
                 state.copy(
                     display = state.display.copy(
@@ -116,6 +126,7 @@ class SessionDisplayController(
             state.copy(
                 display = state.display.copy(
                     selectedDisplayIndex = display.index,
+                    selectedDisplayName = display.name.takeIf { it.isNotBlank() },
                     displayPickerVisible = if (closePicker) false else state.display.displayPickerVisible,
                 ),
             )

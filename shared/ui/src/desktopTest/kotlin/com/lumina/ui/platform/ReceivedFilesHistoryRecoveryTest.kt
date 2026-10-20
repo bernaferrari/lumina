@@ -9,6 +9,7 @@ import com.lumina.engine.protocol.TransferDirection
 import com.lumina.engine.rust.FfiException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -251,13 +252,13 @@ class ReceivedFilesHistoryRecoveryTest {
             durableOrdinaryFiles = true,
             catalogRecovery = recovery,
         )
-        val observations = mutableListOf<List<String>>()
-        var save: Job? = null
+        val observations = ConcurrentLinkedQueue<List<String>>()
+        val save = CompletableDeferred<Job>()
         val observer = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             history.entries.collect { rows ->
                 val tokens = rows.map { it.token }
                 observations += tokens
-                if ("current-token" in tokens && save == null) save = history.save("current-token")
+                if ("current-token" in tokens && !save.isCompleted) save.complete(history.save("current-token"))
             }
         }
         val record = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
@@ -284,21 +285,27 @@ class ReceivedFilesHistoryRecoveryTest {
             )
             releaseAdmission.complete(Unit)
             record.join()
-            saveEnteredWithinBound = withTimeoutOrNull(3_000) {
-                saveEntered.await()
-                true
+            // Admission returns from real IO. A virtual timeout can run ahead of
+            // its continuation; keep this unchanged bound on a real-time dispatcher.
+            saveEnteredWithinBound = withContext(Dispatchers.Default) {
+                withTimeoutOrNull(3_000) {
+                    saveEntered.await()
+                    save.await()
+                    true
+                }
             } == true
             runCurrent()
-            firstAdmission = observations.indexOfFirst { "current-token" in it }
-            rowsStayedPresent = observations.drop(firstAdmission.coerceAtLeast(0)).all { "current-token" in it }
-            saveStayedActive = save?.isActive == true
+            val observed = observations.toList()
+            firstAdmission = observed.indexOfFirst { "current-token" in it }
+            rowsStayedPresent = observed.drop(firstAdmission.coerceAtLeast(0)).all { "current-token" in it }
+            saveStayedActive = save.isCompleted && save.getCompleted().isActive
             finalTokens = history.entries.value.map { it.token }
             nothingForgotten = receipts.forgotten.isEmpty()
         } finally {
             releaseAdmission.complete(Unit)
             releaseSave.complete(Unit)
             record.join()
-            save?.join()
+            if (save.isCompleted) save.getCompleted().join()
             observer.cancel()
             observer.join()
             history.close().join()

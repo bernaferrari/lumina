@@ -133,7 +133,8 @@ internal class SessionConnectFlow(
             return@intent
         }
         val attemptOwner = attempts.retire()
-        if (state.connection.hostId != hostId) resetPointer()
+        val hostChanged = state.connection.hostId != hostId
+        if (hostChanged) resetPointer()
         if (state.connection.connectionStatus != ConnectionStatus.RECONNECTING) runtime.companionSession = companionMode
         // Video defaults on only for a genuinely new session; a reconnect attempt
         // or retry of the same session keeps the person's explicit choice (RVW-D).
@@ -190,6 +191,7 @@ internal class SessionConnectFlow(
                     macVncTarget = macVncTarget,
                     connectionStatus = ConnectionStatus.CONNECTING,
                     errorMessage = null,
+                    accessAsk = null,
                     pendingVncAuth = null,
                     pendingRdpAuth = null,
                     companionMode = companionSession,
@@ -214,7 +216,10 @@ internal class SessionConnectFlow(
                 display = state.display.copy(
                     viewportPreset = ViewportPreset.byId(savedPresetId),
                     smoothScaling = viewerConfig.smoothScaling,
-                    displays = if (browserScreenViewOnly) emptyList() else state.display.displays,
+                    displays = if (browserScreenViewOnly || hostChanged) emptyList() else state.display.displays,
+                    selectedDisplayIndex = if (browserScreenViewOnly || hostChanged) 0 else state.display.selectedDisplayIndex,
+                    selectedDisplayName = if (browserScreenViewOnly || hostChanged) null else state.display.selectedDisplayName,
+                    displayPickerVisible = if (hostChanged) false else state.display.displayPickerVisible,
                 ),
                 transfers = state.transfers.copy(
                     vncSftpAvailable = vncCandidate && resolvedProfile.sshTunnel != null,

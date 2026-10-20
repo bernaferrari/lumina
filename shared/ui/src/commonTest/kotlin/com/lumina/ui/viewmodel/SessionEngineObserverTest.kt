@@ -45,7 +45,7 @@ class SessionEngineObserverTest {
                 onMetrics = { received.send(it.fps) },
                 onHostIdle = {},
                 onFrame = { _, _, _, _ -> },
-                onDisplays = {},
+                onDisplays = { _, _, _ -> },
                 onClipboardPreview = { _, _ -> },
                 onFileTransfer = { _, _ -> },
                 onCollabCursor = {},
@@ -86,7 +86,7 @@ class SessionEngineObserverTest {
                 onMetrics = {},
                 onHostIdle = {},
                 onFrame = { _, _, _, _ -> },
-                onDisplays = {},
+                onDisplays = { _, _, _ -> },
                 onClipboardPreview = { _, _ -> },
                 onFileTransfer = { _, _ -> },
                 onCollabCursor = {},
@@ -126,7 +126,7 @@ class SessionEngineObserverTest {
             onFrameCaptured = { _, _ -> pictures.send(Unit) },
             onMetrics = {}, onHostIdle = {},
             onFrame = { frame, _, _, _ -> published.send(frame) },
-            onDisplays = {}, onClipboardPreview = { _, _ -> }, onFileTransfer = { _, _ -> },
+            onDisplays = { _, _, _ -> }, onClipboardPreview = { _, _ -> }, onFileTransfer = { _, _ -> },
             onCollabCursor = {}, onClipboardSyncActive = {}, onRemoteAudio = { _, _ -> }, onChat = {}, onConnectionEvent = { _, _ -> },
         )
         try {
@@ -160,7 +160,7 @@ class SessionEngineObserverTest {
         val observer = SessionEngineObserver(
             scope = scope,
             onFrameCaptured = { _, _ -> }, onMetrics = {}, onHostIdle = {}, onFrame = { _, _, _, _ -> },
-            onDisplays = {}, onClipboardPreview = { _, _ -> }, onFileTransfer = { _, value -> transfers.send(value) },
+            onDisplays = { _, _, _ -> }, onClipboardPreview = { _, _ -> }, onFileTransfer = { _, value -> transfers.send(value) },
             onCollabCursor = {}, onClipboardSyncActive = {}, onRemoteAudio = { _, _ -> }, onChat = {},
             onConnectionEvent = { _, event -> events.send(event) },
         )

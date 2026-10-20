@@ -15,6 +15,8 @@ import com.lumina.ui.res.msg_couldn_t_open_tunnel_check_the
 import com.lumina.ui.res.msg_couldn_t_switch_sides_try_again
 import com.lumina.ui.res.msg_drawing_could_not_be_shared_try
 import com.lumina.ui.res.msg_message_could_not_be_sent_try
+import com.lumina.ui.res.msg_session_transfer_not_supported
+import com.lumina.ui.res.msg_switch_sides_not_supported
 import com.lumina.ui.text.uiText
 import com.lumina.ui.viewmodel.SessionConnectionState
 import com.lumina.ui.viewmodel.SessionInputState
@@ -25,6 +27,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
@@ -43,6 +46,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class SessionActionOutcomeTest {
     private class Host(scope: CoroutineScope, initialState: SessionUiState) : ContainerHost<SessionUiState, SessionSideEffect> {
         override val container: Container<SessionUiState, SessionSideEffect> = scope.container(initialState)
@@ -319,6 +323,30 @@ class SessionActionOutcomeTest {
     }
 
     @Test
+    fun unknownPeerCannotSendSwitchSidesOrClaimASessionTransferWasRequested() = runTest {
+        var sends = 0
+        withNativeFeatures(
+            peerActionsSupported = false,
+            requestSwitchSides = { sends++ },
+            transferSession = { sends++ },
+        ) { host, controller, effects ->
+            val before = host.container.stateFlow.value
+            controller.switchSides().join()
+            controller.transferSession("tablet", null).join()
+            runCurrent()
+            assertEquals(0, sends)
+            assertEquals(before, host.container.stateFlow.value)
+            assertEquals(
+                listOf(
+                    SessionSideEffect.ShowToast(uiText(Res.string.msg_switch_sides_not_supported)),
+                    SessionSideEffect.ShowToast(uiText(Res.string.msg_session_transfer_not_supported)),
+                ),
+                effects,
+            )
+        }
+    }
+
+    @Test
     fun nativeSwitchSidesFailureShowsRecoveryAndKeepsSessionState() = runTest {
         var attempts = 0
         withNativeFeatures(requestSwitchSides = {
@@ -470,6 +498,8 @@ class SessionActionOutcomeTest {
         ),
         sendWhiteboard: (String) -> Unit = {},
         requestSwitchSides: () -> Unit = {},
+        transferSession: () -> Unit = {},
+        peerActionsSupported: Boolean = true,
         setReverseScroll: suspend (Boolean) -> Unit = {},
         assertions: suspend (Host, SessionFeatureController, List<SessionSideEffect>) -> Unit,
     ) {
@@ -482,8 +512,11 @@ class SessionActionOutcomeTest {
         val log = Files.createTempFile("native-feature-outcomes", ".jsonl")
         val media = SessionMediaServices()
         val ownedEngine = SessionFeatureTestEngine().apply {
+            supportsSwitchSides = peerActionsSupported
+            supportsSessionTransfer = peerActionsSupported
             whiteboard = { sendWhiteboard(it) }
             switchSides = { requestSwitchSides() }
+            transfer = { _, _, _, _ -> transferSession() }
             reverseScroll = setReverseScroll
         }
         try {

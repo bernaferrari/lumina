@@ -46,16 +46,20 @@ internal fun SessionConnectionStage(
             maxWidth = 420.dp,
             footer = when {
                 awaitingAuthentication -> null
-                ended -> ({
-                    com.lumina.ui.components.OmarchyButton(onClick = onCancel, modifier = Modifier.modalAction()) {
-                        Text(stringResource(Res.string.session_back_to_computers))
+                ended -> (
+                    {
+                        com.lumina.ui.components.OmarchyButton(onClick = onCancel, modifier = Modifier.modalAction()) {
+                            Text(stringResource(Res.string.session_back_to_computers))
+                        }
                     }
-                })
-                else -> ({
-                    OmarchyTextButton(onClick = onCancel, modifier = Modifier.modalAction()) {
-                        Text(stringResource(Res.string.cancel))
+                    )
+                else -> (
+                    {
+                        OmarchyTextButton(onClick = onCancel, modifier = Modifier.modalAction()) {
+                            Text(stringResource(Res.string.cancel))
+                        }
                     }
-                })
+                    )
             },
         ) {
             ConnectionStatusBlock(

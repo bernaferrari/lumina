@@ -380,9 +380,22 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
     override suspend fun sendChat(text: String): Result<Unit> = features.execute("Chat") { sendChat(text) }
     override suspend fun captureScreenshot(): Result<VideoFrame> = features.execute("Screenshot") { captureScreenshot() }
     override suspend fun sendWhiteboard(pathsJson: String): Result<Unit> = features.execute("Shared drawing") { sendWhiteboard(pathsJson) }
-    override suspend fun requestSwitchSides(): Result<Unit> = features.execute("Switch sides") { requestSwitchSides() }
+    override val supportsSwitchSides: Boolean
+        get() = isConnected && latestDesktopSnapshot?.supportsSessionAction(SWITCH_SIDES_CAPABILITY) == true
+    override val supportsSessionTransfer: Boolean
+        get() = isConnected && latestDesktopSnapshot?.supportsSessionAction(SESSION_TRANSFER_CAPABILITY) == true
+
+    override suspend fun requestSwitchSides(): Result<Unit> = if (supportsSwitchSides) {
+        features.execute("Switch sides") { requestSwitchSides() }
+    } else {
+        unsupportedProtocolOperation("This computer does not support switching sides")
+    }
     override suspend fun sendSessionTransfer(transferId: String, fromDevice: String, toDevice: String, message: String?): Result<Unit> =
-        features.execute("Session transfer") { sendSessionTransfer(transferId, fromDevice, toDevice, message) }
+        if (supportsSessionTransfer) {
+            features.execute("Session transfer") { sendSessionTransfer(transferId, fromDevice, toDevice, message) }
+        } else {
+            unsupportedProtocolOperation("This computer does not support session transfer")
+        }
     override suspend fun startVpnTunnel(configJson: String): Result<Unit> = features.execute("VPN") { startVpnTunnel(configJson) }
     override suspend fun stopVpnTunnel(): Result<Unit> = features.execute("VPN") { stopVpnTunnel() }
     override suspend fun openTcpTunnel(localPort: Int): Result<String> = features.execute("Tunnel") { openTcpTunnel(localPort) }

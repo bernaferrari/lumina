@@ -219,12 +219,7 @@ private fun LuminaCenteredFrame(
 }
 
 @Composable
-private fun ColumnScope.FrameBody(
-    fill: Boolean,
-    scrollContent: Boolean,
-    scrollKey: Any?,
-    content: @Composable ColumnScope.() -> Unit,
-) {
+private fun ColumnScope.FrameBody(fill: Boolean, scrollContent: Boolean, scrollKey: Any?, content: @Composable ColumnScope.() -> Unit) {
     Column(
         // Only the body animates between steps: the header and the footer's actions stay put and
         // visible while the content between them grows or shrinks.
@@ -299,6 +294,7 @@ private fun LuminaSheetFrame(
         confirmValueChange = { it != SheetValue.Hidden || !currentBusy },
     )
     val scope = rememberCoroutineScope()
+
     // The close button slides the sheet away before the caller forgets it.
     fun close() {
         if (currentBusy) return

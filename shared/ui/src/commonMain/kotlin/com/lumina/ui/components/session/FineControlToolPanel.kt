@@ -60,12 +60,18 @@ internal fun FineControlToolPanel(
     val sheet = com.lumina.ui.components.presentsAsSheet(viewportWidth)
     val progress by animateFloatAsState(
         targetValue = if (entered || reduceMotion) 1f else 0f,
+        label = "Session panel entry",
         // A sheet travels its own height, so it gets a little longer and a decelerating curve.
         animationSpec = tween(
-            if (reduceMotion) 0 else if (sheet) 260 else 180,
+            if (reduceMotion) {
+                0
+            } else if (sheet) {
+                260
+            } else {
+                180
+            },
             easing = if (sheet) androidx.compose.animation.core.CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f) else FastOutSlowInEasing,
         ),
-        label = "Session panel entry",
     )
     val wide = viewportWidth >= 900.dp && viewportHeight >= 480.dp
     val margin = if (wide) 24.dp else 12.dp

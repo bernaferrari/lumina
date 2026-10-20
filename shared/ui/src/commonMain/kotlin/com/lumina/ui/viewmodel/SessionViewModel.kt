@@ -364,7 +364,9 @@ class SessionViewModel(
                 }
             }
         },
-        onDisplays = displayController::onDisplays,
+        onDisplays = { owner, displays, isCurrent ->
+            displayController.onDisplays(displays) { isCurrent() && runtime.engine === owner }
+        },
         onClipboardPreview = { preview, showToast -> transfers.onClipboardPreview(preview, showToast) },
         onFileTransfer = transfers::onFileTransfers,
         onCollabCursor = channels::publishCollaboratorCursor,
@@ -405,7 +407,10 @@ class SessionViewModel(
         profile: ConnectionProfile? = null,
         companionMode: Boolean = false,
         launchCredential: SessionLaunchCredential? = null,
-    ): Job = connectFlow.connect(hostId, profile, companionMode, launchCredential)
+    ): Job {
+        accessAsk.retire()
+        return connectFlow.connect(hostId, profile, companionMode, launchCredential)
+    }
 
     fun submitVncPassword(password: String, username: String? = null) = connectFlow.submitVncPassword(password, username)
 
@@ -426,11 +431,20 @@ class SessionViewModel(
 
     fun cancelAskToConnect() = accessAsk.cancel()
 
-    fun retryConnect(): Job = lifecycle.retryConnect()
+    fun retryConnect(): Job {
+        accessAsk.retire()
+        return lifecycle.retryConnect()
+    }
 
-    fun disconnect(): Job = lifecycle.disconnect()
+    fun disconnect(): Job {
+        accessAsk.retire()
+        return lifecycle.disconnect()
+    }
 
-    fun close() = lifecycle.close()
+    fun close() {
+        accessAsk.retire()
+        lifecycle.close()
+    }
 
     fun onSessionBackground() = lifecycle.onSessionBackground()
 

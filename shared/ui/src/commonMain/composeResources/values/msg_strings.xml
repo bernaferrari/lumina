@@ -156,6 +156,8 @@
     <string name="msg_saved_screenshot_to">Saved screenshot to %1$s</string>
     <string name="msg_couldn_t_capture_screenshot">Couldn’t capture screenshot</string>
     <string name="msg_couldn_t_switch_sides_try_again">Couldn’t switch sides. Try again.</string>
+    <string name="msg_switch_sides_not_supported">Switching sides isn’t available on this computer.</string>
+    <string name="msg_session_transfer_not_supported">Session transfer isn’t available on this computer.</string>
     <string name="msg_session_transfer_requested">Session transfer requested</string>
     <string name="msg_transfer_failed">Transfer failed</string>
     <string name="msg_vpn_tunnel_started">VPN tunnel started</string>

@@ -387,7 +387,11 @@ internal fun FloatingAddComputerButton(onAdd: () -> Unit, modifier: Modifier = M
                 Spacer(Modifier.width(10.dp))
                 Text(
                     label,
-                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp),
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                        letterSpacing = 0.sp,
+                    ),
                     maxLines = 1,
                 )
             }

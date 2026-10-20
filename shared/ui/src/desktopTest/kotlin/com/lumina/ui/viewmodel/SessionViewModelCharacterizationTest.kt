@@ -15,6 +15,7 @@ import com.lumina.domain.model.ConnectionStatus
 import com.lumina.domain.model.ConnectivityPath
 import com.lumina.domain.model.LuminaConfig
 import com.lumina.domain.model.NegotiatedSession
+import com.lumina.domain.model.RemoteDisplay
 import com.lumina.domain.model.RemoteHost
 import com.lumina.domain.model.ResolvedEndpoint
 import com.lumina.domain.model.StreamMetrics
@@ -154,6 +155,41 @@ class SessionViewModelCharacterizationTest {
         vncAuthMode = VncAuthMode.NONE,
     )
     private val transientFailure = RuntimeException("Connection reset by peer")
+
+    @Test
+    fun reusingTheViewModelResetsDisplayIdentityForAnotherHostButKeepsItForTheSameHost() = runTest {
+        for (sameHost in listOf(false, true)) {
+            val harness = newHarness(realTime = true)
+            try {
+                harness.engine.displays.value = listOf(RemoteDisplay(0, 1920, 1080, "DP-1"), RemoteDisplay(1, 1280, 720, "DP-2"))
+                harness.vm.connect(vncHost, vncProfile)
+                harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.CONNECTED && it.display.displays.size == 2 }
+                harness.vm.selectDisplay(1).join()
+                harness.awaitFinalState { it.display.selectedDisplayName == "DP-2" }
+                harness.vm.disconnect().join()
+                harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.DISCONNECTED }
+
+                harness.engine.displays.value = if (sameHost) {
+                    listOf(RemoteDisplay(0, 1920, 1080, "DP-1"), RemoteDisplay(7, 1280, 720, "DP-2"))
+                } else {
+                    listOf(RemoteDisplay(0, 2560, 1440, "HDMI-A-1"))
+                }
+                if (sameHost) {
+                    harness.vm.retryConnect()
+                } else {
+                    val next = "vnc://other.local:5900"
+                    harness.vm.connect(next, vncProfile.copy(id = "other", hostId = next, name = "Other"))
+                }
+                val state = harness.awaitFinalState {
+                    it.connection.connectionStatus == ConnectionStatus.CONNECTED &&
+                        it.display.selectedDisplayName == (if (sameHost) "DP-2" else "HDMI-A-1")
+                }
+                assertEquals(if (sameHost) 7 else 0, state.display.selectedDisplayIndex)
+            } finally {
+                harness.close()
+            }
+        }
+    }
 
     private class Harness(
         val vm: SessionViewModel,
@@ -2041,6 +2077,9 @@ class SessionViewModelCharacterizationTest {
 
     /** Scripted engine: connect() succeeds or fails per [connectError]; every flow is cold-empty. */
     private class ScriptedProtocolEngine(override val transport: TransportType = TransportType.VNC) : ProtocolEngine {
+        val displays = MutableStateFlow<List<RemoteDisplay>>(emptyList())
+        override fun observeDisplays(): Flow<List<RemoteDisplay>> = displays
+        override suspend fun selectDisplay(index: Int) = Result.success(Unit)
         override val scrollDirectionHandledByHost: Boolean get() = transport == TransportType.QUIC
 
         @Volatile var reversed = false

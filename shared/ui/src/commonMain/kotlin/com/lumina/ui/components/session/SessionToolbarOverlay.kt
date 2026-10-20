@@ -282,6 +282,8 @@ internal fun SessionFloatingToolbar(
     val display by viewModel.displayState.collectAsState()
     val media by viewModel.mediaState.collectAsState()
     val tools by viewModel.toolsState.collectAsState()
+    val companion by viewModel.companionState.collectAsState()
+    val peerCapabilities = companion.companionSnapshot?.takeIf { it.supported }?.capabilities.orEmpty()
     val spatialSpec = LuminaExpressiveMotion.defaultSpatialSpec<IntOffset>()
     val effectsSpec = LuminaExpressiveMotion.defaultEffectsSpec<Float>()
     val connected = connection.connectionStatus == ConnectionStatus.CONNECTED
@@ -319,6 +321,7 @@ internal fun SessionFloatingToolbar(
             onCycleDisplay = { viewModel.cycleDisplay() },
             onToggleViewport = { viewModel.toggleViewportPresetBar() },
             displayCount = display.displays.size,
+            displaySelectionAvailable = display.displays.any { it.index == display.selectedDisplayIndex },
             onClipboard = { viewModel.sendFromClipboard() },
             onRemoteFinder = { viewModel.openRemoteFinder() },
             onFileTransfer = pickFile,
@@ -387,6 +390,7 @@ internal fun SessionFloatingToolbar(
             onToggleAnnotation = { viewModel.toggleAnnotationMode() },
             annotationMode = input.annotationMode,
             onSwitchSides = { viewModel.switchSides() },
+            switchSidesSupported = com.lumina.engine.protocol.SWITCH_SIDES_CAPABILITY in peerCapabilities,
             onToggleReverseScroll = { viewModel.toggleReverseScroll() },
             reverseScroll = input.reverseScroll,
             onTunnels = { viewModel.toggleTunnelSheet() },
@@ -395,7 +399,11 @@ internal fun SessionFloatingToolbar(
                 !connection.isRdpSession &&
                 input.permissions.allowPowerActions,
             onPower = { powerMenuVisible = true },
-            onTransferSession = { transferDialogVisible = true },
+            onTransferSession = if (com.lumina.engine.protocol.SESSION_TRANSFER_CAPABILITY in peerCapabilities) {
+                { transferDialogVisible = true }
+            } else {
+                null
+            },
             onToggleVpn = { viewModel.toggleVpn() },
             vpnActive = tools.vpnTunnelActive,
             developerMode = developerMode,

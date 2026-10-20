@@ -240,7 +240,8 @@ class ReviewShotsTest {
             }
             sizes("saved-computers-edit", iphone = true) { n, w, h ->
                 shot(n, w, h) {
-                    com.lumina.ui.screens.AddressBookEntryDialog("192.168.1.20", "omarchy", Platform.LINUX, "Desk in the studio", {}, { _, _, _ -> })
+                    com.lumina.ui.screens.AddressBookEntryDialog("192.168.1.20", "omarchy", Platform.LINUX, "Desk in the studio", {
+                    }, { _, _, _ -> })
                 }
             }
         } finally {
@@ -453,7 +454,13 @@ class ReviewShotsTest {
     private fun StandInDesktop(modifier: Modifier = Modifier) {
         androidx.compose.foundation.Canvas(modifier.fillMaxSize()) {
             drawRect(androidx.compose.ui.graphics.Color(0xFF1A1B26))
-            drawRect(androidx.compose.ui.graphics.Color(0xFF16161E), size = androidx.compose.ui.geometry.Size(size.width, size.height * 0.035f))
+            drawRect(
+                androidx.compose.ui.graphics.Color(0xFF16161E),
+                size = androidx.compose.ui.geometry.Size(
+                    size.width,
+                    size.height * 0.035f,
+                ),
+            )
             val gap = size.width * 0.012f
             val top = size.height * 0.035f + gap
             val tall = androidx.compose.ui.geometry.Size(size.width * 0.58f - gap * 1.5f, size.height - top - gap)
@@ -461,9 +468,21 @@ class ReviewShotsTest {
             val rightX = gap * 2 + tall.width
             val rightW = size.width - rightX - gap
             val half = (tall.height - gap) / 2
-            drawRect(androidx.compose.ui.graphics.Color(0xFF2F3549), androidx.compose.ui.geometry.Offset(rightX, top), androidx.compose.ui.geometry.Size(rightW, half))
-            drawRect(androidx.compose.ui.graphics.Color(0xFF24283B), androidx.compose.ui.geometry.Offset(rightX, top + half + gap), androidx.compose.ui.geometry.Size(rightW, half))
-            drawRect(androidx.compose.ui.graphics.Color(0xFF7AA2F7), androidx.compose.ui.geometry.Offset(gap, top), androidx.compose.ui.geometry.Size(tall.width, 2f))
+            drawRect(
+                androidx.compose.ui.graphics.Color(0xFF2F3549),
+                androidx.compose.ui.geometry.Offset(rightX, top),
+                androidx.compose.ui.geometry.Size(rightW, half),
+            )
+            drawRect(
+                androidx.compose.ui.graphics.Color(0xFF24283B),
+                androidx.compose.ui.geometry.Offset(rightX, top + half + gap),
+                androidx.compose.ui.geometry.Size(rightW, half),
+            )
+            drawRect(
+                androidx.compose.ui.graphics.Color(0xFF7AA2F7),
+                androidx.compose.ui.geometry.Offset(gap, top),
+                androidx.compose.ui.geometry.Size(tall.width, 2f),
+            )
         }
     }
 
@@ -565,7 +584,8 @@ class ReviewShotsTest {
             shot(n, w, h, touch = touch) {
                 Box(Modifier.fillMaxSize()) {
                     StandInDesktop(Modifier.fillMaxSize())
-                    com.lumina.ui.components.LuminaRemoteKeyboardSheet(visible = true, onDismiss = {}, onSendText = { _, _ -> }, onReadClipboard = { null })
+                    com.lumina.ui.components.LuminaRemoteKeyboardSheet(visible = true, onDismiss = {
+                    }, onSendText = { _, _ -> }, onReadClipboard = { null })
                 }
             }
         }

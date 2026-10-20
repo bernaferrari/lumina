@@ -291,6 +291,7 @@ internal fun SessionDeckMoreMenu(
     literalInputEnabled: Boolean,
     nativeVideo: NativeDeckVideo?,
     videoEnabled: Boolean,
+    onChooseDisplay: (() -> Unit)?,
     changeVideo: (Boolean) -> Unit,
     virtualDisplayLab: Boolean,
     displayTarget: String,
@@ -332,6 +333,9 @@ internal fun SessionDeckMoreMenu(
     val fg = scheme.onSurface
     val accent = scheme.primary
     val viewActions = buildList {
+        onChooseDisplay?.let { choose ->
+            add(SessionMenuAction(stringResource(Res.string.common_switch_display), onClick = choose))
+        }
         onPerformanceGraphsChange?.let { change ->
             add(
                 SessionMenuAction(

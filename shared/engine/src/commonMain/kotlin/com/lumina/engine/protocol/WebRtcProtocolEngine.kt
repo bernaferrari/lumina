@@ -283,9 +283,9 @@ class WebRtcProtocolEngine internal constructor(private val bridge: RustEngineBr
     override suspend fun sendChat(text: String): Result<Unit> = features.execute("Chat") { sendChat(text) }
     override suspend fun captureScreenshot(): Result<VideoFrame> = features.execute("Screenshot") { captureScreenshot() }
     override suspend fun sendWhiteboard(pathsJson: String): Result<Unit> = features.execute("Shared drawing") { sendWhiteboard(pathsJson) }
-    override suspend fun requestSwitchSides(): Result<Unit> = features.execute("Switch sides") { requestSwitchSides() }
+    override suspend fun requestSwitchSides(): Result<Unit> = unsupportedProtocolOperation("The peer has not advertised switching sides")
     override suspend fun sendSessionTransfer(transferId: String, fromDevice: String, toDevice: String, message: String?): Result<Unit> =
-        features.execute("Session transfer") { sendSessionTransfer(transferId, fromDevice, toDevice, message) }
+        unsupportedProtocolOperation("The peer has not advertised session transfer")
     override suspend fun startVpnTunnel(configJson: String): Result<Unit> = features.execute("VPN") { startVpnTunnel(configJson) }
     override suspend fun stopVpnTunnel(): Result<Unit> = features.execute("VPN") { stopVpnTunnel() }
     override suspend fun openTcpTunnel(localPort: Int): Result<String> = features.execute("Tunnel") { openTcpTunnel(localPort) }

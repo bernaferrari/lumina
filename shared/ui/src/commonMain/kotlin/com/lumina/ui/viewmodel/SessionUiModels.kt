@@ -102,6 +102,8 @@ data class SessionInputState(
 data class SessionDisplayState(
     val displays: List<RemoteDisplay> = emptyList(),
     val selectedDisplayIndex: Int = 0,
+    /** Retained across unplug/reordering; -1 above means this output is unavailable. */
+    val selectedDisplayName: String? = null,
     val displayPickerVisible: Boolean = false,
     val toolbarVisible: Boolean = true,
     val viewportPreset: ViewportPreset = ViewportPreset.Full,

@@ -499,6 +499,14 @@ fun SessionScreen(
                             videoOnly = connection.sunshineOnly,
                             fullScreen = sharedDeck,
                             nativeVideo = nativeDeckVideo,
+                            onChooseDisplay = if (connection.connectionStatus == ConnectionStatus.CONNECTED &&
+                                display.displays.isNotEmpty() &&
+                                (display.displays.size > 1 || display.displays.none { it.index == display.selectedDisplayIndex })
+                            ) {
+                                { viewModel.showDisplayPicker() }
+                            } else {
+                                null
+                            },
                             hostName = sessionTitle,
                             favorites = companion.companionFavorites,
                             deckLayout = companion.companionDeckLayout,

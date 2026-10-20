@@ -1,5 +1,6 @@
 package com.lumina.engine.access
 
+import com.lumina.engine.quality.QualityLock
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
@@ -30,8 +31,30 @@ interface PendingComputerAccess {
     /** Suspends until the person answers, about a minute at most. */
     suspend fun answer(): AccessAnswer
 
-    /** Withdraws the question; the computer's prompt goes away. */
+    /** Withdraws the question; repeated retirement is safe even after its answer closed the native handle. */
     fun cancel()
+}
+
+/** One best-effort withdrawal/release across cancellation and native answer completion. */
+internal class ComputerAccessWithdrawal(private val withdraw: () -> Unit, private val release: () -> Unit = {}) {
+    private val lock = QualityLock()
+    private var retired = false
+
+    fun cancel() {
+        val first = lock.withLock {
+            if (retired) {
+                false
+            } else {
+                retired = true
+                true
+            }
+        }
+        if (!first) return
+        // The answer may already have destroyed its handle. Neither that race
+        // nor a repeated Cancel may replace the caller's cancellation outcome.
+        runCatching(withdraw)
+        runCatching(release)
+    }
 }
 
 /** Puts "May <deviceName> connect?" on the computer at [address] (host:port). */

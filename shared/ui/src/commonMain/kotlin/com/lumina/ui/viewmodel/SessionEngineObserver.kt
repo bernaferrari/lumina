@@ -42,7 +42,7 @@ internal class SessionEngineObserver(
     private val onMetrics: suspend (StreamMetrics) -> Unit,
     private val onHostIdle: suspend (HostIdleObservation) -> Unit,
     private val onFrame: suspend (VideoFrame, List<ViewportPreset>, ViewportPreset, SessionFramePublication.Lease) -> Unit,
-    private val onDisplays: suspend (List<com.lumina.domain.model.RemoteDisplay>) -> Unit,
+    private val onDisplays: suspend (ProtocolEngine, List<com.lumina.domain.model.RemoteDisplay>, () -> Boolean) -> Unit,
     private val onClipboardPreview: suspend (UiText, Boolean) -> Unit,
     private val onFileTransfer: suspend (ProtocolEngine, List<FileTransferProgress>) -> Unit,
     private val onRemoteAudio: suspend (AudioFrame, SessionFramePublication.Lease) -> Unit,
@@ -85,6 +85,7 @@ internal class SessionEngineObserver(
         stopMediaObserving()
         startControlObservation(protocolEngine)
         val frameLease = framePublication.begin()
+        val observedGeneration = protocolEngine.sessionGeneration
         val parent = SupervisorJob(scope.coroutineContext[Job])
         observationJob = parent
         // The observer owns its collectors on Default: the handed-in VM scope is
@@ -131,22 +132,16 @@ internal class SessionEngineObserver(
         }
         observationScope.launch {
             protocolEngine.observeDisplays().collectLatest { displays ->
-                onDisplays(displays)
+                val isCurrent = { frameLease.isCurrent && protocolEngine.sessionGeneration == observedGeneration }
+                if (isCurrent()) onDisplays(protocolEngine, displays, isCurrent)
             }
         }
         observationScope.launch {
-            // The host sends whatever it last copied the moment we connect. That is old news:
-            // writing it would clobber what was copied on this device, so only changes count.
-            val connectedAt = now()
-            var first = true
+            // The native host seeds its existing clipboard without forwarding it.
+            // Every event here is a received clipboard notification; guessing that
+            // the first three seconds are a snapshot loses genuine early copies.
             protocolEngine.observeClipboard().collectLatest { payload ->
                 if (!frameLease.isCurrent || !clipboardPermitted()) return@collectLatest
-                val initialSnapshot = first && now() - connectedAt < 3.seconds
-                first = false
-                if (initialSnapshot) {
-                    clipboardState.withLock { lastRemoteClipboardReceived = payload.text }
-                    return@collectLatest
-                }
                 // Already here: a repeat, or the host echoing what this device just sent.
                 val text = payload.text
                 if (text != null && clipboardState.withLock { text == lastRemoteClipboardReceived || text == lastLocalClipboardSent }) {

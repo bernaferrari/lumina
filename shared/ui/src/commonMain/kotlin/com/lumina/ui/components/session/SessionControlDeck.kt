@@ -131,6 +131,8 @@ internal fun SessionControlDeck(
     modifier: Modifier = Modifier,
     videoSurface: (@Composable () -> Unit)? = null,
     nativeVideo: NativeDeckVideo? = null,
+    /** Explicit output selection, also available when the selected output was unplugged. */
+    onChooseDisplay: (() -> Unit)? = null,
     /** The computer runs Sunshine without Lumina: show its stream, no desktop controls. */
     videoOnly: Boolean = false,
     /** Experimental config-file flags (RVW-H/RVW-I): virtual-output actions and the lock-screen password box. */
@@ -445,6 +447,7 @@ internal fun SessionControlDeck(
                                             keyboardUnavailableReason = keyboardUnavailableReason,
                                             literalInputEnabled = literalInputEnabled,
                                             nativeVideo = nativeVideo,
+                                            onChooseDisplay = onChooseDisplay,
                                             videoEnabled = videoEnabled,
                                             changeVideo = changeVideo,
                                             virtualDisplayLab = virtualDisplayLab,
@@ -610,8 +613,15 @@ internal fun SessionControlDeck(
                                     Row(
                                         Modifier.padding(top = videoAreaTop + 8.dp, start = 12.dp, end = 12.dp)
                                             .widthIn(max = 560.dp)
-                                            .background(scheme.surfaceContainerHigh, androidx.compose.foundation.shape.RoundedCornerShape(4.dp))
-                                            .border(Dp.Hairline, scheme.outlineVariant, androidx.compose.foundation.shape.RoundedCornerShape(4.dp))
+                                            .background(
+                                                scheme.surfaceContainerHigh,
+                                                androidx.compose.foundation.shape.RoundedCornerShape(4.dp),
+                                            )
+                                            .border(
+                                                Dp.Hairline,
+                                                scheme.outlineVariant,
+                                                androidx.compose.foundation.shape.RoundedCornerShape(4.dp),
+                                            )
                                             .padding(horizontal = 12.dp, vertical = 6.dp)
                                             .semantics { liveRegion = LiveRegionMode.Polite },
                                         verticalAlignment = Alignment.CenterVertically,
