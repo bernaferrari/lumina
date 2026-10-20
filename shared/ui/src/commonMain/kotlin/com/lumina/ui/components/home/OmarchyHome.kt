@@ -28,6 +28,8 @@ import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -244,11 +246,12 @@ internal fun OmarchyHome(
                     modifier = Modifier.weight(1f),
                 )
                 if (onSearch != null) {
-                    IconButton(onClick = onSearch) {
+                    // 48dp and a 20dp glyph, like the bar's Share and Settings above it.
+                    IconButton(onClick = onSearch, modifier = Modifier.size(48.dp)) {
                         Icon(
                             OmarchyHomeIcons.Search,
                             contentDescription = stringResource(Res.string.home_search_computers),
-                            modifier = Modifier.size(19.dp),
+                            modifier = Modifier.size(20.dp),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -357,21 +360,38 @@ internal enum class HomeAddPlacement { Heading, Floating, Toolbar }
  * where the thumb already is. A hard shadow keeps it readable over the rows it covers.
  */
 @Composable
-internal fun FloatingAddComputerButton(onAdd: () -> Unit) {
+internal fun FloatingAddComputerButton(onAdd: () -> Unit, modifier: Modifier = Modifier, expanded: Boolean = true) {
+    val label = stringResource(Res.string.ux_add_computer)
     OmarchyButton(
         onClick = onAdd,
         shape = HomeGroupShape,
-        modifier = Modifier
+        modifier = modifier
             .heightIn(min = 56.dp)
-            .shadow(6.dp, HomeGroupShape),
-        contentPadding = PaddingValues(start = 18.dp, end = 22.dp, top = 14.dp, bottom = 14.dp),
+            .widthIn(min = 56.dp)
+            .shadow(6.dp, HomeGroupShape)
+            .semantics { if (!expanded) contentDescription = label },
+        contentPadding = if (expanded) {
+            PaddingValues(start = 18.dp, end = 22.dp, top = 14.dp, bottom = 14.dp)
+        } else {
+            PaddingValues(16.dp)
+        },
     ) {
         Icon(OmarchyHomeIcons.Add, null, Modifier.size(20.dp))
-        Spacer(Modifier.width(10.dp))
-        Text(
-            stringResource(Res.string.ux_add_computer),
-            style = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp),
-        )
+        // Folds to its icon while a list moves under it, as Material's extended FAB does.
+        androidx.compose.animation.AnimatedVisibility(
+            visible = expanded,
+            enter = androidx.compose.animation.expandHorizontally() + androidx.compose.animation.fadeIn(),
+            exit = androidx.compose.animation.shrinkHorizontally() + androidx.compose.animation.fadeOut(),
+        ) {
+            Row {
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    label,
+                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp),
+                    maxLines = 1,
+                )
+            }
+        }
     }
 }
 

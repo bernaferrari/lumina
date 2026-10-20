@@ -24,7 +24,6 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -181,15 +180,11 @@ fun AddressBookScreen(
             if (pageAdd == SavedComputersAddPlacement.Floating) {
                 // Folds to its icon while the list moves, so it covers less of the rows.
                 val expanded by remember { derivedStateOf { !listState.isScrollInProgress } }
-                ExtendedFloatingActionButton(
-                    text = { Text(stringResource(Res.string.ux_add_computer)) },
-                    icon = { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Add, contentDescription = null) },
-                    onClick = openAdd,
+                // Home's floating Add, so the two pages wear one button.
+                com.lumina.ui.components.home.FloatingAddComputerButton(
+                    onAdd = openAdd,
                     expanded = expanded,
                     modifier = Modifier.testTag(SAVED_COMPUTERS_ADD_TAG),
-                    // The page's one primary action wears the accent, like Add on Home, in every theme.
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
                 )
             }
         },
