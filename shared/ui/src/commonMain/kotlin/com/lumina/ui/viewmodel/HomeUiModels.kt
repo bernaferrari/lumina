@@ -21,6 +21,28 @@ import com.lumina.domain.model.StreamQualityProfiles
 import com.lumina.domain.model.TransportPreference
 import com.lumina.domain.model.ViewportPreset
 import com.lumina.domain.model.VncMachine
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.msg_add_a_connection_server_to_reach
+import com.lumina.ui.res.msg_android_phone
+import com.lumina.ui.res.msg_connected_to_the_server_as_share
+import com.lumina.ui.res.msg_find_your_computers_and_phones_on
+import com.lumina.ui.res.msg_iphone
+import com.lumina.ui.res.msg_linux_pc
+import com.lumina.ui.res.msg_mac
+import com.lumina.ui.res.msg_on_this_network
+import com.lumina.ui.res.msg_on_your_tailnet
+import com.lumina.ui.res.msg_over_tailscale
+import com.lumina.ui.res.msg_over_the_internet
+import com.lumina.ui.res.msg_over_your_private_network
+import com.lumina.ui.res.msg_ready_your_id_is_share_it
+import com.lumina.ui.res.msg_smart_1080p
+import com.lumina.ui.res.msg_start_sharing_this_device_to_get
+import com.lumina.ui.res.msg_tailscale_device
+import com.lumina.ui.res.msg_web
+import com.lumina.ui.res.msg_windows_pc
+import com.lumina.ui.text.UiText
+import com.lumina.ui.text.uiText
+import com.lumina.ui.text.verbatim
 
 /**
  * Immutable settings projected into the home surface. Every field is derived from
@@ -43,7 +65,7 @@ data class HomeSettingsState(
     val smoothScaling: Boolean = true,
     /** The other computer's sound plays here, and this one's goes along when it's shared. */
     val computerSound: Boolean = true,
-    val streamQualitySummary: String = "Smart · 1080p",
+    val streamQualitySummary: UiText = uiText(Res.string.msg_smart_1080p),
     val frameRateLock: Boolean = true,
     val targetFps: Int = 60,
     val requirePin: Boolean = false,
@@ -65,7 +87,7 @@ data class HomeSettingsState(
     val printing: Boolean = false,
     val relayUrl: String = "",
     val relayEnrollmentToken: String = "",
-    val relayOnboardingHint: String = "",
+    val relayOnboardingHint: UiText = verbatim(""),
     val autoReconnectSessions: Boolean = true,
     val transportPreference: TransportPreference = TransportPreference.AUTO,
     val codecPreference: CodecPreference = CodecPreference.AUTO,
@@ -85,15 +107,15 @@ data class HomeState(
     val addressBook: List<SavedHost> = emptyList(),
     val transportOverrides: Map<String, TransportPreference> = emptyMap(),
     val isDiscovering: Boolean = false,
-    val discoveryError: String? = null,
+    val discoveryError: UiText? = null,
     val connectionStatus: ConnectionStatus = ConnectionStatus.DISCONNECTED,
     val connectionMode: ConnectionMode = ConnectionMode.IDLE,
     val tailscaleActive: Boolean = false,
     /** Why this device couldn't register with the connection server, shown in Settings. */
-    val relayError: String? = null,
+    val relayError: UiText? = null,
     val settingsVisible: Boolean = false,
     val settings: HomeSettingsState = HomeSettingsState(),
-    val statusMessage: String = "Find your computers and phones on this network.",
+    val statusMessage: UiText = uiText(Res.string.msg_find_your_computers_and_phones_on),
     val isAutoConnecting: Boolean = false,
     val relayUrl: String? = null,
     val relayDeviceId: String? = null,
@@ -111,10 +133,10 @@ data class HomeState(
     val addRdpMachineSheetVisible: Boolean = false,
     val configHydrated: Boolean = false,
     val pairingPreview: PairingPreview? = null,
-    val pairingError: String? = null,
+    val pairingError: UiText? = null,
     val pairingBusy: Boolean = false,
     val supportCodeBusy: Boolean = false,
-    val supportCodeError: String? = null,
+    val supportCodeError: UiText? = null,
     /** Advances only after the one-time code was accepted and a session launch was requested. */
     val supportCodeLaunchRevision: Long = 0,
 )
@@ -122,7 +144,7 @@ data class HomeState(
 sealed interface HomeSideEffect {
     data class NavigateToSession(val hostId: String, val companionMode: Boolean = false) : HomeSideEffect
 
-    data class ShowMessage(val message: String) : HomeSideEffect
+    data class ShowMessage(val message: UiText) : HomeSideEffect
 
     data class CopyConfigYaml(val yaml: String) : HomeSideEffect
 }
@@ -155,7 +177,7 @@ internal fun LuminaConfig.toHomeSettingsState(): HomeSettingsState {
         highQualityColor = streaming.wideColorEnabled || streaming.qualityPreset == StreamQualityPreset.WIDE_P3,
         smoothScaling = viewer.smoothScaling,
         computerSound = features.sessionAudio,
-        streamQualitySummary = "${profile.label} · ${profile.detailLine}",
+        streamQualitySummary = qualityProfileSummary(profile),
         frameRateLock = streaming.frameRateLock,
         targetFps = streaming.targetFps,
         requirePin = security.requirePin,
@@ -190,17 +212,17 @@ internal fun LuminaConfig.toHomeSettingsState(): HomeSettingsState {
     )
 }
 
-private fun relayOnboardingHintLine(config: LuminaConfig): String {
+private fun relayOnboardingHintLine(config: LuminaConfig): UiText {
     val relayUrl = config.connectivity.relayUrl?.trim().orEmpty()
     val deviceId = config.connectivity.relayDeviceId?.trim().orEmpty()
     val hasPassword =
         !config.connectivity.relayDevicePassword.isNullOrBlank() ||
             !config.viewer.relayConnectPassword.isNullOrBlank()
     return when {
-        relayUrl.isEmpty() -> "Add a connection server to reach your computers away from home."
-        deviceId.isEmpty() -> "Start sharing this device to get a 9-digit ID and password for remote viewers."
-        hasPassword -> "Ready. Your ID is $deviceId; share it with your password, or make a one-time code."
-        else -> "Connected to the server as $deviceId. Share this ID and your password to let others in."
+        relayUrl.isEmpty() -> uiText(Res.string.msg_add_a_connection_server_to_reach)
+        deviceId.isEmpty() -> uiText(Res.string.msg_start_sharing_this_device_to_get)
+        hasPassword -> uiText(Res.string.msg_ready_your_id_is_share_it, deviceId)
+        else -> uiText(Res.string.msg_connected_to_the_server_as_share, deviceId)
     }
 }
 
@@ -219,28 +241,29 @@ fun isUnverifiedTailnetDevice(host: RemoteHost): Boolean = host.path == Connecti
     (host.presence.discoverySighting == DiscoverySighting.TAILNET_PEER || host.presence.discoverySighting == DiscoverySighting.NOT_SIGHTED)
 
 /** How a session reaches its computer, in words people use; null when there's nothing worth saying. */
-fun connectivityPathLabel(path: ConnectivityPath): String? = when (path) {
-    ConnectivityPath.TAILSCALE -> "Over Tailscale"
-    ConnectivityPath.MDNS -> "On this network"
-    ConnectivityPath.RELAY -> "Over the internet"
-    ConnectivityPath.WIREGUARD -> "Over your private network"
+fun connectivityPathLabel(path: ConnectivityPath): UiText? = when (path) {
+    ConnectivityPath.TAILSCALE -> uiText(Res.string.msg_over_tailscale)
+    ConnectivityPath.MDNS -> uiText(Res.string.msg_on_this_network)
+    ConnectivityPath.RELAY -> uiText(Res.string.msg_over_the_internet)
+    ConnectivityPath.WIREGUARD -> uiText(Res.string.msg_over_your_private_network)
     ConnectivityPath.PRECONNECT, ConnectivityPath.MANUAL, ConnectivityPath.DIRECT_P2P -> null
 }
 
 /** Row label for [host]: tailnet candidates say where the device is, not how a session reaches it. */
-fun connectivityPathLabel(host: RemoteHost): String? = if (isTailnetCandidate(host)) "On your tailnet" else connectivityPathLabel(host.path)
+fun connectivityPathLabel(host: RemoteHost): UiText? =
+    if (isTailnetCandidate(host)) uiText(Res.string.msg_on_your_tailnet) else connectivityPathLabel(host.path)
 
-fun friendlyPlatformLabel(platform: Platform): String = when (platform) {
-    Platform.MACOS -> "Mac"
-    Platform.WINDOWS -> "Windows PC"
-    Platform.LINUX -> "Linux PC"
-    Platform.ANDROID -> "Android phone"
-    Platform.IOS -> "iPhone"
-    Platform.WEB -> "Web"
+fun friendlyPlatformLabel(platform: Platform): UiText = when (platform) {
+    Platform.MACOS -> uiText(Res.string.msg_mac)
+    Platform.WINDOWS -> uiText(Res.string.msg_windows_pc)
+    Platform.LINUX -> uiText(Res.string.msg_linux_pc)
+    Platform.ANDROID -> uiText(Res.string.msg_android_phone)
+    Platform.IOS -> uiText(Res.string.msg_iphone)
+    Platform.WEB -> uiText(Res.string.msg_web)
 }
 
-fun friendlyPlatformLabel(host: RemoteHost): String =
-    if (isUnverifiedTailnetDevice(host)) "Tailscale device" else friendlyPlatformLabel(host.platform)
+fun friendlyPlatformLabel(host: RemoteHost): UiText =
+    if (isUnverifiedTailnetDevice(host)) uiText(Res.string.msg_tailscale_device) else friendlyPlatformLabel(host.platform)
 
 /**
  * Lumina computers for the home list, in the user's own order: [HomeState.hosts] then

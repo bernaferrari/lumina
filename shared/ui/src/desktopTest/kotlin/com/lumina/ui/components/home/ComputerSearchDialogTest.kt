@@ -10,8 +10,11 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Density
 import com.lumina.domain.model.*
+import com.lumina.ui.text.resolve
 import com.lumina.ui.theme.LuminaTheme
 import com.lumina.ui.theme.omarchyWebsiteTheme
+import com.lumina.ui.viewmodel.friendlyPlatformLabel
+import kotlinx.coroutines.runBlocking
 import java.io.File
 import kotlin.test.*
 
@@ -150,7 +153,7 @@ class ComputerSearchDialogTest {
             capabilities = Capability(transport = TransportType.VNC),
             address = "192.168.0.11",
         )
-        assertEquals("VNC · Mac · 192.168.0.11", host.computerSearchDetail())
+        assertEquals("VNC · Mac · 192.168.0.11", host.computerSearchDetail(runBlocking { friendlyPlatformLabel(host).resolve() }))
     }
 
     @Test fun nameAddressAndProtocolSearchConnectTheCorrectRealEntry() {

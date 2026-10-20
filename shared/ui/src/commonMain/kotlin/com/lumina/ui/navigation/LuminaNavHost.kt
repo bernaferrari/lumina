@@ -47,6 +47,7 @@ import com.lumina.ui.screens.AddressBookScreen
 import com.lumina.ui.screens.HomeScreen
 import com.lumina.ui.screens.SessionScreen
 import com.lumina.ui.screens.SettingsScreen
+import com.lumina.ui.text.resolve
 import com.lumina.ui.viewmodel.HomeSideEffect
 import com.lumina.ui.viewmodel.HomeViewModel
 import com.lumina.ui.viewmodel.session.SessionConnectCoordinator
@@ -239,7 +240,7 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
                     writeClipboardText(effect.yaml)
                     snackbarScope.launch { snackbarHostState.showSnackbar(l10nConnectivitySettingsCopied) }
                 }
-                is HomeSideEffect.ShowMessage -> snackbarScope.launch { snackbarHostState.showSnackbar(effect.message) }
+                is HomeSideEffect.ShowMessage -> snackbarScope.launch { snackbarHostState.showSnackbar(effect.message.resolve()) }
             }
         }
     }

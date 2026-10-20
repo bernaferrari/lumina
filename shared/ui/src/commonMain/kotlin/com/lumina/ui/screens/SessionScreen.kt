@@ -74,6 +74,8 @@ import com.lumina.ui.platform.rememberSessionFileDropModifier
 import com.lumina.ui.platform.rememberSessionWindowHost
 import com.lumina.ui.res.*
 import com.lumina.ui.security.ObserveSessionStreamBackground
+import com.lumina.ui.text.asString
+import com.lumina.ui.text.resolve
 import com.lumina.ui.theme.LuminaExpressiveMotion
 import com.lumina.ui.viewmodel.SessionViewModel
 import com.lumina.ui.viewmodel.connectivityPathLabel
@@ -274,7 +276,7 @@ fun SessionScreen(
                     // snackbar is dismissed first so the newest message wins.
                     snackbarScope.launch {
                         snackbarHostState.currentSnackbarData?.dismiss()
-                        snackbarHostState.showSnackbar(effect.message)
+                        snackbarHostState.showSnackbar(effect.message.resolve())
                     }
                 }
             }
@@ -292,7 +294,7 @@ fun SessionScreen(
     var headerHeight by remember { mutableStateOf(80.dp) }
     var controlsHeight by remember { mutableStateOf(88.dp) }
     val sessionTitle = connection.hostDisplayName.ifBlank { hostId }
-    val pathLabel = connection.connectionPath?.let { connectivityPathLabel(it) }
+    val pathLabel = connection.connectionPath?.let { connectivityPathLabel(it) }?.asString()
 
     // One theme authority (RVW-U): the preference resolves once and every surface
     // consumes the result — system bars, host-themed chrome, and the control deck.
@@ -330,7 +332,7 @@ fun SessionScreen(
             changing = video.nativeVideoChanging,
             live = nativePictureSize != null && connected,
             connected = connected,
-            error = video.nativeVideoError,
+            error = video.nativeVideoError?.asString(),
             width = nativePictureSize?.first ?: 1280,
             height = nativePictureSize?.second ?: 720,
             touchMode = input.pointerMode == com.lumina.domain.model.RemotePointerMode.ABSOLUTE,
@@ -361,7 +363,7 @@ fun SessionScreen(
         title = sessionTitle,
         pathLabel = pathLabel,
         status = connection.connectionStatus,
-        errorMessage = connection.errorMessage,
+        errorMessage = connection.errorMessage?.asString(),
         overHome = overHome,
         awaitingAuthentication =
         connection.pendingVncAuth != null || connection.pendingRdpAuth != null || connection.pendingCertTrust != null,
@@ -373,7 +375,7 @@ fun SessionScreen(
         // Retry/disconnect clear frameFlow. Check its current value too, so an older Compose
         // size observation cannot establish a replacement connection after that clear.
         pictureAvailable = nativePictureSize != null && viewModel.frameFlow.value != null,
-        pictureError = video.nativeVideoError ?: if (videoStalled) l10nCouldnTReceiveThe else null,
+        pictureError = video.nativeVideoError?.asString() ?: if (videoStalled) l10nCouldnTReceiveThe else null,
         onCancel = { viewModel.disconnect() },
         onRetry = { viewModel.retryConnect() },
         onReady = onConnected,
@@ -495,7 +497,7 @@ fun SessionScreen(
                             onDeckLayoutChange = { viewModel.setCompanionDeckLayout(it) },
                             snapshot = companion.companionSnapshot,
                             loading = companion.companionLoading,
-                            errorMessage = companion.companionErrorMessage,
+                            errorMessage = companion.companionErrorMessage?.asString(),
                             sessionColorScheme = sessionColorScheme,
                             watchOnly = input.watchOnlyMode,
                             hostId = connection.hostId,
@@ -508,7 +510,7 @@ fun SessionScreen(
                             onPreview = { viewModel.requestCompanionPreview() },
                             preview = companion.companionPreview,
                             previewLoading = companion.companionPreviewLoading,
-                            previewError = companion.companionPreviewError,
+                            previewError = companion.companionPreviewError?.asString(),
                             sunshineController = viewModel.sunshineStreamController,
                             sunshineState = sunshineState,
                             sunshineVideoEnabled = video.sunshineVideoEnabled,
@@ -516,7 +518,7 @@ fun SessionScreen(
                             sunshinePairing = video.sunshinePairing,
                             sunshinePairingPin = video.sunshinePairingPin,
                             sunshineHost = connection.resolvedEndpoint,
-                            sunshineError = video.sunshineErrorMessage,
+                            sunshineError = video.sunshineErrorMessage?.asString(),
                             sessionInputAvailable = sessionInputAvailable,
                             onSessionInput = { viewModel.sendLiteralInput(it) },
                             textSubmissions = companion.companionTextSubmissions,
@@ -562,7 +564,7 @@ fun SessionScreen(
                                 connection.connectionStatus == ConnectionStatus.CONNECTED,
                                 SessionPermissionPolicy.checkFileTransfer(input.permissions),
                             ),
-                            actionStatus = companion.companionFeedback?.message,
+                            actionStatus = companion.companionFeedback?.message?.asString(),
                             actionFailed = companion.companionFeedback?.failed == true,
                             canUndo =
                             !companion.companionLoading && companion.companionFeedback?.validUndo(companion.companionSnapshot) != null,
@@ -700,7 +702,7 @@ fun SessionScreen(
                             modifier = Modifier.align(Alignment.Center),
                         ) {
                             SessionErrorOverlay(
-                                message = connection.errorMessage ?: stringResource(Res.string.session_something_wrong),
+                                message = connection.errorMessage?.asString() ?: stringResource(Res.string.session_something_wrong),
                                 onRetry = { viewModel.retryConnect() },
                                 onLeave = { viewModel.disconnect() },
                             )

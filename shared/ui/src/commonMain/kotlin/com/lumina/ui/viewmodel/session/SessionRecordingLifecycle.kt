@@ -3,6 +3,11 @@ package com.lumina.ui.viewmodel.session
 import com.lumina.engine.protocol.AudioFrame
 import com.lumina.engine.protocol.VideoFrame
 import com.lumina.ui.platform.SessionRecorderLock
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.msg_a_recording_is_already_running
+import com.lumina.ui.res.msg_recording_reached_its_size_limit
+import com.lumina.ui.res.msg_recording_stopped_because_it_couldn_t
+import com.lumina.ui.text.uiText
 import kotlinx.coroutines.CancellationException
 
 /** Atomically retires one capture. Export receives only its immutable result, never the current recorder. */
@@ -19,7 +24,7 @@ internal class SessionRecordingLifecycle(
     val isActive: Boolean get() = lock.withLock { active }
 
     fun start(hostId: String) = lock.withLock {
-        check(!active) { "A recording is already running." }
+        check(!active) { uiText(Res.string.msg_a_recording_is_already_running) }
         startCapture(hostId.ifBlank { "session" })
         generation++
         active = true
@@ -42,11 +47,18 @@ internal class SessionRecordingLifecycle(
         if (!active || !isCurrent()) return@withLock null
         try {
             write()
-            if (sizeLimitReached()) SessionMediaServices.RecordingInterruption(generation, "Recording reached its size limit.") else null
+            if (sizeLimitReached()) {
+                SessionMediaServices.RecordingInterruption(
+                    generation,
+                    uiText(Res.string.msg_recording_reached_its_size_limit),
+                )
+            } else {
+                null
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            SessionMediaServices.RecordingInterruption(generation, "Recording stopped because it couldn’t write to storage.")
+            SessionMediaServices.RecordingInterruption(generation, uiText(Res.string.msg_recording_stopped_because_it_couldn_t))
         }
     }
 }

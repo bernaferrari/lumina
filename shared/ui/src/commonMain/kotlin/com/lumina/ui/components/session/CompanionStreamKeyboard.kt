@@ -27,6 +27,8 @@ import com.lumina.ui.components.ConnectionFormField
 import com.lumina.ui.components.FormFieldHint
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.res.*
+import com.lumina.ui.text.UiText
+import com.lumina.ui.text.asString
 import com.lumina.ui.viewmodel.session.SessionTextDeliveryState
 import com.lumina.ui.viewmodel.session.SessionTextRoute
 import com.lumina.ui.viewmodel.session.SessionTextSubmission
@@ -176,14 +178,14 @@ internal fun CompanionStreamKeyboard(
      * reserved the recovery record (onDecided(null) — the draft may clear) or
      * refused (onDecided(reason) — the draft must survive and shows the reason).
      */
-    onSubmitText: ((String, (String?) -> Unit) -> Unit)? = null,
+    onSubmitText: ((String, (UiText?) -> Unit) -> Unit)? = null,
     /** Retry or "Send again" for one record — the session re-submits with a new operation id; the callback reports a refusal reason. */
-    onRetryText: ((String, (String?) -> Unit) -> Unit)? = null,
+    onRetryText: ((String, (UiText?) -> Unit) -> Unit)? = null,
     /**
      * The explicit unbound opt-in for a companion-bound record: send its text
      * to whatever is focused NOW. Retry never takes this path implicitly.
      */
-    onSendToCurrentText: ((String, (String?) -> Unit) -> Unit)? = null,
+    onSendToCurrentText: ((String, (UiText?) -> Unit) -> Unit)? = null,
     /** Edit pulls one record's text back into the draft and dismisses the record. */
     onEditText: (SessionTextSubmission) -> Unit = {},
     /** Discard removes one record without touching the draft. */
@@ -203,7 +205,7 @@ internal fun CompanionStreamKeyboard(
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val composing = panelState.composing
-    var submitError by remember(targetKey) { mutableStateOf<String?>(null) }
+    var submitError by remember(targetKey) { mutableStateOf<UiText?>(null) }
     var submitting by remember(targetKey) { mutableStateOf(false) }
     var composerHasFocus by remember { mutableStateOf(false) }
     val liveFocus = remember { FocusRequester() }
@@ -216,7 +218,7 @@ internal fun CompanionStreamKeyboard(
      * the callback only records the outcome, and the draft is cleared only
      * when it still holds exactly the text that was submitted.
      */
-    var pendingDecision by remember(targetKey) { mutableStateOf<Pair<String, String?>?>(null) }
+    var pendingDecision by remember(targetKey) { mutableStateOf<Pair<String, UiText?>?>(null) }
     val currentDraft by rememberUpdatedState(draft)
     val currentOnDraftChange by rememberUpdatedState(onDraftChange)
     LaunchedEffect(pendingDecision) {
@@ -351,7 +353,7 @@ internal fun CompanionStreamKeyboard(
                         )
                         submitError?.let { error ->
                             Text(
-                                error,
+                                error.asString(),
                                 Modifier.padding(horizontal = 8.dp).fillMaxWidth(),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.error,
@@ -389,15 +391,15 @@ internal fun CompanionStreamKeyboard(
 private fun PendingTextRecords(
     pending: List<SessionTextSubmission>,
     targetLabel: String?,
-    onRetryText: ((String, (String?) -> Unit) -> Unit)?,
-    onSendToCurrentText: ((String, (String?) -> Unit) -> Unit)?,
+    onRetryText: ((String, (UiText?) -> Unit) -> Unit)?,
+    onSendToCurrentText: ((String, (UiText?) -> Unit) -> Unit)?,
     onEditText: (SessionTextSubmission) -> Unit,
     onDiscardText: (String) -> Unit,
 ) {
     if (pending.isEmpty()) return
     val latest = pending.last()
     var activityOpen by rememberSaveable(latest.opId) { mutableStateOf(false) }
-    var latestRefusal by remember(latest.opId) { mutableStateOf<String?>(null) }
+    var latestRefusal by remember(latest.opId) { mutableStateOf<UiText?>(null) }
     val fineTextPending = stringResource(Res.string.fine_text_pending)
     val fineTextSending = stringResource(Res.string.fine_text_sending)
     val fineTextDelivered = stringResource(Res.string.fine_text_delivered)
@@ -436,7 +438,7 @@ private fun PendingTextRecords(
         }
         if (failed) {
             Text(
-                latest.state.reason,
+                latest.state.reason.asString(),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
                 maxLines = 2,
@@ -451,7 +453,7 @@ private fun PendingTextRecords(
         }
         latestRefusal?.let { refusal ->
             Text(
-                refusal,
+                refusal.asString(),
                 Modifier.fillMaxWidth(),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
@@ -488,8 +490,8 @@ private fun PendingTextRecords(
 private fun ActivityRecord(
     submission: SessionTextSubmission,
     targetLabel: String?,
-    onRetryText: ((String, (String?) -> Unit) -> Unit)?,
-    onSendToCurrentText: ((String, (String?) -> Unit) -> Unit)?,
+    onRetryText: ((String, (UiText?) -> Unit) -> Unit)?,
+    onSendToCurrentText: ((String, (UiText?) -> Unit) -> Unit)?,
     onEditText: (SessionTextSubmission) -> Unit,
     onDiscardText: (String) -> Unit,
 ) {
@@ -506,8 +508,8 @@ private fun ActivityRecord(
     val fineTextDiscard = stringResource(Res.string.fine_text_discard)
     val fineMoreActions = stringResource(Res.string.fine_text_more_actions)
     var actionsOpen by rememberSaveable(submission.opId) { mutableStateOf(false) }
-    var refusal by remember(submission.opId) { mutableStateOf<String?>(null) }
-    fun report(rejection: String?) {
+    var refusal by remember(submission.opId) { mutableStateOf<UiText?>(null) }
+    fun report(rejection: UiText?) {
         refusal = rejection
     }
     Column(Modifier.fillMaxWidth()) {
@@ -544,7 +546,7 @@ private fun ActivityRecord(
                 }
                 (submission.state as? SessionTextDeliveryState.Failed)?.reason?.let { reason ->
                     Text(
-                        reason,
+                        reason.asString(),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.error,
                         maxLines = 2,
@@ -558,7 +560,7 @@ private fun ActivityRecord(
         }
         refusal?.let { rejected ->
             Text(
-                rejected,
+                rejected.asString(),
                 Modifier.fillMaxWidth(),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.error,
@@ -617,7 +619,7 @@ internal fun CompanionStreamKeyboard(
     visible: Boolean,
     onDismiss: () -> Unit,
     onInput: (SunshineInputEvent) -> Unit,
-    onPaste: ((String, (String?) -> Unit) -> Unit)? = null,
+    onPaste: ((String, (UiText?) -> Unit) -> Unit)? = null,
     onChord: (List<SunshineInputEvent>) -> Unit = { events -> events.forEach(onInput) },
 ) {
     var draft by remember { mutableStateOf("") }

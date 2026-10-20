@@ -24,6 +24,7 @@ import com.lumina.eventlog.RuntimeHealthRecorder
 import com.lumina.plugins.DefaultPluginEventBus
 import com.lumina.ui.screens.SettingsPage
 import com.lumina.ui.screens.SettingsScreen
+import com.lumina.ui.text.verbatim
 import com.lumina.ui.theme.LuminaTheme
 import com.lumina.ui.theme.omarchyWebsiteTheme
 import com.lumina.ui.viewmodel.HomeViewModel
@@ -257,8 +258,9 @@ class ReviewShotsTest {
         }
         for ((label, access) in listOf(
             "ask" to null,
-            "ask-waiting" to com.lumina.ui.viewmodel.AccessAskUi("Omarchy", code = "637 681 455"),
-            "ask-declined" to com.lumina.ui.viewmodel.AccessAskUi("Omarchy", code = "637 681 455", error = "Declined on Omarchy."),
+            "ask-waiting" to com.lumina.ui.viewmodel.AccessAskUi(verbatim("Omarchy"), code = "637 681 455"),
+            "ask-declined" to
+                com.lumina.ui.viewmodel.AccessAskUi(verbatim("Omarchy"), code = "637 681 455", error = verbatim("Declined on Omarchy.")),
         )) {
             sizes("session-$label") { n, w, h ->
                 shot(n, w, h) {

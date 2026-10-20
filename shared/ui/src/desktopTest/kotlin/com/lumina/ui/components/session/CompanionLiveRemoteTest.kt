@@ -8,6 +8,11 @@ import androidx.compose.ui.unit.Density
 import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.engine.sunshine.SunshineStreamPhase
 import com.lumina.engine.sunshine.SunshineStreamState
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.msg_input_couldn_t_reach_the_computer
+import com.lumina.ui.res.msg_input_outcome_uncertain
+import com.lumina.ui.text.uiText
+import com.lumina.ui.text.verbatim
 import com.lumina.ui.theme.LuminaTheme
 import kotlin.test.*
 
@@ -103,11 +108,11 @@ class CompanionLiveRemoteTest {
     @Test fun repeatedInputInterruptionsSurfaceOneDismissibleLineWithDetails() {
         val interruption = com.lumina.ui.viewmodel.session.LiteralInputInterruption(
             failures = 3,
-            lastReason = "Input couldn’t reach the computer: broken pipe",
+            lastReason = uiText(Res.string.msg_input_couldn_t_reach_the_computer, verbatim("broken pipe")),
             details = listOf(
-                "Input couldn’t reach the computer: broken pipe",
-                "Input outcome is uncertain: 1 of 2 events may have applied (broken pipe). Nothing was re-sent automatically.",
-                "Input couldn’t reach the computer: broken pipe",
+                uiText(Res.string.msg_input_couldn_t_reach_the_computer, verbatim("broken pipe")),
+                uiText(Res.string.msg_input_outcome_uncertain, 1, 2, verbatim("broken pipe")),
+                uiText(Res.string.msg_input_couldn_t_reach_the_computer, verbatim("broken pipe")),
             ),
         )
         var dismissed = 0

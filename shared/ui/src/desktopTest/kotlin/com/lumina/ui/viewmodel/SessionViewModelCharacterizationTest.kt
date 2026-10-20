@@ -55,6 +55,18 @@ import com.lumina.ui.platform.ReceivedFileExportOutcome
 import com.lumina.ui.platform.ReceivedFilesHistory
 import com.lumina.ui.platform.createReceivedFilesHistory
 import com.lumina.ui.preview.HostPreviewStore
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.msg_conn_app_update_required
+import com.lumina.ui.res.msg_connection_interrupted_check_your_connection_and
+import com.lumina.ui.res.msg_couldn_t_reconnect_after_tries
+import com.lumina.ui.res.msg_couldn_t_reconnect_after_tries_tap_retry
+import com.lumina.ui.res.msg_finishing
+import com.lumina.ui.text.assertText
+import com.lumina.ui.text.describe
+import com.lumina.ui.text.uiText
+import com.lumina.ui.text.verbatim
+import com.lumina.ui.viewmodel.NOT_PAIRED_TEXT
+import com.lumina.ui.viewmodel.connectionErrorText
 import com.lumina.ui.viewmodel.session.FakeConfigRepository
 import com.lumina.ui.viewmodel.session.NoOpHostRepository
 import com.lumina.ui.viewmodel.session.SessionConnectCoordinator
@@ -729,7 +741,7 @@ class SessionViewModelCharacterizationTest {
                 harness.awaitFinalState(timeoutMs = 5_000) { it.connection.connectionStatus == ConnectionStatus.DISCONNECTED }
             } else {
                 val error = harness.awaitFinalState(timeoutMs = 5_000) { it.connection.connectionStatus == ConnectionStatus.ERROR }
-                assertEquals("No common video codec", error.connection.errorMessage)
+                assertEquals(verbatim("No common video codec"), error.connection.errorMessage)
             }
             harness.settle(2_500)
             assertEquals(2, calls.get(), "A terminal outcome cannot re-arm the previous interrupted-session reason")
@@ -841,7 +853,7 @@ class SessionViewModelCharacterizationTest {
                 withContext(Dispatchers.Default) { withTimeout(5_000) { while (calls.get() < 2) delay(10) } }
                 harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.ERROR }
                 (failure as? com.lumina.connectivity.resolver.RouteResolutionException)?.detail?.let { guidance ->
-                    assertEquals(guidance, harness.vm.container.stateFlow.value.connection.errorMessage)
+                    assertEquals(connectionErrorText(guidance), harness.vm.container.stateFlow.value.connection.errorMessage)
                 }
                 harness.vm.onSessionBackground()
                 harness.vm.onSessionForeground()
@@ -927,7 +939,7 @@ class SessionViewModelCharacterizationTest {
         try {
             harness.vm.connect(hostId, ConnectionProfile(id = hostId, name = "Omarchy", hostId = hostId))
             val state = harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.ERROR }
-            assertEquals(NOT_PAIRED_MESSAGE, state.connection.errorMessage)
+            assertEquals(NOT_PAIRED_TEXT, state.connection.errorMessage)
             assertTrue(harness.vm.canAskToConnect, "The discovered endpoint must offer the owner approval action")
             assertEquals("192.0.2.169:4435", state.connection.resolvedEndpoint)
             assertEquals(ConnectivityPath.MDNS, state.connection.connectionPath)
@@ -936,7 +948,7 @@ class SessionViewModelCharacterizationTest {
             harness.vm.onSessionBackground()
             harness.vm.onSessionForeground()
             harness.settle(2_500)
-            assertEquals(NOT_PAIRED_MESSAGE, harness.vm.container.stateFlow.value.connection.errorMessage)
+            assertEquals(NOT_PAIRED_TEXT, harness.vm.container.stateFlow.value.connection.errorMessage)
             assertEquals(0, probeCalls.get(), "Returning to the app cannot consume a retry budget before pairing")
             assertEquals(0, harness.engine.connectCalls.get())
         } finally {
@@ -1027,7 +1039,7 @@ class SessionViewModelCharacterizationTest {
         try {
             harness.vm.connect(profile.hostId, profile)
             harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.ERROR }
-            expectedMessage?.let { assertEquals(it, harness.vm.container.stateFlow.value.connection.errorMessage) }
+            expectedMessage?.let { assertEquals(connectionErrorText(it), harness.vm.container.stateFlow.value.connection.errorMessage) }
             harness.vm.onSessionBackground()
             harness.vm.onSessionForeground()
             harness.settle(2_500) // Beyond the unchanged first 2s retry slot.
@@ -1081,8 +1093,7 @@ class SessionViewModelCharacterizationTest {
                 interrupted.connection.connectionStatus,
                 "Disabled recovery cannot keep a reconnect spinner",
             )
-            assertTrue(interrupted.connection.errorMessage.orEmpty().contains("Connection interrupted"))
-            assertFalse(interrupted.connection.errorMessage.orEmpty().contains("Trying again"))
+            assertText(Res.string.msg_connection_interrupted_check_your_connection_and, interrupted.connection.errorMessage)
             harness.vm.onSessionBackground()
             harness.vm.onSessionForeground()
             harness.settle(2_500)
@@ -1153,7 +1164,7 @@ class SessionViewModelCharacterizationTest {
                 state.connection.connectionStatus,
                 "An invalid probe cannot leave Connecting: ${uncaught.map { it::class.simpleName }}",
             )
-            assertEquals(ConnectionErrorMessages.GENERIC, state.connection.errorMessage)
+            assertEquals(connectionErrorText(ConnectionErrorMessages.GENERIC), state.connection.errorMessage)
             assertEquals(1, resolveCalls.get(), "A failed optional Sunshine probe must reach the owned native resolution boundary")
             assertTrue(uncaught.isEmpty(), "No ordinary endpoint error may escape the connection intent")
             assertEquals(0, harness.engine.connectCalls.get())
@@ -1178,8 +1189,8 @@ class SessionViewModelCharacterizationTest {
         try {
             harness.vm.connect(vncHost, vncProfile)
             val state = harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.ERROR }
-            assertEquals(ConnectionErrorMessages.GENERIC, state.connection.errorMessage)
-            assertFalse(state.connection.errorMessage.orEmpty().contains("fixture-private-key"))
+            assertEquals(connectionErrorText(ConnectionErrorMessages.GENERIC), state.connection.errorMessage)
+            assertFalse(state.connection.errorMessage.describe().contains("fixture-private-key"))
             assertEquals(1, resolveCalls.get())
             assertTrue(uncaught.isEmpty())
             assertEquals(0, harness.engine.connectCalls.get())
@@ -1278,7 +1289,7 @@ class SessionViewModelCharacterizationTest {
         try {
             harness.vm.connect(vncHost, vncProfile)
             val failed = harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.ERROR }
-            assertEquals("Update or reinstall Lumina, then try again.", failed.connection.errorMessage)
+            assertText(Res.string.msg_conn_app_update_required, failed.connection.errorMessage)
             harness.advanceVirtualTime(120_000)
             harness.settle(300)
             assertEquals(1, harness.engine.connectCalls.get(), "An app update cannot be repaired by network retries")
@@ -1551,7 +1562,7 @@ class SessionViewModelCharacterizationTest {
                 )
             harness.engine.fileTransfers.value = listOf(uploading)
             harness.awaitFinalState { it.transfers.fileTransfers.singleOrNull() == uploading }
-            assertEquals("Finishing notes.txt…", formatFileTransferProgress(uploading))
+            assertText(Res.string.msg_finishing, formatFileTransferProgress(uploading), "notes.txt")
             harness.engine.cancelGate = CompletableDeferred()
             harness.vm.cancelFileTransfer(uploading.transferId).join()
             harness.awaitFinalState { it.transfers.fileTransfers.singleOrNull()?.state == FileTransferState.Cancelling }
@@ -1730,7 +1741,7 @@ class SessionViewModelCharacterizationTest {
             for (attempt in 0..4) {
                 harness.awaitFinalState {
                     it.connection.connectionStatus == ConnectionStatus.RECONNECTING &&
-                        it.connection.errorMessage.orEmpty().contains("try ${attempt + 1} of 5")
+                        it.connection.errorMessage.describe().startsWith("msg_reconnecting_try_of_in_s(${attempt + 1}, 5,")
                 }
                 // Wait for the actual backoff to admit native contact, then release that
                 // one held connect. The next hop cannot run before its status is observed.
@@ -1741,16 +1752,20 @@ class SessionViewModelCharacterizationTest {
             val final =
                 harness.awaitFinalState {
                     it.connection.connectionStatus == ConnectionStatus.ERROR &&
-                        it.connection.errorMessage == "Couldn’t reconnect after 5 tries. Tap Retry." &&
+                        it.connection.errorMessage == uiText(Res.string.msg_couldn_t_reconnect_after_tries_tap_retry, 5) &&
                         harness.sideEffects().any { effect ->
-                            effect is SessionSideEffect.ShowToast && effect.message == "Couldn’t reconnect after 5 tries"
+                            effect is SessionSideEffect.ShowToast &&
+                                effect.message == uiText(Res.string.msg_couldn_t_reconnect_after_tries, 5)
                         }
                 }
             assertEquals(ConnectionStatus.ERROR, final.connection.connectionStatus)
             assertEquals(6, harness.engine.connectCalls.get(), "Initial connect + 5 policy attempts")
             assertEquals(
                 1,
-                harness.sideEffects().count { it is SessionSideEffect.ShowToast && it.message == "Couldn’t reconnect after 5 tries" },
+                harness.sideEffects().count {
+                    it is SessionSideEffect.ShowToast &&
+                        it.message == uiText(Res.string.msg_couldn_t_reconnect_after_tries, 5)
+                },
                 "The exhausted-budget toast is posted exactly once",
             )
         } finally {
@@ -1770,7 +1785,7 @@ class SessionViewModelCharacterizationTest {
             harness.releaseParkedConnect()
             harness.awaitFinalState {
                 it.connection.connectionStatus == ConnectionStatus.RECONNECTING &&
-                    it.connection.errorMessage.orEmpty().contains("try 1 of 5")
+                    it.connection.errorMessage.describe().startsWith("msg_reconnecting_try_of_in_s(1, 5,")
             }
 
             // The host comes back mid-backoff: the pending attempt reconnects.

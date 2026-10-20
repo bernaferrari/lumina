@@ -23,6 +23,10 @@ import com.lumina.engine.protocol.FileTransferFailure
 import com.lumina.engine.protocol.FileTransferProgress
 import com.lumina.engine.protocol.FileTransferState
 import com.lumina.engine.protocol.TransferDirection
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.msg_couldn_t_save_try_saving_again
+import com.lumina.ui.res.msg_finishing_download
+import com.lumina.ui.text.isText
 import com.lumina.ui.theme.LuminaTheme
 import com.lumina.ui.viewmodel.SessionConnectionState
 import com.lumina.ui.viewmodel.SessionInputState
@@ -60,11 +64,11 @@ class SessionFileTransfersTest {
         )
         draw()
         assertEquals(finishing, state.transfers.fileTransfers.single())
-        assertTrue(formatFileTransferProgress(finishing).contains("Finishing download"))
+        assertTrue(formatFileTransferProgress(finishing).isText(Res.string.msg_finishing_download))
         assertTrue(buttons("Cancel").isEmpty())
         assertTrue(buttons("Save file…").isEmpty())
         val retryable = finishing.copy(error = FileTransferFailure.WriteFailed)
-        assertTrue(formatFileTransferProgress(retryable).contains("Couldn’t save. Try saving again."))
+        assertTrue(formatFileTransferProgress(retryable).isText(Res.string.msg_couldn_t_save_try_saving_again))
     }
 
     @Test

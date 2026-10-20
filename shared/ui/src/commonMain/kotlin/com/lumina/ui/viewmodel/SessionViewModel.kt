@@ -33,6 +33,8 @@ import com.lumina.ui.components.RemoteSpecialKey
 import com.lumina.ui.components.RemoteTextDeliveryMode
 import com.lumina.ui.platform.ReceivedFilesHistory
 import com.lumina.ui.preview.HostPreviewStore
+import com.lumina.ui.text.UiText
+import com.lumina.ui.text.verbatim
 import com.lumina.ui.viewmodel.session.NativeStreamPerformanceBackend
 import com.lumina.ui.viewmodel.session.SessionAccessAsk
 import com.lumina.ui.viewmodel.session.SessionAdaptiveQuality
@@ -382,7 +384,7 @@ class SessionViewModel(
                         )
                     }
                     runtime.engine?.stopAudio()
-                    postSideEffect(SessionSideEffect.ShowToast(error))
+                    postSideEffect(SessionSideEffect.ShowToast(verbatim(error)))
                 }
             }
         },
@@ -623,13 +625,13 @@ class SessionViewModel(
 
     fun setNotificationContent(enabled: Boolean) = companion.setNotificationContent(enabled)
 
-    fun submitSessionText(target: String, text: String, onDecided: (String?) -> Unit) =
+    fun submitSessionText(target: String, text: String, onDecided: (UiText?) -> Unit) =
         textController.submitSessionText(target, text, onDecided)
 
-    fun retrySessionText(target: String, opId: String, onDecided: (String?) -> Unit) =
+    fun retrySessionText(target: String, opId: String, onDecided: (UiText?) -> Unit) =
         textController.retrySessionText(target, opId, onDecided)
 
-    fun sendSessionTextToCurrentFocus(target: String, opId: String, onDecided: (String?) -> Unit) =
+    fun sendSessionTextToCurrentFocus(target: String, opId: String, onDecided: (UiText?) -> Unit) =
         textController.sendSessionTextToCurrentFocus(target, opId, onDecided)
 
     fun dismissSessionText(target: String, opId: String) = textController.dismissSessionText(target, opId)

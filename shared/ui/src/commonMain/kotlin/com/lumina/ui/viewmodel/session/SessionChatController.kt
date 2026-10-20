@@ -5,6 +5,10 @@ import com.lumina.domain.security.PermissionDecision
 import com.lumina.domain.security.SessionPermissionPolicy
 import com.lumina.engine.protocol.ChatMessage
 import com.lumina.engine.protocol.ProtocolEngine
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.msg_message_could_not_be_sent_try
+import com.lumina.ui.res.msg_reconnect_before_sending_this_message
+import com.lumina.ui.text.uiText
 import com.lumina.ui.viewmodel.SessionSideEffect
 import com.lumina.ui.viewmodel.SessionUiState
 import kotlinx.coroutines.CancellationException
@@ -37,7 +41,7 @@ class SessionChatController(
         if (state.connection.browserScreenViewOnly) return@intent
         val permission = SessionPermissionPolicy.checkChat(state.input.permissions)
         if (!state.tools.chatVisible && permission is PermissionDecision.Deny) {
-            postSideEffect(SessionSideEffect.ShowToast(permission.reason))
+            postSideEffect(SessionSideEffect.ShowToast(permissionDenialText(permission.reason)))
             return@intent
         }
         reduce {
@@ -57,16 +61,16 @@ class SessionChatController(
             if (state.connection.browserScreenViewOnly) return@intent
             val permission = SessionPermissionPolicy.checkChat(state.input.permissions)
             if (permission is PermissionDecision.Deny) {
-                postSideEffect(SessionSideEffect.ShowToast(permission.reason))
+                postSideEffect(SessionSideEffect.ShowToast(permissionDenialText(permission.reason)))
                 return@intent
             }
             if (state.connection.connectionStatus != ConnectionStatus.CONNECTED) {
-                postSideEffect(SessionSideEffect.ShowToast("Reconnect before sending this message."))
+                postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.msg_reconnect_before_sending_this_message)))
                 return@intent
             }
             val engine = engineProvider()?.takeIf { it.isConnected }
             if (engine == null) {
-                postSideEffect(SessionSideEffect.ShowToast("Reconnect before sending this message."))
+                postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.msg_reconnect_before_sending_this_message)))
                 return@intent
             }
             val owner = SessionEngineOwner(engine, state.connection.hostId)
@@ -90,7 +94,7 @@ class SessionChatController(
                 throw cancelled
             } catch (_: Exception) {
                 if (!owner.isCurrent(engineProvider(), state.connection.hostId)) return@intent
-                postSideEffect(SessionSideEffect.ShowToast("Message could not be sent. Try again."))
+                postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.msg_message_could_not_be_sent_try)))
             }
         }.join()
         return sent

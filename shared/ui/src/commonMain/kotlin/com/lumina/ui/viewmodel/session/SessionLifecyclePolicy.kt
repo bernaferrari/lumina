@@ -8,6 +8,16 @@ import com.lumina.domain.model.LuminaConfig
 import com.lumina.domain.security.UntrustedHostException
 import com.lumina.engine.runtime.RuntimeIdentityGateException
 import com.lumina.engine.rust.RustBridgeErrorMapping
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.msg_reconnecting_try_of_in_s
+import com.lumina.ui.res.msg_recording_exported_to
+import com.lumina.ui.res.msg_recording_saved_to
+import com.lumina.ui.res.msg_recording_started
+import com.lumina.ui.res.msg_recording_started_video_only
+import com.lumina.ui.res.msg_recording_stopped
+import com.lumina.ui.text.UiText
+import com.lumina.ui.text.uiText
+import com.lumina.ui.viewmodel.ConnectionErrorMessages
 
 /**
  * Pure session lifecycle rules — reconnect policy, recording toast copy, and
@@ -41,7 +51,7 @@ object SessionLifecyclePolicy {
         }
         if (!reconnectable) return null
         // The existing scheduler still applies opt-in, budget and message policy.
-        return message.takeIf { RustBridgeErrorMapping.isReconnectableFailure(it) } ?: "Connection interrupted"
+        return message.takeIf { RustBridgeErrorMapping.isReconnectableFailure(it) } ?: ConnectionErrorMessages.INTERRUPTED
     }
 
     /**
@@ -79,24 +89,24 @@ object SessionLifecyclePolicy {
     }
 
     /** User-facing status while waiting to reconnect. */
-    fun reconnectingStatusMessage(attemptIndex: Int, delayMs: Long): String {
+    fun reconnectingStatusMessage(attemptIndex: Int, delayMs: Long): UiText {
         val attempt = attemptIndex + 1
         val secs = (delayMs / 1000L).coerceAtLeast(1L)
-        return "Reconnecting (try $attempt of $MAX_AUTO_RECONNECT_ATTEMPTS) in ${secs}s…"
+        return uiText(Res.string.msg_reconnecting_try_of_in_s, attempt, MAX_AUTO_RECONNECT_ATTEMPTS, secs)
     }
 
     /**
      * Recording toast copy. [exportedPath] (final render) takes precedence over
      * the raw [path]; a missing [starting] with neither yields "Recording stopped".
      */
-    fun recordingToastMessage(partialRecording: Boolean, starting: Boolean, path: String? = null, exportedPath: String? = null): String =
+    fun recordingToastMessage(partialRecording: Boolean, starting: Boolean, path: String? = null, exportedPath: String? = null): UiText =
         if (starting) {
-            if (partialRecording) "Recording started (video only)" else "Recording started"
+            if (partialRecording) uiText(Res.string.msg_recording_started_video_only) else uiText(Res.string.msg_recording_started)
         } else {
             when {
-                exportedPath != null -> "Recording exported to $exportedPath"
-                path != null -> "Recording saved to $path"
-                else -> "Recording stopped"
+                exportedPath != null -> uiText(Res.string.msg_recording_exported_to, exportedPath)
+                path != null -> uiText(Res.string.msg_recording_saved_to, path)
+                else -> uiText(Res.string.msg_recording_stopped)
             }
         }
 

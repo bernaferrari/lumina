@@ -17,10 +17,15 @@ import com.lumina.engine.rust.RustBridgeErrorMapping
 import com.lumina.eventlog.InteractionLogger
 import com.lumina.plugins.SessionPluginCoordinator
 import com.lumina.ui.platform.isSessionRecordingExportSupported
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.msg_couldn_t_save_the_vnc_password
+import com.lumina.ui.text.uiText
+import com.lumina.ui.text.verbatim
 import com.lumina.ui.viewmodel.PendingVncAuth
 import com.lumina.ui.viewmodel.SessionEngineObserver
 import com.lumina.ui.viewmodel.SessionSideEffect
 import com.lumina.ui.viewmodel.classifyConnectionError
+import com.lumina.ui.viewmodel.connectionErrorText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -203,7 +208,7 @@ internal class SessionProtocolOpener(
                                 if (error is CancellationException) throw error
                                 postSideEffect(
                                     SessionSideEffect.ShowToast(
-                                        error.message ?: "Couldn’t save the VNC password on this device.",
+                                        error.message?.let(::verbatim) ?: uiText(Res.string.msg_couldn_t_save_the_vnc_password),
                                     ),
                                 )
                             }
@@ -328,14 +333,14 @@ internal class SessionProtocolOpener(
                             state.copy(
                                 connection = state.connection.copy(
                                     connectionStatus = ConnectionStatus.ERROR,
-                                    errorMessage = message,
+                                    errorMessage = connectionErrorText(message),
                                 ),
                             )
                         }
                     }
                     currentCoroutineContext().ensureActive()
                     if (!ownsConnectionAttempt()) return@intent
-                    postSideEffect(SessionSideEffect.ShowToast(message))
+                    postSideEffect(SessionSideEffect.ShowToast(connectionErrorText(message)))
                     currentCoroutineContext().ensureActive()
                     if (!ownsConnectionAttempt()) return@intent
                     if (retryReason != null) scheduleAutoReconnect(retryReason)

@@ -8,6 +8,11 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.msg_restore_previous_mode
+import com.lumina.ui.res.msg_the_test_couldn_t_finish_try
+import com.lumina.ui.text.uiText
+import com.lumina.ui.text.verbatim
 import com.lumina.ui.theme.LuminaTheme
 import com.lumina.ui.viewmodel.session.StreamPerformanceMode
 import com.lumina.ui.viewmodel.session.StreamPerformancePhase
@@ -43,8 +48,8 @@ class StreamPerformanceComparisonDialogTest {
                     StreamPerformanceState(
                         phase = StreamPerformancePhase.Ready,
                         results = listOf(
-                            StreamPerformanceResult(StreamPerformanceMode("cpu", "CPU"), 60.0, 8.0, 7_500_000, 5.0),
-                            StreamPerformanceResult(StreamPerformanceMode("gpu", "GPU"), 60.0, 4.0, 9_000_000, 6.0),
+                            StreamPerformanceResult(StreamPerformanceMode("cpu", verbatim("CPU")), 60.0, 8.0, 7_500_000, 5.0),
+                            StreamPerformanceResult(StreamPerformanceMode("gpu", verbatim("GPU")), 60.0, 4.0, 9_000_000, 6.0),
                         ),
                     ),
                     listOf("cpu", "gpu"),
@@ -86,7 +91,7 @@ class StreamPerformanceComparisonDialogTest {
                     StreamPerformanceState(
                         phase = StreamPerformancePhase.Applied,
                         appliedMode = "gpu",
-                        results = listOf(StreamPerformanceResult(StreamPerformanceMode("gpu", "GPU"), 60.0, 4.0, 6_500_000, 5.0)),
+                        results = listOf(StreamPerformanceResult(StreamPerformanceMode("gpu", verbatim("GPU")), 60.0, 4.0, 6_500_000, 5.0)),
                     ),
                     listOf("cpu", "gpu"),
                     onStart = { starts++ },
@@ -115,8 +120,8 @@ class StreamPerformanceComparisonDialogTest {
                 StreamPerformanceComparisonDialog(
                     StreamPerformanceState(
                         phase = StreamPerformancePhase.Failed,
-                        error = "The test couldn’t finish. Try again.",
-                        errorDetails = "Restore previous mode: Timed out waiting for 5000 ms",
+                        error = uiText(Res.string.msg_the_test_couldn_t_finish_try),
+                        errorDetails = listOf(uiText(Res.string.msg_restore_previous_mode, verbatim("Timed out waiting for 5000 ms"))),
                     ),
                     listOf("cpu", "gpu"),
                     onStart = {},
@@ -144,7 +149,7 @@ class StreamPerformanceComparisonDialogTest {
                 StreamPerformanceComparisonDialog(
                     StreamPerformanceState(
                         phase = StreamPerformancePhase.Running,
-                        currentMode = StreamPerformanceMode("gpu", "GPU"),
+                        currentMode = StreamPerformanceMode("gpu", verbatim("GPU")),
                         completed = 1,
                         total = 2,
                     ),

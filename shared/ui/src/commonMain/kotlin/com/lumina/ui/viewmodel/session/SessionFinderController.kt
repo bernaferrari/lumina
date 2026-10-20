@@ -5,6 +5,19 @@ import com.lumina.engine.protocol.ProtocolEngine
 import com.lumina.engine.protocol.RemoteDirectoryListing
 import com.lumina.engine.protocol.RemoteFileEntry
 import com.lumina.eventlog.InteractionLogger
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.msg_couldn_t_download_this_file_try
+import com.lumina.ui.res.msg_couldn_t_download_this_folder_try
+import com.lumina.ui.res.msg_couldn_t_upload_this_file_select
+import com.lumina.ui.res.msg_couldn_t_upload_this_folder_select
+import com.lumina.ui.res.msg_downloading
+import com.lumina.ui.res.msg_no_file_selected
+import com.lumina.ui.res.msg_the_computer_or_destination_changed_select
+import com.lumina.ui.res.msg_the_computer_or_destination_changed_select_2
+import com.lumina.ui.res.msg_uploading_folder
+import com.lumina.ui.res.msg_uploading_to_remote_folder
+import com.lumina.ui.text.UiText
+import com.lumina.ui.text.uiText
 import com.lumina.ui.viewmodel.SessionSideEffect
 import com.lumina.ui.viewmodel.SessionUiState
 import kotlinx.coroutines.CancellationException
@@ -64,7 +77,7 @@ class SessionFinderController(
             state.transfers.finderListing?.error != null ||
             state.transfers.finderListing?.folderTransfer?.let { it.version == 1 && it.upload } != true
         ) {
-            postSideEffect(SessionSideEffect.ShowToast("The computer or destination changed. Select the folder again."))
+            postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.msg_the_computer_or_destination_changed_select)))
             return@intent
         }
         val result = sessionRemoteIo.uploadFolder(selection.engine, path, selection.destination, state.input.permissions)
@@ -76,12 +89,12 @@ class SessionFinderController(
             return@intent
         }
         result
-            .onSuccess { postSideEffect(SessionSideEffect.ShowToast("Uploading folder…")) }
+            .onSuccess { postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.msg_uploading_folder))) }
             .onFailure { error ->
-                recordFailure("upload_folder", error::class.simpleName ?: "Unknown")
+                recordFailure("upload_folder", error::class.simpleName ?: "unknown")
                 postSideEffect(
                     SessionSideEffect.ShowToast(
-                        folderTransferErrorMessage(error, "Couldn’t upload this folder. Select it again and try again."),
+                        folderTransferErrorMessage(error, uiText(Res.string.msg_couldn_t_upload_this_folder_select)),
                     ),
                 )
             }
@@ -108,11 +121,13 @@ class SessionFinderController(
             return@intent
         }
         result
-            .onSuccess { postSideEffect(SessionSideEffect.ShowToast("Downloading ${entry.name}…")) }
+            .onSuccess { postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.msg_downloading, entry.name))) }
             .onFailure { error ->
-                recordFailure("download_folder", error::class.simpleName ?: "Unknown")
+                recordFailure("download_folder", error::class.simpleName ?: "unknown")
                 postSideEffect(
-                    SessionSideEffect.ShowToast(folderTransferErrorMessage(error, "Couldn’t download this folder. Try again.")),
+                    SessionSideEffect.ShowToast(
+                        folderTransferErrorMessage(error, uiText(Res.string.msg_couldn_t_download_this_folder_try)),
+                    ),
                 )
             }
     }
@@ -172,11 +187,11 @@ class SessionFinderController(
         if (engine !== engineProvider() || hostId != state.connection.hostId) return@intent
         result
             ?.onSuccess {
-                postSideEffect(SessionSideEffect.ShowToast("Downloading ${entry.name}…"))
+                postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.msg_downloading, entry.name)))
             }?.onFailure { error ->
-                recordFailure("download", error::class.simpleName ?: "Unknown")
+                recordFailure("download", error::class.simpleName ?: "unknown")
                 postSideEffect(
-                    SessionSideEffect.ShowToast(fileTransferErrorMessage(error, "Couldn’t download this file. Try again.")),
+                    SessionSideEffect.ShowToast(fileTransferErrorMessage(error, uiText(Res.string.msg_couldn_t_download_this_file_try))),
                 )
             }
     }
@@ -218,11 +233,11 @@ class SessionFinderController(
             state.transfers.finderListing?.error != null
         ) {
             sessionRemoteIo.discardStagedUpload(localPath)
-            postSideEffect(SessionSideEffect.ShowToast("The computer or destination changed. Select the file again."))
+            postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.msg_the_computer_or_destination_changed_select_2)))
             return@intent
         }
         if (localPath.isBlank()) {
-            postSideEffect(SessionSideEffect.ShowToast("No file selected"))
+            postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.msg_no_file_selected)))
             return@intent
         }
         val remoteDir = selection.destination
@@ -239,12 +254,12 @@ class SessionFinderController(
         }
         result
             ?.onSuccess {
-                postSideEffect(SessionSideEffect.ShowToast("Uploading $fileName to remote folder…"))
+                postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.msg_uploading_to_remote_folder, fileName)))
             }?.onFailure { error ->
-                recordFailure("upload", error::class.simpleName ?: "Unknown")
+                recordFailure("upload", error::class.simpleName ?: "unknown")
                 postSideEffect(
                     SessionSideEffect.ShowToast(
-                        fileTransferErrorMessage(error, "Couldn’t upload this file. Select it again and try again."),
+                        fileTransferErrorMessage(error, uiText(Res.string.msg_couldn_t_upload_this_file_select)),
                     ),
                 )
             }
@@ -264,7 +279,7 @@ class SessionFinderController(
         val result = sessionRemoteIo.listDirectory(engine, path, state.input.permissions)
         (result.exceptionOrNull() as? CancellationException)?.let { throw it }
         if (generation != requestGeneration || hostId != state.connection.hostId || !state.transfers.finderVisible) return
-        result.exceptionOrNull()?.let { recordFailure("folder", it::class.simpleName ?: "Unknown") }
+        result.exceptionOrNull()?.let { recordFailure("folder", it::class.simpleName ?: "unknown") }
         if (result.getOrNull()?.error != null) recordFailure("folder", "FolderUnavailable")
         reduce {
             // Orbit may reevaluate a reducer after another intent publishes state.
@@ -276,7 +291,7 @@ class SessionFinderController(
                         finderLoading = false,
                         finderListing = RemoteDirectoryListing(
                             currentPath = path,
-                            error = "Connection interrupted. Try again after reconnecting.",
+                            error = FinderError.CONNECTION_INTERRUPTED.code,
                         ),
                     ),
                 )
@@ -287,8 +302,8 @@ class SessionFinderController(
                                 finderListing = if (listing.error != null) {
                                     listing.copy(
                                         error = when (listing.error) {
-                                            "File transfer is disabled", "Connect to a computer first" -> listing.error
-                                            else -> "Couldn’t open this folder. Try again or choose another folder."
+                                            FinderError.FILE_TRANSFER_DISABLED.code, FinderError.NOT_CONNECTED.code -> listing.error
+                                            else -> FinderError.COULD_NOT_OPEN.code
                                         },
                                     )
                                 } else {
@@ -304,7 +319,7 @@ class SessionFinderController(
                                 finderLoading = false,
                                 finderListing = RemoteDirectoryListing(
                                     currentPath = path,
-                                    error = "Couldn’t open this folder. Try again or choose another folder.",
+                                    error = FinderError.COULD_NOT_OPEN.code,
                                 ),
                             ),
                         )
@@ -320,16 +335,22 @@ class SessionFinderController(
         interactionLogger.state("sheet.remote_finder", "finder.$operation.failed", mapOf("failure" to failure))
     }
 
-    private fun folderTransferErrorMessage(error: Throwable, fallback: String): String = when (val message = error.message) {
-        "Select a folder", "Select a folder and destination" -> message.orEmpty()
-        else -> fileTransferErrorMessage(error, fallback)
-    }
+    private fun folderTransferErrorMessage(error: Throwable, fallback: UiText): UiText =
+        when (val refusal = (error as? TransferRefusedException)?.refusal) {
+            TransferRefusal.SELECT_A_FOLDER, TransferRefusal.SELECT_FOLDER_AND_DESTINATION -> transferRefusalText(refusal)
+            else -> fileTransferErrorMessage(error, fallback)
+        }
 
-    private fun fileTransferErrorMessage(error: Throwable, fallback: String): String = when (val message = error.message) {
-        // These messages come from the local admission and staging guards.
-        "No file selected", "File transfer is disabled", "Session is not connected",
-        "Connection interrupted. Reconnect to send the file.",
-        -> message.orEmpty()
-        else -> fallback
+    private fun fileTransferErrorMessage(error: Throwable, fallback: UiText): UiText {
+        val refusal = (error as? TransferRefusedException)?.refusal ?: return fallback
+        return when (refusal) {
+            // Refusals come from the local admission and staging guards.
+            TransferRefusal.NO_FILE_SELECTED,
+            TransferRefusal.FILE_TRANSFER_DISABLED,
+            TransferRefusal.NOT_CONNECTED,
+            TransferRefusal.CONNECTION_INTERRUPTED,
+            -> transferRefusalText(refusal)
+            else -> fallback
+        }
     }
 }

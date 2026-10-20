@@ -8,6 +8,25 @@ import com.lumina.engine.protocol.ProtocolEngine
 import com.lumina.engine.protocol.TransferDirection
 import com.lumina.ui.platform.ReceivedFilesHistory
 import com.lumina.ui.platform.systemConfirmsCopies
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.msg_copied_from_your_computer
+import com.lumina.ui.res.msg_couldn_t_open_received_files_try
+import com.lumina.ui.res.msg_couldn_t_paste_on_the_other
+import com.lumina.ui.res.msg_couldn_t_prepare_that_file_for
+import com.lumina.ui.res.msg_couldn_t_prepare_that_photo_for
+import com.lumina.ui.res.msg_couldn_t_read_the_clipboard_copy
+import com.lumina.ui.res.msg_couldn_t_send_file
+import com.lumina.ui.res.msg_couldn_t_send_photo
+import com.lumina.ui.res.msg_couldn_t_stop_this_transfer_try
+import com.lumina.ui.res.msg_file_transfer_isn_t_available_on
+import com.lumina.ui.res.msg_no_file_selected
+import com.lumina.ui.res.msg_nothing_to_send_copy_text_or
+import com.lumina.ui.res.msg_pasted_to_remote
+import com.lumina.ui.res.msg_pasted_to_remote_clipboard
+import com.lumina.ui.res.msg_sending_3
+import com.lumina.ui.text.UiText
+import com.lumina.ui.text.uiText
+import com.lumina.ui.text.verbatim
 import com.lumina.ui.viewmodel.SessionSideEffect
 import com.lumina.ui.viewmodel.mergeFileTransfers
 import kotlinx.coroutines.CancellationException
@@ -118,7 +137,7 @@ internal class SessionTransferController(
         }
     }
 
-    fun onClipboardPreview(preview: String, showToast: Boolean) = host.intent {
+    fun onClipboardPreview(preview: UiText, showToast: Boolean) = host.intent {
         reduce {
             state.copy(
                 transfers = state.transfers.copy(
@@ -129,7 +148,7 @@ internal class SessionTransferController(
         // Android 13+ shows its own copy confirmation; a second notice would double it.
         if (showToast && !systemConfirmsCopies) {
             // Short, like Chrome Remote Desktop: the text is already on this device.
-            postSideEffect(SessionSideEffect.ShowToast("Copied from your computer"))
+            postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.msg_copied_from_your_computer)))
         }
     }
 
@@ -148,9 +167,13 @@ internal class SessionTransferController(
         runtime.engine
             ?.sendClipboard(ClipboardPayload(text = text))
             ?.onSuccess {
-                postSideEffect(SessionSideEffect.ShowToast("Pasted to remote clipboard"))
+                postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.msg_pasted_to_remote_clipboard)))
             }?.onFailure { error ->
-                postSideEffect(SessionSideEffect.ShowToast(error.message ?: "Couldn’t read the clipboard. Copy it again and retry."))
+                postSideEffect(
+                    SessionSideEffect.ShowToast(
+                        error.message?.let(::verbatim) ?: uiText(Res.string.msg_couldn_t_read_the_clipboard_copy),
+                    ),
+                )
             }
     }
 
@@ -159,24 +182,28 @@ internal class SessionTransferController(
             SessionRemoteIo.ClipboardSendOutcome.Empty -> notifyClipboardEmpty()
             is SessionRemoteIo.ClipboardSendOutcome.TextPaste -> {
                 outcome.result
-                    ?.onSuccess { postSideEffect(SessionSideEffect.ShowToast("Pasted to remote")) }
+                    ?.onSuccess { postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.msg_pasted_to_remote))) }
                     ?.onFailure { error ->
-                        postSideEffect(SessionSideEffect.ShowToast(error.message ?: "Couldn’t paste on the other computer. Try again."))
+                        postSideEffect(
+                            SessionSideEffect.ShowToast(
+                                error.message?.let(::verbatim) ?: uiText(Res.string.msg_couldn_t_paste_on_the_other),
+                            ),
+                        )
                     }
             }
             is SessionRemoteIo.ClipboardSendOutcome.ImageTransfer -> {
                 outcome.result
                     ?.onSuccess {
-                        postSideEffect(SessionSideEffect.ShowToast("Sending ${outcome.fileName}…"))
+                        postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.msg_sending_3, outcome.fileName)))
                     }?.onFailure { error ->
                         postSideEffect(
-                            SessionSideEffect.ShowToast(error.message ?: "Couldn’t send photo"),
+                            SessionSideEffect.ShowToast(error.message?.let(::verbatim) ?: uiText(Res.string.msg_couldn_t_send_photo)),
                         )
                     }
             }
             SessionRemoteIo.ClipboardSendOutcome.ImageStageFailed -> {
                 postSideEffect(
-                    SessionSideEffect.ShowToast("Couldn’t prepare that photo for sending"),
+                    SessionSideEffect.ShowToast(uiText(Res.string.msg_couldn_t_prepare_that_photo_for)),
                 )
             }
         }
@@ -185,17 +212,17 @@ internal class SessionTransferController(
     fun notifyClipboardEmpty() = host.intent {
         postSideEffect(
             SessionSideEffect.ShowToast(
-                "Nothing to send — copy text or a photo on this device first",
+                uiText(Res.string.msg_nothing_to_send_copy_text_or),
             ),
         )
     }
 
     fun notifyFilePickerUnavailable() = host.intent {
-        postSideEffect(SessionSideEffect.ShowToast("File transfer isn’t available on this device yet"))
+        postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.msg_file_transfer_isn_t_available_on)))
     }
 
     fun notifyFileStagingFailed() = host.intent {
-        postSideEffect(SessionSideEffect.ShowToast("Couldn’t prepare that file for sending"))
+        postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.msg_couldn_t_prepare_that_file_for)))
     }
 
     fun uploadFile(path: String): Job = if (runtime.closed) {
@@ -203,16 +230,16 @@ internal class SessionTransferController(
     } else {
         host.intent {
             if (path.isBlank()) {
-                postSideEffect(SessionSideEffect.ShowToast("No file selected"))
+                postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.msg_no_file_selected)))
                 return@intent
             }
             val fileName = sessionRemoteIo.fileNameOf(path)
             sessionRemoteIo
                 .uploadFile(runtime.engine, path, state.input.permissions)
                 .onSuccess {
-                    postSideEffect(SessionSideEffect.ShowToast("Sending $fileName…"))
+                    postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.msg_sending_3, fileName)))
                 }.onFailure { error ->
-                    postSideEffect(SessionSideEffect.ShowToast(error.message ?: "Couldn’t send file"))
+                    postSideEffect(SessionSideEffect.ShowToast(error.message?.let(::verbatim) ?: uiText(Res.string.msg_couldn_t_send_file)))
                 }
         }
     }
@@ -257,7 +284,7 @@ internal class SessionTransferController(
                             ),
                         )
                     }
-                    postSideEffect(SessionSideEffect.ShowToast("Couldn’t stop this transfer. Try again."))
+                    postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.msg_couldn_t_stop_this_transfer_try)))
                 }
             }
         }
@@ -285,7 +312,11 @@ internal class SessionTransferController(
             com.lumina.ui.platform.showReceivedFiles().onFailure { error ->
                 host.intent {
                     if (runtime.closed) return@intent
-                    postSideEffect(SessionSideEffect.ShowToast(error.message ?: "Couldn’t open received files. Try again."))
+                    postSideEffect(
+                        SessionSideEffect.ShowToast(
+                            error.message?.let(::verbatim) ?: uiText(Res.string.msg_couldn_t_open_received_files_try),
+                        ),
+                    )
                 }
             }
         }

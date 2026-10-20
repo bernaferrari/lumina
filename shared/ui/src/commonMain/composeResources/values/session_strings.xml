@@ -260,4 +260,6 @@
     <string name="session_mb_s">%1$s MB/s</string>
     <string name="session_mb_encoded">%1$s MB encoded</string>
     <string name="session_tile">%1$s tile</string>
+    <string name="session_perf_mode_detail">%1$s: %2$s</string>
+    <string name="session_perf_mode_encoded">%1$s: %2$s s · %3$s MB encoded</string>
 </resources>

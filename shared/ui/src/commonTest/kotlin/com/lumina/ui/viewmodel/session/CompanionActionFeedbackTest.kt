@@ -1,20 +1,35 @@
 package com.lumina.ui.viewmodel.session
 
 import com.lumina.engine.protocol.*
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.msg_desktop_accepted_action
+import com.lumina.ui.res.msg_desktop_controls_are_unavailable_reconnect_to
+import com.lumina.ui.res.msg_floating_enabled_for
+import com.lumina.ui.res.msg_fullscreen_enabled_for
+import com.lumina.ui.res.msg_key_sent_to_app
+import com.lumina.ui.res.msg_moved_to_workspace
+import com.lumina.ui.res.msg_reordered_windows
+import com.lumina.ui.res.msg_resized_to
+import com.lumina.ui.res.msg_started
+import com.lumina.ui.res.msg_switched_to
+import com.lumina.ui.res.msg_that_didn_t_work_on_your
+import com.lumina.ui.res.msg_the_computer_did_not_finish_this
+import com.lumina.ui.res.msg_the_connection_was_interrupted_reconnect_to
+import com.lumina.ui.res.msg_this_device_isn_t_allowed_to
+import com.lumina.ui.res.msg_workspace_opened
+import com.lumina.ui.text.assertText
 import kotlin.test.*
 
 class CompanionActionFeedbackTest {
     @Test fun aLeafDenialOrUnsupportedAppDoesNotMarkTheCompanionUnavailable() {
         val action = DesktopCompanionAction("menu_action", "launch.chatgpt")
         for ((error, expectedMessage) in listOf(
-            DeniedProtocolOperation("This app is not allowed to access the network.") to
-                "This device isn’t allowed to do that. You can change what it may do on the computer.",
-            UnsupportedProtocolOperation("This app was not found on the computer.") to
-                "That didn’t work on your computer. Try again.",
+            DeniedProtocolOperation("This app is not allowed to access the network.") to Res.string.msg_this_device_isn_t_allowed_to,
+            UnsupportedProtocolOperation("This app was not found on the computer.") to Res.string.msg_that_didn_t_work_on_your,
         )) {
             val failure = companionActionFailure(action, error, connectionAvailable = true)
             assertNull(failure.availabilityError, "Typed operation failures take precedence over transport keyword matching")
-            assertEquals(expectedMessage, failure.feedback.message)
+            assertText(expectedMessage, failure.feedback.message)
             assertTrue(failure.feedback.failed)
         }
     }
@@ -26,7 +41,7 @@ class CompanionActionFeedbackTest {
             connectionAvailable = true,
         )
         assertNull(failure.availabilityError)
-        assertEquals("The computer did not finish this command. Check its state before trying again.", failure.feedback.message)
+        assertText(Res.string.msg_the_computer_did_not_finish_this, failure.feedback.message)
     }
 
     @Test fun actualTransportTimeoutOrUnavailableCompanionStillBlocksControls() {
@@ -36,7 +51,7 @@ class CompanionActionFeedbackTest {
         )) {
             val failure = companionActionFailure(DesktopCompanionAction("menu_action", "launch.chatgpt"), error, true)
             assertEquals(failure.feedback.message, failure.availabilityError)
-            assertFalse(failure.feedback.message.contains("5000"))
+            assertText(Res.string.msg_desktop_controls_are_unavailable_reconnect_to, failure.feedback.message)
         }
     }
 
@@ -46,7 +61,7 @@ class CompanionActionFeedbackTest {
             DeniedProtocolOperation("This app is not allowed."),
             connectionAvailable = false,
         )
-        assertEquals("The connection was interrupted. Reconnect to continue.", failure.availabilityError)
+        assertText(Res.string.msg_the_connection_was_interrupted_reconnect_to, failure.availabilityError)
     }
 
     private fun snapshot(
@@ -95,7 +110,7 @@ class CompanionActionFeedbackTest {
             snapshot(windowWorkspace = 1),
             snapshot(windowWorkspace = 2),
         )
-        assertEquals("Moved to workspace 2", feedback.message)
+        assertText(Res.string.msg_moved_to_workspace, feedback.message, "2")
         assertEquals("0xabc@1@2", feedback.validUndo(snapshot(windowWorkspace = 2))?.target)
         assertNull(feedback.validUndo(snapshot(windowWorkspace = 1)))
         assertNull(feedback.validUndo(snapshot(windowWorkspace = 2, conditional = false)))
@@ -108,8 +123,8 @@ class CompanionActionFeedbackTest {
     }
 
     @Test fun keyAcceptanceDoesNotClaimAppChanged() {
-        assertEquals(
-            "Key sent to app",
+        assertText(
+            Res.string.msg_key_sent_to_app,
             companionActionFeedback(DesktopCompanionAction("remote_key", "enter"), snapshot(1), snapshot(1)).message,
         )
     }
@@ -125,55 +140,62 @@ class CompanionActionFeedbackTest {
     }
 
     @Test fun confirmedWorkspaceAndFocusUseReturnedIdentity() {
-        assertEquals(
-            "Workspace 2 opened",
+        assertText(
+            Res.string.msg_workspace_opened,
             companionActionFeedback(
                 DesktopCompanionAction("workspace", "2"),
                 snapshot(activeWorkspace = 1),
                 snapshot(activeWorkspace = 2),
             ).message,
+            "2",
         )
-        assertEquals(
-            "Switched to Terminal",
+        assertText(
+            Res.string.msg_switched_to,
             companionActionFeedback(
                 DesktopCompanionAction("focus_window", "0xabc"),
                 snapshot(focused = false),
                 snapshot(focused = true),
             ).message,
+            "Terminal",
         )
     }
 
     @Test fun confirmedFloatingAndResizeDescribeTheAppliedState() {
-        assertEquals(
-            "Floating enabled for Terminal",
+        assertText(
+            Res.string.msg_floating_enabled_for,
             companionActionFeedback(
                 DesktopCompanionAction("floating_window", "0xabc"),
                 snapshot(floating = false),
                 snapshot(floating = true),
             ).message,
+            "Terminal",
         )
-        assertEquals(
-            "Resized Terminal to 880×680",
+        assertText(
+            Res.string.msg_resized_to,
             companionActionFeedback(
                 DesktopCompanionAction("resize_window", "0xabc@bottom_right@880@680"),
                 snapshot(width = 800, height = 600),
                 snapshot(width = 880, height = 680),
             ).message,
+            "Terminal",
+            "880",
+            "680",
         )
     }
 
     @Test fun fullscreenRequiresViewportGeometryAndReportsOnlyAConfirmedToggle() {
         val viewport = DesktopCompanionViewport(0, 0, 1920, 1080)
-        assertEquals(
-            "Fullscreen enabled for Terminal",
+        assertText(
+            Res.string.msg_fullscreen_enabled_for,
             companionActionFeedback(
                 DesktopCompanionAction("fullscreen_window", "0xabc"),
                 snapshot(width = 800, height = 600, viewport = viewport),
                 snapshot(width = 1920, height = 1080, viewport = viewport),
             ).message,
+            "Terminal",
         )
-        assertEquals(
-            "Desktop accepted action",
+        assertText(
+            Res.string.msg_desktop_accepted_action,
             companionActionFeedback(
                 DesktopCompanionAction("fullscreen_window", "0xabc"),
                 snapshot(width = 800, height = 600),
@@ -187,16 +209,16 @@ class CompanionActionFeedbackTest {
         val targetBefore = DesktopCompanionWindow("0xdef", "Browser", "firefox", 1, false, 800, 0, 800, 600)
         val sourceAfter = sourceBefore.copy(x = 800)
         val targetAfter = targetBefore.copy(x = 0)
-        assertEquals(
-            "Reordered windows",
+        assertText(
+            Res.string.msg_reordered_windows,
             companionActionFeedback(
                 DesktopCompanionAction("reorder_window", "0xabc@0xdef@before"),
                 snapshot(windows = listOf(sourceBefore, targetBefore)),
                 snapshot(windows = listOf(sourceAfter, targetAfter)),
             ).message,
         )
-        assertEquals(
-            "Desktop accepted action",
+        assertText(
+            Res.string.msg_desktop_accepted_action,
             companionActionFeedback(
                 DesktopCompanionAction("reorder_window", "0xabc@0xdef@before"),
                 snapshot(windows = listOf(sourceBefore, targetBefore)),
@@ -206,16 +228,17 @@ class CompanionActionFeedbackTest {
     }
 
     @Test fun operationFeedbackRequiresAHostReportedOperationState() {
-        assertEquals(
-            "Launch app started",
+        assertText(
+            Res.string.msg_started,
             companionActionFeedback(
                 DesktopCompanionAction("menu_action", "apps.terminal"),
                 snapshot(),
                 snapshot(operation = DesktopCompanionOperation("Launch app", "running")),
             ).message,
+            "Launch app",
         )
-        assertEquals(
-            "Desktop accepted action",
+        assertText(
+            Res.string.msg_desktop_accepted_action,
             companionActionFeedback(
                 DesktopCompanionAction("menu_action", "apps.terminal"),
                 snapshot(),

@@ -25,6 +25,7 @@ import com.lumina.ui.components.LuminaDialogFrame
 import com.lumina.ui.components.OmarchyOutlinedButton
 import com.lumina.ui.components.home.OmarchyHomeIcons
 import com.lumina.ui.res.*
+import com.lumina.ui.text.asString
 import com.lumina.ui.text.fill
 import com.lumina.ui.viewmodel.SessionConnectionState
 import com.lumina.ui.viewmodel.SessionInputState
@@ -58,7 +59,7 @@ internal fun SessionFileTransferTray(
         return
     }
     val latest = transfers.fileTransfers.lastOrNull { !it.state.isTerminal } ?: transfers.fileTransfers.last()
-    val status = formatFileTransferProgress(latest)
+    val status = formatFileTransferProgress(latest).asString()
     OmarchyOutlinedButton(
         onClick = { onExpandedChange(true) },
         modifier = modifier.widthIn(max = 320.dp).fillMaxWidth().heightIn(min = 56.dp)

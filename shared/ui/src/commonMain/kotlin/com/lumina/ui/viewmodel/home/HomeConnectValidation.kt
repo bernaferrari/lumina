@@ -2,6 +2,12 @@ package com.lumina.ui.viewmodel.home
 
 import com.lumina.connectivity.util.parseProtocolComputerAddress
 import com.lumina.domain.model.LuminaConfig
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.msg_add_a_connection_server_in_settings_2
+import com.lumina.ui.res.msg_ready_start_sharing_then_send_a
+import com.lumina.ui.res.msg_start_sharing_this_computer_then_copy
+import com.lumina.ui.text.UiText
+import com.lumina.ui.text.uiText
 
 /**
  * Pure connect / relay validation + onboarding rules.
@@ -117,18 +123,18 @@ object HomeConnectValidation {
             relayUrl.isEmpty() ->
                 RelayOnboardingStatus(
                     ready = false,
-                    message = "Add a connection server in Settings › Connections to reach computers away from home.",
+                    message = uiText(Res.string.msg_add_a_connection_server_in_settings_2),
                 )
             deviceId.isEmpty() ->
                 RelayOnboardingStatus(
                     ready = false,
-                    message = "Start sharing this computer, then copy a private invitation for the other device.",
+                    message = uiText(Res.string.msg_start_sharing_this_computer_then_copy),
                 )
             else ->
                 RelayOnboardingStatus(
                     ready = true,
                     message =
-                    "Ready. Start sharing, then send a private invitation to let someone in.",
+                    uiText(Res.string.msg_ready_start_sharing_then_send_a),
                     deviceId = deviceId,
                     relayUrl = relayUrl,
                 )
@@ -138,5 +144,5 @@ object HomeConnectValidation {
     /** True when a packaged/default relay URL is already present (one less setup step). */
     fun hasDefaultRelayConfigured(config: LuminaConfig): Boolean = !config.connectivity.relayUrl.isNullOrBlank()
 
-    data class RelayOnboardingStatus(val ready: Boolean, val message: String, val deviceId: String? = null, val relayUrl: String? = null)
+    data class RelayOnboardingStatus(val ready: Boolean, val message: UiText, val deviceId: String? = null, val relayUrl: String? = null)
 }

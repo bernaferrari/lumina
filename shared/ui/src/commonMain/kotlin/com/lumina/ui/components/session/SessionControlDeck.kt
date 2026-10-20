@@ -43,6 +43,7 @@ import com.lumina.ui.platform.NativeVideoOverlay
 import com.lumina.ui.platform.prefersOnScreenKeyboard
 import com.lumina.ui.platform.reducedMotionRequested
 import com.lumina.ui.res.*
+import com.lumina.ui.text.UiText
 import org.jetbrains.compose.resources.stringResource
 
 /** A touch-sized companion to Omarchy's framed windows and command menu. */
@@ -82,11 +83,11 @@ internal fun SessionControlDeck(
     onSessionInput: (List<SunshineInputEvent>) -> Unit = {},
     /** Session-owned submitted-text records (N03), keyed by composer target. */
     textSubmissions: Map<String, List<com.lumina.ui.viewmodel.session.SessionTextSubmission>> = emptyMap(),
-    onSubmitText: (target: String, text: String, onDecided: (String?) -> Unit) -> Unit = { _, _, _ -> },
-    onRetryText: (target: String, opId: String, onDecided: (String?) -> Unit) -> Unit = { _, _, _ -> },
+    onSubmitText: (target: String, text: String, onDecided: (UiText?) -> Unit) -> Unit = { _, _, _ -> },
+    onRetryText: (target: String, opId: String, onDecided: (UiText?) -> Unit) -> Unit = { _, _, _ -> },
     onDismissText: (target: String, opId: String) -> Unit = { _, _ -> },
     /** The explicit unbound opt-in for a companion-bound record: send its text to whatever is focused NOW. */
-    onSendToCurrentText: (target: String, opId: String, onDecided: (String?) -> Unit) -> Unit = { _, _, _ -> },
+    onSendToCurrentText: (target: String, opId: String, onDecided: (UiText?) -> Unit) -> Unit = { _, _, _ -> },
     /** ONE consolidated raw-input interruption line (null hides it). */
     inputInterruption: com.lumina.ui.viewmodel.session.LiteralInputInterruption? = null,
     onDismissInputInterruption: () -> Unit = {},

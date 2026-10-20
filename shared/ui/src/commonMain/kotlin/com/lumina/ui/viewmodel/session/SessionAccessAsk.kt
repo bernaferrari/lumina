@@ -5,6 +5,16 @@ import com.lumina.engine.access.PendingComputerAccess
 import com.lumina.engine.access.askComputerAccess
 import com.lumina.engine.access.pairingLink
 import com.lumina.engine.platform.thisDeviceName
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.msg_allowed_but_this_device_couldn_t
+import com.lumina.ui.res.msg_couldn_t_reach
+import com.lumina.ui.res.msg_let_you_in
+import com.lumina.ui.res.msg_no_answer_from
+import com.lumina.ui.res.msg_not_allowed_on
+import com.lumina.ui.res.msg_the_computer
+import com.lumina.ui.text.UiText
+import com.lumina.ui.text.uiText
+import com.lumina.ui.text.verbatim
 import com.lumina.ui.viewmodel.AccessAskUi
 import com.lumina.ui.viewmodel.SessionSideEffect
 import kotlinx.coroutines.CancellationException
@@ -25,7 +35,8 @@ internal class SessionAccessAsk(private val host: SessionHost, private val conne
 
     fun ask() = host.intent {
         val address = accessAddress ?: return@intent
-        val hostName = state.connection.hostDisplayName.ifBlank { "the computer" }
+        val hostName: UiText = state.connection.hostDisplayName.takeIf { it.isNotBlank() }?.let(::verbatim)
+            ?: uiText(Res.string.msg_the_computer)
         reduce {
             state.copy(
                 connection = state.connection.copy(
@@ -41,7 +52,11 @@ internal class SessionAccessAsk(private val host: SessionHost, private val conne
             reduce {
                 state.copy(
                     connection = state.connection.copy(
-                        accessAsk = AccessAskUi(hostName, error = error.message ?: "Couldn’t reach $hostName."),
+                        accessAsk = AccessAskUi(
+                            hostName,
+                            error =
+                            error.message?.let(::verbatim) ?: uiText(Res.string.msg_couldn_t_reach, hostName),
+                        ),
                     ),
                 )
             }
@@ -65,7 +80,10 @@ internal class SessionAccessAsk(private val host: SessionHost, private val conne
                 reduce {
                     state.copy(
                         connection = state.connection.copy(
-                            accessAsk = state.connection.accessAsk?.copy(error = error.message ?: "No answer from $hostName."),
+                            accessAsk = state.connection.accessAsk?.copy(
+                                error =
+                                error.message?.let(::verbatim) ?: uiText(Res.string.msg_no_answer_from, hostName),
+                            ),
                         ),
                     )
                 }
@@ -81,7 +99,7 @@ internal class SessionAccessAsk(private val host: SessionHost, private val conne
                 state.copy(
                     connection = state.connection.copy(
                         accessAsk = state.connection.accessAsk?.copy(
-                            error = answer.message ?: "Not allowed on $hostName.",
+                            error = answer.message?.let(::verbatim) ?: uiText(Res.string.msg_not_allowed_on, hostName),
                             declined = true,
                         ),
                     ),
@@ -101,7 +119,7 @@ internal class SessionAccessAsk(private val host: SessionHost, private val conne
                         ),
                     )
                 }
-                postSideEffect(SessionSideEffect.ShowToast("$hostName let you in"))
+                postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.msg_let_you_in, hostName)))
                 connect(paired.id)
             },
             onFailure = { error ->
@@ -110,7 +128,7 @@ internal class SessionAccessAsk(private val host: SessionHost, private val conne
                         connection = state.connection.copy(
                             accessAsk = state.connection.accessAsk?.copy(
                                 error =
-                                error.message ?: "Allowed, but this device couldn’t save the pairing.",
+                                error.message?.let(::verbatim) ?: uiText(Res.string.msg_allowed_but_this_device_couldn_t),
                             ),
                         ),
                     )

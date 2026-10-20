@@ -41,16 +41,16 @@ class SessionRemoteIo {
             discardUnclaimedStagedTransfer(path)
             return Result.failure(
                 when {
-                    path.isBlank() -> IllegalArgumentException("No file selected")
-                    !permissions.allowsFileTransfer() -> IllegalStateException("File transfer is disabled")
-                    else -> IllegalStateException("Session is not connected")
+                    path.isBlank() -> TransferRefusedException(TransferRefusal.NO_FILE_SELECTED)
+                    !permissions.allowsFileTransfer() -> TransferRefusedException(TransferRefusal.FILE_TRANSFER_DISABLED)
+                    else -> TransferRefusedException(TransferRefusal.NOT_CONNECTED)
                 },
             )
         }
         val generation = engine.sessionGeneration
         return staging.send(engine, path) {
             if (!engine.isConnected || engine.sessionGeneration != generation) {
-                return@send Result.failure(IllegalStateException("Connection interrupted. Reconnect to send the file."))
+                return@send Result.failure(TransferRefusedException(TransferRefusal.CONNECTION_INTERRUPTED))
             }
             if (remoteDirectory != null) {
                 engine.uploadFileToRemote(path, remoteDirectory)
@@ -65,7 +65,7 @@ class SessionRemoteIo {
             return Result.success(
                 RemoteDirectoryListing(
                     currentPath = path,
-                    error = "File transfer is disabled",
+                    error = FinderError.FILE_TRANSFER_DISABLED.code,
                 ),
             )
         }
@@ -74,7 +74,7 @@ class SessionRemoteIo {
                 ?: return Result.success(
                     RemoteDirectoryListing(
                         currentPath = path,
-                        error = "Connect to a computer first",
+                        error = FinderError.NOT_CONNECTED.code,
                     ),
                 )
         return protocolEngine.listRemoteDirectory(path)
@@ -85,9 +85,9 @@ class SessionRemoteIo {
         entry: RemoteFileEntry,
         permissions: SessionPermissions,
     ): Result<FileTransferHandle>? {
-        if (entry.isDirectory) return Result.failure(IllegalArgumentException("Remote entry is a directory"))
-        if (!permissions.allowsFileTransfer()) return Result.failure(IllegalStateException("File transfer is disabled"))
-        val protocolEngine = engine ?: return Result.failure(IllegalStateException("Session is not connected"))
+        if (entry.isDirectory) return Result.failure(TransferRefusedException(TransferRefusal.ENTRY_IS_A_FOLDER))
+        if (!permissions.allowsFileTransfer()) return Result.failure(TransferRefusedException(TransferRefusal.FILE_TRANSFER_DISABLED))
+        val protocolEngine = engine ?: return Result.failure(TransferRefusedException(TransferRefusal.NOT_CONNECTED))
         return protocolEngine.downloadRemoteFile(entry.path)
     }
 
@@ -96,9 +96,9 @@ class SessionRemoteIo {
         entry: RemoteFileEntry,
         permissions: SessionPermissions,
     ): Result<FileTransferHandle> {
-        if (!entry.isDirectory) return Result.failure(IllegalArgumentException("Select a folder"))
-        if (!permissions.allowsFileTransfer()) return Result.failure(IllegalStateException("File transfer is disabled"))
-        val owner = engine?.takeIf { it.isConnected } ?: return Result.failure(IllegalStateException("Session is not connected"))
+        if (!entry.isDirectory) return Result.failure(TransferRefusedException(TransferRefusal.SELECT_A_FOLDER))
+        if (!permissions.allowsFileTransfer()) return Result.failure(TransferRefusedException(TransferRefusal.FILE_TRANSFER_DISABLED))
+        val owner = engine?.takeIf { it.isConnected } ?: return Result.failure(TransferRefusedException(TransferRefusal.NOT_CONNECTED))
         return owner.downloadRemoteFolder(entry.path)
     }
 
@@ -109,9 +109,13 @@ class SessionRemoteIo {
         destination: String,
         permissions: SessionPermissions,
     ): Result<FileTransferHandle> {
-        if (!permissions.allowsFileTransfer()) return Result.failure(IllegalStateException("File transfer is disabled"))
-        if (path.isBlank() || destination.isBlank()) return Result.failure(IllegalArgumentException("Select a folder and destination"))
-        val owner = engine?.takeIf { it.isConnected } ?: return Result.failure(IllegalStateException("Session is not connected"))
+        if (!permissions.allowsFileTransfer()) return Result.failure(TransferRefusedException(TransferRefusal.FILE_TRANSFER_DISABLED))
+        if (path.isBlank() ||
+            destination.isBlank()
+        ) {
+            return Result.failure(TransferRefusedException(TransferRefusal.SELECT_FOLDER_AND_DESTINATION))
+        }
+        val owner = engine?.takeIf { it.isConnected } ?: return Result.failure(TransferRefusedException(TransferRefusal.NOT_CONNECTED))
         return owner.uploadFolderToRemote(path, destination)
     }
 
@@ -165,3 +169,31 @@ class SessionRemoteIo {
         data object ImageStageFailed : ClipboardSendOutcome()
     }
 }
+
+/** Why a local guard refused a transfer before anything reached the computer. */
+enum class TransferRefusal {
+    NO_FILE_SELECTED,
+    FILE_TRANSFER_DISABLED,
+    NOT_CONNECTED,
+    CONNECTION_INTERRUPTED,
+    ENTRY_IS_A_FOLDER,
+    SELECT_A_FOLDER,
+    SELECT_FOLDER_AND_DESTINATION,
+}
+
+/** A transfer the session refused locally; [refusal] says why, the UI owns the wording. */
+class TransferRefusedException(val refusal: TransferRefusal) : IllegalStateException(refusal.name)
+
+/**
+ * Why the remote file browser shows no listing. Stored as [RemoteDirectoryListing.error]
+ * (an engine field) by [code]; the browser maps it back to copy with [finderErrorOf].
+ */
+enum class FinderError(val code: String) {
+    FILE_TRANSFER_DISABLED("finder:file_transfer_disabled"),
+    NOT_CONNECTED("finder:not_connected"),
+    CONNECTION_INTERRUPTED("finder:connection_interrupted"),
+    COULD_NOT_OPEN("finder:could_not_open"),
+}
+
+/** The [FinderError] a listing error code stands for, or null for an unknown code. */
+fun finderErrorOf(code: String?): FinderError? = FinderError.entries.firstOrNull { it.code == code }

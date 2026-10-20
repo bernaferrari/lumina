@@ -4,6 +4,12 @@ import com.lumina.engine.protocol.FileTransferFailure
 import com.lumina.engine.protocol.FileTransferProgress
 import com.lumina.engine.protocol.FileTransferState
 import com.lumina.engine.protocol.TransferDirection
+import com.lumina.ui.res.*
+import com.lumina.ui.res.Res
+import com.lumina.ui.text.UiText
+import com.lumina.ui.text.uiText
+import com.lumina.ui.text.verbatim
+import org.jetbrains.compose.resources.StringResource
 
 internal fun mergeFileTransfers(
     previous: List<FileTransferProgress>,
@@ -46,62 +52,68 @@ internal fun interruptFileTransfers(transfers: List<FileTransferProgress>) = tra
     }
 }
 
-internal fun formatFileTransferProgress(progress: FileTransferProgress): String {
+internal fun formatFileTransferProgress(progress: FileTransferProgress): UiText {
     val folder = progress.itemKind == com.lumina.engine.protocol.TransferItemKind.Folder
-    val item = if (folder) "folder" else "file"
-    val name = progress.fileName.ifBlank { if (folder) "Folder" else "File" }
+    fun pick(file: StringResource, folderVariant: StringResource) = if (folder) folderVariant else file
+    val name: UiText = progress.fileName.takeIf { it.isNotBlank() }?.let(::verbatim)
+        ?: uiText(pick(Res.string.msg_file, Res.string.msg_folder))
     return when (progress.state) {
-        FileTransferState.Pending -> "Preparing $name…"
-        FileTransferState.WaitingForReceiver -> "Finishing $name…"
+        FileTransferState.Pending -> uiText(Res.string.msg_preparing, name)
+        FileTransferState.WaitingForReceiver -> uiText(Res.string.msg_finishing, name)
         FileTransferState.SavingReceivedFile -> if (progress.error == null) {
-            "$name · Finishing download…"
+            uiText(Res.string.msg_finishing_download, name)
         } else {
-            "$name · Couldn’t save. Try saving again."
+            uiText(Res.string.msg_couldn_t_save_try_saving_again, name)
         }
-        FileTransferState.Cancelling -> "Stopping $name…"
+        FileTransferState.Cancelling -> uiText(Res.string.msg_stopping, name)
         FileTransferState.Completed -> if (progress.folderConfirmation ==
             com.lumina.engine.protocol.FolderConfirmation.PublishedUnconfirmed
         ) {
-            "$name · Saved. Check the destination; confirmation failed."
+            uiText(Res.string.msg_saved_check_the_destination_confirmation_failed, name)
         } else {
-            "$name · Complete"
+            uiText(Res.string.msg_complete, name)
         }
-        FileTransferState.Cancelled -> "$name · Cancelled"
-        FileTransferState.Interrupted -> "$name · Interrupted. Select the $item to try again."
-        FileTransferState.Failed -> "$name · ${fileTransferFailureMessage(progress.error, item)}"
+        FileTransferState.Cancelled -> uiText(Res.string.msg_cancelled, name)
+        FileTransferState.Interrupted ->
+            uiText(pick(Res.string.msg_xfer_interrupted_file, Res.string.msg_xfer_interrupted_folder), name)
+        FileTransferState.Failed -> uiText(Res.string.msg_xfer_failed, name, fileTransferFailureMessage(progress.error, folder))
         FileTransferState.Transferring -> {
-            val action = if (progress.direction == TransferDirection.DOWNLOAD) "Receiving" else "Sending"
             val total = progress.totalBytes
             val transferred = progress.bytesTransferred.coerceAtLeast(0)
             // A full byte count still awaits the receiver's explicit completion.
             val amount = if (total > 0) {
                 val percent = (transferred.toDouble() * 100 / total).toInt().coerceIn(0, 100)
-                "$percent% · ${formatBytes(transferred)} of ${formatBytes(total)}"
+                uiText(Res.string.msg_of, percent, formatBytes(transferred), formatBytes(total))
             } else {
                 formatBytes(transferred)
             }
-            "$action $name · $amount"
+            uiText(
+                if (progress.direction == TransferDirection.DOWNLOAD) Res.string.msg_xfer_receiving else Res.string.msg_xfer_sending,
+                name,
+                amount,
+            )
         }
     }
 }
 
-private fun fileTransferFailureMessage(error: FileTransferFailure?, item: String): String = when (error) {
-    FileTransferFailure.PermissionDenied -> "File access denied. Check the computer’s permissions."
-    FileTransferFailure.DestinationUnavailable -> "Folder unavailable. Choose another folder."
-    FileTransferFailure.DestinationExists -> "${item.replaceFirstChar {
-        it.uppercase()
-    }} already exists. Rename it or choose another folder."
-    FileTransferFailure.SourceReadFailed -> "Couldn’t read this $item. Select it again."
-    FileTransferFailure.WriteFailed -> "Couldn’t save the $item. Check free space and folder access."
-    FileTransferFailure.Incomplete -> "Transfer interrupted. Select the $item to try again."
-    FileTransferFailure.PeerUpdateRequired -> "Update Lumina on the other computer to transfer files."
-    FileTransferFailure.Disconnected -> "Connection interrupted. Reconnect and select the $item again."
-    FileTransferFailure.TimedOut -> "Transfer timed out. Select the $item to try again."
-    FileTransferFailure.InvalidResponse, null -> "Couldn’t transfer this $item. Try again."
+private fun fileTransferFailureMessage(error: FileTransferFailure?, folder: Boolean): UiText {
+    fun pick(file: StringResource, folderVariant: StringResource) = uiText(if (folder) folderVariant else file)
+    return when (error) {
+        FileTransferFailure.PermissionDenied -> uiText(Res.string.msg_file_access_denied_check_the_computer)
+        FileTransferFailure.DestinationUnavailable -> uiText(Res.string.msg_folder_unavailable_choose_another_folder)
+        FileTransferFailure.DestinationExists -> pick(Res.string.msg_xfer_exists_file, Res.string.msg_xfer_exists_folder)
+        FileTransferFailure.SourceReadFailed -> pick(Res.string.msg_xfer_read_failed_file, Res.string.msg_xfer_read_failed_folder)
+        FileTransferFailure.WriteFailed -> pick(Res.string.msg_xfer_write_failed_file, Res.string.msg_xfer_write_failed_folder)
+        FileTransferFailure.Incomplete -> pick(Res.string.msg_xfer_incomplete_file, Res.string.msg_xfer_incomplete_folder)
+        FileTransferFailure.PeerUpdateRequired -> uiText(Res.string.msg_update_lumina_on_the_other_computer)
+        FileTransferFailure.Disconnected -> pick(Res.string.msg_xfer_disconnected_file, Res.string.msg_xfer_disconnected_folder)
+        FileTransferFailure.TimedOut -> pick(Res.string.msg_xfer_timed_out_file, Res.string.msg_xfer_timed_out_folder)
+        FileTransferFailure.InvalidResponse, null -> pick(Res.string.msg_xfer_invalid_file, Res.string.msg_xfer_invalid_folder)
+    }
 }
 
-private fun formatBytes(bytes: Long): String = when {
-    bytes >= 1_000_000 -> "${bytes / 1_000_000} MB"
-    bytes >= 1_000 -> "${bytes / 1_000} KB"
-    else -> "$bytes B"
+private fun formatBytes(bytes: Long): UiText = when {
+    bytes >= 1_000_000 -> uiText(Res.string.msg_mb, bytes / 1_000_000)
+    bytes >= 1_000 -> uiText(Res.string.msg_kb, bytes / 1_000)
+    else -> uiText(Res.string.msg_bytes, bytes)
 }

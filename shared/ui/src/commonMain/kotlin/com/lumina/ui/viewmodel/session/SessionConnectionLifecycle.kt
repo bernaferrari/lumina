@@ -6,9 +6,19 @@ import com.lumina.engine.protocol.ConnectionEvent
 import com.lumina.engine.protocol.ProtocolEngine
 import com.lumina.eventlog.InteractionLogger
 import com.lumina.ui.preview.HostPreviewStore
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.msg_connection_interrupted_check_your_connection_and
+import com.lumina.ui.res.msg_couldn_t_reconnect_after_tries
+import com.lumina.ui.res.msg_couldn_t_reconnect_after_tries_tap_retry
+import com.lumina.ui.res.msg_session_exported_to
+import com.lumina.ui.res.msg_session_saved_to
+import com.lumina.ui.text.UiText
+import com.lumina.ui.text.uiText
+import com.lumina.ui.viewmodel.ConnectionErrorMessages
 import com.lumina.ui.viewmodel.SessionEngineObserver
 import com.lumina.ui.viewmodel.SessionSideEffect
 import com.lumina.ui.viewmodel.classifyConnectionError
+import com.lumina.ui.viewmodel.connectionErrorText
 import com.lumina.ui.viewmodel.interruptFileTransfers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -92,14 +102,14 @@ internal class SessionConnectionLifecycle(
                     state.copy(
                         connection = state.connection.copy(
                             connectionStatus = ConnectionStatus.RECONNECTING,
-                            errorMessage = "Connection interrupted. Check your connection and try again.",
+                            errorMessage = uiText(Res.string.msg_connection_interrupted_check_your_connection_and),
                         ),
                         transfers = state.transfers.copy(
                             fileTransfers = interruptFileTransfers(state.transfers.fileTransfers),
                         ),
                     )
                 }
-                scheduleAutoReconnect("Connection interrupted")
+                scheduleAutoReconnect(ConnectionErrorMessages.INTERRUPTED)
             }
 
             is ConnectionEvent.Reconnecting -> host.intent {
@@ -144,14 +154,14 @@ internal class SessionConnectionLifecycle(
                     state.copy(
                         connection = state.connection.copy(
                             connectionStatus = ConnectionStatus.ERROR,
-                            errorMessage = message,
+                            errorMessage = connectionErrorText(message),
                         ),
                         transfers = state.transfers.copy(
                             fileTransfers = interruptFileTransfers(state.transfers.fileTransfers),
                         ),
                     )
                 }
-                postSideEffect(SessionSideEffect.ShowToast(message))
+                postSideEffect(SessionSideEffect.ShowToast(connectionErrorText(message)))
             }
         }
     }
@@ -195,7 +205,7 @@ internal class SessionConnectionLifecycle(
                                     state.copy(
                                         connection = state.connection.copy(
                                             connectionStatus = ConnectionStatus.ERROR,
-                                            errorMessage = state.connection.errorMessage ?: message,
+                                            errorMessage = state.connection.errorMessage ?: connectionErrorText(message),
                                         ),
                                     )
                                 }
@@ -216,7 +226,10 @@ internal class SessionConnectionLifecycle(
                             }
                             postSideEffect(
                                 SessionSideEffect.ShowToast(
-                                    "Couldn’t reconnect after ${SessionLifecyclePolicy.MAX_AUTO_RECONNECT_ATTEMPTS} tries",
+                                    uiText(
+                                        Res.string.msg_couldn_t_reconnect_after_tries,
+                                        SessionLifecyclePolicy.MAX_AUTO_RECONNECT_ATTEMPTS,
+                                    ),
                                 ),
                             )
                         }
@@ -240,8 +253,8 @@ internal class SessionConnectionLifecycle(
             }
     }
 
-    private fun exhaustedReconnectMessage(): String = "Couldn’t reconnect after " +
-        "${SessionLifecyclePolicy.MAX_AUTO_RECONNECT_ATTEMPTS} tries. Tap Retry."
+    private fun exhaustedReconnectMessage(): UiText =
+        uiText(Res.string.msg_couldn_t_reconnect_after_tries_tap_retry, SessionLifecyclePolicy.MAX_AUTO_RECONNECT_ATTEMPTS)
 
     /** Runs inside an intent — single-writer alongside the other connection intents. */
     private suspend fun SessionSyntax.beginAutoReconnectAttempt(attempt: Int, delayMs: Long, generation: Long) {
@@ -278,7 +291,8 @@ internal class SessionConnectionLifecycle(
         if (SessionLifecyclePolicy.autoReconnectDecision(
                 attemptIndex = attempt,
                 config = attempts.lastAutoReconnectConfig ?: return@intent,
-                message = attempts.lastAutoReconnectMessage ?: state.connection.errorMessage.orEmpty(),
+                // The chain always records the failure that armed it; the published copy is UI text, not policy input.
+                message = attempts.lastAutoReconnectMessage.orEmpty(),
                 currentStatus = state.connection.connectionStatus,
             ) == AutoReconnectDecision.SKIP
         ) {
@@ -322,7 +336,7 @@ internal class SessionConnectionLifecycle(
             runtime.teardownScope.launch {
                 val saved = runCatching { sessionMedia.exportRecording(capture) }.getOrNull()
                 val path = saved?.exportedPath ?: saved?.path
-                if (path != null) host.intent { postSideEffect(SessionSideEffect.ShowToast("Session saved to $path")) }
+                if (path != null) host.intent { postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.msg_session_saved_to, path))) }
             }
         }
     }
@@ -451,9 +465,9 @@ internal class SessionConnectionLifecycle(
                     val exported = stop?.exportedPath
                     val saved = stop?.path
                     if (exported != null) {
-                        host.intent { postSideEffect(SessionSideEffect.ShowToast("Session exported to $exported")) }
+                        host.intent { postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.msg_session_exported_to, exported))) }
                     } else if (saved != null) {
-                        host.intent { postSideEffect(SessionSideEffect.ShowToast("Session saved to $saved")) }
+                        host.intent { postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.msg_session_saved_to, saved))) }
                     }
                 }
             }

@@ -3,6 +3,15 @@ package com.lumina.ui.viewmodel.session
 import com.lumina.engine.protocol.DesktopCompanionAction
 import com.lumina.engine.protocol.DesktopCompanionStreamPerformance
 import com.lumina.engine.protocol.ProtocolEngine
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.msg_control_of_this_computer_is_unavailable
+import com.lumina.ui.res.msg_cpu
+import com.lumina.ui.res.msg_gpu
+import com.lumina.ui.res.msg_performance_comparison_requires_control_of_this
+import com.lumina.ui.res.msg_stream_settings_changed_start_a_new
+import com.lumina.ui.res.msg_the_connection_changed_start_a_new
+import com.lumina.ui.res.msg_this_computer_does_not_support_encoding
+import com.lumina.ui.text.uiText
 import kotlinx.coroutines.delay
 
 /** Keeps one comparison bound to one authenticated engine, including its final restore. */
@@ -12,23 +21,23 @@ internal class NativeStreamPerformanceBackend(private val engine: () -> Protocol
     private var selectedGeneration = 0L
 
     override suspend fun capabilities(): StreamPerformanceCapabilities {
-        check(inputAllowed()) { "Performance comparison requires control of this computer." }
+        check(inputAllowed()) { uiText(Res.string.msg_performance_comparison_requires_control_of_this) }
         selectedEngine = engine() ?: error("Connect to a computer first.")
         selectedGeneration = selectedEngine!!.sessionGeneration
         val performance = performance()
         return StreamPerformanceCapabilities(
             performance.config(),
             performance.modes.distinct().filter { it == "cpu" || it == "gpu" }
-                .map { StreamPerformanceMode(it, if (it == "cpu") "CPU" else "GPU") },
+                .map { StreamPerformanceMode(it, if (it == "cpu") uiText(Res.string.msg_cpu) else uiText(Res.string.msg_gpu)) },
         )
     }
 
     override suspend fun configure(config: StreamPerformanceConfig): Long {
-        check(inputAllowed()) { "Control of this computer is unavailable." }
+        check(inputAllowed()) { uiText(Res.string.msg_control_of_this_computer_is_unavailable) }
         val active = currentEngine()
         val before = performance()
-        check(config.mode in before.modes) { "This computer does not support ${config.mode.uppercase()} encoding." }
-        check(before.config().copy(mode = config.mode) == config) { "Stream settings changed. Start a new comparison." }
+        check(config.mode in before.modes) { uiText(Res.string.msg_this_computer_does_not_support_encoding, config.mode.uppercase()) }
+        check(before.config().copy(mode = config.mode) == config) { uiText(Res.string.msg_stream_settings_changed_start_a_new) }
         val requested = active.invokeDesktopAction(DesktopCompanionAction("encoder_mode", config.mode)).getOrThrow()
             .streamPerformance ?: error("The computer did not report encoder status.")
         var current = requested
@@ -57,7 +66,7 @@ internal class NativeStreamPerformanceBackend(private val engine: () -> Protocol
     }
 
     override suspend fun beginActivity() {
-        check(inputAllowed()) { "Performance comparison requires control of this computer." }
+        check(inputAllowed()) { uiText(Res.string.msg_performance_comparison_requires_control_of_this) }
         currentEngine().invokeDesktopAction(DesktopCompanionAction("performance_activity", "start")).getOrThrow()
     }
 
@@ -67,8 +76,8 @@ internal class NativeStreamPerformanceBackend(private val engine: () -> Protocol
 
     private fun currentEngine(): ProtocolEngine {
         val active = selectedEngine ?: error("Comparison has not started.")
-        check(engine() === active) { "The connection changed. Start a new comparison." }
-        check(active.sessionGeneration == selectedGeneration) { "The connection changed. Start a new comparison." }
+        check(engine() === active) { uiText(Res.string.msg_the_connection_changed_start_a_new) }
+        check(active.sessionGeneration == selectedGeneration) { uiText(Res.string.msg_the_connection_changed_start_a_new) }
         return active
     }
 

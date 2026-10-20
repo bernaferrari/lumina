@@ -11,4 +11,6 @@
     <string name="home_sunshine">Sunshine</string>
     <string name="home_vnc">VNC</string>
     <string name="home_rdp">RDP</string>
+    <string name="home_value_pair">%1$s · %2$s</string>
+    <string name="home_device_kind">Device</string>
 </resources>

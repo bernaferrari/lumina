@@ -5,6 +5,12 @@ import com.lumina.domain.model.TransportType
 import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.engine.rust.ConnectionFailureKind
 import com.lumina.engine.rust.RustBridgeErrorMapping
+import com.lumina.ui.res.*
+import com.lumina.ui.res.Res
+import com.lumina.ui.text.UiText
+import com.lumina.ui.text.uiText
+import com.lumina.ui.text.verbatim
+import org.jetbrains.compose.resources.StringResource
 
 /**
  * User-friendly connection-failure copy. Classification itself lives in the engine's
@@ -29,7 +35,7 @@ internal fun classifyConnectionError(error: Throwable, transport: TransportType?
         ConnectionFailureKind.Refused -> ConnectionErrorMessages.CONNECTION_REFUSED
         ConnectionFailureKind.HostNotFound -> ConnectionErrorMessages.HOST_NOT_FOUND
         is ConnectionFailureKind.Negotiation -> (error as? com.lumina.engine.rust.FfiException)?.message
-            ?.takeIf(String::isNotBlank) ?: "Video settings are incompatible. Update the host and try again."
+            ?.takeIf(String::isNotBlank) ?: ConnectionErrorMessages.NEGOTIATION
         // Unsupported certificates, unreachable routes and generic transport blips
         // have no dedicated copy — they read as a plain "couldn't connect".
         ConnectionFailureKind.Unsupported,
@@ -58,6 +64,10 @@ internal object ConnectionErrorMessages {
     const val NETWORK_TIMEOUT = "Network timeout — check your internet connection"
     const val RELAY_ERROR = "Couldn’t reach the connection server. It may be down; try again in a moment."
     const val GENERIC = "Couldn’t connect. Check that the other device is online."
+    const val NEGOTIATION = "Video settings are incompatible. Update the host and try again."
+    const val FINGERPRINT_MISMATCH = "Host certificate fingerprint mismatch."
+    const val INTERRUPTED = "Connection interrupted"
+    const val INTERRUPTED_CHECK = "Connection interrupted. Check your connection and try again."
 }
 
 /**
@@ -118,3 +128,32 @@ internal fun nextSunshineVideoEnabled(
 internal const val NOT_PAIRED_MESSAGE =
     "This computer hasn’t paired with this device yet. On it, click Lumina in the bar, turn sharing on, " +
         "and scan the code with your phone’s camera. You only do this once."
+
+/** Lumina's wording for the connection failures [classifyConnectionError] and the session report. */
+private val connectionErrorTexts: Map<String, StringResource> by lazy {
+    mapOf(
+        ConnectionErrorMessages.APP_UPDATE_REQUIRED to Res.string.msg_conn_app_update_required,
+        ConnectionErrorMessages.HOST_NOT_FOUND to Res.string.msg_conn_host_not_found,
+        ConnectionErrorMessages.CONNECTION_REFUSED to Res.string.msg_conn_refused,
+        ConnectionErrorMessages.AUTH_FAILED to Res.string.msg_conn_auth_failed,
+        ConnectionErrorMessages.PAIRING_REQUIRED to Res.string.msg_conn_pairing_required,
+        ConnectionErrorMessages.NETWORK_TIMEOUT to Res.string.msg_conn_network_timeout,
+        ConnectionErrorMessages.RELAY_ERROR to Res.string.msg_conn_relay_error,
+        ConnectionErrorMessages.GENERIC to Res.string.msg_conn_generic,
+        ConnectionErrorMessages.NEGOTIATION to Res.string.msg_conn_negotiation,
+        ConnectionErrorMessages.FINGERPRINT_MISMATCH to Res.string.msg_conn_fingerprint_mismatch,
+        ConnectionErrorMessages.INTERRUPTED to Res.string.msg_conn_interrupted,
+        ConnectionErrorMessages.INTERRUPTED_CHECK to Res.string.msg_conn_interrupted_check,
+        NOT_PAIRED_MESSAGE to Res.string.msg_conn_not_paired,
+    )
+}
+
+/**
+ * The UI-boundary mapping for a connection failure: Lumina's own messages become
+ * their string resource; anything else is detail the engine or route resolver
+ * produced about this specific failure, shown as it came.
+ */
+internal fun connectionErrorText(message: String): UiText = connectionErrorTexts[message]?.let { uiText(it) } ?: verbatim(message)
+
+/** What the connect dialog shows for a Lumina computer that hasn't paired with this device. */
+internal val NOT_PAIRED_TEXT: UiText get() = connectionErrorText(NOT_PAIRED_MESSAGE)

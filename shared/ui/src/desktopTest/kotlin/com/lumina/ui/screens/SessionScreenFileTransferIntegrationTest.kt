@@ -72,6 +72,7 @@ import com.lumina.ui.platform.ReceivedFileExportOutcome
 import com.lumina.ui.platform.ReceivedFilesHistory
 import com.lumina.ui.platform.exportReceivedFileSnapshot
 import com.lumina.ui.preview.HostPreviewStore
+import com.lumina.ui.text.verbatim
 import com.lumina.ui.theme.LuminaTheme
 import com.lumina.ui.viewmodel.SessionUiState
 import com.lumina.ui.viewmodel.SessionViewModel
@@ -210,7 +211,7 @@ class SessionScreenFileTransferIntegrationTest {
                     it.copy(
                         connection = it.connection.copy(
                             connectionStatus = status,
-                            errorMessage = "Connection interrupted",
+                            errorMessage = verbatim("Connection interrupted"),
                         ),
                         input = it.input.copy(
                             permissions = SessionPermissions(canFileTransfer = false),
@@ -255,7 +256,7 @@ class SessionScreenFileTransferIntegrationTest {
                     it.copy(
                         connection = it.connection.copy(
                             connectionStatus = status,
-                            errorMessage = "Connection interrupted",
+                            errorMessage = verbatim("Connection interrupted"),
                         ),
                         input = it.input.copy(
                             permissions = SessionPermissions(canFileTransfer = false),

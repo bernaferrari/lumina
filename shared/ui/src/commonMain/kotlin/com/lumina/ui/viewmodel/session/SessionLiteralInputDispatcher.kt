@@ -4,6 +4,14 @@ import com.lumina.engine.protocol.ProtocolEngine
 import com.lumina.engine.sunshine.InputAdmission
 import com.lumina.engine.sunshine.SunshineInputDelivery
 import com.lumina.engine.sunshine.SunshineInputEvent
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.msg_input_is_not_allowed_right_now
+import com.lumina.ui.res.msg_the_input_could_not_be_delivered
+import com.lumina.ui.res.msg_the_input_was_admitted_but_never
+import com.lumina.ui.res.msg_the_session_connection_is_unavailable
+import com.lumina.ui.text.UiText
+import com.lumina.ui.text.uiText
+import com.lumina.ui.text.verbatim
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -42,17 +50,17 @@ internal sealed interface LiteralInputDispatch {
      * the batch may already be applied, so a retry could duplicate it. Print
      * the ambiguity and leave the retry decision explicit.
      */
-    data class PartialSend(val route: LiteralInputRoute, val delivered: Int, val reason: String) : LiteralInputDispatch
+    data class PartialSend(val route: LiteralInputRoute, val delivered: Int, val reason: UiText) : LiteralInputDispatch
 
     /** Nothing was sent; [reason] explains the route loss or transport error. */
-    data class Failed(val reason: String) : LiteralInputDispatch
+    data class Failed(val reason: UiText) : LiteralInputDispatch
 }
 
 /** Route-loss reason shared by every literal dispatch caller. */
-internal const val NO_LITERAL_INPUT_ROUTE_REASON = "The session connection is unavailable."
+internal val NO_LITERAL_INPUT_ROUTE_REASON: UiText = uiText(Res.string.msg_the_session_connection_is_unavailable)
 
 /** Permission-gate refusal reason: the viewer lost input rights while the batch was queued behind another. */
-internal const val NO_LITERAL_INPUT_PERMISSION_REASON = "Input is not allowed in this session right now."
+internal val NO_LITERAL_INPUT_PERMISSION_REASON: UiText = uiText(Res.string.msg_input_is_not_allowed_right_now)
 
 /**
  * The session-owned literal input dispatcher: ONE entry for every literal
@@ -206,17 +214,21 @@ internal class SessionLiteralInputDispatcher(
                     is SunshineInputDelivery.PartiallyDelivered -> {
                         ledger.commit(plan, deliveredOriginalCount(plan, delivery.delivered))
                         if (delivery.delivered == 0) {
-                            LiteralInputDispatch.Failed(delivery.reason)
+                            LiteralInputDispatch.Failed(verbatim(delivery.reason))
                         } else {
-                            LiteralInputDispatch.PartialSend(LiteralInputRoute.SUNSHINE_STREAM, delivery.delivered, delivery.reason)
+                            LiteralInputDispatch.PartialSend(
+                                LiteralInputRoute.SUNSHINE_STREAM,
+                                delivery.delivered,
+                                verbatim(delivery.reason),
+                            )
                         }
                     }
 
                     is SunshineInputDelivery.NotAdmitted -> LiteralInputDispatch.Failed(
                         when (val admission = delivery.admission) {
-                            is InputAdmission.Accepted -> "The input was admitted but never delivered."
-                            is InputAdmission.Rejected -> admission.reason
-                            is InputAdmission.SessionFailed -> admission.reason
+                            is InputAdmission.Accepted -> uiText(Res.string.msg_the_input_was_admitted_but_never)
+                            is InputAdmission.Rejected -> verbatim(admission.reason)
+                            is InputAdmission.SessionFailed -> verbatim(admission.reason)
                         },
                     )
                 }
@@ -242,12 +254,14 @@ internal class SessionLiteralInputDispatcher(
                 ledger.commit(plan, deliveredOriginalCount(plan, deliveredOriginal))
                 failure?.let { error ->
                     if (deliveredOriginal == 0) {
-                        LiteralInputDispatch.Failed(error.message ?: "The input could not be delivered.")
+                        LiteralInputDispatch.Failed(
+                            error.message?.let(::verbatim) ?: uiText(Res.string.msg_the_input_could_not_be_delivered),
+                        )
                     } else {
                         LiteralInputDispatch.PartialSend(
                             LiteralInputRoute.SESSION_CONNECTION,
                             deliveredOriginal,
-                            error.message ?: "The input could not be delivered.",
+                            error.message?.let(::verbatim) ?: uiText(Res.string.msg_the_input_could_not_be_delivered),
                         )
                     }
                 } ?: LiteralInputDispatch.Sent(LiteralInputRoute.SESSION_CONNECTION)

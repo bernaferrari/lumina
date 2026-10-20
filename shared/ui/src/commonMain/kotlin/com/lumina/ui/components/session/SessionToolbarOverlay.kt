@@ -62,6 +62,7 @@ import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.components.sessionStatusHint
 import com.lumina.ui.platform.prefersOnScreenKeyboard
 import com.lumina.ui.res.*
+import com.lumina.ui.text.asString
 import com.lumina.ui.theme.LuminaExpressiveMotion
 import com.lumina.ui.viewmodel.SessionConnectionState
 import com.lumina.ui.viewmodel.SessionInputState
@@ -517,7 +518,7 @@ internal fun SessionFileTransfers(
             Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        formatFileTransferProgress(transfer),
+                        formatFileTransferProgress(transfer).asString(),
                         modifier = Modifier.weight(1f),
                         style = MaterialTheme.typography.bodySmall,
                         maxLines = 3,

@@ -47,6 +47,7 @@ import com.lumina.ui.components.settings.SettingsTrustedDevicesPage
 import com.lumina.ui.platform.TrackInteractionSurface
 import com.lumina.ui.res.*
 import com.lumina.ui.security.SetPinDialog
+import com.lumina.ui.text.asString
 import com.lumina.ui.viewmodel.HomeViewModel
 import com.lumina.ui.viewmodel.home.HomeConnectValidation
 import org.jetbrains.compose.resources.stringResource
@@ -197,7 +198,7 @@ internal fun SettingsBody(
             SettingsPage.Network -> SettingsNetworkPage(
                 settings = settings,
                 savedRelayUrl = state.settings.relayUrl,
-                relayError = state.relayError,
+                relayError = state.relayError?.asString(),
                 onRelayUrlChanged = { relayUrlDraft = it },
                 onRelayUrlApplied = {
                     val normalized = HomeConnectValidation.normalizeRelayUrl(relayUrlDraft)

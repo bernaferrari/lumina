@@ -30,7 +30,9 @@ import androidx.compose.ui.unit.dp
 import com.lumina.engine.protocol.RemoteDirectoryListing
 import com.lumina.engine.protocol.RemoteFileEntry
 import com.lumina.ui.res.*
+import com.lumina.ui.text.asString
 import com.lumina.ui.text.fill
+import com.lumina.ui.viewmodel.session.finderErrorText
 import org.jetbrains.compose.resources.stringResource
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
@@ -140,7 +142,7 @@ fun LuminaRemoteFinderSheet(
                 }
                 listing?.error != null -> {
                     LuminaErrorCard(
-                        message = listing.error ?: l10nCouldnTOpenFolder,
+                        message = listing.error?.let { finderErrorText(it).asString() } ?: l10nCouldnTOpenFolder,
                         title = stringResource(Res.string.ui_couldn_t_open_folder_b9332a),
                         supportingText = null,
                         retryEnabled = !loading,

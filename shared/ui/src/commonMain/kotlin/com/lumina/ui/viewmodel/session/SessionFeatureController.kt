@@ -8,6 +8,34 @@ import com.lumina.engine.protocol.PowerAction
 import com.lumina.engine.protocol.ProtocolEngine
 import com.lumina.eventlog.InteractionLogger
 import com.lumina.ui.platform.saveScreenshotPng
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.msg_computer_audio_is_unavailable_try_again
+import com.lumina.ui.res.msg_couldn_t_capture_screenshot
+import com.lumina.ui.res.msg_couldn_t_change_scroll_direction_try
+import com.lumina.ui.res.msg_couldn_t_save_recording_try_again
+import com.lumina.ui.res.msg_couldn_t_start_recording_try_again
+import com.lumina.ui.res.msg_couldn_t_switch_sides_try_again
+import com.lumina.ui.res.msg_drawing_could_not_be_shared_try
+import com.lumina.ui.res.msg_locking_remote_screen
+import com.lumina.ui.res.msg_logging_off_remote_session
+import com.lumina.ui.res.msg_rebooting_remote_host
+import com.lumina.ui.res.msg_recording_couldn_t_be_saved_check
+import com.lumina.ui.res.msg_saved_screenshot_to
+import com.lumina.ui.res.msg_saved_to
+import com.lumina.ui.res.msg_screenshot_copied
+import com.lumina.ui.res.msg_session_transfer_requested
+import com.lumina.ui.res.msg_shutting_down_remote_host
+import com.lumina.ui.res.msg_the_other_computer_refused_that_power
+import com.lumina.ui.res.msg_together_mode_isn_t_available_for
+import com.lumina.ui.res.msg_together_mode_off
+import com.lumina.ui.res.msg_together_mode_on
+import com.lumina.ui.res.msg_transfer_failed
+import com.lumina.ui.res.msg_vpn_failed_needs_admin_root_privileges
+import com.lumina.ui.res.msg_vpn_tunnel_started
+import com.lumina.ui.res.msg_vpn_tunnel_stopped
+import com.lumina.ui.res.msg_watch_only_your_touches_won_t
+import com.lumina.ui.text.uiText
+import com.lumina.ui.text.verbatim
 import com.lumina.ui.viewmodel.SessionSideEffect
 import com.lumina.ui.viewmodel.SessionUiState
 import kotlinx.coroutines.CancellationException
@@ -39,7 +67,7 @@ class SessionFeatureController(
     fun toggleCollaboration() = host.intent {
         if (state.connection.browserScreenViewOnly) return@intent
         if (!state.media.collaborationSupported) {
-            postSideEffect(SessionSideEffect.ShowToast("Together mode isn’t available for this session"))
+            postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.msg_together_mode_isn_t_available_for)))
             return@intent
         }
         val enabled = !state.media.collaborationEnabled
@@ -63,7 +91,7 @@ class SessionFeatureController(
                 ),
             )
         }
-        val message = if (enabled) "Together mode on" else "Together mode off"
+        val message = if (enabled) uiText(Res.string.msg_together_mode_on) else uiText(Res.string.msg_together_mode_off)
         postSideEffect(SessionSideEffect.ShowToast(message))
     }
 
@@ -98,7 +126,11 @@ class SessionFeatureController(
                         ),
                     )
                 }
-                postSideEffect(SessionSideEffect.ShowToast(error.message ?: "Computer audio is unavailable. Try again."))
+                postSideEffect(
+                    SessionSideEffect.ShowToast(
+                        error.message?.let(::verbatim) ?: uiText(Res.string.msg_computer_audio_is_unavailable_try_again),
+                    ),
+                )
             }
         }
     }
@@ -130,7 +162,13 @@ class SessionFeatureController(
         val path = stopped?.exportedPath ?: stopped?.path
         postSideEffect(
             SessionSideEffect.ShowToast(
-                if (path != null) "${interruption.reason} Saved to $path" else "Recording couldn’t be saved. Check available storage.",
+                if (path !=
+                    null
+                ) {
+                    uiText(Res.string.msg_saved_to, interruption.reason, path)
+                } else {
+                    uiText(Res.string.msg_recording_couldn_t_be_saved_check)
+                },
             ),
         )
     }
@@ -186,7 +224,15 @@ class SessionFeatureController(
                 )
             }
             postSideEffect(
-                SessionSideEffect.ShowToast(if (enabled) "Couldn’t start recording. Try again." else "Couldn’t save recording. Try again."),
+                SessionSideEffect.ShowToast(
+                    if (enabled) {
+                        uiText(
+                            Res.string.msg_couldn_t_start_recording_try_again,
+                        )
+                    } else {
+                        uiText(Res.string.msg_couldn_t_save_recording_try_again)
+                    },
+                ),
             )
         }
     }
@@ -218,7 +264,7 @@ class SessionFeatureController(
             throw cancelled
         } catch (_: Exception) {
             if (!owner.isCurrent(engineProvider(), state.connection.hostId)) return@intent
-            postSideEffect(SessionSideEffect.ShowToast("Drawing could not be shared. Try again."))
+            postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.msg_drawing_could_not_be_shared_try)))
         }
     }
 
@@ -263,7 +309,14 @@ class SessionFeatureController(
         if (!owner.isCurrent(engineProvider(), state.connection.hostId)) return@intent
         postSideEffect(
             SessionSideEffect.ShowToast(
-                if (saved == "copied") "Screenshot copied" else saved?.let { "Saved screenshot to $it" } ?: "Couldn’t capture screenshot",
+                if (saved ==
+                    "copied"
+                ) {
+                    uiText(Res.string.msg_screenshot_copied)
+                } else {
+                    saved?.let { uiText(Res.string.msg_saved_screenshot_to, it) }
+                        ?: uiText(Res.string.msg_couldn_t_capture_screenshot)
+                },
             ),
         )
     }
@@ -279,7 +332,7 @@ class SessionFeatureController(
             throw cancelled
         } catch (_: Exception) {
             if (!owner.isCurrent(engineProvider(), state.connection.hostId)) return@intent
-            postSideEffect(SessionSideEffect.ShowToast("Couldn’t switch sides. Try again."))
+            postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.msg_couldn_t_switch_sides_try_again)))
         }
     }
 
@@ -299,9 +352,9 @@ class SessionFeatureController(
         (result.exceptionOrNull() as? CancellationException)?.let { throw it }
         if (!owner.isCurrent(engineProvider(), state.connection.hostId)) return@intent
         result.onSuccess {
-            postSideEffect(SessionSideEffect.ShowToast("Session transfer requested"))
+            postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.msg_session_transfer_requested)))
         }.onFailure { error ->
-            postSideEffect(SessionSideEffect.ShowToast(error.message ?: "Transfer failed"))
+            postSideEffect(SessionSideEffect.ShowToast(error.message?.let(::verbatim) ?: uiText(Res.string.msg_transfer_failed)))
         }
     }
 
@@ -313,7 +366,7 @@ class SessionFeatureController(
         if (state.connection.browserScreenViewOnly) return@intent
         val permission = SessionPermissionPolicy.checkTunnel(state.input.permissions)
         if (permission is PermissionDecision.Deny) {
-            postSideEffect(SessionSideEffect.ShowToast(permission.reason))
+            postSideEffect(SessionSideEffect.ShowToast(permissionDenialText(permission.reason)))
             return@intent
         }
         if (state.connection.connectionStatus != ConnectionStatus.CONNECTED) return@intent
@@ -338,10 +391,16 @@ class SessionFeatureController(
                 )
             }
             postSideEffect(
-                SessionSideEffect.ShowToast(if (activating) "VPN tunnel started" else "VPN tunnel stopped"),
+                SessionSideEffect.ShowToast(
+                    if (activating) uiText(Res.string.msg_vpn_tunnel_started) else uiText(Res.string.msg_vpn_tunnel_stopped),
+                ),
             )
         }.onFailure { error ->
-            postSideEffect(SessionSideEffect.ShowToast(error.message ?: "VPN failed — needs admin/root privileges"))
+            postSideEffect(
+                SessionSideEffect.ShowToast(
+                    error.message?.let(::verbatim) ?: uiText(Res.string.msg_vpn_failed_needs_admin_root_privileges),
+                ),
+            )
         }
     }
 
@@ -358,7 +417,7 @@ class SessionFeatureController(
                 throw cancelled
             } catch (_: Exception) {
                 if (owner?.isCurrent(engineProvider(), state.connection.hostId) != true) return@intent
-                postSideEffect(SessionSideEffect.ShowToast("Couldn’t change scroll direction. Try again."))
+                postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.msg_couldn_t_change_scroll_direction_try)))
                 return@intent
             }
         }
@@ -398,7 +457,7 @@ class SessionFeatureController(
             }
         }
         if (watchOnly) {
-            postSideEffect(SessionSideEffect.ShowToast("Watch only — your touches won’t move the remote mouse"))
+            postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.msg_watch_only_your_touches_won_t)))
         }
     }
 
@@ -411,7 +470,7 @@ class SessionFeatureController(
         if (state.connection.browserScreenViewOnly) return@intent
         val decision = SessionPermissionPolicy.checkPowerAction(state.input.permissions)
         if (decision is PermissionDecision.Deny) {
-            postSideEffect(SessionSideEffect.ShowToast(decision.reason))
+            postSideEffect(SessionSideEffect.ShowToast(permissionDenialText(decision.reason)))
             return@intent
         }
         interactionLogger.action("screen.session", "power.action", mapOf("action" to action.wireName))
@@ -420,15 +479,17 @@ class SessionFeatureController(
             ?.onSuccess {
                 val message =
                     when (action) {
-                        PowerAction.REBOOT -> "Rebooting remote host…"
-                        PowerAction.SHUTDOWN -> "Shutting down remote host…"
-                        PowerAction.LOCK -> "Locking remote screen…"
-                        PowerAction.LOGOFF -> "Logging off remote session…"
+                        PowerAction.REBOOT -> uiText(Res.string.msg_rebooting_remote_host)
+                        PowerAction.SHUTDOWN -> uiText(Res.string.msg_shutting_down_remote_host)
+                        PowerAction.LOCK -> uiText(Res.string.msg_locking_remote_screen)
+                        PowerAction.LOGOFF -> uiText(Res.string.msg_logging_off_remote_session)
                     }
                 postSideEffect(SessionSideEffect.ShowToast(message))
             }?.onFailure { error ->
                 postSideEffect(
-                    SessionSideEffect.ShowToast(error.message ?: "The other computer refused that. Power actions may be turned off there."),
+                    SessionSideEffect.ShowToast(
+                        error.message?.let(::verbatim) ?: uiText(Res.string.msg_the_other_computer_refused_that_power),
+                    ),
                 )
             }
     }

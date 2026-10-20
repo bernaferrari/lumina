@@ -58,6 +58,7 @@ import com.lumina.ui.components.OmarchyDropdownMenu
 import com.lumina.ui.components.OmarchyDropdownMenuItem
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.res.*
+import com.lumina.ui.text.asString
 import com.lumina.ui.text.fill
 import com.lumina.ui.viewmodel.HomeViewModel
 import com.lumina.ui.viewmodel.friendlyPlatformLabel
@@ -271,7 +272,7 @@ private fun SavedHostRow(host: SavedHost, onConnect: () -> Unit, onEdit: () -> U
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(host.displayName, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(
-                    friendlyPlatformLabel(host.platform),
+                    friendlyPlatformLabel(host.platform).asString(),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -393,7 +394,7 @@ internal fun AddressBookEntryDialog(
                                 RoundedCornerShape(4.dp),
                             ),
                         ) {
-                            Text(friendlyPlatformLabel(p), style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp))
+                            Text(friendlyPlatformLabel(p).asString(), style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp))
                         }
                     }
                 }

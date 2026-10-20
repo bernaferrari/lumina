@@ -6,6 +6,7 @@ import com.lumina.engine.protocol.ClipboardPayload
 import com.lumina.engine.protocol.DeniedProtocolOperation
 import com.lumina.engine.protocol.UnsupportedProtocolOperation
 import com.lumina.ui.platform.ClipboardContent
+import com.lumina.ui.text.describe
 import com.lumina.ui.viewmodel.session.SessionFeatureTestEngine
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -72,7 +73,7 @@ class SessionObserverClipboardTest {
         val written = Channel<String>(Channel.UNLIMITED)
         val observer = SessionEngineObserver(
             scope, onFrameCaptured = { _, _ -> }, onMetrics = {}, onHostIdle = {}, onFrame = { _, _, _, _ -> },
-            onDisplays = {}, onClipboardPreview = { text, _ -> written.send(text) }, onFileTransfer = { _, _ -> },
+            onDisplays = {}, onClipboardPreview = { text, _ -> written.send(text.describe()) }, onFileTransfer = { _, _ -> },
             onRemoteAudio = onAudio, onCollabCursor = {}, onClipboardSyncActive = {}, onChat = {}, onConnectionEvent = { _, _ -> },
             clipboardChanges = {
                 flow {

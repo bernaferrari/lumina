@@ -63,8 +63,11 @@ import com.lumina.ui.platform.requestHostOnboarding
 import com.lumina.ui.platform.showReceivedFiles
 import com.lumina.ui.platform.writeClipboardText
 import com.lumina.ui.res.*
+import com.lumina.ui.res.home_device_kind
+import com.lumina.ui.text.asString
 import com.lumina.ui.text.fill
 import com.lumina.ui.viewmodel.HomeViewModel
+import com.lumina.ui.viewmodel.friendlyPlatformLabel
 import com.lumina.ui.viewmodel.homeComputers
 import com.lumina.ui.viewmodel.isTailnetCandidate
 import kotlinx.coroutines.Dispatchers
@@ -396,14 +399,14 @@ fun HomeScreen(
             preview = state.pairingPreview,
             initialAddress = setupInitialAddress,
             initialName = setupInitialName,
-            error = state.pairingError,
+            error = state.pairingError?.asString(),
             busy = state.pairingBusy,
             supportCodeBusy = state.supportCodeBusy,
-            supportCodeError = state.supportCodeError,
+            supportCodeError = state.supportCodeError?.asString(),
             relayEnabled = !state.relayUrl.isNullOrBlank(),
             nearbyHosts = state.nearbyHosts,
             discovering = state.isDiscovering,
-            discoveryError = state.discoveryError,
+            discoveryError = state.discoveryError?.asString(),
             onSelectHost = { hostId ->
                 showOmarchySetup = false
                 viewModel.connectToHost(hostId)
@@ -463,7 +466,9 @@ fun HomeScreen(
 
     if (showComputerSearch) {
         val entries = computers.map { host ->
-            host.computerSearchEntry { connectFromHome(host) }
+            host.computerSearchEntry(friendlyPlatformLabel(host).asString(), stringResource(Res.string.home_device_kind)) {
+                connectFromHome(host)
+            }
         } + state.vncMachines.map { machine ->
             ComputerSearchEntry(
                 "vnc:${machine.id}",
@@ -661,7 +666,7 @@ fun HomeScreen(
                                         ) {
                                             LuminaLoadingIndicator(size = 20.dp)
                                             Text(
-                                                state.statusMessage,
+                                                state.statusMessage.asString(),
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )

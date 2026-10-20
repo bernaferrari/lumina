@@ -6,8 +6,20 @@ import com.lumina.domain.repository.ConfigRepository
 import com.lumina.engine.protocol.DesktopCompanionAction
 import com.lumina.engine.protocol.DesktopCompanionAsset
 import com.lumina.engine.protocol.UnavailableProtocolOperation
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.msg_action_cancelled
+import com.lumina.ui.res.msg_couldn_t_save_the_notification_setting
+import com.lumina.ui.res.msg_preview_is_no_longer_available_on
+import com.lumina.ui.res.msg_preview_is_unavailable
+import com.lumina.ui.res.msg_screen_sharing_could_not_be_changed
+import com.lumina.ui.res.msg_sending_2
+import com.lumina.ui.res.msg_the_focused_window_changed_try_again
+import com.lumina.ui.res.msg_waiting_for_desktop
+import com.lumina.ui.text.uiText
+import com.lumina.ui.text.verbatim
 import com.lumina.ui.viewmodel.SessionSideEffect
 import com.lumina.ui.viewmodel.classifyConnectionError
+import com.lumina.ui.viewmodel.connectionErrorText
 import com.lumina.ui.viewmodel.withNotificationContentConsent
 import com.lumina.ui.viewmodel.withoutNotificationContent
 import kotlinx.coroutines.CancellationException
@@ -151,6 +163,7 @@ internal class SessionCompanionController(
                     }
                 }.onFailure { error ->
                     if (error is CancellationException) throw error
+                    // Host wording feeds the reconnect policy and the friendly mapping; it is never shown as is.
                     val message = error.message ?: "Desktop companion is unavailable."
                     val config = configRepository.getConfig()
                     val shouldReconnect =
@@ -170,7 +183,7 @@ internal class SessionCompanionController(
                                 state.copy(
                                     connection = state.connection.copy(
                                         connectionStatus = ConnectionStatus.RECONNECTING,
-                                        errorMessage = connectionMessage,
+                                        errorMessage = connectionErrorText(connectionMessage),
                                     ),
                                     companion = state.companion.copy(
                                         companionErrorMessage = null,
@@ -252,7 +265,7 @@ internal class SessionCompanionController(
         reduce {
             state.copy(
                 companion = state.companion.copy(
-                    companionFeedback = CompanionActionFeedback("Waiting for desktop…"),
+                    companionFeedback = CompanionActionFeedback(uiText(Res.string.msg_waiting_for_desktop)),
                 ),
             )
         }
@@ -266,7 +279,7 @@ internal class SessionCompanionController(
                     ) {
                         state.copy(
                             companion = state.companion.copy(
-                                companionFeedback = CompanionActionFeedback("Action cancelled"),
+                                companionFeedback = CompanionActionFeedback(uiText(Res.string.msg_action_cancelled)),
                             ),
                         )
                     } else {
@@ -293,7 +306,7 @@ internal class SessionCompanionController(
                             companionFeedback = if (sequence ==
                                 actionSequence
                             ) {
-                                CompanionActionFeedback("Sending…")
+                                CompanionActionFeedback(uiText(Res.string.msg_sending_2))
                             } else {
                                 state.companion.companionFeedback
                             },
@@ -394,7 +407,7 @@ internal class SessionCompanionController(
                     reduce {
                         state.copy(
                             companion = state.companion.copy(
-                                companionPreviewError = "Preview is no longer available on this host.",
+                                companionPreviewError = uiText(Res.string.msg_preview_is_no_longer_available_on),
                             ),
                         )
                     }
@@ -417,7 +430,13 @@ internal class SessionCompanionController(
                                 companion = state.companion.copy(
                                     companionSnapshot = snapshot.withNotificationContentConsent(state.companion.notificationContentEnabled),
                                     companionPreview = preview.takeIf { sameWindow },
-                                    companionPreviewError = if (!sameWindow) "The focused window changed. Try again." else null,
+                                    companionPreviewError = if (!sameWindow) {
+                                        uiText(
+                                            Res.string.msg_the_focused_window_changed_try_again,
+                                        )
+                                    } else {
+                                        null
+                                    },
                                 ),
                             )
                         } else {
@@ -430,7 +449,7 @@ internal class SessionCompanionController(
                         if (isCurrent()) {
                             state.copy(
                                 companion = state.companion.copy(
-                                    companionPreviewError = error.message ?: "Preview is unavailable.",
+                                    companionPreviewError = error.message?.let(::verbatim) ?: uiText(Res.string.msg_preview_is_unavailable),
                                 ),
                             )
                         } else {
@@ -501,7 +520,8 @@ internal class SessionCompanionController(
                         state.copy(
                             video = state.video.copy(
                                 nativeVideoChanging = false,
-                                nativeVideoError = error.message ?: "Screen sharing could not be changed.",
+                                nativeVideoError =
+                                error.message?.let(::verbatim) ?: uiText(Res.string.msg_screen_sharing_could_not_be_changed),
                             ),
                         )
                     }
@@ -520,7 +540,7 @@ internal class SessionCompanionController(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            postSideEffect(SessionSideEffect.ShowToast("Couldn’t save the notification setting. Try again."))
+            postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.msg_couldn_t_save_the_notification_setting)))
         }
     }
 
@@ -553,7 +573,7 @@ internal class SessionCompanionController(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            postSideEffect(SessionSideEffect.ShowToast("Couldn’t save the notification setting. Try again."))
+            postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.msg_couldn_t_save_the_notification_setting)))
         }
     }
 }

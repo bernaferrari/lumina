@@ -5,6 +5,10 @@ import com.lumina.domain.model.ViewportPreset
 import com.lumina.domain.repository.ConfigRepository
 import com.lumina.engine.protocol.VideoFrame
 import com.lumina.eventlog.InteractionLogger
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.msg_mode
+import com.lumina.ui.res.msg_viewport
+import com.lumina.ui.text.uiText
 import com.lumina.ui.viewmodel.SessionSideEffect
 import com.lumina.ui.viewmodel.SessionUiState
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -64,7 +68,7 @@ class SessionViewportController(
             )
         }
         persistViewportPreset(preset.id)
-        postSideEffect(SessionSideEffect.ShowToast("${preset.label} viewport"))
+        postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.msg_viewport, preset.label)))
     }
 
     fun cycleViewportPreset() = host.intent {
@@ -80,7 +84,7 @@ class SessionViewportController(
             )
         }
         persistViewportPreset(resolved.id)
-        postSideEffect(SessionSideEffect.ShowToast("${resolved.label} viewport"))
+        postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.msg_viewport, resolved.label)))
     }
 
     private val transformSink = MutableStateFlow(SessionViewportTransform())
@@ -112,7 +116,7 @@ class SessionViewportController(
         resetPointer()
         persistPointerMode(next)
         interactionLogger.action("screen.session", "pointer_mode.change", mapOf("mode" to next.id))
-        postSideEffect(SessionSideEffect.ShowToast("${next.label} mode"))
+        postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.msg_mode, next.label)))
     }
 
     private suspend fun persistViewportPreset(presetId: String) {

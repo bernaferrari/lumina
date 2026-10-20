@@ -22,14 +22,26 @@ import com.lumina.engine.rust.RustEngineBridge
 import com.lumina.eventlog.InteractionLogger
 import com.lumina.plugins.SessionPluginCoordinator
 import com.lumina.ui.platform.prefersOnScreenKeyboard
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.msg_connection_cancelled_credentials_were_not_provid
+import com.lumina.ui.res.msg_connection_cancelled_host_certificate_was_not
+import com.lumina.ui.res.msg_could_not_stage_paired_host_certificate
+import com.lumina.ui.res.msg_couldn_t_save_the_rdp_password
+import com.lumina.ui.res.msg_quality_profile_resolution
+import com.lumina.ui.res.msg_this_computer_needs_a_paired_host
+import com.lumina.ui.text.uiText
+import com.lumina.ui.text.verbatim
+import com.lumina.ui.viewmodel.ConnectionErrorMessages
 import com.lumina.ui.viewmodel.NOT_PAIRED_MESSAGE
 import com.lumina.ui.viewmodel.PendingCertTrust
 import com.lumina.ui.viewmodel.PendingRdpAuth
 import com.lumina.ui.viewmodel.PendingVncAuth
 import com.lumina.ui.viewmodel.SessionSideEffect
 import com.lumina.ui.viewmodel.classifyConnectionError
+import com.lumina.ui.viewmodel.connectionErrorText
 import com.lumina.ui.viewmodel.nextSunshineVideoEnabled
 import com.lumina.ui.viewmodel.plainSunshineCandidate
+import com.lumina.ui.viewmodel.qualityProfileLabel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -324,14 +336,14 @@ internal class SessionConnectFlow(
                         state.copy(
                             connection = state.connection.copy(
                                 connectionStatus = ConnectionStatus.ERROR,
-                                errorMessage = message,
+                                errorMessage = connectionErrorText(message),
                             ),
                         )
                     }
                 }
                 currentCoroutineContext().ensureActive()
                 if (!attempts.owns(attemptOwner, automaticOwner)) return@intent
-                postSideEffect(SessionSideEffect.ShowToast(message))
+                postSideEffect(SessionSideEffect.ShowToast(connectionErrorText(message)))
                 currentCoroutineContext().ensureActive()
                 if (!attempts.owns(attemptOwner, automaticOwner)) return@intent
                 if (retryReason != null) scheduleAutoReconnect(retryReason)
@@ -345,8 +357,12 @@ internal class SessionConnectFlow(
                     resolvedEndpoint = negotiated.hostAddress ?: negotiated.relayEndpoint,
                 ),
                 performance = state.performance.copy(
-                    streamQualityLabel = "${qualityProfile.label} · " +
-                        "${negotiated.agreed.maxResolution.width}×${negotiated.agreed.maxResolution.height}",
+                    streamQualityLabel = uiText(
+                        Res.string.msg_quality_profile_resolution,
+                        qualityProfileLabel(qualityProfile),
+                        negotiated.agreed.maxResolution.width,
+                        negotiated.agreed.maxResolution.height,
+                    ),
                 ),
             )
         }
@@ -360,9 +376,9 @@ internal class SessionConnectFlow(
             val fingerprint =
                 runCatching {
                     val certPath = negotiated.hostCertB64?.let {
-                        requireNotNull(stageRelayHostCert(it)) { "Could not stage paired host certificate" }
+                        requireNotNull(stageRelayHostCert(it)) { uiText(Res.string.msg_could_not_stage_paired_host_certificate) }
                     }?.let(::resolveHostCertPath)
-                        ?: requireNotNull(negotiated.certPath) { "This computer needs a paired host certificate" }
+                        ?: requireNotNull(negotiated.certPath) { uiText(Res.string.msg_this_computer_needs_a_paired_host) }
                             .let(::resolveHostCertPath)
                     rustBridge.certFingerprint(certPath)
                 }.getOrElse {
@@ -373,11 +389,11 @@ internal class SessionConnectFlow(
                         state.copy(
                             connection = state.connection.copy(
                                 connectionStatus = ConnectionStatus.ERROR,
-                                errorMessage = message,
+                                errorMessage = connectionErrorText(message),
                             ),
                         )
                     }
-                    postSideEffect(SessionSideEffect.ShowToast(message))
+                    postSideEffect(SessionSideEffect.ShowToast(connectionErrorText(message)))
                     return@intent
                 }
             when (
@@ -388,16 +404,16 @@ internal class SessionConnectFlow(
                 )
             ) {
                 CertTrustDecision.MISMATCH -> {
-                    val message = "Host certificate fingerprint mismatch."
+                    val message = ConnectionErrorMessages.FINGERPRINT_MISMATCH
                     reduce {
                         state.copy(
                             connection = state.connection.copy(
                                 connectionStatus = ConnectionStatus.ERROR,
-                                errorMessage = message,
+                                errorMessage = connectionErrorText(message),
                             ),
                         )
                     }
-                    postSideEffect(SessionSideEffect.ShowToast(message))
+                    postSideEffect(SessionSideEffect.ShowToast(connectionErrorText(message)))
                     return@intent
                 }
                 CertTrustDecision.NEEDS_PROMPT -> {
@@ -466,12 +482,12 @@ internal class SessionConnectFlow(
                     state.copy(
                         connection = state.connection.copy(
                             connectionStatus = ConnectionStatus.ERROR,
-                            errorMessage = message,
+                            errorMessage = connectionErrorText(message),
                             pendingVncAuth = pending,
                         ),
                     )
                 }
-                postSideEffect(SessionSideEffect.ShowToast(message))
+                postSideEffect(SessionSideEffect.ShowToast(connectionErrorText(message)))
                 return@intent
             }
         opener.pendingVncNegotiated = negotiated
@@ -491,7 +507,7 @@ internal class SessionConnectFlow(
                 connection = state.connection.copy(
                     pendingVncAuth = null,
                     connectionStatus = ConnectionStatus.DISCONNECTED,
-                    errorMessage = "Connection cancelled — credentials were not provided.",
+                    errorMessage = uiText(Res.string.msg_connection_cancelled_credentials_were_not_provid),
                 ),
             )
         }
@@ -533,12 +549,12 @@ internal class SessionConnectFlow(
                     state.copy(
                         connection = state.connection.copy(
                             connectionStatus = ConnectionStatus.ERROR,
-                            errorMessage = message,
+                            errorMessage = connectionErrorText(message),
                             pendingRdpAuth = pending,
                         ),
                     )
                 }
-                postSideEffect(SessionSideEffect.ShowToast(message))
+                postSideEffect(SessionSideEffect.ShowToast(connectionErrorText(message)))
                 return@intent
             }
         runtime.scope.launch {
@@ -546,7 +562,7 @@ internal class SessionConnectFlow(
                 credentialVault.saveRdpPassword(pending.hostId, pending.displayName, password)
             }.onFailure { error ->
                 postSideEffect(
-                    SessionSideEffect.ShowToast(error.message ?: "Couldn’t save the RDP password on this device."),
+                    SessionSideEffect.ShowToast(error.message?.let(::verbatim) ?: uiText(Res.string.msg_couldn_t_save_the_rdp_password)),
                 )
             }
         }
@@ -566,7 +582,7 @@ internal class SessionConnectFlow(
                 connection = state.connection.copy(
                     pendingRdpAuth = null,
                     connectionStatus = ConnectionStatus.DISCONNECTED,
-                    errorMessage = "Connection cancelled — credentials were not provided.",
+                    errorMessage = uiText(Res.string.msg_connection_cancelled_credentials_were_not_provid),
                 ),
             )
         }
@@ -614,7 +630,7 @@ internal class SessionConnectFlow(
                 connection = state.connection.copy(
                     pendingCertTrust = null,
                     connectionStatus = ConnectionStatus.DISCONNECTED,
-                    errorMessage = "Connection cancelled — host certificate was not trusted.",
+                    errorMessage = uiText(Res.string.msg_connection_cancelled_host_certificate_was_not),
                 ),
             )
         }

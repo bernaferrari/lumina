@@ -1,5 +1,13 @@
 package com.lumina.ui.viewmodel.session
 
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.msg_restore_previous_mode
+import com.lumina.ui.res.msg_the_test_couldn_t_finish_try
+import com.lumina.ui.res.msg_this_mode_couldn_t_be_tested
+import com.lumina.ui.text.assertText
+import com.lumina.ui.text.describe
+import com.lumina.ui.text.uiText
+import com.lumina.ui.text.verbatim
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.TestScope
@@ -9,6 +17,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -34,7 +43,7 @@ class StreamPerformanceComparisonTest {
         }
         override suspend fun capabilities() = StreamPerformanceCapabilities(
             original,
-            listOf(StreamPerformanceMode("cpu", "CPU"), StreamPerformanceMode("gpu", "GPU")),
+            listOf(StreamPerformanceMode("cpu", verbatim("CPU")), StreamPerformanceMode("gpu", verbatim("GPU"))),
         )
         override suspend fun configure(config: StreamPerformanceConfig): Long {
             configurations += config
@@ -98,8 +107,8 @@ class StreamPerformanceComparisonTest {
         comparison.start()
         advanceUntilIdle()
         val failed = comparison.state.value.results.last()
-        assertEquals("This mode couldn’t be tested.", failed.error)
-        assertEquals("GPU unavailable", failed.errorDetails)
+        assertText(Res.string.msg_this_mode_couldn_t_be_tested, failed.error)
+        assertEquals(listOf(verbatim("GPU unavailable")), failed.errorDetails)
         assertEquals(null, failed.encodeMs)
         assertEquals(null, failed.videoBytes)
         assertEquals(backend.original, backend.current)
@@ -115,8 +124,8 @@ class StreamPerformanceComparisonTest {
         comparison.start()
         advanceUntilIdle()
         assertEquals(StreamPerformancePhase.Failed, comparison.state.value.phase)
-        assertEquals("The test couldn’t finish. Try again.", comparison.state.value.error)
-        assertTrue(comparison.state.value.errorDetails.orEmpty().contains("Host offline"))
+        assertText(Res.string.msg_the_test_couldn_t_finish_try, comparison.state.value.error)
+        assertTrue(comparison.state.value.errorDetails.any { it.describe().contains("Host offline") })
         assertEquals("gpu", backend.current.mode)
         val count = backend.configurations.size
         comparison.apply("cpu")
@@ -140,9 +149,9 @@ class StreamPerformanceComparisonTest {
         advanceUntilIdle()
         assertEquals(StreamPerformancePhase.Failed, comparison.state.value.phase)
         assertNotNull(comparison.state.value.error)
-        assertEquals("The test couldn’t finish. Try again.", comparison.state.value.error)
-        assertTrue(!comparison.state.value.error.orEmpty().contains("5000"))
-        assertTrue(comparison.state.value.errorDetails.orEmpty().contains("timed out", ignoreCase = true))
+        assertText(Res.string.msg_the_test_couldn_t_finish_try, comparison.state.value.error)
+        assertFalse(comparison.state.value.error.describe().contains("5000"))
+        assertTrue(comparison.state.value.errorDetails.any { it.describe().contains("timed out", ignoreCase = true) })
     }
 
     @Test fun activityCleanupFailureRemainsVisibleEvenAfterSuccessfulRestore() = runTest {
@@ -152,8 +161,8 @@ class StreamPerformanceComparisonTest {
         advanceUntilIdle()
         assertEquals(backend.original, backend.current)
         assertEquals(StreamPerformancePhase.Failed, comparison.state.value.phase)
-        assertEquals("The test couldn’t finish. Try again.", comparison.state.value.error)
-        assertTrue(comparison.state.value.errorDetails.orEmpty().contains("Activity cleanup refused"))
+        assertText(Res.string.msg_the_test_couldn_t_finish_try, comparison.state.value.error)
+        assertTrue(comparison.state.value.errorDetails.any { it.describe().contains("Activity cleanup refused") })
     }
 
     @Test fun initialActivityFailureSurvivesFailedRestoreInDiagnostics() = runTest {
@@ -169,8 +178,11 @@ class StreamPerformanceComparisonTest {
         comparison.start()
         advanceUntilIdle()
         assertEquals(StreamPerformancePhase.Failed, comparison.state.value.phase)
-        assertEquals("The test couldn’t finish. Try again.", comparison.state.value.error)
-        assertEquals("Activity start refused\nRestore previous mode: Restore refused", comparison.state.value.errorDetails)
+        assertText(Res.string.msg_the_test_couldn_t_finish_try, comparison.state.value.error)
+        assertEquals(
+            listOf(verbatim("Activity start refused"), uiText(Res.string.msg_restore_previous_mode, verbatim("Restore refused"))),
+            comparison.state.value.errorDetails,
+        )
         assertEquals(listOf("start", "stop"), backend.activity)
         assertTrue(comparison.state.value.results.isEmpty())
     }

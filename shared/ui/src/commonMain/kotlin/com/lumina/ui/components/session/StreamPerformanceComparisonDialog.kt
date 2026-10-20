@@ -24,6 +24,9 @@ import com.lumina.ui.components.OmarchyButton
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.components.settings.ConnectedChoiceRow
 import com.lumina.ui.res.*
+import com.lumina.ui.res.session_perf_mode_detail
+import com.lumina.ui.res.session_perf_mode_encoded
+import com.lumina.ui.text.asString
 import com.lumina.ui.text.fill
 import com.lumina.ui.viewmodel.session.StreamPerformancePhase
 import com.lumina.ui.viewmodel.session.StreamPerformanceState
@@ -107,7 +110,7 @@ internal fun StreamPerformanceComparisonDialog(
                 }
                 val status = when (state.phase) {
                     StreamPerformancePhase.Running -> state.currentMode?.let {
-                        l10nTestingOf.fill(it.label, state.completed + 1, state.total)
+                        l10nTestingOf.fill(it.label.asString(), state.completed + 1, state.total)
                     }
                         ?: l10nPreparingTheTest
                     StreamPerformancePhase.Restoring -> l10nFinishingTheTest
@@ -123,7 +126,7 @@ internal fun StreamPerformanceComparisonDialog(
                 } else if (state.busy) {
                     LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
-                state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                state.error?.let { Text(it.asString(), color = MaterialTheme.colorScheme.error) }
                 if (state.results.isNotEmpty()) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(stringResource(Res.string.ui_mode_5e23ec), Modifier.weight(.65f), style = MaterialTheme.typography.labelSmall)
@@ -150,10 +153,10 @@ internal fun StreamPerformanceComparisonDialog(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Text(result.mode.label, Modifier.weight(.65f), style = MaterialTheme.typography.titleSmall)
+                            Text(result.mode.label.asString(), Modifier.weight(.65f), style = MaterialTheme.typography.titleSmall)
                             if (result.error != null) {
                                 Text(
-                                    result.error,
+                                    result.error.asString(),
                                     Modifier.weight(3.35f),
                                     color = MaterialTheme.colorScheme.error,
                                     style = MaterialTheme.typography.bodySmall,
@@ -174,7 +177,7 @@ internal fun StreamPerformanceComparisonDialog(
                 }
                 if (state.phase == StreamPerformancePhase.Ready) {
                     ConnectedChoiceRow(
-                        options = state.results.filter { it.error == null }.map { it.mode.id to it.mode.label },
+                        options = state.results.filter { it.error == null }.map { it.mode.id to it.mode.label.asString() },
                         selected = selected,
                         onSelected = { selected = it },
                         modifier = Modifier.fillMaxWidth(),
@@ -195,13 +198,22 @@ internal fun StreamPerformanceComparisonDialog(
                             stringResource(Res.string.ui_video_encoded_excludes_audio_network_overhead_43305b),
                             style = MaterialTheme.typography.bodySmall,
                         )
-                        state.errorDetails?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                        state.errorDetails.forEach { Text(it.asString(), style = MaterialTheme.typography.bodySmall) }
                         state.results.forEach { result ->
-                            result.errorDetails?.let { Text("${result.mode.label}: $it", style = MaterialTheme.typography.bodySmall) }
+                            result.errorDetails.forEach { detail ->
+                                Text(
+                                    stringResource(Res.string.session_perf_mode_detail, result.mode.label.asString(), detail.asString()),
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
                             if (result.error == null && result.durationSeconds != null && result.videoBytes != null) {
                                 Text(
-                                    "${result.mode.label}: ${comparisonNumber(result.durationSeconds)} s · " +
-                                        l10nMbEncoded.fill(comparisonNumber(result.videoBytes / 1_000_000.0)),
+                                    stringResource(
+                                        Res.string.session_perf_mode_encoded,
+                                        result.mode.label.asString(),
+                                        comparisonNumber(result.durationSeconds),
+                                        comparisonNumber(result.videoBytes / 1_000_000.0),
+                                    ),
                                     style = MaterialTheme.typography.bodySmall,
                                 )
                             }

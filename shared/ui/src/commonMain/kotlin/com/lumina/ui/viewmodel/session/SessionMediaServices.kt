@@ -8,6 +8,10 @@ import com.lumina.engine.protocol.VideoFrame
 import com.lumina.ui.platform.SessionRecorder
 import com.lumina.ui.platform.SessionRecorderLock
 import com.lumina.ui.platform.exportSessionRecording
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.msg_the_computer_is_disconnected_reconnect_to
+import com.lumina.ui.text.UiText
+import com.lumina.ui.text.uiText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.koin.core.annotation.Factory
@@ -45,7 +49,7 @@ class SessionMediaServices {
         error
     }
 
-    class RecordingInterruption internal constructor(internal val generation: Long, val reason: String)
+    class RecordingInterruption internal constructor(internal val generation: Long, val reason: UiText)
     class CapturedRecording internal constructor(val path: String?)
 
     fun maybeRecordVideoFrame(
@@ -62,7 +66,7 @@ class SessionMediaServices {
 
     /** Remote speaker playback never enables the viewer's microphone. */
     suspend fun setAudioEnabled(enabled: Boolean, engine: ProtocolEngine?, isCurrent: () -> Boolean = { true }): Boolean {
-        val activeEngine = checkNotNull(engine) { "The computer is disconnected. Reconnect to play audio." }
+        val activeEngine = checkNotNull(engine) { uiText(Res.string.msg_the_computer_is_disconnected_reconnect_to) }
         val generation = audioLock.withLock {
             if (!isCurrent()) return@withLock null
             ++audioGeneration
@@ -133,7 +137,7 @@ class SessionMediaServices {
 
     data class RecordingStopResult(val path: String?, val exportedPath: String?)
 
-    fun recordingToastMessage(partialRecording: Boolean, starting: Boolean, stop: RecordingStopResult? = null): String =
+    fun recordingToastMessage(partialRecording: Boolean, starting: Boolean, stop: RecordingStopResult? = null): UiText =
         SessionLifecyclePolicy.recordingToastMessage(
             partialRecording = partialRecording,
             starting = starting,

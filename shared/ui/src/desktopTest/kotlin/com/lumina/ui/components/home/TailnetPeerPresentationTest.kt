@@ -18,7 +18,13 @@ import com.lumina.domain.model.HostPresence
 import com.lumina.domain.model.HostRouteKind
 import com.lumina.domain.model.Platform
 import com.lumina.domain.model.RemoteHost
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.home_device_kind
+import com.lumina.ui.text.resolve
 import com.lumina.ui.theme.LuminaTheme
+import com.lumina.ui.viewmodel.friendlyPlatformLabel
+import kotlinx.coroutines.runBlocking
+import org.jetbrains.compose.resources.getString
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -41,6 +47,10 @@ class TailnetPeerPresentationTest {
         displayName = "Omarchy",
         presence = peer.presence.verifiedReachable(1_700_000_000_000L, HostRouteKind.TAILNET_DIRECT),
     )
+
+    private fun RemoteHost.searchEntry(onConnect: () -> Unit) = runBlocking {
+        computerSearchEntry(friendlyPlatformLabel(this@searchEntry).resolve(), getString(Res.string.home_device_kind), onConnect)
+    }
 
     private fun descendants(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::descendants)
     private fun ImageComposeScene.nodes() = semanticsOwners.flatMap { descendants(it.unmergedRootSemanticsNode) }
@@ -79,7 +89,7 @@ class TailnetPeerPresentationTest {
     @Test
     fun searchUsesTheSameGenericDevicePresentationAndRetainsTheConnectionAction() {
         val calls = mutableListOf<String>()
-        val entry = peer.computerSearchEntry { calls.add(peer.id) }
+        val entry = peer.searchEntry { calls.add(peer.id) }
         assertEquals("Tailscale device · 100.64.0.2", entry.detail)
         assertSame(OmarchyHomeIcons.Route, entry.icon)
         val scene = ImageComposeScene(900, 650, Density(1f)) {
@@ -105,7 +115,7 @@ class TailnetPeerPresentationTest {
     @Test
     fun previouslyVerifiedOfflinePeerKeepsItsKnownDeviceKind() {
         val phone = peer.copy(platform = Platform.ANDROID, presence = peer.presence.verifiedOffline(1_700_000_000_000L))
-        val entry = phone.computerSearchEntry {}
+        val entry = phone.searchEntry {}
         assertEquals("Android phone · 100.64.0.2", entry.detail)
         assertEquals(null, entry.kindLabel)
         assertSame(OmarchyHomeIcons.Computer, entry.icon)
@@ -114,7 +124,7 @@ class TailnetPeerPresentationTest {
     @Test
     fun offlineUnverifiedPeerStillUsesTheGenericNetworkPresentation() {
         val offline = peer.copy(presence = peer.presence.copy(discoverySighting = DiscoverySighting.NOT_SIGHTED))
-        assertEquals("Tailscale device · 100.64.0.2", offline.computerSearchEntry {}.detail)
+        assertEquals("Tailscale device · 100.64.0.2", offline.searchEntry {}.detail)
         assertSame(OmarchyHomeIcons.Route, offline.homeDeviceIcon())
     }
 }

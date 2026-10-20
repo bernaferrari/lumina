@@ -21,6 +21,14 @@ import com.lumina.domain.repository.SessionRepository
 import com.lumina.domain.security.CredentialVault
 import com.lumina.domain.usecase.InvitationLinks
 import com.lumina.network.WakeOnLan
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.msg_add_a_wake_mac_address_for
+import com.lumina.ui.res.msg_couldn_t_wake
+import com.lumina.ui.res.msg_transport
+import com.lumina.ui.res.msg_wake_packet_sent_to
+import com.lumina.ui.text.UiText
+import com.lumina.ui.text.uiText
+import com.lumina.ui.text.verbatim
 import kotlinx.coroutines.CancellationException
 import org.koin.core.annotation.Factory
 
@@ -243,18 +251,18 @@ class HomeConnectCoordinator(
         return WakeOnLan.send(macAddress = address, broadcastAddress = broadcastHost)
     }
 
-    suspend fun wakeMessage(machineName: String, mac: String?, broadcastHost: String): String {
+    suspend fun wakeMessage(machineName: String, mac: String?, broadcastHost: String): UiText {
         val address = mac?.trim().orEmpty()
         if (address.isEmpty()) {
-            return "Add a wake MAC address for $machineName"
+            return uiText(Res.string.msg_add_a_wake_mac_address_for, machineName)
         }
         return wakeOnLan(address, broadcastHost).fold(
-            onSuccess = { "Wake packet sent to $machineName" },
-            onFailure = { error -> error.message ?: "Couldn’t wake $machineName" },
+            onSuccess = { uiText(Res.string.msg_wake_packet_sent_to, machineName) },
+            onFailure = { error -> error.message?.let(::verbatim) ?: uiText(Res.string.msg_couldn_t_wake, machineName) },
         )
     }
 
-    fun transportSavedMessage(preference: TransportPreference): String = "Transport: ${preference.userLabel()}"
+    fun transportSavedMessage(preference: TransportPreference): UiText = uiText(Res.string.msg_transport, preference.userLabel())
 
     fun relayOnboardingHint(config: LuminaConfig): RelayOnboardingStatus = HomeConnectValidation.relayOnboardingHint(config)
 

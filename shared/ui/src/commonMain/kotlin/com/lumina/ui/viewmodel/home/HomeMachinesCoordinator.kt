@@ -5,6 +5,11 @@ import com.lumina.connectivity.vnc.toVncMachine
 import com.lumina.domain.model.RdpMachine
 import com.lumina.domain.model.VncMachine
 import com.lumina.domain.repository.SessionRepository
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.msg_removed
+import com.lumina.ui.res.msg_removed_from_my_computers
+import com.lumina.ui.res.msg_saved
+import com.lumina.ui.text.uiText
 import com.lumina.ui.viewmodel.HomeSideEffect
 import com.lumina.ui.viewmodel.HomeState
 import org.orbitmvi.orbit.OrbitContainerHost
@@ -28,31 +33,31 @@ class HomeMachinesCoordinator(
         homeConnect.saveVncMachine(machine)
         refreshVncMachines()
         reduce { state.copy(addVncMachineSheetVisible = false) }
-        postSideEffect(HomeSideEffect.ShowMessage("Saved ${machine.name}"))
+        postSideEffect(HomeSideEffect.ShowMessage(uiText(Res.string.msg_saved, machine.name)))
     }
 
     fun deleteVncMachine(machine: VncMachine) = host.intent {
         homeConnect.deleteVncMachine(machine)
         refreshVncMachines()
-        postSideEffect(HomeSideEffect.ShowMessage("Removed ${machine.name}"))
+        postSideEffect(HomeSideEffect.ShowMessage(uiText(Res.string.msg_removed, machine.name)))
     }
 
     fun saveRdpMachine(machine: RdpMachine, password: String?) = host.intent {
         homeConnect.saveRdpMachine(machine, password)
         refreshRdpMachines()
         reduce { state.copy(addRdpMachineSheetVisible = false) }
-        postSideEffect(HomeSideEffect.ShowMessage("Saved ${machine.name}"))
+        postSideEffect(HomeSideEffect.ShowMessage(uiText(Res.string.msg_saved, machine.name)))
     }
 
     fun deleteRdpMachine(machine: RdpMachine) = host.intent {
         homeConnect.deleteRdpMachine(machine)
         refreshRdpMachines()
-        postSideEffect(HomeSideEffect.ShowMessage("Removed ${machine.name}"))
+        postSideEffect(HomeSideEffect.ShowMessage(uiText(Res.string.msg_removed, machine.name)))
     }
 
     fun removeSavedHost(hostId: String) = host.intent {
         homeConnect.removeSavedHost(hostId)
-        postSideEffect(HomeSideEffect.ShowMessage("Removed from My computers"))
+        postSideEffect(HomeSideEffect.ShowMessage(uiText(Res.string.msg_removed_from_my_computers)))
         rediscoverHosts()
     }
 

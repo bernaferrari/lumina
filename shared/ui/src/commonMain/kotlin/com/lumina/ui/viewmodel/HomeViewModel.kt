@@ -27,6 +27,38 @@ import com.lumina.domain.usecase.GenerateInvitationUseCase
 import com.lumina.eventlog.InteractionLogger
 import com.lumina.ui.preview.HostPreviewStore
 import com.lumina.ui.relay.RelayDevicePresence
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.msg_add_a_connection_server_in_settings
+import com.lumina.ui.res.msg_connection_server_removed
+import com.lumina.ui.res.msg_connection_server_removed_computers_on_your
+import com.lumina.ui.res.msg_couldn_t_find_computers_try_again
+import com.lumina.ui.res.msg_couldn_t_load_saved_connection_preferences
+import com.lumina.ui.res.msg_couldn_t_reach_the_connection_server
+import com.lumina.ui.res.msg_couldn_t_reach_the_connection_server_2
+import com.lumina.ui.res.msg_enter_a_9_digit_lumina_id
+import com.lumina.ui.res.msg_enter_an_ip_address_or_hostname
+import com.lumina.ui.res.msg_enter_the_6_digit_support_code
+import com.lumina.ui.res.msg_enter_the_device_password
+import com.lumina.ui.res.msg_find_your_computers_and_phones_on
+import com.lumina.ui.res.msg_looking_for_your_computers
+import com.lumina.ui.res.msg_nearby_search_is_unavailable_try_again
+import com.lumina.ui.res.msg_nothing_found_yet_open_lumina_on
+import com.lumina.ui.res.msg_opening
+import com.lumina.ui.res.msg_removed_from_address_book
+import com.lumina.ui.res.msg_renamed_to
+import com.lumina.ui.res.msg_saved
+import com.lumina.ui.res.msg_something_went_wrong_try_again
+import com.lumina.ui.res.msg_tailscale_is_on_you_can_connect
+import com.lumina.ui.res.msg_tailscale_is_ready
+import com.lumina.ui.res.msg_tailscale_isn_t_available_on_this
+import com.lumina.ui.res.msg_that_code_didn_t_work_try
+import com.lumina.ui.res.msg_the_connection_server_didn_t_accept
+import com.lumina.ui.res.msg_updated
+import com.lumina.ui.res.msg_welcome_back_continue_with_or_find
+import com.lumina.ui.res.msg_your_computer
+import com.lumina.ui.text.UiText
+import com.lumina.ui.text.uiText
+import com.lumina.ui.text.verbatim
 import com.lumina.ui.viewmodel.home.HomeConnectCoordinator
 import com.lumina.ui.viewmodel.home.HomeMachinesCoordinator
 import com.lumina.ui.viewmodel.home.HomeSettingsActions
@@ -130,7 +162,7 @@ class HomeViewModel(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                intent { postSideEffect(HomeSideEffect.ShowMessage("Couldn’t load saved connection preferences.")) }
+                intent { postSideEffect(HomeSideEffect.ShowMessage(uiText(Res.string.msg_couldn_t_load_saved_connection_preferences))) }
             }
         }
         scope.launch {
@@ -165,7 +197,14 @@ class HomeViewModel(
                 }
                 relayPresence.ensureRegistered()
                     .onFailure { error ->
-                        intent { reduce { state.copy(relayError = error.message ?: "Couldn’t reach the connection server.") } }
+                        intent {
+                            reduce {
+                                state.copy(
+                                    relayError =
+                                    error.message?.let(::verbatim) ?: uiText(Res.string.msg_couldn_t_reach_the_connection_server),
+                                )
+                            }
+                        }
                     }
                 relayPresence.startHostStatusPolling(config)
                 relayPresence.refreshStatusPollHostIds(relayHostIds())
@@ -190,8 +229,8 @@ class HomeViewModel(
                     val settings = config.toHomeSettingsState()
                     val welcome =
                         settings.lastConnectedHostName?.let { name ->
-                            "Welcome back — continue with $name or find another device."
-                        } ?: "Find your computers and phones on this network."
+                            uiText(Res.string.msg_welcome_back_continue_with_or_find, name)
+                        } ?: uiText(Res.string.msg_find_your_computers_and_phones_on)
                     state.copy(
                         settings = settings,
                         statusMessage = welcome,
@@ -230,7 +269,9 @@ class HomeViewModel(
     ) {
         if (!force && state.isDiscovering) return
         interactionLogger.action("screen.home", "hosts.discover")
-        reduce { state.copy(isDiscovering = true, discoveryError = null, statusMessage = "Looking for your computers…") }
+        reduce {
+            state.copy(isDiscovering = true, discoveryError = null, statusMessage = uiText(Res.string.msg_looking_for_your_computers))
+        }
         try {
             state.relayUrl?.takeUnless { localOnly }?.let { url ->
                 runCatching { syncRelayBootstrap(url, relayBootstrapClient, configRepository) }
@@ -239,8 +280,8 @@ class HomeViewModel(
             hostPreviewStore.warmCache(hosts.map { it.id })
             val message =
                 when {
-                    hosts.isEmpty() -> "Nothing found yet. Open Lumina on the device you want, then try again."
-                    else -> ""
+                    hosts.isEmpty() -> uiText(Res.string.msg_nothing_found_yet_open_lumina_on)
+                    else -> verbatim("")
                 }
             reduce { state.copy(isDiscovering = false, statusMessage = message) }
         } catch (cancelled: CancellationException) {
@@ -249,12 +290,16 @@ class HomeViewModel(
             reduce {
                 state.copy(
                     isDiscovering = false,
-                    discoveryError = e.message ?: "Nearby search is unavailable. Try again.",
-                    statusMessage = "Couldn’t find computers. Try again in a moment.",
+                    discoveryError = e.message?.let(::verbatim) ?: uiText(Res.string.msg_nearby_search_is_unavailable_try_again),
+                    statusMessage = uiText(Res.string.msg_couldn_t_find_computers_try_again),
                 )
             }
             if (showErrors) {
-                postSideEffect(HomeSideEffect.ShowMessage(e.message ?: "Something went wrong. Try again."))
+                postSideEffect(
+                    HomeSideEffect.ShowMessage(
+                        e.message?.let(::verbatim) ?: uiText(Res.string.msg_something_went_wrong_try_again),
+                    ),
+                )
             }
         }
     }
@@ -274,10 +319,10 @@ class HomeViewModel(
                     state.copy(
                         tailscaleActive = true,
                         settings = config.toHomeSettingsState(),
-                        statusMessage = "Tailscale is on — you can connect from anywhere.",
+                        statusMessage = uiText(Res.string.msg_tailscale_is_on_you_can_connect),
                     )
                 }
-                postSideEffect(HomeSideEffect.ShowMessage("Tailscale is ready."))
+                postSideEffect(HomeSideEffect.ShowMessage(uiText(Res.string.msg_tailscale_is_ready)))
             }.onFailure { error ->
                 val config = homeSettings.update { it.copy(connectivity = it.connectivity.copy(tailscaleEnabled = false)) }
                 reduce {
@@ -286,7 +331,11 @@ class HomeViewModel(
                         settings = config.toHomeSettingsState(),
                     )
                 }
-                postSideEffect(HomeSideEffect.ShowMessage(error.message ?: "Tailscale isn’t available on this device."))
+                postSideEffect(
+                    HomeSideEffect.ShowMessage(
+                        error.message?.let(::verbatim) ?: uiText(Res.string.msg_tailscale_isn_t_available_on_this),
+                    ),
+                )
             }
     }
 
@@ -324,10 +373,10 @@ class HomeViewModel(
             state.copy(
                 relayUrl = null,
                 settings = settings,
-                statusMessage = "Connection server removed. Computers on your network still connect.",
+                statusMessage = uiText(Res.string.msg_connection_server_removed_computers_on_your),
             )
         }
-        postSideEffect(HomeSideEffect.ShowMessage("Connection server removed"))
+        postSideEffect(HomeSideEffect.ShowMessage(uiText(Res.string.msg_connection_server_removed)))
     }
 
     /** Saves a relay URL and completes host registration before onboarding advances. */
@@ -347,7 +396,7 @@ class HomeViewModel(
             }
             relayPresence.ensureRegistered().getOrThrow()
             check(!configRepository.getConfig().connectivity.relayDeviceId.isNullOrBlank()) {
-                "The connection server didn’t accept this device. Check the address and try again."
+                uiText(Res.string.msg_the_connection_server_didn_t_accept)
             }
         }
     }
@@ -358,14 +407,14 @@ class HomeViewModel(
         val request = intent {
             val trimmed = homeConnect.validateSupportCode(code)
             if (trimmed == null) {
-                val message = "Enter the 6-digit support code."
+                val message = uiText(Res.string.msg_enter_the_6_digit_support_code)
                 reduce { state.copy(supportCodeError = message) }
                 if (!inlineFeedback) postSideEffect(HomeSideEffect.ShowMessage(message))
                 return@intent
             }
             val relayUrl = state.relayUrl ?: configRepository.getConfig().connectivity.relayUrl
             if (relayUrl.isNullOrBlank()) {
-                val message = "Add a connection server in Settings first."
+                val message = uiText(Res.string.msg_add_a_connection_server_in_settings)
                 reduce { state.copy(supportCodeError = message) }
                 if (!inlineFeedback) postSideEffect(HomeSideEffect.ShowMessage(message))
                 return@intent
@@ -385,9 +434,9 @@ class HomeViewModel(
                 throw cancelled
             } catch (error: Exception) {
                 val message = if (error is RelayConnectivityException) {
-                    "Couldn’t reach the connection server. Check your internet connection and try again."
+                    uiText(Res.string.msg_couldn_t_reach_the_connection_server_2)
                 } else {
-                    "That code didn’t work. Try again, or ask for a fresh code."
+                    uiText(Res.string.msg_that_code_didn_t_work_try)
                 }
                 reduce { state.copy(connectionStatus = ConnectionStatus.DISCONNECTED, supportCodeBusy = false, supportCodeError = message) }
                 if (!inlineFeedback) postSideEffect(HomeSideEffect.ShowMessage(message))
@@ -418,7 +467,7 @@ class HomeViewModel(
         val trimmed = displayName.trim()
         if (trimmed.isEmpty()) return@intent
         homeConnect.renameSavedHost(hostId, trimmed)
-        postSideEffect(HomeSideEffect.ShowMessage("Renamed to $trimmed"))
+        postSideEffect(HomeSideEffect.ShowMessage(uiText(Res.string.msg_renamed_to, trimmed)))
         discoverHosts(showErrors = false)
     }
 
@@ -442,20 +491,20 @@ class HomeViewModel(
                 iconEmoji = existing?.iconEmoji,
             ),
         )
-        postSideEffect(HomeSideEffect.ShowMessage("Saved $trimmedName"))
+        postSideEffect(HomeSideEffect.ShowMessage(uiText(Res.string.msg_saved, trimmedName)))
     }
 
     /** Edit an existing address-book entry (notes / color / display name / platform). */
     fun updateSavedHost(host: SavedHost) = intent {
         interactionLogger.action("screen.address_book", "address_book.update", mapOf("host_id" to host.hostId))
         savedHostRepository.upsert(host)
-        postSideEffect(HomeSideEffect.ShowMessage("Updated ${host.displayName}"))
+        postSideEffect(HomeSideEffect.ShowMessage(uiText(Res.string.msg_updated, host.displayName)))
     }
 
     fun removeFromAddressBook(id: String) = intent {
         interactionLogger.action("screen.address_book", "address_book.delete", mapOf("id" to id))
         savedHostRepository.delete(id)
-        postSideEffect(HomeSideEffect.ShowMessage("Removed from address book"))
+        postSideEffect(HomeSideEffect.ShowMessage(uiText(Res.string.msg_removed_from_address_book)))
     }
 
     /** Connect straight from an address-book entry, refreshing [SavedHost.lastConnected]. */
@@ -471,12 +520,12 @@ class HomeViewModel(
     fun connectToRelayDevice(deviceId: String, password: String) = intent {
         val trimmedId = homeConnect.validateRelayDeviceId(deviceId)
         if (trimmedId == null) {
-            postSideEffect(HomeSideEffect.ShowMessage("Enter a 9-digit Lumina ID."))
+            postSideEffect(HomeSideEffect.ShowMessage(uiText(Res.string.msg_enter_a_9_digit_lumina_id)))
             return@intent
         }
         val trimmedPassword = password.trim()
         if (trimmedPassword.isEmpty()) {
-            postSideEffect(HomeSideEffect.ShowMessage("Enter the device password."))
+            postSideEffect(HomeSideEffect.ShowMessage(uiText(Res.string.msg_enter_the_device_password)))
             return@intent
         }
         interactionLogger.action(
@@ -506,7 +555,7 @@ class HomeViewModel(
     fun connectToAddress(address: String) = intent {
         val trimmed = homeConnect.validateManualAddress(address)
         if (trimmed == null) {
-            postSideEffect(HomeSideEffect.ShowMessage("Enter an IP address or hostname."))
+            postSideEffect(HomeSideEffect.ShowMessage(uiText(Res.string.msg_enter_an_ip_address_or_hostname)))
             return@intent
         }
         interactionLogger.action("screen.home", "host.connect_manual", mapOf("address" to trimmed))
@@ -630,12 +679,12 @@ class HomeViewModel(
     }
 
     private fun attemptAutoConnect(hostId: String, hostName: String?) = intent {
-        val label = hostName?.takeIf { it.isNotBlank() } ?: "your computer"
+        val label = hostName?.takeIf { it.isNotBlank() } ?: uiText(Res.string.msg_your_computer)
         reduce {
             state.copy(
                 isAutoConnecting = true,
                 connectionStatus = ConnectionStatus.CONNECTING,
-                statusMessage = "Opening $label…",
+                statusMessage = uiText(Res.string.msg_opening, label),
             )
         }
         postSideEffect(HomeSideEffect.NavigateToSession(hostId))
@@ -684,7 +733,7 @@ class HomeViewModel(
 
     fun trustLastConnectedHost() = settingsActions.trustLastConnectedHost()
 
-    fun showCopiedMessage(message: String) = settingsActions.showCopiedMessage(message)
+    fun showCopiedMessage(message: UiText) = settingsActions.showCopiedMessage(message)
 
     fun setAppPin(pin: String) = settingsActions.setAppPin(pin)
 

@@ -8,6 +8,7 @@ import com.lumina.domain.model.VideoCodec
 import com.lumina.engine.protocol.LuminaProtocolEngine
 import com.lumina.engine.rust.NativeLibraryLoader
 import com.lumina.engine.rust.RustEngineBridge
+import com.lumina.ui.text.describe
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
@@ -84,7 +85,7 @@ class NativeStreamPerformanceHostAcceptanceTest {
             println(
                 "native_performance phase=${result.phase} details=${result.errorDetails} results=${result.results} decoded=${frames.get()}",
             )
-            assertEquals(StreamPerformancePhase.Ready, result.phase, result.errorDetails)
+            assertEquals(StreamPerformancePhase.Ready, result.phase, result.errorDetails.joinToString { it.describe() })
             assertEquals(2, result.results.size)
             assertTrue(result.results.all { it.error == null && (it.videoBytes ?: 0) > 0 && (it.framesPerSecond ?: 0.0) > 0 })
             assertEquals(original.config, backend.capabilities().config)

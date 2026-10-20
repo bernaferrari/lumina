@@ -8,10 +8,18 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.msg_text_is_too_long_to_type
+import com.lumina.ui.res.msg_the_destination_changed_is_focused_now
+import com.lumina.ui.res.msg_the_original_window_can_t_be
+import com.lumina.ui.text.resolve
+import com.lumina.ui.text.uiText
+import com.lumina.ui.text.verbatim
 import com.lumina.ui.theme.LuminaTheme
 import com.lumina.ui.viewmodel.session.SessionTextDeliveryState
 import com.lumina.ui.viewmodel.session.SessionTextRoute
 import com.lumina.ui.viewmodel.session.SessionTextSubmission
+import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -50,7 +58,7 @@ class CompanionStreamKeyboardReceiptTest {
     fun refusedSubmissionKeepsTheDraftAndShowsTheReasonInline() {
         var draft = "hello world"
         var clearedToEmpty = false
-        val reason = "Text is too long to type at once (limit 16384 bytes). Shorten it and try again."
+        val reason = uiText(Res.string.msg_text_is_too_long_to_type, 16384)
         val scene = ImageComposeScene(500, 700, Density(1f)) {
             LuminaTheme(darkTheme = true) {
                 CompanionStreamKeyboard(
@@ -76,7 +84,7 @@ class CompanionStreamKeyboardReceiptTest {
                 .config[SemanticsActions.OnClick].action!!.invoke()
             scene.draw()
 
-            assertTrue(scene.nodes().any { it.hasText(reason) })
+            assertTrue(scene.nodes().any { it.hasText(runBlocking { reason.resolve() }) })
             assertTrue(
                 scene.nodes().any { it.config.getOrNull(SemanticsProperties.EditableText)?.text == "hello world" },
                 "the draft survives the refusal",
@@ -206,10 +214,10 @@ class CompanionStreamKeyboardReceiptTest {
 
     @Test fun overflowRefusedActionsReportTheirReasonInline() {
         val pending = listOf(
-            record("op-failed", text = "the failed text", state = SessionTextDeliveryState.Failed("host busy")),
+            record("op-failed", text = "the failed text", state = SessionTextDeliveryState.Failed(verbatim("host busy"))),
             record("op-latest", text = "the quiet text"),
         )
-        val refusal = "The original window can’t be verified right now. Send it to the focused window instead, or wait and retry."
+        val refusal = uiText(Res.string.msg_the_original_window_can_t_be)
         var retryReported: String? = null
         val scene = ImageComposeScene(500, 700, Density(1f)) {
             LuminaTheme(darkTheme = true) {
@@ -242,7 +250,7 @@ class CompanionStreamKeyboardReceiptTest {
             scene.nodes().single { it.hasText("Retry") }.config[SemanticsActions.OnClick].action!!.invoke()
             scene.draw()
             assertEquals("op-failed", retryReported)
-            assertTrue(scene.nodes().any { it.hasText(refusal) }, "the refused retry shows its reason")
+            assertTrue(scene.nodes().any { it.hasText(runBlocking { refusal.resolve() }) }, "the refused retry shows its reason")
         } finally {
             scene.close()
         }
@@ -313,7 +321,7 @@ class CompanionStreamKeyboardReceiptTest {
             record(
                 "op-latest",
                 text = "the failed text",
-                state = SessionTextDeliveryState.Failed("The destination changed - 0xdef is focused now. Edit the text to send it there."),
+                state = SessionTextDeliveryState.Failed(uiText(Res.string.msg_the_destination_changed_is_focused_now, "0xdef")),
             ),
         )
         var retried: String? = null
@@ -352,7 +360,7 @@ class CompanionStreamKeyboardReceiptTest {
             SessionTextDeliveryState.Sending to "Sending…",
             SessionTextDeliveryState.SentUnacknowledged to "Sent — delivery not confirmed.",
             SessionTextDeliveryState.Delivered to "Delivered.",
-            SessionTextDeliveryState.Failed("no route") to "Couldn’t send text.",
+            SessionTextDeliveryState.Failed(verbatim("no route")) to "Couldn’t send text.",
         )) {
             val scene = ImageComposeScene(500, 700, Density(1f)) {
                 LuminaTheme(darkTheme = true) {

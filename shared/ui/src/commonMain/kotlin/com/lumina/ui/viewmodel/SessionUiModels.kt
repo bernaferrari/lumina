@@ -18,6 +18,10 @@ import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.engine.protocol.FileTransferProgress
 import com.lumina.engine.protocol.RemoteDirectoryListing
 import com.lumina.engine.sunshine.SunshineServerInfo
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.msg_smart_1080p
+import com.lumina.ui.text.UiText
+import com.lumina.ui.text.uiText
 import com.lumina.ui.viewmodel.session.CompanionActionFeedback
 import com.lumina.ui.viewmodel.session.LiteralInputInterruption
 import com.lumina.ui.viewmodel.session.SessionTextSubmission
@@ -48,7 +52,7 @@ data class SessionConnectionState(
     val connectionPath: ConnectivityPath? = null,
     val resolvedEndpoint: String? = null,
     val connectionStatus: ConnectionStatus = ConnectionStatus.DISCONNECTED,
-    val errorMessage: String? = null,
+    val errorMessage: UiText? = null,
     /** Asking the computer to let this device in, while its answer is pending or after a no. */
     val accessAsk: AccessAskUi? = null,
     val pendingCertTrust: PendingCertTrust? = null,
@@ -109,7 +113,7 @@ data class SessionDisplayState(
 
 /** Clipboard sync, file transfers and the remote file browser. */
 data class SessionTransferState(
-    val clipboardPreview: String? = null,
+    val clipboardPreview: UiText? = null,
     val clipboardSyncActive: Boolean = false,
     val fileTransfers: List<FileTransferProgress> = emptyList(),
     val exportingReceivedFileTokens: Set<String> = emptySet(),
@@ -141,9 +145,9 @@ data class SessionCompanionState(
     val companionLoading: Boolean = false,
     val companionPreviewLoading: Boolean = false,
     val companionPreview: DesktopCompanionPreview? = null,
-    val companionPreviewError: String? = null,
+    val companionPreviewError: UiText? = null,
     val companionFeedback: CompanionActionFeedback? = null,
-    val companionErrorMessage: String? = null,
+    val companionErrorMessage: UiText? = null,
     /** Per-computer consent for reading host-notification content (N06): false strips bodies from every snapshot entering state. */
     val notificationContentEnabled: Boolean = false,
 )
@@ -180,7 +184,7 @@ data class SessionToolsState(
 /** Stream quality and the metrics the diagnostics surfaces render. */
 data class SessionPerformanceState(
     val metrics: StreamMetrics = StreamMetrics(),
-    val streamQualityLabel: String = "Smart · 1080p",
+    val streamQualityLabel: UiText = uiText(Res.string.msg_smart_1080p),
     /** Whether adaptive quality is active for this session (non-bridge, setting enabled). */
     val adaptiveQualityActive: Boolean = false,
 )
@@ -191,14 +195,14 @@ data class SessionVideoState(
     val sunshineIdentityAvailable: Boolean = false,
     val sunshinePairing: Boolean = false,
     val sunshinePairingPin: String? = null,
-    val sunshineErrorMessage: String? = null,
+    val sunshineErrorMessage: UiText? = null,
     /** The codec selected by the owned Sunshine stream, retained for safe diagnostics only. */
     val sunshineSelectedCodec: VideoCodec? = null,
     /** Video is enabled for each newly opened session; the Deck can opt out explicitly. */
     val sunshineVideoEnabled: Boolean = true,
     val nativeVideoEnabled: Boolean = true,
     val nativeVideoChanging: Boolean = false,
-    val nativeVideoError: String? = null,
+    val nativeVideoError: UiText? = null,
 )
 
 data class PendingCertTrust(val hostId: String, val displayName: String, val fingerprint: String)
@@ -221,16 +225,16 @@ data class PendingPermissionRequest(
 sealed interface SessionSideEffect {
     data object Disconnected : SessionSideEffect
 
-    data class ShowToast(val message: String) : SessionSideEffect
+    data class ShowToast(val message: UiText) : SessionSideEffect
 }
 
 /** "Ask to connect": what the connect dialog shows while the computer's person decides. */
 data class AccessAskUi(
-    val hostName: String,
+    val hostName: UiText,
     /** Six digits ("123 456") both screens show for this request; null while reaching it. */
     val code: String? = null,
     /** Set when the answer was no, or the computer couldn't be reached. */
-    val error: String? = null,
+    val error: UiText? = null,
     /** The person said no (rather than the computer being unreachable or saving failing). */
     val declined: Boolean = false,
 )

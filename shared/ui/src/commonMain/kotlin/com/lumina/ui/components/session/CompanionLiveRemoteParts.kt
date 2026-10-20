@@ -35,6 +35,7 @@ import com.lumina.engine.sunshine.*
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.platform.prefersOnScreenKeyboard
 import com.lumina.ui.res.*
+import com.lumina.ui.text.asString
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
@@ -92,7 +93,7 @@ internal fun LiteralInputInterruptionLine(
                     // Newest first: the latest failure is the one to read first.
                     interruption.details.asReversed().forEach { detail ->
                         Text(
-                            detail,
+                            detail.asString(),
                             Modifier.fillMaxWidth().padding(vertical = 1.dp),
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.onSurfaceVariant,

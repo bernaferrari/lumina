@@ -43,6 +43,9 @@ import com.lumina.domain.model.userLabel
 import com.lumina.ui.components.OmarchyButton
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.res.*
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.home_value_pair
+import com.lumina.ui.text.asString
 import com.lumina.ui.viewmodel.friendlyPlatformLabel
 import com.lumina.ui.viewmodel.isTailnetCandidate
 import kotlinx.coroutines.launch
@@ -308,11 +311,9 @@ private fun LuminaHostRow(
         title = host.displayName,
         // Sunshine alone doesn't tell us the operating system, so show the address instead.
         subtitle = if (sunshine) {
-            "${host.address ?: host.id.removePrefix(
-                "sunshine://",
-            )} · $where"
+            stringResource(Res.string.home_value_pair, host.address ?: host.id.removePrefix("sunshine://"), where)
         } else {
-            "${friendlyPlatformLabel(host)} · $where"
+            stringResource(Res.string.home_value_pair, friendlyPlatformLabel(host).asString(), where)
         },
         badge = if (sunshine) l10nSunshine else null,
         tone = if (available) ComputerRowTone.Ready else ComputerRowTone.Quiet,

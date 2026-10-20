@@ -6,6 +6,14 @@ import com.lumina.domain.model.LuminaConfig
 import com.lumina.domain.model.TransportType
 import com.lumina.engine.rust.FfiException
 import com.lumina.engine.rust.RustBridgeErrorMapping
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.msg_reconnecting_try_of_in_s
+import com.lumina.ui.res.msg_recording_exported_to
+import com.lumina.ui.res.msg_recording_saved_to
+import com.lumina.ui.res.msg_recording_started
+import com.lumina.ui.res.msg_recording_started_video_only
+import com.lumina.ui.res.msg_recording_stopped
+import com.lumina.ui.text.assertText
 import com.lumina.ui.viewmodel.classifyConnectionError
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -48,8 +56,7 @@ class SessionLifecyclePolicyTest {
     @Test
     fun reconnectingStatusMessage_includes_attempt_budget() {
         val msg = SessionLifecyclePolicy.reconnectingStatusMessage(0, 2_000L)
-        assertTrue(msg.contains("1 of ${SessionLifecyclePolicy.MAX_AUTO_RECONNECT_ATTEMPTS}"))
-        assertTrue(msg.contains("2s"))
+        assertText(Res.string.msg_reconnecting_try_of_in_s, msg, 1, SessionLifecyclePolicy.MAX_AUTO_RECONNECT_ATTEMPTS, 2)
     }
 
     @Test
@@ -104,32 +111,34 @@ class SessionLifecyclePolicyTest {
 
     @Test
     fun recordingToast_messages_cover_start_stop_export() {
-        assertEquals(
-            "Recording started",
+        assertText(
+            Res.string.msg_recording_started,
             SessionLifecyclePolicy.recordingToastMessage(partialRecording = false, starting = true),
         )
-        assertEquals(
-            "Recording started (video only)",
+        assertText(
+            Res.string.msg_recording_started_video_only,
             SessionLifecyclePolicy.recordingToastMessage(partialRecording = true, starting = true),
         )
-        assertEquals(
-            "Recording exported to /tmp/out.mp4",
+        assertText(
+            Res.string.msg_recording_exported_to,
             SessionLifecyclePolicy.recordingToastMessage(
                 partialRecording = false,
                 starting = false,
                 exportedPath = "/tmp/out.mp4",
             ),
+            "/tmp/out.mp4",
         )
-        assertEquals(
-            "Recording saved to /tmp/raw.lrec",
+        assertText(
+            Res.string.msg_recording_saved_to,
             SessionLifecyclePolicy.recordingToastMessage(
                 partialRecording = false,
                 starting = false,
                 path = "/tmp/raw.lrec",
             ),
+            "/tmp/raw.lrec",
         )
-        assertEquals(
-            "Recording stopped",
+        assertText(
+            Res.string.msg_recording_stopped,
             SessionLifecyclePolicy.recordingToastMessage(partialRecording = false, starting = false),
         )
     }

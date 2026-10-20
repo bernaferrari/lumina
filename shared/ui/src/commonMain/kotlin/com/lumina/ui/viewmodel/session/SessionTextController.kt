@@ -7,16 +7,29 @@ import com.lumina.engine.protocol.DesktopCompanionStaleDestinationException
 import com.lumina.engine.protocol.ProtocolEngine
 import com.lumina.engine.sunshine.SunshineInputEvent
 import com.lumina.ui.components.session.streamTextSubmission
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.msg_no_destination_window_is_focused
+import com.lumina.ui.res.msg_text_may_have_partially_applied
+import com.lumina.ui.res.msg_that_message_is_no_longer_in
+import com.lumina.ui.res.msg_the_connection_changed_while_this_text
+import com.lumina.ui.res.msg_the_connection_changed_while_this_text_2
+import com.lumina.ui.res.msg_the_session_is_not_connected
+import com.lumina.ui.res.msg_the_text_could_not_be_delivered
+import com.lumina.ui.res.msg_the_text_could_not_be_encoded
+import com.lumina.ui.res.msg_typing_is_not_allowed_in_this
+import com.lumina.ui.text.UiText
+import com.lumina.ui.text.uiText
+import com.lumina.ui.text.verbatim
 import com.lumina.ui.viewmodel.SessionSideEffect
 import com.lumina.ui.viewmodel.SessionUiState
 import com.lumina.ui.viewmodel.withNotificationContentConsent
 import org.orbitmvi.orbit.OrbitContainerHost
 
 /** A reserved text record settled because the session changed under it: keep the text, name the uncertainty. */
-private const val SESSION_CHANGED_BEFORE_SEND_REASON =
-    "The connection changed while this text was sending - check the computer and send it again if needed."
-private const val SESSION_CHANGED_DURING_SEND_REASON =
-    "The connection changed while this text was being delivered - it may have applied. Check the computer before sending it again."
+private val SESSION_CHANGED_BEFORE_SEND_REASON: UiText =
+    uiText(Res.string.msg_the_connection_changed_while_this_text)
+private val SESSION_CHANGED_DURING_SEND_REASON: UiText =
+    uiText(Res.string.msg_the_connection_changed_while_this_text_2)
 
 /** Owns reservation, destination binding and settlement of remote text deliveries.
  * All transitions use the session's serialized intent queue; engine identity is
@@ -49,18 +62,18 @@ internal class SessionTextController(
      * the capacity check and steal each other's slot, and a rejection never
      * clears the draft.
      */
-    fun submitSessionText(target: String, text: String, onDecided: (String?) -> Unit) {
+    fun submitSessionText(target: String, text: String, onDecided: (UiText?) -> Unit) {
         if (text.isEmpty()) {
             onDecided(null)
             return
         }
         if (target.isBlank()) {
-            onDecided("No destination window is focused.")
+            onDecided(uiText(Res.string.msg_no_destination_window_is_focused))
             return
         }
         host.intent {
             if (!state.input.permissions.allowsInput()) {
-                onDecided("Typing is not allowed in this session right now.")
+                onDecided(uiText(Res.string.msg_typing_is_not_allowed_in_this))
                 return@intent
             }
             val companionRoute = companionTextRouteAvailableIn(state)
@@ -129,15 +142,15 @@ internal class SessionTextController(
      * the replacement is reserved in the same serialized step that dismisses
      * the old record.
      */
-    fun retrySessionText(target: String, opId: String, onDecided: (String?) -> Unit) {
+    fun retrySessionText(target: String, opId: String, onDecided: (UiText?) -> Unit) {
         host.intent {
             val record = state.companion.companionTextSubmissions[target]?.firstOrNull { it.opId == opId }
             if (record == null) {
-                onDecided("That message is no longer in the delivery history.")
+                onDecided(uiText(Res.string.msg_that_message_is_no_longer_in))
                 return@intent
             }
             if (!state.input.permissions.allowsInput()) {
-                onDecided("Typing is not allowed in this session right now.")
+                onDecided(uiText(Res.string.msg_typing_is_not_allowed_in_this))
                 return@intent
             }
             val companionRoute = companionTextRouteAvailableIn(state)
@@ -191,15 +204,15 @@ internal class SessionTextController(
      * instead — so this is the only way a captured destination is traded for
      * the current one, and the UI labels the action with that destination.
      */
-    fun sendSessionTextToCurrentFocus(target: String, opId: String, onDecided: (String?) -> Unit) {
+    fun sendSessionTextToCurrentFocus(target: String, opId: String, onDecided: (UiText?) -> Unit) {
         host.intent {
             val record = state.companion.companionTextSubmissions[target]?.firstOrNull { it.opId == opId }
             if (record == null) {
-                onDecided("That message is no longer in the delivery history.")
+                onDecided(uiText(Res.string.msg_that_message_is_no_longer_in))
                 return@intent
             }
             val rejection = when {
-                !state.input.permissions.allowsInput() -> "Typing is not allowed in this session right now."
+                !state.input.permissions.allowsInput() -> uiText(Res.string.msg_typing_is_not_allowed_in_this)
                 else -> literalTextLimitReason(record.text)
             }
             if (rejection != null) {
@@ -261,7 +274,7 @@ internal class SessionTextController(
     ) {
         val activeEngine = engine() ?: run {
             // The slot is already reserved: settle it honestly as failed.
-            failTextDelivery(target, opId, "The session is not connected.")
+            failTextDelivery(target, opId, uiText(Res.string.msg_the_session_is_not_connected))
             return
         }
         fun isCurrent() = engine() === activeEngine && state.connection.connectionStatus == ConnectionStatus.CONNECTED
@@ -333,7 +346,7 @@ internal class SessionTextController(
                         if (error is DesktopCompanionStaleDestinationException) {
                             staleDestinationReason(error.currentTarget)
                         } else {
-                            error.message ?: "The text could not be delivered."
+                            error.message?.let(::verbatim) ?: uiText(Res.string.msg_the_text_could_not_be_delivered)
                         },
                     )
                 }
@@ -356,7 +369,7 @@ internal class SessionTextController(
         if (events.isEmpty()) {
             // Unreachable through the reject-first gate (the literal limit is
             // checked before anything is reserved); settle honestly regardless.
-            failTextDelivery(target, opId, literalTextLimitReason(text) ?: "The text could not be encoded for this transport.")
+            failTextDelivery(target, opId, literalTextLimitReason(text) ?: uiText(Res.string.msg_the_text_could_not_be_encoded))
             return
         }
         when (val dispatch = dispatchLiteralInput(events)) {
@@ -374,8 +387,7 @@ internal class SessionTextController(
                 text,
                 SessionTextRoute.LITERAL,
                 SessionTextDeliveryState.Failed(
-                    "The text may have partially applied (${dispatch.delivered} of ${events.size} events: ${dispatch.reason}). " +
-                        "Sending again may duplicate it.",
+                    uiText(Res.string.msg_text_may_have_partially_applied, dispatch.delivered, events.size, dispatch.reason),
                 ),
             )
 
@@ -438,7 +450,7 @@ internal class SessionTextController(
     private suspend fun org.orbitmvi.orbit.syntax.Syntax<SessionUiState, SessionSideEffect>.failTextDelivery(
         target: String,
         opId: String,
-        reason: String,
+        reason: UiText,
     ) {
         reduce {
             state.copy(

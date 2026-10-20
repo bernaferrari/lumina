@@ -1,5 +1,21 @@
 package com.lumina.ui.viewmodel.session
 
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.msg_couldn_t_apply_the_selected_mode
+import com.lumina.ui.res.msg_no_changing_frames_were_measured_try
+import com.lumina.ui.res.msg_no_mode_could_be_measured_try
+import com.lumina.ui.res.msg_restore_previous_mode
+import com.lumina.ui.res.msg_stop_test_animation
+import com.lumina.ui.res.msg_the_computer_did_not_confirm_the
+import com.lumina.ui.res.msg_the_computer_did_not_confirm_the_2
+import com.lumina.ui.res.msg_the_computer_did_not_confirm_this
+import com.lumina.ui.res.msg_the_computer_did_not_respond_in
+import com.lumina.ui.res.msg_the_test_couldn_t_finish_try
+import com.lumina.ui.res.msg_this_computer_does_not_offer_performance
+import com.lumina.ui.res.msg_this_mode_couldn_t_be_tested
+import com.lumina.ui.text.UiText
+import com.lumina.ui.text.uiText
+import com.lumina.ui.text.verbatim
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -14,7 +30,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
-internal data class StreamPerformanceMode(val id: String, val label: String)
+internal data class StreamPerformanceMode(val id: String, val label: UiText)
 
 internal data class StreamPerformanceConfig(val mode: String, val width: Int, val height: Int, val fps: Int, val bitrateKbps: Int)
 
@@ -46,8 +62,9 @@ internal data class StreamPerformanceResult(
     val encodeMs: Double? = null,
     val videoBytes: Long? = null,
     val durationSeconds: Double? = null,
-    val error: String? = null,
-    val errorDetails: String? = null,
+    val error: UiText? = null,
+    /** Technical lines behind Details: the computer's own messages and which step failed. */
+    val errorDetails: List<UiText> = emptyList(),
 )
 
 internal enum class StreamPerformancePhase { Idle, Running, Restoring, Ready, Applying, Applied, Cancelled, Failed }
@@ -60,8 +77,8 @@ internal data class StreamPerformanceState(
     val results: List<StreamPerformanceResult> = emptyList(),
     val originalConfig: StreamPerformanceConfig? = null,
     val appliedMode: String? = null,
-    val error: String? = null,
-    val errorDetails: String? = null,
+    val error: UiText? = null,
+    val errorDetails: List<UiText> = emptyList(),
 ) {
     val busy: Boolean get() = phase in setOf(
         StreamPerformancePhase.Running,
@@ -89,12 +106,16 @@ internal class StreamPerformanceComparison(
             var original: StreamPerformanceConfig? = null
             var activityRequested = false
             var phase = StreamPerformancePhase.Ready
-            var failure: String? = null
-            var failureDetails: String? = null
+            var failure: UiText? = null
+            var failureDetails: List<UiText> = emptyList()
             try {
                 val capabilities = withTimeout(transitionTimeoutMs) { backend.capabilities() }
                 original = capabilities.config
-                require(capabilities.modes.isNotEmpty()) { "This computer does not offer performance comparison." }
+                if (capabilities.modes.isEmpty()) {
+                    throw PerformanceTestException(
+                        uiText(Res.string.msg_this_computer_does_not_offer_performance),
+                    )
+                }
                 mutableState.value = mutableState.value.copy(originalConfig = original, total = capabilities.modes.size)
                 activityRequested = true
                 withTimeout(transitionTimeoutMs) { backend.beginActivity() }
@@ -103,11 +124,15 @@ internal class StreamPerformanceComparison(
                     val result = try {
                         measure(mode, original)
                     } catch (error: TimeoutCancellationException) {
-                        StreamPerformanceResult(mode, error = "The computer did not confirm this mode in time.")
+                        StreamPerformanceResult(mode, error = uiText(Res.string.msg_the_computer_did_not_confirm_this))
                     } catch (error: CancellationException) {
                         throw error
                     } catch (error: Exception) {
-                        StreamPerformanceResult(mode, error = "This mode couldn’t be tested.", errorDetails = error.message)
+                        StreamPerformanceResult(
+                            mode,
+                            error = uiText(Res.string.msg_this_mode_couldn_t_be_tested),
+                            errorDetails = listOfNotNull(error.detail()),
+                        )
                     }
                     mutableState.value = mutableState.value.copy(
                         completed = mutableState.value.completed + 1,
@@ -116,26 +141,26 @@ internal class StreamPerformanceComparison(
                 }
                 if (mutableState.value.results.none { it.error == null }) {
                     phase = StreamPerformancePhase.Failed
-                    failure = "No mode could be measured. Try again."
+                    failure = uiText(Res.string.msg_no_mode_could_be_measured_try)
                 }
             } catch (error: TimeoutCancellationException) {
                 phase = StreamPerformancePhase.Failed
-                failure = "The computer did not respond in time."
-                failureDetails = error.message
+                failure = uiText(Res.string.msg_the_computer_did_not_respond_in)
+                failureDetails = listOfNotNull(error.detail())
             } catch (error: CancellationException) {
                 phase = StreamPerformancePhase.Cancelled
             } catch (error: Exception) {
                 phase = StreamPerformancePhase.Failed
-                failure = "The test couldn’t finish. Try again."
-                failureDetails = error.message
+                failure = uiText(Res.string.msg_the_test_couldn_t_finish_try)
+                failureDetails = listOfNotNull(error.detail())
             } finally {
                 if (original != null) {
                     mutableState.value = mutableState.value.copy(phase = StreamPerformancePhase.Restoring, currentMode = null)
                     val restoreFailure = restore(original)
                     if (restoreFailure != null) {
                         phase = StreamPerformancePhase.Failed
-                        failure = "The test couldn’t finish. Try again."
-                        failureDetails = listOfNotNull(failureDetails, "Restore previous mode: $restoreFailure").joinToString("\n")
+                        failure = uiText(Res.string.msg_the_test_couldn_t_finish_try)
+                        failureDetails = failureDetails + uiText(Res.string.msg_restore_previous_mode, restoreFailure)
                     }
                 }
                 if (activityRequested) {
@@ -144,13 +169,13 @@ internal class StreamPerformanceComparison(
                             withTimeout(transitionTimeoutMs) { backend.endActivity() }
                             null
                         } catch (error: Exception) {
-                            error.message ?: "The computer did not confirm the test animation stopped."
+                            error.message?.let(::verbatim) ?: uiText(Res.string.msg_the_computer_did_not_confirm_the)
                         }
                     }
                     if (activityFailure != null) {
                         phase = StreamPerformancePhase.Failed
-                        failure = "The test couldn’t finish. Try again."
-                        failureDetails = listOfNotNull(failureDetails, "Stop test animation: $activityFailure").joinToString("\n")
+                        failure = uiText(Res.string.msg_the_test_couldn_t_finish_try)
+                        failureDetails = failureDetails + uiText(Res.string.msg_stop_test_animation, activityFailure)
                     }
                 }
                 mutableState.value = mutableState.value.copy(
@@ -177,7 +202,7 @@ internal class StreamPerformanceComparison(
         if (previous.phase != StreamPerformancePhase.Ready || previous.results.none { it.mode.id == modeId && it.error == null }) return
         if (job?.isActive == true) return
         job = scope.launch {
-            mutableState.value = previous.copy(phase = StreamPerformancePhase.Applying, error = null, errorDetails = null)
+            mutableState.value = previous.copy(phase = StreamPerformancePhase.Applying, error = null, errorDetails = emptyList())
             try {
                 withTimeout(transitionTimeoutMs) { backend.configure(config.copy(mode = modeId)) }
                 mutableState.value = previous.copy(phase = StreamPerformancePhase.Applied, appliedMode = modeId)
@@ -190,13 +215,17 @@ internal class StreamPerformanceComparison(
                         StreamPerformancePhase.Failed
                     },
                     error = if (restoreFailure != null) {
-                        "The test couldn’t finish. Try again."
+                        uiText(Res.string.msg_the_test_couldn_t_finish_try)
                     } else if (error is CancellationException && error !is TimeoutCancellationException) {
                         null
                     } else {
-                        "Couldn’t apply the selected mode. Try again."
+                        uiText(Res.string.msg_couldn_t_apply_the_selected_mode)
                     },
-                    errorDetails = restoreFailure?.let { "Restore previous mode: $it" } ?: error.message,
+                    errorDetails = listOfNotNull(
+                        restoreFailure?.let {
+                            uiText(Res.string.msg_restore_previous_mode, it)
+                        } ?: error.detail(),
+                    ),
                 )
             }
         }
@@ -213,8 +242,8 @@ internal class StreamPerformanceComparison(
         val frames = after.encodedFrames - before.encodedFrames
         val bytes = after.videoBytes - before.videoBytes
         val encodeTime = after.encodeTimeUs - before.encodeTimeUs
-        require(elapsed > 0 && frames > 0 && bytes >= 0 && encodeTime >= 0) {
-            "No changing frames were measured. Try again."
+        if (elapsed <= 0 || frames <= 0 || bytes < 0 || encodeTime < 0) {
+            throw PerformanceTestException(uiText(Res.string.msg_no_changing_frames_were_measured_try))
         }
         return StreamPerformanceResult(
             mode = mode,
@@ -235,12 +264,18 @@ internal class StreamPerformanceComparison(
         error("No matching sample")
     }
 
-    private suspend fun restore(config: StreamPerformanceConfig): String? = withContext(NonCancellable) {
+    private suspend fun restore(config: StreamPerformanceConfig): UiText? = withContext(NonCancellable) {
         try {
             withTimeout(transitionTimeoutMs) { backend.configure(config) }
             null
         } catch (error: Exception) {
-            error.message ?: "The computer did not confirm the settings."
+            error.message?.let(::verbatim) ?: uiText(Res.string.msg_the_computer_did_not_confirm_the_2)
         }
     }
 }
+
+/** A comparison step that failed for a reason Lumina words itself. */
+internal class PerformanceTestException(val text: UiText) : IllegalStateException(text.toString())
+
+/** The detail line for a failed step: Lumina's own reason, or the computer's message as it came. */
+private fun Throwable.detail(): UiText? = (this as? PerformanceTestException)?.text ?: message?.let(::verbatim)

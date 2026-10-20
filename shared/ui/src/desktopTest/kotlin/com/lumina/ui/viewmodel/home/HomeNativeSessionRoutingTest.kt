@@ -47,6 +47,12 @@ import com.lumina.plugins.DefaultPluginEventBus
 import com.lumina.ui.preview.HostPreviewStore
 import com.lumina.ui.relay.RelayDevicePresence
 import com.lumina.ui.relay.RelayHostSessionWatcher
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.msg_couldn_t_reach_the_connection_server_2
+import com.lumina.ui.res.msg_enter_an_ip_address_or_hostname
+import com.lumina.ui.res.msg_enter_the_6_digit_support_code
+import com.lumina.ui.text.assertText
+import com.lumina.ui.text.describe
 import com.lumina.ui.viewmodel.HomeSideEffect
 import com.lumina.ui.viewmodel.HomeViewModel
 import com.lumina.ui.viewmodel.session.FakeConfigRepository
@@ -100,7 +106,7 @@ class HomeNativeSessionRoutingTest {
             first.join()
             val failed = harness.vm.container.stateFlow.value
             assertFalse(failed.supportCodeBusy)
-            assertEquals("Couldn’t reach the connection server. Check your internet connection and try again.", failed.supportCodeError)
+            assertText(Res.string.msg_couldn_t_reach_the_connection_server_2, failed.supportCodeError)
             assertEquals(0L, failed.supportCodeLaunchRevision)
             assertEquals(originalHost, harness.config.getConfig().viewer.lastConnectedHostId)
             assertTrue(harness.hasNoRoute())
@@ -129,7 +135,7 @@ class HomeNativeSessionRoutingTest {
         val harness = harness(registry = registry, relayUrl = "https://relay.example.test")
         try {
             harness.vm.connectToRelayWithSupportCode("12").join()
-            assertEquals("Enter the 6-digit support code.", harness.vm.container.stateFlow.value.supportCodeError)
+            assertText(Res.string.msg_enter_the_6_digit_support_code, harness.vm.container.stateFlow.value.supportCodeError)
             assertFalse(harness.vm.container.stateFlow.value.supportCodeBusy)
             assertTrue(registry.requests.tryReceive().isFailure)
             assertTrue(harness.hasNoRoute())
@@ -291,7 +297,7 @@ class HomeNativeSessionRoutingTest {
             harness.vm.connectToAddress("<redacted>").join()
             assertEquals(before, harness.config.getConfig(), "Rejected input cannot become the last saved computer")
             assertFalse(harness.vm.container.stateFlow.value.connectionStatus == com.lumina.domain.model.ConnectionStatus.CONNECTING)
-            assertEquals("Enter an IP address or hostname.", harness.awaitMessage().message)
+            assertText(Res.string.msg_enter_an_ip_address_or_hostname, harness.awaitMessage().message)
             assertTrue(harness.hasNoRoute())
         } finally {
             harness.close()
@@ -306,7 +312,7 @@ class HomeNativeSessionRoutingTest {
             harness.vm.connectToAddress("http://127.0.0.1:63616/#code=123456&device=123456789&key=fixture-private-key").join()
             assertEquals(before, harness.config.getConfig())
             val message = harness.awaitMessage().message
-            assertFalse("fixture-private-key" in message)
+            assertFalse("fixture-private-key" in message.describe())
             assertTrue(harness.hasNoRoute())
         } finally {
             harness.close()

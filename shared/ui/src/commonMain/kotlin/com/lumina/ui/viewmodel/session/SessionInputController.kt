@@ -12,6 +12,15 @@ import com.lumina.engine.sunshine.SunshineStreamPhase
 import com.lumina.eventlog.InteractionLogger
 import com.lumina.ui.components.RemoteSpecialKey
 import com.lumina.ui.components.RemoteTextDeliveryMode
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.msg_couldn_t_send_text
+import com.lumina.ui.res.msg_input_couldn_t_reach_the_computer
+import com.lumina.ui.res.msg_input_outcome_uncertain
+import com.lumina.ui.res.msg_pasted_to_remote
+import com.lumina.ui.res.msg_sent_to_remote
+import com.lumina.ui.text.UiText
+import com.lumina.ui.text.uiText
+import com.lumina.ui.text.verbatim
 import com.lumina.ui.viewmodel.PendingPermissionRequest
 import com.lumina.ui.viewmodel.SessionSideEffect
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -262,13 +271,12 @@ internal class SessionInputController(
         val transient = events.isTransientPointerSample
         when (val dispatch = dispatchLiteralInput(events, referenceSize)) {
             is LiteralInputDispatch.Failed -> if (!transient) {
-                recordLiteralInputInterruption("Input couldn’t reach the computer: ${dispatch.reason}")
+                recordLiteralInputInterruption(uiText(Res.string.msg_input_couldn_t_reach_the_computer, dispatch.reason))
             }
 
             is LiteralInputDispatch.PartialSend -> if (!transient) {
                 recordLiteralInputInterruption(
-                    "Input outcome is uncertain: ${dispatch.delivered} of ${events.size} events may have applied " +
-                        "(${dispatch.reason}). Nothing was re-sent automatically.",
+                    uiText(Res.string.msg_input_outcome_uncertain, dispatch.delivered, events.size, dispatch.reason),
                 )
             }
 
@@ -277,7 +285,7 @@ internal class SessionInputController(
     }
 
     /** Append one interrupted batch to the consolidated line — one state, updated, never N toasts. */
-    private suspend fun SessionSyntax.recordLiteralInputInterruption(detail: String) {
+    private suspend fun SessionSyntax.recordLiteralInputInterruption(detail: UiText) {
         reduce {
             state.copy(
                 input = state.input.copy(
@@ -420,13 +428,13 @@ internal class SessionInputController(
                 postSideEffect(
                     SessionSideEffect.ShowToast(
                         when (mode) {
-                            RemoteTextDeliveryMode.PASTE -> "Pasted to remote"
-                            RemoteTextDeliveryMode.TYPE -> "Sent to remote"
+                            RemoteTextDeliveryMode.PASTE -> uiText(Res.string.msg_pasted_to_remote)
+                            RemoteTextDeliveryMode.TYPE -> uiText(Res.string.msg_sent_to_remote)
                         },
                     ),
                 )
             }?.onFailure { error ->
-                postSideEffect(SessionSideEffect.ShowToast(error.message ?: "Couldn’t send text"))
+                postSideEffect(SessionSideEffect.ShowToast(error.message?.let(::verbatim) ?: uiText(Res.string.msg_couldn_t_send_text)))
             }
     }
 

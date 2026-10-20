@@ -17,6 +17,18 @@ import com.lumina.engine.sunshine.sunshinePairClient
 import com.lumina.ui.platform.copyScreenshotPng
 import com.lumina.ui.platform.saveScreenshotPng
 import com.lumina.ui.platform.sunshineGeneratePairingPin
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.msg_live_screenshot_is_unavailable
+import com.lumina.ui.res.msg_pair_sunshine_before_starting_screen_sharing
+import com.lumina.ui.res.msg_pairing_with_sunshine_didn_t_finish
+import com.lumina.ui.res.msg_saved_screenshot_to
+import com.lumina.ui.res.msg_screenshot_copied
+import com.lumina.ui.res.msg_screenshot_saved_to_pictures
+import com.lumina.ui.res.msg_sunshine_could_not_be_reached
+import com.lumina.ui.res.msg_this_connection_has_no_direct_sunshine
+import com.lumina.ui.res.msg_this_sunshine_host_has_no_codec
+import com.lumina.ui.text.uiText
+import com.lumina.ui.text.verbatim
 import com.lumina.ui.viewmodel.SessionSideEffect
 import com.lumina.ui.viewmodel.SessionUiState
 import com.lumina.ui.viewmodel.sunshinePreferredCodec
@@ -106,7 +118,7 @@ internal class SunshineSessionOrchestrator(
                 state.copy(
                     video = state.video.copy(
                         sunshineSelectedCodec = null,
-                        sunshineErrorMessage = "This connection has no direct Sunshine address yet.",
+                        sunshineErrorMessage = uiText(Res.string.msg_this_connection_has_no_direct_sunshine),
                     ),
                 )
             }
@@ -140,7 +152,8 @@ internal class SunshineSessionOrchestrator(
                         state.copy(
                             video = state.video.copy(
                                 sunshineSelectedCodec = null,
-                                sunshineErrorMessage = error.message ?: "Sunshine could not be reached.",
+                                sunshineErrorMessage =
+                                error.message?.let(::verbatim) ?: uiText(Res.string.msg_sunshine_could_not_be_reached),
                             ),
                         )
                     } else {
@@ -159,7 +172,7 @@ internal class SunshineSessionOrchestrator(
                 state.copy(
                     video = state.video.copy(
                         sunshineSelectedCodec = null,
-                        sunshineErrorMessage = "This connection has no direct Sunshine address yet.",
+                        sunshineErrorMessage = uiText(Res.string.msg_this_connection_has_no_direct_sunshine),
                     ),
                 )
             }
@@ -240,8 +253,7 @@ internal class SunshineSessionOrchestrator(
                             state.copy(
                                 video = state.video.copy(
                                     sunshineErrorMessage =
-                                    error.message
-                                        ?: "Pairing with Sunshine didn’t finish. Check the PIN on the other computer and try again.",
+                                    error.message?.let(::verbatim) ?: uiText(Res.string.msg_pairing_with_sunshine_didn_t_finish),
                                     sunshinePairingPin = null,
                                 ),
                             )
@@ -353,7 +365,7 @@ internal class SunshineSessionOrchestrator(
                 state.copy(
                     video = state.video.copy(
                         sunshineSelectedCodec = null,
-                        sunshineErrorMessage = "This connection has no direct Sunshine address yet.",
+                        sunshineErrorMessage = uiText(Res.string.msg_this_connection_has_no_direct_sunshine),
                     ),
                 )
             }
@@ -372,7 +384,7 @@ internal class SunshineSessionOrchestrator(
                 state.copy(
                     video = state.video.copy(
                         sunshineSelectedCodec = null,
-                        sunshineErrorMessage = "Pair Sunshine before starting screen sharing.",
+                        sunshineErrorMessage = uiText(Res.string.msg_pair_sunshine_before_starting_screen_sharing),
                     ),
                 )
             }
@@ -384,7 +396,7 @@ internal class SunshineSessionOrchestrator(
                     state.copy(
                         video = state.video.copy(
                             sunshineSelectedCodec = null,
-                            sunshineErrorMessage = error.message ?: "Sunshine could not be reached.",
+                            sunshineErrorMessage = error.message?.let(::verbatim) ?: uiText(Res.string.msg_sunshine_could_not_be_reached),
                         ),
                     )
                 } else {
@@ -409,7 +421,7 @@ internal class SunshineSessionOrchestrator(
                         sunshineServerInfo = probe,
                         sunshineIdentityAvailable = true,
                         sunshineSelectedCodec = null,
-                        sunshineErrorMessage = "This Sunshine host has no codec supported by this device (AV1, HEVC, or H264).",
+                        sunshineErrorMessage = uiText(Res.string.msg_this_sunshine_host_has_no_codec),
                     ),
                 )
             }
@@ -536,10 +548,10 @@ internal class SunshineSessionOrchestrator(
         postSideEffect(
             SessionSideEffect.ShowToast(
                 when {
-                    result == "copied" -> "Screenshot copied"
-                    result is String && result.startsWith("content://") -> "Screenshot saved to Pictures/Lumina"
-                    result is String -> "Saved screenshot to $result"
-                    else -> "Live screenshot is unavailable"
+                    result == "copied" -> uiText(Res.string.msg_screenshot_copied)
+                    result is String && result.startsWith("content://") -> uiText(Res.string.msg_screenshot_saved_to_pictures)
+                    result is String -> uiText(Res.string.msg_saved_screenshot_to, result)
+                    else -> uiText(Res.string.msg_live_screenshot_is_unavailable)
                 },
             ),
         )

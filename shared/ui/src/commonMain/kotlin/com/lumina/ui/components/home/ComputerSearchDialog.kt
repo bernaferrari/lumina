@@ -61,24 +61,27 @@ internal fun filterLauncher(entries: List<ComputerSearchEntry>, query: String): 
         .sortedBy { it.kind.ordinal }
 }
 
-internal fun RemoteHost.computerSearchDetail(): String {
+/** [platformLabel] is the resolved [friendlyPlatformLabel] for this host. */
+internal fun RemoteHost.computerSearchDetail(platformLabel: String): String {
     val service = when (capabilities.transport) {
         TransportType.VNC -> "VNC"
         TransportType.RDP -> "RDP"
         // Lumina is the default; only other protocols are worth naming.
         else -> null
     }
-    return listOfNotNull(service, friendlyPlatformLabel(this), address?.takeIf { it.isNotBlank() }).joinToString(" · ")
+    return listOfNotNull(service, platformLabel, address?.takeIf { it.isNotBlank() }).joinToString(" · ")
 }
 
-internal fun RemoteHost.computerSearchEntry(onConnect: () -> Unit): ComputerSearchEntry = ComputerSearchEntry(
-    "lumina:$id",
-    displayName,
-    computerSearchDetail(),
-    icon = homeDeviceIcon(),
-    kindLabel = if (isUnverifiedTailnetDevice(this)) "Device" else null,
-    onConnect = onConnect,
-)
+/** [platformLabel] and [deviceLabel] are resolved copy: the host's kind and the generic "device" kind label. */
+internal fun RemoteHost.computerSearchEntry(platformLabel: String, deviceLabel: String, onConnect: () -> Unit): ComputerSearchEntry =
+    ComputerSearchEntry(
+        "lumina:$id",
+        displayName,
+        computerSearchDetail(platformLabel),
+        icon = homeDeviceIcon(),
+        kindLabel = if (isUnverifiedTailnetDevice(this)) deviceLabel else null,
+        onConnect = onConnect,
+    )
 
 @Composable
 internal fun ComputerSearchDialog(

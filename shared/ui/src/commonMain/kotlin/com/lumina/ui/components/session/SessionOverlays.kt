@@ -36,6 +36,7 @@ import com.lumina.ui.components.sessionStatusHint
 import com.lumina.ui.components.whiteboardClearJson
 import com.lumina.ui.res.*
 import com.lumina.ui.screens.sessionStatusLabel
+import com.lumina.ui.text.asString
 import com.lumina.ui.text.fill
 import com.lumina.ui.viewmodel.PendingPermissionRequest
 import com.lumina.ui.viewmodel.SessionViewModel
@@ -148,7 +149,7 @@ internal fun SessionDevMetrics(viewModel: SessionViewModel) {
         statusActive = connection.connectionStatus == ConnectionStatus.CONNECTED,
         detailLines =
         buildList {
-            add(l10nQuality.fill(performance.streamQualityLabel))
+            add(l10nQuality.fill(performance.streamQualityLabel.asString()))
             if (performance.metrics.deliveredFps > 0.0 || performance.metrics.decodedFps > 0.0 || performance.metrics.presentedFps > 0.0) {
                 add(
                     "Frames · ${performance.metrics.deliveredFps.roundToInt()} delivered · " +
@@ -166,8 +167,8 @@ internal fun SessionDevMetrics(viewModel: SessionViewModel) {
                 add(l10nShowing.fill(it))
             }
             if (transfers.clipboardSyncActive) add(l10nClipboardSyncing)
-            transfers.clipboardPreview?.let { add(l10nRemote.fill(it.take(40))) }
-            transfers.fileTransfers.lastOrNull()?.let { add(com.lumina.ui.viewmodel.formatFileTransferProgress(it)) }
+            transfers.clipboardPreview?.asString()?.let { add(l10nRemote.fill(it.take(40))) }
+            transfers.fileTransfers.lastOrNull()?.let { add(com.lumina.ui.viewmodel.formatFileTransferProgress(it).asString()) }
             if (input.watchOnlyMode) {
                 add(l10nInputWatchOnly)
             } else {

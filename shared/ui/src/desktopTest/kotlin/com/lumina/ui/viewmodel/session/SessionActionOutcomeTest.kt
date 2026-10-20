@@ -7,6 +7,15 @@ import com.lumina.domain.security.SessionPermissions
 import com.lumina.eventlog.InteractionLogger
 import com.lumina.eventlog.JsonlEventLogWriter
 import com.lumina.plugins.DefaultPluginEventBus
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.msg_couldn_t_change_scroll_direction_try
+import com.lumina.ui.res.msg_couldn_t_close_tunnel_try_again
+import com.lumina.ui.res.msg_couldn_t_load_tunnels_try_again
+import com.lumina.ui.res.msg_couldn_t_open_tunnel_check_the
+import com.lumina.ui.res.msg_couldn_t_switch_sides_try_again
+import com.lumina.ui.res.msg_drawing_could_not_be_shared_try
+import com.lumina.ui.res.msg_message_could_not_be_sent_try
+import com.lumina.ui.text.uiText
 import com.lumina.ui.viewmodel.SessionConnectionState
 import com.lumina.ui.viewmodel.SessionInputState
 import com.lumina.ui.viewmodel.SessionSideEffect
@@ -69,7 +78,7 @@ class SessionActionOutcomeTest {
         assertFalse(controller.sendChatMessage("  hello  "))
         assertTrue(host.container.stateFlow.value.tools.chatMessages.isEmpty())
         assertEquals(
-            SessionSideEffect.ShowToast("Message could not be sent. Try again."),
+            SessionSideEffect.ShowToast(uiText(Res.string.msg_message_could_not_be_sent_try)),
             host.container.sideEffectFlow.first(),
         )
     }
@@ -129,9 +138,9 @@ class SessionActionOutcomeTest {
         assertEquals(listOf("existing"), host.container.stateFlow.value.tools.tunnels)
         assertEquals(
             listOf(
-                "Couldn’t load tunnels. Try again.",
-                "Couldn’t open tunnel. Check the port and try again.",
-                "Couldn’t close tunnel. Try again.",
+                uiText(Res.string.msg_couldn_t_load_tunnels_try_again),
+                uiText(Res.string.msg_couldn_t_open_tunnel_check_the),
+                uiText(Res.string.msg_couldn_t_close_tunnel_try_again),
             ),
             List(3) { (host.container.sideEffectFlow.first() as SessionSideEffect.ShowToast).message },
         )
@@ -265,7 +274,7 @@ class SessionActionOutcomeTest {
             runCurrent()
             assertEquals(1, attempts)
             assertEquals(before, host.container.stateFlow.value)
-            assertEquals(listOf(SessionSideEffect.ShowToast("Drawing could not be shared. Try again.")), effects)
+            assertEquals(listOf(SessionSideEffect.ShowToast(uiText(Res.string.msg_drawing_could_not_be_shared_try))), effects)
         }
     }
 
@@ -321,7 +330,7 @@ class SessionActionOutcomeTest {
             runCurrent()
             assertEquals(1, attempts)
             assertEquals(before, host.container.stateFlow.value)
-            assertEquals(listOf(SessionSideEffect.ShowToast("Couldn’t switch sides. Try again.")), effects)
+            assertEquals(listOf(SessionSideEffect.ShowToast(uiText(Res.string.msg_couldn_t_switch_sides_try_again))), effects)
         }
     }
 
@@ -396,7 +405,7 @@ class SessionActionOutcomeTest {
             runCurrent()
             assertEquals(initial, host.container.stateFlow.value)
             assertEquals(listOf(false), requests)
-            assertEquals(listOf(SessionSideEffect.ShowToast("Couldn’t change scroll direction. Try again.")), effects)
+            assertEquals(listOf(SessionSideEffect.ShowToast(uiText(Res.string.msg_couldn_t_change_scroll_direction_try))), effects)
             controller.toggleReverseScroll().join()
             runCurrent()
             assertEquals(listOf(false, false), requests)

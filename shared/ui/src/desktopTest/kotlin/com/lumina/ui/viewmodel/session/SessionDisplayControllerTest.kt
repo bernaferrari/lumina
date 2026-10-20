@@ -12,6 +12,10 @@ import com.lumina.engine.protocol.FileTransferRequest
 import com.lumina.engine.protocol.InputEvent
 import com.lumina.engine.protocol.ProtocolEngine
 import com.lumina.engine.protocol.VideoFrame
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.msg_showing
+import com.lumina.ui.res.session_display_switch_failed
+import com.lumina.ui.text.uiText
 import com.lumina.ui.viewmodel.SessionConnectionState
 import com.lumina.ui.viewmodel.SessionDisplayState
 import com.lumina.ui.viewmodel.SessionSideEffect
@@ -56,7 +60,7 @@ class SessionDisplayControllerTest {
             displayPickerVisible = true,
         ),
     )
-    private val failure = SessionSideEffect.ShowToast("Couldn’t switch displays. Try again.")
+    private val failure = SessionSideEffect.ShowToast(uiText(Res.string.session_display_switch_failed))
 
     private class Host(scope: CoroutineScope, initial: SessionUiState) :
         OrbitContainerHost<SessionUiState, SessionUiState, SessionSideEffect> {
@@ -174,7 +178,7 @@ class SessionDisplayControllerTest {
                 ),
                 fixture.host.container.stateFlow.value,
             )
-            assertEquals(listOf(SessionSideEffect.ShowToast("Showing Studio")), fixture.effects)
+            assertEquals(listOf(SessionSideEffect.ShowToast(uiText(Res.string.msg_showing, "Studio"))), fixture.effects)
         }
     }
 
@@ -226,7 +230,10 @@ class SessionDisplayControllerTest {
                 fixture.host.container.stateFlow.value,
             )
             assertEquals(
-                listOf(SessionSideEffect.ShowToast("Showing Studio"), SessionSideEffect.ShowToast("Showing Main")),
+                listOf(
+                    SessionSideEffect.ShowToast(uiText(Res.string.msg_showing, "Studio")),
+                    SessionSideEffect.ShowToast(uiText(Res.string.msg_showing, "Main")),
+                ),
                 fixture.effects,
             )
         }
@@ -278,7 +285,7 @@ class SessionDisplayControllerTest {
             assertEquals(listOf(7, 7), engine.selections)
             assertFalse(fixture.host.executions.last().job.isCancelled)
             assertEquals(7, fixture.host.container.stateFlow.value.display.selectedDisplayIndex)
-            assertEquals(listOf(SessionSideEffect.ShowToast("Showing Studio")), fixture.effects)
+            assertEquals(listOf(SessionSideEffect.ShowToast(uiText(Res.string.msg_showing, "Studio"))), fixture.effects)
         }
     }
 

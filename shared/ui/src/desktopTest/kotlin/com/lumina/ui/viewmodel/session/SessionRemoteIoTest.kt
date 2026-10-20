@@ -27,8 +27,8 @@ class SessionRemoteIoTest {
     fun downloadFileSurfacesDeniedPermissionsAsFailure() = runBlocking {
         val outcome = SessionRemoteIo().downloadFile(engine = null, entry = fileEntry, permissions = fileTransferDenied)
 
-        val error = assertIs<IllegalStateException>(assertNotNull(outcome).exceptionOrNull())
-        assertEquals("File transfer is disabled", error.message)
+        val error = assertIs<TransferRefusedException>(assertNotNull(outcome).exceptionOrNull())
+        assertEquals(TransferRefusal.FILE_TRANSFER_DISABLED, error.refusal)
     }
 
     @Test
@@ -37,16 +37,16 @@ class SessionRemoteIoTest {
 
         val outcome = SessionRemoteIo().downloadFile(engine = null, entry = directory, permissions = SessionPermissions())
 
-        val error = assertIs<IllegalArgumentException>(assertNotNull(outcome).exceptionOrNull())
-        assertEquals("Remote entry is a directory", error.message)
+        val error = assertIs<TransferRefusedException>(assertNotNull(outcome).exceptionOrNull())
+        assertEquals(TransferRefusal.ENTRY_IS_A_FOLDER, error.refusal)
     }
 
     @Test
     fun downloadFileSurfacesMissingEngineAsFailure() = runBlocking {
         val outcome = SessionRemoteIo().downloadFile(engine = null, entry = fileEntry, permissions = SessionPermissions())
 
-        val error = assertIs<IllegalStateException>(assertNotNull(outcome).exceptionOrNull())
-        assertEquals("Session is not connected", error.message)
+        val error = assertIs<TransferRefusedException>(assertNotNull(outcome).exceptionOrNull())
+        assertEquals(TransferRefusal.NOT_CONNECTED, error.refusal)
     }
 
     @Test
@@ -55,16 +55,16 @@ class SessionRemoteIoTest {
             SessionRemoteIo()
                 .uploadToFinder(engine = null, localPath = "/tmp/photo.png", remoteDir = null, permissions = fileTransferDenied)
 
-        val error = assertIs<IllegalStateException>(assertNotNull(outcome).exceptionOrNull())
-        assertEquals("File transfer is disabled", error.message)
+        val error = assertIs<TransferRefusedException>(assertNotNull(outcome).exceptionOrNull())
+        assertEquals(TransferRefusal.FILE_TRANSFER_DISABLED, error.refusal)
     }
 
     @Test
     fun uploadToFinderSurfacesBlankPathAsFailure() = runBlocking {
         val outcome = SessionRemoteIo().uploadToFinder(engine = null, localPath = "", remoteDir = null, permissions = SessionPermissions())
 
-        val error = assertIs<IllegalArgumentException>(assertNotNull(outcome).exceptionOrNull())
-        assertEquals("No file selected", error.message)
+        val error = assertIs<TransferRefusedException>(assertNotNull(outcome).exceptionOrNull())
+        assertEquals(TransferRefusal.NO_FILE_SELECTED, error.refusal)
     }
 
     @Test
@@ -73,8 +73,8 @@ class SessionRemoteIoTest {
             SessionRemoteIo()
                 .uploadToFinder(engine = null, localPath = "/tmp/photo.png", remoteDir = "/remote", permissions = SessionPermissions())
 
-        val error = assertIs<IllegalStateException>(assertNotNull(outcome).exceptionOrNull())
-        assertEquals("Session is not connected", error.message)
+        val error = assertIs<TransferRefusedException>(assertNotNull(outcome).exceptionOrNull())
+        assertEquals(TransferRefusal.NOT_CONNECTED, error.refusal)
     }
 
     @Test fun deniedFolderUploadNeverRetiresChosenSourceAsDisposableStaging() = runBlocking {
@@ -83,7 +83,7 @@ class SessionRemoteIoTest {
         java.nio.file.Files.writeString(original, "user original")
         try {
             val result = SessionRemoteIo().uploadFolder(null, root.toString(), "/remote", fileTransferDenied)
-            assertEquals("File transfer is disabled", result.exceptionOrNull()?.message)
+            assertEquals(TransferRefusal.FILE_TRANSFER_DISABLED, (result.exceptionOrNull() as? TransferRefusedException)?.refusal)
             assertEquals("user original", java.nio.file.Files.readString(original))
             kotlin.test.assertTrue(java.nio.file.Files.isDirectory(root))
         } finally {
@@ -95,8 +95,17 @@ class SessionRemoteIoTest {
     @Test fun deniedAndNonDirectoryDownloadsCannotStartFolderOperation() = runBlocking {
         val io = SessionRemoteIo()
         val folder = fileEntry.copy(isDirectory = true)
-        assertEquals("File transfer is disabled", io.downloadFolder(null, folder, fileTransferDenied).exceptionOrNull()?.message)
-        assertIs<IllegalArgumentException>(io.downloadFolder(null, fileEntry, SessionPermissions()).exceptionOrNull())
-        assertEquals("Session is not connected", io.downloadFolder(null, folder, SessionPermissions()).exceptionOrNull()?.message)
+        assertEquals(
+            TransferRefusal.FILE_TRANSFER_DISABLED,
+            (io.downloadFolder(null, folder, fileTransferDenied).exceptionOrNull() as? TransferRefusedException)?.refusal,
+        )
+        assertEquals(
+            TransferRefusal.SELECT_A_FOLDER,
+            (io.downloadFolder(null, fileEntry, SessionPermissions()).exceptionOrNull() as? TransferRefusedException)?.refusal,
+        )
+        assertEquals(
+            TransferRefusal.NOT_CONNECTED,
+            (io.downloadFolder(null, folder, SessionPermissions()).exceptionOrNull() as? TransferRefusedException)?.refusal,
+        )
     }
 }

@@ -7,10 +7,38 @@ import com.lumina.engine.protocol.ProtocolOperationFailure
 import com.lumina.engine.protocol.ProtocolOperationFailureKind
 import com.lumina.engine.rust.ConnectionFailureKind
 import com.lumina.engine.rust.RustBridgeErrorMapping
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.msg_completed
+import com.lumina.ui.res.msg_couldn_t_run_on_the_other
+import com.lumina.ui.res.msg_desktop_accepted_action
+import com.lumina.ui.res.msg_desktop_controls_are_unavailable_reconnect_to
+import com.lumina.ui.res.msg_desktop_controls_aren_t_available_on
+import com.lumina.ui.res.msg_floating_disabled_for
+import com.lumina.ui.res.msg_floating_enabled_for
+import com.lumina.ui.res.msg_fullscreen_disabled_for
+import com.lumina.ui.res.msg_fullscreen_enabled_for
+import com.lumina.ui.res.msg_key_sent_to_app
+import com.lumina.ui.res.msg_moved_to_workspace
+import com.lumina.ui.res.msg_reordered_windows
+import com.lumina.ui.res.msg_resized_to
+import com.lumina.ui.res.msg_started
+import com.lumina.ui.res.msg_switched_to
+import com.lumina.ui.res.msg_that_didn_t_work_on_your
+import com.lumina.ui.res.msg_that_didn_t_work_try_again
+import com.lumina.ui.res.msg_the_app_or_command_could_not
+import com.lumina.ui.res.msg_the_computer_did_not_finish_this
+import com.lumina.ui.res.msg_the_connection_was_interrupted_reconnect_to
+import com.lumina.ui.res.msg_the_desktop_changed_just_then
+import com.lumina.ui.res.msg_this_desktop_action_could_not_be
+import com.lumina.ui.res.msg_this_device_isn_t_allowed_to
+import com.lumina.ui.res.msg_workspace_opened
+import com.lumina.ui.res.msg_your_computer_took_too_long_to
+import com.lumina.ui.text.UiText
+import com.lumina.ui.text.uiText
 
-data class CompanionActionFeedback(val message: String, val undo: DesktopCompanionAction? = null, val failed: Boolean = false)
+data class CompanionActionFeedback(val message: UiText, val undo: DesktopCompanionAction? = null, val failed: Boolean = false)
 
-internal data class CompanionActionFailure(val feedback: CompanionActionFeedback, val availabilityError: String?)
+internal data class CompanionActionFailure(val feedback: CompanionActionFeedback, val availabilityError: UiText?)
 
 /** A leaf refusal is an action outcome, not evidence that the established desktop went away. */
 internal fun companionActionFailure(
@@ -30,42 +58,42 @@ internal fun companionActionFailure(
             else -> false
         }
     val message = when {
-        !connectionAvailable -> "The connection was interrupted. Reconnect to continue."
-        connectionKind != null && unavailable -> "Desktop controls are unavailable. Reconnect to continue."
+        !connectionAvailable -> uiText(Res.string.msg_the_connection_was_interrupted_reconnect_to)
+        connectionKind != null && unavailable -> uiText(Res.string.msg_desktop_controls_are_unavailable_reconnect_to)
         // A host command deadline does not mean its input or video connection failed.
         operationKind in setOf(ProtocolOperationFailureKind.FAILED, ProtocolOperationFailureKind.UNAVAILABLE) &&
             RustBridgeErrorMapping.classify(error) == ConnectionFailureKind.Timeout ->
-            "The computer did not finish this command. Check its state before trying again."
+            uiText(Res.string.msg_the_computer_did_not_finish_this)
         // The host refuses an action aimed at a desktop that changed since it was shown.
         // The session refreshes on its own, so say what happened and what to do.
         error.isStaleDesktop() -> STALE_DESKTOP_MESSAGE
         operationKind != null -> friendlyCompanionError(error.message)
-        action.type == "menu_action" -> "The app or command could not be completed."
-        else -> "This desktop action could not be completed."
+        action.type == "menu_action" -> uiText(Res.string.msg_the_app_or_command_could_not)
+        else -> uiText(Res.string.msg_this_desktop_action_could_not_be)
     }
     return CompanionActionFailure(CompanionActionFeedback(message, failed = true), message.takeIf { unavailable })
 }
 
-internal const val STALE_DESKTOP_MESSAGE = "The desktop changed just then. It’s up to date now, so try again."
+internal val STALE_DESKTOP_MESSAGE: UiText = uiText(Res.string.msg_the_desktop_changed_just_then)
 
 /**
  * What a desktop-controls failure means, in words a person can act on. The host's own
  * messages are written for logs ("companion request timed out; timed out waiting on
  * channel"), so they never reach the screen as they are.
  */
-internal fun friendlyCompanionError(raw: String?): String {
+internal fun friendlyCompanionError(raw: String?): UiText {
     val text = raw.orEmpty().lowercase()
     return when {
-        text.isBlank() -> "That didn’t work. Try again."
+        text.isBlank() -> uiText(Res.string.msg_that_didn_t_work_try_again)
         "stale" in text -> STALE_DESKTOP_MESSAGE
-        "timed out" in text || "timeout" in text -> "Your computer took too long to answer. Lumina keeps trying; check that it’s awake."
+        "timed out" in text || "timeout" in text -> uiText(Res.string.msg_your_computer_took_too_long_to)
         "permission" in text || "not allowed" in text || "denied" in text ->
-            "This device isn’t allowed to do that. You can change what it may do on the computer."
+            uiText(Res.string.msg_this_device_isn_t_allowed_to)
         "hyprland" in text || "unsupported" in text || "not supported" in text ->
-            "Desktop controls aren’t available on this computer right now."
+            uiText(Res.string.msg_desktop_controls_aren_t_available_on)
         "unavailable" in text || "closed" in text || "disconnected" in text ->
-            "Desktop controls are unavailable. Reconnect to continue."
-        else -> "That didn’t work on your computer. Try again."
+            uiText(Res.string.msg_desktop_controls_are_unavailable_reconnect_to)
+        else -> uiText(Res.string.msg_that_didn_t_work_on_your)
     }
 }
 
@@ -98,7 +126,7 @@ internal fun companionActionFeedback(
             } else {
                 null
             }
-            return CompanionActionFeedback("Moved to workspace $destination", undo)
+            return CompanionActionFeedback(uiText(Res.string.msg_moved_to_workspace, destination), undo)
         }
     }
 
@@ -109,7 +137,15 @@ internal fun companionActionFeedback(
     confirmedReorderFeedback(action, before, after)?.let { return it }
     confirmedOperationFeedback(action, after)?.let { return it }
 
-    return CompanionActionFeedback(if (action.type == "remote_key") "Key sent to app" else "Desktop accepted action")
+    return CompanionActionFeedback(
+        if (action.type ==
+            "remote_key"
+        ) {
+            uiText(Res.string.msg_key_sent_to_app)
+        } else {
+            uiText(Res.string.msg_desktop_accepted_action)
+        },
+    )
 }
 
 private fun confirmedWorkspaceFeedback(
@@ -131,7 +167,7 @@ private fun confirmedWorkspaceFeedback(
     } else {
         before?.workspaces?.firstOrNull { it.active }?.id != active.id
     }
-    return confirmed.takeIf { it }?.let { CompanionActionFeedback("Workspace ${active.id} opened") }
+    return confirmed.takeIf { it }?.let { CompanionActionFeedback(uiText(Res.string.msg_workspace_opened, active.id)) }
 }
 
 private fun confirmedFocusFeedback(
@@ -150,12 +186,12 @@ private fun confirmedFocusFeedback(
         val previousAddress = before?.windows?.firstOrNull { it.focused }?.address ?: return null
         val focused = after.windows.firstOrNull { it.focused } ?: return null
         if (focused.address == previousAddress) return null
-        return CompanionActionFeedback("Switched to ${focused.displayLabel()}")
+        return CompanionActionFeedback(uiText(Res.string.msg_switched_to, focused.displayLabel()))
     }
 
     val target = action.target ?: return null
     val focused = after.windows.firstOrNull { it.address == target && it.focused } ?: return null
-    return CompanionActionFeedback("Switched to ${focused.displayLabel()}")
+    return CompanionActionFeedback(uiText(Res.string.msg_switched_to, focused.displayLabel()))
 }
 
 private fun confirmedWindowStateFeedback(
@@ -182,7 +218,10 @@ private fun confirmedWindowStateFeedback(
         val changed = previous != null && previous.floating != current.floating
         if (!changed) return null
         return CompanionActionFeedback(
-            "Floating ${if (current.floating) "enabled" else "disabled"} for ${current.displayLabel()}",
+            uiText(
+                if (current.floating) Res.string.msg_floating_enabled_for else Res.string.msg_floating_disabled_for,
+                current.displayLabel(),
+            ),
         )
     }
 
@@ -191,7 +230,10 @@ private fun confirmedWindowStateFeedback(
     val changed = currentFillsViewport != previousFillsViewport
     if (!changed || !currentFillsViewport && previousFillsViewport != true) return null
     return CompanionActionFeedback(
-        "Fullscreen ${if (currentFillsViewport) "enabled" else "disabled"} for ${current.displayLabel()}",
+        uiText(
+            if (currentFillsViewport) Res.string.msg_fullscreen_enabled_for else Res.string.msg_fullscreen_disabled_for,
+            current.displayLabel(),
+        ),
     )
 }
 
@@ -203,7 +245,7 @@ private fun confirmedResizeFeedback(action: DesktopCompanionAction, after: Deskt
     val height = parts[3].toIntOrNull()?.takeIf { it > 0 } ?: return null
     val window = after.windows.firstOrNull { it.address == parts[0] } ?: return null
     if (window.width != width || window.height != height) return null
-    return CompanionActionFeedback("Resized ${window.displayLabel()} to $width×$height")
+    return CompanionActionFeedback(uiText(Res.string.msg_resized_to, window.displayLabel(), width, height))
 }
 
 private fun confirmedReorderFeedback(
@@ -226,7 +268,7 @@ private fun confirmedReorderFeedback(
     ) {
         return null
     }
-    return CompanionActionFeedback("Reordered windows")
+    return CompanionActionFeedback(uiText(Res.string.msg_reordered_windows))
 }
 
 private fun confirmedOperationFeedback(action: DesktopCompanionAction, after: DesktopCompanionSnapshot): CompanionActionFeedback? {
@@ -234,9 +276,9 @@ private fun confirmedOperationFeedback(action: DesktopCompanionAction, after: De
     val operation = after.operation ?: return null
     val label = operation.label.trim().takeIf { it.isNotEmpty() } ?: return null
     return when (operation.status.lowercase()) {
-        "running", "pending", "started" -> CompanionActionFeedback("$label started")
-        "completed", "complete", "succeeded", "success", "applied" -> CompanionActionFeedback("$label completed")
-        "failed", "error" -> CompanionActionFeedback("Couldn’t run $label on the other computer")
+        "running", "pending", "started" -> CompanionActionFeedback(uiText(Res.string.msg_started, label))
+        "completed", "complete", "succeeded", "success", "applied" -> CompanionActionFeedback(uiText(Res.string.msg_completed, label))
+        "failed", "error" -> CompanionActionFeedback(uiText(Res.string.msg_couldn_t_run_on_the_other, label))
         else -> null
     }
 }

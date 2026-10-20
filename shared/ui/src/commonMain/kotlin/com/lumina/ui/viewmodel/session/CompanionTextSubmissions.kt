@@ -1,6 +1,16 @@
 package com.lumina.ui.viewmodel.session
 
 import com.lumina.engine.protocol.COMPANION_MAX_TEXT_BYTES
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.msg_delivery_history_is_full_clear_or
+import com.lumina.ui.res.msg_delivery_history_is_full_for_too
+import com.lumina.ui.res.msg_text_is_too_long_for_the
+import com.lumina.ui.res.msg_text_is_too_long_to_type
+import com.lumina.ui.res.msg_the_destination_changed_is_focused_now
+import com.lumina.ui.res.msg_the_destination_changed_no_window_is
+import com.lumina.ui.res.msg_the_original_window_can_t_be
+import com.lumina.ui.text.UiText
+import com.lumina.ui.text.uiText
 
 /**
  * The composer target used when no companion window is focused: a draft keyed
@@ -46,7 +56,7 @@ sealed interface SessionTextDeliveryState {
     data object Delivered : SessionTextDeliveryState
 
     /** The host or transport reported failure; [reason] explains what happened. */
-    data class Failed(val reason: String) : SessionTextDeliveryState
+    data class Failed(val reason: UiText) : SessionTextDeliveryState
 }
 
 /**
@@ -83,10 +93,10 @@ internal val MAX_TEXT_SUBMISSIONS_PER_TARGET = 8
 internal val LITERAL_MAX_TEXT_BYTES = 16 * 1024
 
 /** Capacity refusals: actionable copy naming what the user must do. */
-internal const val CAPACITY_FULL_PER_TARGET_REASON =
-    "Delivery history is full - clear or resolve older messages first."
-internal const val CAPACITY_FULL_MAP_REASON =
-    "Delivery history is full for too many destinations - clear or resolve older messages first."
+internal val CAPACITY_FULL_PER_TARGET_REASON: UiText =
+    uiText(Res.string.msg_delivery_history_is_full_clear_or)
+internal val CAPACITY_FULL_MAP_REASON: UiText =
+    uiText(Res.string.msg_delivery_history_is_full_for_too)
 
 /**
  * Retry refusal for a companion-target-bound record whose companion route is
@@ -95,13 +105,13 @@ internal const val CAPACITY_FULL_MAP_REASON =
  * into whatever is focused NOW. The record is kept; sending to the focused
  * window exists as its own explicit opt-in action.
  */
-internal const val COMPANION_RETRY_ROUTE_UNAVAILABLE_REASON =
-    "The original window can’t be verified right now. Send it to the focused window instead, or wait and retry."
+internal val COMPANION_RETRY_ROUTE_UNAVAILABLE_REASON: UiText =
+    uiText(Res.string.msg_the_original_window_can_t_be)
 
 /** One atomic admission step: [Reserved] carries the new records; [Refused] the actionable reason. */
 internal sealed interface TextSubmissionReservation {
     data class Reserved(val records: Map<String, List<SessionTextSubmission>>) : TextSubmissionReservation
-    data class Refused(val reason: String) : TextSubmissionReservation
+    data class Refused(val reason: UiText) : TextSubmissionReservation
 }
 
 /**
@@ -201,7 +211,7 @@ internal fun failTextSubmission(
     records: Map<String, List<SessionTextSubmission>>,
     target: String,
     opId: String,
-    reason: String,
+    reason: UiText,
 ): Map<String, List<SessionTextSubmission>> {
     val existing = records[target] ?: return records
     // Unknown opIds never create (or vacuously empty) a target list: settling
@@ -265,7 +275,7 @@ internal fun dismissTextSubmission(
  * dropping unresolved or FAILED work; the map bound only rejects when no
  * fully settled target can be evicted instead.
  */
-internal fun textSubmissionCapacityReason(records: Map<String, List<SessionTextSubmission>>, target: String): String? {
+internal fun textSubmissionCapacityReason(records: Map<String, List<SessionTextSubmission>>, target: String): UiText? {
     val existing = records[target].orEmpty()
     if (existing.size >= MAX_TEXT_SUBMISSIONS_PER_TARGET && existing.none { it.state.isTrimEligible }) {
         return CAPACITY_FULL_PER_TARGET_REASON
@@ -283,8 +293,8 @@ internal fun textSubmissionCapacityReason(records: Map<String, List<SessionTextS
  * Client-side pre-validation aligned with the shared wire limit: null when the
  * text may be submitted, otherwise a clear reason carrying the exact limit.
  */
-internal fun companionTextLimitReason(text: String): String? = if (text.encodeToByteArray().size > COMPANION_MAX_TEXT_BYTES) {
-    "Text is too long for the computer (limit $COMPANION_MAX_TEXT_BYTES bytes). Shorten it and try again."
+internal fun companionTextLimitReason(text: String): UiText? = if (text.encodeToByteArray().size > COMPANION_MAX_TEXT_BYTES) {
+    uiText(Res.string.msg_text_is_too_long_for_the, COMPANION_MAX_TEXT_BYTES)
 } else {
     null
 }
@@ -294,8 +304,8 @@ internal fun companionTextLimitReason(text: String): String? = if (text.encodeTo
  * batch encoder): runs BEFORE the draft is cleared, so an oversized literal
  * submission is refused loudly instead of silently dropping the text.
  */
-internal fun literalTextLimitReason(text: String): String? = if (text.encodeToByteArray().size > LITERAL_MAX_TEXT_BYTES) {
-    "Text is too long to type at once (limit $LITERAL_MAX_TEXT_BYTES bytes). Shorten it and try again."
+internal fun literalTextLimitReason(text: String): UiText? = if (text.encodeToByteArray().size > LITERAL_MAX_TEXT_BYTES) {
+    uiText(Res.string.msg_text_is_too_long_to_type, LITERAL_MAX_TEXT_BYTES)
 } else {
     null
 }
@@ -308,10 +318,10 @@ internal fun literalTextLimitReason(text: String): String? = if (text.encodeToBy
  * the user can re-target explicitly (Edit pulls the text into the composer;
  * resubmitting captures the new focused window).
  */
-internal fun staleDestinationReason(currentTarget: String?): String = if (currentTarget.isNullOrBlank()) {
-    "The destination changed - no window is confirmed as focused. Edit the text and send it again."
+internal fun staleDestinationReason(currentTarget: String?): UiText = if (currentTarget.isNullOrBlank()) {
+    uiText(Res.string.msg_the_destination_changed_no_window_is)
 } else {
-    "The destination changed - $currentTarget is focused now. Edit the text to send it there."
+    uiText(Res.string.msg_the_destination_changed_is_focused_now, currentTarget)
 }
 
 /** Bounded per-batch diagnostics kept behind the consolidated line's Details. */
@@ -327,13 +337,13 @@ data class LiteralInputInterruption(
     /** How many interrupted batches this notice covers. */
     val failures: Int,
     /** The newest batch's full diagnostic line (what a per-batch toast used to say). */
-    val lastReason: String,
+    val lastReason: UiText,
     /** Bounded per-batch diagnostics, OLDEST FIRST. */
-    val details: List<String>,
+    val details: List<UiText>,
 )
 
 /** Append one interrupted batch to the consolidated notice (creating it on the first failure). */
-internal fun LiteralInputInterruption?.recordInterruption(detail: String): LiteralInputInterruption = LiteralInputInterruption(
+internal fun LiteralInputInterruption?.recordInterruption(detail: UiText): LiteralInputInterruption = LiteralInputInterruption(
     failures = (this?.failures ?: 0) + 1,
     lastReason = detail,
     details = ((this?.details ?: emptyList()) + detail).takeLast(MAX_INPUT_INTERRUPTION_DETAILS),

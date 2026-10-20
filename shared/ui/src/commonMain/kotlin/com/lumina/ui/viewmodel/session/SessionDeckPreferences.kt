@@ -7,6 +7,12 @@ import com.lumina.domain.model.moveCompanionFavorite
 import com.lumina.domain.model.setCompanionDeckLayout
 import com.lumina.domain.model.toggleCompanionFavorite
 import com.lumina.domain.repository.ConfigRepository
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.msg_couldn_t_reorder_the_deck_try
+import com.lumina.ui.res.msg_couldn_t_save_favorites_try_again
+import com.lumina.ui.res.msg_couldn_t_save_the_deck_layout
+import com.lumina.ui.text.UiText
+import com.lumina.ui.text.uiText
 import com.lumina.ui.viewmodel.SessionSideEffect
 import com.lumina.ui.viewmodel.SessionUiState
 import kotlinx.coroutines.CancellationException
@@ -17,19 +23,19 @@ internal class SessionDeckPreferences(
     private val host: OrbitContainerHost<SessionUiState, SessionUiState, SessionSideEffect>,
     private val config: ConfigRepository,
 ) {
-    fun toggleFavorite(favorite: CompanionFavorite) = update("Couldn’t save favorites. Try again.") { viewer, id ->
+    fun toggleFavorite(favorite: CompanionFavorite) = update(uiText(Res.string.msg_couldn_t_save_favorites_try_again)) { viewer, id ->
         viewer.toggleCompanionFavorite(id, favorite)
     }
 
-    fun moveFavorite(key: String, delta: Int) = update("Couldn’t reorder the deck. Try again.") { viewer, id ->
+    fun moveFavorite(key: String, delta: Int) = update(uiText(Res.string.msg_couldn_t_reorder_the_deck_try)) { viewer, id ->
         viewer.moveCompanionFavorite(id, key, delta)
     }
 
-    fun setLayout(layout: CompanionDeckLayout) = update("Couldn’t save the deck layout. Try again.") { viewer, id ->
+    fun setLayout(layout: CompanionDeckLayout) = update(uiText(Res.string.msg_couldn_t_save_the_deck_layout)) { viewer, id ->
         viewer.setCompanionDeckLayout(id, layout)
     }
 
-    private fun update(failure: String, transform: (ViewerSettings, String) -> ViewerSettings) = host.intent {
+    private fun update(failure: UiText, transform: (ViewerSettings, String) -> ViewerSettings) = host.intent {
         val id = state.connection.hostId
         if (id.isBlank()) return@intent
         try {

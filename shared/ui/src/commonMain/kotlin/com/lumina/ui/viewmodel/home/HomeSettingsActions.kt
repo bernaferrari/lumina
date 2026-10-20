@@ -7,6 +7,11 @@ import com.lumina.domain.model.isImplemented
 import com.lumina.domain.repository.ConfigRepository
 import com.lumina.domain.security.PinHasher
 import com.lumina.eventlog.InteractionLogger
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.msg_pin_saved_lumina_will_lock_on
+import com.lumina.ui.res.msg_this_transport_is_not_available_yet
+import com.lumina.ui.text.UiText
+import com.lumina.ui.text.uiText
 import com.lumina.ui.viewmodel.HomeSettingsState
 import com.lumina.ui.viewmodel.HomeSideEffect
 import com.lumina.ui.viewmodel.HomeState
@@ -93,7 +98,7 @@ internal class HomeSettingsActions(
 
     fun setTransportPreference(preference: TransportPreference) = host.intent {
         if (!preference.isImplemented()) {
-            postSideEffect(HomeSideEffect.ShowMessage("This transport is not available yet on this device."))
+            postSideEffect(HomeSideEffect.ShowMessage(uiText(Res.string.msg_this_transport_is_not_available_yet)))
             return@intent
         }
         persistSetting { it.copy(app = it.app.copy(transportPreference = preference)) }
@@ -129,14 +134,14 @@ internal class HomeSettingsActions(
         }
     }
 
-    fun showCopiedMessage(message: String) = host.intent {
+    fun showCopiedMessage(message: UiText) = host.intent {
         postSideEffect(HomeSideEffect.ShowMessage(message))
     }
 
     fun setAppPin(pin: String) = host.intent {
         val hash = PinHasher.hash(pin)
         persistSetting { it.copy(security = it.security.copy(requirePin = true, pinHash = hash)) }
-        postSideEffect(HomeSideEffect.ShowMessage("PIN saved. Lumina will lock on next launch."))
+        postSideEffect(HomeSideEffect.ShowMessage(uiText(Res.string.msg_pin_saved_lumina_will_lock_on)))
     }
 
     fun setAllowCidrList(value: String) = host.intent {

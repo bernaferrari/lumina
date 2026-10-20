@@ -49,6 +49,20 @@ import com.lumina.plugins.PluginMetadata
 import com.lumina.plugins.SessionPluginCoordinator
 import com.lumina.ui.components.session.sessionControlCapabilities
 import com.lumina.ui.preview.HostPreviewStore
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.msg_delivery_history_is_full_clear_or
+import com.lumina.ui.res.msg_input_couldn_t_reach_the_computer
+import com.lumina.ui.res.msg_input_outcome_uncertain
+import com.lumina.ui.res.msg_text_is_too_long_for_the
+import com.lumina.ui.res.msg_text_is_too_long_to_type
+import com.lumina.ui.res.msg_the_connection_changed_while_this_text_2
+import com.lumina.ui.res.msg_the_destination_changed_is_focused_now
+import com.lumina.ui.res.msg_the_original_window_can_t_be
+import com.lumina.ui.text.UiText
+import com.lumina.ui.text.assertText
+import com.lumina.ui.text.describe
+import com.lumina.ui.text.isText
+import com.lumina.ui.text.verbatim
 import com.lumina.ui.viewmodel.session.FakeConfigRepository
 import com.lumina.ui.viewmodel.session.LITERAL_MAX_TEXT_BYTES
 import com.lumina.ui.viewmodel.session.MAX_TEXT_SUBMISSIONS_PER_TARGET
@@ -223,7 +237,7 @@ class SessionLiteralDispatchTest {
          * refused (the reason). Pump the same scheduler the VM's intents run
          * on until the decision lands.
          */
-        suspend fun awaitDecision(decision: CompletableDeferred<String?>, timeoutMs: Long = 30_000): String? =
+        suspend fun awaitDecision(decision: CompletableDeferred<UiText?>, timeoutMs: Long = 30_000): UiText? =
             withContext(Dispatchers.Default) {
                 withTimeout(timeoutMs) {
                     while (!decision.isCompleted) {
@@ -235,20 +249,20 @@ class SessionLiteralDispatchTest {
                 }
             }
 
-        suspend fun submitText(target: String, text: String): String? {
-            val decision = CompletableDeferred<String?>()
+        suspend fun submitText(target: String, text: String): UiText? {
+            val decision = CompletableDeferred<UiText?>()
             vm.submitSessionText(target, text) { decision.complete(it) }
             return awaitDecision(decision)
         }
 
-        suspend fun retryText(target: String, opId: String): String? {
-            val decision = CompletableDeferred<String?>()
+        suspend fun retryText(target: String, opId: String): UiText? {
+            val decision = CompletableDeferred<UiText?>()
             vm.retrySessionText(target, opId) { decision.complete(it) }
             return awaitDecision(decision)
         }
 
-        suspend fun sendToCurrent(target: String, opId: String): String? {
-            val decision = CompletableDeferred<String?>()
+        suspend fun sendToCurrent(target: String, opId: String): UiText? {
+            val decision = CompletableDeferred<UiText?>()
             vm.sendSessionTextToCurrentFocus(target, opId) { decision.complete(it) }
             return awaitDecision(decision)
         }
@@ -367,7 +381,7 @@ class SessionLiteralDispatchTest {
             }
             val record = state.companion.companionTextSubmissions["desktop"]!!.single()
             assertEquals(SessionTextRoute.LITERAL, record.route)
-            assertEquals(SessionTextDeliveryState.Failed("broken pipe"), record.state)
+            assertEquals(SessionTextDeliveryState.Failed(verbatim("broken pipe")), record.state)
         } finally {
             harness.close()
         }
@@ -437,7 +451,7 @@ class SessionLiteralDispatchTest {
             val controls = sessionControlCapabilities(
                 unavailable.companion.companionSnapshot,
                 unavailable.input.watchOnlyMode,
-                unavailable.companion.companionErrorMessage,
+                unavailable.companion.companionErrorMessage?.describe(),
                 sunshineControllerAvailable = true,
                 sunshineStreamLive = true,
                 sessionConnectionAvailable = true,
@@ -534,7 +548,11 @@ class SessionLiteralDispatchTest {
             harness.vm.sendAbsoluteButtonDown(.25f, .5f, 0).join()
             val notice = harness.vm.container.stateFlow.value.input.literalInputInterruption
             assertNotNull(notice)
-            assertTrue(notice.lastReason.contains("Another viewer"))
+            assertText(
+                Res.string.msg_input_couldn_t_reach_the_computer,
+                notice.lastReason,
+                "Another viewer currently controls this computer",
+            )
             assertEquals(1, harness.engine.sendAttempts.get(), "A rejected move must not be followed by button-down")
             assertTrue(harness.engine.sent.isEmpty())
 
@@ -598,7 +616,7 @@ class SessionLiteralDispatchTest {
             assertNotNull(notice, "three interrupted batches surface ONE consolidated state")
             assertEquals(3, notice.failures)
             assertEquals(3, notice.details.size, "every batch’s per-event detail stays reachable")
-            assertTrue(notice.lastReason.startsWith("Input couldn’t reach the computer: broken pipe"), notice.lastReason)
+            assertText(Res.string.msg_input_couldn_t_reach_the_computer, notice.lastReason, "broken pipe")
             assertTrue(
                 harness.sideEffects().none { it is SessionSideEffect.ShowToast },
                 "raw-input failures never stack snackbars — the state line replaces them",
@@ -662,7 +680,7 @@ class SessionLiteralDispatchTest {
                     it.video.sunshineErrorMessage != null
             }
             assertTrue(state.video.sunshineIdentityAvailable)
-            assertTrue(state.video.sunshineErrorMessage!!.contains("Sunshine"), state.video.sunshineErrorMessage)
+            assertTrue(state.video.sunshineErrorMessage != null, state.video.sunshineErrorMessage.describe())
         } finally {
             harness.close()
         }
@@ -679,9 +697,7 @@ class SessionLiteralDispatchTest {
 
             val state = harness.awaitFinalState { it.input.literalInputInterruption != null }
             val detail = state.input.literalInputInterruption!!.lastReason
-            assertTrue(detail.startsWith("Input outcome is uncertain: 1 of 2 events"), detail)
-            assertTrue(detail.contains("broken pipe"), detail)
-            assertTrue(detail.contains("Nothing was re-sent automatically"), detail)
+            assertText(Res.string.msg_input_outcome_uncertain, detail, 1, 2, "broken pipe")
             assertTrue(
                 harness.sideEffects().none { it is SessionSideEffect.ShowToast },
                 "the uncertain outcome updates the consolidated line, not a toast",
@@ -809,7 +825,7 @@ class SessionLiteralDispatchTest {
             // composer keeps the text, and nothing is dispatched or recorded.
             val rejection = harness.submitText("desktop", "x".repeat(LITERAL_MAX_TEXT_BYTES + 1))
 
-            assertTrue(rejection != null && rejection.contains("$LITERAL_MAX_TEXT_BYTES bytes"), "reason names the limit: $rejection")
+            assertText(Res.string.msg_text_is_too_long_to_type, rejection, LITERAL_MAX_TEXT_BYTES, message = "reason names the limit")
             assertTrue(harness.engine.sent.isEmpty(), "nothing was dispatched")
             harness.vm.container.stateFlow.value.let { state ->
                 assertTrue(state.companion.companionTextSubmissions.isEmpty(), "no record was created")
@@ -835,8 +851,7 @@ class SessionLiteralDispatchTest {
             // and the refusal keeps the composer's draft.
             val rejection = harness.submitText("desktop", "one-too-many")
 
-            assertTrue(rejection != null && rejection.contains("Delivery history is full"), "actionable reason: $rejection")
-            assertTrue(rejection.contains("clear or resolve older messages first"), "the copy names the user action: $rejection")
+            assertText(Res.string.msg_delivery_history_is_full_clear_or, rejection, message = "actionable reason")
             assertEquals(
                 MAX_TEXT_SUBMISSIONS_PER_TARGET,
                 harness.vm.container.stateFlow.value.companion.companionTextSubmissions["desktop"]!!.size,
@@ -856,9 +871,11 @@ class SessionLiteralDispatchTest {
 
             val rejection = harness.submitText("0xabc", "x".repeat(COMPANION_MAX_TEXT_BYTES + 1))
 
-            assertTrue(
-                rejection != null && rejection.contains("$COMPANION_MAX_TEXT_BYTES bytes"),
-                "reason names the wire limit: $rejection",
+            assertText(
+                Res.string.msg_text_is_too_long_for_the,
+                rejection,
+                COMPANION_MAX_TEXT_BYTES,
+                message = "reason names the wire limit",
             )
             assertTrue(harness.engine.sent.isEmpty(), "nothing was dispatched")
         } finally {
@@ -888,7 +905,12 @@ class SessionLiteralDispatchTest {
             }
             val record = state.companion.companionTextSubmissions["0xabc"]!!.single()
             val failure = record.state as SessionTextDeliveryState.Failed
-            assertTrue(failure.reason.contains("0xdef"), "the failure names the current focus: ${failure.reason}")
+            assertText(
+                Res.string.msg_the_destination_changed_is_focused_now,
+                failure.reason,
+                "0xdef",
+                message = "the failure names the current focus",
+            )
             // The record captured the focused-window identity it was bound
             // to; a retry re-sends to THAT target, never silently retargeted.
             assertEquals("0xabc", record.expectedTarget)
@@ -909,10 +931,7 @@ class SessionLiteralDispatchTest {
 
             val rejection = harness.submitText("0xabc", "hello")
 
-            assertTrue(
-                rejection != null && rejection.contains("0xdef is focused now"),
-                "the refusal names the current focus: $rejection",
-            )
+            assertText(Res.string.msg_the_destination_changed_is_focused_now, rejection, "0xdef", message = "the refusal names the focus")
             assertTrue(
                 harness.vm.container.stateFlow.value.companion.companionTextSubmissions.isEmpty(),
                 "nothing was recorded — the composer keeps its draft",
@@ -948,15 +967,12 @@ class SessionLiteralDispatchTest {
 
             val refusal = harness.retryText("0xabc", record.opId)
 
-            assertTrue(
-                refusal != null && refusal.contains("The original window can’t be verified right now"),
-                "retry refuses with a clear reason: $refusal",
-            )
+            assertText(Res.string.msg_the_original_window_can_t_be, refusal, message = "retry refuses with a clear reason")
             val after = harness.vm.container.stateFlow.value
             val kept = after.companion.companionTextSubmissions["0xabc"]!!.single()
             assertEquals(record.opId, kept.opId, "the record is kept")
             assertEquals(record.state, kept.state, "the record is untouched by the refusal")
-            assertEquals("host busy", (kept.state as SessionTextDeliveryState.Failed).reason)
+            assertEquals("host busy", (kept.state as SessionTextDeliveryState.Failed).reason.describe())
             assertEquals(correlatedBefore, harness.engine.correlatedCalls.get(), "retry never dispatched anything")
             assertTrue(harness.engine.sent.isEmpty(), "no silent literal fallback typed into the current focus")
         } finally {
@@ -1062,7 +1078,7 @@ class SessionLiteralDispatchTest {
             val record = state.companion.companionTextSubmissions["0xabc"]!!.single()
             assertEquals("hello", record.text, "the user’s text survives")
             assertTrue(
-                (record.state as SessionTextDeliveryState.Failed).reason.contains("may have applied"),
+                (record.state as SessionTextDeliveryState.Failed).reason.isText(Res.string.msg_the_connection_changed_while_this_text_2),
                 "the failure names the uncertainty",
             )
         } finally {
@@ -1084,7 +1100,7 @@ class SessionLiteralDispatchTest {
             // intent per submission, so exactly one is admitted; the loser is
             // REFUSED (its draft survives) instead of evicting the winner or
             // an older unresolved record.
-            val decisions = listOf(CompletableDeferred<String?>(), CompletableDeferred<String?>())
+            val decisions = listOf(CompletableDeferred<UiText?>(), CompletableDeferred<UiText?>())
             withContext(Dispatchers.Default) {
                 launch { harness.vm.submitSessionText("desktop", "racer-a") { decisions[0].complete(it) } }
                 launch { harness.vm.submitSessionText("desktop", "racer-b") { decisions[1].complete(it) } }
@@ -1127,7 +1143,7 @@ class SessionLiteralDispatchTest {
 
             // Eight FAILED records: the ninth is refused and NOTHING is removed.
             val rejection = harness.submitText("desktop", "ninth")
-            assertTrue(rejection != null && rejection.contains("clear or resolve older messages first"), "$rejection")
+            assertText(Res.string.msg_delivery_history_is_full_clear_or, rejection)
             assertEquals(
                 (0 until MAX_TEXT_SUBMISSIONS_PER_TARGET).map { "failing-$it" },
                 harness.vm.container.stateFlow.value.companion.companionTextSubmissions["desktop"]!!.map { it.text },

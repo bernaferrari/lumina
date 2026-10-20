@@ -21,6 +21,12 @@ import com.lumina.eventlog.InteractionLogger
 import com.lumina.eventlog.JsonlEventLogWriter
 import com.lumina.plugins.DefaultPluginEventBus
 import com.lumina.ui.platform.stageTransfer
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.msg_couldn_t_download_this_file_try
+import com.lumina.ui.res.msg_couldn_t_download_this_folder_try
+import com.lumina.ui.res.msg_couldn_t_upload_this_file_select
+import com.lumina.ui.res.msg_couldn_t_upload_this_folder_select
+import com.lumina.ui.text.uiText
 import com.lumina.ui.viewmodel.SessionConnectionState
 import com.lumina.ui.viewmodel.SessionSideEffect
 import com.lumina.ui.viewmodel.SessionTransferState
@@ -153,7 +159,7 @@ class SessionFinderControllerTest {
             "An obsolete request cannot strand the current finder in loading",
         )
         assertEquals("/held", host.container.stateFlow.value.transfers.finderListing?.currentPath)
-        kotlin.test.assertTrue(host.container.stateFlow.value.transfers.finderListing?.error?.contains("Connection interrupted") == true)
+        kotlin.test.assertTrue(host.container.stateFlow.value.transfers.finderListing?.error == FinderError.CONNECTION_INTERRUPTED.code)
     }
 
     @Test fun lateDirectoryCannotReplaceNewNavigationOrAuthorizeUploadToOldFolder() = runTest {
@@ -205,7 +211,7 @@ class SessionFinderControllerTest {
             val failed = host.container.stateFlow.value
             assertFalse(failed.transfers.finderLoading)
             assertEquals("/current", failed.transfers.finderListing?.currentPath)
-            assertEquals("Couldn’t open this folder. Try again or choose another folder.", failed.transfers.finderListing?.error)
+            assertEquals(FinderError.COULD_NOT_OPEN.code, failed.transfers.finderListing?.error)
             assertEquals(
                 ConnectionStatus.DISCONNECTED,
                 failed.connection.connectionStatus,
@@ -238,7 +244,7 @@ class SessionFinderControllerTest {
             download.complete(Result.failure(error))
             downloading.join()
             assertEquals(
-                SessionSideEffect.ShowToast("Couldn’t download this file. Try again."),
+                SessionSideEffect.ShowToast(uiText(Res.string.msg_couldn_t_download_this_file_try)),
                 host.container.sideEffectFlow.first(),
             )
             val upload = CompletableDeferred<Result<FileTransferHandle>>()
@@ -248,7 +254,7 @@ class SessionFinderControllerTest {
             upload.complete(Result.failure(error))
             uploading.join()
             assertEquals(
-                SessionSideEffect.ShowToast("Couldn’t upload this file. Select it again and try again."),
+                SessionSideEffect.ShowToast(uiText(Res.string.msg_couldn_t_upload_this_file_select)),
                 host.container.sideEffectFlow.first(),
             )
             assertEquals(before, host.container.stateFlow.value)
@@ -275,7 +281,7 @@ class SessionFinderControllerTest {
         reply.complete(Result.success(raw))
         pending.join()
         assertEquals(
-            raw.copy(error = "Couldn’t open this folder. Try again or choose another folder."),
+            raw.copy(error = FinderError.COULD_NOT_OPEN.code),
             host.container.stateFlow.value.transfers.finderListing,
         )
         assertFalse(host.container.stateFlow.value.transfers.finderLoading)
@@ -628,9 +634,9 @@ class SessionFinderControllerTest {
                     listOf<SessionSideEffect>(
                         SessionSideEffect.ShowToast(
                             if (upload) {
-                                "Couldn’t upload this folder. Select it again and try again."
+                                uiText(Res.string.msg_couldn_t_upload_this_folder_select)
                             } else {
-                                "Couldn’t download this folder. Try again."
+                                uiText(Res.string.msg_couldn_t_download_this_folder_try)
                             },
                         ),
                     ),

@@ -2,6 +2,10 @@ package com.lumina.ui.viewmodel.home
 
 import com.lumina.domain.model.ConnectivitySettings
 import com.lumina.domain.model.LuminaConfig
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.msg_add_a_connection_server_in_settings_2
+import com.lumina.ui.res.msg_start_sharing_this_computer_then_copy
+import com.lumina.ui.text.assertText
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -185,7 +189,7 @@ class HomeConnectValidationTest {
     fun relayOnboarding_missing_url_guides_settings() {
         val status = HomeConnectValidation.relayOnboardingHint(LuminaConfig())
         assertFalse(status.ready)
-        assertTrue(status.message.contains("connection server", ignoreCase = true))
+        assertText(Res.string.msg_add_a_connection_server_in_settings_2, status.message)
     }
 
     @Test
@@ -197,7 +201,7 @@ class HomeConnectValidationTest {
                 ),
             )
         assertFalse(status.ready)
-        assertTrue(status.message.contains("sharing", ignoreCase = true) || status.message.contains("9-digit", ignoreCase = true))
+        assertText(Res.string.msg_start_sharing_this_computer_then_copy, status.message)
     }
 
     @Test

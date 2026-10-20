@@ -4,6 +4,7 @@ import com.lumina.domain.model.ConnectionStatus
 import com.lumina.domain.model.LuminaConfig
 import com.lumina.engine.protocol.ConnectionEvent
 import com.lumina.engine.protocol.ProtocolEngine
+import com.lumina.ui.viewmodel.connectionErrorText
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlin.concurrent.Volatile
@@ -101,14 +102,14 @@ internal class SessionConnectionAttempts(private val runtime: SessionRuntime) {
                 state.copy(
                     connection = state.connection.copy(
                         connectionStatus = ConnectionStatus.ERROR,
-                        errorMessage = outcome.message,
+                        errorMessage = connectionErrorText(outcome.message),
                     ),
                 )
             }
         }
         return attemptState.value === attempt &&
             state.connection.connectionStatus == ConnectionStatus.ERROR &&
-            state.connection.errorMessage == outcome.message
+            state.connection.errorMessage == connectionErrorText(outcome.message)
     }
 
     fun automaticConnectAllowed(owner: AutomaticReconnectOwner?) =

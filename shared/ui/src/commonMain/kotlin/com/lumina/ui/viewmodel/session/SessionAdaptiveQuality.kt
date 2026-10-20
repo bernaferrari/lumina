@@ -6,6 +6,15 @@ import com.lumina.engine.protocol.ProtocolEngine
 import com.lumina.engine.quality.AdaptiveQualityController
 import com.lumina.engine.quality.AdaptiveQualityLevel
 import com.lumina.engine.quality.QualityPreset
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.msg_auto
+import com.lumina.ui.res.msg_balanced
+import com.lumina.ui.res.msg_data_saver
+import com.lumina.ui.res.msg_quality
+import com.lumina.ui.res.msg_quality_auto_level
+import com.lumina.ui.res.msg_quality_fixed_level
+import com.lumina.ui.text.UiText
+import com.lumina.ui.text.uiText
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -127,15 +136,18 @@ internal class SessionAdaptiveQuality(
         levelSink.value = AdaptiveQualityLevel.EXCELLENT
     }
 
-    private fun qualityLabel(preset: QualityPreset, level: AdaptiveQualityLevel): String {
-        val dims = "${level.width}×${level.height}"
+    private fun qualityLabel(preset: QualityPreset, level: AdaptiveQualityLevel): UiText {
         val mode =
             when (preset) {
-                QualityPreset.AUTO -> "Auto"
-                QualityPreset.QUALITY -> "Quality"
-                QualityPreset.BALANCED -> "Balanced"
-                QualityPreset.LOW_BANDWIDTH -> "Data Saver"
+                QualityPreset.AUTO -> uiText(Res.string.msg_auto)
+                QualityPreset.QUALITY -> uiText(Res.string.msg_quality)
+                QualityPreset.BALANCED -> uiText(Res.string.msg_balanced)
+                QualityPreset.LOW_BANDWIDTH -> uiText(Res.string.msg_data_saver)
             }
-        return if (preset == QualityPreset.AUTO) "$mode · ${level.name} ($dims)" else "$mode · $dims"
+        return if (preset == QualityPreset.AUTO) {
+            uiText(Res.string.msg_quality_auto_level, mode, adaptiveLevelName(level), level.width, level.height)
+        } else {
+            uiText(Res.string.msg_quality_fixed_level, mode, level.width, level.height)
+        }
     }
 }

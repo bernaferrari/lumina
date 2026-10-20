@@ -3,13 +3,14 @@ package com.lumina.ui.viewmodel.session
 import com.lumina.domain.model.RemoteDisplay
 import com.lumina.engine.protocol.ProtocolEngine
 import com.lumina.ui.res.Res
+import com.lumina.ui.res.msg_showing
 import com.lumina.ui.res.session_display_switch_failed
+import com.lumina.ui.text.uiText
 import com.lumina.ui.viewmodel.SessionSideEffect
 import com.lumina.ui.viewmodel.SessionUiState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import org.jetbrains.compose.resources.getString
 import org.orbitmvi.orbit.OrbitContainerHost
 import org.orbitmvi.orbit.syntax.Syntax
 
@@ -101,7 +102,6 @@ class SessionDisplayController(
             }
         }
         currentCoroutineContext().ensureActive()
-        val failureMessage = if (accepted) null else getString(Res.string.session_display_switch_failed)
         if (engine !== engineProvider() ||
             hostId != state.connection.hostId ||
             (engine != null && (!engine.isConnected || engine.sessionGeneration != generation))
@@ -109,7 +109,7 @@ class SessionDisplayController(
             return
         }
         if (!accepted) {
-            postSideEffect(SessionSideEffect.ShowToast(requireNotNull(failureMessage)))
+            postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.session_display_switch_failed)))
             return
         }
         reduce {
@@ -120,6 +120,6 @@ class SessionDisplayController(
                 ),
             )
         }
-        postSideEffect(SessionSideEffect.ShowToast("Showing ${display.name}"))
+        postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.msg_showing, display.name)))
     }
 }

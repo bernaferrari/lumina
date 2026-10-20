@@ -18,6 +18,11 @@ import com.lumina.ui.platform.observeLocalClipboardChanges
 import com.lumina.ui.platform.readClipboardContent
 import com.lumina.ui.platform.writeClipboardContent
 import com.lumina.ui.platform.writeClipboardText
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.msg_image_copied_from_remote
+import com.lumina.ui.text.UiText
+import com.lumina.ui.text.uiText
+import com.lumina.ui.text.verbatim
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -38,7 +43,7 @@ internal class SessionEngineObserver(
     private val onHostIdle: suspend (HostIdleObservation) -> Unit,
     private val onFrame: suspend (VideoFrame, List<ViewportPreset>, ViewportPreset, SessionFramePublication.Lease) -> Unit,
     private val onDisplays: suspend (List<com.lumina.domain.model.RemoteDisplay>) -> Unit,
-    private val onClipboardPreview: suspend (String, Boolean) -> Unit,
+    private val onClipboardPreview: suspend (UiText, Boolean) -> Unit,
     private val onFileTransfer: suspend (ProtocolEngine, List<FileTransferProgress>) -> Unit,
     private val onRemoteAudio: suspend (AudioFrame, SessionFramePublication.Lease) -> Unit,
     private val onCollabCursor: suspend (CollaboratorCursor) -> Unit,
@@ -322,7 +327,7 @@ internal class SessionEngineObserver(
     private suspend fun applyRemoteClipboard(
         payload: ClipboardPayload,
         showToast: Boolean,
-        onClipboardPreview: suspend (String, Boolean) -> Unit,
+        onClipboardPreview: suspend (UiText, Boolean) -> Unit,
     ) {
         payload.text?.takeIf { it.isNotEmpty() }?.let { text ->
             clipboardState.withLock {
@@ -334,7 +339,7 @@ internal class SessionEngineObserver(
                 lastLocalImageHash = null
             }
             writeText(text)
-            onClipboardPreview(text.take(80), showToast)
+            onClipboardPreview(verbatim(text.take(80)), showToast)
             return
         }
 
@@ -366,7 +371,7 @@ internal class SessionEngineObserver(
                 mimeType = mimeType,
             ),
         )
-        onClipboardPreview("Image copied from remote", showToast)
+        onClipboardPreview(uiText(Res.string.msg_image_copied_from_remote), showToast)
     }
 
     private fun buildAvailablePresets(streamPreset: ViewportPreset?): List<ViewportPreset> = buildList {

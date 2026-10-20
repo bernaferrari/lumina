@@ -5,6 +5,19 @@ import com.lumina.connectivity.relay.RelayDeviceRegistry
 import com.lumina.domain.repository.ConfigRepository
 import com.lumina.domain.usecase.GenerateInvitationUseCase
 import com.lumina.ui.relay.RelayDevicePresence
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.msg_add_a_connection_server_in_settings_3
+import com.lumina.ui.res.msg_couldn_t_create_an_invitation_link
+import com.lumina.ui.res.msg_couldn_t_import_pairing
+import com.lumina.ui.res.msg_couldn_t_rotate_password
+import com.lumina.ui.res.msg_invalid_pairing_link
+import com.lumina.ui.res.msg_invitation_links_need_a_connection_server
+import com.lumina.ui.res.msg_password_rotated_but_not_saved_open
+import com.lumina.ui.res.msg_password_rotated_but_not_saved_re
+import com.lumina.ui.res.msg_this_invitation_didn_t_work_ask
+import com.lumina.ui.res.msg_this_invitation_has_no_access_code
+import com.lumina.ui.text.uiText
+import com.lumina.ui.text.verbatim
 import com.lumina.ui.viewmodel.HomeSideEffect
 import com.lumina.ui.viewmodel.HomeState
 import kotlinx.coroutines.CancellationException
@@ -41,7 +54,7 @@ internal class HomeSharingActions(
         val deviceId = config.connectivity.relayDeviceId?.takeIf { it.isNotBlank() }
         val password = config.connectivity.relayDevicePassword?.takeIf { it.isNotBlank() }
         if (relayUrl == null || deviceId == null || password == null) {
-            host.intent { postSideEffect(HomeSideEffect.ShowMessage("Add a connection server in Settings › Connections first.")) }
+            host.intent { postSideEffect(HomeSideEffect.ShowMessage(uiText(Res.string.msg_add_a_connection_server_in_settings_3))) }
             return null
         }
         return try {
@@ -52,12 +65,12 @@ internal class HomeSharingActions(
                 host.intent {
                     reduce {
                         state.copy(
-                            relayError = "password rotated but not saved — re-register required",
+                            relayError = uiText(Res.string.msg_password_rotated_but_not_saved_re),
                         )
                     }
                     postSideEffect(
                         HomeSideEffect.ShowMessage(
-                            "Password rotated but not saved — open Settings and re-register this device with the relay.",
+                            uiText(Res.string.msg_password_rotated_but_not_saved_open),
                         ),
                     )
                 }
@@ -69,7 +82,13 @@ internal class HomeSharingActions(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            host.intent { postSideEffect(HomeSideEffect.ShowMessage(e.message ?: "Couldn’t rotate password.")) }
+            host.intent {
+                postSideEffect(
+                    HomeSideEffect.ShowMessage(
+                        e.message?.let(::verbatim) ?: uiText(Res.string.msg_couldn_t_rotate_password),
+                    ),
+                )
+            }
             null
         }
     }
@@ -124,7 +143,7 @@ internal class HomeSharingActions(
                 }
                 if (url == null) {
                     postSideEffect(
-                        HomeSideEffect.ShowMessage("Invitation links need a connection server. Add one in Settings › Connections."),
+                        HomeSideEffect.ShowMessage(uiText(Res.string.msg_invitation_links_need_a_connection_server)),
                     )
                 }
             },
@@ -134,7 +153,7 @@ internal class HomeSharingActions(
                 // a person; they all come down to the connection server.
                 postSideEffect(
                     HomeSideEffect.ShowMessage(
-                        "Couldn’t create an invitation link. Check the connection server in Settings › Connections.",
+                        uiText(Res.string.msg_couldn_t_create_an_invitation_link),
                     ),
                 )
             },
@@ -160,7 +179,7 @@ internal class HomeSharingActions(
         val invitation = state.pendingInvitation ?: return@intent
         val supportCode = invitation.supportCode
         if (supportCode.isNullOrBlank() && invitation.password.isNullOrBlank()) {
-            postSideEffect(HomeSideEffect.ShowMessage("This invitation has no access code. Ask for a fresh link."))
+            postSideEffect(HomeSideEffect.ShowMessage(uiText(Res.string.msg_this_invitation_has_no_access_code)))
             return@intent
         }
         val accepted = try {
@@ -168,7 +187,7 @@ internal class HomeSharingActions(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            postSideEffect(HomeSideEffect.ShowMessage("This invitation didn’t work. Ask for a new one."))
+            postSideEffect(HomeSideEffect.ShowMessage(uiText(Res.string.msg_this_invitation_didn_t_work_ask)))
             return@intent
         }
         reduce { state.copy(pendingInvitation = null, relayUrl = accepted.relayUrl ?: state.relayUrl) }
@@ -191,7 +210,7 @@ internal class HomeSharingActions(
                 reduce { state.copy(pairingPreview = preview, pairingBusy = false) }
             },
             onFailure = { error ->
-                val message = error.message ?: "Invalid pairing link"
+                val message = error.message?.let(::verbatim) ?: uiText(Res.string.msg_invalid_pairing_link)
                 reduce { state.copy(pairingError = message, pairingBusy = false) }
                 postSideEffect(HomeSideEffect.ShowMessage(message))
             },
@@ -208,7 +227,15 @@ internal class HomeSharingActions(
                 reduce { state.copy(pairingPreview = null, pairingBusy = false) }
                 connectToHost(host.id)
             },
-            onFailure = { error -> reduce { state.copy(pairingError = error.message ?: "Couldn’t import pairing", pairingBusy = false) } },
+            onFailure = { error ->
+                reduce {
+                    state.copy(
+                        pairingError =
+                        error.message?.let(::verbatim) ?: uiText(Res.string.msg_couldn_t_import_pairing),
+                        pairingBusy = false,
+                    )
+                }
+            },
         )
     }
 

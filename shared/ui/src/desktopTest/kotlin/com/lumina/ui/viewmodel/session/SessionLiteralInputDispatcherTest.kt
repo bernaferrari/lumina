@@ -17,6 +17,7 @@ import com.lumina.engine.sunshine.InputAdmission
 import com.lumina.engine.sunshine.SunshineInputDelivery
 import com.lumina.engine.sunshine.SunshineInputEvent
 import com.lumina.engine.sunshine.SunshineStreamPhase
+import com.lumina.ui.text.verbatim
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -444,7 +445,7 @@ class SessionLiteralInputDispatcherTest {
 
         val dispatch = fixture.dispatcher.dispatch(listOf(SunshineInputEvent.Key(0x0D, true)))
 
-        assertEquals(LiteralInputDispatch.Failed("broken pipe"), dispatch)
+        assertEquals(LiteralInputDispatch.Failed(verbatim("broken pipe")), dispatch)
     }
 
     // ── Truthful admission (no false Sent receipts) ────────────────────────────
@@ -466,7 +467,7 @@ class SessionLiteralInputDispatcherTest {
 
         val dispatch = fixture.dispatcher.dispatch(listOf(SunshineInputEvent.Key(0x0D, true)))
 
-        assertEquals(LiteralInputDispatch.Failed("The Sunshine stream is not carrying input (IDLE)."), dispatch)
+        assertEquals(LiteralInputDispatch.Failed(verbatim("The Sunshine stream is not carrying input (IDLE).")), dispatch)
         assertTrue(dispatch !is LiteralInputDispatch.Sent, "a refused batch is never a Sent receipt")
         assertEquals(1, fixture.sunshine.size, "the send was attempted and refused — observed, not silent")
 
@@ -493,7 +494,7 @@ class SessionLiteralInputDispatcherTest {
         val dispatch = fixture.dispatcher.dispatch(listOf(SunshineInputEvent.Key(0x0D, true)))
 
         assertEquals(
-            LiteralInputDispatch.Failed("The Sunshine session was replaced; the batch was refused for its original session."),
+            LiteralInputDispatch.Failed(verbatim("The Sunshine session was replaced; the batch was refused for its original session.")),
             dispatch,
         )
         assertEquals(listOf(1L), fixture.sunshinePins, "the attempt targeted the ORIGINAL generation")
@@ -510,7 +511,7 @@ class SessionLiteralInputDispatcherTest {
 
         val dispatch = fixture.dispatcher.dispatch(listOf(SunshineInputEvent.Key(0x0D, true)))
 
-        assertEquals(LiteralInputDispatch.Failed("Remote input stopped. Reconnect to try again."), dispatch)
+        assertEquals(LiteralInputDispatch.Failed(verbatim("Remote input stopped. Reconnect to try again.")), dispatch)
         assertTrue(dispatch !is LiteralInputDispatch.Sent)
         assertTrue(fixture.engine.sent.isEmpty(), "the failed batch is not silently re-routed")
     }
@@ -534,7 +535,7 @@ class SessionLiteralInputDispatcherTest {
             error = IllegalStateException("native key-up send failed"),
         )
         val release = fixture.dispatcher.dispatch(listOf(SunshineInputEvent.Key(0xA0, false)))
-        assertEquals(LiteralInputDispatch.Failed("native key-up send failed"), release)
+        assertEquals(LiteralInputDispatch.Failed(verbatim("native key-up send failed")), release)
 
         fixture.sunshineDelivery = null
 
@@ -651,7 +652,7 @@ class SessionLiteralInputDispatcherTest {
         val dispatch = fixture.dispatcher.dispatch(batch)
 
         assertEquals(
-            LiteralInputDispatch.PartialSend(LiteralInputRoute.SUNSHINE_STREAM, 1, "native send stopped after the first event"),
+            LiteralInputDispatch.PartialSend(LiteralInputRoute.SUNSHINE_STREAM, 1, verbatim("native send stopped after the first event")),
             dispatch,
         )
         assertTrue(dispatch !is LiteralInputDispatch.Sent && dispatch !is LiteralInputDispatch.Failed)
@@ -672,7 +673,7 @@ class SessionLiteralInputDispatcherTest {
             listOf(SunshineInputEvent.Key(0x0D, true), SunshineInputEvent.Key(0x0D, false)),
         )
 
-        assertEquals(LiteralInputDispatch.PartialSend(LiteralInputRoute.SESSION_CONNECTION, 1, "broken pipe"), dispatch)
+        assertEquals(LiteralInputDispatch.PartialSend(LiteralInputRoute.SESSION_CONNECTION, 1, verbatim("broken pipe")), dispatch)
         assertEquals(listOf<InputEvent>(InputEvent.Key(0x0D, true)), fixture.engine.sent, "exactly the delivered prefix went out")
     }
 
@@ -935,7 +936,7 @@ class SessionLiteralInputDispatcherTest {
             }
         }
         val failedRelease = fixture.dispatcher.dispatch(listOf(SunshineInputEvent.Key(0x41, false)))
-        assertEquals(LiteralInputDispatch.Failed("native key-up send failed"), failedRelease)
+        assertEquals(LiteralInputDispatch.Failed(verbatim("native key-up send failed")), failedRelease)
 
         // Instance B of the SAME transport kind takes over; the SAME key is re-pressed.
         fixture.sunshineGeneration.value = 2
