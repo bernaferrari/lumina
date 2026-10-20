@@ -64,6 +64,14 @@ struct NativeNavigationRoot: View {
                         .ignoresSafeArea()
                         .navigationTitle(MainViewControllerKt.pageTitle(route: page.route))
                         .toolbarTitleDisplayMode(.inline)
+                        .toolbar {
+                            // A page's own action (Saved computers: Add) sits trailing, as on Home.
+                            if let button = MainViewControllerKt.pageToolbarButton(route: page.route) {
+                                ToolbarItemGroup(placement: .topBarTrailing) {
+                                    Button("Add computer", systemImage: "plus") { send(button) }
+                                }
+                            }
+                        }
                 }
         }
         .tint(navigator.accent)
@@ -73,6 +81,12 @@ struct NativeNavigationRoot: View {
     /// Buttons are a Kotlin enum (HomeToolbarButton), so Swift can only send what Home handles.
     private func send(_ button: HomeToolbarButton) {
         MainViewControllerKt.homeCommand(button: button)
+    }
+
+    /// A page's button is a Kotlin enum (PageToolbarButton) too, so Swift can only send what that page
+    /// handles. Saved computers' Add is the only one so far, hence the single label above.
+    private func send(_ button: PageToolbarButton) {
+        MainViewControllerKt.pageCommand(button: button)
     }
 }
 

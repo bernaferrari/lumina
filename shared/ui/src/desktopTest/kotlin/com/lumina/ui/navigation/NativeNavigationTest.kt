@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import org.jetbrains.compose.resources.getString
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -40,9 +41,25 @@ class NativeNavigationTest {
     fun pageTitlesNameEachPage() {
         assertEquals(SettingsPage.Overview.title, luminaPageTitle(LuminaSettingsRoute))
         assertEquals(SettingsPage.fromRoute("network").title, luminaPageTitle(LuminaSettingsDetailRoute("network")))
-        assertEquals("Manage computers", luminaPageTitle(LuminaAddressBookRoute))
-        assertEquals("Lumina", luminaPageTitle(LuminaHomeRoute))
-        assertEquals("Lumina", luminaPageTitle(Any()))
+        assertEquals("Saved computers", runBlocking { getString(luminaPageTitle(LuminaAddressBookRoute)) })
+        assertEquals("Lumina", runBlocking { getString(luminaPageTitle(LuminaHomeRoute)) })
+        assertEquals("Lumina", runBlocking { getString(luminaPageTitle(Any())) })
+    }
+
+    @Test
+    fun onlySavedComputersHasItsOwnToolbarButton() {
+        assertEquals(PageToolbarCommand.ADD_COMPUTER, pageToolbarCommand(LuminaAddressBookRoute))
+        assertNull(pageToolbarCommand(LuminaSettingsRoute))
+        assertNull(pageToolbarCommand(LuminaSettingsDetailRoute("network")))
+        assertNull(pageToolbarCommand(LuminaHomeRoute))
+    }
+
+    @Test
+    fun aPageToolbarTapIsDeliveredOnce() = runBlocking {
+        val queue = PageCommandQueue()
+        queue.send(PageToolbarCommand.ADD_COMPUTER)
+        assertEquals(PageToolbarCommand.ADD_COMPUTER, withTimeout(1_000) { queue.commands.first() })
+        assertNull(withTimeoutOrNull(100) { queue.commands.first() })
     }
 
     @Test

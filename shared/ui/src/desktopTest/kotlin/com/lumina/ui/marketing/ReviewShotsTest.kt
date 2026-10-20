@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
@@ -17,13 +18,22 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Density
 import com.lumina.domain.model.ConnectionStatus
 import com.lumina.domain.model.LuminaConfig
+import com.lumina.domain.model.Platform
 import com.lumina.domain.repository.ConfigRepository
 import com.lumina.eventlog.InteractionLogger
 import com.lumina.eventlog.JsonlEventLogWriter
 import com.lumina.eventlog.RuntimeHealthRecorder
 import com.lumina.plugins.DefaultPluginEventBus
+import com.lumina.ui.navigation.LocalNativeNavigation
+import com.lumina.ui.navigation.NativeNavigation
+import com.lumina.ui.platform.SavedComputersAddPlacement
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.add_setup
+import com.lumina.ui.res.add_setup_terminal
+import com.lumina.ui.res.common_qr_code
 import com.lumina.ui.screens.SettingsPage
 import com.lumina.ui.screens.SettingsScreen
+import com.lumina.ui.testing.l10n
 import com.lumina.ui.text.verbatim
 import com.lumina.ui.theme.LuminaTheme
 import com.lumina.ui.theme.omarchyWebsiteTheme
@@ -33,7 +43,9 @@ import com.lumina.ui.viewmodel.session.FakeConfigRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.koin.compose.KoinIsolatedContext
 import org.koin.dsl.koinApplication
 import org.koin.dsl.module
@@ -171,6 +183,40 @@ class ReviewShotsTest {
         report()
     }
 
+    /** Saved computers, empty and listed, with Add where each platform puts it. */
+    @Test fun savedComputers() {
+        if (out == null) return
+        val (vm, close) = runBlocking { HomeNativeSessionRoutingTest().navigationFixture() }
+        try {
+            savedComputerShots("empty", vm)
+            listOf("omarchy" to Platform.LINUX, "studio" to Platform.MACOS, "den-pc" to Platform.WINDOWS).forEach { (id, platform) ->
+                vm.addSavedHost(id, id.replaceFirstChar(Char::uppercase), platform, "", null)
+            }
+            runBlocking { withTimeout(5_000) { vm.container.stateFlow.first { it.addressBook.size == 3 } } }
+            savedComputerShots("list", vm)
+        } finally {
+            runBlocking { close() }
+        }
+        report()
+    }
+
+    private fun savedComputerShots(state: String, vm: HomeViewModel) {
+        shot("saved-computers-$state-desktop", 1100, 760, vm = vm) {
+            com.lumina.ui.screens.AddressBookScreen(onBack = {}, viewModel = vm, addPlacement = SavedComputersAddPlacement.Header)
+        }
+        shot("saved-computers-$state-android", 390, 844, vm = vm) {
+            com.lumina.ui.screens.AddressBookScreen(onBack = {}, viewModel = vm, addPlacement = SavedComputersAddPlacement.Floating)
+        }
+        shot("saved-computers-$state-ios", 390, 844, vm = vm) {
+            com.lumina.ui.screens.AddressBookScreen(onBack = {}, viewModel = vm, addPlacement = SavedComputersAddPlacement.TopBarIcon)
+        }
+        shot("saved-computers-$state-ios26", 390, 844, vm = vm) {
+            CompositionLocalProvider(LocalNativeNavigation provides NativeNavigation(push = {}, pop = {})) {
+                com.lumina.ui.screens.AddressBookScreen(onBack = {}, viewModel = vm)
+            }
+        }
+    }
+
     @Composable
     private fun Setup(startWithNearby: Boolean = false, startWithAddress: Boolean = false, startWithServices: Boolean = false) {
         com.lumina.ui.components.home.OmarchySetupSheet(
@@ -199,11 +245,11 @@ class ReviewShotsTest {
         sizes("add-nearby") { n, w, h -> shot(n, w, h) { Setup(startWithNearby = true) } }
         sizes("add-address") { n, w, h -> shot(n, w, h) { Setup(startWithAddress = true) } }
         sizes("add-services") { n, w, h -> shot(n, w, h) { Setup(startWithServices = true) } }
-        sizes("add-setup") { n, w, h -> shot(n, w, h, actions = { click("It isn’t set up yet") }) { Setup() } }
+        sizes("add-setup") { n, w, h -> shot(n, w, h, actions = { click(l10n(Res.string.add_setup)) }) { Setup() } }
         sizes("add-setup-terminal") { n, w, h ->
             shot(n, w, h, actions = {
-                click("It isn’t set up yet")
-                click("Set up from a terminal")
+                click(l10n(Res.string.add_setup))
+                click(l10n(Res.string.add_setup_terminal))
             }) { Setup() }
         }
         sizes("vnc") { n, w, h ->
@@ -214,7 +260,7 @@ class ReviewShotsTest {
         }
         for ((name, qr) in listOf("invite" to false, "invite-qr" to true)) {
             sizes(name) { n, w, h ->
-                shot(n, w, h, actions = { if (qr) click("QR code") }) {
+                shot(n, w, h, actions = { if (qr) click(l10n(Res.string.common_qr_code)) }) {
                     com.lumina.ui.components.LuminaInvitationSheet(
                         visible = true,
                         url = "lumina://host?data=eyJ2ZXJzaW9uIjoxLCJuYW1lIjoib21hcmNoeSJ9",

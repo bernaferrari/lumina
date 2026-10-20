@@ -375,12 +375,13 @@ internal fun FloatingAddComputerButton(onAdd: () -> Unit) {
     }
 }
 
+/** Home's Add computer button; Saved computers wears the same one. */
 @Composable
-private fun AddComputerButton(onAdd: () -> Unit, label: String) {
+internal fun AddComputerButton(onAdd: () -> Unit, label: String, modifier: Modifier = Modifier) {
     OmarchyButton(
         onClick = onAdd,
         shape = HomeGroupShape,
-        modifier = Modifier.heightIn(min = 44.dp),
+        modifier = modifier.heightIn(min = 44.dp),
         contentPadding = PaddingValues(start = 14.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
     ) {
         Icon(OmarchyHomeIcons.Add, null, Modifier.size(17.dp))

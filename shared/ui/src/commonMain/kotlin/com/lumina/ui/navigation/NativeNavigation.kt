@@ -9,6 +9,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.navigation3.runtime.NavKey
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.home_lumina
+import com.lumina.ui.res.ui_saved_computers_206ac1
 import com.lumina.ui.screens.AddressBookScreen
 import com.lumina.ui.screens.SettingsPage
 import com.lumina.ui.screens.SettingsScreen
@@ -18,6 +21,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.receiveAsFlow
+import org.jetbrains.compose.resources.StringResource
 import org.koin.compose.koinInject
 
 /**
@@ -41,6 +45,8 @@ class NativeNavigation(
     val onHomeExtras: (receivedFiles: Boolean, invitation: Boolean) -> Unit = { _, _ -> },
     /** Taps on Home's toolbar buttons, each delivered once: see [HomeCommandQueue]. */
     val homeCommands: Flow<HomeToolbarCommand> = emptyFlow(),
+    /** Taps on a page's own toolbar button (see [pageToolbarCommand]), each delivered once. */
+    val pageCommands: Flow<PageToolbarCommand> = emptyFlow(),
     /** Root Home's model, shared by the root and every page pushed over it. */
     val home: NativeHomeModel = NativeHomeModel(),
 )
@@ -69,19 +75,40 @@ internal class HomeToolbarActions(
 }
 
 /**
- * Taps on Home's system toolbar. Each is delivered to exactly one collector, and a tap
- * made while no Home is collecting (still loading, behind the lock screen) waits for it
- * instead of being dropped. Only the latest waiting tap is kept.
+ * What a page's system toolbar button asks that page to do. A page has at most one; see
+ * [pageToolbarCommand] for which page shows which.
  */
-class HomeCommandQueue {
-    private val pending = Channel<HomeToolbarCommand>(capacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+enum class PageToolbarCommand {
+    /** Saved computers: open the Add computer dialog. */
+    ADD_COMPUTER,
+}
 
-    val commands: Flow<HomeToolbarCommand> = pending.receiveAsFlow()
+/** The button the system toolbar shows on [route]'s page, or null when the page has none. */
+fun pageToolbarCommand(route: Any): PageToolbarCommand? = when (route) {
+    is LuminaAddressBookRoute -> PageToolbarCommand.ADD_COMPUTER
+    else -> null
+}
 
-    fun send(command: HomeToolbarCommand) {
+/**
+ * Taps on a system toolbar. Each is delivered to exactly one collector, and a tap made
+ * while nothing is collecting (still loading, behind the lock screen) waits for it instead
+ * of being dropped. Only the latest waiting tap is kept.
+ */
+open class ToolbarCommandQueue<T : Any> {
+    private val pending = Channel<T>(capacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    val commands: Flow<T> = pending.receiveAsFlow()
+
+    fun send(command: T) {
         pending.trySend(command)
     }
 }
+
+/** Taps on Home's system toolbar: see [ToolbarCommandQueue]. */
+class HomeCommandQueue : ToolbarCommandQueue<HomeToolbarCommand>()
+
+/** Taps on a page's system toolbar button: see [ToolbarCommandQueue]. */
+class PageCommandQueue : ToolbarCommandQueue<PageToolbarCommand>()
 
 /**
  * Root Home's [HomeViewModel], lent to the pages pushed over it. Each page is a separate
@@ -108,11 +135,11 @@ internal fun isNativePage(route: NavKey): Boolean =
     route is LuminaSettingsRoute || route is LuminaSettingsDetailRoute || route is LuminaAddressBookRoute
 
 /** The title the system bar shows for a page (and in its long-press back history). */
-fun luminaPageTitle(route: Any): String = when (route) {
+fun luminaPageTitle(route: Any): StringResource = when (route) {
     is LuminaSettingsRoute -> SettingsPage.Overview.title
     is LuminaSettingsDetailRoute -> SettingsPage.fromRoute(route.section).title
-    is LuminaAddressBookRoute -> "Manage computers"
-    else -> "Lumina"
+    is LuminaAddressBookRoute -> Res.string.ui_saved_computers_206ac1
+    else -> Res.string.home_lumina
 }
 
 /**

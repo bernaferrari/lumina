@@ -9,7 +9,10 @@ import com.lumina.ui.navigation.HomeCommandQueue
 import com.lumina.ui.navigation.HomeToolbarCommand
 import com.lumina.ui.navigation.NativeHomeModel
 import com.lumina.ui.navigation.NativeNavigation
-import com.lumina.ui.navigation.luminaPageTitle
+import com.lumina.ui.navigation.PageCommandQueue
+import com.lumina.ui.navigation.PageToolbarCommand
+import com.lumina.ui.navigation.luminaPageTitleText
+import com.lumina.ui.navigation.pageToolbarCommand
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import platform.UIKit.UIViewController
@@ -42,6 +45,7 @@ fun MainViewController(): UIViewController = ComposeUIViewController {
 }
 
 private val homeCommands = HomeCommandQueue()
+private val pageCommands = PageCommandQueue()
 
 /** Root Home's model, lent to every page Swift pushes over it. */
 private val nativeHome = NativeHomeModel()
@@ -62,8 +66,25 @@ fun homeCommand(button: HomeToolbarButton) {
     homeCommands.send(button.command)
 }
 
-/** The title the system bar shows for a page. */
-fun pageTitle(route: Any): String = luminaPageTitle(route)
+/** The title the system bar shows for a page, in the app's language. */
+fun pageTitle(route: Any): String = luminaPageTitleText(route)
+
+/**
+ * A page's own system toolbar button, the only names Swift may send for it. Each is exactly
+ * one [PageToolbarCommand], which its page handles; Swift writes `.addComputer`.
+ */
+enum class PageToolbarButton(internal val command: PageToolbarCommand) {
+    ADD_COMPUTER(PageToolbarCommand.ADD_COMPUTER),
+}
+
+/** The button the system toolbar shows on [route]'s page, or null when it has none. */
+fun pageToolbarButton(route: Any): PageToolbarButton? =
+    pageToolbarCommand(route)?.let { command -> PageToolbarButton.entries.first { it.command == command } }
+
+/** A tap on a page's system toolbar button; kept until the page can take it. */
+fun pageCommand(button: PageToolbarButton) {
+    pageCommands.send(button.command)
+}
 
 /**
  * iOS 26 root: Home (and any session over it) in Compose, inside the system's navigation
@@ -101,7 +122,12 @@ fun NativeRootViewController(
 fun PageViewController(route: Any, onPush: (Any) -> Unit, onPop: () -> Unit): UIViewController = ComposeUIViewController {
     ensureKoin()
     LuminaApp(
-        nativeNavigation = NativeNavigation(push = { onPush(it) }, pop = onPop, home = nativeHome),
+        nativeNavigation = NativeNavigation(
+            push = { onPush(it) },
+            pop = onPop,
+            pageCommands = pageCommands.commands,
+            home = nativeHome,
+        ),
         page = route,
     )
 }

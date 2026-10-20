@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -19,10 +21,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -32,7 +36,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,7 +49,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -56,7 +65,11 @@ import com.lumina.ui.components.LuminaSearchField
 import com.lumina.ui.components.OmarchyButton
 import com.lumina.ui.components.OmarchyDropdownMenu
 import com.lumina.ui.components.OmarchyDropdownMenuItem
-import com.lumina.ui.components.OmarchyTextButton
+import com.lumina.ui.components.home.AddComputerButton
+import com.lumina.ui.navigation.LocalNativeNavigation
+import com.lumina.ui.navigation.PageToolbarCommand
+import com.lumina.ui.platform.SavedComputersAddPlacement
+import com.lumina.ui.platform.savedComputersAddPlacement
 import com.lumina.ui.res.*
 import com.lumina.ui.text.asString
 import com.lumina.ui.text.fill
@@ -77,11 +90,21 @@ private val ADDRESS_BOOK_COLORS =
         AddressBookColor("Lagoon", "#2796A6"),
     )
 
+/**
+ * Saved computers: every computer in the address book, to connect, edit or remove, and Add.
+ * Add sits where each platform expects it ([SavedComputersAddPlacement]); with no computers
+ * yet the empty state's own button is the one way to add.
+ */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun AddressBookScreen(onBack: () -> Unit, viewModel: HomeViewModel) {
+fun AddressBookScreen(
+    onBack: () -> Unit,
+    viewModel: HomeViewModel,
+    addPlacement: SavedComputersAddPlacement = savedComputersAddPlacement,
+) {
     val state by viewModel.container.stateFlow.collectAsState()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val listState = rememberLazyListState()
 
     var query by rememberSaveable { mutableStateOf("") }
     var showAddDialog by rememberSaveable { mutableStateOf(false) }
@@ -91,70 +114,101 @@ fun AddressBookScreen(onBack: () -> Unit, viewModel: HomeViewModel) {
     val editing = editingHostId?.let { id -> state.addressBook.firstOrNull { it.id == id } }
     val pendingDelete = pendingDeleteId?.let { id -> state.addressBook.firstOrNull { it.id == id } }
 
+    // iOS 26: the system draws the bar, its title, back button and "+"; taps on "+" arrive here.
+    val native = LocalNativeNavigation.current
+    if (native != null) {
+        LaunchedEffect(native) {
+            native.pageCommands.collect { command ->
+                when (command) {
+                    PageToolbarCommand.ADD_COMPUTER -> showAddDialog = true
+                }
+            }
+        }
+    }
+    val placement = if (native != null) SavedComputersAddPlacement.SystemToolbar else addPlacement
+    val hosts = state.addressBook
+    // With nothing saved the empty state's Add is the only one, so the page's own steps aside.
+    val pageAdd = placement.takeIf { hosts.isNotEmpty() }
+
     Scaffold(
         modifier = Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
-            // The system draws the title and back button when it owns navigation; Add stays.
             // Its page is laid out below the system bar, so the default insets apply as-is.
-            val native = com.lumina.ui.navigation.LocalNativeNavigation.current != null
+            if (native != null) return@Scaffold
             TopAppBar(
-                title = { if (!native) Text(stringResource(Res.string.ux_manage_computers)) },
+                title = { Text(stringResource(Res.string.ui_saved_computers_206ac1)) },
                 navigationIcon = {
-                    if (!native) {
-                        IconButton(onClick = onBack) {
-                            Icon(
-                                com.lumina.ui.components.home.OmarchyHomeIcons.Back,
-                                contentDescription = stringResource(Res.string.ab_back_cd),
-                            )
-                        }
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            com.lumina.ui.components.home.OmarchyHomeIcons.Back,
+                            contentDescription = stringResource(Res.string.ab_back_cd),
+                        )
                     }
                 },
                 actions = {
-                    OmarchyTextButton(onClick = { showAddDialog = true }) {
-                        Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Add, contentDescription = null)
-                        Text(stringResource(Res.string.add))
+                    when (pageAdd) {
+                        SavedComputersAddPlacement.TopBarIcon -> IconButton(
+                            onClick = { showAddDialog = true },
+                            modifier = Modifier.testTag(SAVED_COMPUTERS_ADD_TAG),
+                        ) {
+                            Icon(
+                                com.lumina.ui.components.home.OmarchyHomeIcons.Add,
+                                contentDescription = stringResource(Res.string.ux_add_computer),
+                            )
+                        }
+                        SavedComputersAddPlacement.Header -> Box(Modifier.padding(end = 12.dp)) {
+                            AddComputerButton(
+                                onAdd = { showAddDialog = true },
+                                label = stringResource(Res.string.ux_add_computer),
+                                modifier = Modifier.testTag(SAVED_COMPUTERS_ADD_TAG),
+                            )
+                        }
+                        else -> Unit
                     }
                 },
                 scrollBehavior = scrollBehavior,
             )
         },
-    ) { padding ->
-        val hosts = state.addressBook
-        if (hosts.isEmpty()) {
-            Column(
-                modifier = Modifier.fillMaxSize().padding(padding).padding(32.dp),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Icon(
-                    com.lumina.ui.components.home.OmarchyHomeIcons.Route,
-                    contentDescription = null,
-                    modifier = Modifier.size(56.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(16.dp))
-                Text(
-                    stringResource(Res.string.ab_no_saved),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    stringResource(Res.string.ab_no_saved_desc),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+        floatingActionButton = {
+            if (pageAdd == SavedComputersAddPlacement.Floating) {
+                // Folds to its icon while the list moves, so it covers less of the rows.
+                val expanded by remember { derivedStateOf { !listState.isScrollInProgress } }
+                ExtendedFloatingActionButton(
+                    text = { Text(stringResource(Res.string.ux_add_computer)) },
+                    icon = { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Add, contentDescription = null) },
+                    onClick = { showAddDialog = true },
+                    expanded = expanded,
+                    modifier = Modifier.testTag(SAVED_COMPUTERS_ADD_TAG),
                 )
             }
+        },
+    ) { padding ->
+        // The bottom inset (home indicator, navigation bar) pads the scrolling content, not the
+        // page: rows scroll under it to the window's edge instead of stopping short above it.
+        val layoutDirection = LocalLayoutDirection.current
+        val pagePadding = Modifier.padding(
+            start = padding.calculateStartPadding(layoutDirection),
+            top = padding.calculateTopPadding(),
+            end = padding.calculateEndPadding(layoutDirection),
+        )
+        val bottomInset = padding.calculateBottomPadding()
+        if (hosts.isEmpty()) {
+            SavedComputersEmpty(
+                onAdd = { showAddDialog = true },
+                modifier = Modifier.fillMaxSize().then(pagePadding).padding(bottom = bottomInset),
+            )
         } else {
-            Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
+            Box(Modifier.fillMaxSize().then(pagePadding), contentAlignment = Alignment.TopCenter) {
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.widthIn(max = 760.dp).fillMaxSize(),
                     contentPadding =
                     androidx.compose.foundation.layout.PaddingValues(
                         start = 16.dp,
                         end = 16.dp,
                         top = 8.dp,
-                        bottom = 96.dp,
+                        // Room for the floating Add, so the last row clears it.
+                        bottom = bottomInset + if (pageAdd == SavedComputersAddPlacement.Floating) 96.dp else 24.dp,
                     ),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -247,6 +301,50 @@ fun AddressBookScreen(onBack: () -> Unit, viewModel: HomeViewModel) {
         }
     }
 }
+
+/** Nothing saved yet: what this page is for, and the one button that fills it. */
+@Composable
+private fun SavedComputersEmpty(onAdd: () -> Unit, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier.padding(32.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(
+            com.lumina.ui.components.home.OmarchyHomeIcons.Route,
+            contentDescription = null,
+            modifier = Modifier.size(56.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(16.dp))
+        Text(
+            stringResource(Res.string.ab_no_saved),
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            stringResource(Res.string.ab_no_saved_desc),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.widthIn(max = 360.dp),
+        )
+        Spacer(Modifier.height(24.dp))
+        AddComputerButton(
+            onAdd = onAdd,
+            label = stringResource(Res.string.ux_add_computer),
+            modifier = Modifier.testTag(SAVED_COMPUTERS_EMPTY_ADD_TAG),
+        )
+    }
+}
+
+/** Test tag of the page's own Add (floating, top bar or header), when it shows. */
+internal const val SAVED_COMPUTERS_ADD_TAG = "saved-computers-add"
+
+/** Test tag of the empty state's Add. */
+internal const val SAVED_COMPUTERS_EMPTY_ADD_TAG = "saved-computers-empty-add"
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
