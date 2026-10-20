@@ -196,7 +196,7 @@ private fun LuminaCenteredFrame(
                     contentColor = MaterialTheme.colorScheme.onSurface,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 ) {
-                    Column(Modifier.stepResize()) {
+                    Column {
                         Row(
                             Modifier.fillMaxWidth().heightIn(min = 56.dp)
                                 .padding(start = if (onBack != null) 4.dp else 20.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
@@ -226,7 +226,10 @@ private fun ColumnScope.FrameBody(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(
+        // Only the body animates between steps: the header and the footer's actions stay put and
+        // visible while the content between them grows or shrinks.
         Modifier.weight(1f, fill = fill)
+            .stepResize()
             .then(if (scrollContent) Modifier.verticalScroll(key(scrollKey) { rememberScrollState() }) else Modifier)
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -327,8 +330,7 @@ private fun LuminaSheetFrame(
                 .heightIn(
                     min = fixedHeight?.coerceAtMost(maxSheetHeight) ?: 0.dp,
                     max = fixedHeight?.coerceAtMost(maxSheetHeight) ?: maxSheetHeight,
-                )
-                .stepResize(),
+                ),
         ) {
             if (cupertino) {
                 // iOS: a centered title between Back and a round close button, as in system sheets.
@@ -407,14 +409,14 @@ internal fun LuminaInlinePanel(
         contentColor = MaterialTheme.colorScheme.onSurface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
-        Column(Modifier.stepResize()) {
+        Column {
             if (title != null) {
                 Box(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 20.dp), contentAlignment = Alignment.CenterStart) {
                     Text(title, style = modalTitleStyle(), maxLines = 2)
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
             }
-            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp), content = content)
+            Column(Modifier.stepResize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp), content = content)
             FrameFooter(footer, divider = true)
         }
     }
