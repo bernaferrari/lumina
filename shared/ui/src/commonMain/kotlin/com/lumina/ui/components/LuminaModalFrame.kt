@@ -219,14 +219,21 @@ private fun LuminaCenteredFrame(
 }
 
 @Composable
-private fun ColumnScope.FrameBody(fill: Boolean, scrollContent: Boolean, scrollKey: Any?, content: @Composable ColumnScope.() -> Unit) {
+private fun ColumnScope.FrameBody(
+    fill: Boolean,
+    scrollContent: Boolean,
+    scrollKey: Any?,
+    content: @Composable ColumnScope.() -> Unit,
+    // A sheet's title has no divider under it, so its body starts close to the title it belongs to.
+    top: Dp = 20.dp,
+) {
     Column(
         // Only the body animates between steps: the header and the footer's actions stay put and
         // visible while the content between them grows or shrinks.
         Modifier.weight(1f, fill = fill)
             .stepResize()
             .then(if (scrollContent) Modifier.verticalScroll(key(scrollKey) { rememberScrollState() }) else Modifier)
-            .padding(20.dp),
+            .padding(start = 20.dp, end = 20.dp, top = top, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
         content = content,
     )
@@ -365,7 +372,7 @@ private fun LuminaSheetFrame(
                     }
                 }
             }
-            FrameBody(fixedHeight != null, scrollContent, scrollKey, content)
+            FrameBody(fixedHeight != null, scrollContent, scrollKey, content, top = 4.dp)
             FrameFooter(footer, divider = true)
         }
     }

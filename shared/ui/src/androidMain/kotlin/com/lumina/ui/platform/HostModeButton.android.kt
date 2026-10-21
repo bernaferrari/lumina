@@ -45,8 +45,6 @@ import com.lumina.ui.res.*
 import com.lumina.ui.security.SetPinDialog
 import com.lumina.ui.text.asString
 import com.lumina.ui.viewmodel.HomeViewModel
-import com.lumina.ui.viewmodel.qualityProfileDetail
-import com.lumina.ui.viewmodel.qualityProfileLabel
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
@@ -64,7 +62,6 @@ actual fun HostModeButton(modifier: Modifier) {
         mutableStateOf(appConfig.connectivity.relayUrl.orEmpty())
     }
     var showHostPinDialog by remember { mutableStateOf(false) }
-    val profile = StreamQualityProfiles.resolve(appConfig.streaming)
     val hostManager = remember { getKoin().get<HostSessionManager>() }
     val running by hostManager.state.collectAsState()
     val scope = rememberCoroutineScope()
@@ -173,15 +170,6 @@ actual fun HostModeButton(modifier: Modifier) {
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text(
-            text = stringResource(
-                Res.string.pio_quality_label_detail,
-                qualityProfileLabel(profile).asString(),
-                qualityProfileDetail(profile).asString(),
-            ),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
         if (running.running) {
             EmbeddedHostInvitationButton()
             FilledTonalButton(
@@ -204,11 +192,15 @@ actual fun HostModeButton(modifier: Modifier) {
                 Text(stringResource(Res.string.host_start_sharing), modifier = Modifier.padding(start = 8.dp))
             }
         }
-        Text(
-            text = stringResource(hostOnboardingFooterHint()),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        // Before sharing, the sheet already says what sharing does; the hint is about the
+        // invitation, which only exists once sharing is on.
+        if (running.running) {
+            Text(
+                text = stringResource(hostOnboardingFooterHint()),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 

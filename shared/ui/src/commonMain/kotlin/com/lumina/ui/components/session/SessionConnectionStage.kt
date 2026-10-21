@@ -223,7 +223,17 @@ private fun AskToConnectDialog(
     onBack: () -> Unit,
 ) {
     val l10nAskToConnect = stringResource(Res.string.session_ask_to_connect)
-    val waiting = access != null && access.error == null
+    // Asking costs nothing and the person at the computer decides, so opening a computer
+    // that isn't paired asks right away: no "Ask to connect?" step before it.
+    var asked by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (!asked && access == null) {
+            asked = true
+            onAsk()
+        }
+    }
+    // Until the request is under way, read as asking rather than flashing a question.
+    val waiting = access == null || access.error == null
     val refused = access?.error != null
     // A typed address isn't a name; say "the computer" rather than "Waiting for 192.168.0.169:4435".
     val name = if (title.any(Char::isDigit) &&
@@ -235,16 +245,26 @@ private fun AskToConnectDialog(
     }
     com.lumina.ui.components.LuminaConnectionDialog(
         title = l10nAskToConnect,
-        onDismiss = { if (waiting) onCancelAsk() else onBack() },
+        onDismiss = {
+            if (waiting) onCancelAsk()
+            onBack()
+        },
         maxPanelWidth = 420.dp,
         footer = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (waiting) {
-                    OmarchyTextButton(onClick = onCancelAsk, modifier = Modifier.modalAction()) { Text(stringResource(Res.string.cancel)) }
+                    // Cancel withdraws the question and leaves; there is no step to return to.
+                    OmarchyTextButton(
+                        onClick = {
+                            onCancelAsk()
+                            onBack()
+                        },
+                        modifier = Modifier.modalAction(),
+                    ) { Text(stringResource(Res.string.cancel)) }
                 } else {
                     OmarchyTextButton(onClick = onBack, modifier = Modifier.modalAction()) { Text(stringResource(Res.string.ab_back_cd)) }
                     com.lumina.ui.components.OmarchyButton(onClick = onAsk, modifier = Modifier.modalAction()) {
-                        Text(if (refused) stringResource(Res.string.session_ask_again) else l10nAskToConnect)
+                        Text(stringResource(Res.string.session_ask_again))
                     }
                 }
             }
@@ -261,15 +281,13 @@ private fun AskToConnectDialog(
             headline = when {
                 refused && access.declined == true -> stringResource(Res.string.access_not_allowed)
                 refused -> stringResource(Res.string.access_could_not_connect)
-                waiting && access.code == null -> stringResource(Res.string.access_asking, name)
-                waiting -> stringResource(Res.string.access_waiting, name)
-                else -> name
+                access?.code == null -> stringResource(Res.string.access_asking, name)
+                else -> stringResource(Res.string.access_waiting, name)
             },
             detail = when {
                 refused -> access.error.asString()
-                waiting && access.code == null -> stringResource(Res.string.access_reaching, name)
-                waiting -> stringResource(Res.string.access_compare, name)
-                else -> stringResource(Res.string.access_not_paired, name)
+                access?.code == null -> stringResource(Res.string.access_reaching, name)
+                else -> stringResource(Res.string.access_compare, name)
             },
             progress = waiting,
             extra = if (waiting && code != null) {

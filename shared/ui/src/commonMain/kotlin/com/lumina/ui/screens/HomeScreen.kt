@@ -74,20 +74,23 @@ import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
 
+/**
+ * One sheet, one action. The title is the largest text; one plain sentence says what happens;
+ * Start sharing is the only button. ✕, Back and a tap outside all close it the same animated way.
+ */
 @Composable
 private fun AndroidShareOnboarding(onDismiss: () -> Unit) {
-    val l10nDone = stringResource(Res.string.screens_done)
-    val localizedShareThisDevice = stringResource(Res.string.ui_share_this_device_c0377b)
-
-    LuminaExpressiveDialog(
-        visible = true,
+    com.lumina.ui.components.LuminaConnectionDialog(
+        title = stringResource(Res.string.ui_share_this_device_c0377b),
         onDismiss = onDismiss,
-        title = localizedShareThisDevice,
-        confirmLabel = l10nDone,
-        onConfirm = onDismiss,
+        footer = null,
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(stringResource(Res.string.ui_grant_screen_capture_and_remote_control_acces_96fa00))
+        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Text(
+                stringResource(Res.string.ui_grant_screen_capture_and_remote_control_acces_96fa00),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             HostModeButton(modifier = Modifier.fillMaxWidth())
         }
     }

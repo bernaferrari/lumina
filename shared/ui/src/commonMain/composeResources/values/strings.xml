@@ -516,7 +516,7 @@ lumina-host-agent share pair</string>
     <string name="ui_revoke_access_ab292d">Revoke access</string>
     <string name="ui_invitation_copied_send_it_privately_a80c0c">Invitation copied. Send it privately.</string>
     <string name="ui_no_computers_match_your_search_103c5f">No computers match your search.</string>
-    <string name="ui_grant_screen_capture_and_remote_control_acces_96fa00">Grant screen capture and remote-control access, then start sharing.</string>
+    <string name="ui_grant_screen_capture_and_remote_control_acces_96fa00">Let a computer you pair see and control this phone. Android asks before your screen is shared.</string>
     <string name="ui_this_removes_the_saved_vnc_connection_and_its_0486e3">This removes the saved VNC connection and its stored credentials.</string>
     <string name="ui_this_removes_the_saved_rdp_connection_and_its_cab35c">This removes the saved RDP connection and its stored credentials.</string>
     <string name="ui_this_removes_the_computer_and_its_stored_cred_5946b7">This removes the computer and its stored credentials from this device.</string>

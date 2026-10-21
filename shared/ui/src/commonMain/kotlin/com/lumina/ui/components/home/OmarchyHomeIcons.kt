@@ -11,7 +11,21 @@ import com.lumina.domain.model.RemoteHost
 import com.lumina.ui.viewmodel.isUnverifiedTailnetDevice
 
 internal fun RemoteHost.homeDeviceIcon(): ImageVector =
-    if (isUnverifiedTailnetDevice(this)) OmarchyHomeIcons.Route else OmarchyHomeIcons.Computer
+    if (isUnverifiedTailnetDevice(this)) OmarchyHomeIcons.Route else platformDeviceIcon(platform, displayName)
+
+/**
+ * What kind of computer a row is, at a glance: a laptop for a Mac, panes for Windows, a
+ * prompt for Linux, Omarchy's own mark for an Omarchy machine, a phone for phones.
+ * Omarchy has no flag of its own on the wire; its machines are named "omarchy" by default.
+ */
+internal fun platformDeviceIcon(platform: com.lumina.domain.model.Platform, name: String): ImageVector = when (platform) {
+    com.lumina.domain.model.Platform.MACOS -> OmarchyHomeIcons.Laptop
+    com.lumina.domain.model.Platform.WINDOWS -> OmarchyHomeIcons.WindowsPanes
+    com.lumina.domain.model.Platform.LINUX ->
+        if (name.contains("omarchy", ignoreCase = true)) OmarchyHomeIcons.OmarchyMark else OmarchyHomeIcons.LinuxPrompt
+    com.lumina.domain.model.Platform.ANDROID, com.lumina.domain.model.Platform.IOS -> OmarchyHomeIcons.Phone
+    com.lumina.domain.model.Platform.WEB -> OmarchyHomeIcons.Computer
+}
 
 /** Fine, rounded line icons taken from the visual language of the supplied home-page reference. */
 internal object OmarchyHomeIcons {
@@ -73,6 +87,14 @@ internal object OmarchyHomeIcons {
     val Chat = svg("OmarchyChat", "M4 5h16v11H9l-5 4z")
     val Pointer = svg("OmarchyPointer", "M5 3l14 7-6 2-2 6z")
     val Phone = svg("OmarchyPhone", "M7 2h10v20H7z M10 18h4")
+
+    // Kinds of computer, for computer rows.
+    val Laptop = svg("OmarchyLaptop", "M5 5h14v10H5z M2.5 19h19 M5 15l-2.5 4 M19 15l2.5 4")
+    val WindowsPanes = svg("OmarchyWindowsPanes", "M4 5h7v6.5H4z M13 5h7v6.5h-7z M4 13.5h7V20H4z M13 13.5h7V20h-7z")
+    val LinuxPrompt = svg("OmarchyLinuxPrompt", "M3 4h18v13H3z M8 21h8 M12 17v4 M7 8.5l2.5 2-2.5 2 M11.5 12.5h4")
+
+    /** Omarchy's mark: a square that opens at the corner, around a smaller one. */
+    val OmarchyMark = svg("OmarchyMark", "M11 20H4V4h16v10 M20 18v2h-5 M8 16V8h8v5")
     val Swap = svg("OmarchySwap", "M7 7h13 M16 3l4 4-4 4 M17 17H4 M8 13l-4 4 4 4")
     val Users = svg("OmarchyUsers", "M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6 M3 20c0-3 3-5 6-5s6 2 6 5 M16 5a3 3 0 0 1 0 6 M21 20c0-3-2-4.5-4-5")
     val Volume = svg("OmarchyVolume", "M4 9h4l5-4v14l-5-4H4z M17 9a4 4 0 0 1 0 6")

@@ -442,6 +442,7 @@ private fun SavedHostRow(
         onRemove = onDelete,
         editLabel = stringResource(Res.string.ab_edit_title),
         desktopLayout = desktopLayout,
+        icon = com.lumina.ui.components.home.platformDeviceIcon(host.platform, host.displayName),
         modifier = modifier,
     )
 }
