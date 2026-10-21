@@ -107,11 +107,7 @@ Item {
       }
       return
     }
-    if (!statusProcess.running) {
-      _statusOutput = ""
-      statusProcess.command = [agent, "share", "status"]
-      statusProcess.running = true
-    }
+    refreshStatus()
     if (!addressProcess.running) {
       _addressOutput = ""
       addressProcess.command = [pluginBin + "/lumina-addresses"]
@@ -123,6 +119,21 @@ Item {
       devicesProcess.running = true
     }
     if (!updateProcess.running) runUpdate("status")
+  }
+
+  function refreshStatus() {
+    if (!installed || statusProcess.running) return
+    _statusOutput = ""
+    statusProcess.command = [agent, "share", "status"]
+    statusProcess.running = true
+  }
+
+  // A device that gives up asking leaves within a second, not at the next full refresh.
+  Timer {
+    interval: 1000
+    running: root.asking !== null
+    repeat: true
+    onTriggered: root.refreshStatus()
   }
 
   function runUpdate(command, value) {
@@ -171,7 +182,7 @@ Item {
   // Anything but decline pairs it for good, with only the chosen permissions.
   function answer(grant) {
     if (!installed || !asking || actionProcess.running) return
-    if (["decline", "view", "control", "files"].indexOf(grant) < 0) return
+    if (["decline", "view", "control"].indexOf(grant) < 0) return
     var question = asking
     if (!runAction([agent, "share", "answer", grant, "--request-id", question.id], grant !== "decline" ? "Letting " + question.name + " in…" : "")) return
     _answerQuestion = question
@@ -187,14 +198,14 @@ Item {
 
   function lastUsedLabel(device) {
     var ms = Number(device && device.lastUsedMs || 0)
-    if (ms <= 0) return "Last use unavailable"
+    if (ms <= 0) return "Hasn’t connected yet"
     var minutes = Math.floor((Date.now() - ms) / 60000)
     var when = minutes < 1 ? "just now"
       : minutes < 60 ? minutes + " min ago"
       : minutes < 1440 ? Math.floor(minutes / 60) + " h ago"
       : Math.floor(minutes / 1440) + (Math.floor(minutes / 1440) === 1 ? " day ago" : " days ago")
-    var from = device.lastAddress ? " · " + device.lastAddress : ""
-    return "Last used " + when + from
+    // The address it came from would be cut off in a row this narrow, so it is left out.
+    return "Last used " + when
   }
 
   function parseStatus(text) {

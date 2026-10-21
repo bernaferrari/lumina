@@ -43,7 +43,7 @@ Panel {
     var list = []
     if (!lumina.installed) return list
     // Decline is row 0, where `ask()` puts the cursor.
-    if (lumina.asking) { list.push({ key: "decline" }); list.push({ key: "view" }); list.push({ key: "control" }); list.push({ key: "files" }) }
+    if (lumina.asking) { list.push({ key: "decline" }); list.push({ key: "view" }); list.push({ key: "control" }) }
     list.push({ key: "toggle" })
     if (lumina.active && !lumina.asking && root.address !== "") list.push({ key: "address" })
     for (var i = 0; i < lumina.devices.length; i++) list.push({ key: "device:" + lumina.devices[i].id })
@@ -71,7 +71,7 @@ Panel {
   }
 
   function activate(key) {
-    if (key === "decline" || key === "view" || key === "control" || key === "files") lumina.answer(key)
+    if (key === "decline" || key === "view" || key === "control") lumina.answer(key)
     else if (key === "toggle") lumina.toggleSharing()
     else if (key === "address") lumina.copy(root.address)
     else if (key === "app") { lumina.openApp(); close() }
@@ -334,7 +334,7 @@ Panel {
               }
 
               // Decline first, where the cursor lands: a stray Enter never lets anyone in.
-              // Nothing is pre-filled; control includes keyboard, mouse and clipboard.
+              // Nothing is pre-filled; control includes keyboard, mouse, clipboard and files.
               Flow {
                 width: parent.width
                 spacing: Style.space(8)
@@ -342,7 +342,6 @@ Panel {
                 AskButton { rowKey: "decline"; label: "Decline" }
                 AskButton { rowKey: "view"; label: "View only" }
                 AskButton { rowKey: "control"; label: "Full control" }
-                AskButton { rowKey: "files"; label: "Control + files" }
               }
             }
           }
@@ -495,11 +494,10 @@ Panel {
                 required property string deviceId
                 required property string deviceName
                 required property real lastUsedMs
-                required property string lastAddress
                 rowKey: "device:" + deviceId
                 glyph: "󰄜"
                 title: deviceName
-                subtitle: root.armedForget === deviceId ? "It won’t be able to connect until you pair it again" : lumina.lastUsedLabel({ lastUsedMs: lastUsedMs, lastAddress: lastAddress })
+                subtitle: root.armedForget === deviceId ? "It won’t be able to connect until you pair it again" : lumina.lastUsedLabel({ lastUsedMs: lastUsedMs })
                 trailing: lumina.forgettingId === deviceId ? "Forgetting…" : root.armedForget === deviceId ? "Forget it" : "Forget"
                 trailingReserve: "Forgetting…"
                 trailingButton: true

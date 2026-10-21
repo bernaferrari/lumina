@@ -26,9 +26,8 @@ fn question(id: &str, expires_ms: u64) -> PendingQuestion {
 fn each_choice_grants_exactly_its_scopes_and_never_companion_access() {
     assert!(Grant::Decline.scopes().is_empty());
     assert_eq!(Grant::View.scopes(), vec!["view"]);
-    assert_eq!(Grant::Control.scopes(), vec!["view", "input", "clipboard"]);
     assert_eq!(
-        Grant::ControlAndFiles.scopes(),
+        Grant::Control.scopes(),
         vec!["view", "input", "clipboard", "file_transfer"]
     );
     // Even a host that would allow everything only hands out what was chosen.
@@ -44,24 +43,17 @@ fn each_choice_grants_exactly_its_scopes_and_never_companion_access() {
     ]
     .map(String::from)
     .to_vec();
-    for grant in [
-        Grant::Decline,
-        Grant::View,
-        Grant::Control,
-        Grant::ControlAndFiles,
-    ] {
+    for grant in [Grant::Decline, Grant::View, Grant::Control] {
         let scopes = granted_scopes(&ceiling, grant);
         assert_eq!(scopes, grant.scopes());
         for companion in ["app_launch", "theme", "system", "tunnel"] {
             assert!(!scopes.iter().any(|scope| scope == companion));
         }
     }
-    // Full control alone does not include files.
-    assert!(!granted_scopes(&ceiling, Grant::Control).contains(&"file_transfer".to_owned()));
     // A host ceiling without files can't be widened by the owner's choice.
     let no_files: Vec<String> = ["view", "input", "clipboard"].map(String::from).to_vec();
     assert_eq!(
-        granted_scopes(&no_files, Grant::ControlAndFiles),
+        granted_scopes(&no_files, Grant::Control),
         vec!["view", "input", "clipboard"]
     );
 }
@@ -72,7 +64,7 @@ fn only_known_words_answer() {
     assert_eq!(Grant::parse("view"), Some(Grant::View));
     assert_eq!(Grant::parse("control"), Some(Grant::Control));
     assert_eq!(Grant::parse("allow"), Some(Grant::Control));
-    assert_eq!(Grant::parse("files"), Some(Grant::ControlAndFiles));
+    assert_eq!(Grant::parse("files"), Some(Grant::Control));
     for word in ["", "yes", "Allow", "ok", "all"] {
         assert_eq!(Grant::parse(word), None, "{word}");
     }
@@ -110,10 +102,7 @@ fn every_system_prompt_defaults_to_decline() {
     assert_eq!(parse_prompt_output("Decline\n"), Some(Grant::Decline));
     assert_eq!(parse_prompt_output("View only\n"), Some(Grant::View));
     assert_eq!(parse_prompt_output("control\n"), Some(Grant::Control));
-    assert_eq!(
-        parse_prompt_output("Full control + files\n"),
-        Some(Grant::ControlAndFiles)
-    );
+    assert_eq!(parse_prompt_output("Full control\n"), Some(Grant::Control));
     // A closed toast or anything unexpected is no answer, never an approval.
     for said in ["", "\n", "1", "Allow control", "button returned:Allow"] {
         assert_eq!(parse_prompt_output(said), None, "{said}");
