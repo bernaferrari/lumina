@@ -260,11 +260,13 @@ pub(crate) fn run_trust_commands(
             "--pairing-device-id/--pairing-device-name require --export-pairing"
         ));
     }
-    let mut device_trust = DeviceTrustStore::load_or_migrate(
-        &args.trust_store,
-        identity.cert().as_ref(),
-        args.device_password.as_deref(),
-    )?;
+    let mut device_trust = load_trust_waiting_for_unlock(|| {
+        DeviceTrustStore::load_or_migrate(
+            &args.trust_store,
+            identity.cert().as_ref(),
+            args.device_password.as_deref(),
+        )
+    })?;
     if let Some(path) = args.check_pairing.as_ref() {
         let invitation = read_private_credential(path)?;
         pairing_validation::verify(&invitation, &device_trust, identity.cert().as_ref())?;
@@ -356,5 +358,27 @@ pub(crate) fn anonymous_development_grant(args: &Args) -> TrustedCredential {
         device_id: "anonymous".to_owned(),
         credential: Vec::new(),
         scopes,
+    }
+}
+
+/// After a reboot with automatic login the login keyring stays locked until the person
+/// unlocks it. The sharing service waits for that instead of failing into a restart loop
+/// that systemd gives up on; a command typed in a terminal still fails at once.
+fn load_trust_waiting_for_unlock<T>(
+    mut load: impl FnMut() -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
+    let supervised = std::env::var_os("INVOCATION_ID").is_some();
+    let mut announced = false;
+    loop {
+        match load() {
+            Err(error) if supervised && format!("{error:#}").contains("unlock it and retry") => {
+                if !announced {
+                    announced = true;
+                    eprintln!("{error:#}; waiting for the keyring to be unlocked");
+                }
+                std::thread::sleep(std::time::Duration::from_secs(3));
+            }
+            result => return result,
+        }
     }
 }

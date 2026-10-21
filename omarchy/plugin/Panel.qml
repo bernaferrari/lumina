@@ -32,6 +32,12 @@ Panel {
   // Tailscale reaches it from anywhere, so it wins over the local address.
   readonly property string address: lumina.tailscaleAddress !== "" ? lumina.tailscaleAddress : lumina.lanAddress
 
+  // Updates stay out of sight until there is one to install.
+  readonly property bool updateShown: {
+    var state = String(lumina.updateState.state || "")
+    return lumina.installed && (state === "available" || state === "downloaded" || state === "waiting")
+  }
+
   // One flat list of actionable rows; the panel's sections are views over it.
   readonly property var rows: {
     var list = []
@@ -41,9 +47,8 @@ Panel {
     list.push({ key: "toggle" })
     if (lumina.active && !lumina.asking && root.address !== "") list.push({ key: "address" })
     for (var i = 0; i < lumina.devices.length; i++) list.push({ key: "device:" + lumina.devices[i].id })
-    list.push({ key: "app" })
-    list.push({ key: "update" })
-    list.push({ key: "auto-update" })
+    if (lumina.appInstalled) list.push({ key: "app" })
+    if (root.updateShown) list.push({ key: "update" })
     return list
   }
 
@@ -71,7 +76,6 @@ Panel {
     else if (key === "address") lumina.copy(root.address)
     else if (key === "app") { lumina.openApp(); close() }
     else if (key === "update") lumina.update()
-    else if (key === "auto-update") lumina.toggleAutomaticUpdates()
     else if (key.indexOf("device:") === 0) {
       if (lumina.actionBusy) return
       var id = key.substr(7)
@@ -420,10 +424,21 @@ Panel {
               Text {
                 visible: qrCard.modules === 0
                 anchors.centerIn: parent
-                text: lumina.pairing ? "Making a code…" : "Press p for a code"
+                width: parent.width - Style.space(32)
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.WordWrap
+                text: lumina.pairing ? "Making a code…" : (lumina.lastError !== "" ? lumina.lastError + "\nClick to try again" : "Click for a code")
                 color: root.dim
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.bodySmall
+              }
+
+              // The code makes itself; a click is the way back when it couldn't.
+              MouseArea {
+                anchors.fill: parent
+                enabled: qrCard.modules === 0 && !lumina.pairing
+                cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                onClicked: lumina.pair()
               }
             }
 
@@ -493,10 +508,10 @@ Panel {
             }
           }
 
-          PanelSeparator { visible: lumina.installed; foreground: root.foreground }
+          PanelSeparator { visible: lumina.installed && lumina.appInstalled; foreground: root.foreground }
 
           ActionRow {
-            visible: lumina.installed
+            visible: lumina.installed && lumina.appInstalled
             rowKey: "app"
             glyph: "󰍹"
             title: "Open Lumina"
@@ -515,27 +530,16 @@ Panel {
             font.pixelSize: Style.font.caption
           }
 
-          PanelSeparator { visible: lumina.installed; foreground: root.foreground }
+          PanelSeparator { visible: root.updateShown; foreground: root.foreground }
 
           ActionRow {
-            visible: lumina.installed
+            visible: root.updateShown
             rowKey: "update"
             glyph: "󰑐"
-            title: lumina.updateState.available ? "Lumina " + lumina.updateState.available : "Updates"
-            subtitle: lumina.updateState.message || "Check for updates"
-            trailing: lumina.updateBusy ? "Working…" : lumina.updateState.state === "waiting" ? "Cancel" : (lumina.updateState.state === "available" || lumina.updateState.state === "downloaded") ? "Update" : "Check"
+            title: lumina.updateState.available ? "Lumina " + lumina.updateState.available + " is ready" : "Lumina update"
+            subtitle: lumina.updateState.message || ""
+            trailing: lumina.updateBusy ? "Working…" : lumina.updateState.state === "waiting" ? "Cancel" : "Update"
             trailingReserve: "Checking…"
-            trailingButton: true
-            enabled: !lumina.updateBusy
-          }
-
-          ActionRow {
-            visible: lumina.installed
-            rowKey: "auto-update"
-            glyph: ""
-            title: "Update automatically"
-            subtitle: "Only when no device is connected"
-            trailing: lumina.updateState.automatic ? "On" : "Off"
             trailingButton: true
             enabled: !lumina.updateBusy
           }

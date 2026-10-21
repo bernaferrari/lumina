@@ -277,7 +277,7 @@ fn install(base: &Path, config: &Config) -> Result<()> {
     // WorkingDirectory is a path directive, not an ExecStart argument. systemd
     // treats surrounding quotes as part of the path and rejects it as relative.
     let working_directory = base.to_string_lossy().replace('%', "%%");
-    fs::write(unit_dir.join(UNIT), format!("[Unit]\nDescription=Lumina desktop sharing\nAfter=graphical-session.target\nPartOf=graphical-session.target\n\n[Service]\nExecStart={command}\nRestart=on-failure\nWorkingDirectory={working_directory}\n"))?;
+    fs::write(unit_dir.join(UNIT), format!("[Unit]\nDescription=Lumina desktop sharing\nAfter=graphical-session.target\nPartOf=graphical-session.target\nStartLimitIntervalSec=0\n\n[Service]\nExecStart={command}\nRestart=on-failure\nRestartSec=5\nWorkingDirectory={working_directory}\n\n[Install]\nWantedBy=graphical-session.target\n"))?;
     systemctl(&["daemon-reload"])
 }
 
@@ -419,6 +419,8 @@ pub fn dispatch() -> Result<bool> {
         }
         Action::Stop => {
             systemctl(&["stop", UNIT])?;
+            // Off means off: it doesn't come back at the next login either.
+            let _ = systemctl(&["disable", UNIT]);
         }
         Action::Nearby { value } => {
             if active() {
@@ -460,6 +462,8 @@ pub fn dispatch() -> Result<bool> {
                 systemctl(&args)?;
             }
             let _ = fs::remove_file(base.join("state.json"));
+            // On means on: sharing comes back by itself at every login until it's turned off.
+            systemctl(&["enable", UNIT])?;
             systemctl(&["start", UNIT])?;
             if !active() {
                 bail!("Sharing did not start. Run journalctl --user -u lumina-sharing.service -n 50 --no-pager for details.");

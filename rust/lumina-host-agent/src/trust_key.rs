@@ -455,8 +455,10 @@ mod os {
     use secret_service::blocking::SecretService;
     use secret_service::EncryptionType;
     use std::collections::HashMap;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     pub(super) const SOURCE: Option<KeySource> = Some(KeySource::SecretService);
+    static UNLOCK_ASKED: AtomicBool = AtomicBool::new(false);
 
     fn attributes(id: &str) -> HashMap<&str, &str> {
         HashMap::from([
@@ -479,8 +481,13 @@ mod os {
         let Some(item) = found.unlocked.first().or(found.locked.first()) else {
             return Ok(None);
         };
-        // A locked login keyring shows its own unlock prompt; the caller
-        // bounds how long that may take.
+        // A locked login keyring (automatic login leaves it locked) is unlocked
+        // through the desktop's own password prompt, shown once per run so a
+        // caller polling for the unlock does not stack prompts; the caller bounds
+        // how long the prompt may take.
+        if item.is_locked().unwrap_or(false) && !UNLOCK_ASKED.swap(true, Ordering::Relaxed) {
+            let _ = item.unlock();
+        }
         item.ensure_unlocked()
             .map_err(|error| anyhow!("keyring is locked: {error}"))?;
         item.get_secret()

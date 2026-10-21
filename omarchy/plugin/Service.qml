@@ -24,6 +24,9 @@ Item {
   property string actionStatus: ""
   property var updateState: ({ state: "unchecked", message: "Check for updates", automatic: false })
   readonly property bool updateBusy: updateProcess.running
+  // The Omarchy installer shares this computer; the Lumina app that connects to
+  // others is a separate install, so "Open Lumina" only shows when it is there.
+  property bool appInstalled: false
 
   // Pairing is on demand and forgotten on close: the link is a credential.
   property string pairLink: ""
@@ -133,10 +136,6 @@ Item {
   function update() {
     var state = String(updateState.state || "")
     runUpdate(state === "available" || state === "downloaded" ? "apply" : state === "waiting" ? "cancel" : "check")
-  }
-
-  function toggleAutomaticUpdates() {
-    runUpdate("automatic", updateState.automatic ? "off" : "on")
   }
 
   function parseDevices(text) {
@@ -354,7 +353,14 @@ Item {
     Quickshell.execDetached(["bash", "-c", "command -v lumina >/dev/null && exec uwsm-app -- lumina"])
   }
 
-  Component.onCompleted: refresh()
+  Component.onCompleted: { refresh(); appProcess.running = true }
+
+  Process {
+    id: appProcess
+    running: false
+    command: ["bash", "-c", "command -v lumina"]
+    onExited: function(exitCode) { root.appInstalled = exitCode === 0 }
+  }
 
   Timer {
     interval: root.refreshIntervalSec * 1000
