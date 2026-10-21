@@ -71,6 +71,11 @@ internal fun VideoFrameCanvas(
                 frameWidth,
                 frameHeight,
                 remoteInputEnabled,
+                pinnedPosition = if (pointerMode == RemotePointerMode.TRACKPAD && prefersOnScreenKeyboard) {
+                    Offset(trackpadCursorX, trackpadCursorY)
+                } else {
+                    null
+                },
             )
             // The native pointer arbiter must see one-finger movement before the
             // viewport transform detector consumes it as a pan. It cancels
@@ -118,10 +123,8 @@ internal fun VideoFrameCanvas(
             prefersOnScreenKeyboard &&
             !cursorVisibility.hasVisibleImage(remoteCursorFlow.value?.shape)
         ) {
-            // Where the computer has its pointer, when it says; the phone's own idea otherwise.
-            val real = remoteCursorFlow.value
-            val cx = offsetX + (real?.x ?: trackpadCursorX) * drawWidth
-            val cy = offsetY + (real?.y ?: trackpadCursorY) * drawHeight
+            val cx = offsetX + trackpadCursorX * drawWidth
+            val cy = offsetY + trackpadCursorY * drawHeight
             // Desktop-sized: a real pointer is about 23 desktop pixels tall, so the arrow
             // scales with the picture rather than being a fixed size on the phone.
             drawPointerArrow(Offset(cx, cy), pixelsPerDesktopPixel = drawWidth / frameWidth.coerceAtLeast(1))

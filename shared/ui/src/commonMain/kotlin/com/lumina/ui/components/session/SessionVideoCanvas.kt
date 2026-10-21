@@ -150,7 +150,6 @@ internal fun RemoteDesktopCanvas(
     // surface metadata after a presentation surface has been attached.
     val gpuSurfaceActive = remember { derivedStateOf { usesGpuVideoSurface && frameState.value != null } }
     val transform by viewportTransform.collectAsState()
-    val realCursor by remoteCursorFlow.collectAsState()
     val viewportZoom = transform.zoom
     val viewportPanX = transform.panX
     val viewportPanY = transform.panY
@@ -223,12 +222,9 @@ internal fun RemoteDesktopCanvas(
                 enabled = supportsPinchZoomViewport && remoteInputEnabled,
                 transform = viewportTransform,
                 onViewportTransform = onViewportTransform,
-                // In trackpad mode the camera keeps the computer's own pointer centred while zoomed.
-                follow = if (pointerMode == RemotePointerMode.TRACKPAD) {
-                    realCursor?.takeIf { it.visible }?.let { Offset(it.x, it.y) } ?: Offset(trackpadCursorX, trackpadCursorY)
-                } else {
-                    null
-                },
+                // In trackpad mode the camera keeps the pointer centred while zoomed: where this
+                // device put it while moving, where the computer reports it once idle.
+                follow = if (pointerMode == RemotePointerMode.TRACKPAD) Offset(trackpadCursorX, trackpadCursorY) else null,
                 frameWidth = frameSize.value?.first ?: 0,
                 frameHeight = frameSize.value?.second ?: 0,
             ),

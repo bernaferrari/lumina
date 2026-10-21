@@ -32,9 +32,18 @@ class SessionPointerController {
         return com.lumina.engine.protocol.InputEvent.MouseMove(point.x, point.y, frame.width, frame.height)
     }
 
-    fun followRemote(x: Float, y: Float) {
-        if (kotlin.time.Clock.System.now().toEpochMilliseconds() - lastMoveMs >= 400) move(x, y)
+    /** This device moved the pointer by another route; the computer's echo waits until it's idle. */
+    fun moveLocally(x: Float, y: Float) {
+        lastMoveMs = kotlin.time.Clock.System.now().toEpochMilliseconds()
+        move(x, y)
     }
+
+    fun followRemote(x: Float, y: Float) {
+        if (idle()) move(x, y)
+    }
+
+    /** This device hasn't moved the pointer lately, so the computer's position is the truth. */
+    fun idle(): Boolean = kotlin.time.Clock.System.now().toEpochMilliseconds() - lastMoveMs >= 400
 
     data class Position(val x: Float = 0.5f, val y: Float = 0.5f)
 

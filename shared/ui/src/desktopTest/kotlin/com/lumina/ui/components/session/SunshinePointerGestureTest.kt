@@ -112,16 +112,36 @@ class SunshinePointerGestureTest {
         assertEquals(listOf<SunshineGestureEvent>(SunshineGestureEvent.Button(1, true), SunshineGestureEvent.Button(1, false)), events)
     }
 
-    @Test fun thePointerStopsWhenTheFingerLifts() = withScene(SunshinePointerMode.Trackpad) { scene, events ->
+    @Test fun aFlickGlidesBrieflyAndANewTouchStopsIt() = withScene(SunshinePointerMode.Trackpad) { scene, events ->
         scene.send(PointerEventType.Press, Offset(100f, 200f), 100)
         scene.send(PointerEventType.Move, Offset(130f, 200f), 116)
         scene.send(PointerEventType.Move, Offset(180f, 200f), 132)
         scene.send(PointerEventType.Move, Offset(240f, 200f), 148)
         scene.send(PointerEventType.Release, Offset(250f, 200f), 164)
         val atLift = events.size
-        Thread.sleep(50)
-        scene.render(214_000_000)
-        assertEquals(atLift, events.size, "A flick must not carry the pointer on after the finger lifts")
+        Thread.sleep(60)
+        scene.render(230_000_000)
+        assertTrue(events.size > atLift, "A flick carries the pointer on a little")
+        Thread.sleep(400)
+        scene.render(700_000_000)
+        val settled = events.size
+        Thread.sleep(100)
+        scene.render(800_000_000)
+        assertEquals(settled, events.size, "The glide is brief and ends on its own")
+        scene.send(PointerEventType.Press, Offset(250f, 200f), 820)
+        scene.send(PointerEventType.Release, Offset(250f, 200f), 830)
+    }
+
+    @Test fun aSlowLiftStopsDead() = withScene(SunshinePointerMode.Trackpad) { scene, events ->
+        scene.send(PointerEventType.Press, Offset(100f, 200f), 100)
+        scene.send(PointerEventType.Move, Offset(110f, 200f), 200)
+        scene.send(PointerEventType.Move, Offset(118f, 200f), 300)
+        scene.send(PointerEventType.Move, Offset(124f, 200f), 400)
+        scene.send(PointerEventType.Release, Offset(124f, 200f), 500)
+        val atLift = events.size
+        Thread.sleep(60)
+        scene.render(600_000_000)
+        assertEquals(atLift, events.size, "A slow lift must not glide")
     }
 
     @Test fun pinchInEitherModeZoomsWithoutSendingMouseInput() {

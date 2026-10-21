@@ -362,7 +362,7 @@ private fun LuminaSheetFrame(
                 // Material: the handle dismisses (and says so to TalkBack); the title starts the sheet.
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                        .padding(start = if (onBack != null) 4.dp else 24.dp, end = 4.dp),
+                        .padding(start = if (onBack != null) 4.dp else 20.dp, end = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (onBack != null) FrameBackButton(onBack, busy)

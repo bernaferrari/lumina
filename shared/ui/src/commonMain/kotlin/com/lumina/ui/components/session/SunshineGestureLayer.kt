@@ -10,8 +10,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 /** Input vocabulary deliberately independent of the Sunshine transport module. */
@@ -28,6 +32,12 @@ sealed interface SunshineGestureEvent {
 enum class SunshinePointerMode { Touch, Trackpad }
 
 data class SunshineViewportTransform(val zoom: Float = 1f, val pan: Offset = Offset.Zero)
+
+/** A trackpad flick's glide: from this speed (px/s), losing this share per frame, briefly. */
+private const val GLIDE_MIN_SPEED = 500f
+private const val GLIDE_DECAY = 0.72f
+private const val GLIDE_MAX_FRAMES = 10
+private const val GLIDE_FRAME_MILLIS = 16L
 
 
 /** Fit-center and transformed viewport calculations shared by the gesture layer and UI. */
@@ -189,12 +199,19 @@ fun Modifier.sunshineGestures(
     val updateTransform by rememberUpdatedState(onTransform)
     sunshineMouseInput(displaySize, videoSize, transform, onInput).pointerInput(mode, displaySize, videoSize) {
         coroutineScope {
+            val glideScope = this
+            var glide: Job? = null
             var trackedVideoPointer: Offset? = null
             awaitEachGesture {
                 if (currentTransform.zoom <= 1f) trackedVideoPointer = null
                 val first = awaitFirstDown()
+                // A new touch catches a gliding pointer at once.
+                glide?.cancel()
+                glide = null
                 if (first.type == PointerType.Mouse) return@awaitEachGesture
                 first.consume()
+                val velocity = VelocityTracker()
+                velocity.addPosition(first.uptimeMillis, first.position)
                 var lastPosition = first.position
                 var maxPointers = 1
                 var moved = false
@@ -362,6 +379,7 @@ fun Modifier.sunshineGestures(
                                     absolute(change.position, followPointer = true)
                                 }
                             }
+                            velocity.addPosition(change.uptimeMillis, change.position)
                             lastPosition = change.position
                         }
                         event.changes.forEach { it.consume() }
@@ -381,8 +399,22 @@ fun Modifier.sunshineGestures(
                             emit(SunshineGestureEvent.Button(button, false))
                         }
                     }
-                    // Lifting the finger stops the pointer where it is, as on Chrome Remote
-                    // Desktop: no glide carries it on after the finger has left.
+                    // A flick carries the pointer on a little, as on Chrome Remote Desktop: only
+                    // past a clear speed, fading out within a few frames. A slow lift stops dead.
+                    if (!cancelled && moved && !held && !multiStarted && mode == SunshinePointerMode.Trackpad) {
+                        val measured = velocity.calculateVelocity()
+                        var step = Offset(measured.x, measured.y) * (GLIDE_FRAME_MILLIS / 1000f)
+                        if (Offset(measured.x, measured.y).getDistance() >= GLIDE_MIN_SPEED) {
+                            glide = glideScope.launch {
+                                repeat(GLIDE_MAX_FRAMES) {
+                                    delay(GLIDE_FRAME_MILLIS)
+                                    step *= GLIDE_DECAY
+                                    if (step.getDistance() < 0.5f) return@launch
+                                    trackpadDelta(step)
+                                }
+                            }
+                        }
+                    }
                 } finally {
                     if (held) emit(SunshineGestureEvent.Button(0, false))
                 }

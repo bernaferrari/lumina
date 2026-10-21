@@ -62,10 +62,11 @@ actual fun GpuVideoSurface(
             }
         },
         update = { view ->
-            view.scaleX = viewportZoom
-            view.scaleY = viewportZoom
-            view.translationX = viewportPanX
-            view.translationY = viewportPanY
+            // The zoom is the parent's graphics layer, which the cursor and every overlay share,
+            // and a SurfaceView follows its ancestors' transforms. Scaling the view as well zoomed
+            // the picture twice (zoom²) while the pointer drawn over it zoomed once, so the two
+            // drifted apart and the picture outran the fingers. [viewportZoom] and the pans stay
+            // in the signature for platforms whose native views ignore Compose layers (iOS).
             // Resize the surface only when the decoder-visible video size
             // actually changed (mirrors SunshineVideoSurface): a resize
             // recreates the surface, and every recreation forces the decoder

@@ -40,7 +40,13 @@ internal fun Modifier.remoteCursorPresentation(
     frameWidth: Int,
     frameHeight: Int,
     inputEnabled: Boolean,
+    /**
+     * Trackpad on a touch screen: where this device has put the pointer. It is drawn there at
+     * once, and the computer's own position takes over again when the trackpad is idle.
+     */
+    pinnedPosition: androidx.compose.ui.geometry.Offset? = null,
 ): Modifier = composed {
+    val pinned by rememberUpdatedState(pinnedPosition)
     val cursorState = remember(flow) { mutableStateOf<RemoteCursor?>(null) }
     LaunchedEffect(flow) { flow.collect { cursorState.value = it } }
     // Position changes invalidate drawing only, never the native cursor cache or composition.
@@ -87,7 +93,7 @@ internal fun Modifier.remoteCursorPresentation(
                     // Drawn inside the zoomed picture at its desktop size, so the pointer zooms
                     // with everything else and sits exactly where the computer has it.
                     val pointerScale = scale / bufferScale
-                    val at = androidx.compose.ui.geometry.Offset(cursor.x, cursor.y)
+                    val at = pinned ?: androidx.compose.ui.geometry.Offset(cursor.x, cursor.y)
                     val left = (size.width - frameWidth * scale) / 2f
                     val top = (size.height - frameHeight * scale) / 2f
                     // Host cursor remains visible to touch, watch-only and other viewers.

@@ -327,7 +327,45 @@ internal class SessionInputController(
                     current.display.displays,
                     current.display.selectedDisplayIndex,
                 )
+        // The docked trackpad moves the same one pointer, and like Chrome Remote Desktop the
+        // picture draws it (and the zoomed camera centres on it) where the finger just put it,
+        // at the touch screen's rate, before the move has even left. Waiting for the computer's
+        // report drew it a round trip late at video rate: a trail of ghost pointers.
+        predictLocalPointer(events, reference)
         return literalInputDispatcher.dispatch(events, reference)
+    }
+
+    private fun predictLocalPointer(events: List<SunshineInputEvent>, reference: LiteralInputReferenceSize) {
+        if (reference.width <= 1 || reference.height <= 1) return
+        var moved = false
+        // A new stroke starts from where the computer really has its pointer, so a move that
+        // never arrived (or the computer's own mouse) can't leave the two apart for good.
+        if (pointerController.idle()) {
+            channels.remoteCursor.value?.takeIf { it.visible && it.x in 0f..1f && it.y in 0f..1f }?.let { real ->
+                literalInputDispatcher.followRealPointer(real.x, real.y)
+                pointerController.move(real.x, real.y)
+            }
+        }
+        // Mid-stroke, from the last prediction, not the dispatcher's cursor: moves still queued
+        // behind an earlier delivery haven't reached it yet.
+        var x = pointerController.position.value.x
+        var y = pointerController.position.value.y
+        for (event in events) {
+            when (event) {
+                is SunshineInputEvent.MoveAbsolute -> {
+                    x = event.x
+                    y = event.y
+                    moved = true
+                }
+                is SunshineInputEvent.MoveRelative -> {
+                    x += event.dx / (reference.width - 1)
+                    y += event.dy / (reference.height - 1)
+                    moved = true
+                }
+                else -> Unit
+            }
+        }
+        if (moved) pointerController.moveLocally(x.coerceIn(0f, 1f), y.coerceIn(0f, 1f))
     }
 
     private suspend fun SessionSyntax.sendVideoPointerBatch(x: Float, y: Float, edges: List<SunshineInputEvent> = emptyList()) {
