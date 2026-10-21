@@ -72,21 +72,4 @@ class SunshineGestureLayerTest {
         )
         assertEquals(-500f, bounded.pan.x, 0.001f)
     }
-
-    @Test fun inertiaDecaysAndIsBounded() {
-        val initial = Offset(2400f, 0f)
-        val config = TrackpadInertiaConfig(maxDurationMillis = 300L)
-        val start = TrackpadInertia.velocityAt(initial, 0L, config)
-        val end = TrackpadInertia.velocityAt(initial, 300L, config)
-        val travel = TrackpadInertia.displacement(initial, 300L, config)
-        assertTrue(start.x <= config.maxSpeed)
-        assertTrue(end.x < start.x)
-        assertTrue(travel.x > 0f && travel.x < 3000f)
-        assertEquals(travel, TrackpadInertia.displacement(initial, 9999L, config))
-    }
-
-    @Test fun inertiaThresholdCanBeConfigured() {
-        val config = TrackpadInertiaConfig(minVelocity = 100f)
-        assertTrue(TrackpadInertia.velocityAt(Offset(80f, 0f), 300L, config).x < config.minVelocity)
-    }
 }

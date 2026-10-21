@@ -36,7 +36,7 @@ import org.jetbrains.compose.resources.stringResource
 
 /**
  * A laptop trackpad under the picture: drag to move, tap to click, two fingers to scroll or
- * right-click, three to switch workspace, with inertia. Docked below the picture, which
+ * right-click, three to switch workspace. Docked below the picture, which
  * makes room for it. Moving and resizing windows is done by picking them up in the picture,
  * where you can see what moves and where it lands.
  */

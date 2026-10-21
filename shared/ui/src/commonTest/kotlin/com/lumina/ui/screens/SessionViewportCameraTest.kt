@@ -17,21 +17,16 @@ class SessionViewportCameraTest {
         assertEquals(Offset.Zero, clampPan(Offset(40f, -40f), 1f, size), "At 1x the picture cannot move")
     }
 
-    @Test fun cameraHoldsStillWhileTheCursorIsInTheMiddle() {
-        assertEquals(Offset.Zero, followPan(center, Offset.Zero, 2f, size))
-        assertEquals(Offset.Zero, followPan(Offset(560f, 330f), Offset.Zero, 2f, size))
-    }
-
-    @Test fun cameraFollowsTheCursorToTheEdgeAndKeepsItInView() {
-        val cursor = Offset(800f, 400f)
-        val pan = followPan(cursor, Offset.Zero, 2f, size)
-        val onScreen = screen(cursor, pan, 2f)
-        assertEquals(1000f * 0.82f, onScreen.x, 0.5f, "Cursor sits at the right margin, not off-screen")
-        assertEquals(600f * 0.82f, onScreen.y, 0.5f, "Cursor sits at the bottom margin")
+    @Test fun cameraKeepsTheCursorInTheMiddle() {
+        assertEquals(Offset.Zero, followPan(center, 2f, size))
+        val cursor = Offset(560f, 330f)
+        assertEquals(center, screen(cursor, followPan(cursor, 2f, size), 2f))
+        val farther = Offset(700f, 400f)
+        assertEquals(center, screen(farther, followPan(farther, 2f, size), 2f))
     }
 
     @Test fun cameraStopsAtThePictureEdgeEvenForACursorInTheCorner() {
-        val pan = followPan(Offset(1000f, 600f), Offset.Zero, 2f, size)
+        val pan = followPan(Offset(1000f, 600f), 2f, size)
         assertEquals(Offset(-500f, -300f), pan)
     }
 }

@@ -234,7 +234,11 @@ internal fun CompanionLiveRemote(
             } else {
                 false
             }
-        }.fillMaxSize().then(if (keyboard) Modifier.imePadding() else Modifier),
+        }.fillMaxSize().then(
+            // The session already sits above the navigation bar; the keyboard's height includes
+            // that bar, so counting it again left a band of empty space over the keyboard.
+            if (keyboard) Modifier.windowInsetsPadding(WindowInsets.ime.exclude(WindowInsets.navigationBars)) else Modifier,
+        ),
     ) {
         val compactDock = maxWidth < 500.dp
         val motionDuration = if (reducedMotionRequested()) 0 else 180

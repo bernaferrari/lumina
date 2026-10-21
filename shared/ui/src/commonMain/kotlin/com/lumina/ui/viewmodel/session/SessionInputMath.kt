@@ -26,15 +26,13 @@ object SessionInputMath {
     ): Pair<FramePoint, Pair<Float, Float>>? {
         if (frameWidth <= 0 || frameHeight <= 0) return null
         if (canvasWidth <= 0f || canvasHeight <= 0f) return null
+        if (deltaX == 0f && deltaY == 0f) return null
         val scale = minOf(canvasWidth / frameWidth, canvasHeight / frameHeight).coerceAtLeast(0.001f)
-        val deltaFrameX = (deltaX / scale).toInt()
-        val deltaFrameY = (deltaY / scale).toInt()
-        if (deltaFrameX == 0 && deltaFrameY == 0) return null
-        val currentX = (cursorX * frameWidth).toInt()
-        val currentY = (cursorY * frameHeight).toInt()
-        val newX = (currentX + deltaFrameX).coerceIn(0, frameWidth - 1)
-        val newY = (currentY + deltaFrameY).coerceIn(0, frameHeight - 1)
-        return FramePoint(newX, newY) to (newX.toFloat() / frameWidth to newY.toFloat() / frameHeight)
+        // The cursor keeps its fraction of a pixel (the normalized position is not rounded), so
+        // a slow drag adds up to smooth travel instead of being rounded away event by event.
+        val newX = (cursorX * frameWidth + deltaX / scale).coerceIn(0f, frameWidth - 1f)
+        val newY = (cursorY * frameHeight + deltaY / scale).coerceIn(0f, frameHeight - 1f)
+        return FramePoint(newX.toInt(), newY.toInt()) to (newX / frameWidth to newY / frameHeight)
     }
 
     /**

@@ -112,7 +112,7 @@ class SunshinePointerGestureTest {
         assertEquals(listOf<SunshineGestureEvent>(SunshineGestureEvent.Button(1, true), SunshineGestureEvent.Button(1, false)), events)
     }
 
-    @Test fun flickGlidesAfterLiftAndNewContactStopsIt() = withScene(SunshinePointerMode.Trackpad) { scene, events ->
+    @Test fun thePointerStopsWhenTheFingerLifts() = withScene(SunshinePointerMode.Trackpad) { scene, events ->
         scene.send(PointerEventType.Press, Offset(100f, 200f), 100)
         scene.send(PointerEventType.Move, Offset(130f, 200f), 116)
         scene.send(PointerEventType.Move, Offset(180f, 200f), 132)
@@ -121,13 +121,7 @@ class SunshinePointerGestureTest {
         val atLift = events.size
         Thread.sleep(50)
         scene.render(214_000_000)
-        assertTrue(events.size > atLift, "A flick should continue briefly after finger lift")
-        scene.send(PointerEventType.Press, Offset(250f, 200f), 220)
-        val atContact = events.size
-        Thread.sleep(50)
-        scene.render(270_000_000)
-        assertEquals(atContact, events.size, "New contact must cancel pointer inertia immediately")
-        scene.send(PointerEventType.Release, Offset(250f, 200f), 280)
+        assertEquals(atLift, events.size, "A flick must not carry the pointer on after the finger lifts")
     }
 
     @Test fun pinchInEitherModeZoomsWithoutSendingMouseInput() {

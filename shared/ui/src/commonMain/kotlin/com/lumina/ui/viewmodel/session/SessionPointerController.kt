@@ -25,7 +25,10 @@ class SessionPointerController {
             frameHeight = frame.height,
         ) ?: return null
         lastMoveMs = kotlin.time.Clock.System.now().toEpochMilliseconds()
+        val before = SessionInputMath.normalizedToFrame(current.value.x, current.value.y, frame.width, frame.height)
         move(normalized.first, normalized.second)
+        // Under a whole pixel the cursor still advances; there is just nothing new to send.
+        if (point == before) return null
         return com.lumina.engine.protocol.InputEvent.MouseMove(point.x, point.y, frame.width, frame.height)
     }
 

@@ -14,7 +14,6 @@ import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.scene.ComposeScenePointer
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
-import com.lumina.ui.platform.NoOpLuminaHaptics
 import com.lumina.ui.viewmodel.session.SessionViewportTransform
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlin.test.Test
@@ -39,7 +38,6 @@ class SessionViewportGesturesTest {
                 Modifier.fillMaxSize().luminaSpringViewportGestures(
                     enabled = true,
                     transform = owner,
-                    haptics = NoOpLuminaHaptics,
                     onViewportTransform = { zoom, panX, panY ->
                         SessionViewportTransform(zoom.coerceIn(1f, 4f), panX, panY).also {
                             owner.value = it
@@ -86,6 +84,9 @@ class SessionViewportGesturesTest {
             pointers(PointerEventType.Move, to.first, to.second, true)
         }
 
+        /** The two fingers already down move to [to]. */
+        fun moveTo(to: Pair<Offset, Offset>) = pointers(PointerEventType.Move, to.first, to.second, true)
+
         fun release(at: Pair<Offset, Offset>) = pointers(PointerEventType.Release, at.first, at.second, false)
 
         fun close() = scene.close()
@@ -117,11 +118,11 @@ class SessionViewportGesturesTest {
         assertTrue(h.writes.isEmpty(), "Nothing may push the previous zoom back after Fit: ${h.writes}")
 
         // A small pinch now scales from 1x, not from the 2x the gesture last saw.
-        h.pinchTo(Offset(150f, 200f) to Offset(250f, 200f), Offset(145f, 200f) to Offset(255f, 200f))
+        h.pinchTo(Offset(100f, 200f) to Offset(300f, 200f), Offset(90f, 200f) to Offset(310f, 200f))
         assertEquals(1.1f, h.owner.value.zoom, 0.02f, "The next pinch must start from the fitted picture")
-        h.release(Offset(145f, 200f) to Offset(255f, 200f))
+        h.release(Offset(90f, 200f) to Offset(310f, 200f))
         h.frames()
-        assertEquals(1f, h.owner.value.zoom, 0.01f, "A near miss settles back to fitting the screen")
+        assertEquals(1.1f, h.owner.value.zoom, 0.02f, "Lifting the fingers leaves the picture where they put it")
     }
 
     @Test
@@ -149,6 +150,34 @@ class SessionViewportGesturesTest {
         assertEquals(2f, h.owner.value.zoom, 0.05f)
         assertEquals(0f, h.owner.value.panX, 0.001f, "Pan limits must use the current resolution")
         h.release(Offset(50f, 200f) to Offset(250f, 200f))
+        h.frames()
+    }
+
+    @Test
+    fun restingFingersThatJitterDoNotZoom() = withHarness { h ->
+        // Two fingers land and wobble by a few pixels, under the touch slop.
+        val down = Offset(150f, 200f) to Offset(250f, 200f)
+        h.pinchTo(down, Offset(148f, 201f) to Offset(253f, 199f))
+        h.moveTo(Offset(151f, 199f) to Offset(249f, 202f))
+        assertEquals(SessionViewportTransform(), h.owner.value, "Jitter under the slop must not move the picture")
+        h.release(Offset(151f, 199f) to Offset(249f, 202f))
+        h.frames()
+    }
+
+    @Test
+    fun aTwoFingerPanHoldsTheZoom() = withHarness { h ->
+        h.owner.value = SessionViewportTransform(2f, 0f, 0f)
+        h.frames(2)
+        // The fingers travel together; their spread drifts a little, as real fingers do.
+        val down = Offset(150f, 200f) to Offset(250f, 200f)
+        h.pinchTo(down, Offset(130f, 200f) to Offset(230f, 200f))
+        h.moveTo(Offset(100f, 200f) to Offset(212f, 200f))
+        assertEquals(2f, h.owner.value.zoom, 0.001f, "A pan must not zoom on a small spread drift")
+        assertTrue(h.owner.value.panX < 0f, "The picture follows the fingers: ${h.owner.value}")
+        // A deliberate spread during the same gesture still zooms.
+        h.moveTo(Offset(60f, 200f) to Offset(260f, 200f))
+        assertTrue(h.owner.value.zoom > 2.5f, "A clear pinch zooms: ${h.owner.value}")
+        h.release(Offset(60f, 200f) to Offset(260f, 200f))
         h.frames()
     }
 }

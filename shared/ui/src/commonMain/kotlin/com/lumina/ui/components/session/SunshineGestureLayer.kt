@@ -10,14 +10,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlin.math.abs
-import kotlin.math.sqrt
 
 /** Input vocabulary deliberately independent of the Sunshine transport module. */
 sealed interface SunshineGestureEvent {
@@ -34,35 +29,6 @@ enum class SunshinePointerMode { Touch, Trackpad }
 
 data class SunshineViewportTransform(val zoom: Float = 1f, val pan: Offset = Offset.Zero)
 
-data class TrackpadInertiaConfig(
-    val decayPerFrame: Float = 0.82f,
-    val minVelocity: Float = 35f,
-    val maxSpeed: Float = 3000f,
-    val maxDurationMillis: Long = 300L,
-)
-
-/** Pure, bounded exponential decay used by the trackpad continuation. */
-object TrackpadInertia {
-    val Default = TrackpadInertiaConfig()
-
-    fun velocityAt(initial: Offset, elapsedMillis: Long, config: TrackpadInertiaConfig = Default): Offset {
-        if (!initial.x.isFinite() || !initial.y.isFinite()) return Offset.Zero
-        val frames = (elapsedMillis.coerceAtLeast(0L) / 16f)
-        val factor = config.decayPerFrame.coerceIn(0.01f, 0.999f).pow(frames)
-        val speed = sqrt(initial.x * initial.x + initial.y * initial.y)
-        val limited = if (speed > config.maxSpeed) config.maxSpeed / speed else 1f
-        return initial * (factor * limited)
-    }
-
-    fun displacement(initial: Offset, elapsedMillis: Long, config: TrackpadInertiaConfig = Default): Offset {
-        val frameCount = (elapsedMillis.coerceIn(0L, config.maxDurationMillis) / 16f)
-        val decay = config.decayPerFrame.coerceIn(0.01f, 0.999f)
-        val distance = (1f - decay.pow(frameCount)) / (1f - decay) * 16f / 1000f
-        return velocityAt(initial, 0L, config) * distance
-    }
-}
-
-private fun Float.pow(power: Float): Float = kotlin.math.exp(kotlin.math.ln(this) * power)
 
 /** Fit-center and transformed viewport calculations shared by the gesture layer and UI. */
 object SunshineViewportMath {
@@ -223,19 +189,12 @@ fun Modifier.sunshineGestures(
     val updateTransform by rememberUpdatedState(onTransform)
     sunshineMouseInput(displaySize, videoSize, transform, onInput).pointerInput(mode, displaySize, videoSize) {
         coroutineScope {
-            val animationScope = this
-            var inertia: Job? = null
             var trackedVideoPointer: Offset? = null
             awaitEachGesture {
                 if (currentTransform.zoom <= 1f) trackedVideoPointer = null
                 val first = awaitFirstDown()
-                // Cancel on contact, not when beginning to wait for the next gesture.
-                inertia?.cancel()
-                inertia = null
                 if (first.type == PointerType.Mouse) return@awaitEachGesture
                 first.consume()
-                val velocity = VelocityTracker()
-                velocity.addPosition(first.uptimeMillis, first.position)
                 var lastPosition = first.position
                 var maxPointers = 1
                 var moved = false
@@ -322,7 +281,6 @@ fun Modifier.sunshineGestures(
                         if (active.isEmpty()) {
                             event.changes.firstOrNull { it.id == first.id }?.let {
                                 lastPosition = it.position
-                                velocity.addPosition(it.uptimeMillis, it.position)
                             }
                             event.changes.forEach { it.consume() }
                             break
@@ -386,7 +344,6 @@ fun Modifier.sunshineGestures(
                             val change = active.first()
                             val delta = change.position - lastPosition
                             val total = change.position - first.position
-                            velocity.addPosition(change.uptimeMillis, change.position)
                             if (!moved && total.getDistance() > viewConfiguration.touchSlop) {
                                 moved = true
                                 if (mode == SunshinePointerMode.Touch && !held && absolute(first.position)) {
@@ -423,22 +380,9 @@ fun Modifier.sunshineGestures(
                             emit(SunshineGestureEvent.Button(button, true))
                             emit(SunshineGestureEvent.Button(button, false))
                         }
-                    } else if (!cancelled && moved && !held && !multiStarted && mode == SunshinePointerMode.Trackpad) {
-                        val measured = velocity.calculateVelocity()
-                        val initial = Offset(measured.x, measured.y)
-                        if (initial.getDistance() >= 220f) {
-                            inertia = animationScope.launch {
-                                var elapsed = 0L
-                                while (elapsed < TrackpadInertia.Default.maxDurationMillis) {
-                                    delay(16L)
-                                    val next = TrackpadInertia.velocityAt(initial, elapsed)
-                                    if (next.getDistance() < TrackpadInertia.Default.minVelocity) break
-                                    trackpadDelta(next * 0.016f)
-                                    elapsed += 16L
-                                }
-                            }
-                        }
                     }
+                    // Lifting the finger stops the pointer where it is, as on Chrome Remote
+                    // Desktop: no glide carries it on after the finger has left.
                 } finally {
                     if (held) emit(SunshineGestureEvent.Button(0, false))
                 }

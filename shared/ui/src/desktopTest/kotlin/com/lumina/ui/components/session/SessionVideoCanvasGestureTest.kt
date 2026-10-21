@@ -497,7 +497,6 @@ class SessionVideoCanvasGestureTest {
                     ).luminaSpringViewportGestures(
                         enabled = true,
                         transform = MutableStateFlow(SessionViewportTransform()),
-                        haptics = NoOpLuminaHaptics,
                         onViewportTransform = { _, _, _ -> },
                     ),
             )
@@ -540,7 +539,6 @@ class SessionVideoCanvasGestureTest {
                     ).luminaSpringViewportGestures(
                         enabled = true,
                         transform = owner,
-                        haptics = NoOpLuminaHaptics,
                         onViewportTransform = { zoom, panX, panY ->
                             owner.value = SessionViewportTransform(zoom, panX, panY)
                             transforms += Triple(zoom, panX, panY)

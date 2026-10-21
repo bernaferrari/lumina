@@ -150,6 +150,7 @@ internal fun RemoteDesktopCanvas(
     // surface metadata after a presentation surface has been attached.
     val gpuSurfaceActive = remember { derivedStateOf { usesGpuVideoSurface && frameState.value != null } }
     val transform by viewportTransform.collectAsState()
+    val realCursor by remoteCursorFlow.collectAsState()
     val viewportZoom = transform.zoom
     val viewportPanX = transform.panX
     val viewportPanY = transform.panY
@@ -203,7 +204,12 @@ internal fun RemoteDesktopCanvas(
                         haptics = viewportHaptics,
                         onPointerMove = onPointerMove,
                         onTrackpadTap = onTrackpadTap,
-                        onTrackpadDrag = onTrackpadDrag,
+                        // This trackpad sits outside the zoomed picture, so its moves are screen pixels:
+                        // divided by the zoom, the cursor keeps pace with the finger on screen.
+                        onTrackpadDrag = { dx, dy, w, h ->
+                            val zoom = viewportTransform.value.zoom.coerceAtLeast(1f)
+                            onTrackpadDrag(dx / zoom, dy / zoom, w, h)
+                        },
                         onRightClick = onRightClick,
                         onMouseScroll = onMouseScroll,
                     )
@@ -216,10 +222,13 @@ internal fun RemoteDesktopCanvas(
             .luminaSpringViewportGestures(
                 enabled = supportsPinchZoomViewport && remoteInputEnabled,
                 transform = viewportTransform,
-                haptics = viewportHaptics,
                 onViewportTransform = onViewportTransform,
-                // In trackpad mode the camera follows the remote cursor while zoomed.
-                follow = if (pointerMode == RemotePointerMode.TRACKPAD) Offset(trackpadCursorX, trackpadCursorY) else null,
+                // In trackpad mode the camera keeps the computer's own pointer centred while zoomed.
+                follow = if (pointerMode == RemotePointerMode.TRACKPAD) {
+                    realCursor?.takeIf { it.visible }?.let { Offset(it.x, it.y) } ?: Offset(trackpadCursorX, trackpadCursorY)
+                } else {
+                    null
+                },
                 frameWidth = frameSize.value?.first ?: 0,
                 frameHeight = frameSize.value?.second ?: 0,
             ),
