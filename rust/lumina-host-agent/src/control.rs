@@ -154,6 +154,9 @@ pub(crate) struct ControlSession {
     pub stream_config: Arc<StreamRuntimeConfig>,
     pub on_disconnect: DisconnectPowerAction,
     pub session_id: String,
+    /// The paired device this session authenticated as, if it proved one;
+    /// lets its own newer session take over a stale control lease.
+    pub device: Option<companion_lease::DeviceClaim>,
     pub audio_rx: broadcast::Receiver<EncodedAudioFrame>,
     /// `--max-session` / `--idle-timeout` clocks. Every injected input (and
     /// every input-lease companion mutation) refreshes the idle clock.
@@ -221,6 +224,7 @@ async fn run_control_loop_with_file_session<T: ControlTransport>(
         stream_config,
         on_disconnect,
         session_id,
+        device,
         audio_rx,
         limits,
         allow_power_actions,
@@ -239,7 +243,7 @@ async fn run_control_loop_with_file_session<T: ControlTransport>(
         // The guard is intentionally created before the first fallible send so a
         // disconnect/cancellation on any exit path releases only this session's
         // companion control lease.
-        let _lease_guard = companion_lease::SessionLeaseGuard::new(&session_id);
+        let _lease_guard = companion_lease::SessionLeaseGuard::new(&session_id, device);
         let lease_registry = companion_lease::global_registry();
 
         if permissions.view {

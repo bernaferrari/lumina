@@ -118,6 +118,9 @@ pub async fn stream_moq_control_only(
             stream_config,
             on_disconnect,
             session_id,
+            device: crate::session_media::companion_lease::DeviceClaim::for_device(
+                &admitted_grant.device_id,
+            ),
             audio_rx,
             limits,
             allow_power_actions,

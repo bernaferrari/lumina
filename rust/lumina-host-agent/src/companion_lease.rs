@@ -5,21 +5,68 @@
 //! viewer remains free to read snapshots and previews. The mutex protects the
 //! complete check-and-update operation so two control loops cannot acquire or
 //! renew the same lease concurrently.
+//!
+//! The one exception to "wait for the owner to leave" is the owner's own
+//! device reconnecting: a phone whose app was killed leaves its old session
+//! holding the lease until it times out, so a newer session authenticated as
+//! the same paired device takes the lease over at once (see [`DeviceClaim`]).
 
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 use lumina_core::companion::{
     CompanionLease, CompanionLeaseCommand, CompanionLeaseError, COMPANION_LEASE_MAX_TTL_MILLIS,
 };
-use parking_lot::Mutex;
+use parking_lot::{Mutex, MutexGuard};
+use tracing::info;
 
 const MAX_SESSION_ID_LENGTH: usize = 128;
+/// How long a same-device takeover waits for the stale session's input worker
+/// to release its held keys and buttons before it gives up as `Busy`.
+const TAKEOVER_CLEANUP_WAIT: Duration = Duration::from_millis(250);
+
+/// The paired device a session authenticated as, in admission order.
+///
+/// Only a session admitted *after* the owner, with the same individually
+/// paired device id, may take over that owner's lease, so a stale session can
+/// never take control back from its replacement. Shared credentials (the
+/// legacy password and anonymous mode) prove no single device and get none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DeviceClaim {
+    device_id: String,
+    admitted_seq: u64,
+}
+
+static NEXT_ADMITTED_SEQ: AtomicU64 = AtomicU64::new(1);
+
+impl DeviceClaim {
+    pub(crate) fn for_device(device_id: &str) -> Option<Self> {
+        if device_id.is_empty()
+            || device_id == crate::trust_store::LEGACY_DEVICE_ID
+            || device_id == "anonymous"
+        {
+            return None;
+        }
+        Some(Self {
+            device_id: device_id.to_owned(),
+            admitted_seq: NEXT_ADMITTED_SEQ.fetch_add(1, Ordering::Relaxed),
+        })
+    }
+
+    fn supersedes(&self, owner: &DeviceClaim) -> bool {
+        self.device_id == owner.device_id && self.admitted_seq > owner.admitted_seq
+    }
+}
 
 #[derive(Debug, Default)]
 struct LeaseState {
     active: Option<CompanionLease>,
     next_lease_id: u64,
     input_cleanups: Vec<crate::input_injection::InputCleanup>,
+    /// Live sessions' device claims, bound for the control loop's lifetime.
+    devices: HashMap<String, DeviceClaim>,
 }
 
 /// A process-local, bounded companion control lease registry.
@@ -35,6 +82,18 @@ pub(crate) enum AcquireOutcome {
 }
 
 impl CompanionLeaseRegistry {
+    /// Record which paired device `session_id` authenticated as.
+    pub(crate) fn bind_device(&self, session_id: &str, claim: DeviceClaim) {
+        self.state
+            .lock()
+            .devices
+            .insert(session_id.to_owned(), claim);
+    }
+
+    fn unbind_device(&self, session_id: &str) {
+        self.state.lock().devices.remove(session_id);
+    }
+
     pub(crate) fn acquire(
         &self,
         session_id: &str,
@@ -47,15 +106,31 @@ impl CompanionLeaseRegistry {
 
         let mut state = self.state.lock();
         expire_locked(&mut state, now_millis);
+        let mut takeover = false;
         if let Some(active) = state.active.as_ref() {
             if active.owner_session_id == session_id {
                 return Ok(AcquireOutcome::AlreadyOwned(active.clone()));
             }
-            return Err(CompanionLeaseError::Busy);
+            if !supersedes_owner(&state, session_id, &active.owner_session_id) {
+                return Err(CompanionLeaseError::Busy);
+            }
+            info!(
+                session = %session_id,
+                stale = %active.owner_session_id,
+                "control lease taken over by a newer session of the same device"
+            );
+            // Retiring closes the stale session's input queue; its worker
+            // then releases every held key/button before it reports done.
+            retire_locked(&mut state);
+            takeover = true;
         }
 
-        state.input_cleanups.retain(|cleanup| !cleanup.is_done());
-        if !state.input_cleanups.is_empty() {
+        if !wait_for_input_cleanups(&mut state, takeover) {
+            return Err(CompanionLeaseError::Busy);
+        }
+        // The wait unlocks the registry, so another session may have taken
+        // the lease meanwhile.
+        if state.active.is_some() {
             return Err(CompanionLeaseError::Busy);
         }
 
@@ -214,6 +289,33 @@ impl CompanionLeaseRegistry {
     }
 }
 
+fn supersedes_owner(state: &LeaseState, session_id: &str, owner_session_id: &str) -> bool {
+    match (
+        state.devices.get(session_id),
+        state.devices.get(owner_session_id),
+    ) {
+        (Some(requester), Some(owner)) => requester.supersedes(owner),
+        _ => false,
+    }
+}
+
+/// Whether every retired input worker has finished its native cleanup. Only a
+/// same-device takeover, which has just retired the stale worker itself,
+/// waits (briefly, with the registry unlocked); everything else fails fast.
+fn wait_for_input_cleanups(state: &mut MutexGuard<'_, LeaseState>, wait: bool) -> bool {
+    let deadline = Instant::now() + TAKEOVER_CLEANUP_WAIT;
+    loop {
+        state.input_cleanups.retain(|cleanup| !cleanup.is_done());
+        if state.input_cleanups.is_empty() {
+            return true;
+        }
+        if !wait || Instant::now() >= deadline {
+            return false;
+        }
+        MutexGuard::unlocked(state, || std::thread::sleep(Duration::from_millis(1)));
+    }
+}
+
 fn next_lease_id(state: &mut LeaseState) -> u64 {
     state.next_lease_id = state.next_lease_id.saturating_add(1).max(1);
     state.next_lease_id
@@ -284,12 +386,16 @@ pub(crate) fn global_registry() -> &'static CompanionLeaseRegistry {
 
 /// A control-loop guard which releases only its own session's lease on every
 /// exit path, including handshake/send failures and cancellation.
+/// It also binds the session's paired device for the loop's lifetime.
 pub(crate) struct SessionLeaseGuard {
     session_id: String,
 }
 
 impl SessionLeaseGuard {
-    pub(crate) fn new(session_id: &str) -> Self {
+    pub(crate) fn new(session_id: &str, device: Option<DeviceClaim>) -> Self {
+        if let Some(claim) = device {
+            global_registry().bind_device(session_id, claim);
+        }
         Self {
             session_id: session_id.to_owned(),
         }
@@ -298,7 +404,9 @@ impl SessionLeaseGuard {
 
 impl Drop for SessionLeaseGuard {
     fn drop(&mut self) {
-        let _ = global_registry().release_session(&self.session_id, crate::now_millis());
+        let registry = global_registry();
+        let _ = registry.release_session(&self.session_id, crate::now_millis());
+        registry.unbind_device(&self.session_id);
     }
 }
 
@@ -402,6 +510,88 @@ mod tests {
             .collect();
         assert_eq!(outcomes.iter().filter(|outcome| outcome.is_ok()).count(), 1);
         assert!(registry.active(2).is_some());
+    }
+
+    fn bound(registry: &CompanionLeaseRegistry, session_id: &str, device_id: &str) {
+        registry.bind_device(session_id, DeviceClaim::for_device(device_id).unwrap());
+    }
+
+    #[test]
+    fn same_device_reconnect_takes_over_its_stale_lease_at_once() {
+        let registry = CompanionLeaseRegistry::default();
+        bound(&registry, "stale", "phone");
+        registry.acquire("stale", 30_000, 100).unwrap();
+        // The app was killed; the stale session still holds the lease.
+        bound(&registry, "fresh", "phone");
+        assert!(matches!(
+            registry.acquire("fresh", 30_000, 200),
+            Ok(AcquireOutcome::Acquired(_))
+        ));
+        assert!(registry.can_mutate("fresh", 201));
+        assert!(!registry.can_mutate("stale", 201));
+        assert_eq!(
+            registry.renew("stale", 30_000, 202),
+            Err(CompanionLeaseError::NotOwner)
+        );
+        // The stale session's late teardown cannot clear its replacement.
+        assert!(!registry.release_session("stale", 203));
+        assert!(registry.can_mutate("fresh", 204));
+    }
+
+    #[test]
+    fn an_older_session_cannot_take_control_back_from_its_replacement() {
+        let registry = CompanionLeaseRegistry::default();
+        bound(&registry, "older", "phone");
+        bound(&registry, "newer", "phone");
+        registry.acquire("newer", 30_000, 100).unwrap();
+        assert_eq!(
+            registry.acquire("older", 30_000, 101),
+            Err(CompanionLeaseError::Busy)
+        );
+        assert!(registry.can_mutate("newer", 102));
+    }
+
+    #[test]
+    fn a_different_device_still_waits_for_the_owner() {
+        let registry = CompanionLeaseRegistry::default();
+        bound(&registry, "owner", "phone");
+        registry.acquire("owner", 30_000, 100).unwrap();
+        bound(&registry, "other", "laptop");
+        assert_eq!(
+            registry.acquire("other", 30_000, 101),
+            Err(CompanionLeaseError::Busy)
+        );
+        // A session without a proven device never takes over either.
+        assert_eq!(
+            registry.acquire("unbound", 30_000, 102),
+            Err(CompanionLeaseError::Busy)
+        );
+        assert!(registry.can_mutate("owner", 103));
+    }
+
+    #[test]
+    fn an_unbound_owner_is_never_taken_over() {
+        let registry = CompanionLeaseRegistry::default();
+        registry.acquire("owner", 30_000, 100).unwrap();
+        bound(&registry, "fresh", "phone");
+        assert_eq!(
+            registry.acquire("fresh", 30_000, 101),
+            Err(CompanionLeaseError::Busy)
+        );
+    }
+
+    #[test]
+    fn shared_credentials_prove_no_single_device() {
+        assert!(DeviceClaim::for_device(crate::trust_store::LEGACY_DEVICE_ID).is_none());
+        assert!(DeviceClaim::for_device("anonymous").is_none());
+        assert!(DeviceClaim::for_device("").is_none());
+        let first = DeviceClaim::for_device("phone").unwrap();
+        let second = DeviceClaim::for_device("phone").unwrap();
+        assert!(second.supersedes(&first));
+        assert!(!first.supersedes(&second));
+        assert!(!DeviceClaim::for_device("laptop")
+            .unwrap()
+            .supersedes(&first));
     }
 
     #[test]

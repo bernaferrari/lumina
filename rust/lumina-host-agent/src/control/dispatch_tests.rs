@@ -436,3 +436,86 @@ async fn slow_directory_listing_never_stalls_the_dispatcher() {
     }
     host.abort();
 }
+
+/// Replies until the companion response for `request_id`, skipping the
+/// display list and other unsolicited messages.
+async fn companion_reply(peer: &mut MemoryPeer, request_id: &str) -> CompanionResponse {
+    loop {
+        let message = peer.recv().await;
+        if message.kind == MSG_COMPANION_RESPONSE {
+            let response = message.parse_companion_response().unwrap();
+            if response.request_id == request_id {
+                return response;
+            }
+        }
+    }
+}
+
+fn device_session(session_id: &str, device_id: &str) -> ControlSession {
+    ControlSession {
+        device: companion_lease::DeviceClaim::for_device(device_id),
+        ..scripted_session(session_id, SessionLimits::unlimited())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reconnecting_device_takes_control_from_its_stale_session() {
+    let _serial = LIVE_TEST_LOCK.lock().await;
+    let pid = std::process::id();
+    let stale_id = format!("takeover-stale-{pid}");
+    let fresh_id = format!("takeover-fresh-{pid}");
+    let other_id = format!("takeover-other-{pid}");
+    let registry = companion_lease::global_registry();
+
+    // The phone's first session holds control, then its app is killed
+    // without releasing: the session stays open until it times out.
+    let (transport, mut stale) = memory::pair();
+    let stale_host = tokio::spawn(run_control_loop(
+        transport,
+        device_session(&stale_id, "phone"),
+    ));
+    stale
+        .send(lease_request(COMPANION_LEASE_ACQUIRE_ACTION, "stale"))
+        .await;
+    assert_eq!(companion_reply(&mut stale, "stale").await.error, None);
+
+    // A different paired device is still told to wait.
+    let (transport, mut other) = memory::pair();
+    let other_host = tokio::spawn(run_control_loop(
+        transport,
+        device_session(&other_id, "laptop"),
+    ));
+    other
+        .send(lease_request(COMPANION_LEASE_ACQUIRE_ACTION, "other"))
+        .await;
+    assert_eq!(
+        companion_reply(&mut other, "other").await.error.as_deref(),
+        Some("companion control lease is held by another viewer")
+    );
+
+    // The same phone reopening the app gets control on its first request.
+    let (transport, mut fresh) = memory::pair();
+    let fresh_host = tokio::spawn(run_control_loop(
+        transport,
+        device_session(&fresh_id, "phone"),
+    ));
+    fresh
+        .send(lease_request(COMPANION_LEASE_ACQUIRE_ACTION, "fresh"))
+        .await;
+    assert_eq!(companion_reply(&mut fresh, "fresh").await.error, None);
+    assert!(registry.can_mutate(&fresh_id, now_millis()));
+    assert!(!registry.can_mutate(&stale_id, now_millis()));
+
+    // The stale session going away later leaves the new owner in control.
+    stale_host.abort();
+    let _ = stale_host.await;
+    assert!(registry.can_mutate(&fresh_id, now_millis()));
+
+    fresh
+        .send(lease_request(COMPANION_LEASE_RELEASE_ACTION, "release"))
+        .await;
+    companion_reply(&mut fresh, "release").await;
+    drop((fresh, other));
+    let _ = fresh_host.await;
+    let _ = other_host.await;
+}

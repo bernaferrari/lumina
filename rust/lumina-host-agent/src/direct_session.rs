@@ -197,6 +197,9 @@ pub(crate) async fn stream_to_client(session: DirectSession) -> lumina_core::err
     };
 
     drop(admission);
+    let device = crate::session_media::companion_lease::DeviceClaim::for_device(
+        &admitted.admitted_grant.device_id,
+    );
     let _viewer_slot = acquire_viewer_slot(viewer_slots, &connection)?;
     let (tunnel_grant, _trust_supervisor) = supervise_trust(
         &live_trust,
@@ -221,6 +224,7 @@ pub(crate) async fn stream_to_client(session: DirectSession) -> lumina_core::err
         stream_config: media.stream_config.clone(),
         on_disconnect: session.on_disconnect,
         session_id: session_id.clone(),
+        device,
         audio_rx,
         limits,
         allow_power_actions: session.allow_power_actions,

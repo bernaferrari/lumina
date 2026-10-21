@@ -268,3 +268,103 @@ fn registration_closes_startup_retirement_gap_before_first_injection() {
     }
     drop(old);
 }
+
+fn takeover_fixture(
+    gate: Arc<CleanupGate>,
+) -> (
+    CompanionLeaseRegistry,
+    NativeOwner,
+    Arc<Mutex<HashSet<Hold>>>,
+    Receiver<Observed>,
+) {
+    use crate::session_media::companion_lease::DeviceClaim;
+    let registry = CompanionLeaseRegistry::default();
+    registry.bind_device("stale-phone", DeviceClaim::for_device("phone").unwrap());
+    registry.acquire("stale-phone", 30_000, 100).unwrap();
+    let os = Arc::new(Mutex::new(HashSet::new()));
+    let (events, observed) = channel();
+    let backend_os = os.clone();
+    let stale = NativeOwner::start_with_result_registered(
+        4,
+        move || {
+            Ok(SharedOsBackend {
+                owner: "stale-phone",
+                os: backend_os,
+                held: HashSet::new(),
+                gate,
+                observed: events,
+            })
+        },
+        |backend, command| {
+            backend.dispatch(command);
+            Ok(())
+        },
+        |cleanup| {
+            registry
+                .register_input_cleanup("stale-phone", cleanup, 100)
+                .map_err(|_| InputStatus::BackendUnavailable)
+        },
+    )
+    .unwrap();
+    stale.send(InputCommand::Key(17, true)).unwrap();
+    assert_eq!(
+        next(&observed),
+        Observed::Press("stale-phone", Hold::Key(17))
+    );
+    registry.bind_device("fresh-phone", DeviceClaim::for_device("phone").unwrap());
+    (registry, stale, os, observed)
+}
+
+#[test]
+fn same_device_takeover_waits_for_the_stale_workers_key_release() {
+    let gate = Arc::new(CleanupGate::default());
+    let _unblock = ReleaseOnExit(gate.clone());
+    let (registry, stale, os, observed) = takeover_fixture(gate.clone());
+    let opener = std::thread::spawn({
+        let gate = gate.clone();
+        move || {
+            std::thread::sleep(Duration::from_millis(20));
+            gate.open();
+        }
+    });
+    // No retry needed: the takeover retires the stale worker and waits for it.
+    registry.acquire("fresh-phone", 30_000, 200).unwrap();
+    opener.join().unwrap();
+    assert_eq!(next(&observed), Observed::CleanupStarted("stale-phone"));
+    assert_eq!(next(&observed), Observed::CleanupFinished("stale-phone"));
+    assert!(
+        os.lock().unwrap().is_empty(),
+        "the stale session's held key is released before the new owner gets control"
+    );
+    assert!(stale.send(InputCommand::Key(17, true)).is_err());
+    assert!(registry.can_mutate("fresh-phone", 201));
+    assert!(!registry.can_mutate("stale-phone", 201));
+}
+
+#[test]
+fn same_device_takeover_fails_closed_while_stale_cleanup_is_stuck() {
+    let gate = Arc::new(CleanupGate::default());
+    let _unblock = ReleaseOnExit(gate.clone());
+    let (registry, _stale, os, observed) = takeover_fixture(gate.clone());
+    assert_eq!(
+        registry.acquire("fresh-phone", 30_000, 200),
+        Err(CompanionLeaseError::Busy),
+        "never two injectors: a stuck native release keeps admission closed"
+    );
+    assert_eq!(next(&observed), Observed::CleanupStarted("stale-phone"));
+    assert!(os.lock().unwrap().contains(&Hold::Key(17)));
+    // The stale lease is already retired, so the next attempt after cleanup wins.
+    assert!(!registry.can_mutate("stale-phone", 201));
+    gate.open();
+    assert_eq!(next(&observed), Observed::CleanupFinished("stale-phone"));
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    loop {
+        match registry.acquire("fresh-phone", 30_000, 202) {
+            Ok(_) => break,
+            Err(CompanionLeaseError::Busy) if std::time::Instant::now() < deadline => {
+                std::thread::yield_now()
+            }
+            other => panic!("finished cleanup must admit the replacement: {other:?}"),
+        }
+    }
+}

@@ -733,6 +733,7 @@ async fn run_viewer_session(pending: PendingSession, viewer: RelayViewer) -> Vie
         Err(outcome) => return outcome,
     };
     let _ = signals.send((session_id.clone(), ViewerSignal::Handshaked));
+    let device = crate::session_media::companion_lease::DeviceClaim::for_device(&grant.device_id);
     let _trust_guard = RelayTrustGuard(tokio::spawn({
         let live_trust = live_trust.clone();
         let connection = connection.clone();
@@ -771,6 +772,7 @@ async fn run_viewer_session(pending: PendingSession, viewer: RelayViewer) -> Vie
             stream_config: stream_config.clone(),
             audio_rx: audio_tx.subscribe(),
             session_id: session_id.clone(),
+            device,
             permissions,
             host_policy,
             limits,

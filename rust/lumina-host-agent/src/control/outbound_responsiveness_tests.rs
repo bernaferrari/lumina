@@ -288,6 +288,7 @@ pub(super) fn test_session(
         stream_config,
         on_disconnect: DisconnectPowerAction::None,
         session_id: session_id.into(),
+        device: None,
         audio_rx,
         limits: SessionLimits::unlimited(),
         allow_power_actions: false,
@@ -574,7 +575,7 @@ async fn queued_private_content_is_stripped_after_authenticated_consent_revocati
     let (_server, _endpoint, connection, mut peer, _host_connection, mut host_control) =
         connected_peer().await;
     let session_id = "queued-content-fixture";
-    let _lease = companion_lease::SessionLeaseGuard::new(session_id);
+    let _lease = companion_lease::SessionLeaseGuard::new(session_id, None);
     let registry = companion_lease::global_registry();
     let (media, _media_rx) = tokio::sync::watch::channel(false);
     let mut replay = crate::companion_replay::CompanionReplayCache::new(session_id);
