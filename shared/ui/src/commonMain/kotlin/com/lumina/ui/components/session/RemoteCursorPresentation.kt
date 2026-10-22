@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -45,8 +46,11 @@ internal fun Modifier.remoteCursorPresentation(
      * once, and the computer's own position takes over again when the trackpad is idle.
      */
     pinnedPosition: androidx.compose.ui.geometry.Offset? = null,
+    /** The picture's zoom, which the pointer is drawn inside of; see [MIN_POINTER_HEIGHT]. */
+    zoom: Float = 1f,
 ): Modifier = composed {
     val pinned by rememberUpdatedState(pinnedPosition)
+    val currentZoom by rememberUpdatedState(zoom.coerceAtLeast(1f))
     val cursorState = remember(flow) { mutableStateOf<RemoteCursor?>(null) }
     LaunchedEffect(flow) { flow.collect { cursorState.value = it } }
     // Position changes invalidate drawing only, never the native cursor cache or composition.
@@ -91,8 +95,11 @@ internal fun Modifier.remoteCursorPresentation(
                     val bufferScale = cursorBufferScale(cursor.shape.height)
                     val scale = min(size.width / frameWidth, size.height / frameHeight)
                     // Drawn inside the zoomed picture at its desktop size, so the pointer zooms
-                    // with everything else and sits exactly where the computer has it.
-                    val pointerScale = scale / bufferScale
+                    // with everything else, but never smaller on screen than a pointer you can
+                    // find at a glance: a whole desktop on a phone shrinks it to a few pixels.
+                    val desktopHeight = (cursor.shape.height / bufferScale).coerceAtLeast(1f)
+                    val readable = MIN_POINTER_HEIGHT.toPx() / (desktopHeight * currentZoom)
+                    val pointerScale = maxOf(scale, readable) / bufferScale
                     val at = pinned ?: androidx.compose.ui.geometry.Offset(cursor.x, cursor.y)
                     val left = (size.width - frameWidth * scale) / 2f
                     val top = (size.height - frameHeight * scale) / 2f
@@ -116,6 +123,9 @@ internal fun Modifier.remoteCursorPresentation(
 }
 
 /** How many buffer pixels make one desktop pixel of pointer: 1 up to 32px, then whole steps. */
+/** The smallest a remote pointer is drawn on screen, however small the picture. */
+internal val MIN_POINTER_HEIGHT = 14.dp
+
 internal fun cursorBufferScale(height: Int): Float = if (height <= 32) 1f else kotlin.math.ceil(height / 32f)
 
 internal fun cursorInsideImage(x: Float, y: Float, width: Int, height: Int, frameWidth: Int, frameHeight: Int): Boolean {

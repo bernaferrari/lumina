@@ -335,17 +335,22 @@ internal class SessionInputController(
         return literalInputDispatcher.dispatch(events, reference)
     }
 
+    /**
+     * A new stroke (on either trackpad) starts from where the computer really has its pointer,
+     * so a move that never arrived, or the computer's own mouse, can't leave the two apart.
+     */
+    private fun anchorStrokeToRealPointer() {
+        if (!pointerController.idle()) return
+        channels.remoteCursor.value?.takeIf { it.visible && it.x in 0f..1f && it.y in 0f..1f }?.let { real ->
+            literalInputDispatcher.followRealPointer(real.x, real.y)
+            pointerController.move(real.x, real.y)
+        }
+    }
+
     private fun predictLocalPointer(events: List<SunshineInputEvent>, reference: LiteralInputReferenceSize) {
         if (reference.width <= 1 || reference.height <= 1) return
         var moved = false
-        // A new stroke starts from where the computer really has its pointer, so a move that
-        // never arrived (or the computer's own mouse) can't leave the two apart for good.
-        if (pointerController.idle()) {
-            channels.remoteCursor.value?.takeIf { it.visible && it.x in 0f..1f && it.y in 0f..1f }?.let { real ->
-                literalInputDispatcher.followRealPointer(real.x, real.y)
-                pointerController.move(real.x, real.y)
-            }
-        }
+        anchorStrokeToRealPointer()
         // Mid-stroke, from the last prediction, not the dispatcher's cursor: moves still queued
         // behind an earlier delivery haven't reached it yet.
         var x = pointerController.position.value.x
@@ -404,6 +409,7 @@ internal class SessionInputController(
             return@intent
         }
         val frame = channels.currentFrame ?: return@intent
+        anchorStrokeToRealPointer()
         val event = pointerController.drag(deltaX, deltaY, canvasWidth, canvasHeight, frame) ?: return@intent
         sessionInput.sendEvent(runtime.engine, event, state.input.permissions)
     }

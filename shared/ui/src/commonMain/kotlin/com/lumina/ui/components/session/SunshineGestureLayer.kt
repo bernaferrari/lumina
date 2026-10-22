@@ -14,7 +14,6 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -33,11 +32,8 @@ enum class SunshinePointerMode { Touch, Trackpad }
 
 data class SunshineViewportTransform(val zoom: Float = 1f, val pan: Offset = Offset.Zero)
 
-/** A trackpad flick's glide: from this speed (px/s), losing this share per frame, briefly. */
-private const val GLIDE_MIN_SPEED = 500f
-private const val GLIDE_DECAY = 0.72f
-private const val GLIDE_MAX_FRAMES = 10
-private const val GLIDE_FRAME_MILLIS = 16L
+/** Screen pixels of two-finger travel per wheel tick. */
+private const val SCROLL_PIXELS_PER_TICK = 48f
 
 
 /** Fit-center and transformed viewport calculations shared by the gesture layer and UI. */
@@ -228,7 +224,8 @@ fun Modifier.sunshineGestures(
                 var swipe = Offset.Zero
                 var lastTime = first.uptimeMillis
                 var localTransform = currentTransform
-                val gain = (videoSize.width / displaySize.width.coerceAtLeast(1f)).coerceIn(0.6f, 2f) / localTransform.zoom
+                val motion = TrackpadMotion(density).also { it.reset(first.uptimeMillis) }
+                val scrollVelocity = VelocityTracker()
                 fun followCamera(point: Offset) {
                     val followed = SunshineViewportMath.followPointer(displaySize, videoSize, localTransform, point)
                     if (followed != localTransform) {
@@ -242,13 +239,13 @@ fun Modifier.sunshineGestures(
                     emit(SunshineGestureEvent.MoveAbsolute(position.x, position.y))
                     return true
                 }
-                fun relative(delta: Offset) {
-                    emit(SunshineGestureEvent.MoveRelative(delta.x * gain, delta.y * gain))
-                }
-                fun trackpadDelta(delta: Offset) {
+                fun trackpadDelta(finger: Offset, uptimeMillis: Long) {
+                    // Accelerated desktop pixels; zoomed in, finer still, so the pointer keeps
+                    // pace with the magnified picture.
+                    val delta = motion.pointer(finger, uptimeMillis) / localTransform.zoom.coerceAtLeast(1f)
                     if (localTransform.zoom <= 1f) {
                         trackedVideoPointer = null
-                        relative(delta)
+                        emit(SunshineGestureEvent.MoveRelative(delta.x, delta.y))
                         return
                     }
                     val current = trackedVideoPointer ?: SunshineViewportMath.mapToNormalized(
@@ -259,8 +256,8 @@ fun Modifier.sunshineGestures(
                     )?.let { Offset(it.x * videoSize.width, it.y * videoSize.height) }
                         ?: Offset(videoSize.width / 2f, videoSize.height / 2f)
                     val next = Offset(
-                        (current.x + delta.x * gain).coerceIn(0f, videoSize.width),
-                        (current.y + delta.y * gain).coerceIn(0f, videoSize.height),
+                        (current.x + delta.x).coerceIn(0f, videoSize.width),
+                        (current.y + delta.y).coerceIn(0f, videoSize.height),
                     )
                     trackedVideoPointer = next
                     val followed = SunshineViewportMath.followVideoPointer(displaySize, videoSize, localTransform, next)
@@ -353,7 +350,8 @@ fun Modifier.sunshineGestures(
                             } else if (multiAction == 1) {
                                 val delta = centroid - previousCentroid
                                 // Wheel ticks, not screen pixels. Native input retains sub-tick precision.
-                                emit(SunshineGestureEvent.Scroll(delta.x / 48f, -delta.y / 48f))
+                                emit(SunshineGestureEvent.Scroll(delta.x / SCROLL_PIXELS_PER_TICK, -delta.y / SCROLL_PIXELS_PER_TICK))
+                                scrollVelocity.addPosition(lastTime, centroid)
                             }
                             previousCentroid = centroid
                             previousRadius = radius
@@ -368,13 +366,13 @@ fun Modifier.sunshineGestures(
                                     held = true
                                 }
                                 if (mode == SunshinePointerMode.Trackpad) {
-                                    trackpadDelta(total)
+                                    trackpadDelta(total, change.uptimeMillis)
                                 } else if (held) {
                                     absolute(change.position, followPointer = true)
                                 }
                             } else if (moved || held) {
                                 if (mode == SunshinePointerMode.Trackpad) {
-                                    trackpadDelta(delta)
+                                    trackpadDelta(delta, change.uptimeMillis)
                                 } else if (held) {
                                     absolute(change.position, followPointer = true)
                                 }
@@ -403,15 +401,16 @@ fun Modifier.sunshineGestures(
                     // past a clear speed, fading out within a few frames. A slow lift stops dead.
                     if (!cancelled && moved && !held && !multiStarted && mode == SunshinePointerMode.Trackpad) {
                         val measured = velocity.calculateVelocity()
-                        var step = Offset(measured.x, measured.y) * (GLIDE_FRAME_MILLIS / 1000f)
-                        if (Offset(measured.x, measured.y).getDistance() >= GLIDE_MIN_SPEED) {
-                            glide = glideScope.launch {
-                                repeat(GLIDE_MAX_FRAMES) {
-                                    delay(GLIDE_FRAME_MILLIS)
-                                    step *= GLIDE_DECAY
-                                    if (step.getDistance() < 0.5f) return@launch
-                                    trackpadDelta(step)
-                                }
+                        glide = glideScope.launch {
+                            TrackpadMotion.glide(Offset(measured.x, measured.y), lastTime) { step, at -> trackpadDelta(step, at) }
+                        }
+                    }
+                    // Two-finger scrolling coasts on after the fingers lift, like any phone list.
+                    if (!cancelled && multiAction == 1 && !threeFinger) {
+                        val measured = scrollVelocity.calculateVelocity()
+                        glide = glideScope.launch {
+                            TrackpadMotion.momentum(Offset(measured.x, measured.y), lastTime) { step, _ ->
+                                emit(SunshineGestureEvent.Scroll(step.x / SCROLL_PIXELS_PER_TICK, -step.y / SCROLL_PIXELS_PER_TICK))
                             }
                         }
                     }

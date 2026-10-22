@@ -76,6 +76,7 @@ internal fun VideoFrameCanvas(
                 } else {
                     null
                 },
+                zoom = viewportZoom,
             )
             // The native pointer arbiter must see one-finger movement before the
             // viewport transform detector consumes it as a pan. It cancels
@@ -126,8 +127,9 @@ internal fun VideoFrameCanvas(
             val cx = offsetX + trackpadCursorX * drawWidth
             val cy = offsetY + trackpadCursorY * drawHeight
             // Desktop-sized: a real pointer is about 23 desktop pixels tall, so the arrow
-            // scales with the picture rather than being a fixed size on the phone.
-            drawPointerArrow(Offset(cx, cy), pixelsPerDesktopPixel = drawWidth / frameWidth.coerceAtLeast(1))
+            // scales with the picture, but never smaller on screen than MIN_POINTER_HEIGHT.
+            val readable = MIN_POINTER_HEIGHT.toPx() / (POINTER_ARROW_DESKTOP_HEIGHT * viewportZoom.coerceAtLeast(1f))
+            drawPointerArrow(Offset(cx, cy), pixelsPerDesktopPixel = maxOf(drawWidth / frameWidth.coerceAtLeast(1), readable))
         }
         collaboratorCursorFlow.value.filter { it.active }.forEach { cursor ->
             val cx = offsetX + cursor.x * drawWidth
@@ -220,6 +222,9 @@ internal class DrawPhaseFrameCache(private val render: (VideoFrame) -> RenderedV
  * its real one): black with a white edge like most desktop cursors, sized like one, its tip
  * exactly on the point that a tap clicks.
  */
+/** Height of [drawPointerArrow] in desktop pixels. */
+private const val POINTER_ARROW_DESKTOP_HEIGHT = 23f
+
 internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawPointerArrow(tip: Offset, pixelsPerDesktopPixel: Float) {
     // The path is 20 units tall; 1.15 desktop pixels per unit makes a 23px pointer.
     val k = (1.15f * pixelsPerDesktopPixel).coerceAtLeast(0.45.dp.toPx())
