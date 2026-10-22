@@ -439,6 +439,7 @@ fun HomeScreen(
                         OmarchyHome(
                             onEnterId = { openAddComputer(address = true) },
                             discovering = state.isDiscovering,
+                            loading = !state.hostsLoaded || !state.machinesLoaded,
                             // The user's own order (hosts, then saved hosts by last seen):
                             // availability flaps change a row's status, never its position.
                             hosts = computers,

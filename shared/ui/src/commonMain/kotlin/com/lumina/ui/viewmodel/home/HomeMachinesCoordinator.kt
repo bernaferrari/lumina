@@ -61,11 +61,7 @@ class HomeMachinesCoordinator(
 
     /** VNC machines are the persisted session profiles that map to one. */
     suspend fun refreshVncMachines() {
-        val machines =
-            sessionRepository
-                .getProfiles()
-                .mapNotNull { it.toVncMachine() }
-                .sortedBy { it.name.lowercase() }
+        val machines = loadVncMachines()
         host.intent { reduce { state.copy(vncMachines = machines) } }
     }
 
@@ -73,4 +69,29 @@ class HomeMachinesCoordinator(
         val machines = rdpMachineStore.loadMachines()
         host.intent { reduce { state.copy(rdpMachines = machines) } }
     }
+
+    /**
+     * The first read at launch: both lists land in one update, together with the fact that
+     * they've been read, so Home never shows them half loaded or empty when they aren't.
+     */
+    suspend fun loadAllMachines() {
+        // An unreadable list still counts as read: Home shows what it has rather than nothing.
+        val vnc = readOrEmpty { loadVncMachines() }
+        val rdp = readOrEmpty { rdpMachineStore.loadMachines() }
+        host.intent { reduce { state.copy(vncMachines = vnc, rdpMachines = rdp, machinesLoaded = true) } }
+    }
+
+    private suspend fun <T> readOrEmpty(read: suspend () -> List<T>): List<T> = try {
+        read()
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        emptyList()
+    }
+
+    private suspend fun loadVncMachines() =
+        sessionRepository
+            .getProfiles()
+            .mapNotNull { it.toVncMachine() }
+            .sortedBy { it.name.lowercase() }
 }

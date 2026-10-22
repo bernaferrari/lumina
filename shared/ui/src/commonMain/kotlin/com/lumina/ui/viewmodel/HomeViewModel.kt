@@ -169,10 +169,7 @@ class HomeViewModel(
                 intent { postSideEffect(HomeSideEffect.ShowMessage(uiText(Res.string.msg_couldn_t_load_saved_connection_preferences))) }
             }
         }
-        scope.launch {
-            machines.refreshVncMachines()
-            machines.refreshRdpMachines()
-        }
+        scope.launch { machines.loadAllMachines() }
         scope.launch {
             hostRepository.observeHosts().collectLatest { hosts ->
                 intent {

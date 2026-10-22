@@ -201,6 +201,8 @@ internal fun OmarchyHome(
     discovering: Boolean = false,
     /** Where the list's Add lives once there are computers; the empty state always has its own. */
     addPlacement: HomeAddPlacement = HomeAddPlacement.Heading,
+    /** Saved computers are still being read: an empty list doesn't mean there are none. */
+    loading: Boolean = false,
 ) {
     val isEmpty = hosts.isEmpty() && otherComputerCount == 0
     val gutter = if (desktopLayout) 40.dp else 16.dp
@@ -220,6 +222,9 @@ internal fun OmarchyHome(
         verticalArrangement = if (isEmpty) Arrangement.Center else Arrangement.Top,
         horizontalAlignment = if (isEmpty) Alignment.CenterHorizontally else Alignment.Start,
     ) {
+        // Nothing at all while saved computers load (a moment at launch): "No computers yet"
+        // flashing before the list would be false.
+        if (isEmpty && loading) return@LazyColumn
         if (isEmpty) {
             // While the first scan runs, say so: "No computers yet" would be wrong a second later.
             item(key = "empty") {

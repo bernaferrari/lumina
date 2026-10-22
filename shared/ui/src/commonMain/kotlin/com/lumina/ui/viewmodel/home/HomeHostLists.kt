@@ -14,5 +14,6 @@ internal fun HomeState.withDiscoveredHosts(entries: List<RemoteHost>): HomeState
         hosts = visible,
         nearbyHosts = hosts.filter { it.presence.discoverySighting == DiscoverySighting.MDNS },
         savedHosts = saved.sortedByDescending { it.lastSeen.orEmpty() },
+        hostsLoaded = true,
     )
 }

@@ -9,8 +9,9 @@ import kotlin.math.pow
  * and dragging over the picture), so they can't drift apart.
  *
  * - Pointer acceleration, as on macOS and Chrome Remote Desktop: a slow finger moves the
- *   pointer a little over a desktop pixel per dp, for hitting a close button; a fast one up to
- *   five and a half, for crossing the screen. Speed is smoothed so one jittery sample can't jump the gain.
+ *   pointer a little over a desktop pixel per dp, for hitting a close button; a hard, fast one
+ *   up to eight, for flinging it across the screen. The curve steepens late, so ordinary
+ *   movement keeps the feel it had and only a forceful flick reaches the top. Speed is smoothed so one jittery sample can't jump the gain.
  * - A flick glides briefly after the finger lifts; a slow lift stops dead.
  * - Two-finger scrolling carries on with momentum, like any phone list.
  */
@@ -46,7 +47,10 @@ internal class TrackpadMotion(
         /** Desktop pixels per dp of finger travel at [dpPerSecond]. */
         fun pointerGain(dpPerSecond: Float): Float {
             val t = ((dpPerSecond - SLOW_SPEED) / (FAST_SPEED - SLOW_SPEED)).coerceIn(0f, 1f)
-            return SLOW_GAIN + (FAST_GAIN - SLOW_GAIN) * t.pow(GAIN_CURVE)
+            val everyday = SLOW_GAIN + (FAST_GAIN - SLOW_GAIN) * t.pow(GAIN_CURVE)
+            // Past an ordinary fast move, a forceful flick keeps gaining, up to FORCEFUL_GAIN.
+            val force = ((dpPerSecond - FAST_SPEED) / (FORCEFUL_SPEED - FAST_SPEED)).coerceIn(0f, 1f)
+            return everyday + (FORCEFUL_GAIN - FAST_GAIN) * force
         }
 
         /**
@@ -85,6 +89,8 @@ internal class TrackpadMotion(
         private const val SLOW_GAIN = 1.2f
         private const val FAST_GAIN = 5.5f
         private const val GAIN_CURVE = 1.4f
+        private const val FORCEFUL_SPEED = 1400f
+        private const val FORCEFUL_GAIN = 8f
         private const val SPEED_SMOOTHING = 0.5f
 
         // In screen px/s: a clear flick, losing a share per frame, over within a few frames.

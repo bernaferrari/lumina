@@ -9,8 +9,9 @@ import kotlin.test.assertTrue
 class TrackpadMotionTest {
     @Test fun aSlowFingerIsPreciseAndAFastOneCrossesTheScreen() {
         assertEquals(1.2f, TrackpadMotion.pointerGain(10f), 0.001f)
-        assertEquals(5.5f, TrackpadMotion.pointerGain(5_000f), 0.001f)
-        val gains = listOf(40f, 150f, 300f, 600f, 800f).map(TrackpadMotion::pointerGain)
+        assertEquals(5.5f, TrackpadMotion.pointerGain(800f), 0.001f, "An ordinary fast move")
+        assertEquals(8f, TrackpadMotion.pointerGain(5_000f), 0.001f, "A forceful flick goes further still")
+        val gains = listOf(40f, 150f, 300f, 600f, 800f, 1100f, 1400f).map(TrackpadMotion::pointerGain)
         assertEquals(gains.sorted(), gains, "Faster never moves the pointer less")
     }
 

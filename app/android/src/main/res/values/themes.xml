@@ -3,7 +3,8 @@
     <style name="Theme.Lumina" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
-        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightStatusBar">@bool/launch_light_bars</item>
+        <item name="android:windowBackground">@color/launch_background</item>
     </style>
     <style name="Theme.Lumina.ReceivedExport" parent="Theme.Lumina">
         <item name="android:windowIsTranslucent">true</item>

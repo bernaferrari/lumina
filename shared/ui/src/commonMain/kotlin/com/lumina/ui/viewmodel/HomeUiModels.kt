@@ -107,6 +107,10 @@ data class HomeState(
     val addressBook: List<SavedHost> = emptyList(),
     val transportOverrides: Map<String, TransportPreference> = emptyMap(),
     val isDiscovering: Boolean = false,
+    /** Saved computers have been read from storage; until then, an empty list means "not yet". */
+    val hostsLoaded: Boolean = false,
+    /** Saved VNC and RDP computers have been read, as for [hostsLoaded]. */
+    val machinesLoaded: Boolean = false,
     val discoveryError: UiText? = null,
     val connectionStatus: ConnectionStatus = ConnectionStatus.DISCONNECTED,
     val connectionMode: ConnectionMode = ConnectionMode.IDLE,
