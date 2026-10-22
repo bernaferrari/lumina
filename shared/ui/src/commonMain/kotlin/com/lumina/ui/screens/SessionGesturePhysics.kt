@@ -7,6 +7,7 @@ import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateCentroidSize
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,6 +63,23 @@ internal fun followPan(point: Offset, zoom: Float, size: IntSize, frameWidth: In
 }
 
 /**
+ * The camera pan that keeps [follow] (a pointer normalized to the frame) in the middle of the
+ * [area] at [zoom], or null when there's nothing to follow. Shared by the drawing, which must
+ * place the picture in the same frame as the pointer, and the camera's owner.
+ */
+internal fun followCameraPan(follow: Offset, zoom: Float, area: IntSize, frameWidth: Int, frameHeight: Int): Offset? {
+    if (zoom <= MIN_ZOOM || area == IntSize.Zero || frameWidth <= 0 || frameHeight <= 0) return null
+    val scale = minOf(area.width / frameWidth.toFloat(), area.height / frameHeight.toFloat())
+    val drawWidth = frameWidth * scale
+    val drawHeight = frameHeight * scale
+    val point = Offset(
+        (area.width - drawWidth) / 2f + follow.x * drawWidth,
+        (area.height - drawHeight) / 2f + follow.y * drawHeight,
+    )
+    return followPan(point, zoom, area, frameWidth, frameHeight)
+}
+
+/**
  * Pinch-to-zoom viewport for touch clients, in the manner of Chrome Remote Desktop.
  *
  * - Only two or more fingers zoom and pan; one finger stays with the remote pointer.
@@ -85,13 +103,17 @@ fun Modifier.luminaSpringViewportGestures(
     follow: Offset? = null,
     frameWidth: Int = 0,
     frameHeight: Int = 0,
+    /** True while two fingers steer the camera; the drawing stops following the pointer then. */
+    pinchingState: MutableState<Boolean>? = null,
 ): Modifier = composed {
     val write by rememberUpdatedState(onViewportTransform)
     // The pointer coroutine outlives recomposition: read the picture's current
     // resolution, never the one it started with.
     val frame by rememberUpdatedState(IntSize(frameWidth, frameHeight))
     var size by remember { mutableStateOf(IntSize.Zero) }
-    var pinching by remember { mutableStateOf(false) }
+    val ownPinching = remember { mutableStateOf(false) }
+    val pinchingHolder: MutableState<Boolean> = pinchingState ?: ownPinching
+    var pinching by pinchingHolder
 
     fun zoom() = transform.value.zoom
     fun pan() = transform.value.let { Offset(it.panX, it.panY) }
@@ -106,20 +128,12 @@ fun Modifier.luminaSpringViewportGestures(
     }
 
     // Keep the cursor centred while zoomed, unless the fingers are steering the view. The
-    // camera moves with the cursor itself, never after it, as in Chrome Remote Desktop.
-    LaunchedEffect(enabled, transform, follow, size, frameWidth, frameHeight) {
-        if (!enabled || follow == null || size == IntSize.Zero || pinching) return@LaunchedEffect
-        if (frameWidth <= 0 || frameHeight <= 0) return@LaunchedEffect
+    // picture is drawn there in the same frame as the pointer (see [followCameraPan]); this
+    // records it with the camera's owner, so the next pinch starts from what is on screen.
+    LaunchedEffect(enabled, transform, follow, size, frameWidth, frameHeight, pinching) {
+        if (!enabled || follow == null || pinching) return@LaunchedEffect
         val zoom = zoom()
-        if (zoom <= MIN_ZOOM) return@LaunchedEffect
-        val scale = minOf(size.width / frameWidth.toFloat(), size.height / frameHeight.toFloat())
-        val drawWidth = frameWidth * scale
-        val drawHeight = frameHeight * scale
-        val point = Offset(
-            (size.width - drawWidth) / 2f + follow.x * drawWidth,
-            (size.height - drawHeight) / 2f + follow.y * drawHeight,
-        )
-        val target = followPan(point, zoom, size, frameWidth, frameHeight)
+        val target = followCameraPan(follow, zoom, size, frameWidth, frameHeight) ?: return@LaunchedEffect
         if (target != pan()) commit(zoom, target)
     }
 

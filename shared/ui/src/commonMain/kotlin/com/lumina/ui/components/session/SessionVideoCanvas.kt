@@ -56,6 +56,10 @@ import com.lumina.ui.render.VideoFrameRenderer
 import com.lumina.ui.res.*
 import com.lumina.ui.screens.connectingMessage
 import com.lumina.ui.screens.luminaSpringViewportGestures
+import androidx.compose.runtime.setValue
+import com.lumina.ui.screens.followCameraPan
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.layout.onSizeChanged
 import com.lumina.ui.theme.LocalLuminaExpressiveTokens
 import com.lumina.ui.viewmodel.SessionViewModel
 import com.lumina.ui.viewmodel.session.FittedViewportTransform
@@ -157,13 +161,31 @@ internal fun RemoteDesktopCanvas(
     val tokens = LocalLuminaExpressiveTokens.current
     val viewportHaptics = rememberLuminaHaptics()
     val areaTrackpad = pointerMode == RemotePointerMode.TRACKPAD && prefersOnScreenKeyboard
+    // The video area's size and whether two fingers are steering, for the drawing below.
+    var areaSize by remember { mutableStateOf(IntSize.Zero) }
+    val pinching = remember { mutableStateOf(false) }
+    val followsPointer = pointerMode == RemotePointerMode.TRACKPAD
     val transformModifier =
         if (supportsPinchZoomViewport && viewportZoom > 1f) {
             Modifier.graphicsLayer {
                 scaleX = viewportZoom
                 scaleY = viewportZoom
-                translationX = viewportPanX
-                translationY = viewportPanY
+                // Zoomed in trackpad mode, the picture is placed from the very pointer position
+                // drawn over it in this frame. Waiting for the camera's owner to catch up drew
+                // the pointer off centre for a frame on every move: a ghost around its target.
+                val followed = if (followsPointer && !pinching.value) {
+                    followCameraPan(
+                        Offset(trackpadCursorX, trackpadCursorY),
+                        viewportZoom,
+                        areaSize,
+                        frameSize.value?.first ?: 0,
+                        frameSize.value?.second ?: 0,
+                    )
+                } else {
+                    null
+                }
+                translationX = followed?.x ?: viewportPanX
+                translationY = followed?.y ?: viewportPanY
             }
         } else {
             Modifier
@@ -227,7 +249,8 @@ internal fun RemoteDesktopCanvas(
                 follow = if (pointerMode == RemotePointerMode.TRACKPAD) Offset(trackpadCursorX, trackpadCursorY) else null,
                 frameWidth = frameSize.value?.first ?: 0,
                 frameHeight = frameSize.value?.second ?: 0,
-            ),
+                pinchingState = pinching,
+            ).onSizeChanged { areaSize = it },
         contentAlignment = Alignment.Center,
     ) {
         val activeFrameSize = frameSize.value
