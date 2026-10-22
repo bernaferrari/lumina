@@ -1,5 +1,17 @@
 package com.lumina.ui.components.session
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -32,7 +44,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lumina.engine.protocol.*
@@ -40,6 +54,7 @@ import com.lumina.engine.sunshine.*
 import com.lumina.ui.components.OmarchyAlertDialog
 import com.lumina.ui.components.OmarchyButton
 import com.lumina.ui.components.OmarchyTextButton
+import com.lumina.ui.platform.LuminaBackHandler
 import com.lumina.ui.platform.NativeVideoOverlay
 import com.lumina.ui.platform.prefersOnScreenKeyboard
 import com.lumina.ui.platform.reducedMotionRequested
@@ -168,6 +183,16 @@ internal fun CompanionLiveRemote(
     LaunchedEffect(keyboardRequest) {
         if (keyboardRequest > 0) {
             if (keyboard) keyboard = false else openKeyboard()
+        }
+    }
+    // Back closes what's docked under the picture first (the system keyboard, if up, takes
+    // the first Back itself); only with nothing open does Back leave the session.
+    LuminaBackHandler(enabled = trackpad || keyboard) {
+        if (trackpad) {
+            trackpad = false
+        } else {
+            keyboardPanelState.closeComposer()
+            keyboard = false
         }
     }
     fun hideKeyboardForPhysicalTyping() {
@@ -359,9 +384,25 @@ internal fun CompanionLiveRemote(
                 WindowLiftOverlay(liftState, snapshot, liftFrame, liftZones)
                 LiftHint(visible = liftAvailable && phoneBar, lifting = liftState.lifting)
                 // Trackpad and keyboard float in the thumb's corner rather than taking a bar of their own.
-                if (phoneBar && !keyboard && !trackpad && !modalToolsOpen && !liftState.lifting && !pictureOnly) {
+                // In step with the docked panel: they shrink away into the corner as it starts to
+                // rise, and grow back out of it once it has slid away.
+                val dockDuration = motionDuration * 3 / 2
+                AnimatedVisibility(
+                    visible = phoneBar && !keyboard && !trackpad && !modalToolsOpen && !liftState.lifting && !pictureOnly,
+                    modifier = Modifier.align(Alignment.BottomEnd),
+                    enter = scaleIn(
+                        tween(motionDuration, delayMillis = dockDuration * 2 / 3, easing = FastOutSlowInEasing),
+                        initialScale = 0.6f,
+                        transformOrigin = TransformOrigin(1f, 1f),
+                    ) + fadeIn(tween(motionDuration, delayMillis = dockDuration * 2 / 3)),
+                    exit = scaleOut(
+                        tween(motionDuration * 2 / 3, easing = FastOutSlowInEasing),
+                        targetScale = 0.6f,
+                        transformOrigin = TransformOrigin(1f, 1f),
+                    ) + fadeOut(tween(motionDuration * 2 / 3)),
+                ) {
                     Row(
-                        Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 16.dp),
+                        Modifier.padding(end = 16.dp, bottom = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         ThumbButton(
@@ -701,9 +742,33 @@ internal fun CompanionLiveRemote(
                 video(Modifier.fillMaxSize())
                 Box(Modifier.align(Alignment.BottomCenter)) { panel() }
             }
-            if (phoneBar && !pictureOnly && !modalToolsOpen) {
-                when {
-                    trackpad -> CompanionTrackpadPanel(
+            // The docked trackpad and typing strip rise from the bottom edge and sink back into
+            // it, as the system keyboard does, and the picture eases into the room they leave.
+            val dock = when {
+                !phoneBar || pictureOnly || modalToolsOpen -> PhoneDock.None
+                trackpad -> PhoneDock.Trackpad
+                keyboard && keyboardGate.enabled -> PhoneDock.Typing
+                else -> PhoneDock.None
+            }
+            AnimatedContent(
+                targetState = dock,
+                // Full width throughout: only the height grows, so the panel rises rather than
+                // swelling out of a corner.
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.BottomCenter,
+                transitionSpec = {
+                    // A solid slide, no fade: the panel moves as one piece, exactly as fast as the
+                    // room under the picture opens or closes, so its top edge never leaves the
+                    // picture's bottom edge.
+                    val duration = motionDuration * 3 / 2
+                    slideInVertically(tween(duration, easing = FastOutSlowInEasing)) { it } togetherWith
+                        slideOutVertically(tween(duration, easing = FastOutSlowInEasing)) { it } using
+                        SizeTransform(clip = true) { _, _ -> tween(duration, easing = FastOutSlowInEasing) }
+                },
+                label = "phone dock",
+            ) { shown ->
+                when (shown) {
+                    PhoneDock.Trackpad -> CompanionTrackpadPanel(
                         videoSize = videoSize,
                         enabled = !interactionsBlocked,
                         onInput = sendLiteral,
@@ -715,7 +780,7 @@ internal fun CompanionLiveRemote(
                         onDismiss = { trackpad = false },
                         onKeyboard = if (phoneKeyboardEnabled) ::openKeyboard else null,
                     )
-                    keyboard && keyboardGate.enabled -> CompanionTypingStrip(
+                    PhoneDock.Typing -> CompanionTypingStrip(
                         enabled = !interactionsBlocked,
                         onInput = sendLiteral,
                         onTrackpad = ::openTrackpad,
@@ -724,6 +789,8 @@ internal fun CompanionLiveRemote(
                             keyboard = false
                         },
                     )
+                    // Full width even when empty, so only the height animates.
+                    PhoneDock.None -> Spacer(Modifier.fillMaxWidth())
                 }
             }
         }
@@ -791,3 +858,6 @@ internal fun CompanionLiveRemote(
 
 /** Centered empty-state copy wraps at a reading width instead of running across a wide window. */
 private val EmptyStateBodyWidth = 360.dp
+
+/** What docks under the picture on a phone. */
+private enum class PhoneDock { None, Trackpad, Typing }

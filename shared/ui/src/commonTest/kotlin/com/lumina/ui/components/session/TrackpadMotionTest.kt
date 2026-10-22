@@ -8,9 +8,9 @@ import kotlin.test.assertTrue
 
 class TrackpadMotionTest {
     @Test fun aSlowFingerIsPreciseAndAFastOneCrossesTheScreen() {
-        assertEquals(0.9f, TrackpadMotion.pointerGain(10f), 0.001f)
-        assertEquals(4f, TrackpadMotion.pointerGain(5_000f), 0.001f)
-        val gains = listOf(40f, 150f, 300f, 600f, 900f).map(TrackpadMotion::pointerGain)
+        assertEquals(1.2f, TrackpadMotion.pointerGain(10f), 0.001f)
+        assertEquals(5.5f, TrackpadMotion.pointerGain(5_000f), 0.001f)
+        val gains = listOf(40f, 150f, 300f, 600f, 800f).map(TrackpadMotion::pointerGain)
         assertEquals(gains.sorted(), gains, "Faster never moves the pointer less")
     }
 
@@ -24,7 +24,7 @@ class TrackpadMotionTest {
         }
         val dragged = travel(stepMillis = 200L) // 50 dp/s
         val flicked = travel(stepMillis = 8L) // 1250 dp/s
-        assertEquals(200f * 0.9f, dragged, 20f, "A slow drag moves about one desktop pixel per dp")
+        assertEquals(200f * 1.2f, dragged, 25f, "A slow drag moves a little over a desktop pixel per dp")
         assertTrue(flicked > dragged * 3f, "A flick carries the same 200 dp much further: $flicked vs $dragged")
     }
 
@@ -34,7 +34,7 @@ class TrackpadMotionTest {
         repeat(10) { motion.pointer(Offset(2f, 0f), (it + 1) * 40L) } // 50 dp/s
         // A single sample arriving 1ms after the last reads as a burst of speed.
         val burst = motion.pointer(Offset(2f, 0f), 401L).x
-        assertTrue(burst < 2f * 2.5f, "Smoothing keeps a lone spike from a full-speed jump: $burst")
+        assertTrue(burst < 2f * 3f, "Smoothing keeps a lone spike from a full-speed jump: $burst")
     }
 
     @Test fun aSlowLiftDoesNotGlideAndAFlickGlidesBriefly() = runTest {

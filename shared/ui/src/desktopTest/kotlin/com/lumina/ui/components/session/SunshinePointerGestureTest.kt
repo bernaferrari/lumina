@@ -73,9 +73,9 @@ class SunshinePointerGestureTest {
         scene.send(PointerEventType.Press, Offset(100f, 200f), 100)
         repeat(30) { scene.send(PointerEventType.Move, Offset(101f + it, 200f), 120L + it * 20) }
         scene.send(PointerEventType.Release, Offset(130f, 200f), 900)
-        // A slow finger is precise: about a desktop pixel per dp (the test screen is 1 px/dp).
+        // A slow finger is precise: a little over a desktop pixel per dp (the test screen is 1 px/dp).
         val travel = events.filterIsInstance<SunshineGestureEvent.MoveRelative>().sumOf { it.dx.toDouble() }
-        assertTrue(travel in 25.0..40.0, "Slow moves add up, one for one: $travel")
+        assertTrue(travel in 32.0..50.0, "Slow moves add up, about one for one: $travel")
         assertTrue(events.none { it is SunshineGestureEvent.Button })
     }
 

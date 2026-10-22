@@ -9,8 +9,8 @@ import kotlin.math.pow
  * and dragging over the picture), so they can't drift apart.
  *
  * - Pointer acceleration, as on macOS and Chrome Remote Desktop: a slow finger moves the
- *   pointer about one desktop pixel per dp, for hitting a close button; a fast one up to four,
- *   for crossing the screen. Speed is smoothed so one jittery sample can't jump the gain.
+ *   pointer a little over a desktop pixel per dp, for hitting a close button; a fast one up to
+ *   five and a half, for crossing the screen. Speed is smoothed so one jittery sample can't jump the gain.
  * - A flick glides briefly after the finger lifts; a slow lift stops dead.
  * - Two-finger scrolling carries on with momentum, like any phone list.
  */
@@ -81,9 +81,9 @@ internal class TrackpadMotion(
         }
 
         private const val SLOW_SPEED = 40f
-        private const val FAST_SPEED = 900f
-        private const val SLOW_GAIN = 0.9f
-        private const val FAST_GAIN = 4f
+        private const val FAST_SPEED = 800f
+        private const val SLOW_GAIN = 1.2f
+        private const val FAST_GAIN = 5.5f
         private const val GAIN_CURVE = 1.4f
         private const val SPEED_SMOOTHING = 0.5f
 
