@@ -86,6 +86,17 @@ class SessionLifecyclePolicyTest {
     }
 
     @Test
+    fun aRefusedScreenSharingConnectionSaysHowToTurnItOn() {
+        val refused = IllegalStateException("Connection refused (os error 61)")
+        val mac = classifyConnectionError(refused, vnc = true, mac = true)
+        assertTrue("System Settings › General › Sharing" in mac, mac)
+        assertTrue("VNC server" in classifyConnectionError(refused, vnc = true), "Other VNC computers")
+        assertTrue("Lumina" in classifyConnectionError(refused), "A Lumina computer keeps its own advice")
+        // Nothing to retry until someone turns it on.
+        assertNull(SessionLifecyclePolicy.reconnectReason(refused, mac))
+    }
+
+    @Test
     fun bridgeAuthenticationStillAsksForThePassword() {
         val error = FfiException("authentication failed", code = "AuthFailed")
         for (transport in listOf(TransportType.VNC, TransportType.RDP)) {

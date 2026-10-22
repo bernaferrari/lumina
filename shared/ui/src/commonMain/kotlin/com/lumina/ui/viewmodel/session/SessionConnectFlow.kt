@@ -323,7 +323,7 @@ internal class SessionConnectFlow(
             } catch (error: Exception) {
                 currentCoroutineContext().ensureActive()
                 if (!attempts.owns(attemptOwner, automaticOwner)) return@intent
-                val message = classifyConnectionError(error)
+                val message = classifyConnectionError(error, vnc = vncCandidate, mac = macVncTarget)
                 val retryReason = SessionLifecyclePolicy.reconnectReason(error, message)
                 if (retryReason == null) {
                     if (!attempts.retainTerminalOutcome(attemptOwner, hostId, runtime.engine, message)) return@intent

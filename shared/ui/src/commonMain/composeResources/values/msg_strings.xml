@@ -288,6 +288,8 @@
     <string name="msg_conn_app_update_required">Update or reinstall Lumina, then try again.</string>
     <string name="msg_conn_host_not_found">Host not found — check the address and try again</string>
     <string name="msg_conn_refused">Connection refused — is Lumina running on the remote computer?</string>
+    <string name="msg_conn_mac_screen_sharing_off">This Mac isn’t accepting Screen Sharing. On the Mac, open System Settings › General › Sharing, turn on Screen Sharing, then try again.</string>
+    <string name="msg_conn_vnc_refused">This computer isn’t accepting screen sharing. Turn on its VNC server, then try again.</string>
     <string name="msg_conn_auth_failed">Authentication failed — check your password</string>
     <string name="msg_conn_pairing_required">This device no longer has access. Pair it again from Lumina on the other computer.</string>
     <string name="msg_conn_network_timeout">Network timeout — check your internet connection</string>

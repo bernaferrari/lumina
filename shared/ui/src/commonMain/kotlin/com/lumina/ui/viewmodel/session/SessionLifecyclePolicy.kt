@@ -37,6 +37,9 @@ object SessionLifecyclePolicy {
     /** Preserve original failure semantics when humanized copy omits them. */
     fun reconnectReason(error: Throwable, message: String): String? {
         if (error is IllegalArgumentException || error is UntrustedHostException || error is RuntimeIdentityGateException) return null
+        // Screen Sharing that is switched off stays off until someone turns it on: say how,
+        // rather than retrying behind "Connection interrupted".
+        if (message == ConnectionErrorMessages.MAC_SCREEN_SHARING_OFF || message == ConnectionErrorMessages.VNC_REFUSED) return null
         val reconnectable = if (error is RouteResolutionException) {
             if (error.state.recovery != RecoveryState.RETRY_ROUTE) return null
             val transientRoute = when (error.failure) {

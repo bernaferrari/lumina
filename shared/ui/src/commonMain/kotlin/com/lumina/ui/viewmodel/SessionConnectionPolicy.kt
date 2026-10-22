@@ -18,7 +18,13 @@ import org.jetbrains.compose.resources.StringResource
  * [ConnectionFailureKind] to the actionable messages surfaced via
  * [SessionUiState.errorMessage].
  */
-internal fun classifyConnectionError(error: Throwable, transport: TransportType? = null): String {
+internal fun classifyConnectionError(
+    error: Throwable,
+    transport: TransportType? = null,
+    /** A Screen Sharing / VNC computer, and whether it's a Mac: a refusal there has its own fix. */
+    vnc: Boolean = false,
+    mac: Boolean = false,
+): String {
     if (error is com.lumina.engine.runtime.RuntimeIdentityGateException) return ConnectionErrorMessages.APP_UPDATE_REQUIRED
     (error as? RouteResolutionException)?.detail?.let { return it }
     return when (RustBridgeErrorMapping.classify(error)) {
@@ -32,7 +38,11 @@ internal fun classifyConnectionError(error: Throwable, transport: TransportType?
         }
         ConnectionFailureKind.Relay -> ConnectionErrorMessages.RELAY_ERROR
         ConnectionFailureKind.Timeout -> ConnectionErrorMessages.NETWORK_TIMEOUT
-        ConnectionFailureKind.Refused -> ConnectionErrorMessages.CONNECTION_REFUSED
+        ConnectionFailureKind.Refused -> when {
+            mac -> ConnectionErrorMessages.MAC_SCREEN_SHARING_OFF
+            vnc -> ConnectionErrorMessages.VNC_REFUSED
+            else -> ConnectionErrorMessages.CONNECTION_REFUSED
+        }
         ConnectionFailureKind.HostNotFound -> ConnectionErrorMessages.HOST_NOT_FOUND
         is ConnectionFailureKind.Negotiation -> (error as? com.lumina.engine.rust.FfiException)?.message
             ?.takeIf(String::isNotBlank) ?: ConnectionErrorMessages.NEGOTIATION
@@ -58,6 +68,10 @@ internal fun sunshinePreferredCodec(serverFlags: UInt, decoderCodecs: Set<String
 internal object ConnectionErrorMessages {
     const val APP_UPDATE_REQUIRED = "Update or reinstall Lumina, then try again."
     const val HOST_NOT_FOUND = "Host not found — check the address and try again"
+    const val MAC_SCREEN_SHARING_OFF =
+        "This Mac isn’t accepting Screen Sharing. On the Mac, open System Settings › General › Sharing, " +
+            "turn on Screen Sharing, then try again."
+    const val VNC_REFUSED = "This computer isn’t accepting screen sharing. Turn on its VNC server, then try again."
     const val CONNECTION_REFUSED = "Connection refused — is Lumina running on the remote computer?"
     const val AUTH_FAILED = "Authentication failed — check your password"
     const val PAIRING_REQUIRED = "This device no longer has access. Pair it again from Lumina on the other computer."
@@ -135,6 +149,8 @@ private val connectionErrorTexts: Map<String, StringResource> by lazy {
         ConnectionErrorMessages.APP_UPDATE_REQUIRED to Res.string.msg_conn_app_update_required,
         ConnectionErrorMessages.HOST_NOT_FOUND to Res.string.msg_conn_host_not_found,
         ConnectionErrorMessages.CONNECTION_REFUSED to Res.string.msg_conn_refused,
+        ConnectionErrorMessages.MAC_SCREEN_SHARING_OFF to Res.string.msg_conn_mac_screen_sharing_off,
+        ConnectionErrorMessages.VNC_REFUSED to Res.string.msg_conn_vnc_refused,
         ConnectionErrorMessages.AUTH_FAILED to Res.string.msg_conn_auth_failed,
         ConnectionErrorMessages.PAIRING_REQUIRED to Res.string.msg_conn_pairing_required,
         ConnectionErrorMessages.NETWORK_TIMEOUT to Res.string.msg_conn_network_timeout,
