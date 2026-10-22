@@ -136,7 +136,7 @@
     <string name="msg_connection_interrupted_check_your_connection_and">Connection interrupted. Check your connection and try again.</string>
     <string name="msg_connection_interrupted">Connection interrupted</string>
     <string name="msg_couldn_t_reconnect_after_tries">Couldn’t reconnect after %1$s tries</string>
-    <string name="msg_tries_tap_retry">%1$s tries. Tap Retry.</string>
+    <string name="msg_tries_tap_retry">%1$s tries.</string>
     <string name="msg_session_saved_to">Session saved to %1$s</string>
     <string name="msg_session_exported_to">Session exported to %1$s</string>
     <string name="msg_couldn_t_save_favorites_try_again">Couldn’t save favorites. Try again.</string>
@@ -308,7 +308,7 @@
     <string name="msg_quality_detail_p3">%1$s×%2$s · %3$s Mbps · %4$s fps · P3</string>
     <string name="msg_quality_summary">%1$s · %2$s</string>
     <string name="msg_quality_profile_resolution">%1$s · %2$s×%3$s</string>
-    <string name="msg_couldn_t_reconnect_after_tries_tap_retry">Couldn’t reconnect after %1$s tries. Tap Retry.</string>
+    <string name="msg_couldn_t_reconnect_after_tries_tap_retry">Couldn’t reconnect after %1$s tries.</string>
     <string name="msg_the_desktop_changed_just_then">The desktop changed just then. It’s up to date now, so try again.</string>
     <string name="msg_xfer_interrupted_file">%1$s · Interrupted. Select the file to try again.</string>
     <string name="msg_xfer_interrupted_folder">%1$s · Interrupted. Select the folder to try again.</string>

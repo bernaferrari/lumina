@@ -512,7 +512,9 @@ impl VncClient {
         let status = crate::protocol::read_u32_be(&result, 0);
         if status != 0 {
             let reason = self.read_security_reason()?;
-            return Err(LuminaError::Other(format!(
+            // The server checked the credentials and said no: a sign-in failure, so the
+            // viewer asks again rather than retrying the same credentials.
+            return Err(LuminaError::Auth(format!(
                 "VNC authentication failed: {reason}"
             )));
         }

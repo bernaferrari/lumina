@@ -209,7 +209,14 @@ data class SessionVideoState(
 
 data class PendingCertTrust(val hostId: String, val displayName: String, val fingerprint: String)
 
-data class PendingVncAuth(val hostId: String, val displayName: String, val authMode: VncAuthMode, val username: String? = null)
+data class PendingVncAuth(
+    val hostId: String,
+    val displayName: String,
+    val authMode: VncAuthMode,
+    val username: String? = null,
+    /** The computer turned down the last name and password: say so, and let both be changed. */
+    val rejected: Boolean = false,
+)
 
 data class PendingRdpAuth(val hostId: String, val displayName: String, val username: String? = null, val domain: String? = null)
 

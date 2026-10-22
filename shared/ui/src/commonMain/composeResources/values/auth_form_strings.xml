@@ -7,5 +7,7 @@
     <string name="auth_vnc_help">Enter this computer’s VNC password.</string>
     <string name="auth_auto_help">This computer uses Screen Sharing (VNC). On a Mac, that’s the name and password you use to log in to it.</string>
     <string name="auth_none_help">This computer is asking for credentials.</string>
+    <string name="auth_rejected_mac_help">That name and password weren’t accepted. On a Mac, the name is the account’s short name (as in /Users/name) and the password is the one you log in with.</string>
+    <string name="auth_rejected_vnc_help">That password wasn’t accepted. Check this computer’s VNC password and try again.</string>
     <string name="auth_rdp_help">Use your Windows account.</string>
 </resources>

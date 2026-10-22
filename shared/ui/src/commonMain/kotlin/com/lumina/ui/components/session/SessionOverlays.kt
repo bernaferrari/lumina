@@ -190,6 +190,7 @@ internal fun SessionAuthDialogs(viewModel: SessionViewModel) {
         displayName = connection.pendingVncAuth?.displayName ?: connection.hostDisplayName,
         authMode = connection.pendingVncAuth?.authMode ?: VncAuthMode.AUTO,
         initialUsername = connection.pendingVncAuth?.username,
+        rejected = connection.pendingVncAuth?.rejected == true,
         onDismiss = { viewModel.dismissVncAuth() },
         onSubmit = { password, username -> viewModel.submitVncPassword(password, username) },
     )

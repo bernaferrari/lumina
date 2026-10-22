@@ -299,6 +299,7 @@ internal class SessionProtocolOpener(
                                         displayName = state.connection.hostDisplayName,
                                         authMode = profile.vncAuthMode,
                                         username = profile.vncUsername,
+                                        rejected = true,
                                     ),
                                 ),
                             )

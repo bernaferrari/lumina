@@ -137,7 +137,7 @@
     <string name="msg_connection_interrupted_check_your_connection_and">[Çöññéçţîöñ îñţéŕŕûþţéđ. Çĥéçķ ýöûŕ çöññéçţîöñ åñđ ţŕý åĝåîñ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé]</string>
     <string name="msg_connection_interrupted">[Çöññéçţîöñ îñţéŕŕûþţéđ öñé ţŵö]</string>
     <string name="msg_couldn_t_reconnect_after_tries">[Çöûļđñ’ţ ŕéçöññéçţ åƒţéŕ %1$s ţŕîéš öñé ţŵö ţĥŕéé]</string>
-    <string name="msg_tries_tap_retry">[%1$s ţŕîéš. Ţåþ Ŕéţŕý. öñé ţŵö]</string>
+    <string name="msg_tries_tap_retry">[%1$s ţŕîéš. öñé]</string>
     <string name="msg_session_saved_to">[Šéššîöñ šåṽéđ ţö %1$s öñé ţŵö]</string>
     <string name="msg_session_exported_to">[Šéššîöñ éẋþöŕţéđ ţö %1$s öñé ţŵö]</string>
     <string name="msg_couldn_t_save_favorites_try_again">[Çöûļđñ’ţ šåṽé ƒåṽöŕîţéš. Ţŕý åĝåîñ. öñé ţŵö ţĥŕéé]</string>
@@ -309,7 +309,7 @@
     <string name="msg_quality_detail_p3">[%1$s×%2$s · %3$s Ṁƀþš · %4$s ƒþš · Þ3 öñé ţŵö]</string>
     <string name="msg_quality_summary">[%1$s · %2$s öñé]</string>
     <string name="msg_quality_profile_resolution">[%1$s · %2$s×%3$s öñé]</string>
-    <string name="msg_couldn_t_reconnect_after_tries_tap_retry">[Çöûļđñ’ţ ŕéçöññéçţ åƒţéŕ %1$s ţŕîéš. Ţåþ Ŕéţŕý. öñé ţŵö ţĥŕéé]</string>
+    <string name="msg_couldn_t_reconnect_after_tries_tap_retry">[Çöûļđñ’ţ ŕéçöññéçţ åƒţéŕ %1$s ţŕîéš. öñé ţŵö ţĥŕéé]</string>
     <string name="msg_the_desktop_changed_just_then">[Ţĥé đéšķţöþ çĥåñĝéđ ĵûšţ ţĥéñ. Îţ’š ûþ ţö đåţé ñöŵ, šö ţŕý åĝåîñ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé]</string>
     <string name="msg_xfer_interrupted_file">[%1$s · Îñţéŕŕûþţéđ. Šéļéçţ ţĥé ƒîļé ţö ţŕý åĝåîñ. öñé ţŵö ţĥŕéé]</string>
     <string name="msg_xfer_interrupted_folder">[%1$s · Îñţéŕŕûþţéđ. Šéļéçţ ţĥé ƒöļđéŕ ţö ţŕý åĝåîñ. öñé ţŵö ţĥŕéé ƒöûŕ]</string>

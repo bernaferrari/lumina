@@ -92,8 +92,9 @@ pub fn vnc_connect(endpoint: String, password: Option<String>) -> Result<(), Lum
 #[uniffi::export]
 pub fn vnc_connect_config(config: LuminaVncConnectConfig) -> Result<(), LuminaFfiError> {
     let options = build_connect_options(&config)?;
-    let client =
-        VncClient::connect_options(&options).map_err(|_| LuminaFfiError::ConnectionFailed)?;
+    // A rejected sign-in stays a sign-in failure (AuthFailed), so the app asks for the
+    // credentials again; everything else is still a connection failure.
+    let client = VncClient::connect_options(&options).map_err(LuminaFfiError::from)?;
     let state = VncSessionState {
         width: client.width(),
         height: client.height(),
