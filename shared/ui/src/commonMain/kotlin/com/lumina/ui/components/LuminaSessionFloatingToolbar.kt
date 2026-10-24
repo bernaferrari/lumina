@@ -34,6 +34,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lumina.domain.model.RemotePointerMode
@@ -429,7 +431,8 @@ fun LuminaSessionFloatingToolbar(
                 }
                 divider()
                 SessionDockAction(
-                    label = clipboardLabel,
+                    // One word fits a dock slot; the menu keeps the full "Paste photo".
+                    label = stringResource(Res.string.sui_paste),
                     icon = icons.Paste,
                     onClick = onClipboard,
                     enabled = clipboardEnabled,
@@ -605,6 +608,9 @@ private fun SessionDockAction(
                 style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp, fontWeight = FontWeight.Normal),
                 color = tint,
                 maxLines = 1,
+                // A label wider than its slot is cut, centred, rather than spilling to one side.
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
             )
         }
         if (inline) {

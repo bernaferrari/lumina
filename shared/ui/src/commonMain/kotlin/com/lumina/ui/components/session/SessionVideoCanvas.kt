@@ -164,6 +164,19 @@ internal fun RemoteDesktopCanvas(
     // The video area's size and whether two fingers are steering, for the drawing below.
     var areaSize by remember { mutableStateOf(IntSize.Zero) }
     val pinching = remember { mutableStateOf(false) }
+    // Upright on a phone, a fitted desktop is a thin band of unreadable text between empty
+    // bands. Open such a session zoomed instead (once, and only if nothing has moved the
+    // camera yet); Fit or a pinch still shows the whole desktop.
+    var openedReadable by remember { mutableStateOf(false) }
+    LaunchedEffect(areaSize, frameSize.value) {
+        val (frameWidth, frameHeight) = frameSize.value ?: return@LaunchedEffect
+        if (openedReadable || !supportsPinchZoomViewport || !prefersOnScreenKeyboard) return@LaunchedEffect
+        if (areaSize.width <= 0 || frameWidth <= 0 || frameHeight <= 0) return@LaunchedEffect
+        openedReadable = true
+        val fittedHeight = areaSize.width * frameHeight.toFloat() / frameWidth
+        val zoom = readableOpeningZoom(areaSize.height / fittedHeight)
+        if (zoom > 1f && viewportTransform.value == SessionViewportTransform()) onViewportTransform(zoom, 0f, 0f)
+    }
     val followsPointer = pointerMode == RemotePointerMode.TRACKPAD
     val transformModifier =
         if (supportsPinchZoomViewport && viewportZoom > 1f) {

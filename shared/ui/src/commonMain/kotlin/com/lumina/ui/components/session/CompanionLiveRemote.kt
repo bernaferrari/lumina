@@ -231,6 +231,15 @@ internal fun CompanionLiveRemote(
         (nativeVideo?.height ?: stream.height).takeIf { it > 0 }?.toFloat() ?: 720f,
     )
     LaunchedEffect(fitRequest) { transform = SunshineViewportTransform() }
+    // Upright on a phone, open a streamed desktop zoomed rather than as a thin band (see
+    // RemoteDesktopCanvas, which does the same for the native picture).
+    var openedReadable by remember { mutableStateOf(false) }
+    LaunchedEffect(viewport, live) {
+        if (openedReadable || !live || nativeVideo != null || !prefersOnScreenKeyboard || viewport.width <= 0f) return@LaunchedEffect
+        openedReadable = true
+        val zoom = readableOpeningZoom(viewport.height / (viewport.width * videoSize.height / videoSize.width))
+        if (zoom > 1f && transform == SunshineViewportTransform()) transform = SunshineViewportTransform(zoom)
+    }
     LaunchedEffect(viewport, videoSize) {
         transform =
             transform.copy(pan = SunshineViewportMath.clampPan(viewport, videoSize, transform.zoom, transform.pan))

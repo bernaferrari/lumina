@@ -20,6 +20,14 @@ import androidx.compose.ui.geometry.Offset
  * - The zoom itself is *not* coerced here: Sunshine bounds it to 1..4 before calling and the
  *   session bounds it while pinching, so each adapter keeps its own zoom policy.
  */
+/**
+ * The zoom a session opens at, given how many times taller the area is than the width-fitted
+ * picture ([spareHeight]). A picture that already fills most of the area stays fitted; a thin
+ * band on an upright phone opens at 2x, or less when 2x would overfill the height.
+ */
+internal fun readableOpeningZoom(spareHeight: Float): Float =
+    if (!spareHeight.isFinite() || spareHeight < 1.5f) 1f else minOf(2f, spareHeight)
+
 object ViewportMath {
     /** The closest pan to [pan] that keeps the zoomed, aspect-fit video covering the display. */
     fun clampPan(displayWidth: Float, displayHeight: Float, videoWidth: Float, videoHeight: Float, zoom: Float, pan: Offset): Offset {

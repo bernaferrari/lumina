@@ -124,7 +124,7 @@ internal fun CompanionTypingStrip(
                                     androidx.compose.ui.graphics.Brush.horizontalGradient(
                                         0f to androidx.compose.ui.graphics.Color.Black,
                                         1f to androidx.compose.ui.graphics.Color.Transparent,
-                                        startX = size.width - 28.dp.toPx(),
+                                        startX = size.width - 48.dp.toPx(),
                                         endX = size.width,
                                     ),
                                     blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
@@ -138,12 +138,13 @@ internal fun CompanionTypingStrip(
                     StripKey(l10nEsc, enabled) { key(KEY_ESCAPE) }
                     StripKey(l10nTab, enabled) { key(KEY_TAB) }
                     // Lumina's keyboard has Ctrl, Super and Alt on its bottom row; the phone's doesn't.
+                    // Super leads: Hyprland binds nearly everything to it, so it must show unscrolled.
                     if (!luminaKeys) {
                         listOf(
-                            Res.string.sui_key_ctrl to KEY_CTRL,
-                            Res.string.sui_key_shift to TYPING_SHIFT,
-                            Res.string.sui_key_alt to KEY_ALT,
                             Res.string.sui_key_super to KEY_SUPER,
+                            Res.string.sui_key_ctrl to KEY_CTRL,
+                            Res.string.sui_key_alt to KEY_ALT,
+                            Res.string.sui_key_shift to TYPING_SHIFT,
                         ).forEach { (label, code) ->
                             StripKey(stringResource(label), enabled, latched = code in held) {
                                 held = if (code in held) held - code else held + code
