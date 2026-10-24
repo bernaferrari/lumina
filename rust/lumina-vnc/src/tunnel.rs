@@ -92,6 +92,11 @@ impl SshTunnel {
             stream,
         })
     }
+
+    /// The tunnel's session, whose timeout bounds how long a read waits.
+    pub(crate) fn session(&self) -> ssh2::Session {
+        self._session.clone()
+    }
 }
 
 impl Read for SshTunnel {

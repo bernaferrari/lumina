@@ -1,6 +1,6 @@
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use lumina_core::error::{LuminaError, Result};
 
@@ -27,6 +27,12 @@ use crate::vencrypt::{negotiate_vencrypt, SECURITY_VENCRYPT};
 use crate::tunnel::{SshTunnel, SshTunnelConfig};
 
 pub const DEFAULT_PORT: u16 = 5900;
+
+/// How long a read inside a server message may stall before the session is treated as lost.
+const MESSAGE_READ_TIMEOUT: Duration = Duration::from_secs(30);
+/// An incremental update request the server hasn't answered is sent again after this long;
+/// until then a new request would only repeat it.
+const UPDATE_REQUEST_REFRESH: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone)]
 pub struct VncDisplay {
@@ -71,6 +77,12 @@ pub struct VncClient {
     viewport_h: u16,
     cursor: Option<CursorState>,
     extended_clipboard_enabled: bool,
+    /// Rectangles described in the debug log so far; only the first few are.
+    logged_rects: u32,
+    /// Shortens the socket's read timeout while waiting for a message to start.
+    read_timeout: ReadTimeout,
+    /// When the incremental update request the server hasn't answered yet went out.
+    update_requested_at: Option<Instant>,
     /// SHA-256 fingerprint of the TLS peer certificate, set by VeNCrypt TLS
     /// upgrades so callers can persist it (trust-on-first-use).
     peer_fingerprint: Option<String>,
@@ -86,6 +98,49 @@ enum VncTransport {
     /// In-memory server bytes for rust/fuzz; never constructed by products.
     #[cfg(feature = "fuzzing")]
     Memory(Box<dyn MemoryStream>),
+}
+
+/// A second handle on the socket under the transport (also under TLS), for changing how long
+/// a read may block.
+enum ReadTimeout {
+    Tcp(TcpStream),
+    #[cfg(feature = "ssh-tunnel")]
+    Ssh(ssh2::Session),
+    /// Reads block for as long as the stream does.
+    Unavailable,
+}
+
+impl ReadTimeout {
+    fn for_transport(transport: &VncTransport) -> Result<Self> {
+        Ok(match transport {
+            VncTransport::Tcp(stream) => Self::Tcp(
+                stream
+                    .try_clone()
+                    .map_err(|error| LuminaError::Transport(error.to_string()))?,
+            ),
+            VncTransport::Tls(_) => Self::Unavailable,
+            #[cfg(feature = "ssh-tunnel")]
+            VncTransport::Ssh(tunnel) => Self::Ssh(tunnel.session()),
+            #[cfg(feature = "fuzzing")]
+            VncTransport::Memory(_) => Self::Unavailable,
+        })
+    }
+
+    /// `None` restores the timeout used inside a message.
+    fn set(&self, wait: Option<Duration>) -> std::io::Result<()> {
+        match self {
+            Self::Tcp(stream) => {
+                stream.set_read_timeout(Some(wait.unwrap_or(MESSAGE_READ_TIMEOUT)))
+            }
+            #[cfg(feature = "ssh-tunnel")]
+            Self::Ssh(session) => {
+                // Zero is libssh2's "no timeout", which tunnels have always used.
+                session.set_timeout(wait.map_or(0, |wait| wait.as_millis().max(1) as u32));
+                Ok(())
+            }
+            Self::Unavailable => Ok(()),
+        }
+    }
 }
 
 #[cfg(feature = "fuzzing")]
@@ -163,6 +218,8 @@ impl VncClient {
 
     fn connect_transport(stream: VncTransport, options: &VncConnectOptions) -> Result<Self> {
         let endpoint = &options.endpoint;
+        // Taken before a TLS upgrade wraps the socket out of reach.
+        let read_timeout = ReadTimeout::for_transport(&stream)?;
         let mut client = Self {
             stream,
             tls_host: endpoint.host.clone(),
@@ -181,6 +238,9 @@ impl VncClient {
             viewport_h: 0,
             cursor: None,
             extended_clipboard_enabled: false,
+            logged_rects: 0,
+            read_timeout,
+            update_requested_at: None,
             peer_fingerprint: None,
         };
         let password = options.password.as_deref().or(endpoint.password.as_deref());
@@ -281,7 +341,16 @@ impl VncClient {
             .map_err(|error| LuminaError::Transport(error.to_string()))
     }
 
+    /// Asks for the screen. An incremental request while the previous one is still unanswered
+    /// is skipped, so polling often doesn't pile requests up at the server.
     pub fn request_framebuffer_update(&mut self, incremental: bool) -> Result<()> {
+        if incremental
+            && self
+                .update_requested_at
+                .is_some_and(|at| at.elapsed() < UPDATE_REQUEST_REFRESH)
+        {
+            return Ok(());
+        }
         let mut msg = [0u8; 10];
         msg[0] = 3;
         msg[1] = u8::from(incremental);
@@ -291,9 +360,12 @@ impl VncClient {
         write_u16_be(&mut msg[8..10], self.viewport_h);
         self.stream
             .write_all(&msg)
-            .map_err(|error| LuminaError::Transport(error.to_string()))
+            .map_err(|error| LuminaError::Transport(error.to_string()))?;
+        self.update_requested_at = Some(Instant::now());
+        Ok(())
     }
 
+    /// Reads one server message, waiting for it as long as the stream allows.
     pub fn read_server_message(
         &mut self,
         on_frame: &mut dyn FnMut(&[u8], u16, u16),
@@ -301,7 +373,52 @@ impl VncClient {
     ) -> Result<()> {
         let mut header = [0u8; 1];
         self.read_fully(&mut header)?;
-        match header[0] {
+        self.handle_server_message(header[0], on_frame, on_clipboard)
+    }
+
+    /// Reads one server message if it starts within `wait`, and returns whether one did. A quiet
+    /// server is not an error: an unchanged screen sends nothing. Once a message has started it
+    /// is always read to the end, with the usual timeout.
+    pub fn poll_server_message(
+        &mut self,
+        wait: Duration,
+        on_frame: &mut dyn FnMut(&[u8], u16, u16),
+        on_clipboard: &mut dyn FnMut(ExtendedClipboardData),
+    ) -> Result<bool> {
+        let mut header = [0u8; 1];
+        let transport = |error: std::io::Error| LuminaError::Transport(error.to_string());
+        self.read_timeout.set(Some(wait)).map_err(transport)?;
+        let started = self.stream.read(&mut header);
+        self.read_timeout.set(None).map_err(transport)?;
+        match started {
+            Ok(0) => Err(LuminaError::Transport(
+                "the server closed the connection".into(),
+            )),
+            Ok(_) => {
+                self.handle_server_message(header[0], on_frame, on_clipboard)?;
+                Ok(true)
+            }
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::WouldBlock
+                        | std::io::ErrorKind::TimedOut
+                        | std::io::ErrorKind::Interrupted
+                ) =>
+            {
+                Ok(false)
+            }
+            Err(error) => Err(transport(error)),
+        }
+    }
+
+    fn handle_server_message(
+        &mut self,
+        message_type: u8,
+        on_frame: &mut dyn FnMut(&[u8], u16, u16),
+        on_clipboard: &mut dyn FnMut(ExtendedClipboardData),
+    ) -> Result<()> {
+        match message_type {
             0 => self.handle_framebuffer_update(on_frame)?,
             1 => self.skip_color_map_entries()?,
             2 => {}
@@ -377,6 +494,13 @@ impl VncClient {
         let mut payload = init.to_vec();
         payload.extend_from_slice(&name_bytes);
         self.server = parse_server_init(&payload)?;
+        tracing::debug!(
+            "VNC server {}x{} '{}' format {:?}",
+            self.server.width,
+            self.server.height,
+            self.server.name,
+            self.server.pixel_format
+        );
         self.framebuffer = Framebuffer::new(
             self.server.width,
             self.server.height,
@@ -395,10 +519,9 @@ impl VncClient {
         }];
         self.set_pixel_format(PixelFormat::RGBA_32)?;
         self.set_encodings(CLIENT_ENCODINGS)?;
-        self.extended_clipboard_enabled = true;
-        self.stream
-            .write_all(&extended_clipboard::client_capabilities_message())
-            .map_err(|error| LuminaError::Transport(error.to_string()))?;
+        // Extended Clipboard starts when the server announces it (its capabilities arrive as a
+        // ServerCutText; see read_server_cut_text). Sending ours unasked is a message servers
+        // without it, Apple's Screen Sharing among them, don't understand, and they hang up.
         Ok(())
     }
 
@@ -576,9 +699,17 @@ impl VncClient {
             let w = crate::protocol::read_u16_be(&rect, 4);
             let h = crate::protocol::read_u16_be(&rect, 6);
             let encoding = crate::protocol::read_u32_be(&rect, 8) as i32;
-            self.decode_rectangle(x, y, w, h, encoding)?;
+            if self.logged_rects < 40 {
+                self.logged_rects += 1;
+                tracing::debug!("VNC rect {x},{y} {w}x{h} encoding {encoding}");
+            }
+            if let Err(error) = self.decode_rectangle(x, y, w, h, encoding) {
+                tracing::debug!("VNC rect {x},{y} {w}x{h} encoding {encoding} failed: {error}");
+                return Err(error);
+            }
             on_frame(&self.framebuffer.data, self.viewport_w, self.viewport_h);
         }
+        self.update_requested_at = None;
         Ok(())
     }
 
@@ -802,6 +933,16 @@ impl VncClient {
         }
         let mut bytes = vec![0u8; size];
         self.read_fully(&mut bytes)?;
+        if extended_clipboard::is_capabilities(&bytes) {
+            // The server speaks Extended Clipboard: answer with ours, once, and use it from now on.
+            if !self.extended_clipboard_enabled {
+                self.extended_clipboard_enabled = true;
+                self.stream
+                    .write_all(&extended_clipboard::client_capabilities_message())
+                    .map_err(|error| LuminaError::Transport(error.to_string()))?;
+            }
+            return Ok(None);
+        }
         extended_clipboard::parse_server_cut_text(length, &bytes)
     }
 
@@ -1052,6 +1193,7 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         let server_end = TcpStream::connect(addr).unwrap();
         let client_end = listener.accept().unwrap().0;
+        let read_timeout = ReadTimeout::Tcp(client_end.try_clone().unwrap());
         let client = VncClient {
             stream: VncTransport::Tcp(client_end),
             tls_host: "test".to_string(),
@@ -1070,6 +1212,9 @@ mod tests {
             viewport_h: height,
             cursor: None,
             extended_clipboard_enabled: false,
+            logged_rects: 0,
+            read_timeout,
+            update_requested_at: None,
             peer_fingerprint: None,
         };
         (client, server_end)
@@ -1162,6 +1307,100 @@ mod tests {
         client.decode_rectangle(0, 0, 4, 4, ENCODING_TIGHT).unwrap();
         assert_eq!(&client.framebuffer.data[0..4], &[0x80, 0x40, 0, 0xFF]);
         assert_eq!(&client.framebuffer.data[4..8], &[0x80, 0x40, 1, 0xFF]);
+    }
+
+    #[test]
+    fn extended_clipboard_waits_for_the_server_to_announce_it() {
+        let (mut client, mut server_end) = loopback_client(4, 4);
+        assert!(
+            !client.extended_clipboard_enabled,
+            "Nothing is sent or assumed unasked"
+        );
+        // The server's capabilities: ServerCutText with a negative length and the caps flag.
+        let caps = (1u32 << 24 | 1).to_be_bytes();
+        let mut message = vec![0u8; 3];
+        message.extend_from_slice(&(-(caps.len() as i32)).to_be_bytes());
+        message.extend_from_slice(&caps);
+        send(&mut server_end, &message);
+        assert!(client.read_server_cut_text().unwrap().is_none());
+        assert!(client.extended_clipboard_enabled);
+        // Our capabilities go back exactly once, as a ClientCutText (type 6).
+        server_end
+            .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+            .unwrap();
+        let mut reply = [0u8; 1];
+        server_end.read_exact(&mut reply).unwrap();
+        assert_eq!(reply[0], 6);
+    }
+
+    fn no_frame(_: &[u8], _: u16, _: u16) {}
+    fn no_clipboard(_: ExtendedClipboardData) {}
+
+    #[test]
+    fn a_quiet_server_is_no_message_and_not_a_lost_session() {
+        let (mut client, mut server_end) = loopback_client(4, 4);
+        let wait = Duration::from_millis(20);
+        let started = Instant::now();
+        let polled = client.poll_server_message(wait, &mut no_frame, &mut no_clipboard);
+        assert!(!polled.unwrap(), "Nothing arrived, so nothing was read");
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "The poll gives up after its short wait, not the 30 s message timeout"
+        );
+        // The session is still usable: the next message is read in full.
+        send(&mut server_end, &[2]);
+        let polled =
+            client.poll_server_message(Duration::from_secs(2), &mut no_frame, &mut no_clipboard);
+        assert!(polled.unwrap());
+    }
+
+    #[test]
+    fn a_message_that_started_is_read_to_the_end_past_the_short_wait() {
+        let (mut client, mut server_end) = loopback_client(4, 4);
+        // ServerCutText "hi", with a pause after the type byte longer than the poll's wait.
+        send(&mut server_end, &[3]);
+        let writer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            send(&mut server_end, &[0, 0, 0, 0, 0, 0, 2, b'h', b'i']);
+            server_end
+        });
+        // A plain-text cut is not reported through on_clipboard, but it must be consumed whole.
+        let polled =
+            client.poll_server_message(Duration::from_millis(20), &mut no_frame, &mut no_clipboard);
+        assert!(polled.unwrap());
+        let mut server_end = writer.join().unwrap();
+        send(&mut server_end, &[2]);
+        let polled =
+            client.poll_server_message(Duration::from_secs(2), &mut no_frame, &mut no_clipboard);
+        assert!(
+            polled.unwrap(),
+            "The stream is still aligned on message boundaries"
+        );
+    }
+
+    #[test]
+    fn an_unanswered_incremental_request_is_not_repeated() {
+        let (mut client, mut server_end) = loopback_client(4, 4);
+        client.request_framebuffer_update(true).unwrap();
+        client.request_framebuffer_update(true).unwrap();
+        // Answer with an empty FramebufferUpdate; the next request goes out again.
+        send(&mut server_end, &[0, 0, 0, 0]);
+        assert!(client
+            .poll_server_message(Duration::from_secs(2), &mut no_frame, &mut no_clipboard)
+            .unwrap());
+        client.request_framebuffer_update(true).unwrap();
+        server_end
+            .set_read_timeout(Some(Duration::from_millis(300)))
+            .unwrap();
+        let mut received = Vec::new();
+        let mut buffer = [0u8; 64];
+        while let Ok(read) = server_end.read(&mut buffer) {
+            if read == 0 {
+                break;
+            }
+            received.extend_from_slice(&buffer[..read]);
+        }
+        assert_eq!(received.len(), 20, "Two requests of 10 bytes, not three");
     }
 
     /// Runs security negotiation for macOS login against a loopback server

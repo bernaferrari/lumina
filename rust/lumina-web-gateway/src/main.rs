@@ -16,8 +16,9 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use clap::Parser;
 use futures_util::{SinkExt, StreamExt};
 use lumina_core::control::{
-    ClipboardPayload, ControlMessage, MSG_AUDIO_FRAME, MSG_CLIPBOARD, MSG_COLLAB_CURSOR,
-    MSG_COLLAB_PARTICIPANT, MSG_DISPLAY_LIST, MSG_FILE_ACK, MSG_FILE_CHUNK, MSG_FILE_START,
+    ClipboardPayload, ControlMessage, MAX_CONTROL_PAYLOAD_BYTES, MSG_AUDIO_FRAME, MSG_CLIPBOARD,
+    MSG_COLLAB_CURSOR, MSG_COLLAB_PARTICIPANT, MSG_DISPLAY_LIST, MSG_FILE_ACK, MSG_FILE_CHUNK,
+    MSG_FILE_START,
 };
 use lumina_crypto::{decrypt_video_packet, Decryptor, LABEL_VIDEO_S2C};
 use lumina_encode::{pcm_i16_to_le_bytes, AudioDecoder};
@@ -27,10 +28,10 @@ use parking_lot::Mutex as ParkingMutex;
 use serde::{Deserialize, Serialize};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, Mutex};
-use tokio_tungstenite::accept_hdr_async;
+use tokio_tungstenite::accept_hdr_async_with_config;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
-use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+use tokio_tungstenite::tungstenite::protocol::{CloseFrame, WebSocketConfig};
 use tokio_tungstenite::tungstenite::Message;
 use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
@@ -214,6 +215,32 @@ async fn main() -> anyhow::Result<()> {
     }
 }
 
+/// How long a connection may take to finish the WebSocket upgrade. Each connection holds one of
+/// the gateway's few slots from the moment it is accepted, so a silent one must not keep it.
+const UPGRADE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The largest browser message: one control message (header plus payload), which is also what
+/// a file chunk or clipboard image travels in. Anything bigger is refused before it is buffered.
+const MAX_BROWSER_MESSAGE_BYTES: usize = MAX_CONTROL_PAYLOAD_BYTES + 1024;
+
+fn browser_websocket_config() -> WebSocketConfig {
+    WebSocketConfig::default()
+        .max_message_size(Some(MAX_BROWSER_MESSAGE_BYTES))
+        .max_frame_size(Some(MAX_BROWSER_MESSAGE_BYTES))
+}
+
+/// Completes the WebSocket upgrade within `limit`, with the browser message limits.
+async fn upgrade_browser(
+    stream: TcpStream,
+    callback: impl tokio_tungstenite::tungstenite::handshake::server::Callback + Unpin,
+    limit: Duration,
+) -> anyhow::Result<tokio_tungstenite::WebSocketStream<TcpStream>> {
+    let upgrade = accept_hdr_async_with_config(stream, callback, Some(browser_websocket_config()));
+    Ok(tokio::time::timeout(limit, upgrade)
+        .await
+        .map_err(|_| anyhow::anyhow!("WebSocket upgrade timed out"))??)
+}
+
 #[allow(clippy::result_large_err)] // tungstenite's handshake callback requires its large HTTP error type.
 async fn handle_client(
     stream: TcpStream,
@@ -221,9 +248,11 @@ async fn handle_client(
     context: Arc<GatewayContext>,
 ) -> anyhow::Result<()> {
     let policy = &context.policy;
-    let ws = accept_hdr_async(stream, |request: &Request, response: Response| {
-        validate_handshake(request, response, policy)
-    })
+    let ws = upgrade_browser(
+        stream,
+        |request: &Request, response: Response| validate_handshake(request, response, policy),
+        UPGRADE_TIMEOUT,
+    )
     .await?;
     let (sink, mut source) = ws.split();
     let sink = Arc::new(Mutex::new(sink));
@@ -618,9 +647,16 @@ async fn send_json<T: Serialize>(
 
 #[cfg(test)]
 mod tests {
-    use super::{file_ack_payload, handshake_decision, Args, HandshakePolicy};
+    use super::{
+        browser_websocket_config, file_ack_payload, handshake_decision, upgrade_browser, Args,
+        HandshakePolicy, Request, Response, MAX_BROWSER_MESSAGE_BYTES,
+    };
     use clap::Parser;
-    use lumina_core::control::{ControlMessage, FileTransferResponse, FileTransferState};
+    use lumina_core::control::{
+        ControlMessage, FileTransferResponse, FileTransferState, MAX_CONTROL_PAYLOAD_BYTES,
+    };
+    use std::time::{Duration, Instant};
+    use tokio::net::{TcpListener, TcpStream};
 
     #[test]
     fn file_status_survives_gateway_translation_including_empty_files() {
@@ -650,6 +686,37 @@ mod tests {
             error: None,
         });
         assert!(file_ack_payload(&message).is_none());
+    }
+
+    #[test]
+    fn browser_messages_are_capped_at_one_control_message() {
+        let config = browser_websocket_config();
+        assert_eq!(config.max_message_size, Some(MAX_BROWSER_MESSAGE_BYTES));
+        assert_eq!(config.max_frame_size, Some(MAX_BROWSER_MESSAGE_BYTES));
+        const { assert!(MAX_BROWSER_MESSAGE_BYTES >= MAX_CONTROL_PAYLOAD_BYTES + 9) };
+        // Below tungstenite's 64 MiB default.
+        const { assert!(MAX_BROWSER_MESSAGE_BYTES < 64 << 20) };
+    }
+
+    #[tokio::test]
+    #[allow(clippy::result_large_err)] // tungstenite's handshake callback requires its large HTTP error type.
+    async fn a_connection_that_never_upgrades_gives_its_slot_back() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let _silent = TcpStream::connect(address).await.unwrap();
+        let (stream, _) = listener.accept().await.unwrap();
+        let started = Instant::now();
+        let upgrade = upgrade_browser(
+            stream,
+            |_: &Request, response: Response| Ok(response),
+            Duration::from_millis(100),
+        )
+        .await;
+        assert!(
+            upgrade.is_err(),
+            "The upgrade gives up instead of waiting forever"
+        );
+        assert!(started.elapsed() < Duration::from_secs(5));
     }
 
     #[test]

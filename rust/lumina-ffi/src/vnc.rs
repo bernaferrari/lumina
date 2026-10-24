@@ -1,5 +1,6 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
+use std::time::Duration;
 
 #[cfg(feature = "vnc-sftp")]
 use lumina_vnc::{SshPortForward, SshTunnelConfig};
@@ -94,7 +95,10 @@ pub fn vnc_connect_config(config: LuminaVncConnectConfig) -> Result<(), LuminaFf
     let options = build_connect_options(&config)?;
     // A rejected sign-in stays a sign-in failure (AuthFailed), so the app asks for the
     // credentials again; everything else is still a connection failure.
-    let client = VncClient::connect_options(&options).map_err(LuminaFfiError::from)?;
+    let client = VncClient::connect_options(&options).map_err(|error| {
+        tracing::debug!("VNC connect failed: {error}");
+        LuminaFfiError::from(error)
+    })?;
     let state = VncSessionState {
         width: client.width(),
         height: client.height(),
@@ -219,6 +223,12 @@ pub fn vnc_cursor_rgba() -> Result<Option<LuminaVncCursor>, LuminaFfiError> {
     })
 }
 
+/// How long one poll waits for the server to start a message. Input shares the session's lock,
+/// so this bounds how long a key or pointer event can wait behind an idle poll.
+const VNC_POLL_WAIT: Duration = Duration::from_millis(20);
+
+/// Reads the next server message if one starts soon; `None` when there was no new picture,
+/// including when the server had nothing to send.
 #[uniffi::export]
 pub fn vnc_poll(
     clipboard_callback: Box<dyn LuminaVncClipboardCallback>,
@@ -228,7 +238,8 @@ pub fn vnc_poll(
     let mut frame_size: Option<(u16, u16)> = None;
     slot.state
         .client
-        .read_server_message(
+        .poll_server_message(
+            VNC_POLL_WAIT,
             &mut |_, width, height| {
                 frame_size = Some((width, height));
             },
@@ -244,7 +255,10 @@ pub fn vnc_poll(
                 }
             },
         )
-        .map_err(|_| LuminaFfiError::Transport)?;
+        .map_err(|error| {
+            tracing::debug!("VNC session ended: {error}");
+            LuminaFfiError::Transport
+        })?;
     Ok(frame_size.map(|(width, height)| {
         let rgba = slot.state.client.copy_framebuffer_rgba();
         LuminaVideoFrame {

@@ -47,6 +47,11 @@ pub fn encode_image_provide(png_or_jpeg: &[u8], mime: Option<&str>) -> Result<Ve
     Ok(encode_cut_text_message(&payload))
 }
 
+/// An extended ServerCutText payload that announces the server's capabilities.
+pub fn is_capabilities(bytes: &[u8]) -> bool {
+    bytes.len() >= 4 && u32::from_be_bytes(bytes[0..4].try_into().expect("flags")) & FLAG_CAPS != 0
+}
+
 pub fn parse_server_cut_text(length: i32, bytes: &[u8]) -> Result<Option<ExtendedClipboardData>> {
     if length >= 0 {
         return Ok(None);
