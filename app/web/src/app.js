@@ -1136,7 +1136,10 @@ function bindChrome() {
   });
 
   els.btnDisconnect.addEventListener("click", disconnect);
-  els.btnReconnect.addEventListener("click", reconnect);
+  els.btnReconnect.addEventListener("click", () => {
+    stopAutoReconnect();
+    reconnect();
+  });
   els.btnReconnectCancel.addEventListener("click", cancelReconnect);
 
   els.themeToggle?.addEventListener("click", toggleTheme);
@@ -1537,6 +1540,10 @@ const reconnectScheduler = createReconnectScheduler({
     els.btnReconnect.hidden = true;
     els.btnReconnectCancel.hidden = false;
     setStatus(reason || "Reconnecting…", "connecting");
+  },
+  showWaiting() {
+    els.overlayMessage.textContent = "Waiting for the computer…";
+    setStatus("Reconnecting…", "connecting");
   },
   showUnavailable() {
     setStatus("Reconnect unavailable", "error");

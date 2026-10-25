@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { test } from "node:test";
 import {
   createReconnectScheduler,
   canReconnectState,
@@ -15,7 +16,7 @@ function makeHarness(overrides = {}) {
   let tickFn = null;
   const cleared = [];
   const scheduler = createReconnectScheduler({
-    reconnect: () => attempts.push(attempts.length + 1),
+    reconnect: () => { attempts.push(attempts.length + 1); overrides.reconnect?.(); },
     canReconnect: overrides.canReconnect ?? (() => true),
     isConnected: overrides.isConnected ?? (() => false),
     isSuppressed: overrides.isSuppressed ?? (() => false),
@@ -43,6 +44,7 @@ function makeHarness(overrides = {}) {
       tickFn();
     },
     hasArmedTimer: () => tickFn != null,
+    queuedTick: () => tickFn,
   };
 }
 
@@ -209,3 +211,76 @@ function drain(harness, maxTicks = 1000) {
 }
 
 console.log("reconnect.test.mjs ok");
+
+
+test("the final reconnect has time to succeed before exhaustion is reported", () => {
+  let connected = false;
+  const h = makeHarness({ isConnected: () => connected });
+  h.scheduler.scheduleAutoReconnect("Lost");
+  for (const delay of RECONNECT_DELAYS) for (let i = 0; i < delay; i++) h.tick();
+  assert.equal(h.attempts.length, 5);
+  assert.ok(!h.events.some(([name]) => name === "exhausted"));
+  connected = true;
+  drain(h);
+  assert.ok(!h.events.some(([name]) => name === "exhausted"));
+  assert.equal(h.scheduler.isActive(), false);
+});
+
+test("late socket failures cannot restart an exhausted retry cycle", () => {
+  const h = makeHarness();
+  h.scheduler.scheduleAutoReconnect("Lost");
+  drain(h);
+  h.scheduler.scheduleAutoReconnect("Late close");
+  drain(h);
+  assert.equal(h.attempts.length, 5);
+  h.scheduler.stopAutoReconnect(); // explicit Retry starts a fresh cycle
+  h.scheduler.scheduleAutoReconnect("Retry");
+  drain(h);
+  assert.equal(h.attempts.length, 10);
+});
+
+test("a queued tick from a stopped cycle cannot cancel the new cycle", () => {
+  const h = makeHarness();
+  h.scheduler.scheduleAutoReconnect("Lost");
+  const stale = h.queuedTick();
+  h.scheduler.stopAutoReconnect();
+  h.scheduler.scheduleAutoReconnect("New cycle");
+  stale();
+  assert.ok(h.hasArmedTimer());
+  drain(h);
+  assert.equal(h.attempts.length, 5);
+});
+
+test("a cleared countdown cannot fire after another timer takes its place", () => {
+  const h = makeHarness();
+  h.scheduler.scheduleAutoReconnect("Lost");
+  const stale = h.queuedTick();
+  h.scheduler.clearTimers();
+  h.scheduler.scheduleAutoReconnect("New timer, same cycle");
+  stale();
+  stale();
+  assert.equal(h.attempts.length, 0);
+  drain(h);
+  assert.equal(h.attempts.length, 5);
+});
+
+
+test("clearing the final wait never refunds an attempt that already fired", () => {
+  const h = makeHarness();
+  h.scheduler.scheduleAutoReconnect("Lost");
+  for (const delay of RECONNECT_DELAYS) for (let i = 0; i < delay; i++) h.tick();
+  h.scheduler.clearTimers();
+  assert.equal(h.scheduler.attempt(), 5);
+  h.scheduler.scheduleAutoReconnect("Final socket closed");
+  drain(h);
+  assert.equal(h.attempts.length, 5);
+  assert.equal(h.events.filter(([name]) => name === "exhausted").length, 1);
+});
+
+test("a synchronous connection failure cannot fork the countdown chain", () => {
+  const h = makeHarness({ reconnect: () => h.scheduler.scheduleAutoReconnect("Immediate close") });
+  h.scheduler.scheduleAutoReconnect("Lost");
+  drain(h);
+  assert.equal(h.attempts.length, 5);
+  assert.equal(h.events.filter(([name]) => name === "exhausted").length, 1);
+});

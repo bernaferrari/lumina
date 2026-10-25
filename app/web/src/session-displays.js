@@ -48,8 +48,7 @@ export function createSessionDisplays({
       meta.textContent = `${display.width}×${display.height}${display.primary ? " · Primary" : ""}`;
       button.appendChild(meta);
       button.addEventListener("click", () => {
-        selectDisplay(display.index);
-        els.displayDialog.close();
+        if (selectDisplay(display.index)) els.displayDialog.close();
       });
       item.appendChild(button);
       els.displayList.appendChild(item);
@@ -82,14 +81,25 @@ export function createSessionDisplays({
 
   function selectDisplay(index) {
     const sessionUi = getSessionUi();
+    const current = sessionUi.displays.find((display) => display.index === index);
+    if (!Number.isSafeInteger(index) || index < 0 || !current) {
+      renderDisplayDropdown();
+      setStatus("That display is no longer available", "error");
+      return false;
+    }
+    if (!sendControlFrame(encodeControlSelectDisplay(index))) {
+      // Native selects update themselves before their change callback runs.
+      // Restore that control too, so it agrees with the unchanged stream.
+      renderDisplayDropdown();
+      setStatus("Couldn’t switch displays. Try again when connected.", "error");
+      return false;
+    }
     selectedDisplayIndex = index;
     updateDisplayButton();
     renderDisplayPicker();
     renderDisplayDropdown();
-    if (sendControlFrame(encodeControlSelectDisplay(index))) {
-      const current = sessionUi.displays.find((display) => display.index === index);
-      setStatus(`Switched to ${current?.name ?? `display ${index + 1}`}`, "ok");
-    }
+    setStatus(`Requested ${current.name || `display ${index + 1}`}`, "ok");
+    return true;
   }
 
   function applyDisplaysEvent(displays) {
