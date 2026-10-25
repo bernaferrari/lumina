@@ -1,8 +1,11 @@
 package com.lumina.ui.components
 
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -19,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -431,8 +435,7 @@ fun LuminaSessionFloatingToolbar(
                 }
                 divider()
                 SessionDockAction(
-                    // One word fits a dock slot; the menu keeps the full "Paste photo".
-                    label = stringResource(Res.string.sui_paste),
+                    label = clipboardLabel,
                     icon = icons.Paste,
                     onClick = onClipboard,
                     enabled = clipboardEnabled,
@@ -597,6 +600,8 @@ private fun SessionDockAction(
                 RoundedCornerShape(3.dp),
             )
             .semantics {
+                // The visible label may be cut to fit its slot; screen readers always get it whole.
+                contentDescription = label
                 if (selected) stateDescription = l10nOn
                 if (!enabled) disabledReason?.let { stateDescription = l10nUnavailable.fill(it) }
             },
@@ -665,13 +670,19 @@ private fun SessionHeaderToolBody(
     showLabel: Boolean,
 ) {
     val l10nUnavailable = stringResource(Res.string.common_unavailable)
+    val interaction = remember { MutableInteractionSource() }
     Row(
-        Modifier.clip(RoundedCornerShape(3.dp))
-            .clickable(enabled = enabled, role = Role.Button, onClickLabel = label, onClick = onClick)
+        // A 36dp tool in the title bar, with the full 48dp around it to click or tap; the
+        // hover and press highlight stays on the visible tool.
+        Modifier
+            .clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClickLabel = label, onClick = onClick)
             .semantics {
                 if (!showLabel) contentDescription = label
                 if (!enabled) disabledReason?.let { stateDescription = l10nUnavailable.fill(it) }
             }
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(3.dp))
+            .indication(interaction, LocalIndication.current)
             .heightIn(min = 36.dp)
             .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,

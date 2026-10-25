@@ -135,6 +135,10 @@
     <string name="session_toggle_fullscreen">Toggle fullscreen</string>
     <string name="session_tile_window">Tile window</string>
     <string name="session_float_window">Float window</string>
+    <!-- Key hints in a window's menu: the picker listens for these physical keys (F, T), so keep the Latin letter. -->
+    <string name="session_fullscreen_key">F</string>
+    <string name="session_tile_key">T</string>
+    <string name="session_keyboard_shortcut">Keyboard shortcut: %1$s</string>
     <string name="session_options_for">Options for %1$s</string>
     <string name="session_omarchy_menu">Omarchy menu</string>
     <string name="session_has_windows">Has windows</string>

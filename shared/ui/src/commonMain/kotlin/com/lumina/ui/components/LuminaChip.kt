@@ -2,9 +2,12 @@ package com.lumina.ui.components
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
@@ -16,8 +19,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,11 +59,17 @@ fun LuminaChip(
         tween(140),
     )
     val border by animateColorAsState(if (selected) colors.primary else colors.outlineVariant, tween(140))
+    val interaction = remember { MutableInteractionSource() }
     Row(
-        modifier.heightIn(min = 36.dp).widthIn(min = 36.dp).clip(ChipShape)
+        // The chip reads 36dp tall, but a fingertip gets the full 48dp around it; the ripple
+        // stays on the visible chip.
+        modifier
+            .selectable(selected, interaction, indication = null, enabled = enabled, role = role, onClick = onClick)
+            .minimumInteractiveComponentSize()
+            .heightIn(min = 36.dp).widthIn(min = 36.dp).clip(ChipShape)
             .background(if (selected) colors.primary.copy(alpha = 0.12f) else colors.surfaceContainer)
             .border(1.dp, border, ChipShape)
-            .selectable(selected, enabled = enabled, role = role, onClick = onClick)
+            .indication(interaction, LocalIndication.current)
             .padding(horizontal = 12.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,

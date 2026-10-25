@@ -136,6 +136,9 @@
     <string name="session_toggle_fullscreen">[Ţöĝĝļé ƒûļļšçŕééñ öñé ţŵö]</string>
     <string name="session_tile_window">[Ţîļé ŵîñđöŵ öñé]</string>
     <string name="session_float_window">[Ƒļöåţ ŵîñđöŵ öñé]</string>
+    <string name="session_fullscreen_key">[Ƒ öñé]</string>
+    <string name="session_tile_key">[Ţ öñé]</string>
+    <string name="session_keyboard_shortcut">[Ķéýƀöåŕđ šĥöŕţçûţ: %1$s öñé ţŵö]</string>
     <string name="session_options_for">[Öþţîöñš ƒöŕ %1$s öñé]</string>
     <string name="session_omarchy_menu">[Öɱåŕçĥý ɱéñû öñé]</string>
     <string name="session_has_windows">[Ĥåš ŵîñđöŵš öñé]</string>

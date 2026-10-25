@@ -8,6 +8,7 @@ import com.lumina.ui.res.pio_return_to_lumina_try_save_again
 import com.lumina.ui.text.uiText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -29,6 +30,9 @@ internal actual fun receivedExportDirectory(): String = "${NSHomeDirectory()}/Li
 // UIKit delegates are weak; this single active lease retains both picker and delegate until completion.
 private class ExportPresentation(val picker: UIDocumentPickerViewController, val delegate: UIDocumentPickerDelegateProtocol)
 private var activePresentation: ExportPresentation? = null
+
+// One owned main-thread scope for picker completions, instead of an orphan scope per callback.
+private val exportScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
 internal actual suspend fun presentReceivedFileExport(file: ReceivedFileExportLease): Result<ReceivedFileExportOutcome> =
     receivedFileExportPresentation(uiText(Res.string.pio_couldn_t_open_save_return_to_lumina)) {
@@ -54,7 +58,7 @@ internal actual suspend fun presentReceivedFileExport(file: ReceivedFileExportLe
                     if (finished) return
                     finished = true
                     if (activePresentation === presentation) activePresentation = null
-                    CoroutineScope(Dispatchers.Main).launch {
+                    exportScope.launch {
                         finishReceivedExportReading(file)
                         if (continuation.isActive) continuation.resume(Result.success(outcome))
                     }
@@ -74,12 +78,12 @@ internal actual suspend fun presentReceivedFileExport(file: ReceivedFileExportLe
                 picker.delegate = delegate
                 continuation.invokeOnCancellation {
                     // This dismisses only our exact picker, never a replacement presentation.
-                    CoroutineScope(Dispatchers.Main).launch {
+                    exportScope.launch {
                         if (activePresentation === presentation) {
                             activePresentation = null
                             finished = true
                             picker.dismissViewControllerAnimated(true, completion = {
-                                CoroutineScope(Dispatchers.Main).launch { finishReceivedExportReading(file) }
+                                exportScope.launch { finishReceivedExportReading(file) }
                             })
                         }
                     }
@@ -89,7 +93,7 @@ internal actual suspend fun presentReceivedFileExport(file: ReceivedFileExportLe
                 } catch (failure: Exception) {
                     finished = true
                     if (activePresentation === presentation) activePresentation = null
-                    CoroutineScope(Dispatchers.Main).launch {
+                    exportScope.launch {
                         finishReceivedExportReading(file)
                         if (continuation.isActive) {
                             continuation.resume(

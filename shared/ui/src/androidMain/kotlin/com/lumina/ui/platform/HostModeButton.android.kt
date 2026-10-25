@@ -43,7 +43,6 @@ import com.lumina.engine.host.openAccessibilitySettings
 import com.lumina.ui.config.collectConfigAsState
 import com.lumina.ui.res.*
 import com.lumina.ui.security.SetPinDialog
-import com.lumina.ui.text.asString
 import com.lumina.ui.viewmodel.HomeViewModel
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource

@@ -50,6 +50,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.concurrent.Volatile
 import kotlin.math.min
 import kotlin.time.Clock
 
@@ -64,6 +65,8 @@ class VncProtocolEngine(
     private val scope: CoroutineScope,
 ) : ProtocolEngine {
     override val transport: TransportType = TransportType.VNC
+
+    @Volatile
     override var isConnected: Boolean = false
         private set
 
@@ -79,6 +82,7 @@ class VncProtocolEngine(
      * [disconnect]. Distinct from [isConnected] (which is set only after a full open) so a
      * half-open session is still torn down while [disconnect] stays idempotent for callers.
      */
+    @Volatile
     private var nativeSessionOpen = false
 
     private val _videoFrames = MutableSharedFlow<VideoFrame>(extraBufferCapacity = 2)
@@ -90,11 +94,15 @@ class VncProtocolEngine(
     private var pointerY = 0
     private var buttonMask = 0
     private var vncHostAddress: String? = null
+
+    @Volatile
     private var sshTunnel: SshTunnelConfig? = null
     private var sshSidecarOnly = false
     private var useMacClipboardScripts = true
     private var reconnectAttempts = 0
     private var lastSession: NegotiatedSession? = null
+
+    @Volatile
     private var recoveryGeneration = 0L
     private val appForeground = MutableStateFlow(true)
 
@@ -177,8 +185,8 @@ class VncProtocolEngine(
         nativeSessionOpen = true
         currentCoroutineContext().ensureActive()
         refreshDisplays()
-        if (session.sshTunnel != null) {
-            runCatching { openSftp(session.sshTunnel!!) }
+        session.sshTunnel?.let { tunnel ->
+            runCatching { openSftp(tunnel) }
                 .onFailure { println("WARN [VncProtocolEngine] SFTP open failed: ${it.message}") }
         }
         // Connected only once the native session, displays, and file transport
@@ -252,13 +260,13 @@ class VncProtocolEngine(
         channel.close()
     }
 
-    override suspend fun selectDisplay(index: Int): Result<Unit> = runCatching {
+    override suspend fun selectDisplay(index: Int): Result<Unit> = runSuspendCatching {
         requireConnected("Display selection")
         PlatformRust.vncSelectDisplay(index)
         refreshDisplays()
     }
 
-    override suspend fun sendInputEvent(event: InputEvent): Result<Unit> = runCatching {
+    override suspend fun sendInputEvent(event: InputEvent): Result<Unit> = runSuspendCatching {
         requireConnected("Input")
         when (event) {
             is InputEvent.MouseMove -> {
@@ -322,7 +330,7 @@ class VncProtocolEngine(
         }
     }
 
-    override suspend fun sendClipboard(data: ClipboardPayload): Result<Unit> = runCatching {
+    override suspend fun sendClipboard(data: ClipboardPayload): Result<Unit> = runSuspendCatching {
         requireConnected("Clipboard")
         val text = data.text?.trim().orEmpty()
         if (text.isEmpty() && !data.hasImage) {
@@ -371,7 +379,7 @@ class VncProtocolEngine(
         }
     }
 
-    override suspend fun listRemoteDirectory(path: String): Result<RemoteDirectoryListing> = runCatching {
+    override suspend fun listRemoteDirectory(path: String): Result<RemoteDirectoryListing> = runSuspendCatching {
         requireConnected("Remote directory listing")
         if (sshTunnel == null) {
             throw UnsupportedProtocolOperation("VNC remote directories require an SSH tunnel")

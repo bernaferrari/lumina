@@ -344,3 +344,55 @@ async fn a_bound_host_still_answers_unbound_viewers() {
     viewer_result.expect("browser and unpinned viewers keep working");
     assert!(!host_result.unwrap().bound);
 }
+
+#[tokio::test]
+async fn the_host_finds_the_matching_credential_in_any_slot() {
+    let stored: Vec<(String, Vec<u8>)> = (0..256)
+        .map(|n| {
+            (
+                format!("viewer-{n}"),
+                format!("credential-{n}").into_bytes(),
+            )
+        })
+        .collect();
+    for slot in [0, 128, 255] {
+        let (mut viewer, mut host) = pair();
+        let credential = stored[slot].1.clone();
+        let (viewer_result, host_result) = tokio::join!(
+            async {
+                let result = client_handshake_io(&mut viewer, &credential).await;
+                viewer.tx = mpsc::unbounded_channel().0;
+                result
+            },
+            async {
+                let result = server_handshake_io_with_credentials(&mut host, &stored).await;
+                host.tx = mpsc::unbounded_channel().0;
+                result
+            },
+        );
+        let viewer_secret = viewer_result.unwrap();
+        let host_session = host_result.unwrap();
+        assert_eq!(host_session.credential_id, format!("viewer-{slot}"));
+        assert_eq!(
+            viewer_secret.key(LABEL_CTRL_C2S),
+            host_session.secret.key(LABEL_CTRL_C2S)
+        );
+    }
+
+    // A credential the host does not hold still fails after trying them all.
+    let (mut viewer, mut host) = pair();
+    let (_, host_result) = tokio::join!(
+        async {
+            let result = client_handshake_io(&mut viewer, b"unknown").await;
+            viewer.tx = mpsc::unbounded_channel().0;
+            result
+        },
+        async {
+            let result = server_handshake_io_with_credentials(&mut host, &stored).await;
+            host.tx = mpsc::unbounded_channel().0;
+            result
+        },
+    );
+    assert!(matches!(host_result, Err(LuminaError::Auth(_))));
+    assert!(!host.crypto_enabled);
+}

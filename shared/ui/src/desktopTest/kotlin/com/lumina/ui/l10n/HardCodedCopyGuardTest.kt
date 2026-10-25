@@ -48,6 +48,8 @@ class HardCodedCopyGuardTest {
             """Text("${'$'}{width}×${'$'}height")""",
             """animateFloatAsState(1f, label = "dock alpha")""",
             "Crossfade(\n    target,\n    label = \"Session panel entry\",",
+            "AnimatedContent(\n    targetState = dock,\n" + "    transitionSpec = { fadeIn(tween(1)) },\n".repeat(14) +
+                "    label = \"phone dock\",",
             """Text(stringResource(Res.string.connect))""",
             """// Text("Connect") in a comment""",
         )
@@ -60,8 +62,9 @@ class HardCodedCopyGuardTest {
         val relative = file.relativeTo(srcDir).invariantSeparatorsPath
         val lines = file.readLines()
         return lines.flatMapIndexed { index, line ->
-            // An animation's `label = "…"` often sits a few lines below the call that owns it.
-            val call = lines.subList(maxOf(0, index - 10), index + 1).joinToString("\n")
+            // An animation's `label = "…"` often sits well below the call that owns it, after a
+            // long `transitionSpec`; look far enough back to find the enclosing call.
+            val call = lines.subList(maxOf(0, index - 40), index + 1).joinToString("\n")
             copyLiterals(line, call).map { literal -> Hit("$relative: $literal", "$relative:${index + 1}", line.trim()) }
         }
     }
@@ -89,6 +92,27 @@ class HardCodedCopyGuardTest {
             return Regex("""\p{L}{2,}""").containsMatchIn(outsideTemplates)
         }
 
+        /**
+         * The name of the call whose argument list holds [literal] on the last line of [context]:
+         * walk back from the literal to the first unmatched `(` and take the name before it.
+         */
+        private fun enclosingCall(context: String, line: String, literal: String): String {
+            val before = context.removeSuffix(line) + line.substring(0, maxOf(0, line.indexOf(literal)))
+            val code = before.lines().joinToString("\n") { it.substringBefore("//") }
+            var depth = 0
+            for (i in code.indices.reversed()) {
+                when (code[i]) {
+                    ')' -> depth++
+                    '(' -> if (depth == 0) {
+                        return Regex("""([A-Za-z_]\w*)\s*$""").find(code.substring(0, i))?.groupValues?.get(1).orEmpty()
+                    } else {
+                        depth--
+                    }
+                }
+            }
+            return ""
+        }
+
         fun copyLiterals(line: String, context: String = line): List<String> {
             val code = line.substringBefore("//").trim()
             if (code.startsWith("*") || code.startsWith("/*")) return emptyList()
@@ -96,7 +120,7 @@ class HardCodedCopyGuardTest {
                 val literal = match.groupValues[1]
                 when {
                     !hasWords(literal) -> null
-                    match.value.startsWith("label") && DEBUG_LABEL.containsMatchIn(context) -> null
+                    match.value.startsWith("label") && DEBUG_LABEL.matches(enclosingCall(context, line, match.value)) -> null
                     // `label = "statusDot"` / `"workspace-number"`: an id for tooling, not a sentence.
                     match.value.startsWith("label") && literal.matches(Regex("[a-z][A-Za-z0-9-]*")) -> null
                     else -> literal

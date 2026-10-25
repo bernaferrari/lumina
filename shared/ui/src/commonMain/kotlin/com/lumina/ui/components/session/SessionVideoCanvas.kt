@@ -24,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -32,11 +33,13 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.lumina.domain.model.ConnectionStatus
 import com.lumina.domain.model.RemotePointerMode
@@ -55,11 +58,8 @@ import com.lumina.ui.render.GpuVideoSurface
 import com.lumina.ui.render.VideoFrameRenderer
 import com.lumina.ui.res.*
 import com.lumina.ui.screens.connectingMessage
-import com.lumina.ui.screens.luminaSpringViewportGestures
-import androidx.compose.runtime.setValue
 import com.lumina.ui.screens.followCameraPan
-import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.layout.onSizeChanged
+import com.lumina.ui.screens.luminaSpringViewportGestures
 import com.lumina.ui.theme.LocalLuminaExpressiveTokens
 import com.lumina.ui.viewmodel.SessionViewModel
 import com.lumina.ui.viewmodel.session.FittedViewportTransform

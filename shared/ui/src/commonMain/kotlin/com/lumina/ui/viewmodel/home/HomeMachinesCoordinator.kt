@@ -89,9 +89,8 @@ class HomeMachinesCoordinator(
         emptyList()
     }
 
-    private suspend fun loadVncMachines() =
-        sessionRepository
-            .getProfiles()
-            .mapNotNull { it.toVncMachine() }
-            .sortedBy { it.name.lowercase() }
+    private suspend fun loadVncMachines() = sessionRepository
+        .getProfiles()
+        .mapNotNull { it.toVncMachine() }
+        .sortedBy { it.name.lowercase() }
 }

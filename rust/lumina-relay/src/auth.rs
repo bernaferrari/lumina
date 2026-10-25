@@ -216,7 +216,7 @@ pub fn generate_support_code(exists: impl Fn(&str) -> bool) -> String {
 /// RFC 4648 base32 alphabet (no padding) — what authenticator apps expect.
 const BASE32_ALPHABET: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 /// TOTP time step in seconds (RFC 6238 default).
-const TOTP_STEP_SEC: u64 = 30;
+pub const TOTP_STEP_SEC: u64 = 30;
 /// TOTP code length in decimal digits (RFC 6238 default).
 const TOTP_DIGITS: u32 = 6;
 /// Length of a generated secret in bytes (160 bits, RFC 6238 §4 recommendation).
@@ -305,17 +305,25 @@ pub fn totp_code(secret_base32: &str, time_sec: u64) -> Option<String> {
 /// Accepts ±1 step (±30s) of clock skew. Digit comparison is constant-time so a
 /// wrong code leaks nothing about how close it was.
 pub fn verify_totp(secret_base32: &str, code: &str, time_sec: u64) -> bool {
+    verify_totp_step(secret_base32, code, time_sec).is_some()
+}
+
+/// [`verify_totp`] that also returns the time step the code matched, so a
+/// caller can refuse a code that was already used.
+pub fn verify_totp_step(secret_base32: &str, code: &str, time_sec: u64) -> Option<u64> {
     use crate::util::constant_time_eq;
     let counter = time_sec / TOTP_STEP_SEC;
     let supplied = code.trim();
-    let mut matched = false;
+    let mut matched = None;
     // All three candidates are evaluated unconditionally (no early return) so the
     // response time is independent of which step matched.
     for delta in [-1_i64, 0, 1] {
         let step = counter.saturating_add_signed(delta);
         if let Some(value) = totp_raw(secret_base32, step) {
             let expected = format!("{value:0width$}", width = TOTP_DIGITS as usize);
-            matched |= constant_time_eq(supplied.as_bytes(), expected.as_bytes());
+            if constant_time_eq(supplied.as_bytes(), expected.as_bytes()) {
+                matched = Some(step);
+            }
         }
     }
     matched

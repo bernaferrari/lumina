@@ -34,7 +34,7 @@ use serde::{Deserialize, Serialize};
 use lumina_core::error::{LuminaError, Result};
 use ring::rand::SecureRandom;
 
-use crate::keys::{KeyPair, SessionSecret, ROLE_CLIENT, ROLE_SERVER};
+use crate::keys::{EcdhSecret, KeyPair, SessionSecret, ROLE_CLIENT, ROLE_SERVER};
 
 /// The unbound handshake: credential proofs only, no channel or host binding.
 pub const HANDSHAKE_VERSION: u8 = 2;
@@ -263,8 +263,13 @@ pub fn server_session_secret_for(
     binding: Option<&HandshakeBinding>,
 ) -> Result<SessionSecret> {
     let transcript = transcript_for(client_hello, server_hello, binding)?;
-    let client_pub = b64_decode(&client_hello.pubkey)?;
-    SessionSecret::derive(server_keypair, &client_pub, credential, &transcript)
+    Ok(server_ecdh(server_keypair, client_hello)?.session_secret(credential, &transcript))
+}
+
+/// Host-side ECDHE half alone, so several credentials can be tried against one
+/// key agreement (see [`EcdhSecret::session_secret`]).
+pub fn server_ecdh(server_keypair: &KeyPair, client_hello: &ClientHello) -> Result<EcdhSecret> {
+    EcdhSecret::agree(server_keypair, &b64_decode(&client_hello.pubkey)?)
 }
 
 /// Build the client's auth proof (proves it knows the credential + ECDHE).

@@ -19,8 +19,8 @@
 
 use ring::hkdf::{KeyType, Prk, Salt, HKDF_SHA256};
 use ring::rand::{SecureRandom, SystemRandom};
-use serde::{Deserialize, Serialize};
 use x25519_dalek::{PublicKey, StaticSecret};
+use zeroize::Zeroize;
 
 use lumina_core::error::{LuminaError, Result};
 
@@ -63,11 +63,27 @@ impl KeyType for KeyMaterial {
 }
 
 /// An X25519 keypair. May be used as a long-lived host identity or generated
-/// fresh per handshake for forward secrecy.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// fresh per handshake for forward secrecy. The secret half never prints and
+/// is wiped when the pair is dropped.
+#[derive(Clone)]
 pub struct KeyPair {
     pub public_key: Vec<u8>,
     pub secret_key: Vec<u8>,
+}
+
+impl std::fmt::Debug for KeyPair {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("KeyPair")
+            .field("public_key", &self.public_key)
+            .field("secret_key", &"<redacted>")
+            .finish()
+    }
+}
+
+impl Drop for KeyPair {
+    fn drop(&mut self) {
+        self.secret_key.zeroize();
+    }
 }
 
 impl KeyPair {
@@ -78,6 +94,7 @@ impl KeyPair {
         rng.fill(&mut secret_bytes)
             .map_err(|_| LuminaError::Crypto("failed to generate key material".into()))?;
         let secret = StaticSecret::from(secret_bytes);
+        secret_bytes.zeroize();
         let public = PublicKey::from(&secret);
         Ok(Self {
             public_key: public.as_bytes().to_vec(),
@@ -87,6 +104,51 @@ impl KeyPair {
 
     pub fn public_key_base64(&self) -> String {
         base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &self.public_key)
+    }
+}
+
+/// The ECDHE half of a session secret. A host computes it once and then
+/// tries each stored credential with [`EcdhSecret::session_secret`]. Wiped on
+/// drop.
+pub struct EcdhSecret(x25519_dalek::SharedSecret);
+
+impl EcdhSecret {
+    /// X25519 agreement between `local` and the peer's 32-byte public key.
+    pub fn agree(local: &KeyPair, remote_public: &[u8]) -> Result<Self> {
+        let remote_arr: [u8; 32] = remote_public
+            .try_into()
+            .map_err(|_| LuminaError::Crypto("invalid remote public key length".into()))?;
+        let mut local_arr: [u8; 32] = local
+            .secret_key
+            .as_slice()
+            .try_into()
+            .map_err(|_| LuminaError::Crypto("invalid local secret key length".into()))?;
+
+        let local_secret = StaticSecret::from(local_arr);
+        local_arr.zeroize();
+        let remote_key = PublicKey::from(remote_arr);
+        let shared = local_secret.diffie_hellman(&remote_key);
+        // A low-order (small-subgroup) peer key forces an all-zero shared
+        // secret that any observer can compute, collapsing the ECDHE half of
+        // the key schedule to the credential alone. Reject it outright.
+        if !shared.was_contributory() {
+            return Err(LuminaError::Crypto(
+                "remote public key is a low-order point".into(),
+            ));
+        }
+        Ok(Self(shared))
+    }
+
+    /// Mix in `credential` and bind `transcript` (see [`SessionSecret::derive`]).
+    pub fn session_secret(&self, credential: &[u8], transcript: &[u8]) -> SessionSecret {
+        // HKDF-Extract: salt = ECDHE shared secret, IKM = credential.
+        // An attacker without the credential cannot reproduce the PRK even if
+        // they observe the entire handshake (e.g. a relaying MITM).
+        let salt = Salt::new(HKDF_SHA256, self.0.as_bytes());
+        SessionSecret {
+            prk: salt.extract(credential),
+            transcript: transcript.to_vec(),
+        }
     }
 }
 
@@ -111,36 +173,7 @@ impl SessionSecret {
         credential: &[u8],
         transcript: &[u8],
     ) -> Result<Self> {
-        let remote_arr: [u8; 32] = remote_public
-            .try_into()
-            .map_err(|_| LuminaError::Crypto("invalid remote public key length".into()))?;
-        let local_arr: [u8; 32] = local
-            .secret_key
-            .as_slice()
-            .try_into()
-            .map_err(|_| LuminaError::Crypto("invalid local secret key length".into()))?;
-
-        let local_secret = StaticSecret::from(local_arr);
-        let remote_key = PublicKey::from(remote_arr);
-        let shared = local_secret.diffie_hellman(&remote_key);
-        // A low-order (small-subgroup) peer key forces an all-zero shared
-        // secret that any observer can compute, collapsing the ECDHE half of
-        // the key schedule to the credential alone. Reject it outright.
-        if !shared.was_contributory() {
-            return Err(LuminaError::Crypto(
-                "remote public key is a low-order point".into(),
-            ));
-        }
-
-        // HKDF-Extract: salt = ECDHE shared secret, IKM = credential.
-        // An attacker without the credential cannot reproduce the PRK even if
-        // they observe the entire handshake (e.g. a relaying MITM).
-        let salt = Salt::new(HKDF_SHA256, shared.as_bytes());
-        let prk = salt.extract(credential);
-        Ok(Self {
-            prk,
-            transcript: transcript.to_vec(),
-        })
+        Ok(EcdhSecret::agree(local, remote_public)?.session_secret(credential, transcript))
     }
 
     /// Derive a 32-byte key for a labeled stream/channel.
@@ -266,6 +299,17 @@ pub fn split_moq_salt_prefix(payload: &[u8]) -> Option<(&[u8; 32], &[u8])> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keypair_debug_never_prints_the_secret() {
+        let pair = KeyPair {
+            public_key: vec![1; 32],
+            secret_key: vec![0xAB; 32],
+        };
+        let printed = format!("{pair:?}");
+        assert!(printed.contains("<redacted>"));
+        assert!(!printed.contains("171"), "secret bytes leaked: {printed}");
+    }
 
     fn transcript_of(a: &KeyPair, b: &KeyPair) -> Vec<u8> {
         let mut t = a.public_key.clone();

@@ -620,6 +620,7 @@ fn prune_ephemeral_maps(e: &mut RelayEphemeralState, now: f64) {
         viewer_queues,
         promoted_viewers,
         pending_transfers: _,
+        totp_last_steps,
     } = e;
     let open = |id: &String| sessions.contains_key(id);
     session_tokens.retain(|id, _| open(id));
@@ -637,6 +638,9 @@ fn prune_ephemeral_maps(e: &mut RelayEphemeralState, now: f64) {
     promoted_viewers.retain(|_, promoted| {
         now - promoted.promoted_at <= PROMOTED_PICKUP_TTL_SEC && open(&promoted.session_id)
     });
+    // A step older than the skew window can no longer be replayed.
+    let counter = now as u64 / crate::auth::TOTP_STEP_SEC;
+    totp_last_steps.retain(|_, step| step.saturating_add(1) >= counter);
 }
 
 /// Durably record a session that was already reserved in the ephemeral maps:

@@ -950,3 +950,192 @@ async fn sso_verify_requires_a_single_use_relay_nonce() {
         assert_eq!(json["code"], "sso_nonce_invalid");
     }
 }
+
+// ── H. Signaling fields and connect credentials are bounded ─────────────────
+
+fn ice(session_id: &str, token: &str, candidate: &str) -> Value {
+    serde_json::json!({
+        "sessionId": session_id, "token": token, "role": "ice", "candidate": candidate,
+    })
+}
+
+#[tokio::test]
+async fn oversized_signal_fields_are_refused_before_they_are_stored() {
+    use lumina_relay::state::{MAX_ICE_CANDIDATE_BYTES, MAX_SDP_BYTES};
+
+    let state = test_state();
+    let app = build_router(state.clone(), false);
+    let (device_id, password, _) = register_online(&app, "big-signal-host").await;
+    let (session_id, viewer) = connect(&app, &device_id, &password).await;
+
+    let huge_sdp = format!("v=0\r\n{}", "a".repeat(MAX_SDP_BYTES));
+    let (status, json) = post_json(
+        &app,
+        "/v1/webrtc/signal",
+        signal(&session_id, &viewer, "offer", &huge_sdp),
+    )
+    .await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(json["code"], "signal_too_large");
+    let huge_candidate = format!("candidate:{}", "1".repeat(MAX_ICE_CANDIDATE_BYTES));
+    let (status, _) = post_json(
+        &app,
+        "/v1/webrtc/signal",
+        ice(&session_id, &viewer, &huge_candidate),
+    )
+    .await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert!(state.ephemeral.read().webrtc_signals.is_empty());
+
+    // A large but real-sized offer (browsers send a few KiB) still goes through.
+    let real_sdp = format!(
+        "v=0\r\n{}",
+        "a=candidate:1 1 udp 1 1.2.3.4 1 typ host\r\n".repeat(400)
+    );
+    let (status, _) = post_json(
+        &app,
+        "/v1/webrtc/signal",
+        signal(&session_id, &viewer, "offer", &real_sdp),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn one_side_cannot_push_the_other_sides_candidates_out() {
+    use lumina_relay::state::MAX_ICE_CANDIDATES;
+
+    let app = build_router(test_state(), false);
+    let (device_id, password, device_token) = register_online(&app, "ice-ring-host").await;
+    let (session_id, viewer) = connect(&app, &device_id, &password).await;
+    let host = host_token_for(&app, &device_id, &device_token, &session_id).await;
+
+    let host_candidate = "candidate:1 1 udp 1 10.0.0.1 1 typ host";
+    let (status, _) = post_json(
+        &app,
+        "/v1/webrtc/signal",
+        ice(&session_id, &host, host_candidate),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    for n in 0..MAX_ICE_CANDIDATES + 10 {
+        let candidate = format!("candidate:{n} 1 udp 1 10.0.1.1 {n} typ host");
+        let (status, _) = post_json(
+            &app,
+            "/v1/webrtc/signal",
+            ice(&session_id, &viewer, &candidate),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+    }
+
+    let (status, json) = get_json(
+        &app,
+        &format!("/v1/webrtc/signal?sessionId={session_id}&role=ice"),
+        &host,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let entries = json["candidates"].as_array().unwrap();
+    let from = |role: &str| entries.iter().filter(|e| e["role"] == role).count();
+    assert_eq!(from("host"), 1, "the host's candidate must survive");
+    assert_eq!(from("viewer"), MAX_ICE_CANDIDATES);
+    // The viewer's own ring dropped its oldest entries, not its newest.
+    assert!(entries.iter().any(|e| e["candidate"]
+        .as_str()
+        .is_some_and(|c| c.starts_with(&format!("candidate:{} ", MAX_ICE_CANDIDATES + 9)))));
+    assert!(!entries.iter().any(|e| e["candidate"]
+        .as_str()
+        .is_some_and(|c| c.starts_with("candidate:0 "))));
+}
+
+#[tokio::test]
+async fn wrong_connect_passwords_and_2fa_codes_spend_the_failure_budget() {
+    use lumina_relay::state::RATE_MAX_AUTH_FAILURES;
+
+    let state = test_state();
+    let app = build_router(state.clone(), false);
+    let (device_id, password, _) = register_online(&app, "connect-budget-host").await;
+    for _ in 0..RATE_MAX_AUTH_FAILURES - 2 {
+        let (status, _) = post_json(
+            &app,
+            "/v1/webrtc/signal",
+            signal("no-such-session", "wrong", "offer", "v=0"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+    let (status, _) = post_json(
+        &app,
+        "/v1/devices/connect",
+        serde_json::json!({ "deviceId": device_id, "password": "not-the-password" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let secret = lumina_relay::auth::generate_totp_secret();
+    state
+        .store
+        .set_device_totp(&device_id, Some(&secret))
+        .unwrap();
+    let now = lumina_relay::util::now_epoch() as u64;
+    let code = lumina_relay::auth::totp_code(&secret, now).unwrap();
+    let wrong = format!("{:06}", (code.parse::<u32>().unwrap() + 1) % 1_000_000);
+    let (status, json) = post_json(
+        &app,
+        "/v1/devices/connect",
+        serde_json::json!({ "deviceId": device_id, "password": password, "totpCode": wrong }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{json}");
+    // Both failures counted: even the right password and code are refused.
+    let (status, _) = post_json(
+        &app,
+        "/v1/devices/connect",
+        serde_json::json!({ "deviceId": device_id, "password": password, "totpCode": code }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[tokio::test]
+async fn a_2fa_code_opens_one_session_only() {
+    let state = test_state();
+    let app = build_router(state.clone(), false);
+    let (device_id, password, _) = register_online(&app, "totp-replay-host").await;
+    let secret = lumina_relay::auth::generate_totp_secret();
+    state
+        .store
+        .set_device_totp(&device_id, Some(&secret))
+        .unwrap();
+    let now = lumina_relay::util::now_epoch() as u64;
+    let code = lumina_relay::auth::totp_code(&secret, now).unwrap();
+    let request =
+        serde_json::json!({ "deviceId": device_id, "password": password, "totpCode": code });
+
+    let (status, json) = post_json(&app, "/v1/devices/connect", request.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    let (status, json) = post_json(&app, "/v1/devices/connect", request).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(json["code"], "totp_reused");
+    // The previous step's code (still inside the skew window) is refused too.
+    let earlier = lumina_relay::auth::totp_code(&secret, now - 30).unwrap();
+    let (status, _) = post_json(
+        &app,
+        "/v1/devices/connect",
+        serde_json::json!({ "deviceId": device_id, "password": password, "totpCode": earlier }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(state.ephemeral.read().totp_last_steps.len(), 1);
+
+    // Remembered steps are dropped once they fall outside the skew window.
+    state
+        .ephemeral
+        .write()
+        .totp_last_steps
+        .insert("long-ago".into(), now / 30 - 5);
+    lumina_relay::util::evict_state(&state);
+    let e = state.ephemeral.read();
+    assert!(!e.totp_last_steps.contains_key("long-ago"));
+    assert!(e.totp_last_steps.contains_key(&device_id));
+}

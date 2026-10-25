@@ -19,6 +19,8 @@ import kotlinx.cinterop.ptr
 import kotlinx.cinterop.value
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -36,6 +38,19 @@ object IosHostLauncher : KoinComponent {
     val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
     private val _lastError = MutableStateFlow<UiText?>(null)
     val lastError: StateFlow<UiText?> = _lastError.asStateFlow()
+
+    // One owned scope; each mDNS start/stop chains on the previous one so a quick
+    // start-then-stop can never land out of order and leave the host advertised.
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var mdnsJob: Job? = null
+
+    private fun enqueueMdns(action: suspend () -> Unit) {
+        val previous = mdnsJob
+        mdnsJob = scope.launch {
+            previous?.join()
+            action()
+        }
+    }
 
     fun startFromSettings(streaming: StreamingSettings) {
         val profile = StreamQualityProfiles.resolve(streaming)
@@ -66,18 +81,14 @@ object IosHostLauncher : KoinComponent {
             _lastError.value = failureMessage ?: uiText(Res.string.platform_couldn_t_start_screen_sharing)
             return
         }
-        CoroutineScope(Dispatchers.Default).launch {
-            mdnsAdvertiser.start()
-        }
+        enqueueMdns { mdnsAdvertiser.start() }
     }
 
     fun stop() {
         bridge.stopIosHost()
         _isRunning.value = false
         _lastError.value = null
-        CoroutineScope(Dispatchers.Default).launch {
-            mdnsAdvertiser.stop()
-        }
+        enqueueMdns { mdnsAdvertiser.stop() }
     }
 
     fun refresh() {

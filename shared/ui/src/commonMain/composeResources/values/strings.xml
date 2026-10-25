@@ -140,8 +140,6 @@
     <string name="session_watch_only">Watch only</string>
     <string name="session_send_file">Send file</string>
     <string name="session_send_photo">Send photo</string>
-    <string name="session_paste_now">Paste now</string>
-    <string name="session_paste_photo">Paste photo</string>
     <string name="session_sending_file">Sending file…</string>
     <string name="session_something_wrong">Something went wrong</string>
     <string name="session_leave_cd">Leave session</string>

@@ -18,10 +18,9 @@ use std::pin::Pin;
 use lumina_core::control::{parse_bounded_json, ControlMessage, MSG_HANDSHAKE};
 use lumina_core::error::{LuminaError, Result};
 use lumina_crypto::{
-    client_proof, client_session_secret_for, host_signature_message, server_proof,
-    server_session_secret_for, verify_client, verify_server, AuthProof, ClientHello,
-    HandshakeBinding, KeyPair, ServerHello, SessionSecret, HANDSHAKE_VERSION,
-    HANDSHAKE_VERSION_BOUND, LABEL_CTRL_C2S, LABEL_CTRL_S2C,
+    client_proof, client_session_secret_for, host_signature_message, server_ecdh, server_proof,
+    verify_client, verify_server, AuthProof, ClientHello, HandshakeBinding, KeyPair, ServerHello,
+    SessionSecret, HANDSHAKE_VERSION, HANDSHAKE_VERSION_BOUND, LABEL_CTRL_C2S, LABEL_CTRL_S2C,
 };
 
 pub use crate::host_identity::{HostIdentity, HostPin};
@@ -385,20 +384,26 @@ async fn server_handshake_inner(
     let hello = ServerHello::answering(&keypair, &client_hello)?;
     send_handshake(io, &hello).await?;
     let proof: AuthProof = recv_handshake(io).await?;
-    let Some((credential_id, secret)) = credentials.iter().find_map(|(id, credential)| {
-        let secret =
-            server_session_secret_for(&keypair, &client_hello, &hello, credential, binding).ok()?;
-        verify_client(&secret, &proof).then(|| (id.clone(), secret))
-    }) else {
+    // One key agreement; only the credential mix is redone per credential.
+    // Every credential is tried even after a match, so the time taken does
+    // not reveal which slot matched.
+    let transcript = lumina_crypto::handshake::transcript_for(&client_hello, &hello, binding)?;
+    let ecdh = server_ecdh(&keypair, &client_hello)?;
+    let mut matched = None;
+    for (id, credential) in credentials {
+        let secret = ecdh.session_secret(credential, &transcript);
+        if verify_client(&secret, &proof) && matched.is_none() {
+            matched = Some((id.clone(), secret));
+        }
+    }
+    let Some((credential_id, secret)) = matched else {
         tracing::warn!("viewer E2EE authentication failed; refusing control");
         return Err(LuminaError::Auth("viewer credential rejected".into()));
     };
     let mut reply = server_proof(&secret);
-    if let Some((host, binding)) = bound.as_ref() {
+    if let Some((host, _)) = bound.as_ref() {
         // Signed only after the viewer proved the credential, so an
         // unauthenticated peer never obtains a host signature.
-        let transcript =
-            lumina_crypto::handshake::transcript_for(&client_hello, &hello, Some(binding))?;
         let (scheme, signature) = host.identity.sign(&host_signature_message(&transcript))?;
         reply.certificate = Some(lumina_crypto::handshake::b64_encode(
             host.identity.certificate_der(),

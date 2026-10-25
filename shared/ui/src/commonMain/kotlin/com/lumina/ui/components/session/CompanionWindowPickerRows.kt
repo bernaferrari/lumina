@@ -170,8 +170,21 @@ internal fun PickerWindowRow(
     val l10nWorkspace = stringResource(Res.string.session_workspace)
     val workspaceMoveLabels = snapshot.workspaces.associate { it.id to workspaceLabel(snapshot, it.id).asString() }
     val localizedCurrentWindow = stringResource(Res.string.ui_current_window_eaa1ee)
+    val l10nFullscreenKey = stringResource(Res.string.session_fullscreen_key)
+    val l10nTileKey = stringResource(Res.string.session_tile_key)
+    val l10nKeyboardShortcut = stringResource(Res.string.session_keyboard_shortcut)
 
     val colors = MaterialTheme.colorScheme
+
+    /** A menu item's key hint; screen readers hear "Keyboard shortcut: F", not a bare letter. */
+    @Composable
+    fun keyHint(key: String) = Text(
+        key,
+        Modifier.semantics { contentDescription = l10nKeyboardShortcut.fill(key) },
+        style = MaterialTheme.typography.labelSmall,
+        color = colors.onSurfaceVariant,
+    )
+
     var options by remember(window.address, snapshot.generation) { mutableStateOf(false) }
     val title = window.title.ifBlank { window.app.ifBlank { l10nUntitledWindow } }
     val lifted = controller.lifted(window.address)
@@ -339,13 +352,7 @@ internal fun PickerWindowRow(
                         OmarchyDropdownMenuItem(
                             text = { Text(l10nMoveTo.fill(workspace.name.ifBlank { l10nWorkspace.fill(workspace.id) })) },
                             trailingIcon = if (workspace.id in 1..9) {
-                                {
-                                    Text(
-                                        workspace.id.toString(),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = colors.onSurfaceVariant,
-                                    )
-                                }
+                                { keyHint(workspace.id.toString()) }
                             } else {
                                 null
                             },
@@ -359,7 +366,7 @@ internal fun PickerWindowRow(
                 if (abilities.windowState && window.workspaceId == activeWorkspace) {
                     OmarchyDropdownMenuItem(
                         text = { Text(stringResource(Res.string.ui_toggle_fullscreen_c13ff7)) },
-                        trailingIcon = { Text("F", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant) },
+                        trailingIcon = { keyHint(l10nFullscreenKey) },
                         onClick = {
                             options = false
                             onWindowState("fullscreen_window")
@@ -367,7 +374,7 @@ internal fun PickerWindowRow(
                     )
                     OmarchyDropdownMenuItem(
                         text = { Text(if (window.floating) l10nTileWindow else l10nFloatWindow) },
-                        trailingIcon = { Text("T", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant) },
+                        trailingIcon = { keyHint(l10nTileKey) },
                         onClick = {
                             options = false
                             onWindowState("floating_window")

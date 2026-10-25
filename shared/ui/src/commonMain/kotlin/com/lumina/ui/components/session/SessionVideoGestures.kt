@@ -282,7 +282,9 @@ internal fun Modifier.sessionVideoCanvasGestures(
                         ) {
                             val measured = velocity.calculateVelocity()
                             glide = glideScope.launch {
-                                TrackpadMotion.glide(Offset(measured.x, measured.y), lastUptimeMillis) { step, at -> trackpadMove(step, at) }
+                                TrackpadMotion.glide(Offset(measured.x, measured.y), lastUptimeMillis) { step, at ->
+                                    trackpadMove(step, at)
+                                }
                             }
                         }
                         if (state == SessionCanvasGestureState.Pressed) {

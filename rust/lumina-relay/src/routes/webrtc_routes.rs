@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 use crate::state::{
     AppState, AuthQuery, SessionRole, WebRtcSignalPost, WebRtcSignalQuery, MAX_ICE_CANDIDATES,
-    RATE_MAX_DEFAULT, RATE_MAX_SIGNAL,
+    MAX_ICE_CANDIDATE_BYTES, MAX_SDP_BYTES, MAX_SDP_MID_BYTES, RATE_MAX_DEFAULT, RATE_MAX_SIGNAL,
 };
 use crate::util::{
     bearer_token, client_ip, ice_servers_for_user, now_epoch, rate_limited, rate_limited_for,
@@ -137,6 +137,21 @@ pub(in crate::routes) async fn webrtc_signal_post(
         )
             .into_response();
     }
+    let too_long =
+        |field: &Option<String>, max: usize| field.as_ref().is_some_and(|v| v.len() > max);
+    if too_long(&body.sdp, MAX_SDP_BYTES)
+        || too_long(&body.candidate, MAX_ICE_CANDIDATE_BYTES)
+        || too_long(&body.sdp_mid, MAX_SDP_MID_BYTES)
+    {
+        return (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            Json(json!({
+                "error": "signal field is too large",
+                "code": "signal_too_large",
+            })),
+        )
+            .into_response();
+    }
     let role = match check_session_role(&state, &ip, &body.session_id, &body.token).await {
         Ok(Some(role)) => role,
         Ok(None) => {
@@ -209,10 +224,14 @@ pub(in crate::routes) async fn webrtc_signal_post(
         }
         "ice" if body.candidate.is_some() => {
             room.last_activity = now;
-            // Bound memory: drop the oldest candidate(s) when the room is full.
-            if room.ice.len() >= MAX_ICE_CANDIDATES {
-                let overflow = room.ice.len() - MAX_ICE_CANDIDATES + 1;
-                room.ice.drain(0..overflow);
+            // Bound memory: once this side is full, drop its oldest candidate.
+            // The other side's candidates are never touched.
+            let mine =
+                |entry: &Value| entry.get("role").and_then(Value::as_str) == Some(role.as_str());
+            if room.ice.iter().filter(|entry| mine(entry)).count() >= MAX_ICE_CANDIDATES {
+                if let Some(oldest) = room.ice.iter().position(mine) {
+                    room.ice.remove(oldest);
+                }
             }
             room.ice.push(json!({
                 "role": role.as_str(),

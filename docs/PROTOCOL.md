@@ -832,8 +832,7 @@ accept/decline, magic link, `/v1/auth/sso/callback`, `/v1/auth/sso/config` and
 ## 11. File-access policy
 
 All live file handling goes through `FileTransferActor` / `FileTransferSession`
-(`rust/lumina-transport/src/file_transfers.rs`), which also takes `MSG_LIST_DIR`.
-`rust/lumina-host-agent/src/file_ops.rs` is not compiled (no `mod file_ops`). The
+(`rust/lumina-transport/src/file_transfers.rs`), which also takes `MSG_LIST_DIR`. The
 policy is `RemoteFilePolicy` in `rust/lumina-core/src/file_browser.rs`, with separate
 read and write rules (`RemoteAccess::{Read, Write}`).
 

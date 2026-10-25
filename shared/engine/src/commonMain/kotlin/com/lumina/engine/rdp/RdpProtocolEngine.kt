@@ -51,6 +51,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.concurrent.Volatile
 import kotlin.math.min
 import kotlin.time.Clock
 
@@ -65,6 +66,8 @@ class RdpProtocolEngine(
     private val scope: CoroutineScope,
 ) : ProtocolEngine {
     override val transport: TransportType = TransportType.RDP
+
+    @Volatile
     override var isConnected: Boolean = false
         private set
 
@@ -80,12 +83,15 @@ class RdpProtocolEngine(
      * [disconnect]. Distinct from [isConnected] (which is set only after a full open) so a
      * half-open session is still torn down while [disconnect] stays idempotent for callers.
      */
+    @Volatile
     private var nativeSessionOpen = false
 
     // Mid-session transport failures retry openSession like the VNC engine;
     // exhaustion is reported through connectionEvents instead of crashing.
     private var reconnectAttempts = 0
     private var lastSession: NegotiatedSession? = null
+
+    @Volatile
     private var recoveryGeneration = 0L
     private val appForeground = MutableStateFlow(true)
 
@@ -97,6 +103,8 @@ class RdpProtocolEngine(
     private val _displays = MutableStateFlow<List<RemoteDisplay>>(emptyList())
     private val _remoteAudio = MutableSharedFlow<AudioFrame>(extraBufferCapacity = 8)
     private var audioEnabled = false
+
+    @Volatile
     private var sshTunnel: SshTunnelConfig? = null
 
     private var pointerX = 0
@@ -167,8 +175,8 @@ class RdpProtocolEngine(
         nativeSessionOpen = true
         currentCoroutineContext().ensureActive()
         refreshDisplays()
-        if (session.sshTunnel != null) {
-            runCatching { openSftp(session.sshTunnel!!) }
+        session.sshTunnel?.let { tunnel ->
+            runCatching { openSftp(tunnel) }
                 .onFailure { println("WARN [RdpProtocolEngine] SFTP open failed: ${it.message}") }
         }
         // Connected only once the native session, displays, and SFTP transport
@@ -238,13 +246,13 @@ class RdpProtocolEngine(
         channel.close()
     }
 
-    override suspend fun selectDisplay(index: Int): Result<Unit> = runCatching {
+    override suspend fun selectDisplay(index: Int): Result<Unit> = runSuspendCatching {
         requireConnected("Display selection")
         PlatformRust.rdpSelectDisplay(index)
         refreshDisplays()
     }
 
-    override suspend fun sendInputEvent(event: InputEvent): Result<Unit> = runCatching {
+    override suspend fun sendInputEvent(event: InputEvent): Result<Unit> = runSuspendCatching {
         requireConnected("Input")
         when (event) {
             is InputEvent.MouseMove -> {
@@ -309,7 +317,7 @@ class RdpProtocolEngine(
         }
     }
 
-    override suspend fun sendClipboard(data: ClipboardPayload): Result<Unit> = runCatching {
+    override suspend fun sendClipboard(data: ClipboardPayload): Result<Unit> = runSuspendCatching {
         requireConnected("Clipboard")
         val text = data.text?.trim().orEmpty()
         val imageBytes = data.imageBytes
@@ -324,7 +332,7 @@ class RdpProtocolEngine(
         }
     }
 
-    override suspend fun listRemoteDirectory(path: String): Result<RemoteDirectoryListing> = runCatching {
+    override suspend fun listRemoteDirectory(path: String): Result<RemoteDirectoryListing> = runSuspendCatching {
         requireConnected("Remote directory listing")
         when {
             path.isEmpty() ->
@@ -368,7 +376,7 @@ class RdpProtocolEngine(
         }
     }
 
-    override suspend fun requestFileTransfer(request: FileTransferRequest): Result<FileTransferHandle> = runCatching {
+    override suspend fun requestFileTransfer(request: FileTransferRequest): Result<FileTransferHandle> = runSuspendCatching {
         if (request.direction != TransferDirection.UPLOAD) {
             throw UnsupportedProtocolOperation(
                 "RDP generic transfer does not support downloads; use downloadRemoteFile",
@@ -386,7 +394,7 @@ class RdpProtocolEngine(
         }.getOrThrow()
     }
 
-    override suspend fun downloadRemoteFile(remotePath: String): Result<FileTransferHandle> = runCatching {
+    override suspend fun downloadRemoteFile(remotePath: String): Result<FileTransferHandle> = runSuspendCatching {
         requireConnected("Remote file download")
         val fileName = remotePath.substringAfterLast('/').substringAfterLast('\\')
         val localPath = "${resolveIncomingDirectory()}/$fileName"
@@ -423,7 +431,7 @@ class RdpProtocolEngine(
                 ),
             )
         }
-        return runCatching {
+        return runSuspendCatching {
             val fileName = localPath.substringAfterLast('/').substringAfterLast('\\')
             fileTransfers.blockingTransfer(fileName, TransferDirection.UPLOAD) {
                 when (target.backend) {

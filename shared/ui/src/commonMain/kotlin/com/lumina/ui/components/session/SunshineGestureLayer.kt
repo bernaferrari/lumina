@@ -35,7 +35,6 @@ data class SunshineViewportTransform(val zoom: Float = 1f, val pan: Offset = Off
 /** Screen pixels of two-finger travel per wheel tick. */
 private const val SCROLL_PIXELS_PER_TICK = 48f
 
-
 /** Fit-center and transformed viewport calculations shared by the gesture layer and UI. */
 object SunshineViewportMath {
     fun imageRect(display: Size, video: Size): Size {

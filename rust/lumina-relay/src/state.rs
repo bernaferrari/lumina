@@ -144,6 +144,9 @@ pub struct RelayEphemeralState {
     /// accept/decline. Drives the relay-side coordination of session transfers
     /// without disconnecting the host; also persisted in the durable ledger.
     pub pending_transfers: HashMap<String, TransferRequest>,
+    /// device_id -> the last TOTP time step accepted on connect, so a code
+    /// works once. Pruned once the step is outside the skew window.
+    pub totp_last_steps: HashMap<String, u64>,
 }
 
 /// Which side of a relay session a session bearer token belongs to.
@@ -581,8 +584,15 @@ pub const MAX_LIVE_SUPPORT_CODES_PER_DEVICE: usize = 4;
 /// take part. Each failure also counts against the source's
 /// [`RATE_MAX_AUTH_FAILURES`].
 pub const GLOBAL_SUPPORT_FAILURE_BUDGET: u64 = 60;
-/// Max ICE candidates buffered per WebRTC room (memory bound).
+/// Max ICE candidates buffered per side of a WebRTC room (memory bound). Each
+/// side has its own budget so one peer cannot push out the other's.
 pub const MAX_ICE_CANDIDATES: usize = 64;
+/// Largest accepted SDP offer/answer. Real ones are a few KiB.
+pub const MAX_SDP_BYTES: usize = 64 * 1024;
+/// Largest accepted ICE candidate line (real ones are ~100-200 bytes) and
+/// `sdpMid` tag.
+pub const MAX_ICE_CANDIDATE_BYTES: usize = 4 * 1024;
+pub const MAX_SDP_MID_BYTES: usize = 256;
 pub const WEBRTC_SIGNAL_TTL_SEC: f64 = 600.0;
 /// Cap on retained session-history rows (newest kept; oldest dropped on insert).
 pub const MAX_SESSION_HISTORY: usize = 1000;

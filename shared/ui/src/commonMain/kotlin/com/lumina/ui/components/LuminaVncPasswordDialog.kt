@@ -34,10 +34,10 @@ fun LuminaVncPasswordDialog(
                 rejected && authMode != VncAuthMode.VNC_PASSWORD -> Res.string.auth_rejected_mac_help
                 rejected -> Res.string.auth_rejected_vnc_help
                 else -> when (authMode) {
-                VncAuthMode.MACOS_LOGIN -> Res.string.auth_mac_help
-                VncAuthMode.VNC_PASSWORD -> Res.string.auth_vnc_help
-                VncAuthMode.NONE -> Res.string.auth_none_help
-                VncAuthMode.AUTO -> Res.string.auth_auto_help
+                    VncAuthMode.MACOS_LOGIN -> Res.string.auth_mac_help
+                    VncAuthMode.VNC_PASSWORD -> Res.string.auth_vnc_help
+                    VncAuthMode.NONE -> Res.string.auth_none_help
+                    VncAuthMode.AUTO -> Res.string.auth_auto_help
                 }
             },
         ),

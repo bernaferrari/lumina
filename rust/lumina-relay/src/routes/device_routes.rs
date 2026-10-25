@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 
 use crate::auth::{
     generate_device_id, generate_password, hash_password_off_thread, verify_password_off_thread,
-    verify_totp,
+    verify_totp_step,
 };
 use crate::sso::{groups_allow_access, OidcClaims};
 use crate::state::{
@@ -221,8 +221,12 @@ pub(in crate::routes) async fn connect_device(
     if rate_limited(&state, &ip, RATE_MAX_CONNECT) {
         return super::too_many_requests();
     }
+    if let Err(refusal) = super::refuse_exhausted_auth(&state, &ip) {
+        return refusal;
+    }
     let lookup = body.device_id.clone();
     let Some(device) = db!(state, |s| s.store.get_device(&lookup)) else {
+        super::record_auth_failure(&state, &ip);
         return (
             StatusCode::UNAUTHORIZED,
             Json(json!({ "error": "invalid device credentials" })),
@@ -235,9 +239,6 @@ pub(in crate::routes) async fn connect_device(
     // top of the password; callers without it get a 403 they can act on.
     let rotate = query.rotate_password.unwrap_or(false);
     if rotate {
-        if let Err(refusal) = super::refuse_exhausted_auth(&state, &ip) {
-            return refusal;
-        }
         let supplied = bearer_token(&headers);
         if !supplied.is_some_and(|token| device_token_matches(&device.token, token)) {
             if supplied.is_some() {
@@ -258,6 +259,7 @@ pub(in crate::routes) async fn connect_device(
             verify_password_off_thread(body.password.clone(), device.password_hash.clone()).await
         )
     {
+        super::record_auth_failure(&state, &ip);
         return (
             StatusCode::UNAUTHORIZED,
             Json(json!({ "error": "invalid device credentials" })),
@@ -275,10 +277,33 @@ pub(in crate::routes) async fn connect_device(
             )
                 .into_response();
         };
-        if !verify_totp(secret, code, now_epoch() as u64) {
+        let Some(step) = verify_totp_step(secret, code, now_epoch() as u64) else {
+            super::record_auth_failure(&state, &ip);
             return (
                 StatusCode::UNAUTHORIZED,
                 Json(json!({ "error": "invalid 2FA code" })),
+            )
+                .into_response();
+        };
+        // Each code works once: a step at or before the last accepted one is
+        // a replay, even inside the skew window.
+        let fresh = {
+            let mut e = state.ephemeral.write();
+            let last = e.totp_last_steps.entry(device.id.clone()).or_insert(0);
+            let fresh = step > *last;
+            if fresh {
+                *last = step;
+            }
+            fresh
+        };
+        if !fresh {
+            super::record_auth_failure(&state, &ip);
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({
+                    "error": "this 2FA code was already used; wait for the next one",
+                    "code": "totp_reused",
+                })),
             )
                 .into_response();
         }

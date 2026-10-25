@@ -82,7 +82,8 @@ class TailnetPeerPresentationTest {
             }
             assertEquals(listOf(peer.id, computer.id), connected, "Presentation must keep the existing explicit-address handoff")
             assertSame(OmarchyHomeIcons.Route, peer.homeDeviceIcon())
-            assertSame(OmarchyHomeIcons.Computer, computer.homeDeviceIcon())
+            // A verified host shows its platform: a Linux machine named "Omarchy" gets the Omarchy mark.
+            assertSame(OmarchyHomeIcons.OmarchyMark, computer.homeDeviceIcon())
         } finally {
             scene.close()
         }
@@ -120,7 +121,7 @@ class TailnetPeerPresentationTest {
         val entry = phone.searchEntry {}
         assertEquals("Android phone · 100.64.0.2", entry.detail)
         assertEquals(null, entry.kindLabel)
-        assertSame(OmarchyHomeIcons.Computer, entry.icon)
+        assertSame(OmarchyHomeIcons.Phone, entry.icon)
     }
 
     @Test

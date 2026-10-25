@@ -44,7 +44,10 @@ class TrackpadMotionTest {
         assertEquals(0, steps, "Below a clear flick, the pointer stops dead")
 
         var travel = 0f
-        TrackpadMotion.glide(Offset(2_000f, 0f), 0L) { step, _ -> steps++; travel += step.x }
+        TrackpadMotion.glide(Offset(2_000f, 0f), 0L) { step, _ ->
+            steps++
+            travel += step.x
+        }
         assertTrue(steps in 1..10, "A glide is a few frames: $steps")
         assertTrue(travel < 2_000f * 0.1f, "and carries well under a tenth of a second's travel: $travel")
     }

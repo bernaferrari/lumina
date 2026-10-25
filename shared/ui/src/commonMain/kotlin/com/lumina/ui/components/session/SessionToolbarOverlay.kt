@@ -339,14 +339,9 @@ internal fun SessionFloatingToolbar(
             } else {
                 stringResource(Res.string.session_send_file)
             },
-            clipboardLabel =
-            if (prefersOnScreenKeyboard) {
-                stringResource(
-                    Res.string.session_paste_photo,
-                )
-            } else {
-                stringResource(Res.string.session_paste_now)
-            },
+            // It pastes whatever the clipboard holds, text or a picture: "Paste" in the dock, the
+            // title bar, and the menu alike.
+            clipboardLabel = stringResource(Res.string.sui_paste),
             onToggleCollab = { viewModel.toggleCollaboration() },
             audioSupported = media.audioSupported,
             onToggleAudio = { viewModel.toggleAudio() },

@@ -3,8 +3,8 @@ package com.lumina.ui.screens
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
-import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateCentroidSize
+import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
@@ -34,7 +34,6 @@ private enum class TwoFingerMode { Undecided, Pinch, Pan }
 
 /** How many touch slops a two-finger pan must spread before it may zoom. */
 private const val PAN_TO_PINCH_SLOPS = 3f
-
 
 /**
  * Where a pan may go at [zoom]. The gestures cover the whole video area, letterbox included,
