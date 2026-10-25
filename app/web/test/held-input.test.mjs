@@ -68,3 +68,12 @@ test("releasing one physical modifier keeps its other side held", () => {
   f.held.releaseKey("ShiftRight");
   assert.equal(f.sent.filter(event => event.pressed === false).length, 1);
 });
+
+test("right Command/Super sends right Meta rather than the context-menu key", () => {
+  const f = fixture();
+  for (const code of ["MetaRight", "Space"]) f.held.pressKey(code, hostKeyCode({ code }));
+  for (const code of ["Space", "MetaRight"]) f.held.releaseKey(code);
+  assert.deepEqual(f.sent.map(({ code, pressed }) => [code, pressed]), [
+    [92, true], [32, true], [32, false], [92, false],
+  ]);
+});

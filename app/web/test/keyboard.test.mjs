@@ -61,3 +61,8 @@ assert.equal(shouldCaptureKey(evt("ControlLeft", "Control", { repeat: true })), 
 assert.equal(shouldCaptureKey(evt("WakeUp", "WakeUp")), false);
 
 console.log("keyboard.test.mjs ok");
+
+assert.equal(hostKeyCode(evt("MetaLeft", "Meta")), 91);
+assert.equal(hostKeyCode(evt("MetaRight", "Meta")), 92);
+assert.equal(hostKeyCode(evt("ContextMenu", "ContextMenu")), 93);
+assert.equal(shouldCaptureKey(evt("ContextMenu", "ContextMenu")), true);

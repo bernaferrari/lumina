@@ -92,9 +92,15 @@ export function createSessionFiles({
     const transferId = start.transfer_id;
     if (!transferId) return;
     if (String(start.direction).toUpperCase() === "DOWNLOAD") {
+      const totalBytes = Number(start.total_bytes ?? 0);
+      if (!Number.isSafeInteger(totalBytes) || totalBytes < 0) {
+        sessionUi.incomingFiles.delete(transferId);
+        updateFileStatus("Couldn’t receive file. Its size is invalid.");
+        return;
+      }
       sessionUi.incomingFiles.set(transferId, {
         fileName: start.file_name || "download.bin",
-        totalBytes: Number(start.total_bytes ?? 0),
+        totalBytes,
         chunks: new Map(),
         received: 0,
       });
@@ -144,27 +150,41 @@ export function createSessionFiles({
     const transferId = chunk.transfer_id;
     if (!transferId) return;
 
-    if (chunk.data_b64) {
-      const binary = atob(chunk.data_b64);
-      const bytes = new Uint8Array(binary.length);
-      for (let i = 0; i < binary.length; i += 1) {
-        bytes[i] = binary.charCodeAt(i);
+    const incoming = sessionUi.incomingFiles.get(transferId);
+    if (!incoming) return;
+    const fail = () => {
+      sessionUi.incomingFiles.delete(transferId);
+      updateFileStatus(`Couldn’t receive ${incoming.fileName}. Try sending it again.`);
+    };
+
+    let data = chunk.data;
+    if (typeof chunk.data_b64 === "string") {
+      try {
+        const binary = atob(chunk.data_b64);
+        data = Uint8Array.from(binary, char => char.charCodeAt(0));
+      } catch {
+        fail();
+        return;
       }
-      chunk.data = bytes;
     }
 
-    const incoming = sessionUi.incomingFiles.get(transferId);
-    if (incoming && chunk.data) {
-      incoming.chunks.set(Number(chunk.offset ?? 0), chunk.data);
-      incoming.received = Array.from(incoming.chunks.values()).reduce((sum, part) => sum + part.length, 0);
-      const pct = incoming.totalBytes
-        ? Math.round((incoming.received / incoming.totalBytes) * 100)
-        : 0;
-      updateFileStatus(`Receiving ${incoming.fileName} · ${pct}%`);
-      if (chunk.eof) {
-        finishIncomingDownload(transferId, incoming);
-      }
+    const offset = Number(chunk.offset ?? 0);
+    // Both control transports are ordered. Never concatenate a gap, overlap,
+    // or truncated EOF into a seemingly successful but corrupt download.
+    if (!(data instanceof Uint8Array) || !Number.isSafeInteger(offset)
+      || offset !== incoming.received
+      || data.length > incoming.totalBytes - incoming.received
+      || (chunk.eof && offset + data.length !== incoming.totalBytes)) {
+      fail();
+      return;
     }
+    if (data.length > 0) incoming.chunks.set(offset, data);
+    incoming.received += data.length;
+    const pct = incoming.totalBytes
+      ? Math.round((incoming.received / incoming.totalBytes) * 100)
+      : 0;
+    updateFileStatus(`Receiving ${incoming.fileName} · ${pct}%`);
+    if (chunk.eof) finishIncomingDownload(transferId, incoming);
   }
 
   /**
