@@ -511,20 +511,25 @@ export class LuminaWebRtcViewer {
         channel.bufferedAmountLowThreshold = CONTROL_BUFFER_LOW_THRESHOLD;
         await new Promise((resolve) => {
           const finish = () => {
-            channel.removeEventListener("bufferedamountlow", onLow);
-            channel.removeEventListener("close", onStateChange);
+            clearInterval(timer);
+            channel.removeEventListener("bufferedamountlow", check);
+            channel.removeEventListener("close", check);
             resolve();
           };
-          const onLow = () => finish();
-          const onStateChange = () => {
-            if (channel.readyState !== "open") finish();
+          const check = () => {
+            if (!stillActive() || this.closed || this.controlChannel !== channel || channel.readyState !== "open"
+              || channel.bufferedAmount <= CONTROL_BUFFER_LOW_THRESHOLD) finish();
           };
-          channel.addEventListener("bufferedamountlow", onLow);
-          channel.addEventListener("close", onStateChange);
+          // A file can be cancelled while its healthy channel remains congested.
+          // No channel event is guaranteed in that case, so also check ownership.
+          const timer = setInterval(check, 20);
+          channel.addEventListener("bufferedamountlow", check);
+          channel.addEventListener("close", check);
+          check();
         });
       } else {
         // No bufferedamountlow support — poll with a small await delay.
-        while (!this.closed && this.controlChannel === channel && channel.readyState === "open"
+        while (stillActive() && !this.closed && this.controlChannel === channel && channel.readyState === "open"
             && channel.bufferedAmount > CONTROL_BUFFER_LOW_THRESHOLD) {
           await new Promise((resolve) => setTimeout(resolve, 20));
         }

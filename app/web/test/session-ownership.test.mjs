@@ -7,7 +7,7 @@ import { createSessionFiles, setupDragDrop } from "../src/session-files.js";
 import { createSessionAudio } from "../src/session-audio.js";
 import { createDefaultSessionUi } from "../src/session-state.js";
 import { decodeControlMessage } from "../src/control.js";
-import { encodeControlFileStart, encodeControlMessage } from "../src/protocol.js";
+import { FILE_CHUNK_SIZE, encodeControlFileStart, encodeControlMessage } from "../src/protocol.js";
 import { parseControlEnvelope } from "../src/control.js";
 import { videoSessionRequest, acceptedVideoSession, acceptVideoSession, DEFAULT_VIDEO_PROFILE, MSG_SESSION_OPEN_ACK } from "../src/session-intent.js";
 import { LuminaWebRtcViewer } from "../src/webrtc.js";
@@ -51,7 +51,11 @@ function fixture(t) {
   };
 }
 
-const file = (data = [], name = "sample.bin") => ({ name, arrayBuffer: async () => Uint8Array.from(data).buffer });
+const file = (data = [], name = "sample.bin") => {
+  const blob = new Blob([Uint8Array.from(data)]);
+  return { name, size: blob.size, arrayBuffer: () => blob.arrayBuffer(), slice: (start, end) => blob.slice(start, end) };
+};
+const pendingFile = (name, read) => ({ name, size: 2, arrayBuffer: read, slice: () => ({ arrayBuffer: read }) });
 
 function dropFiles(files, controller) {
   const handlers = new Map();
@@ -68,8 +72,8 @@ test("a real multi-file drop cannot send remaining files to a replacement comput
   const read = deferred();
   let secondRead = false;
   const pending = dropFiles([
-    { name: "first-private.bin", arrayBuffer: () => read.promise },
-    { name: "second-private.bin", arrayBuffer: async () => { secondRead = true; return Uint8Array.of(2).buffer; } },
+    pendingFile("first-private.bin", () => read.promise),
+    pendingFile("second-private.bin", async () => { secondRead = true; return Uint8Array.of(2).buffer; }),
   ], f.files);
   f.files.clearFileTransfers();
   f.replace();
@@ -84,7 +88,7 @@ test("clearing a real dropped batch cancels its remainder even on the same endpo
   const f = fixture(t);
   const read = deferred();
   const pending = dropFiles([
-    { name: "first.bin", arrayBuffer: () => read.promise }, file([2], "second.bin"),
+    pendingFile("first.bin", () => read.promise), file([2], "second.bin"),
   ], f.files);
   f.files.clearFileTransfers();
   read.resolve(Uint8Array.of(1).buffer);
@@ -118,7 +122,7 @@ test("browser viewer negotiates native file completion without claiming browser 
 test("file read that finishes after changing computers cannot start an upload", async t => {
   const f = fixture(t);
   const read = deferred();
-  const upload = f.files.uploadSelectedFile({ name: "private.bin", arrayBuffer: () => read.promise });
+  const upload = f.files.uploadSelectedFile(pendingFile("private.bin", () => read.promise));
   f.files.clearFileTransfers();
   f.replace();
   read.resolve(Uint8Array.of(1, 2).buffer);
@@ -132,7 +136,7 @@ test("file read that finishes after changing computers cannot start an upload", 
 test("clearing transfers cancels pending reads even on the same endpoint", async t => {
   const f = fixture(t);
   const read = deferred();
-  const upload = f.files.uploadSelectedFile({ name: "private.bin", arrayBuffer: () => read.promise });
+  const upload = f.files.uploadSelectedFile(pendingFile("private.bin", () => read.promise));
   f.files.clearFileTransfers();
   read.resolve(Uint8Array.of(1).buffer);
   await upload;
@@ -366,7 +370,7 @@ function appLifecycle(f, mic) {
 test("the real app reset retires pending file reads even when its transport is retained", async t => {
   const f = fixture(t);
   const read = deferred();
-  const upload = f.files.uploadSelectedFile({ name: "private.bin", arrayBuffer: () => read.promise });
+  const upload = f.files.uploadSelectedFile(pendingFile("private.bin", () => read.promise));
   appLifecycle(f).resetSessionUi();
   read.resolve(Uint8Array.of(1).buffer);
   await upload;
@@ -380,7 +384,7 @@ test("the real app teardown immediately retires microphone capture and pending u
   mic.permission.resolve(mic.stream);
   await capture;
   const read = deferred();
-  const upload = f.files.uploadSelectedFile({ name: "private.bin", arrayBuffer: () => read.promise });
+  const upload = f.files.uploadSelectedFile(pendingFile("private.bin", () => read.promise));
   f.state.webrtc.disconnect = () => {};
   appLifecycle(f, mic).teardownTransports();
   assert.equal(f.state.connected, false);
@@ -425,7 +429,7 @@ test("the real gateway close callback retires pending audio permission and file 
   const mic = microphone(t, f);
   const capture = mic.audio.toggleMicrophone();
   const read = deferred();
-  const upload = f.files.uploadSelectedFile({ name: "private.bin", arrayBuffer: () => read.promise });
+  const upload = f.files.uploadSelectedFile(pendingFile("private.bin", () => read.promise));
   const context = appLifecycle(f, mic);
   const socket = {};
   f.state.socket = socket;
@@ -441,4 +445,84 @@ test("the real gateway close callback retires pending audio permission and file 
   assert.equal(mic.stopped, 1);
   assert.equal(mic.contexts.length, 0);
   assert.equal(f.sent.length, 0);
+});
+
+
+test("uploads read bounded slices instead of loading the entire file", async t => {
+  const f = fixture(t);
+  const reads = [];
+  const source = {
+    name: "large.bin", size: FILE_CHUNK_SIZE * 2 + 3,
+    arrayBuffer() { throw new Error("whole-file allocation forbidden"); },
+    slice(start, end) {
+      reads.push([start, end]);
+      return { arrayBuffer: async () => new Uint8Array(end - start).fill(start / FILE_CHUNK_SIZE + 1).buffer };
+    },
+  };
+  await f.files.uploadSelectedFile(source);
+  assert.deepEqual(reads, [[0, FILE_CHUNK_SIZE], [FILE_CHUNK_SIZE, FILE_CHUNK_SIZE * 2], [FILE_CHUNK_SIZE * 2, source.size]]);
+  assert.equal(f.sent.length, 4);
+  const events = await Promise.all(f.sent.map(s => decodeControlMessage(s.frame)));
+  assert.equal(events[0].total_bytes, source.size);
+  assert.deepEqual(events.slice(1).map(e => [e.offset, e.data.length, e.data[0], e.eof]), [
+    [0, FILE_CHUNK_SIZE, 1, false], [FILE_CHUNK_SIZE, FILE_CHUNK_SIZE, 2, false], [FILE_CHUNK_SIZE * 2, 3, 3, true],
+  ]);
+});
+
+test("a read failure after upload starts cancels the receiver's partial file", async t => {
+  const f = fixture(t);
+  const source = { name: "removed.bin", size: FILE_CHUNK_SIZE + 1,
+    arrayBuffer() { throw new Error("whole-file allocation forbidden"); },
+    slice(start, end) { return { arrayBuffer: async () => {
+      if (start) throw new Error("file became unreadable");
+      return new ArrayBuffer(end - start);
+    } }; },
+  };
+  await assert.doesNotReject(f.files.uploadSelectedFile(source));
+  assert.equal(f.sent.length, 3, "start, first chunk, cancellation");
+  const cancelled = parseControlEnvelope(f.sent[2].frame);
+  assert.equal(cancelled.kind, 56);
+  const start = await decodeControlMessage(f.sent[0].frame);
+  assert.equal(JSON.parse(new TextDecoder().decode(cancelled.payload)).transfer_id, start.transfer_id);
+  assert.equal(f.ui.fileTransfers.size, 0);
+  assert.match(f.status.textContent, /Couldn’t send/);
+});
+
+test("cancelled WebRTC upload settles even when the open channel never drains", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  const channel = new EventTarget();
+  Object.assign(channel, { readyState: "open", bufferedAmount: 2 * 1024 * 1024, bufferedAmountLowThreshold: 0 });
+  let active = true, settled = false, sent = false;
+  const viewer = { controlChannel: channel, closed: false, sendControl() { sent = true; return true; } };
+  const pending = LuminaWebRtcViewer.prototype.sendControlWithBackpressure.call(viewer, new ArrayBuffer(0), () => active);
+  pending.then(() => { settled = true; });
+  active = false;
+  t.mock.timers.tick(20);
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(settled, true);
+  assert.equal(await pending, false);
+  assert.equal(sent, false);
+});
+
+test("switching computers during a later file slice drops its result without changing new UI", async t => {
+  const f = fixture(t);
+  const waiting = deferred(), read = deferred();
+  const source = { name: "large-private.bin", size: FILE_CHUNK_SIZE + 1,
+    slice(start, end) { return { arrayBuffer: async () => {
+      if (start) { waiting.resolve(); return read.promise; }
+      return new ArrayBuffer(end - start);
+    } }; },
+  };
+  const pending = f.files.uploadSelectedFile(source);
+  await waiting.promise;
+  assert.equal(f.sent.length, 2, "only original start and first chunk");
+  f.files.clearFileTransfers();
+  f.replace();
+  f.files.updateFileStatus("Replacement session");
+  read.resolve(new ArrayBuffer(1));
+  await pending;
+  assert.equal(f.sent.length, 2);
+  assert.equal(f.status.textContent, "Replacement session");
+  assert.deepEqual(f.errors, []);
 });

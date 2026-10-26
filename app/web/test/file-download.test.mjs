@@ -70,3 +70,15 @@ for (const total of [-1, 1.5, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
     assert.match(f.status.textContent, /Couldn’t receive/);
   });
 }
+
+
+for (const state of ["failed", "cancelled"]) {
+  test(`sender ${state} retires buffered incoming data`, t => {
+    const f = fixture(t);
+    f.chunk({ offset: 0, data: Uint8Array.of(1), eof: false });
+    f.files.handleFileAck({ transfer_id: "one", state, bytes_received: 0, total_bytes: 0 });
+    assert.equal(f.ui.incomingFiles.size, 0);
+    assert.equal(f.saved.length, 0);
+    assert.match(f.status.textContent, /Cancelled|Couldn’t receive/);
+  });
+}

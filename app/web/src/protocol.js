@@ -297,3 +297,8 @@ export function encodeControlFileChunk(transferId, offset, data, eof) {
 
 
 export { FILE_CHUNK_SIZE };
+
+/** Cancel an authenticated file transfer (matches native MSG_FILE_CANCEL). */
+export function encodeControlFileCancel(transferId) {
+  return encodeControlMessage(56, new TextEncoder().encode(JSON.stringify({ transfer_id: transferId })));
+}

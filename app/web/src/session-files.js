@@ -7,6 +7,7 @@
 import {
   encodeControlFileStart,
   encodeControlFileChunk,
+  encodeControlFileCancel,
   FILE_CHUNK_SIZE,
 } from "./protocol.js";
 
@@ -196,6 +197,12 @@ export function createSessionFiles({
    */
   function handleFileAck(ack) {
     const sessionUi = getSessionUi();
+    const incoming = sessionUi.incomingFiles.get(ack.transfer_id);
+    if (incoming && (ack.state === "failed" || ack.state === "cancelled")) {
+      sessionUi.incomingFiles.delete(ack.transfer_id);
+      updateFileStatus(ack.state === "cancelled" ? `Cancelled ${incoming.fileName}` : `Couldn’t receive ${incoming.fileName}`);
+      return;
+    }
     const transfer = sessionUi.fileTransfers.get(ack.transfer_id);
     if (!transfer) return;
     const received = Number(ack.bytes_received ?? transfer.sent);
@@ -233,9 +240,9 @@ export function createSessionFiles({
   /**
    * Upload a selected `File` over the active session, chunked at
    * {@link FILE_CHUNK_SIZE}. No-op when there is no connected transport; sets
-   * an error status and aborts if any chunk cannot be sent. On the WebRTC path
-   * each frame waits for SCTP backpressure to drain first so the control
-   * channel buffer stays bounded.
+   * an error status and aborts if any chunk cannot be sent. Reads one bounded
+   * slice at a time; each frame waits for transport backpressure before the
+   * next slice is read, keeping both file memory and queued sends bounded.
    *
    * @param {File} file The file to upload.
    * @returns {Promise<void>}
@@ -268,19 +275,26 @@ export function createSessionFiles({
 
     const transferId = `xfer_${nextTransferId}`;
     nextTransferId += 1;
-    let buffer;
+    const size = file.size;
+    const readChunk = async offset => {
+      const end = Math.min(offset + FILE_CHUNK_SIZE, size);
+      const bytes = new Uint8Array(await file.slice(offset, end).arrayBuffer());
+      if (bytes.length !== end - offset) throw new Error("File changed while reading");
+      return bytes;
+    };
+    let chunk;
     try {
-      buffer = await file.arrayBuffer();
+      if (!Number.isSafeInteger(size) || size < 0) throw new Error("Invalid file size");
+      chunk = await readChunk(0);
     } catch {
       if (isCurrent()) setStatus("Could not read the selected file", "error");
       return;
     }
     if (!isCurrent()) return;
-    const bytes = new Uint8Array(buffer);
     const start = {
       transfer_id: transferId,
       file_name: file.name,
-      total_bytes: bytes.length,
+      total_bytes: size,
       direction: "UPLOAD",
     };
 
@@ -298,9 +312,8 @@ export function createSessionFiles({
     let offset = 0;
     do {
       if (!isActive()) return;
-      const end = Math.min(offset + FILE_CHUNK_SIZE, bytes.length);
-      const chunk = bytes.slice(offset, end);
-      const eof = end >= bytes.length;
+      const end = offset + chunk.length;
+      const eof = end >= size;
       transfer.eofSent = eof;
       if (!(await owner.sendDrained(encodeControlFileChunk(transferId, offset, chunk, eof), isActive))) {
         if (isActive()) {
@@ -311,7 +324,20 @@ export function createSessionFiles({
         return;
       }
       offset = end;
-    } while (offset < bytes.length);
+      if (offset < size && isActive()) {
+        try {
+          chunk = await readChunk(offset);
+        } catch {
+          if (isActive()) {
+            owner.send(encodeControlFileCancel(transferId));
+            getSessionUi().fileTransfers.delete(transferId);
+            updateFileStatus(`Couldn’t send ${file.name}`);
+            setStatus("Could not read the selected file", "error");
+          }
+          return;
+        }
+      }
+    } while (offset < size);
   }
 
   return {

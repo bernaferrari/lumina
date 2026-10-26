@@ -37,6 +37,11 @@ export function createSessionControl({ getState }) {
         if (transport === "relay") {
           return await endpoint.sendControlWithBackpressure(buffer, allowed);
         }
+        // WebSocket has no bufferedamountlow event. Keep bulk sends bounded
+        // while allowing cancellation/connection replacement to retire the wait.
+        while (allowed() && endpoint.readyState === WebSocket.OPEN && endpoint.bufferedAmount > 1_048_576) {
+          await new Promise(resolve => setTimeout(resolve, 20));
+        }
         return allowed() && send(buffer);
       } catch {
         return false;
@@ -55,43 +60,17 @@ export function createSessionControl({ getState }) {
   }
 
   function sendInput(payload) {
-    const state = getState();
-    if (state.watchOnly) return;
-    if (state.transport === "relay" && state.webrtc) {
-      state.webrtc.sendControl(encodeControlInput(payload));
-      return;
-    }
-    if (state.socket && state.socket.readyState === WebSocket.OPEN) {
-      state.socket.send(payload);
-    }
+    if (getState().watchOnly) return false;
+    return captureTransport().sendInput(payload);
   }
 
   function sendControlFrame(buffer) {
-    const state = getState();
-    if (state.transport === "relay" && state.webrtc) {
-      return state.webrtc.sendControl(buffer);
-    }
-    if (state.socket && state.socket.readyState === WebSocket.OPEN) {
-      state.socket.send(buffer);
-      return true;
-    }
-    return false;
+    return captureTransport().send(buffer);
   }
 
-  /**
-   * Variant of {@link sendControlFrame} that first waits for SCTP backpressure
-   * to drain on the WebRTC path. Bulk uploads must use this so the data channel
-   * buffer stays bounded; the WebSocket path is unaffected.
-   *
-   * @param {ArrayBuffer} buffer
-   * @returns {Promise<boolean>}
-   */
+  /** Bulk sends keep the endpoint and connection checks across backpressure. */
   function sendControlFrameDrained(buffer) {
-    const state = getState();
-    if (state.transport === "relay" && state.webrtc) {
-      return state.webrtc.sendControlWithBackpressure(buffer);
-    }
-    return Promise.resolve(sendControlFrame(buffer));
+    return captureTransport().sendDrained(buffer);
   }
 
   function isWatchOnly() {
