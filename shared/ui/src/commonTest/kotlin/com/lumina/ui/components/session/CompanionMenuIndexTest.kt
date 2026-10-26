@@ -11,12 +11,45 @@ class CompanionMenuIndexTest {
     @Test fun installedAppIsTheDefaultSearchResultInsteadOfItsInstaller() {
         val install = DesktopCompanionMenuItem("install", label = "Install")
         val apps = DesktopCompanionMenuItem("apps", label = "Apps")
-        val installer = DesktopCompanionMenuItem("grok-installer", "install", "Grok Bot", action = DesktopCompanionAction("menu_action", "install.ai.grok-bot"))
-        val launch = DesktopCompanionMenuItem("grok-app", "apps", "Grok Bot", action = DesktopCompanionAction("menu_action", "apps.app.app:491e46a2601055f2b87095310b48e400"))
+        val installer = DesktopCompanionMenuItem(
+            "grok-installer",
+            "install",
+            "Grok Bot",
+            action = DesktopCompanionAction("menu_action", "install.ai.grok-bot"),
+        )
+        val launch = DesktopCompanionMenuItem(
+            "grok-app",
+            "apps",
+            "Grok Bot",
+            action = DesktopCompanionAction("menu_action", "apps.app.app:491e46a2601055f2b87095310b48e400"),
+        )
         val menu = CompanionMenuIndex(listOf(install, installer, apps, launch))
         assertEquals(listOf(launch, installer), menu.visibleItems(null, "grok"))
         assertEquals(listOf(installer), menu.visibleItems("install", "grok"))
     }
+
+    @Test fun configuredTerminalAgentLaunchRanksBeforeItsDefaultSelector() {
+        val setup = DesktopCompanionMenuItem("setup", label = "Setup")
+        val choice = DesktopCompanionMenuItem(
+            "setup.default.agent.grok",
+            "setup",
+            "Grok ✓",
+            action = DesktopCompanionAction("menu_action", "setup.default.agent.grok"),
+        )
+        val apps = DesktopCompanionMenuItem("apps", label = "Apps")
+        val launch = DesktopCompanionMenuItem(
+            "apps.app.agent:grok",
+            "apps",
+            "Grok",
+            description = "Open in terminal",
+            action = DesktopCompanionAction("menu_action", "apps.app.agent:grok"),
+        )
+        val menu = CompanionMenuIndex(listOf(setup, choice, apps, launch))
+        assertEquals(listOf(launch, choice), menu.visibleItems(null, "grok"))
+        assertEquals("Default agent: Grok ✓", companionMenuActionLabel(choice, "Install %1\$s", "Default agent: %1\$s"))
+        assertEquals("Grok", companionMenuActionLabel(launch, "Install %1\$s", "Default agent: %1\$s"))
+    }
+
     private val style = DesktopCompanionMenuItem("style", label = "Style")
     private val themes = DesktopCompanionMenuItem("themes", "style", "Themes")
     private val tokyo = DesktopCompanionMenuItem("tokyo", "themes", "Tokyo Night", action = DesktopCompanionAction("theme", "tokyo-night"))

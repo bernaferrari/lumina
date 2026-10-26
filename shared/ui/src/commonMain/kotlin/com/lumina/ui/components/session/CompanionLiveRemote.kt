@@ -438,7 +438,7 @@ internal fun CompanionLiveRemote(
                         ) {
                             Text(
                                 when {
-                                    !nativeVideo.connected -> l10nConnectionInterrupted
+                                    !nativeVideo.connected -> nativeVideo.status(videoStalled)?.asString() ?: l10nConnectionInterrupted
                                     !nativeVideo.enabled -> l10nVideoIsTurnedOff2
                                     else -> l10nVideoInterrupted
                                 },
@@ -456,12 +456,19 @@ internal fun CompanionLiveRemote(
                                     Text(if (nativeVideo.changing) l10nUpdatingVideo else l10nTurnVideoOn)
                                 }
                             } else {
-                                OmarchyButton(onClick = onRetryVideo ?: onRetry) {
-                                    Text(stringResource(Res.string.session_diagnostic_reconnect))
+                                if (nativeVideo.connectionStatus == com.lumina.domain.model.ConnectionStatus.CONNECTING ||
+                                    nativeVideo.connectionStatus == com.lumina.domain.model.ConnectionStatus.NEGOTIATING ||
+                                    nativeVideo.connectionStatus == com.lumina.domain.model.ConnectionStatus.RECONNECTING
+                                ) {
+                                    CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                                } else {
+                                    OmarchyButton(onClick = onRetryVideo ?: onRetry) {
+                                        Text(stringResource(Res.string.session_diagnostic_reconnect))
+                                    }
                                 }
                                 if (!nativeVideo.connected && onLeave != null) {
                                     OmarchyTextButton(onClick = onLeave) {
-                                        Text(stringResource(Res.string.session_back_to_computers))
+                                        Text(stringResource(Res.string.session_exit_session))
                                     }
                                 }
                             }
@@ -502,7 +509,7 @@ internal fun CompanionLiveRemote(
                                     }
                                     if (videoOnly && onLeave != null) {
                                         OmarchyTextButton(onClick = onLeave) {
-                                            Text(stringResource(Res.string.session_back_to_computers))
+                                            Text(stringResource(Res.string.session_exit_session))
                                         }
                                     }
                                 }
@@ -551,7 +558,7 @@ internal fun CompanionLiveRemote(
                                     }
                                     if (videoOnly && onLeave != null) {
                                         OmarchyTextButton(onClick = onLeave) {
-                                            Text(stringResource(Res.string.session_back_to_computers))
+                                            Text(stringResource(Res.string.session_exit_session))
                                         }
                                     }
                                 }

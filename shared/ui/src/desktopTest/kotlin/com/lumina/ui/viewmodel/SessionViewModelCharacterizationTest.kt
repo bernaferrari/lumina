@@ -57,7 +57,6 @@ import com.lumina.ui.platform.ReceivedFilesHistory
 import com.lumina.ui.platform.createReceivedFilesHistory
 import com.lumina.ui.preview.HostPreviewStore
 import com.lumina.ui.res.Res
-import com.lumina.ui.res.msg_conn_app_update_required
 import com.lumina.ui.res.msg_connection_interrupted_check_your_connection_and
 import com.lumina.ui.res.msg_couldn_t_reconnect_after_tries
 import com.lumina.ui.res.msg_couldn_t_reconnect_after_tries_tap_retry
@@ -1327,7 +1326,7 @@ class SessionViewModelCharacterizationTest {
         try {
             harness.vm.connect(vncHost, vncProfile)
             val failed = harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.ERROR }
-            assertText(Res.string.msg_conn_app_update_required, failed.connection.errorMessage)
+            assertEquals(com.lumina.ui.text.verbatim(requireNotNull(mismatch.message)), failed.connection.errorMessage)
             harness.advanceVirtualTime(120_000)
             harness.settle(300)
             assertEquals(1, harness.engine.connectCalls.get(), "An app update cannot be repaired by network retries")

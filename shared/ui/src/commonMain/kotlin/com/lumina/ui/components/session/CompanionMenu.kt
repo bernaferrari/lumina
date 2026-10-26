@@ -82,6 +82,7 @@ internal fun CompanionMenu(
     val l10nOmarchyMenu = stringResource(Res.string.session_omarchy_menu)
     val localizedSearchMenu = stringResource(Res.string.ui_search_menu_13a91d)
     val installItem = stringResource(Res.string.menu_install_app)
+    val defaultAgentItem = stringResource(Res.string.menu_default_agent_item)
 
     var folderId by rememberSaveable { mutableStateOf<String?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -215,7 +216,7 @@ internal fun CompanionMenu(
             ) {
                 items(visible, key = { it.id }) { item ->
                     val isFolder = menu.isFolder(item)
-                    val displayLabel = companionMenuActionLabel(item, installItem)
+                    val displayLabel = companionMenuActionLabel(item, installItem, defaultAgentItem)
                     val operationBlocked = item.action?.let { companionOperationBlocksAction(it, operation) } == true
                     val canInvoke = isFolder || (actionsEnabled && item.action != null && !operationBlocked)
                     Row(

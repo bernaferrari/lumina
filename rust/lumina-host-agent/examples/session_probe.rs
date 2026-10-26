@@ -6,7 +6,6 @@ use std::time::Duration;
 
 use clap::Parser;
 use lumina_crypto::{Decryptor, LABEL_VIDEO_S2C};
-use lumina_transport::client_handshake;
 use lumina_transport::quic::{QuicClient, QuicConfig};
 use lumina_transport::tls;
 
@@ -23,6 +22,15 @@ struct Args {
     /// Required decoded images. Use one for a static desktop with idle-frame suppression.
     #[arg(long, default_value_t = 3, value_parser = clap::value_parser!(u32).range(1..=32))]
     frames: u32,
+    /// Save one decoded image for local quality diagnosis; never enabled by default.
+    #[arg(long)]
+    frame_output: Option<PathBuf>,
+    #[arg(long, default_value_t = 1920)]
+    max_width: u32,
+    #[arg(long, default_value_t = 1080)]
+    max_height: u32,
+    #[arg(long, default_value_t = 12000)]
+    bitrate_kbps: u32,
 }
 
 async fn probe_once(args: &Args) -> anyhow::Result<()> {
@@ -35,13 +43,20 @@ async fn probe_once(args: &Args) -> anyhow::Result<()> {
     } else {
         args.credential.clone().unwrap_or_default()
     };
-    let secret = client_handshake(&mut control, credential.as_bytes()).await?;
+    let pin = lumina_transport::HostPin::new(cert.to_vec())?;
+    let secret = lumina_transport::client_handshake_pinned(
+        &mut control,
+        &connection,
+        credential.as_bytes(),
+        &pin,
+    )
+    .await?;
     let (codec, _, _) = lumina_transport::session_intent::client_with_cursor_codec_and_profile(
         &mut control,
         lumina_core::control::StreamConfigPayload {
-            max_width: 1920,
-            max_height: 1080,
-            bitrate_kbps: 12000,
+            max_width: args.max_width,
+            max_height: args.max_height,
+            bitrate_kbps: args.bitrate_kbps,
             max_fps: 60,
             color_space: "SRGB".into(),
         },
@@ -77,6 +92,15 @@ async fn probe_once(args: &Args) -> anyhow::Result<()> {
             );
             decoded_frames += 1;
             if decoded_frames == args.frames {
+                if let Some(path) = &args.frame_output {
+                    image::save_buffer(
+                        path,
+                        &decoded.rgba,
+                        decoded.width,
+                        decoded.height,
+                        image::ColorType::Rgba8,
+                    )?;
+                }
                 eprintln!(
                     "received and decoded {} authenticated {}x{} frames",
                     decoded_frames, decoded.width, decoded.height
@@ -104,6 +128,9 @@ async fn main() -> anyhow::Result<()> {
         tokio::time::timeout(Duration::from_secs(30), probe_once(&args))
             .await
             .map_err(|_| anyhow::anyhow!("session probe timed out on attempt {attempt}"))??;
+        if args.frame_output.is_some() {
+            break;
+        }
         if attempt == 1 {
             tokio::time::sleep(Duration::from_secs(1)).await;
         }

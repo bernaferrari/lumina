@@ -310,7 +310,7 @@ fn valid_launch_id(value: &str) -> bool {
         && value[4..].bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-fn executable_available(program: &str) -> bool {
+pub(super) fn executable_available(program: &str) -> bool {
     if program.starts_with('/') {
         return executable_file(Path::new(program));
     }

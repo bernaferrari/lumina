@@ -4,6 +4,7 @@ import com.lumina.engine.protocol.*
 import com.lumina.ui.res.Res
 import com.lumina.ui.res.msg_app_launch_requested
 import com.lumina.ui.res.msg_app_open_requested
+import com.lumina.ui.res.msg_default_agent_change_not_allowed
 import com.lumina.ui.res.msg_desktop_accepted_action
 import com.lumina.ui.res.msg_desktop_controls_are_unavailable_reconnect_to
 import com.lumina.ui.res.msg_floating_enabled_for
@@ -33,6 +34,18 @@ class CompanionActionFeedbackTest {
         assertTrue(failure.feedback.failed)
         assertText(Res.string.msg_installation_not_allowed, failure.feedback.message)
     }
+
+    @Test fun defaultAgentPermissionDenialExplainsHowToLaunchInstead() {
+        val failure = companionActionFailure(
+            DesktopCompanionAction("menu_action", "setup.default.agent.grok"),
+            DeniedProtocolOperation("companion admin permission is disabled on this computer"),
+            connectionAvailable = true,
+        )
+        assertNull(failure.availabilityError)
+        assertTrue(failure.feedback.failed)
+        assertText(Res.string.msg_default_agent_change_not_allowed, failure.feedback.message)
+    }
+
     @Test fun aLeafDenialOrUnsupportedAppDoesNotMarkTheCompanionUnavailable() {
         val action = DesktopCompanionAction("menu_action", "launch.chatgpt")
         for ((error, expectedMessage) in listOf(

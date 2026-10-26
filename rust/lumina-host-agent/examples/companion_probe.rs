@@ -11,6 +11,10 @@ use lumina_transport::{
 use std::{
     net::SocketAddr,
     path::PathBuf,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    },
     time::{Duration, Instant},
 };
 
@@ -39,6 +43,9 @@ struct Args {
     /// Launch exactly one advertised application by its catalog label.
     #[arg(long)]
     launch_app: Option<String>,
+    /// Observe this probe's own video encoder without acquiring control or changing the scene.
+    #[arg(long, default_value_t = 0, value_parser = clap::value_parser!(u32).range(0..=30))]
+    sample_video_seconds: u32,
 }
 async fn request(
     control: &mut ControlStream,
@@ -102,11 +109,30 @@ async fn main() -> anyhow::Result<()> {
             &pin,
         )
         .await?;
-        lumina_transport::session_intent::client(&mut control, args.exercise_performance).await?;
-        let video_drain = if args.exercise_performance {
+        let wants_video = args.exercise_performance || args.sample_video_seconds > 0;
+        if wants_video {
+            lumina_transport::session_intent::client_with_cursor_codec_and_profile(
+                &mut control,
+                lumina_core::control::StreamConfigPayload {
+                    max_width: 1920,
+                    max_height: 1080,
+                    bitrate_kbps: 12000,
+                    max_fps: 60,
+                    color_space: "SRGB".into(),
+                },
+            )
+            .await?;
+        } else {
+            lumina_transport::session_intent::client(&mut control, false).await?;
+        }
+        let received_packets = Arc::new(AtomicU64::new(0));
+        let video_drain = if wants_video {
             let mut video = connection.accept_video_stream().await?;
+            let packets = received_packets.clone();
             Some(tokio::spawn(async move {
-                while video.recv_packet().await.is_ok() {}
+                while video.recv_packet().await.is_ok() {
+                    packets.fetch_add(1, Ordering::Relaxed);
+                }
             }))
         } else {
             None
@@ -117,6 +143,49 @@ async fn main() -> anyhow::Result<()> {
         let snapshot = reply
             .snapshot
             .ok_or_else(|| anyhow::anyhow!("missing snapshot"))?;
+        if args.sample_video_seconds > 0 {
+            let baseline = snapshot.stream_performance;
+            tokio::time::sleep(Duration::from_secs(u64::from(args.sample_video_seconds))).await;
+            let response = request(
+                &mut control,
+                "sample-end",
+                "snapshot",
+                Some("stream_performance".into()),
+            )
+            .await?;
+            anyhow::ensure!(response.error.is_none(), "runtime read failed");
+            let end = response
+                .snapshot
+                .and_then(|s| s.stream_performance)
+                .ok_or_else(|| anyhow::anyhow!("missing video runtime"))?;
+            let start = baseline.filter(|b| b.generation == end.generation);
+            let frames = end
+                .encoded_frames
+                .saturating_sub(start.as_ref().map_or(0, |b| b.encoded_frames));
+            let elapsed = end
+                .elapsed_us
+                .saturating_sub(start.as_ref().map_or(0, |b| b.elapsed_us));
+            let encode_us = end
+                .encode_time_us
+                .saturating_sub(start.as_ref().map_or(0, |b| b.encode_time_us));
+            println!(
+                "sample_seconds={} frames={} encoded_fps={:.2} mean_encode_ms={:.2} end={:?}",
+                elapsed as f64 / 1_000_000.0,
+                frames,
+                frames as f64 * 1_000_000.0 / elapsed.max(1) as f64,
+                encode_us as f64 / frames.max(1) as f64 / 1000.0,
+                end
+            );
+            println!(
+                "received_packets={}",
+                received_packets.load(Ordering::Relaxed)
+            );
+            connection.close(0, b"read-only video sample complete");
+            if let Some(drain) = video_drain {
+                drain.abort();
+            }
+            break;
+        }
         if let Some(label) = &args.launch_app {
             for item in snapshot
                 .menu
@@ -133,15 +202,15 @@ async fn main() -> anyhow::Result<()> {
             let entry = snapshot
                 .menu
                 .iter()
-                .filter(|item| item.label.eq_ignore_ascii_case(label))
-                .min_by_key(|item| {
-                    !item
-                        .action
-                        .as_ref()
-                        .and_then(|a| a.target.as_ref())
-                        .is_some_and(|target| target.contains(".app."))
+                .find(|item| {
+                    item.label.eq_ignore_ascii_case(label)
+                        && item
+                            .action
+                            .as_ref()
+                            .and_then(|a| a.target.as_ref())
+                            .is_some_and(|target| target.contains(".app."))
                 })
-                .ok_or_else(|| anyhow::anyhow!("application label not advertised"))?;
+                .ok_or_else(|| anyhow::anyhow!("installed application label not advertised"))?;
             let action = entry
                 .action
                 .clone()

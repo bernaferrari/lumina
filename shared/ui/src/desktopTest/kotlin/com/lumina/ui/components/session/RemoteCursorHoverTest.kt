@@ -28,9 +28,15 @@ import kotlin.test.assertNotNull
 @OptIn(ExperimentalComposeUiApi::class)
 class RemoteCursorHoverTest {
     @Test fun hostShapeReturnsToArrowWithoutAnotherLocalMouseEvent() {
-        fun shape(channel: Int) = RemoteCursorShape(24, 24, 0, 0, ByteArray(24 * 24 * 4) {
-            if (it % 4 == channel || it % 4 == 3) -1 else 0
-        })
+        fun shape(channel: Int) = RemoteCursorShape(
+            24,
+            24,
+            0,
+            0,
+            ByteArray(24 * 24 * 4) {
+                if (it % 4 == channel || it % 4 == 3) -1 else 0
+            },
+        )
         val arrow = shape(0)
         val text = shape(1)
         val cursors = MutableStateFlow<RemoteCursor?>(RemoteCursor(0, true, .5f, .5f, arrow))
@@ -39,12 +45,16 @@ class RemoteCursorHoverTest {
             override fun getStylusHoverIcon(): PointerIcon? = null
             override fun setStylusHoverIcon(value: PointerIcon?) = Unit
             override fun getIcon() = applied
-            override fun setIcon(value: PointerIcon?) { applied = value }
+            override fun setIcon(value: PointerIcon?) {
+                applied = value
+            }
         }
         val scene = ImageComposeScene(400, 400, Density(1f)) {
             CompositionLocalProvider(
                 LocalPointerIconService provides service,
-                LocalWindowInfo provides object : WindowInfo { override val isWindowFocused = true },
+                LocalWindowInfo provides object : WindowInfo {
+                    override val isWindowFocused = true
+                },
             ) {
                 Box(Modifier.fillMaxSize().remoteCursorPresentation(cursors, 400, 400, true))
             }

@@ -119,7 +119,7 @@ pub struct CursorCapture {
     pending: Option<Pending>,
     display_index: u32,
     output_id: u32,
-    shape: Option<CursorShape>,
+    image: crate::cursor_image::CursorImage,
     last: Option<RemoteCursorUpdate>,
     opened: Instant,
     theme: crate::cursor_theme::ThemeCursors,
@@ -199,7 +199,7 @@ impl CursorCapture {
             pending: None,
             display_index: selected_index as u32,
             output_id,
-            shape: None,
+            image: Default::default(),
             last: None,
             opened: Instant::now(),
             theme: Default::default(),
@@ -214,38 +214,27 @@ impl CursorCapture {
             &mut self.state,
             Duration::from_millis(16),
         )?;
-        if self.shape.is_none() && self.opened.elapsed() >= Duration::from_secs(3) {
+        if !self.image.has_image() && self.opened.elapsed() >= Duration::from_secs(3) {
             return Err(error("compositor delivered no cursor image"));
         }
         self.state.capture_health()?;
         if self.state.ready {
             self.state.ready = false;
             if let Some(p) = self.pending.take() {
-                let (hx, hy) = self.state.hotspot;
-                if hx < 0 || hy < 0 || hx as u32 >= p.buffer.width || hy as u32 >= p.buffer.height {
-                    return Err(error("invalid cursor hotspot"));
-                }
                 let shape = CursorShape {
                     width: p.buffer.width,
                     height: p.buffer.height,
-                    hotspot_x: hx as u32,
-                    hotspot_y: hy as u32,
+                    // Hotspot metadata is independent of frame readiness. Validate
+                    // pixels now, then bind the latest hotspot in CursorImage.
+                    hotspot_x: 0,
+                    hotspot_y: 0,
                     rgba: straight_rgba(&p.buffer.memory, p.buffer.format)?,
                 };
                 shape.validate()?;
-                // Blank pixels with a real hotspot (Hyprland 0.56): the theme has the image.
-                let blank = shape.rgba.chunks_exact(4).all(|p| p[3] == 0);
-                let themed = blank
-                    .then(|| {
-                        self.theme.matching(
-                            shape.width,
-                            shape.height,
-                            shape.hotspot_x,
-                            shape.hotspot_y,
-                        )
-                    })
-                    .flatten();
-                self.shape = Some(themed.unwrap_or(shape));
+                self.image.ready(shape, self.state.hotspot, |image| {
+                    self.theme
+                        .matching(image.width, image.height, image.hotspot_x, image.hotspot_y)
+                });
             }
         }
         if self.pending.is_none()
@@ -273,14 +262,23 @@ impl CursorCapture {
             width as f32 / output.scale as f32,
             height as f32 / output.scale as f32,
         );
-        let update = RemoteCursorUpdate {
+        let mut update = RemoteCursorUpdate {
             display_index: self.display_index,
             visible: self.state.visible,
             x: self.state.x as f32 / logical_size.0,
             y: self.state.y as f32 / logical_size.1,
-            shape: self.shape.clone(),
+            shape: self.image.snapshot(self.state.hotspot, |image| {
+                self.theme
+                    .matching(image.width, image.height, image.hotspot_x, image.hotspot_y)
+            }),
             reset: false,
         };
+        // A Leave must still hide the preceding pointer while a replacement
+        // raster waits for its matching hotspot. Keep snapshots self-contained
+        // for viewers that subscribe after that Leave.
+        if !update.visible && update.shape.is_none() {
+            update.shape = self.last.as_ref().and_then(|last| last.shape.clone());
+        }
         // Do not publish a guessed arrow before the first actual compositor image.
         if update.shape.is_none() || self.last.as_ref() == Some(&update) {
             return Ok(None);

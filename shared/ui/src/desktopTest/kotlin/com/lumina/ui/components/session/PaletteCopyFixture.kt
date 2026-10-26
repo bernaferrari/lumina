@@ -2,6 +2,7 @@ package com.lumina.ui.components.session
 
 import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.ui.res.Res
+import com.lumina.ui.res.menu_default_agent_item
 import com.lumina.ui.res.menu_install_app
 import com.lumina.ui.res.session_back_to_the_computer_s_screen
 import com.lumina.ui.res.session_workspace
@@ -30,6 +31,7 @@ internal fun resolvedPaletteCopy(snapshot: DesktopCompanionSnapshot): PaletteCop
         .associateWith { l10n(Res.plurals.sui_palette_window_count, it, it) },
     keyNames = hyprlandKeyNames.mapValues { l10n(it.value) },
     installItem = l10n(Res.string.menu_install_app),
+    defaultAgentItem = l10n(Res.string.menu_default_agent_item),
 )
 
 /** [companionPaletteEntries] with the copy the screen would resolve. */

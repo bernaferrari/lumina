@@ -3,4 +3,6 @@
     <string name="menu_install_app">Install %1$s</string>
     <string name="msg_installation_not_allowed">Installing apps isn’t allowed in this connection. To open an installed app, choose it under Apps.</string>
     <string name="msg_action_disabled_in_sharing">This action is disabled in the computer’s sharing settings.</string>
+    <string name="menu_default_agent_item">Default agent: %1$s</string>
+    <string name="msg_default_agent_change_not_allowed">Changing the default agent isn’t allowed in this connection. To open it, choose the entry under Apps.</string>
 </resources>

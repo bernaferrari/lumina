@@ -31,6 +31,26 @@ import kotlin.test.assertTrue
  */
 class SessionLifecyclePolicyTest {
     @Test
+    fun runtimeMismatchPreservesTheLocalRepairActionWithoutNetworkRetries() {
+        val error = kotlin.test.assertFailsWith<com.lumina.engine.runtime.RuntimeIdentityGateException> {
+            com.lumina.engine.runtime.RuntimeIdentityGate.initialize(
+                provider = { com.lumina.engine.runtime.RuntimeIdentity("expected", "0.1.0", "uniffi-0.32") },
+                nativeIdentity = {
+                    com.lumina.engine.runtime.RuntimeIdentityContract.encode(
+                        com.lumina.engine.runtime.RuntimeIdentity("stale", "0.1.0", "uniffi-0.32"),
+                    )
+                },
+                initializeNative = { error("Mismatched runtime must never initialize") },
+            )
+        }
+        val message = classifyConnectionError(error, TransportType.QUIC)
+        assertEquals(error.message, message)
+        assertTrue("different source revision" in message)
+        assertTrue("Update the app and native runtime" in message)
+        assertNull(SessionLifecyclePolicy.reconnectReason(error, message))
+    }
+
+    @Test
     fun autoReconnect_requires_config_and_transient_error() {
         val enabled = LuminaConfig().copy(app = LuminaConfig().app.copy(autoReconnectSessions = true))
         val disabled = LuminaConfig().copy(app = LuminaConfig().app.copy(autoReconnectSessions = false))

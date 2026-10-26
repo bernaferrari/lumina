@@ -32,6 +32,19 @@ impl HyprlandPointer {
     pub(super) fn move_global(&self, x: i32, y: i32) -> io::Result<()> {
         move_hyprland_cursor(&self.socket, x, y, self.dialect)
     }
+    /// Wire virtual keys use the US physical key convention. Configure only our
+    /// generated keyboard, never the person's real keyboards or global layout.
+    pub(super) fn configure_remote_keyboard(&self, name: &str) -> io::Result<()> {
+        let command = remote_keyboard_command(name, self.dialect)?;
+        let response = request(&self.socket, &command, 64)?;
+        if response == b"ok" || response == b"ok\n" {
+            Ok(())
+        } else {
+            Err(io::Error::other(
+                "compositor rejected remote keyboard layout",
+            ))
+        }
+    }
 }
 
 fn pointer_dialect(version: &serde_json::Value) -> Option<PointerDialect> {
@@ -47,6 +60,31 @@ fn pointer_dialect(version: &serde_json::Value) -> Option<PointerDialect> {
         PointerDialect::Lua
     } else {
         PointerDialect::Legacy
+    })
+}
+
+fn remote_keyboard_command(name: &str, dialect: PointerDialect) -> io::Result<String> {
+    let generated = name
+        .strip_prefix("lumina-remote-input-p")
+        .and_then(|tail| tail.split_once("-n"));
+    if name.len() > 96
+        || !generated.is_some_and(|(pid, serial)| {
+            !pid.is_empty()
+                && !serial.is_empty()
+                && pid.bytes().all(|b| b.is_ascii_digit())
+                && serial.bytes().all(|b| b.is_ascii_digit())
+        })
+    {
+        return Err(io::Error::new(
+            ErrorKind::InvalidInput,
+            "not a generated Lumina keyboard name",
+        ));
+    }
+    Ok(match dialect {
+        PointerDialect::Legacy => format!("keyword device:{name}:kb_layout us"),
+        PointerDialect::Lua => format!(
+            r#"eval hl.device({{ name = "{name}", kb_layout = "us", kb_variant = "", kb_options = "", kb_model = "pc105", kb_rules = "" }})"#
+        ),
     })
 }
 
@@ -149,6 +187,53 @@ fn request(socket: &std::path::Path, command: &str, limit: usize) -> io::Result<
 #[cfg(test)]
 mod tests {
     static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    #[test]
+    fn remote_keyboard_layout_targets_only_generated_device_names() {
+        let name = "lumina-remote-input-p1620-n2";
+        assert_eq!(
+            super::remote_keyboard_command(name, super::PointerDialect::Legacy).unwrap(),
+            "keyword device:lumina-remote-input-p1620-n2:kb_layout us"
+        );
+        for invalid in [
+            "",
+            "physical-keyboard",
+            "lumina-remote-input-p1-n",
+            "lumina-remote-input-p1-n2\"; os.execute('bad')",
+        ] {
+            assert!(super::remote_keyboard_command(invalid, super::PointerDialect::Lua).is_err());
+        }
+    }
+
+    #[test]
+    fn lua_remote_keyboard_setup_is_bounded_and_device_specific() {
+        use std::os::unix::net::UnixListener;
+        let path = std::path::PathBuf::from("/tmp").join(format!(
+            "lumina-keyboard-{}-{}.sock",
+            std::process::id(),
+            COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        let listener = UnixListener::bind(&path).unwrap();
+        let host = std::thread::spawn(move || {
+            let (mut client, _) = listener.accept().unwrap();
+            let mut request = [0; 512];
+            let count = std::io::Read::read(&mut client, &mut request).unwrap();
+            assert_eq!(
+                &request[..count],
+                br#"eval hl.device({ name = "lumina-remote-input-p1620-n2", kb_layout = "us", kb_variant = "", kb_options = "", kb_model = "pc105", kb_rules = "" })"#
+            );
+            std::io::Write::write_all(&mut client, b"ok").unwrap();
+        });
+        let compositor = super::HyprlandPointer {
+            socket: path.clone(),
+            dialect: super::PointerDialect::Lua,
+        };
+        compositor
+            .configure_remote_keyboard("lumina-remote-input-p1620-n2")
+            .unwrap();
+        host.join().unwrap();
+        std::fs::remove_file(path).unwrap();
+    }
+
     #[test]
     fn selected_output_pointer_uses_global_coordinates_without_absolute_normalization() {
         use std::os::unix::net::UnixListener;

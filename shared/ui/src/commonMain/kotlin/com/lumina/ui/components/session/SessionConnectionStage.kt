@@ -49,7 +49,7 @@ internal fun SessionConnectionStage(
                 ended -> (
                     {
                         com.lumina.ui.components.OmarchyButton(onClick = onCancel, modifier = Modifier.modalAction()) {
-                            Text(stringResource(Res.string.session_back_to_computers))
+                            Text(stringResource(Res.string.session_exit_session))
                         }
                     }
                     )

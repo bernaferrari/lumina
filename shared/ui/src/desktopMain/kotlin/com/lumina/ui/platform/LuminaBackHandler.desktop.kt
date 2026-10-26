@@ -15,10 +15,13 @@ actual fun LuminaBackHandler(enabled: Boolean, onBack: () -> Unit) {
 }
 
 actual fun Modifier.luminaPlatformBackShortcuts(enabled: Boolean, escapeNavigatesBack: Boolean, onBack: () -> Unit): Modifier {
-    if (!enabled) return this
+    // A session reserves physical keys for the focused remote surface. The
+    // navigation policy disables root back shortcuts there, including Cmd+W;
+    // local dialogs still expose their own close action and Escape handler.
+    if (!enabled || !escapeNavigatesBack) return this
     return onPreviewKeyEvent { event ->
         if (event.type == KeyEventType.KeyDown &&
-            ((escapeNavigatesBack && event.key == Key.Escape) || (event.key == Key.W && event.isMetaPressed))
+            (event.key == Key.Escape || (event.key == Key.W && event.isMetaPressed))
         ) {
             onBack()
             true

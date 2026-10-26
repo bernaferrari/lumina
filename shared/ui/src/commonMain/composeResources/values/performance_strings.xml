@@ -6,4 +6,5 @@
     <string name="perf_recent_activity">Last 30 seconds</string>
     <string name="perf_desktop_idle">Idle</string>
     <string name="perf_move_panel">Move</string>
+    <string name="perf_stream_resolution">Stream resolution</string>
 </resources>

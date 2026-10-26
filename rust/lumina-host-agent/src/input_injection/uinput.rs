@@ -6,6 +6,7 @@
 //! evdev key codes here instead of relying on the current keyboard layout.
 
 use super::hyprland_pointer::{hyprland_socket, HyprlandPointer};
+use super::wayland_pointer::WaylandPointer;
 use evdev::{
     uinput::VirtualDevice, AbsInfo, AbsoluteAxisCode, AttributeSet, InputEvent, KeyCode,
     RelativeAxisCode, UinputAbsSetup,
@@ -40,6 +41,7 @@ pub struct UInputBackend {
     text_backend: Option<TextBackend>,
     has_absolute_position: bool,
     hyprland_pointer: Option<HyprlandPointer>,
+    wayland_pointer: Option<WaylandPointer>,
 }
 
 impl UInputBackend {
@@ -79,13 +81,18 @@ impl UInputBackend {
             .with_absolute_axis(&pointer_y)?
             .build()?;
         wait_for_hyprland_device(&device_name)?;
+        let hyprland_pointer = hyprland_socket().map(HyprlandPointer::new).transpose()?;
+        if let Some(compositor) = &hyprland_pointer {
+            compositor.configure_remote_keyboard(&device_name)?;
+        }
         Ok(Self {
             device,
             held_keys: Vec::new(),
             held_buttons: Vec::new(),
             text_backend: select_text_backend(),
             has_absolute_position: false,
-            hyprland_pointer: hyprland_socket().map(HyprlandPointer::new).transpose()?,
+            hyprland_pointer,
+            wayland_pointer: None,
         })
     }
 
@@ -128,14 +135,14 @@ impl UInputBackend {
     }
 
     /// Hyprland's ABS device normalization does not identify a selected output.
-    /// Deliver global logical coordinates directly over its local compositor
-    /// socket; no process spawn, acceleration, or whole-desktop guess is needed.
+    /// Bind a virtual pointer to the validated output and emit real pointer
+    /// motion/frame events; IPC warps leave GTK hover state uncommitted.
     pub fn move_on_output(
         &mut self,
         output: &str,
         point: crate::output_mapping::InputPoint,
     ) -> io::Result<()> {
-        let pointer = self.hyprland_pointer.as_ref().ok_or_else(|| {
+        self.hyprland_pointer.as_ref().ok_or_else(|| {
             io::Error::new(
                 ErrorKind::InvalidInput,
                 "selected-output input requires a compositor connection",
@@ -150,7 +157,16 @@ impl UInputBackend {
                 "selected output geometry changed before input delivery",
             ));
         }
-        pointer.move_global(point.desktop_x, point.desktop_y)
+        if self.wayland_pointer.is_none() {
+            self.wayland_pointer = Some(WaylandPointer::new()?);
+        }
+        self.wayland_pointer.as_mut().unwrap().move_on_output(
+            output,
+            point.x,
+            point.y,
+            point.width,
+            point.height,
+        )
     }
 
     pub fn button(&mut self, button: u32, pressed: bool) -> io::Result<()> {

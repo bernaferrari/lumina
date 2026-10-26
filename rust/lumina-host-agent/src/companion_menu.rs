@@ -11,8 +11,17 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "companion_menu_agent.rs"]
+mod agent;
 #[path = "companion_menu_apps.rs"]
 mod apps;
+
+pub(crate) enum AppLaunchTarget {
+    Desktop(String),
+    DefaultAgent,
+}
+
+pub(crate) const AGENT_LAUNCHER: &str = agent::LAUNCHER;
 const MAX_BYTES: u64 = 1024 * 1024;
 const MAX_ITEMS: usize = 1024;
 const MAX_MENU_ICON_BYTES: usize = 512 * 1024;
@@ -109,14 +118,21 @@ pub(crate) fn menu_action_command(id: &str) -> Option<String> {
 /// Resolve an installed-app row from a fresh catalog. The opaque launch ID is
 /// host-generated and is mapped back to a currently eligible desktop entry;
 /// the phone never supplies a command or desktop filename to the launcher.
-pub(crate) fn menu_app_launch_target(id: &str) -> Option<String> {
+pub(crate) fn menu_app_launch_target(id: &str) -> Option<AppLaunchTarget> {
     let mut data = load_metadata()?;
     // Fresh application eligibility does not depend on font, power-profile or
     // other provider commands. Only guards on this row's own path can deny it.
     add_providers(&mut data, Some("apps"));
     expand_target_links(&mut data);
     let launch_id = app_launch_id_in_visible_path(&data, id, evaluate_guards)?;
-    apps::resolve_launch_target(&omarchy_root(), &launch_id)
+    if launch_id.starts_with("agent:") {
+        return agent::matches(
+            agent::current(apps::executable_available).as_ref(),
+            &launch_id,
+        )
+        .then_some(AppLaunchTarget::DefaultAgent);
+    }
+    apps::resolve_launch_target(&omarchy_root(), &launch_id).map(AppLaunchTarget::Desktop)
 }
 
 fn app_launch_id_in_visible_path(
@@ -334,6 +350,17 @@ fn add_providers(data: &mut Map<String, Value>, only: Option<&str>) {
                     app_launch_id: Some(row.launch_id),
                     icon: row.icon,
                 })
+                .chain(
+                    agent::current(apps::executable_available)
+                        .into_iter()
+                        .map(|row| ProviderRow {
+                            row_id: format!("{id}.app.{}", row.launch_id),
+                            label: row.label,
+                            action: None,
+                            app_launch_id: Some(row.launch_id),
+                            icon: "utilities-terminal".into(),
+                        }),
+                )
                 .collect(),
             "fonts" => local_output("omarchy-font-list", &[])
                 .unwrap_or_default()
@@ -425,6 +452,9 @@ fn add_providers(data: &mut Map<String, Value>, only: Option<&str>) {
                 node["action"] = Value::String(action);
             }
             if let Some(app_launch_id) = app_launch_id {
+                if app_launch_id.starts_with("agent:") {
+                    node["description"] = Value::String("Open in terminal".into());
+                }
                 node["app_launch_id"] = Value::String(app_launch_id);
             }
             data.insert(row_id, node);
@@ -884,6 +914,39 @@ mod tests {
                 .and_then(|action| action.target.as_deref()),
             Some("apps.terminal")
         );
+    }
+
+    #[test]
+    fn configured_agent_is_a_launch_row_separate_from_the_setup_selector() {
+        let mut source = parse_jsonc(
+            r#"{
+            "apps":{"label":"Apps"},
+            "setup":{"label":"Setup"},
+            "setup.grok":{"parent":"setup","label":"Grok","action":"omarchy-default-agent grok"}
+        }"#,
+        )
+        .unwrap();
+        // Providers append their opaque launch identities after parsing metadata.
+        source.insert(
+            "apps.app.agent:grok".into(),
+            serde_json::json!({
+                "parent":"apps", "label":"Grok", "app_launch_id":"agent:grok"
+            }),
+        );
+        let menu = catalog(&source);
+        let app = menu
+            .iter()
+            .find(|row| row.parent_id.as_deref() == Some("omarchy:apps"))
+            .unwrap();
+        assert_eq!(
+            app.action.as_ref().unwrap().target.as_deref(),
+            Some("apps.app.agent:grok")
+        );
+        assert_eq!(
+            app_launch_id_in_visible_path(&source, "apps.app.agent:grok", |_| {}),
+            Some("agent:grok".into())
+        );
+        assert!(app_launch_id_in_visible_path(&source, "setup.grok", |_| {}).is_none());
     }
 
     #[test]

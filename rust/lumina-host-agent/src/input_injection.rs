@@ -22,6 +22,8 @@ mod ownership_cleanup_tests;
 mod recording;
 #[cfg(target_os = "linux")]
 mod uinput;
+#[cfg(target_os = "linux")]
+mod wayland_pointer;
 
 /// Upper bound for a client-carried reference dimension (`ref_width`/
 /// `ref_height`). A reference outside 1..=16384 is not sane geometry: the

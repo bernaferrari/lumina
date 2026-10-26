@@ -25,7 +25,9 @@ internal fun classifyConnectionError(
     vnc: Boolean = false,
     mac: Boolean = false,
 ): String {
-    if (error is com.lumina.engine.runtime.RuntimeIdentityGateException) return ConnectionErrorMessages.APP_UPDATE_REQUIRED
+    if (error is com.lumina.engine.runtime.RuntimeIdentityGateException) {
+        return error.message?.takeIf(String::isNotBlank) ?: ConnectionErrorMessages.APP_UPDATE_REQUIRED
+    }
     (error as? RouteResolutionException)?.detail?.let { return it }
     return when (RustBridgeErrorMapping.classify(error)) {
         ConnectionFailureKind.Auth -> when (transport) {

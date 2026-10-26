@@ -1,9 +1,24 @@
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const MAX_FRAME_AGE_MS: f64 = 60_000.0;
 const MAX_QUEUE_DEPTH: usize = 65_535;
 const MAX_BACKPRESSURE_MS: f64 = 60_000.0;
 const UNIX_TIMESTAMP_MIN_US: u64 = 1_000_000_000_000;
+const RATE_BUCKET_MS: u64 = 50;
+const RATE_BUCKETS: usize = 40;
+const RATE_WINDOW: Duration = Duration::from_secs(2);
+// The first few frames can arrive as a buffered burst. Wait a quarter-second
+// worth of observation before allowing that burst to imply an enormous FPS.
+const MIN_RATE_OBSERVATION: Duration = Duration::from_millis(250);
+
+#[derive(Clone, Copy, Default)]
+struct RateBucket {
+    id: Option<u64>,
+    delivered: u64,
+    decoded: u64,
+    presented: u64,
+    bytes: u64,
+}
 
 #[derive(Debug, Clone, Copy)]
 pub struct StreamMetricsSnapshot {
@@ -17,12 +32,15 @@ pub struct StreamMetricsSnapshot {
     pub jitter_ms: f64,
     /// Saturating count of frames accepted by the viewer-side delivery stage.
     pub delivered_frames: u64,
+    /// Recent delivery rate over at most two seconds, quantized to 50ms buckets.
     pub delivered_fps: f64,
     /// Saturating count of frames for which decoding produced an output.
     pub decoded_frames: u64,
+    /// Recent decode-output rate over the same bounded observation window.
     pub decoded_fps: f64,
     /// Saturating count of frames accepted by the presentation stage.
     pub presented_frames: u64,
+    /// Recent presentation-acceptance rate, not a display-vsync measurement.
     pub presented_fps: f64,
     /// Bounded age at the most recently observed decode/presentation stage.
     /// Wall-clock source timestamps use source age; other timestamp domains
@@ -81,6 +99,9 @@ impl StreamMetricsSnapshot {
 /// measured packet-loss evidence rather than estimating loss from frame gaps.
 pub struct StreamMetricsSampler {
     started: Instant,
+    // Fixed storage: rates must neither retain a whole session nor grow with
+    // frame rate. A bucket represents no more than 50ms of boundary uncertainty.
+    rates: [RateBucket; RATE_BUCKETS],
     frames: u64,
     bytes: u64,
     last_timestamp_us: u64,
@@ -103,6 +124,7 @@ impl StreamMetricsSampler {
     pub fn new(latency_ms: f64) -> Self {
         Self {
             started: Instant::now(),
+            rates: [RateBucket::default(); RATE_BUCKETS],
             frames: 0,
             bytes: 0,
             last_timestamp_us: 0,
@@ -161,18 +183,35 @@ impl StreamMetricsSampler {
         self.delivered_frames = self.delivered_frames.saturating_add(1);
         self.last_delivered_at = Some(now);
         self.last_delivered_timestamp_us = timestamp_us;
+        let bucket = self.rate_bucket(now);
+        bucket.delivered = bucket.delivered.saturating_add(1);
+        bucket.bytes = bucket
+            .bytes
+            .saturating_add(u64::try_from(payload_len).unwrap_or(u64::MAX));
     }
 
     /// Record a frame that produced a decoded output.
     pub fn record_decoded(&mut self) {
+        self.record_decoded_at(Instant::now());
+    }
+
+    fn record_decoded_at(&mut self, now: Instant) {
         self.decoded_frames = self.decoded_frames.saturating_add(1);
-        self.observe_frame_age(Instant::now());
+        let bucket = self.rate_bucket(now);
+        bucket.decoded = bucket.decoded.saturating_add(1);
+        self.observe_frame_age(now);
     }
 
     /// Record a frame accepted by the presentation stage.
     pub fn record_presented(&mut self) {
+        self.record_presented_at(Instant::now());
+    }
+
+    fn record_presented_at(&mut self, now: Instant) {
         self.presented_frames = self.presented_frames.saturating_add(1);
-        self.observe_frame_age(Instant::now());
+        let bucket = self.rate_bucket(now);
+        bucket.presented = bucket.presented.saturating_add(1);
+        self.observe_frame_age(now);
     }
 
     /// Record the current occupancy of a bounded queue.
@@ -215,25 +254,73 @@ impl StreamMetricsSampler {
         self.frame_age_ms = source_age_ms.clamp(0.0, MAX_FRAME_AGE_MS);
     }
 
+    fn rate_bucket_id(&self, now: Instant) -> u64 {
+        (now.saturating_duration_since(self.started).as_millis() / u128::from(RATE_BUCKET_MS))
+            .min(u128::from(u64::MAX)) as u64
+    }
+
+    fn rate_bucket(&mut self, now: Instant) -> &mut RateBucket {
+        let id = self.rate_bucket_id(now);
+        let slot = (id % RATE_BUCKETS as u64) as usize;
+        let bucket = &mut self.rates[slot];
+        if bucket.id != Some(id) {
+            *bucket = RateBucket {
+                id: Some(id),
+                ..RateBucket::default()
+            };
+        }
+        bucket
+    }
+
+    fn recent_rates(&self, now: Instant) -> RateBucket {
+        let current_id = self.rate_bucket_id(now);
+        let mut recent = RateBucket::default();
+        for bucket in &self.rates {
+            if bucket
+                .id
+                .is_some_and(|id| id <= current_id && current_id - id < RATE_BUCKETS as u64)
+            {
+                recent.delivered = recent.delivered.saturating_add(bucket.delivered);
+                recent.decoded = recent.decoded.saturating_add(bucket.decoded);
+                recent.presented = recent.presented.saturating_add(bucket.presented);
+                recent.bytes = recent.bytes.saturating_add(bucket.bytes);
+            }
+        }
+        recent
+    }
+
     pub fn maybe_snapshot(&self, every_n_frames: u64) -> Option<StreamMetricsSnapshot> {
+        self.maybe_snapshot_at(every_n_frames, Instant::now())
+    }
+
+    fn maybe_snapshot_at(
+        &self,
+        every_n_frames: u64,
+        now: Instant,
+    ) -> Option<StreamMetricsSnapshot> {
         if !self.frames.is_multiple_of(every_n_frames.max(1)) {
             return None;
         }
-        let elapsed_secs = self.started.elapsed().as_secs_f64().max(0.001);
+        let elapsed_secs = now
+            .saturating_duration_since(self.started)
+            .min(RATE_WINDOW)
+            .max(MIN_RATE_OBSERVATION)
+            .as_secs_f64();
+        let recent = self.recent_rates(now);
         Some(StreamMetricsSnapshot {
             latency_ms: self.latency_ms,
-            fps: self.frames as f64 / elapsed_secs,
-            bitrate_kbps: (self.bytes as f64 * 8.0) / elapsed_secs / 1_000.0,
+            fps: recent.delivered as f64 / elapsed_secs,
+            bitrate_kbps: (recent.bytes as f64 * 8.0) / elapsed_secs / 1_000.0,
             // No inbound packet-loss counter is available at this seam. Do not
             // turn valid variable-rate production into network-loss evidence.
             packet_loss: 0.0,
             jitter_ms: self.jitter_ema_ms.max(0.0),
             delivered_frames: self.delivered_frames,
-            delivered_fps: self.delivered_frames as f64 / elapsed_secs,
+            delivered_fps: recent.delivered as f64 / elapsed_secs,
             decoded_frames: self.decoded_frames,
-            decoded_fps: self.decoded_frames as f64 / elapsed_secs,
+            decoded_fps: recent.decoded as f64 / elapsed_secs,
             presented_frames: self.presented_frames,
-            presented_fps: self.presented_frames as f64 / elapsed_secs,
+            presented_fps: recent.presented as f64 / elapsed_secs,
             frame_age_ms: self.frame_age_ms,
             queue_depth: self.queue_depth,
             queue_capacity: self.queue_capacity,
@@ -250,6 +337,108 @@ impl StreamMetricsSampler {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn recent_frame_rate_recovers_after_a_long_idle_period() {
+        let end = Instant::now();
+        let mut sampler = StreamMetricsSampler::new(8.0);
+        sampler.started = end - Duration::from_secs(12);
+        for index in 0..120u64 {
+            let at = end - Duration::from_secs(2) + Duration::from_micros(index * 16_667);
+            sampler.record_delivered_at(1_000_000 + index * 16_667, 1_000, at);
+        }
+        let snapshot = sampler.maybe_snapshot(1).unwrap();
+        assert!(
+            (55.0..=65.0).contains(&snapshot.delivered_fps),
+            "recent 60fps activity must not retain twelve seconds of idle history: {}",
+            snapshot.delivered_fps
+        );
+        assert_eq!(snapshot.delivered_frames, 120);
+        assert_eq!(snapshot.latency_ms, 8.0);
+        assert_eq!(snapshot.packet_loss, 0.0);
+    }
+
+    #[test]
+    fn recent_rates_keep_stage_counts_independent_and_expire_after_idle() {
+        let start = Instant::now();
+        let mut sampler = StreamMetricsSampler::new(19.0);
+        sampler.started = start;
+        for index in 0..120u64 {
+            let at = start + Duration::from_secs(10) + Duration::from_micros(index * 16_667);
+            sampler.record_delivered_at(1_000_000 + index * 16_667, 1_000, at);
+            if index % 2 == 0 {
+                sampler.record_decoded_at(at);
+            }
+            if index % 4 == 0 {
+                sampler.record_presented_at(at);
+            }
+        }
+        let active = sampler
+            .maybe_snapshot_at(
+                1,
+                start + Duration::from_secs(12) - Duration::from_micros(1),
+            )
+            .unwrap();
+        assert_eq!(active.fps, 60.0);
+        assert_eq!(active.delivered_fps, 60.0);
+        assert_eq!(active.decoded_fps, 30.0);
+        assert_eq!(active.presented_fps, 15.0);
+        assert_eq!(active.bitrate_kbps, 480.0);
+        assert_eq!(active.latency_ms, 19.0);
+        assert_eq!(active.packet_loss, 0.0);
+
+        let idle = sampler
+            .maybe_snapshot_at(1, start + Duration::from_secs(14))
+            .unwrap();
+        assert_eq!(idle.fps, 0.0);
+        assert_eq!(idle.delivered_fps, 0.0);
+        assert_eq!(idle.decoded_fps, 0.0);
+        assert_eq!(idle.presented_fps, 0.0);
+        assert_eq!(idle.bitrate_kbps, 0.0);
+        assert_eq!(idle.delivered_frames, 120);
+        assert_eq!(idle.decoded_frames, 60);
+        assert_eq!(idle.presented_frames, 30);
+        assert_eq!(idle.latency_ms, 19.0);
+        assert_eq!(idle.packet_loss, 0.0);
+        assert!(
+            !idle.desktop_idle_healthy,
+            "No arrival alone cannot prove a healthy idle desktop"
+        );
+    }
+
+    #[test]
+    fn startup_bursts_use_a_quarter_second_observation_floor() {
+        let start = Instant::now();
+        let mut sampler = StreamMetricsSampler::new(0.0);
+        sampler.started = start;
+        for index in 0..15u64 {
+            sampler.record_delivered_at(index * 1_000, 1_000, start + Duration::from_millis(index));
+        }
+        let snapshot = sampler
+            .maybe_snapshot_at(15, start + Duration::from_millis(15))
+            .unwrap();
+        assert_eq!(snapshot.fps, 60.0);
+        assert_eq!(snapshot.bitrate_kbps, 480.0);
+        assert_eq!(snapshot.delivered_frames, 15);
+    }
+
+    #[test]
+    fn rate_storage_stays_fixed_as_the_session_and_frame_count_grow() {
+        let start = Instant::now();
+        let mut sampler = StreamMetricsSampler::new(0.0);
+        sampler.started = start;
+        for index in 0..20_000u64 {
+            sampler.record_delivered_at(index * 1_000, 100, start + Duration::from_millis(index));
+        }
+        let snapshot = sampler
+            .maybe_snapshot_at(1, start + Duration::from_millis(19_999))
+            .unwrap();
+        assert_eq!(sampler.rates.len(), 40);
+        assert!(sampler.rates.iter().all(|bucket| bucket.id.unwrap() >= 360));
+        assert_eq!(snapshot.delivered_frames, 20_000);
+        assert_eq!(snapshot.delivered_fps, 1_000.0);
+        assert_eq!(snapshot.bitrate_kbps, 800.0);
+    }
 
     #[test]
     fn sampler_emits_after_interval() {

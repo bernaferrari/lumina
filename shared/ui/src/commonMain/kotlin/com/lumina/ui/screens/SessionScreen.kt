@@ -396,10 +396,12 @@ fun SessionScreen(
     )
     if (overHome) return
 
-    val performanceOverlay: (@Composable (Modifier) -> Unit)? = if (performanceGraphsVisible) {
+    val performanceOverlay: (@Composable (Modifier) -> Unit)? = if (performanceGraphsVisible && connected) {
         { modifier ->
             SessionPerformanceOverlay(
                 metrics = viewModel.metricsFlow,
+                desktopIdle = videoHealth == VideoHealth.IdleButHealthy,
+                resolution = nativePictureSize?.let { (width, height) -> androidx.compose.ui.unit.IntSize(width, height) },
                 hostPerformance = companion.companionSnapshot?.streamPerformance,
                 connected = connected,
                 onClose = { performanceGraphsVisible = false },
@@ -495,7 +497,7 @@ fun SessionScreen(
                             onWindowsDockingTransitionChange = { windowsDocking = it },
                             onOpenSettings = { settingsOpen = true },
                             performanceGraphsVisible = performanceGraphsVisible,
-                            onPerformanceGraphsChange = { performanceGraphsVisible = it },
+                            onPerformanceGraphsChange = if (connected) ({ performanceGraphsVisible = it }) else null,
                             performanceOverlay = performanceOverlay,
                             visible = companion.companionDeckVisible || connection.nativeVideoSession,
                             videoStalled = videoStalled,
@@ -680,7 +682,10 @@ fun SessionScreen(
                                                 placement = com.lumina.ui.components.SessionToolbarPlacement.Header,
                                             )
                                         }
-                                        IconButton(onClick = { performanceGraphsVisible = !performanceGraphsVisible }) {
+                                        IconButton(
+                                            enabled = connected,
+                                            onClick = { performanceGraphsVisible = !performanceGraphsVisible },
+                                        ) {
                                             Icon(
                                                 com.lumina.ui.components.home.OmarchyHomeIcons.Performance,
                                                 if (performanceGraphsVisible) l10nHidePerformanceGraphs else l10nShowPerformanceGraphs,

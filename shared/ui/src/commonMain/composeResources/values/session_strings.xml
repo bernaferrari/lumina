@@ -164,7 +164,7 @@
     <string name="session_session_ended">Session ended</string>
     <string name="session_return_to_your_computers_to_connect">Return to your computers to connect again.</string>
     <string name="session_your_desktop_will_appear_here_when">Your desktop will appear here when it’s ready.</string>
-    <string name="session_back_to_computers">Back to computers</string>
+    <string name="session_exit_session">Exit session</string>
     <string name="session_cancel_connection">Cancel connection</string>
     <string name="session_screen_sharing_unavailable">Screen sharing unavailable</string>
     <string name="session_pair_with_this_computer_first">Pair with this computer first</string>
@@ -231,7 +231,7 @@
     <string name="session_readings_paused">Readings paused</string>
     <string name="session_no_recent_measurements">No recent measurements</string>
     <string name="session_last_30_seconds_no_clear_bottleneck">Last 30 seconds · no clear bottleneck</string>
-    <string name="session_fps_and_encoding_time_are_averages">FPS and encoding time are averages; an unchanged desktop sends fewer frames. Round-trip measures the network. Frame age is the latest video-stage reading and can include clock differences; it isn’t click-to-screen delay. — means no recent measurement. These readings cannot always identify the cause of a slowdown.</string>
+    <string name="session_fps_and_encoding_time_are_averages">Frame rate measures video updates over the last two seconds; an unchanged desktop sends fewer frames. Encoding time is an average. Round-trip measures the network. Frame age is the latest video-stage reading and can include clock differences; it isn’t click-to-screen delay. — means no recent measurement. These readings cannot always identify the cause of a slowdown.</string>
     <string name="session_over_the_last_30_seconds">%1$s over the last 30 seconds</string>
     <string name="session_recorded_frame_of">Recorded frame %1$s of %2$s</string>
     <string name="session_pause">Pause</string>

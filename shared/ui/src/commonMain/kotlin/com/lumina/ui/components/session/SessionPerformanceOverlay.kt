@@ -41,6 +41,7 @@ import com.lumina.ui.res.perf_move_panel
 import com.lumina.ui.res.perf_network_latency
 import com.lumina.ui.res.perf_received_frame_rate
 import com.lumina.ui.res.perf_recent_activity
+import com.lumina.ui.res.perf_stream_resolution
 import com.lumina.ui.res.session_about_these_readings
 import com.lumina.ui.res.session_close_performance_graphs
 import com.lumina.ui.res.session_disconnected_readings_paused
@@ -78,11 +79,14 @@ internal fun SessionPerformanceOverlay(
     connected: Boolean,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    resolution: IntSize? = null,
+    desktopIdle: Boolean = false,
 ) {
     val readings = remember(metrics) { PerformanceReadings() }
     // Watching a remote desktop does not require keyboard focus. Keep sampling
     // while the mounted session is connected, including behind another app.
     val active = connected
+    val confirmedIdle by rememberUpdatedState(desktopIdle && connected)
     var samples by remember(metrics) { mutableStateOf(emptyList<SessionPerformanceSample>()) }
     val clock = remember(metrics) { TimeSource.Monotonic.markNow() }
     LaunchedEffect(hostPerformance, active) {
@@ -108,7 +112,7 @@ internal fun SessionPerformanceOverlay(
                 val hostFresh = readings.hostReceived?.elapsedNow()?.inWholeMilliseconds?.let { it < 5_000 } == true
                 val sample = sessionPerformanceSample(
                     clock.elapsedNow().inWholeMilliseconds,
-                    readings.metrics.takeIf { fresh },
+                    if (confirmedIdle) StreamMetrics(desktopIdleHealthy = true) else readings.metrics.takeIf { fresh },
                     readings.host.takeIf { hostFresh },
                 )
                 samples = appendPerformanceSample(samples, sample)
@@ -116,7 +120,7 @@ internal fun SessionPerformanceOverlay(
             }
         }
     }
-    SessionPerformanceGraphs(samples, active, connected, onClose, modifier)
+    SessionPerformanceGraphs(samples, active, connected, onClose, modifier, resolution, desktopIdle)
 }
 
 /** Local pointer targets occupy only the card; the rest of the picture remains interactive. */
@@ -127,6 +131,8 @@ internal fun SessionPerformanceGraphs(
     connected: Boolean,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    resolution: IntSize? = null,
+    desktopIdle: Boolean = false,
 ) {
     val l10nDragPerformanceGraphs = stringResource(Res.string.session_drag_performance_graphs)
     val l10nPerformance = stringResource(Res.string.session_performance)
@@ -158,6 +164,7 @@ internal fun SessionPerformanceGraphs(
         val anchored = performanceOverlayPosition(placement, viewport, panelSize, inset)
         val position = dragging?.let { clampPerformancePosition(it, viewport, panelSize) } ?: anchored
         val latest = samples.lastOrNull().takeIf { active }
+        val confirmedIdle = active && connected && desktopIdle
         Surface(
             Modifier.offset { position }
                 .width(minOf(304.dp, (maxWidth - 16.dp).coerceAtLeast(0.dp)))
@@ -246,6 +253,28 @@ internal fun SessionPerformanceGraphs(
                         Icon(OmarchyHomeIcons.Close, l10nClosePerformanceGraphs, Modifier.size(18.dp))
                     }
                 }
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 32.dp).testTag("session-performance-resolution"),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                ) {
+                    Text(
+                        stringResource(Res.string.perf_stream_resolution),
+                        Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    // Frame geometry is valid while idle; measurement freshness
+                    // and configured quality targets do not describe its pixels.
+                    val size = resolution?.takeIf { connected && it.width > 0 && it.height > 0 }
+                    Text(
+                        size?.let { "${it.width} × ${it.height}" } ?: "—",
+                        style = MaterialTheme.typography.titleMedium.copy(fontSize = 20.sp, fontFeatureSettings = "tnum"),
+                        maxLines = 1,
+                    )
+                }
                 PerformanceGraph(
                     if (latest?.presented ==
                         true
@@ -259,18 +288,20 @@ internal fun SessionPerformanceGraphs(
                     latest?.fps,
                     60.0,
                     l10nFpsValue,
-                    displayValue = l10nDesktopIdle.takeIf { latest?.desktopIdle == true },
+                    displayValue = l10nDesktopIdle.takeIf { confirmedIdle || latest?.desktopIdle == true },
                 )
                 PerformanceGraph(l10nNetworkRoundTrip, samples, { it.roundTripMs }, latest?.roundTripMs, 100.0, l10nValueMs)
                 PerformanceGraph(l10nFrameAge, samples, { it.frameAgeMs }, latest?.frameAgeMs, 100.0, l10nValueMs)
                 // The compact view shows readings, not speculative diagnoses.
                 // Keep one fixed-height status line so measurements never resize it.
+                val measuredReadings = latest?.let {
+                    it.fps != null || it.roundTripMs != null || it.encodeMs != null || it.desktopIdle
+                } == true
+                val hasRecentReadings = confirmedIdle || measuredReadings
                 val status = when {
                     !connected -> l10nDisconnectedReadingsPaused
                     !active -> l10nReadingsPaused
-                    latest == null ||
-                        (latest.fps == null && latest.roundTripMs == null && latest.encodeMs == null && !latest.desktopIdle) ->
-                        l10nNoRecentMeasurements
+                    !hasRecentReadings -> l10nNoRecentMeasurements
                     else -> l10nRecentActivity
                 }
                 Text(

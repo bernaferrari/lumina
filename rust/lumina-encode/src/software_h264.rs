@@ -7,8 +7,8 @@ use lumina_core::{
 };
 use openh264::{
     encoder::{
-        BitRate, Complexity, Encoder, EncoderConfig, FrameRate, FrameType, RateControlMode,
-        UsageType, VuiConfig,
+        BitRate, Complexity, Encoder, EncoderConfig, FrameRate, FrameType, QpRange,
+        RateControlMode, UsageType, VuiConfig,
     },
     formats::YUVSlices,
     OpenH264API, Timestamp,
@@ -49,6 +49,10 @@ impl SoftwareH264Encoder {
             .max_frame_rate(FrameRate::from_hz(config.max_fps as f32))
             .usage_type(UsageType::ScreenContentRealTime)
             .rate_control_mode(RateControlMode::Bitrate)
+            // OpenH264 replaces its default 0..51 range with 26..35 for screen
+            // content. That floor prevents extra bandwidth from refining text.
+            // Permit sharper inter frames while retaining the existing QP35 ceiling.
+            .qp(QpRange::new(16, 35))
             .skip_frames(false)
             .complexity(Complexity::Low)
             .num_threads(threads)
@@ -172,6 +176,88 @@ mod tests {
             ..Default::default()
         })
         .unwrap()
+    }
+    #[test]
+    fn small_antialiased_screen_text_retains_fidelity_after_inter_frames() {
+        // Synthetic glyphs, not a screenshot: antialiased edges expose the
+        // screen encoder's implicit QP26 quality floor on otherwise quiet UI.
+        let glyphs = [
+            [16, 16, 16, 16, 16, 16, 31],
+            [17, 17, 17, 17, 17, 17, 14],
+            [17, 27, 21, 21, 17, 17, 17],
+            [31, 4, 4, 4, 4, 4, 31],
+            [17, 25, 25, 21, 19, 19, 17],
+            [14, 17, 17, 31, 17, 17, 17],
+        ];
+        let (width, height) = (160u32, 64u32);
+        let mut rgba = vec![0u8; (width * height * 4) as usize];
+        for y in 0..height {
+            for x in 0..width {
+                let mut covered = 0;
+                for dy in 0..3 {
+                    for dx in 0..3 {
+                        let (sx, sy) = ((x * 3 + dx) as i32 - 10, (y * 3 + dy) as i32 - 10);
+                        if sx >= 0 && sy >= 0 && sx % 33 < 30 && sy % 54 < 48 {
+                            let glyph = glyphs[(sx / 33) as usize % glyphs.len()];
+                            covered += i32::from(
+                                glyph[(sy % 54 * 7 / 48) as usize] & (1 << (4 - sx % 33 * 5 / 30))
+                                    != 0,
+                            );
+                        }
+                    }
+                }
+                let level = (18 + covered * 212 / 9) as u8;
+                let at = ((y * width + x) * 4) as usize;
+                rgba[at..at + 4].copy_from_slice(&[level, level, level, 255]);
+            }
+        }
+        let source =
+            CapturedFrame::from_cpu_pixels(width, height, width * 4, 0, rgba, PixelFormat::Rgba);
+        let mut encoder = SoftwareH264Encoder::new(VideoEncoderConfig {
+            codec: VideoCodec::H264,
+            encode_width: width,
+            encode_height: height,
+            target_bitrate_kbps: 12000,
+            max_fps: 60,
+            ..Default::default()
+        })
+        .unwrap();
+        let mut decoder = openh264::decoder::Decoder::new().unwrap();
+        let mut packets = Vec::new();
+        let mut rgb = vec![0; (width * height * 3) as usize];
+        let mse_for = |rgb: &[u8]| {
+            rgb.chunks_exact(3)
+                .zip(source.data.chunks_exact(4))
+                .map(|(actual, expected)| {
+                    let delta = f64::from(actual[0]) - f64::from(expected[0]);
+                    delta * delta
+                })
+                .sum::<f64>()
+                / f64::from(width * height)
+        };
+        let mut first_mse = 0.0;
+        for index in 0..31 {
+            let mut frame = source.clone();
+            frame.timestamp_us = index * 16_667;
+            encoder.encode_into(&frame, false, &mut packets).unwrap();
+            decoder
+                .decode(&packets[0].data)
+                .unwrap()
+                .unwrap()
+                .write_rgb8(&mut rgb);
+            if index == 0 {
+                first_mse = mse_for(&rgb);
+            }
+        }
+        let mse = mse_for(&rgb);
+        assert!(
+            mse < 12.0,
+            "small screen text must retain fine edges; luma MSE={mse}"
+        );
+        assert!(
+            first_mse < 12.0,
+            "initial synthetic text must retain fine edges; luma MSE={first_mse}"
+        );
     }
     #[test]
     fn real_annex_b_idr_decodes_and_requested_recovery_is_independent() {

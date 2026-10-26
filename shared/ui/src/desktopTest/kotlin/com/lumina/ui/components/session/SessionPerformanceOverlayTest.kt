@@ -20,6 +20,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.WindowInfo
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntSize
 import com.lumina.domain.model.StreamMetrics
 import com.lumina.ui.res.Res
 import com.lumina.ui.res.perf_desktop_idle
@@ -119,7 +120,14 @@ class SessionPerformanceOverlayTest {
                     performanceOverlay = if (visible) {
                         (
                             { modifier ->
-                                SessionPerformanceGraphs(samples, true, true, { visible = false }, modifier)
+                                SessionPerformanceGraphs(
+                                    samples,
+                                    true,
+                                    true,
+                                    { visible = false },
+                                    modifier,
+                                    resolution = IntSize(1920, 1080),
+                                )
                             }
                             )
                     } else {
@@ -214,6 +222,64 @@ class SessionPerformanceOverlayTest {
             } finally {
                 scene.close()
             }
+        }
+    }
+
+    @Test fun receivedResolutionUpdatesWithoutMetricsAndStaysVisibleWhileIdle() {
+        val metrics = MutableStateFlow(StreamMetrics(desktopIdleHealthy = true))
+        var resolution by mutableStateOf<IntSize?>(IntSize(1920, 1080))
+        var connected by mutableStateOf(true)
+        val scene = ImageComposeScene(500, 600, Density(1f)) {
+            LuminaTheme {
+                SessionPerformanceOverlay(metrics, null, connected, {}, Modifier.fillMaxSize(), resolution)
+            }
+        }
+        fun assertResolution(expected: String) {
+            scene.draw()
+            assertTrue(descendants(scene.tag("session-performance-resolution")).any { it.text(expected) })
+        }
+        try {
+            assertResolution("1920 × 1080")
+            val bounds = scene.tag("session-performance-graphs").boundsInRoot
+            resolution = IntSize(1280, 720)
+            assertResolution("1280 × 720")
+            assertEquals(bounds, scene.tag("session-performance-graphs").boundsInRoot)
+            assertEquals(StreamMetrics(desktopIdleHealthy = true), metrics.value, "Resolution must not depend on a new metrics report")
+            connected = false
+            assertResolution("—")
+            connected = true
+            resolution = null
+            assertResolution("—")
+            resolution = IntSize(2560, 1440)
+            assertResolution("2560 × 1440")
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test fun openingOnAConfirmedIdleDesktopDoesNotShowAnOldLowFrameRate() {
+        val metrics = MutableStateFlow(StreamMetrics(presentedFps = 6.0))
+        var idle by mutableStateOf(true)
+        val scene = ImageComposeScene(500, 600, Density(1f)) {
+            LuminaTheme {
+                SessionPerformanceOverlay(metrics, null, true, {}, Modifier.fillMaxSize(), desktopIdle = idle)
+            }
+        }
+        try {
+            scene.draw()
+            assertTrue(scene.nodes().any { it.text(l10n(Res.string.perf_desktop_idle)) })
+            assertFalse(scene.nodes().any { it.text("6 fps") || it.text(l10n(Res.string.session_no_recent_measurements)) })
+            idle = false
+            metrics.value = StreamMetrics(presentedFps = 60.0)
+            val deadline = System.nanoTime() + 1_500_000_000
+            do {
+                Thread.sleep(20)
+                scene.draw()
+            } while (scene.nodes().none { it.text("60 fps") } && System.nanoTime() < deadline)
+            assertTrue(scene.nodes().any { it.text("60 fps") }, "Motion must replace Idle with the recent measured frame rate")
+            assertFalse(scene.nodes().any { it.text(l10n(Res.string.perf_desktop_idle)) })
+        } finally {
+            scene.close()
         }
     }
 

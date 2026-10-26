@@ -23,8 +23,8 @@ import kotlin.time.TimeSource
  * [VideoHealth.Interrupted] renders a card ("Video interrupted" +
  * Retry). [VideoHealth.Unavailable] defers to the existing honest
  * connection/video-off/FAILED states, and
- * [VideoHealth.IdleButHealthy] renders nothing — an unchanged desktop
- * is normal, not an alarm.
+ * [VideoHealth.IdleButHealthy] does not render an interruption card — an
+ * unchanged desktop is normal, not an alarm.
  */
 internal class SessionVideoHealthWatch(
     private val runtime: SessionRuntime,

@@ -80,9 +80,37 @@ val luminaMacSigningEnabled = providers.gradleProperty("compose.desktop.mac.sign
     .orElse(luminaMacSigningIdentity.map { true })
     .orElse(false)
 
+// A development launch must build the same native revision that Kotlin expects.
+// Cargo's incremental check is cheap when current, and its revision environment
+// also invalidates build.rs after commits on branches other than main.
+val buildLuminaDevelopmentRuntime = tasks.register<Exec>("buildLuminaDevelopmentRuntime") {
+    group = "build"
+    description = "Refresh the desktop native runtime before launching the development app"
+    workingDir(luminaProjectRoot.resolve("rust"))
+    val revision = providers.environmentVariable("LUMINA_SOURCE_REVISION").orElse(
+        providers.exec {
+            commandLine("git", "-C", luminaProjectRoot.absolutePath, "rev-parse", "HEAD")
+        }.standardOutput.asText.map { it.trim() },
+    )
+    environment("LUMINA_SOURCE_REVISION", revision.get())
+    environment("LUMINA_BUILD_ID", providers.environmentVariable("LUMINA_BUILD_ID").orElse(luminaReleaseVersion).get())
+    environment("LUMINA_ABI_ID", providers.environmentVariable("LUMINA_ABI_ID").orElse(providers.gradleProperty("lumina.nativeAbi")).get())
+    val nativeFeatures = when {
+        luminaOsName.contains("mac") -> "lumina-host-agent/macos-hw"
+        luminaOsName.contains("win") -> "lumina-host-agent/windows-hw"
+        else -> "lumina-host-agent/linux-software-h264"
+    }
+    commandLine(
+        "cargo", "build", "--locked", "-j", providers.environmentVariable("LUMINA_BUILD_JOBS").orElse("2").get(),
+        "-p", "lumina-ffi", "-p", "lumina-host-agent", "--features", nativeFeatures,
+    )
+    if (luminaNativeProfile == "release") args("--release")
+}
+
 val verifyLuminaBinaries = tasks.register("verifyLuminaBinaries") {
     group = "distribution"
-    description = "Fail when the current platform's release host or FFI library is missing"
+    description = "Fail when the current platform's host or FFI library is missing"
+    mustRunAfter(buildLuminaDevelopmentRuntime)
     // Capture plain values so the task action never retains the Gradle script.
     val binaries = listOf(luminaHostBinary, luminaNativeLibrary)
     doLast {
@@ -100,6 +128,7 @@ val stageLuminaBinaries = tasks.register<Sync>("stageLuminaBinaries") {
     group = "distribution"
     description = "Stage lumina-host-agent + liblumina_ffi into Compose app resources"
     dependsOn(verifyLuminaBinaries)
+    mustRunAfter(buildLuminaDevelopmentRuntime)
     into(luminaStagingDir)
     from(luminaHostBinary)
     from(luminaNativeLibrary)
@@ -295,6 +324,7 @@ tasks.withType<ComposeHotRun>().configureEach {
 // A second build may replace project JARs while the dev app is still running.
 // Keep this launch's classes and Compose resources immutable until it exits.
 tasks.withType<JavaExec>().matching { it.name == "run" }.configureEach {
+    dependsOn(buildLuminaDevelopmentRuntime)
     val snapshotRoot = layout.buildDirectory.dir("run-classpath")
     val projectDirectory = luminaProjectRoot
     val snapshotClasspath = objects.fileCollection()
@@ -313,5 +343,21 @@ tasks.withType<JavaExec>().matching { it.name == "run" }.configureEach {
         }
         snapshotClasspath.setFrom(entries)
         runTask.classpath = snapshotClasspath
+        // Native binaries must be immutable too: a later launch stages a fresh
+        // library while this process can still have the previous one mapped.
+        val resourcesKey = "compose.application.resources.dir"
+        val resourcesPrefix = "-D$resourcesKey="
+        val resourcesPath = runTask.systemProperties[resourcesKey]?.toString()
+            ?: runTask.jvmArgs?.firstOrNull { it.startsWith(resourcesPrefix) }?.removePrefix(resourcesPrefix)
+        resourcesPath?.let { path ->
+            val resources = File(path)
+            val resourceSnapshot = snapshot.resolve("app-resources")
+            resources.copyRecursively(resourceSnapshot, overwrite = true)
+            resources.walkTopDown().filter { it.isFile && it.canExecute() }.forEach { executable ->
+                resourceSnapshot.resolve(executable.relativeTo(resources)).setExecutable(true, false)
+            }
+            runTask.jvmArgs = runTask.jvmArgs.orEmpty().filterNot { it.startsWith(resourcesPrefix) }
+            runTask.systemProperty(resourcesKey, resourceSnapshot.absolutePath)
+        }
     }
 }

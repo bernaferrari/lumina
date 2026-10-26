@@ -5,6 +5,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.Density
+import com.lumina.domain.model.ConnectionStatus
 import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.engine.sunshine.SunshineStreamPhase
 import com.lumina.engine.sunshine.SunshineStreamState
@@ -12,8 +13,9 @@ import com.lumina.ui.res.Res
 import com.lumina.ui.res.msg_input_couldn_t_reach_the_computer
 import com.lumina.ui.res.msg_input_outcome_uncertain
 import com.lumina.ui.res.msg_sunshine_could_not_be_reached
-import com.lumina.ui.res.session_back_to_computers
 import com.lumina.ui.res.session_details
+import com.lumina.ui.res.session_diagnostic_reconnect
+import com.lumina.ui.res.session_exit_session
 import com.lumina.ui.res.session_go_live
 import com.lumina.ui.res.session_pair_with_sunshine
 import com.lumina.ui.res.sui_video_off_body_sunshine
@@ -36,35 +38,50 @@ class CompanionLiveRemoteTest {
     private fun ImageComposeScene.nodes() = semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
     private fun SemanticsNode.hasText(value: String) = config.getOrNull(SemanticsProperties.Text)?.any { it.text == value } == true
 
-    @Test fun disconnectedNativeVideoCanReturnToComputersWithoutReconnecting() {
-        var leaves = 0
-        var retries = 0
-        val scene = ImageComposeScene(1280, 720, Density(1f)) {
-            LuminaTheme {
-                CompanionLiveRemote(
-                    snapshot = DesktopCompanionSnapshot(schema = 1, supported = true, videoEnabled = true),
-                    enabled = false, invoke = {}, controller = null, stream = SunshineStreamState(),
-                    videoWanted = true, literalInputEnabled = false,
-                    paired = true, pairing = false, pairingPin = null, host = "omarchy", error = null,
-                    onRetry = { retries++ }, onLeave = { leaves++ }, onPair = {}, onCancelPair = {},
-                    mode = SunshinePointerMode.Trackpad, fitRequest = 0,
-                    nativeVideo = NativeDeckVideo(
-                        enabled = true, changing = false, live = false, connected = false, error = null,
-                        width = 1920, height = 1080, touchMode = false, audioSupported = false, audioEnabled = false,
-                        onEnabledChange = {}, onTouchModeChange = {}, onFit = {}, onToggleAudio = {}, surface = {},
-                    ),
-                )
+    @Test fun interruptedNativeVideoCanExitAndOnlyOffersRetryWhenAnAttemptIsNotRunning() {
+        for (status in listOf(
+            ConnectionStatus.DISCONNECTED,
+            ConnectionStatus.ERROR,
+            ConnectionStatus.RECONNECTING,
+            ConnectionStatus.CONNECTING,
+            ConnectionStatus.NEGOTIATING,
+        )) {
+            var leaves = 0
+            var retries = 0
+            val scene = ImageComposeScene(1280, 720, Density(1f)) {
+                LuminaTheme {
+                    CompanionLiveRemote(
+                        snapshot = DesktopCompanionSnapshot(schema = 1, supported = true, videoEnabled = true),
+                        enabled = false, invoke = {}, controller = null, stream = SunshineStreamState(),
+                        videoWanted = true, literalInputEnabled = false,
+                        paired = true, pairing = false, pairingPin = null, host = "omarchy", error = null,
+                        onRetry = { retries++ }, onLeave = { leaves++ }, onPair = {}, onCancelPair = {},
+                        mode = SunshinePointerMode.Trackpad, fitRequest = 0,
+                        nativeVideo = NativeDeckVideo(
+                            enabled = true, changing = false, live = false, connected = false, error = null,
+                            connectionStatus = status,
+                            width = 1920, height = 1080, touchMode = false, audioSupported = false, audioEnabled = false,
+                            onEnabledChange = {}, onTouchModeChange = {}, onFit = {}, onToggleAudio = {}, surface = {},
+                        ),
+                    )
+                }
             }
-        }
-        try {
-            scene.render()
-            scene.nodes().single {
-                it.hasText(l10n(Res.string.session_back_to_computers)) && it.config.getOrNull(SemanticsActions.OnClick) != null
-            }.config[SemanticsActions.OnClick].action!!.invoke()
-            assertEquals(1, leaves)
-            assertEquals(0, retries)
-        } finally {
-            scene.close()
+            try {
+                scene.render()
+                val retryVisible = scene.nodes().any { it.hasText(l10n(Res.string.session_diagnostic_reconnect)) }
+                assertEquals(
+                    status == ConnectionStatus.DISCONNECTED || status == ConnectionStatus.ERROR,
+                    retryVisible,
+                    "An active connection attempt must not offer another Reconnect: $status",
+                )
+                scene.nodes().single {
+                    it.hasText(l10n(Res.string.session_exit_session)) && it.config.getOrNull(SemanticsActions.OnClick) != null
+                }.config[SemanticsActions.OnClick].action!!.invoke()
+                assertEquals(1, leaves)
+                assertEquals(0, retries)
+            } finally {
+                scene.close()
+            }
         }
     }
 
@@ -91,7 +108,7 @@ class CompanionLiveRemoteTest {
                 try {
                     scene.render()
                     val leave = scene.nodes().singleOrNull {
-                        it.hasText(l10n(Res.string.session_back_to_computers)) &&
+                        it.hasText(l10n(Res.string.session_exit_session)) &&
                             it.config.getOrNull(SemanticsActions.OnClick) != null
                     }
                     if (videoOnly) {

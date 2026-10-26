@@ -4,6 +4,7 @@ import com.lumina.domain.model.StreamMetrics
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlin.time.TimeSource
 
 /**
  * Automatically adjusts bitrate, frame rate, and resolution based on real-time
@@ -14,19 +15,11 @@ import kotlinx.coroutines.flow.asStateFlow
  * whenever the requested stream configuration changes. The active quality level
  * is exposed through [level] for UI display.
  *
- * Algorithm (deliberately simple, no ML):
- * 1. A rolling window of the last [WINDOW_SIZE] metric samples is retained.
- * 2. An EMA ([EMA_ALPHA]) of latency and packet loss smooths the signal.
- * 3. A quality ladder ([AdaptiveQualityLevel]) maps smoothed conditions to a
- *    target rung.
- * 4. Asymmetric hysteresis:
- *    - **Step DOWN immediately** on degradation. The down-target is the *worse*
- *      of the smoothed and the latest sample, so a single bad reading reacts
- *      without waiting for the EMA to catch up.
- *    - **Step UP** only after [REQUIRED_STABLE_SAMPLES] consecutive samples in
- *      which the EMA clears the next-better rung — one rung at a time.
- * 5. The active level never exceeds the user-selected [QualityPreset] cap.
- * 6. A non-AUTO preset freezes the controller at the preset's fixed level.
+ * Latency and loss are smoothed with an EMA. A downgrade requires both fresh
+ * and smoothed congestion for at least three samples over two seconds. Recovery
+ * requires ten healthy samples over ten seconds, with 20% threshold headroom.
+ * Automatic changes are at least ten seconds apart, independent of telemetry
+ * frequency. Manual presets take effect immediately.
  *
  * Packet loss is treated as a fraction `[0.0, 1.0]` and latency in milliseconds,
  * matching [StreamMetrics].
@@ -38,6 +31,9 @@ import kotlinx.coroutines.flow.asStateFlow
 class AdaptiveQualityController(
     private val onConfigChange: (bitrateKbps: Int, maxFps: Int, maxWidth: Int, maxHeight: Int) -> Unit,
     initialPreset: QualityPreset = QualityPreset.AUTO,
+    private val nowMillis: () -> Long = TimeSource.Monotonic.markNow().let { origin ->
+        { origin.elapsedNow().inWholeMilliseconds }
+    },
 ) {
     private val lock = QualityLock()
     private val window = ArrayDeque<StreamMetrics>(WINDOW_SIZE)
@@ -45,6 +41,11 @@ class AdaptiveQualityController(
     private var emaPacketLoss = 0.0
     private var emaSeeded = false
     private var consecutiveStableSamples = 0
+    private var stableSinceMs: Long? = null
+    private var consecutiveDegradedSamples = 0
+    private var degradedSinceMs: Long? = null
+    private var lastAutomaticChangeMs: Long? = null
+    private var lastEvidenceMs: Long? = null
 
     private var preset: QualityPreset = initialPreset
 
@@ -65,7 +66,9 @@ class AdaptiveQualityController(
     fun setPreset(preset: QualityPreset) = lock.withLock {
         if (this.preset == preset) return@withLock
         this.preset = preset
-        consecutiveStableSamples = 0
+        resetEvidence()
+        lastAutomaticChangeMs = null
+        emaSeeded = false
         val cap = presetCap(preset)
         if (preset != QualityPreset.AUTO) {
             // Manual preset: lock to its fixed level.
@@ -85,7 +88,10 @@ class AdaptiveQualityController(
     fun updateMetrics(metrics: StreamMetrics) = lock.withLock {
         // Unknown/invalid readings are not evidence of congestion. Once NaN
         // or infinity enters an EMA, finite samples cannot repair that average.
-        if (!metrics.latencyMs.isFinite() || !metrics.packetLoss.isFinite()) return@withLock
+        if (!metrics.latencyMs.isFinite() || !metrics.packetLoss.isFinite()) {
+            resetEvidence()
+            return@withLock
+        }
 
         // Rolling window of the last WINDOW_SIZE samples.
         window.addLast(metrics)
@@ -99,8 +105,8 @@ class AdaptiveQualityController(
             emaPacketLoss = packetLoss
             emaSeeded = true
         } else {
-            emaLatencyMs = EMA_ALPHA * latencyMs + (1.0 - EMA_ALPHA) * emaLatencyMs
-            emaPacketLoss = EMA_ALPHA * packetLoss + (1.0 - EMA_ALPHA) * emaPacketLoss
+            emaLatencyMs += EMA_ALPHA * (latencyMs - emaLatencyMs)
+            emaPacketLoss += EMA_ALPHA * (packetLoss - emaPacketLoss)
         }
 
         if (preset != QualityPreset.AUTO) return@withLock // frozen
@@ -110,34 +116,65 @@ class AdaptiveQualityController(
 
     private fun adapt() {
         val latest = window.last()
-        val latestLatencyMs = latest.latencyMs.coerceAtLeast(0.0)
-        val latestPacketLoss = latest.packetLoss.coerceAtLeast(0.0)
+        val now = nowMillis()
+        if (lastEvidenceMs?.let { now - it > MAX_EVIDENCE_GAP_MS } == true) resetEvidence()
+        lastEvidenceMs = now
         val current = _level.value
         val cap = presetCap(preset)
-
-        // Downward decision: the worse of smoothed and latest, for immediacy.
-        val downTarget =
-            worseOf(
-                levelFor(emaLatencyMs, emaPacketLoss),
-                levelFor(latestLatencyMs, latestPacketLoss),
-            )
+        // Both observations must support congestion: stale EMA after a single
+        // RTT spike must not keep collecting downgrade evidence on healthy data.
+        val downTarget = listOf(
+            levelFor(emaLatencyMs, emaPacketLoss),
+            levelFor(latest.latencyMs.coerceAtLeast(0.0), latest.packetLoss.coerceAtLeast(0.0)),
+        ).minBy { it.ordinal }
         if (downTarget.ordinal > current.ordinal) {
-            applyLevel(downTarget) // down-targets are always within the cap
             consecutiveStableSamples = 0
+            stableSinceMs = null
+            if (degradedSinceMs == null) degradedSinceMs = now
+            consecutiveDegradedSamples++
+            if (consecutiveDegradedSamples >= REQUIRED_DEGRADED_SAMPLES &&
+                now - requireNotNull(degradedSinceMs) >= DEGRADATION_DURATION_MS &&
+                canChangeAt(now)
+            ) {
+                applyAutomaticLevel(downTarget, now)
+            }
             return
         }
+        consecutiveDegradedSamples = 0
+        degradedSinceMs = null
 
-        // Upward decision: climb one rung after sustained stable conditions,
-        // never past the preset cap.
         val upTarget = current.better?.takeIf { it.ordinal >= cap.ordinal }
-        if (upTarget != null && upTarget.qualifies(emaLatencyMs, emaPacketLoss)) {
-            if (++consecutiveStableSamples >= REQUIRED_STABLE_SAMPLES) {
-                consecutiveStableSamples = 0
-                applyLevel(upTarget)
+        if (upTarget != null &&
+            upTarget.qualifies(emaLatencyMs / RECOVERY_HEADROOM, emaPacketLoss / RECOVERY_HEADROOM) &&
+            upTarget.qualifies(latest.latencyMs / RECOVERY_HEADROOM, latest.packetLoss / RECOVERY_HEADROOM)
+        ) {
+            if (stableSinceMs == null) stableSinceMs = now
+            consecutiveStableSamples++
+            if (consecutiveStableSamples >= REQUIRED_STABLE_SAMPLES &&
+                now - requireNotNull(stableSinceMs) >= RECOVERY_DURATION_MS &&
+                canChangeAt(now)
+            ) {
+                applyAutomaticLevel(upTarget, now)
             }
         } else {
             consecutiveStableSamples = 0
+            stableSinceMs = null
         }
+    }
+
+    private fun canChangeAt(now: Long): Boolean = lastAutomaticChangeMs?.let { now - it >= MIN_CHANGE_INTERVAL_MS } ?: true
+
+    private fun applyAutomaticLevel(level: AdaptiveQualityLevel, now: Long) {
+        lastAutomaticChangeMs = now
+        resetEvidence()
+        applyLevel(level)
+    }
+
+    private fun resetEvidence() {
+        consecutiveStableSamples = 0
+        stableSinceMs = null
+        consecutiveDegradedSamples = 0
+        degradedSinceMs = null
     }
 
     private fun applyLevel(level: AdaptiveQualityLevel) {
@@ -154,8 +191,6 @@ class AdaptiveQualityController(
         return AdaptiveQualityLevel.CRITICAL
     }
 
-    private fun worseOf(a: AdaptiveQualityLevel, b: AdaptiveQualityLevel): AdaptiveQualityLevel = if (a.ordinal >= b.ordinal) a else b
-
     /** The fixed quality level (and AUTO ceiling) for a given preset. */
     private fun presetCap(preset: QualityPreset): AdaptiveQualityLevel = when (preset) {
         QualityPreset.AUTO -> AdaptiveQualityLevel.EXCELLENT
@@ -167,6 +202,12 @@ class AdaptiveQualityController(
     private companion object {
         const val WINDOW_SIZE = 10
         const val EMA_ALPHA = 0.3
-        const val REQUIRED_STABLE_SAMPLES = 5
+        const val REQUIRED_DEGRADED_SAMPLES = 3
+        const val DEGRADATION_DURATION_MS = 2_000L
+        const val REQUIRED_STABLE_SAMPLES = 10
+        const val RECOVERY_DURATION_MS = 10_000L
+        const val MIN_CHANGE_INTERVAL_MS = 10_000L
+        const val RECOVERY_HEADROOM = 0.8
+        const val MAX_EVIDENCE_GAP_MS = 5_000L
     }
 }

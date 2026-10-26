@@ -41,11 +41,16 @@ class SessionStreamConfigDeliveryTest {
             if (config == sharp && upgradeFailures-- > 0) Result.failure(FfiException("Timed out", "Timeout")) else Result.success(Unit)
         }
         val delivery = SessionStreamConfigDelivery(backgroundScope, engine, { true })
-        val controller = AdaptiveQualityController(onConfigChange = { bitrate, fps, width, height ->
-            delivery.request(SessionStreamConfig(width, height, bitrate, fps, "SRGB"))
-        })
+        var metricsTime = 0L
+        val controller =
+            AdaptiveQualityController(
+                nowMillis = { metricsTime.also { metricsTime += 1_000 } },
+                onConfigChange = { bitrate, fps, width, height ->
+                    delivery.request(SessionStreamConfig(width, height, bitrate, fps, "SRGB"))
+                },
+            )
         try {
-            controller.updateMetrics(StreamMetrics(latencyMs = 300.0, packetLoss = 0.20))
+            repeat(3) { controller.updateMetrics(StreamMetrics(latencyMs = 300.0, packetLoss = 0.20)) }
             runCurrent()
             assertEquals(small, engine.applied)
             repeat(60) { controller.updateMetrics(StreamMetrics(latencyMs = 10.0, packetLoss = 0.0)) }

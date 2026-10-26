@@ -64,6 +64,7 @@ struct EncodeState {
     /// encode failure owes the viewer, and the consecutive-failure streak
     /// reported past ENCODE_FAILURE_REPORT_AT (see EncodeRetryState).
     retry: EncodeRetryState,
+    refinement: StaticRefinement,
     encoder_generation_changed: bool,
     frame_interval: Duration,
     next_frame: Instant,
@@ -107,6 +108,7 @@ struct AnalyzedFrame {
     dirty: Vec<DirtyRect>,
     flush_pending: bool,
     motion: MotionMetrics,
+    refinement: bool,
 }
 
 pub(crate) fn run_encode_loop(encode: EncodeLoop) -> Result<(), String> {
@@ -175,6 +177,7 @@ pub(crate) fn run_encode_loop(encode: EncodeLoop) -> Result<(), String> {
         video_failed,
         previous: None,
         retry,
+        refinement: StaticRefinement::default(),
         encoder_generation_changed: false,
         frame_interval,
         next_frame,
@@ -232,6 +235,7 @@ impl EncodeState {
     /// No viewer is subscribed: stop capturing, and while video is failed,
     /// probe a full reopen on the bounded recovery cadence.
     fn idle(&mut self, ctx: &EncodeContext) {
+        self.refinement = StaticRefinement::default();
         self.capture.pause();
         // A broadcast channel without viewers is idle, not disconnected.
         // Keep the worker alive for a later connection, without capturing.
@@ -272,6 +276,7 @@ impl EncodeState {
                     self.previous = None;
                     self.differ = FrameAnalysis::for_encoder(&self.encoder);
                     self.retry = EncodeRetryState::fresh_pipeline();
+                    self.refinement = StaticRefinement::default();
                     self.frame_failures = 0;
                     self.video_failed = false;
                     // Not `ready`: with no subscriber nothing has been
@@ -306,6 +311,7 @@ impl EncodeState {
                     self.previous = None;
                     self.differ = FrameAnalysis::for_encoder(&self.encoder);
                     self.retry = EncodeRetryState::fresh_pipeline();
+                    self.refinement = StaticRefinement::default();
                 }
                 Ok(_) => {} // Superseded while opening; discard this candidate.
                 Err(error) => ctx.encoder_runtime.fail(id, error.to_string()),
@@ -357,6 +363,7 @@ impl EncodeState {
                     self.previous = None;
                     self.differ = FrameAnalysis::for_encoder(&self.encoder);
                     self.retry = EncodeRetryState::fresh_pipeline();
+                    self.refinement = StaticRefinement::default();
                     self.video_failed = false;
                     // The new pipeline is unproven until it encodes.
                     ctx.sharing_state
@@ -444,6 +451,7 @@ impl EncodeState {
             self.previous = None;
             self.differ = FrameAnalysis::for_encoder(&self.encoder);
             self.retry = EncodeRetryState::fresh_pipeline();
+            self.refinement = StaticRefinement::default();
         }
         let capture_wait_us = capture_started.elapsed().as_micros() as u64;
         let capture_us = self
@@ -483,6 +491,7 @@ impl EncodeState {
                 // output index; an encoder can still hold an older frame.
                 self.previous = None;
                 self.differ.reset();
+                self.refinement = StaticRefinement::default();
                 self.retry.force_keyframe = true;
             }
         }
@@ -553,7 +562,14 @@ impl EncodeState {
             self.encoder.pending_output(),
             self.retry.owed,
         );
-        if static_action == StaticCaptureAction::Skip {
+        let cpu_h264 = self.encoder.runtime_name() == "openh264";
+        if cpu_h264 && (!dirty.is_empty() || self.retry.force_keyframe) {
+            self.refinement
+                .restart(self.active.bitrate_kbps, self.active.fps);
+        }
+        let refinement =
+            cpu_h264 && static_action == StaticCaptureAction::Skip && self.refinement.available();
+        if static_action == StaticCaptureAction::Skip && !refinement {
             debug!(pending = ?self.encoder.pending_output(), "Skipping encode: frame identical");
             // Deliberate skip on an unchanged desktop: the viewer's health
             // policy may count this as idle-but-healthy (see
@@ -595,6 +611,7 @@ impl EncodeState {
             dirty,
             flush_pending,
             motion,
+            refinement,
         })
     }
 
@@ -619,13 +636,22 @@ impl EncodeState {
         } else {
             self.encoder.encode_into(
                 frame,
-                self.retry.force_keyframe,
+                self.retry.force_keyframe || self.refinement.reference_invalid,
                 &analyzed.motion,
                 &analyzed.dirty,
                 &mut packet_buf,
             )
         };
         if let Err(error) = encode_result {
+            if analyzed.refinement {
+                // Optional convergence must not turn an unchanged screen into
+                // an endless retry loop. Resume with IDR on the next real update.
+                self.refinement.abort();
+                packet_buf.clear();
+                *self.packet_pool.lock() = packet_buf;
+                self.pace_next_frame();
+                return None;
+            }
             // The retry obligation (see EncodeRetryState): the differ has
             // already adopted this capture as its baseline, so without
             // invalidating it a subsequently unchanged desktop would skip
@@ -651,6 +677,13 @@ impl EncodeState {
         // The encode call itself succeeded (even if the one-frame lookahead
         // has not released its packet yet): the failure streak and any owed
         // retry clear.
+        if analyzed.refinement {
+            self.refinement
+                .record_output(packet_buf.iter().map(|p| p.data.len() as u64).sum());
+        }
+        if !packet_buf.is_empty() {
+            self.refinement.reference_invalid = false;
+        }
         self.retry.note_encode_success();
         let encode_us = encode_started.elapsed().as_micros() as u64;
         timings.encode_us = encode_us;
@@ -821,3 +854,7 @@ pub(crate) fn open_encoder(
     };
     VideoEncoderBackend::open_with_preference(config, preference)
 }
+
+#[cfg(all(test, feature = "linux-software-h264"))]
+#[path = "encode_refinement_tests.rs"]
+mod refinement_tests;

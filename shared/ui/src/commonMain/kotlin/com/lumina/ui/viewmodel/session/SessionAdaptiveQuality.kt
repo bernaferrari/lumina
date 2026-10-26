@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlin.concurrent.Volatile
+import kotlin.time.TimeSource
 
 /**
  * The per-session [AdaptiveQualityController]: live metrics drive it, each
@@ -30,6 +31,9 @@ import kotlin.concurrent.Volatile
 internal class SessionAdaptiveQuality(
     private val host: SessionHost,
     private val runtime: SessionRuntime,
+    private val nowMillis: () -> Long = TimeSource.Monotonic.markNow().let { origin ->
+        { origin.elapsedNow().inWholeMilliseconds }
+    },
     private val comparisonBusy: () -> Boolean,
 ) {
     private var controller: AdaptiveQualityController? = null
@@ -92,6 +96,7 @@ internal class SessionAdaptiveQuality(
             AdaptiveQualityController(
                 initialPreset = presetSink.value,
                 onConfigChange = requestConfig,
+                nowMillis = nowMillis,
             )
         this.controller = controller
         levelJob =

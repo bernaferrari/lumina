@@ -29,4 +29,6 @@ pub use shared_diff::SharedFrameDiffer;
 #[cfg(target_os = "linux")]
 pub mod cursor;
 #[cfg(any(target_os = "linux", test))]
+mod cursor_image;
+#[cfg(any(target_os = "linux", test))]
 mod cursor_theme;

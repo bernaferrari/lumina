@@ -408,16 +408,32 @@ pub(super) fn dispatch_menu_action(
     target: Option<&str>,
 ) -> Result<DesktopCompanionSnapshot, String> {
     let target = target.ok_or_else(|| "menu action target is required".to_owned())?;
-    if let Some(desktop_id) = companion_menu::menu_app_launch_target(target) {
-        // The desktop ID was freshly resolved from the host catalog. Keep the
-        // launch path argument-based so neither the desktop file's Exec value
-        // nor a client-supplied shell string reaches a shell.
-        let desktop_file = format!("{desktop_id}.desktop");
-        companion_operation::start_fixed(
-            "uwsm-app",
-            &["--", "gtk-launch", desktop_file.as_str()],
-            "Launch app",
-        )?;
+    if let Some(launch) = companion_menu::menu_app_launch_target(target) {
+        match launch {
+            companion_menu::AppLaunchTarget::DefaultAgent => {
+                let home = std::env::var("HOME")
+                    .map_err(|_| "home directory is unavailable".to_owned())?;
+                if !std::path::Path::new(&home).is_absolute() {
+                    return Err("home directory is invalid".to_owned());
+                }
+                // The sharing service runs in its identity directory. Start
+                // from home so Omarchy chooses the normal agent work folder.
+                companion_operation::start_fixed(
+                    "/usr/bin/env",
+                    &["--chdir", &home, "--", companion_menu::AGENT_LAUNCHER],
+                    "Launch app",
+                )?;
+            }
+            companion_menu::AppLaunchTarget::Desktop(desktop_id) => {
+                // Fresh host desktop ID, never a client-supplied shell command.
+                let desktop_file = format!("{desktop_id}.desktop");
+                companion_operation::start_fixed(
+                    "uwsm-app",
+                    &["--", "gtk-launch", desktop_file.as_str()],
+                    "Launch app",
+                )?;
+            }
+        }
         return snapshot();
     }
     let command = companion_menu::menu_action_command(target)

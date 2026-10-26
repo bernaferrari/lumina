@@ -96,6 +96,33 @@ pub(crate) enum StaticCaptureAction {
     Skip,
 }
 
+/// Optional CPU-H264 convergence: hard eight-frame limit and soft byte allowance.
+/// Every encoded reference is sent; the final packet may exceed the allowance.
+#[derive(Default)]
+pub(crate) struct StaticRefinement {
+    pub(crate) frames_left: u8,
+    pub(crate) bytes_left: u64,
+    pub(crate) reference_invalid: bool,
+}
+impl StaticRefinement {
+    pub(crate) fn restart(&mut self, bitrate_kbps: u32, fps: u32) {
+        self.frames_left = 8;
+        self.bytes_left = u64::from(bitrate_kbps) * 1000 / u64::from(fps.max(1));
+    }
+    pub(crate) fn available(&self) -> bool {
+        self.frames_left > 0 && self.bytes_left > 0
+    }
+    pub(crate) fn abort(&mut self) {
+        self.frames_left = 0;
+        self.bytes_left = 0;
+        self.reference_invalid = true;
+    }
+    pub(crate) fn record_output(&mut self, bytes: u64) {
+        self.frames_left = self.frames_left.saturating_sub(1);
+        self.bytes_left = self.bytes_left.saturating_sub(bytes);
+    }
+}
+
 /// The capture/encode loop's encode-attempt bookkeeping.
 ///
 /// `FrameAnalysis::diff` adopts every capture as its comparison baseline

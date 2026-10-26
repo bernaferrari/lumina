@@ -85,6 +85,7 @@ internal data class PaletteCopy(
     /** Readable key names for host bindings, from [rememberHyprlandKeyNames]. */
     val keyNames: Map<String, String>,
     val installItem: String,
+    val defaultAgentItem: String,
 )
 
 @Composable
@@ -102,9 +103,10 @@ internal fun rememberPaletteCopy(snapshot: DesktopCompanionSnapshot): PaletteCop
     val emptyWorkspace = stringResource(Res.string.sui_palette_workspace_empty)
     val keyNames = rememberHyprlandKeyNames()
     val installItem = stringResource(Res.string.menu_install_app)
+    val defaultAgentItem = stringResource(Res.string.menu_default_agent_item)
     return remember(
         windowCounts, screenOffTitle, screenOffDetail, screenOnTitle, screenOnDetail, displaySize,
-        workspace, workspaceNamed, valuePair, emptyWorkspace, keyNames, installItem,
+        workspace, workspaceNamed, valuePair, emptyWorkspace, keyNames, installItem, defaultAgentItem,
     ) {
         PaletteCopy(
             screenOffTitle = screenOffTitle,
@@ -119,6 +121,7 @@ internal fun rememberPaletteCopy(snapshot: DesktopCompanionSnapshot): PaletteCop
             windowCounts = windowCounts,
             keyNames = keyNames,
             installItem = installItem,
+            defaultAgentItem = defaultAgentItem,
         )
     }
 }
@@ -205,8 +208,12 @@ internal fun companionPaletteEntries(
             PaletteEntry(
                 key = "menu:${item.id}",
                 kind = PaletteKind.Action,
-                title = companionMenuActionLabel(item, copy.installItem),
-                detail = (path.takeIf { it.isNotEmpty() }?.joinToString(" › ") ?: item.description),
+                title = companionMenuActionLabel(item, copy.installItem, copy.defaultAgentItem),
+                detail = if (isTerminalAgentLaunch(action)) {
+                    item.description
+                } else {
+                    path.takeIf { it.isNotEmpty() }?.joinToString(" › ") ?: item.description
+                },
                 action = action,
                 keywords = path.joinToString(" "),
                 current = action.type == "theme" &&
@@ -256,15 +263,17 @@ internal fun filterPalette(entries: List<PaletteEntry>, query: String): List<Pal
             val haystack = "${entry.title} ${entry.detail.orEmpty()} ${entry.keywords}".lowercase()
             words.all { it in haystack }
         }
-        .sortedBy { entry ->
-            val title = entry.title.lowercase()
-            when {
-                title.startsWith(needle) -> 0
-                title.split(Regex("[^a-z0-9]+")).any { it.startsWith(words.first()) } -> 1
-                needle in title -> 2
-                else -> 3
-            }
-        }
+        .sortedWith(
+            compareBy<PaletteEntry> { entry ->
+                val title = entry.title.lowercase()
+                when {
+                    title.startsWith(needle) -> 0
+                    title.split(Regex("[^a-z0-9]+")).any { it.startsWith(words.first()) } -> 1
+                    needle in title -> 2
+                    else -> 3
+                }
+            }.thenBy { companionMenuSearchPriority(it.action) },
+        )
 }
 
 private fun PaletteKind.icon(): ImageVector = when (this) {

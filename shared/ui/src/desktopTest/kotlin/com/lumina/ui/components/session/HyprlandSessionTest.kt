@@ -20,6 +20,7 @@ import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.engine.protocol.DesktopCompanionWindow
 import com.lumina.engine.protocol.DesktopCompanionWorkspace
 import com.lumina.ui.res.Res
+import com.lumina.ui.res.menu_default_agent_item
 import com.lumina.ui.res.menu_install_app
 import com.lumina.ui.res.session_back_to_the_computer_s_screen
 import com.lumina.ui.res.sui_palette_screen_on_title
@@ -33,13 +34,52 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalComposeUiApi::class, androidx.compose.ui.InternalComposeUiApi::class)
 class HyprlandSessionTest {
     @Test fun paletteDistinguishesInstallingFromOpeningTheSameApp() {
-        val installer = DesktopCompanionMenuItem("install-grok", label = "Grok Bot", action = DesktopCompanionAction("menu_action", "install.ai.grok-bot"))
-        val launch = DesktopCompanionMenuItem("grok-app", label = "Grok Bot", action = DesktopCompanionAction("menu_action", "apps.app.app:491e46a2601055f2b87095310b48e400"))
-        val results = filterPalette(paletteEntries(snapshot.copy(windows = emptyList(), menu = listOf(installer, launch))), "grok")
+        val installer = DesktopCompanionMenuItem(
+            "install-grok",
+            label = "Grok Bot",
+            action = DesktopCompanionAction("menu_action", "install.ai.grok-bot"),
+        )
+        val launch = DesktopCompanionMenuItem(
+            "grok-app",
+            label = "Grok Bot",
+            action = DesktopCompanionAction("menu_action", "apps.app.app:491e46a2601055f2b87095310b48e400"),
+        )
+        val entries = paletteEntries(snapshot.copy(windows = emptyList(), menu = listOf(installer, launch)))
+        val results = filterPalette(entries, "grok")
         assertEquals(launch.action, results.first().action)
         assertEquals("Grok Bot", results.first().title)
         assertEquals(l10n(Res.string.menu_install_app, "Grok Bot"), results.last().title)
+        assertEquals(launch.action, filterPalette(entries, "bot").first().action)
     }
+
+    @Test fun grokTerminalLauncherIsDistinctFromChangingTheDefaultAgent() {
+        val choose = DesktopCompanionMenuItem(
+            "setup.default.agent.grok",
+            parentId = "setup",
+            label = "Grok ✓",
+            action = DesktopCompanionAction("menu_action", "setup.default.agent.grok"),
+        )
+        val launch = DesktopCompanionMenuItem(
+            "apps.app.agent:grok",
+            parentId = "apps",
+            label = "Grok",
+            description = "Open in terminal",
+            action = DesktopCompanionAction("menu_action", "apps.app.agent:grok"),
+        )
+        val withAgents = snapshot.copy(
+            menu = listOf(
+                DesktopCompanionMenuItem("setup", label = "Setup"),
+                choose,
+                DesktopCompanionMenuItem("apps", label = "Apps"),
+                launch,
+            ),
+        )
+        val results = filterPalette(paletteEntries(withAgents), "grok")
+        assertEquals(launch.action, results.first().action)
+        assertEquals("Open in terminal", results.first().detail)
+        assertEquals(l10n(Res.string.menu_default_agent_item, "Grok ✓"), results.last().title)
+    }
+
     private val snapshot = DesktopCompanionSnapshot(
         schema = 1,
         supported = true,

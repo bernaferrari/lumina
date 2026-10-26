@@ -13,6 +13,7 @@ import com.lumina.ui.res.msg_app_launch_requested
 import com.lumina.ui.res.msg_app_open_requested
 import com.lumina.ui.res.msg_completed
 import com.lumina.ui.res.msg_couldn_t_run_on_the_other
+import com.lumina.ui.res.msg_default_agent_change_not_allowed
 import com.lumina.ui.res.msg_desktop_accepted_action
 import com.lumina.ui.res.msg_desktop_controls_are_unavailable_reconnect_to
 import com.lumina.ui.res.msg_desktop_controls_aren_t_available_on
@@ -89,6 +90,10 @@ internal fun companionActionFailure(
         operationKind == ProtocolOperationFailureKind.DENIED &&
             action.type == "menu_action" &&
             action.target?.startsWith("install.") == true -> uiText(Res.string.msg_installation_not_allowed)
+        operationKind == ProtocolOperationFailureKind.DENIED &&
+            action.type == "menu_action" &&
+            action.target?.startsWith("setup.default.agent.") == true ->
+            uiText(Res.string.msg_default_agent_change_not_allowed)
         operationKind != null -> friendlyCompanionError(error.message)
         action.type == "menu_action" -> uiText(Res.string.msg_the_app_or_command_could_not)
         else -> uiText(Res.string.msg_this_desktop_action_could_not_be)
