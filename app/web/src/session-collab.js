@@ -134,15 +134,14 @@ export function createSessionCollab({
   }
 
   function setCollabEnabled(enabled) {
-    collabEnabled = Boolean(enabled);
-    if (!collabEnabled) reportCollabCursor(0, 0, false);
+    const next = Boolean(enabled);
+    if (collabEnabled && !next) reportCollabCursor(0, 0, false);
+    collabEnabled = next;
     return collabEnabled;
   }
 
   function toggleCollabEnabled() {
-    collabEnabled = !collabEnabled;
-    if (!collabEnabled) reportCollabCursor(0, 0, false);
-    return collabEnabled;
+    return setCollabEnabled(!collabEnabled);
   }
 
   function isCollabEnabled() {
@@ -163,7 +162,7 @@ export function createSessionCollab({
       return collabEnabled;
     },
     set collabEnabled(value) {
-      collabEnabled = Boolean(value);
+      setCollabEnabled(value);
     },
     participantId,
     participantName,

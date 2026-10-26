@@ -63,6 +63,8 @@ export class StreamCanvas {
     this.redraw();
   }
   dispose() {
+    this.frameWidth = 0;
+    this.frameHeight = 0;
     if (this.rafId) {
       if (typeof this.canvas.cancelVideoFrameCallback === "function") {
         try {
@@ -116,14 +118,16 @@ export class StreamCanvas {
     const normalized = this.mapEventNormalized(clientX, clientY);
     if (!normalized) return null;
     return {
-      x: Math.round(normalized.x * this.frameWidth),
-      y: Math.round(normalized.y * this.frameHeight),
+      x: Math.min(this.frameWidth - 1, Math.floor(normalized.x * this.frameWidth)),
+      y: Math.min(this.frameHeight - 1, Math.floor(normalized.y * this.frameHeight)),
     };
   }
 
   mapEventNormalized(clientX, clientY) {
     if (!this.frameWidth || !this.frameHeight) return null;
     const rect = this.canvas.getBoundingClientRect();
+    if (![clientX, clientY, rect.left, rect.top, rect.width, rect.height].every(Number.isFinite)
+      || rect.width <= 0 || rect.height <= 0) return null;
     const x = clientX - rect.left;
     const y = clientY - rect.top;
     const scale = Math.min(rect.width / this.frameWidth, rect.height / this.frameHeight);

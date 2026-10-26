@@ -65,7 +65,13 @@ export function createSessionAudio({ remoteAudio, encodeControlAudioFrame, captu
         return false;
       }
       micStream = stream;
+      for (const track of stream.getTracks()) {
+        track.addEventListener?.("ended", () => {
+          if (captureGeneration === generation) stopMicCapture();
+        }, { once: true });
+      }
       micContext = new AudioContext({ sampleRate: 48_000 });
+      const sampleRate = micContext.sampleRate;
       micSource = micContext.createMediaStreamSource(micStream);
       micProcessor = micContext.createScriptProcessor(4096, 1, 1);
       micProcessor.onaudioprocess = (event) => {
@@ -82,7 +88,7 @@ export function createSessionAudio({ remoteAudio, encodeControlAudioFrame, captu
         owner.send(
           encodeControlAudioFrame({
             timestamp_us: Math.round(performance.now() * 1000),
-            sample_rate: 48_000,
+            sample_rate: sampleRate,
             channels: 1,
             samples: pcm,
           }),
