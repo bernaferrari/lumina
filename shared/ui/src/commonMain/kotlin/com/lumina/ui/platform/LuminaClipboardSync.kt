@@ -12,7 +12,7 @@ fun observeLocalClipboardChanges(
     read: () -> ClipboardContent? = ::readClipboardContent,
 ): Flow<ClipboardContent> = flow {
     var lastText: String? = null
-    var lastImageHash: Int? = null
+    var lastImage: ClipboardImageIdentity? = null
     while (currentCoroutineContext().isActive) {
         val content = try {
             read()
@@ -26,14 +26,13 @@ fun observeLocalClipboardChanges(
                 val current = content.value
                 if (current.isNotEmpty() && current != lastText) {
                     lastText = current
-                    lastImageHash = null
+                    lastImage = null
                     emit(content)
                 }
             }
             is ClipboardContent.Image -> {
-                val hash = content.bytes.contentHashCode()
-                if (hash != lastImageHash) {
-                    lastImageHash = hash
+                if (lastImage?.matches(content.bytes, content.mimeType) != true) {
+                    lastImage = ClipboardImageIdentity(content.bytes, content.mimeType)
                     lastText = null
                     emit(content)
                 }

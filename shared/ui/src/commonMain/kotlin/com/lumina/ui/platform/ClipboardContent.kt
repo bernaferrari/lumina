@@ -23,3 +23,10 @@ sealed interface ClipboardContent {
 
 /** Reads text or an image from the system clipboard, if available. */
 expect fun readClipboardContent(): ClipboardContent?
+
+/** Snapshot content rather than treating a 32-bit hash as an image identity. */
+internal class ClipboardImageIdentity(bytes: ByteArray, private val mimeType: String) {
+    private val bytes = bytes.copyOf()
+
+    fun matches(bytes: ByteArray, mimeType: String): Boolean = this.mimeType == mimeType && this.bytes.contentEquals(bytes)
+}

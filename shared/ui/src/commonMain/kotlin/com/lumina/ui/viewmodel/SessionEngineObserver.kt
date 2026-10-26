@@ -14,6 +14,7 @@ import com.lumina.engine.protocol.ProtocolOperationFailure
 import com.lumina.engine.protocol.ProtocolOperationFailureKind
 import com.lumina.engine.protocol.VideoFrame
 import com.lumina.ui.platform.ClipboardContent
+import com.lumina.ui.platform.ClipboardImageIdentity
 import com.lumina.ui.platform.observeLocalClipboardChanges
 import com.lumina.ui.platform.readClipboardContent
 import com.lumina.ui.platform.writeClipboardContent
@@ -32,9 +33,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
-import kotlin.time.Clock
-import kotlin.time.Duration.Companion.seconds
-import kotlin.time.Instant
 
 internal class SessionEngineObserver(
     private val scope: CoroutineScope,
@@ -58,7 +56,6 @@ internal class SessionEngineObserver(
     },
     private val writeText: (String) -> Unit = ::writeClipboardText,
     private val writeContent: (ClipboardContent) -> Unit = ::writeClipboardContent,
-    private val now: () -> Instant = { Clock.System.now() },
 ) {
     private var observationJob: Job? = null
     private var controlObservationJob: Job? = null
@@ -68,9 +65,8 @@ internal class SessionEngineObserver(
     private var clipboardRevision = 0L
     private var lastLocalClipboardSent: String? = null
     private var lastRemoteClipboardReceived: String? = null
-    private var lastLocalImageHash: Int? = null
-    private var lastRemoteImageHash: Int? = null
-    private var suppressLocalClipboardSyncUntil = kotlin.time.Instant.DISTANT_PAST
+    private var lastLocalImage: ClipboardImageIdentity? = null
+    private var lastRemoteImage: ClipboardImageIdentity? = null
 
     /**
      * Preset-list cache for the frame collector. The available presets depend
@@ -225,9 +221,8 @@ internal class SessionEngineObserver(
             clipboardRevision++
             lastLocalClipboardSent = null
             lastRemoteClipboardReceived = null
-            lastLocalImageHash = null
-            lastRemoteImageHash = null
-            suppressLocalClipboardSyncUntil = kotlin.time.Instant.DISTANT_PAST
+            lastLocalImage = null
+            lastRemoteImage = null
         }
     }
 
@@ -254,13 +249,14 @@ internal class SessionEngineObserver(
                             sendClipboardWithRetry(protocolEngine, lease, ClipboardPayload(text = text)) {
                                 lastLocalClipboardSent = text
                                 lastRemoteClipboardReceived = null
-                                lastLocalImageHash = null
+                                lastLocalImage = null
+                                lastRemoteImage = null
                             }
                         }
                         is ClipboardContent.Image -> {
-                            val hash = content.bytes.contentHashCode()
                             if (clipboardState.withLock {
-                                    now() < suppressLocalClipboardSyncUntil || hash == lastRemoteImageHash || hash == lastLocalImageHash
+                                    lastRemoteImage?.matches(content.bytes, content.mimeType) == true ||
+                                        lastLocalImage?.matches(content.bytes, content.mimeType) == true
                                 }
                             ) {
                                 return@collectLatest
@@ -270,8 +266,10 @@ internal class SessionEngineObserver(
                                 lease,
                                 ClipboardPayload(imageBytes = content.bytes, imageMimeType = content.mimeType),
                             ) {
-                                lastLocalImageHash = hash
+                                lastLocalImage = ClipboardImageIdentity(content.bytes, content.mimeType)
+                                lastRemoteImage = null
                                 lastLocalClipboardSent = null
+                                lastRemoteClipboardReceived = null
                             }
                         }
                     }
@@ -327,11 +325,10 @@ internal class SessionEngineObserver(
         payload.text?.takeIf { it.isNotEmpty() }?.let { text ->
             clipboardState.withLock {
                 clipboardRevision++
-                suppressLocalClipboardSyncUntil = now() + 2.seconds
                 lastRemoteClipboardReceived = text
                 lastLocalClipboardSent = text
-                lastRemoteImageHash = null
-                lastLocalImageHash = null
+                lastRemoteImage = null
+                lastLocalImage = null
             }
             writeText(text)
             onClipboardPreview(verbatim(text.take(80)), showToast)
@@ -341,17 +338,20 @@ internal class SessionEngineObserver(
         val imageBytes = payload.imageBytes ?: return
         if (imageBytes.isEmpty()) return
 
-        val hash = imageBytes.contentHashCode()
+        val mimeType = payload.imageMimeType ?: "image/png"
+        val alreadyHere = clipboardState.withLock {
+            lastRemoteImage?.matches(imageBytes, mimeType) == true || lastLocalImage?.matches(imageBytes, mimeType) == true
+        }
+        if (alreadyHere) return
+        val identity = ClipboardImageIdentity(imageBytes, mimeType)
         clipboardState.withLock {
             clipboardRevision++
-            suppressLocalClipboardSyncUntil = now() + 2.seconds
-            lastRemoteImageHash = hash
-            lastLocalImageHash = hash
+            lastRemoteImage = identity
+            lastLocalImage = identity
             lastRemoteClipboardReceived = null
             lastLocalClipboardSent = null
         }
 
-        val mimeType = payload.imageMimeType ?: "image/png"
         val extension =
             when {
                 mimeType.contains("png") -> "png"

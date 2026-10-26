@@ -24,12 +24,10 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicLong
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
-import kotlin.time.Instant
 
 class SessionObserverClipboardTest {
     private class Engine(val productionChannels: RustStreamChannels? = null) : SessionFeatureTestEngine() {
@@ -70,7 +68,6 @@ class SessionObserverClipboardTest {
     ) {
         val local = MutableSharedFlow<ClipboardContent>()
         val processedLocal = Channel<ClipboardContent>(Channel.UNLIMITED)
-        val clock = AtomicLong(0)
         val permitted = AtomicBoolean(true)
         val writes = CopyOnWriteArrayList<String>()
         val images = CopyOnWriteArrayList<ClipboardContent>()
@@ -87,7 +84,7 @@ class SessionObserverClipboardTest {
                     }
                 }
             }, writeText = writes::add, writeContent = images::add,
-            now = { Instant.fromEpochMilliseconds(clock.get()) }, clipboardPermitted = permitted::get,
+            clipboardPermitted = permitted::get,
         )
         suspend fun start() {
             observer.observe(engine) { ViewportPreset.Full }
@@ -128,7 +125,6 @@ class SessionObserverClipboardTest {
         val fixture = Fixture(scope, Engine(channels))
         try {
             fixture.start()
-            fixture.clock.set(25)
             channels.emitClipboardText("  first real copy\n")
             assertEquals("  first real copy\n", withTimeout(5_000) { fixture.written.receive() })
             assertEquals(listOf("  first real copy\n"), fixture.writes.toList())
@@ -144,12 +140,10 @@ class SessionObserverClipboardTest {
         val fixture = Fixture(scope)
         try {
             fixture.start()
-            fixture.clock.set(4_000)
             for (text in listOf(" x ", "x", "x\n", "\t \n")) {
                 fixture.engine.incoming.emit(ClipboardPayload(text = text))
                 assertEquals(text, withTimeout(5_000) { fixture.written.receive() })
                 fixture.engine.incoming.emit(ClipboardPayload(text = text))
-                fixture.clock.addAndGet(3_000)
                 fixture.local.emit(ClipboardContent.Text(text))
             }
             fixture.engine.incoming.emit(ClipboardPayload(text = "final"))
@@ -167,7 +161,6 @@ class SessionObserverClipboardTest {
         val fixture = Fixture(scope)
         try {
             fixture.start()
-            fixture.clock.set(4_000)
             fixture.engine.incoming.emit(ClipboardPayload(text = "host text"))
             assertEquals("host text", withTimeout(5_000) { fixture.written.receive() })
             fixture.local.emit(ClipboardContent.Text("host text"))
@@ -201,7 +194,6 @@ class SessionObserverClipboardTest {
         val fixture = Fixture(scope)
         try {
             fixture.start()
-            fixture.clock.set(4_000)
             fixture.engine.outcomes.add(Result.failure(IllegalStateException("network interrupted")))
             fixture.local.emit(ClipboardContent.Text("not admitted"))
             withTimeout(5_000) { fixture.engine.attempted.receive() }
@@ -240,7 +232,6 @@ class SessionObserverClipboardTest {
         val fixture = Fixture(scope)
         try {
             fixture.start()
-            fixture.clock.set(4_000)
             fixture.permitted.set(false)
             fixture.local.emit(ClipboardContent.Text("private local"))
             fixture.engine.incoming.emit(ClipboardPayload(text = "private remote"))
@@ -284,6 +275,93 @@ class SessionObserverClipboardTest {
             assertFalse(admitted.get(), "The recorder must check this lease inside its lifecycle mutex")
         } finally {
             release.countDown()
+            fixture.observer.stopObserving()
+            scope.cancel()
+        }
+    }
+
+    @Test fun distinctImageImmediatelyAfterRemoteTextIsDelivered() = runBlocking {
+        val scope = CoroutineScope(coroutineContext + SupervisorJob())
+        val fixture = Fixture(scope)
+        try {
+            fixture.start()
+            fixture.engine.incoming.emit(ClipboardPayload(text = "host text"))
+            withTimeout(5_000) { fixture.written.receive() }
+            fixture.local.emit(ClipboardContent.Image(byteArrayOf(1, 2), "copy.png", "image/png"))
+            withTimeout(5_000) { fixture.processedLocal.receive() }
+            assertEquals(1, fixture.engine.sent.size)
+        } finally {
+            fixture.observer.stopObserving()
+            scope.cancel()
+        }
+    }
+
+    @Test fun remoteTextCanBeCopiedAgainAfterSendingAnImage() = runBlocking {
+        val scope = CoroutineScope(coroutineContext + SupervisorJob())
+        val fixture = Fixture(scope)
+        try {
+            fixture.start()
+            fixture.engine.incoming.emit(ClipboardPayload(text = "host text"))
+            withTimeout(5_000) { fixture.written.receive() }
+            fixture.local.emit(ClipboardContent.Image(byteArrayOf(1, 2), "copy.png", "image/png"))
+            withTimeout(5_000) { fixture.processedLocal.receive() }
+            fixture.local.emit(ClipboardContent.Text("host text"))
+            withTimeout(5_000) { fixture.processedLocal.receive() }
+            assertEquals(2, fixture.engine.sent.size)
+            assertEquals("host text", fixture.engine.sent.last().text)
+        } finally {
+            fixture.observer.stopObserving()
+            scope.cancel()
+        }
+    }
+
+    @Test fun imageHashCollisionsDoNotSuppressDistinctLocalCopies() = runBlocking {
+        val scope = CoroutineScope(coroutineContext + SupervisorJob())
+        val fixture = Fixture(scope)
+        try {
+            fixture.start()
+            for (bytes in listOf(byteArrayOf(0, 31), byteArrayOf(1, 0))) {
+                fixture.local.emit(ClipboardContent.Image(bytes, "copy.png", "image/png"))
+                withTimeout(5_000) { fixture.processedLocal.receive() }
+            }
+            assertEquals(2, fixture.engine.sent.size)
+        } finally {
+            fixture.observer.stopObserving()
+            scope.cancel()
+        }
+    }
+
+    @Test fun remoteImageCanBeCopiedAgainAfterSendingText() = runBlocking {
+        val scope = CoroutineScope(coroutineContext + SupervisorJob())
+        val fixture = Fixture(scope)
+        val bytes = byteArrayOf(1, 2)
+        try {
+            fixture.start()
+            fixture.engine.incoming.emit(ClipboardPayload(imageBytes = bytes, imageMimeType = "image/png"))
+            withTimeout(5_000) { fixture.engine.processed.receive() }
+            fixture.local.emit(ClipboardContent.Text("local text"))
+            withTimeout(5_000) { fixture.processedLocal.receive() }
+            fixture.local.emit(ClipboardContent.Image(bytes, "copy.png", "image/png"))
+            withTimeout(5_000) { fixture.processedLocal.receive() }
+            assertEquals(2, fixture.engine.sent.size)
+        } finally {
+            fixture.observer.stopObserving()
+            scope.cancel()
+        }
+    }
+
+    @Test fun aHostEchoOfALocalImageDoesNotRewriteTheLocalClipboard() = runBlocking {
+        val scope = CoroutineScope(coroutineContext + SupervisorJob())
+        val fixture = Fixture(scope)
+        val bytes = byteArrayOf(1, 2)
+        try {
+            fixture.start()
+            fixture.local.emit(ClipboardContent.Image(bytes, "copy.png", "image/png"))
+            withTimeout(5_000) { fixture.processedLocal.receive() }
+            fixture.engine.incoming.emit(ClipboardPayload(imageBytes = bytes, imageMimeType = "image/png"))
+            withTimeout(5_000) { fixture.engine.processed.receive() }
+            assertTrue(fixture.images.isEmpty(), "An image echo must not rewrite the clipboard or show a received-copy notification")
+        } finally {
             fixture.observer.stopObserving()
             scope.cancel()
         }

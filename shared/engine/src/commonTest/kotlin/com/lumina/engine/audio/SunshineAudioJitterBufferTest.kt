@@ -93,4 +93,42 @@ class SunshineAudioJitterBufferTest {
         buffer.reset()
         assertTrue(buffer.offer(packet(0).copy(sampleRate = 24_000)))
     }
+
+    @Test fun partialPcmFramesAreRejectedBeforeTheyEstablishTheFormat() {
+        val buffer = SunshineAudioJitterBuffer()
+        assertFalse(buffer.offer(packet(0, bytes = 3)))
+        assertFalse(buffer.offer(packet(1, bytes = 6)))
+        assertTrue(buffer.offer(packet(2, bytes = 4).copy(channels = 1)))
+        assertEquals(2, buffer.stats().droppedPackets)
+    }
+
+    @Test fun aLatePacketCannotEvictNewerAudioFromAFullBuffer() {
+        val buffer = SunshineAudioJitterBuffer(maxPackets = 2)
+        assertTrue(buffer.offer(packet(20)))
+        assertTrue(buffer.offer(packet(40)))
+        assertFalse(buffer.offer(packet(0)))
+        buffer.drain(0)
+        assertEquals(listOf(20L), buffer.drain(20_000).map { it.rtpTimestamp })
+        assertEquals(listOf(40L), buffer.drain(40_000).map { it.rtpTimestamp })
+    }
+
+    @Test fun rejectedLargeLatePacketDoesNotPartiallyEvictTheQueue() {
+        val buffer = SunshineAudioJitterBuffer(maxBytes = 16, maxPacketBytes = 16)
+        assertTrue(buffer.offer(packet(0, bytes = 4)))
+        assertTrue(buffer.offer(packet(20, bytes = 8)))
+        assertFalse(buffer.offer(packet(10, bytes = 12)))
+        assertEquals(12, buffer.stats().queuedBytes)
+        buffer.drain(0)
+        assertEquals(listOf(0L), buffer.drain(20_000).map { it.rtpTimestamp })
+        assertEquals(listOf(20L), buffer.drain(40_000).map { it.rtpTimestamp })
+    }
+
+    @Test fun outOfOrderAudioIsStillAcceptedWhenItFits() {
+        val buffer = SunshineAudioJitterBuffer()
+        assertTrue(buffer.offer(packet(20)))
+        assertTrue(buffer.offer(packet(0)))
+        buffer.drain(0)
+        assertEquals(listOf(0L), buffer.drain(20_000).map { it.rtpTimestamp })
+        assertEquals(listOf(20L), buffer.drain(40_000).map { it.rtpTimestamp })
+    }
 }

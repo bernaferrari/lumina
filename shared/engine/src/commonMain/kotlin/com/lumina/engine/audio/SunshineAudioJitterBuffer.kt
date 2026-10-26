@@ -47,7 +47,8 @@ class SunshineAudioJitterBuffer(
         if (packet.sampleRate !in setOf(8_000, 12_000, 16_000, 24_000, 48_000) ||
             packet.channels !in 1..2 ||
             bytes <= 0 ||
-            bytes > maxPacketBytes
+            bytes > maxPacketBytes ||
+            bytes % (packet.channels * 2) != 0
         ) {
             droppedPackets++
             return@withLock false
@@ -73,8 +74,24 @@ class SunshineAudioJitterBuffer(
             return@withLock false
         }
 
-        while (queue.size >= maxPackets || queuedBytes > maxBytes - bytes) {
-            val removed = queue.removeFirstOrNull() ?: break
+        // At capacity, a delayed packet must not displace fresher audio. This
+        // applies at each eviction: a large packet may otherwise remove both
+        // older and newer entries before discovering that it still cannot fit.
+        var entriesToDrop = 0
+        var retainedBytes = queuedBytes
+        var retainedCount = queue.size
+        for (entry in queue) {
+            if (retainedCount < maxPackets && retainedBytes <= maxBytes - bytes) break
+            if (entry.extendedTimestamp > extendedTimestamp) {
+                droppedPackets++
+                return@withLock false
+            }
+            entriesToDrop++
+            retainedBytes -= entry.bytes
+            retainedCount--
+        }
+        repeat(entriesToDrop) {
+            val removed = queue.removeAt(0)
             queuedBytes -= removed.bytes
             droppedPackets++
         }
