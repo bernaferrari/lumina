@@ -36,6 +36,9 @@ struct Args {
     /// Bounded real wire acknowledgment test; reopens only the current encoder mode.
     #[arg(long)]
     exercise_performance: bool,
+    /// Launch exactly one advertised application by its catalog label.
+    #[arg(long)]
+    launch_app: Option<String>,
 }
 async fn request(
     control: &mut ControlStream,
@@ -91,7 +94,14 @@ async fn main() -> anyhow::Result<()> {
         let client = QuicClient::with_trusted_cert(QuicConfig::client_for(args.host), &cert)?;
         let connection = client.connect(args.host).await?;
         let mut control = connection.open_control_stream().await?;
-        lumina_transport::client_handshake(&mut control, credential.as_bytes()).await?;
+        let pin = lumina_transport::HostPin::new(cert.to_vec())?;
+        lumina_transport::client_handshake_pinned(
+            &mut control,
+            &connection,
+            credential.as_bytes(),
+            &pin,
+        )
+        .await?;
         lumina_transport::session_intent::client(&mut control, args.exercise_performance).await?;
         let video_drain = if args.exercise_performance {
             let mut video = connection.accept_video_stream().await?;
@@ -107,6 +117,54 @@ async fn main() -> anyhow::Result<()> {
         let snapshot = reply
             .snapshot
             .ok_or_else(|| anyhow::anyhow!("missing snapshot"))?;
+        if let Some(label) = &args.launch_app {
+            for item in snapshot
+                .menu
+                .iter()
+                .filter(|item| item.label.to_lowercase().contains(&label.to_lowercase()))
+            {
+                println!(
+                    "matching entry label={} description={:?} target={:?}",
+                    item.label,
+                    item.description,
+                    item.action.as_ref().and_then(|a| a.target.as_ref())
+                );
+            }
+            let entry = snapshot
+                .menu
+                .iter()
+                .filter(|item| item.label.eq_ignore_ascii_case(label))
+                .min_by_key(|item| {
+                    !item
+                        .action
+                        .as_ref()
+                        .and_then(|a| a.target.as_ref())
+                        .is_some_and(|target| target.contains(".app."))
+                })
+                .ok_or_else(|| anyhow::anyhow!("application label not advertised"))?;
+            let action = entry
+                .action
+                .clone()
+                .ok_or_else(|| anyhow::anyhow!("entry has no action"))?;
+            println!(
+                "launch label={} kind={} target={:?}",
+                entry.label, action.action_type, action.target
+            );
+            let reply = request(
+                &mut control,
+                "launch-app",
+                &action.action_type,
+                action.target,
+            )
+            .await?;
+            println!("launch outcome={:?} error={:?}", reply.outcome, reply.error);
+            anyhow::ensure!(
+                reply.error.is_none(),
+                "advertised application launch failed"
+            );
+            connection.close(0, b"app launch probe complete");
+            break;
+        }
         if args.performance {
             let started = Instant::now();
             let runtime = request(

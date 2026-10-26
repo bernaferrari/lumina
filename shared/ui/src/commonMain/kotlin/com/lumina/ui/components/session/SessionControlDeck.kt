@@ -109,6 +109,8 @@ internal fun SessionControlDeck(
     fileTransferUnavailableReason: String? = null,
     actionStatus: String? = null,
     actionFailed: Boolean = false,
+    onDismissActionStatus: (() -> Unit)? = null,
+    actionDismissesMenu: Boolean = false,
     /** [actionStatus] confirms a focus or workspace switch the picture already shows. */
     actionIsNavigation: Boolean = false,
     canUndo: Boolean = false,
@@ -187,6 +189,11 @@ internal fun SessionControlDeck(
     val fitRequest by fitRequestState
     val toolPageState = rememberSaveable { mutableStateOf<String?>(null) }
     var toolPage by toolPageState
+    // Observe the action result, not the open page: reopening the menu must
+    // not replay the dismissal from an earlier accepted launch.
+    LaunchedEffect(actionDismissesMenu) {
+        if (actionDismissesMenu && toolPage in setOf("menu", "deck")) toolPage = null
+    }
     fun openToolSection(page: String) {
         toolPage = page
     }
@@ -207,10 +214,10 @@ internal fun SessionControlDeck(
     val notificationsOpen by notificationsOpenState
     val keyboardRequestState = remember { mutableStateOf(0) }
     val keyboardRequest by keyboardRequestState
-    // Super held on this keyboard is held on the remote too; show it, as Hyprland users rely on it.
-    var superHeld by remember { mutableStateOf(false) }
+    // Reflect every held modifier without changing the remote input dispatch.
+    var heldModifiers by remember { mutableStateOf<Set<RemoteModifier>>(emptySet()) }
     val windowFocused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
-    LaunchedEffect(windowFocused) { if (!windowFocused) superHeld = false }
+    LaunchedEffect(windowFocused) { if (!windowFocused) heldModifiers = emptySet() }
     val pages = rememberSaveableStateHolder()
     val scheme = sessionColorScheme
     val fg = scheme.onSurface
@@ -224,6 +231,9 @@ internal fun SessionControlDeck(
         sunshineStreamLive = sunshineState.phase == com.lumina.engine.sunshine.SunshineStreamPhase.STREAMING,
         sessionConnectionAvailable = sessionInputAvailable,
     )
+    LaunchedEffect(capabilities.literalInputEnabled) {
+        if (!capabilities.literalInputEnabled) heldModifiers = emptySet()
+    }
     // Companion-API actions (windows, workspaces, shortcuts); needs snapshot.supported.
     val enabled = capabilities.semanticActionsEnabled
     // One selection owner (N11): snapshots are reported to the coordinator,
@@ -360,12 +370,7 @@ internal fun SessionControlDeck(
                         // share the same adaptive routing as the Windows button (RVW-F).
                         Box(
                             Modifier.fillMaxSize().onPreviewKeyEvent { event ->
-                                superHeld =
-                                    if (event.key == Key.MetaLeft || event.key == Key.MetaRight) {
-                                        event.type == KeyEventType.KeyDown
-                                    } else {
-                                        event.isMetaPressed
-                                    }
+                                heldModifiers = remoteModifiersForKeyEvent(event)
                                 when (val shortcut = deckShortcut(event)) {
                                     null -> false
                                     is DeckShortcut.Workspace -> {
@@ -390,7 +395,7 @@ internal fun SessionControlDeck(
                             SessionDeckStatusLayer(
                                 snapshot = snapshot,
                                 hostName = hostName,
-                                superHeld = superHeld,
+                                heldModifiers = heldModifiers,
                                 notificationsOpen = notificationsOpen,
                                 notificationBanners = notificationBanners,
                                 onNotificationBannersChange = onNotificationBannersChange,
@@ -534,6 +539,7 @@ internal fun SessionControlDeck(
                                                 // stream; the native video path has no lighter
                                                 // restart than a full reconnect, and the card
                                                 // labels it as one.
+                                                onLeave = onDisconnect,
                                                 onRetryVideo = if (nativeVideo != null) {
                                                     onReconnect
                                                 } else if (fullScreen || videoOnly) {
@@ -719,13 +725,11 @@ internal fun SessionControlDeck(
                                     !actionIsNavigation
                             }?.let { status ->
                                 NativeVideoOverlay(Alignment.TopCenter) {
-                                    Text(
-                                        status,
-                                        modifier = Modifier.padding(top = if (immersive) 12.dp else 64.dp)
-                                            .background(scheme.surfaceContainerHigh).padding(horizontal = 16.dp, vertical = 8.dp)
-                                            .semantics { liveRegion = LiveRegionMode.Polite },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = if (actionFailed) scheme.error else scheme.onSurfaceVariant,
+                                    CompanionActionNotice(
+                                        message = status,
+                                        failed = actionFailed,
+                                        onDismiss = onDismissActionStatus,
+                                        modifier = Modifier.padding(top = if (immersive) 12.dp else 64.dp, start = 16.dp, end = 16.dp),
                                     )
                                 }
                             }
@@ -741,6 +745,7 @@ internal fun SessionControlDeck(
                                 watchOnly = watchOnly,
                                 actionStatus = actionStatus,
                                 actionFailed = actionFailed,
+                                onDismissActionStatus = onDismissActionStatus,
                                 favorites = favorites,
                                 deckLayout = deckLayout,
                                 pages = pages,

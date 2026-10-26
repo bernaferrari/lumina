@@ -1,6 +1,7 @@
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask
 import org.jetbrains.compose.reload.gradle.ComposeHotRun
+import java.util.UUID
 
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
@@ -289,4 +290,28 @@ tasks.withType<ComposeHotRun>().configureEach {
     workingDir(luminaProjectRoot)
     mainClass.set("com.lumina.desktop.MainKt")
     jvmArgs("-Dapple.awt.enableTemplateImages=true")
+}
+
+// A second build may replace project JARs while the dev app is still running.
+// Keep this launch's classes and Compose resources immutable until it exits.
+tasks.withType<JavaExec>().matching { it.name == "run" }.configureEach {
+    val snapshotRoot = layout.buildDirectory.dir("run-classpath")
+    val projectDirectory = luminaProjectRoot
+    val snapshotClasspath = objects.fileCollection()
+    doFirst {
+        val runTask = this as JavaExec
+        val snapshot = snapshotRoot.get().asFile.resolve(UUID.randomUUID().toString())
+        snapshot.mkdirs()
+        val entries = runTask.classpath.files.mapIndexed { index, entry ->
+            if (entry.toPath().startsWith(projectDirectory.toPath())) {
+                val destination = snapshot.resolve("$index-${entry.name}")
+                if (entry.isDirectory) entry.copyRecursively(destination, overwrite = true) else entry.copyTo(destination)
+                destination
+            } else {
+                entry
+            }
+        }
+        snapshotClasspath.setFrom(entries)
+        runTask.classpath = snapshotClasspath
+    }
 }

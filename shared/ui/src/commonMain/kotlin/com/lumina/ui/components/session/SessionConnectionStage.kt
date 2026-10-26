@@ -191,12 +191,12 @@ internal fun SessionConnectDialog(
                 failed -> stringResource(Res.string.access_could_not_connect)
                 waitingForPicture -> stringResource(Res.string.session_starting_screen_sharing)
                 status == ConnectionStatus.NEGOTIATING -> stringResource(Res.string.session_securing_the_connection)
-                status == ConnectionStatus.RECONNECTING -> stringResource(Res.string.session_reconnecting)
                 else -> stringResource(Res.string.session_connecting)
             },
             detail = when {
                 failed -> errorMessage ?: stringResource(Res.string.session_check_that_the_computer_is_awake)
                 waitingForPicture -> stringResource(Res.string.session_connected_waiting_for_the_computer_s)
+                !errorMessage.isNullOrBlank() -> errorMessage
                 slow -> stringResource(Res.string.session_still_trying_check_the_address_and)
                 pathLabel != null -> pathLabel
                 else -> stringResource(Res.string.session_reaching).fill(title)

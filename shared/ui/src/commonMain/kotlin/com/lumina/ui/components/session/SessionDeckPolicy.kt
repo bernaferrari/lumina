@@ -64,9 +64,9 @@ internal fun sessionControlCapabilities(
 ): SessionControlCapabilities {
     val semanticActionsEnabled = snapshot?.supported == true && !watchOnly && errorMessage == null
     val sunshineInputPathReady = sunshineControllerAvailable && sunshineStreamLive
-    val literalInputEnabled = !watchOnly &&
-        errorMessage == null &&
-        (sunshineInputPathReady || sessionConnectionAvailable)
+    // Companion metadata failures disable semantic controls, not a separate,
+    // authenticated keyboard/pointer route that is still live.
+    val literalInputEnabled = !watchOnly && (sunshineInputPathReady || sessionConnectionAvailable)
     return SessionControlCapabilities(
         literalInputEnabled = literalInputEnabled,
         semanticActionsEnabled = semanticActionsEnabled,

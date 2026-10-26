@@ -34,6 +34,7 @@ import com.lumina.domain.model.CompanionFavorite
 import com.lumina.domain.model.CompanionFavoriteSource
 import com.lumina.engine.protocol.DesktopCompanionAction
 import com.lumina.engine.protocol.DesktopCompanionActionKind
+import com.lumina.engine.protocol.DesktopCompanionMenuItem
 import com.lumina.engine.protocol.DesktopCompanionOperation
 import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.ui.components.LuminaChip
@@ -115,6 +116,7 @@ internal fun CompanionActionDeck(
     // Larger text can grow a pad beyond this minimum; the page still scrolls.
     val padHeight = compactHeight?.let { ((it - 184.dp) / 2).coerceIn(48.dp, 88.dp) } ?: 144.dp
     var editing by rememberSaveable { mutableStateOf(false) }
+    var confirmation by remember { mutableStateOf<DesktopCompanionMenuItem?>(null) }
     val catalog = remember(snapshot) { deckCatalog(snapshot) }
     val current = catalog.associateBy { it.key }
     val pads = if (favorites.isEmpty()) starterDeck(snapshot) else favorites.distinctBy { it.key }.map { current[it.key] ?: it }
@@ -187,7 +189,16 @@ internal fun CompanionActionDeck(
                                         Modifier.weight(1f).fillMaxHeight(),
                                         compact,
                                         padHeight,
-                                    ) { action?.let(onInvoke) }
+                                    ) {
+                                        val menuItem = snapshot.menu.firstOrNull {
+                                            favorite.source == CompanionFavoriteSource.MENU && it.id == favorite.id
+                                        }
+                                        if (menuItem != null && isDestructiveMenuItem(menuItem)) {
+                                            confirmation = menuItem
+                                        } else {
+                                            action?.let(onInvoke)
+                                        }
+                                    }
                                 }
                             }
                             repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
@@ -202,6 +213,15 @@ internal fun CompanionActionDeck(
                 }
             }
         }
+    }
+    confirmation?.let { item ->
+        CompanionMenuActionConfirmation(
+            item = item,
+            snapshot = snapshot,
+            enabled = enabled,
+            onInvoke = onInvoke,
+            onDismiss = { confirmation = null },
+        )
     }
     if (editing) {
         DeckEditor(

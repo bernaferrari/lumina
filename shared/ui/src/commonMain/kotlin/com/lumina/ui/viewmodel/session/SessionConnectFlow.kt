@@ -28,6 +28,7 @@ import com.lumina.ui.res.msg_connection_cancelled_host_certificate_was_not
 import com.lumina.ui.res.msg_could_not_stage_paired_host_certificate
 import com.lumina.ui.res.msg_couldn_t_save_the_rdp_password
 import com.lumina.ui.res.msg_quality_profile_resolution
+import com.lumina.ui.res.msg_retry_connection_in_progress
 import com.lumina.ui.res.msg_this_computer_needs_a_paired_host
 import com.lumina.ui.text.uiText
 import com.lumina.ui.text.verbatim
@@ -190,7 +191,13 @@ internal class SessionConnectFlow(
                     isRdpSession = rdpCandidate,
                     macVncTarget = macVncTarget,
                     connectionStatus = ConnectionStatus.CONNECTING,
-                    errorMessage = null,
+                    errorMessage = automaticOwner?.let {
+                        uiText(
+                            Res.string.msg_retry_connection_in_progress,
+                            it.attempt + 1,
+                            SessionLifecyclePolicy.MAX_AUTO_RECONNECT_ATTEMPTS,
+                        )
+                    },
                     accessAsk = null,
                     pendingVncAuth = null,
                     pendingRdpAuth = null,

@@ -20,6 +20,9 @@ struct Args {
     credential: Option<String>,
     #[arg(long)]
     credential_file: Option<PathBuf>,
+    /// Required decoded images. Use one for a static desktop with idle-frame suppression.
+    #[arg(long, default_value_t = 3, value_parser = clap::value_parser!(u32).range(1..=32))]
+    frames: u32,
 }
 
 async fn probe_once(args: &Args) -> anyhow::Result<()> {
@@ -33,11 +36,20 @@ async fn probe_once(args: &Args) -> anyhow::Result<()> {
         args.credential.clone().unwrap_or_default()
     };
     let secret = client_handshake(&mut control, credential.as_bytes()).await?;
-    lumina_transport::session_intent::client(&mut control, true).await?;
+    let (codec, _, _) = lumina_transport::session_intent::client_with_cursor_codec_and_profile(
+        &mut control,
+        lumina_core::control::StreamConfigPayload {
+            max_width: 1920,
+            max_height: 1080,
+            bitrate_kbps: 12000,
+            max_fps: 60,
+            color_space: "SRGB".into(),
+        },
+    )
+    .await?;
     let mut video = connection.accept_video_stream().await?;
     let mut decryptor = Decryptor::new(&secret.key(LABEL_VIDEO_S2C));
-    let mut decoder =
-        lumina_decode::VideoDecoder::try_new(lumina_core::capabilities::VideoCodec::Av1)?;
+    let mut decoder = lumina_decode::VideoDecoder::try_new(codec)?;
     let mut decoded_frames = 0;
     // dav1d also buffers frames for threaded decoding. Verify a short decoded
     // sequence, retaining every encoded reference frame along the way.
@@ -64,18 +76,19 @@ async fn probe_once(args: &Args) -> anyhow::Result<()> {
                 "decoded dimensions differ from packet"
             );
             decoded_frames += 1;
-            if decoded_frames == 3 {
+            if decoded_frames == args.frames {
                 eprintln!(
-                    "received and decoded 3 authenticated {}x{} AV1 frames",
-                    decoded.width, decoded.height
+                    "received and decoded {} authenticated {}x{} frames",
+                    decoded_frames, decoded.width, decoded.height
                 );
                 break;
             }
         }
     }
     anyhow::ensure!(
-        decoded_frames == 3,
-        "stream did not produce 3 decoded images within 32 packets"
+        decoded_frames == args.frames,
+        "stream did not produce {} decoded images within 32 packets",
+        args.frames
     );
     connection.close(0, b"session probe complete");
     Ok(())

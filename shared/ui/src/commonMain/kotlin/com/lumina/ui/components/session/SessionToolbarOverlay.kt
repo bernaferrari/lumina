@@ -211,7 +211,13 @@ private fun SessionHeaderIcon(
 }
 
 @Composable
-internal fun SessionErrorOverlay(message: String, onRetry: () -> Unit, onLeave: () -> Unit, modifier: Modifier = Modifier) {
+internal fun SessionErrorOverlay(
+    message: String,
+    onRetry: () -> Unit,
+    onLeave: () -> Unit,
+    modifier: Modifier = Modifier,
+    previouslyConnected: Boolean = false,
+) {
     Surface(
         modifier =
         modifier
@@ -229,7 +235,9 @@ internal fun SessionErrorOverlay(message: String, onRetry: () -> Unit, onLeave: 
         ) {
             ConnectionFailedIllustration()
             Text(
-                text = stringResource(Res.string.session_couldnt_connect),
+                text = stringResource(
+                    if (previouslyConnected) Res.string.session_connection_interrupted else Res.string.session_couldnt_connect,
+                ),
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.onSurface,
             )

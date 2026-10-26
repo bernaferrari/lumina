@@ -319,6 +319,8 @@ fun SessionScreen(
     }
 
     val connected = connection.connectionStatus == ConnectionStatus.CONNECTED
+    var previouslyConnected by remember(hostId) { mutableStateOf(false) }
+    LaunchedEffect(connected) { if (connected) previouslyConnected = true }
     val sharedDeck = connection.companionMode || connection.nativeVideoSession
     val nativePictureSize by remember(viewModel) {
         viewModel.frameFlow.map { it?.let { frame -> frame.width to frame.height } }.distinctUntilChanged()
@@ -340,6 +342,7 @@ fun SessionScreen(
             changing = video.nativeVideoChanging,
             live = nativePictureSize != null && connected,
             connected = connected,
+            connectionStatus = connection.connectionStatus,
             error = video.nativeVideoError?.asString(),
             width = nativePictureSize?.first ?: 1280,
             height = nativePictureSize?.second ?: 720,
@@ -582,8 +585,14 @@ fun SessionScreen(
                                 connection.connectionStatus == ConnectionStatus.CONNECTED,
                                 SessionPermissionPolicy.checkFileTransfer(input.permissions),
                             ),
-                            actionStatus = companion.companionFeedback?.message?.asString(),
+                            actionStatus = companion.companionFeedback?.takeUnless { it.dismissMenu }?.message?.asString(),
                             actionFailed = companion.companionFeedback?.failed == true,
+                            onDismissActionStatus = if (companion.companionFeedback?.pending == true) {
+                                null
+                            } else {
+                                viewModel::dismissDesktopActionFeedback
+                            },
+                            actionDismissesMenu = companion.companionFeedback?.dismissMenu == true,
                             actionIsNavigation = companion.companionFeedback?.navigation == true,
                             canUndo =
                             !companion.companionLoading && companion.companionFeedback?.validUndo(companion.companionSnapshot) != null,
@@ -726,6 +735,7 @@ fun SessionScreen(
                         ) {
                             SessionErrorOverlay(
                                 message = connection.errorMessage?.asString() ?: stringResource(Res.string.session_something_wrong),
+                                previouslyConnected = previouslyConnected,
                                 onRetry = { viewModel.retryConnect() },
                                 onLeave = { viewModel.disconnect() },
                             )

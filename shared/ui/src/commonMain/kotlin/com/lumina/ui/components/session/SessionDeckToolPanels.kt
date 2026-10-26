@@ -24,7 +24,6 @@ import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.lumina.domain.model.CompanionDeckLayout
@@ -51,6 +50,7 @@ internal fun SessionDeckToolPanels(
     watchOnly: Boolean,
     actionStatus: String?,
     actionFailed: Boolean,
+    onDismissActionStatus: (() -> Unit)?,
     favorites: List<CompanionFavorite>,
     deckLayout: CompanionDeckLayout,
     pages: SaveableStateHolder,
@@ -82,7 +82,7 @@ internal fun SessionDeckToolPanels(
         FineControlToolPanel(toolWidth, toolHeight, onDismiss = { toolPage = null }) {
             Column(
                 Modifier.fillMaxWidth().heightIn(
-                    max = (toolHeight - 48.dp).coerceAtLeast(0.dp).coerceAtMost(600.dp),
+                    max = (toolHeight - 24.dp).coerceAtLeast(0.dp).coerceAtMost(600.dp),
                 ),
             ) {
                 // One header for the whole panel: two tabs and the only close.
@@ -172,22 +172,13 @@ internal fun SessionDeckToolPanels(
                     }
                 }
                 Box(
-                    Modifier.fillMaxWidth().height(feedbackHeight).padding(horizontal = 16.dp)
-                        .semantics { liveRegion = LiveRegionMode.Polite },
+                    Modifier.fillMaxWidth().heightIn(
+                        min = feedbackHeight.coerceAtLeast(56.dp),
+                    ).padding(horizontal = 12.dp, vertical = 4.dp),
                     contentAlignment = Alignment.CenterStart,
                 ) {
                     actionStatus?.takeIf { errorMessage == null && it.isNotBlank() }?.let { status ->
-                        Text(
-                            status,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (actionFailed) {
-                                scheme.error
-                            } else {
-                                scheme.onSurfaceVariant
-                            },
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        CompanionActionNotice(status, failed = actionFailed, onDismiss = onDismissActionStatus)
                     }
                 }
             }

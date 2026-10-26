@@ -259,4 +259,26 @@ class AdaptiveQualityControllerTest {
         repeat(50) { controller.updateMetrics(metrics(latencyMs = 20.0)) }
         assertEquals(AdaptiveQualityLevel.EXCELLENT, controller.level.value)
     }
+
+    @Test
+    fun nonFiniteTelemetryDoesNotPermanentlyPoisonAutomaticRecovery() {
+        for (invalid in listOf(Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY)) {
+            for (sample in listOf(metrics(invalid), metrics(10.0, invalid))) {
+                val (controller, _) = capturingController()
+                controller.updateMetrics(metrics(300.0, 0.2))
+                controller.updateMetrics(sample)
+                repeat(100) { controller.updateMetrics(metrics(10.0)) }
+                assertEquals(AdaptiveQualityLevel.EXCELLENT, controller.level.value, "Recovery after $sample")
+            }
+        }
+    }
+
+    @Test
+    fun unavailableTelemetryDoesNotTriggerAQualityDowngrade() {
+        val (controller, emitted) = capturingController()
+        controller.updateMetrics(metrics(Double.NaN))
+        controller.updateMetrics(metrics(10.0, Double.POSITIVE_INFINITY))
+        assertEquals(AdaptiveQualityLevel.EXCELLENT, controller.level.value)
+        assertTrue(emitted.isEmpty())
+    }
 }

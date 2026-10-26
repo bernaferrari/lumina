@@ -21,6 +21,13 @@ class SessionPerformanceModelsTest {
         elapsedUs = 1_000_000, encodedFrames = 1, encodedBytes = 10_000, encodeTimeUs = encodeUs,
     )
 
+    @Test fun idleHeartbeatIsRepresentedAsIdleInsteadOfPoorFrameRate() {
+        val sample = sessionPerformanceSample(500, StreamMetrics(fps = 1.0, desktopIdleHealthy = true), null)
+        assertTrue(sample.desktopIdle)
+        assertNull(sample.fps)
+        assertTrue(sample.observations().isEmpty())
+    }
+
     @Test fun defaultsAndIdleStatementsNeverInventHealthyMeasurements() {
         for (metrics in listOf(StreamMetrics(), StreamMetrics(fps = 60.0, latencyMs = 4.0, desktopIdleHealthy = true))) {
             val sample = sessionPerformanceSample(0, metrics, null)

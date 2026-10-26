@@ -623,6 +623,9 @@ class SessionViewModel(
     fun setCompanionDeckLayout(layout: CompanionDeckLayout) = deckPreferences.setLayout(layout)
 
     fun undoDesktopMove() = companion.undoDesktopMove()
+    fun dismissDesktopActionFeedback() {
+        companion.dismissActionFeedback()
+    }
 
     fun refreshDesktopCompanion() = companion.refreshDesktopCompanion()
 

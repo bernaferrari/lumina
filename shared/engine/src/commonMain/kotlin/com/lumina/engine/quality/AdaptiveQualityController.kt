@@ -83,6 +83,10 @@ class AdaptiveQualityController(
      * active — the stream stays frozen at the preset's level.
      */
     fun updateMetrics(metrics: StreamMetrics) = lock.withLock {
+        // Unknown/invalid readings are not evidence of congestion. Once NaN
+        // or infinity enters an EMA, finite samples cannot repair that average.
+        if (!metrics.latencyMs.isFinite() || !metrics.packetLoss.isFinite()) return@withLock
+
         // Rolling window of the last WINDOW_SIZE samples.
         window.addLast(metrics)
         while (window.size > WINDOW_SIZE) window.removeFirst()

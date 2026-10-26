@@ -20,6 +20,7 @@ import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.engine.protocol.DesktopCompanionWindow
 import com.lumina.engine.protocol.DesktopCompanionWorkspace
 import com.lumina.ui.res.Res
+import com.lumina.ui.res.menu_install_app
 import com.lumina.ui.res.session_back_to_the_computer_s_screen
 import com.lumina.ui.res.sui_palette_screen_on_title
 import com.lumina.ui.testing.l10n
@@ -31,6 +32,14 @@ import kotlin.test.assertTrue
 /** The Hyprland session: palette search, workspace stepping, and the three-finger swipe. */
 @OptIn(ExperimentalComposeUiApi::class, androidx.compose.ui.InternalComposeUiApi::class)
 class HyprlandSessionTest {
+    @Test fun paletteDistinguishesInstallingFromOpeningTheSameApp() {
+        val installer = DesktopCompanionMenuItem("install-grok", label = "Grok Bot", action = DesktopCompanionAction("menu_action", "install.ai.grok-bot"))
+        val launch = DesktopCompanionMenuItem("grok-app", label = "Grok Bot", action = DesktopCompanionAction("menu_action", "apps.app.app:491e46a2601055f2b87095310b48e400"))
+        val results = filterPalette(paletteEntries(snapshot.copy(windows = emptyList(), menu = listOf(installer, launch))), "grok")
+        assertEquals(launch.action, results.first().action)
+        assertEquals("Grok Bot", results.first().title)
+        assertEquals(l10n(Res.string.menu_install_app, "Grok Bot"), results.last().title)
+    }
     private val snapshot = DesktopCompanionSnapshot(
         schema = 1,
         supported = true,

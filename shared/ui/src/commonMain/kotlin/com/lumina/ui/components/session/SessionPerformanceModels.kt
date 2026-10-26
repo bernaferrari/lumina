@@ -32,6 +32,8 @@ internal data class SessionPerformanceSample(
     val queuedFrames: Int? = null,
     val queueCapacity: Int? = null,
     val packetLoss: Double? = null,
+    /** A host-confirmed unchanged desktop, not a low-performance verdict. */
+    val desktopIdle: Boolean = false,
 ) {
     /** Observations identify measured pressure, not a verdict about the whole connection. */
     fun observations(): List<StringResource> = buildList {
@@ -55,6 +57,7 @@ internal fun sessionPerformanceSample(
     fun Double.positive() = takeIf { it.isFinite() && it > 0 }
     return SessionPerformanceSample(
         timeMs = timeMs,
+        desktopIdle = metrics?.desktopIdleHealthy == true,
         fps = measured?.presentedFps?.positive() ?: measured?.deliveredFps?.positive() ?: measured?.fps?.positive(),
         presented = measured?.presentedFps?.positive() != null,
         roundTripMs = measured?.latencyMs?.positive(),

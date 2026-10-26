@@ -18,6 +18,7 @@ import com.lumina.engine.protocol.VideoFrame
 import com.lumina.ui.platform.nativeVideoRequiresPresentationSurface
 import com.lumina.ui.res.Res
 import com.lumina.ui.res.access_could_not_connect
+import com.lumina.ui.res.session_connecting
 import com.lumina.ui.res.session_reconnecting
 import com.lumina.ui.res.session_screen_sharing_unavailable
 import com.lumina.ui.res.session_starting_screen_sharing
@@ -198,6 +199,30 @@ class SessionConnectionPresentationTest {
             scene.settle()
             assertEquals(1, cancellations)
             assertFalse(l10n(Res.string.session_reconnecting) in scene.texts(), "Cancel must not wait for engine teardown to hide progress")
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test fun initialConnectionRetryShowsConnectingAndItsAttemptDetail() {
+        val retryDetail = "Trying again (try 2 of 5) in 4s…"
+        val scene = ImageComposeScene(1280, 720, Density(1f)) {
+            LuminaTheme {
+                SessionConnectDialog(
+                    title = "Omarchy",
+                    pathLabel = "Reaching Omarchy…",
+                    status = ConnectionStatus.RECONNECTING,
+                    errorMessage = retryDetail,
+                    onCancel = {},
+                    onRetry = {},
+                )
+            }
+        }
+        try {
+            scene.settle()
+            assertTrue(l10n(Res.string.session_connecting) in scene.texts())
+            assertFalse(l10n(Res.string.session_reconnecting) in scene.texts())
+            assertTrue(retryDetail in scene.texts(), "Retry progress must not be hidden by the route label")
         } finally {
             scene.close()
         }

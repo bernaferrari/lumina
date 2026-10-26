@@ -66,7 +66,7 @@ class SessionControlCapabilitiesTest {
         assertFalse(caps.semanticActionsEnabled)
     }
 
-    @Test fun blockingErrorMessageDisablesBothKindsOfControl() {
+    @Test fun companionRefreshFailureKeepsLiveSunshineInputButDisablesSemanticActions() {
         val caps = sessionControlCapabilities(
             snapshot = snapshot(supported = true),
             watchOnly = false,
@@ -74,8 +74,23 @@ class SessionControlCapabilitiesTest {
             sunshineControllerAvailable = true,
             sunshineStreamLive = true,
         )
-        assertFalse(caps.literalInputEnabled)
+        assertTrue(caps.literalInputEnabled, "A companion refresh error cannot disable a healthy stream's raw input")
         assertFalse(caps.semanticActionsEnabled)
+    }
+
+    @Test fun companionRefreshFailureKeepsTheAuthenticatedInputRoute() {
+        fun caps(watchOnly: Boolean = false, connected: Boolean = true) = sessionControlCapabilities(
+            snapshot = snapshot(supported = true),
+            watchOnly = watchOnly,
+            errorMessage = "Couldn’t update desktop controls.",
+            sunshineControllerAvailable = false,
+            sunshineStreamLive = false,
+            sessionConnectionAvailable = connected,
+        )
+        assertTrue(caps().literalInputEnabled, "Authenticated input does not depend on companion metadata")
+        assertFalse(caps().semanticActionsEnabled)
+        assertFalse(caps(watchOnly = true).literalInputEnabled, "View-only permission still blocks input")
+        assertFalse(caps(connected = false).literalInputEnabled, "No live route still means no raw input")
     }
 
     @Test fun sunshineOnlyInputNeedsItsStreamLive() {

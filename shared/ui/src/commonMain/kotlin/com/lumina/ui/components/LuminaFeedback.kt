@@ -237,7 +237,8 @@ fun LuminaSnackbarHost(
             .padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 16.dp + clearance)
             .widthIn(max = 560.dp),
     ) { data ->
-        androidx.compose.material3.Snackbar(data, shape = RoundedCornerShape(4.dp))
+        val dismissible = androidx.compose.runtime.remember(data) { data.withDismissControl() }
+        androidx.compose.material3.Snackbar(dismissible, shape = RoundedCornerShape(4.dp))
     }
 }
 
@@ -247,3 +248,13 @@ fun LuminaSnackbarHost(
  */
 val LocalSnackbarClearance =
     androidx.compose.runtime.staticCompositionLocalOf<androidx.compose.runtime.MutableState<androidx.compose.ui.unit.Dp>?> { null }
+
+/** Show a close control while preserving the host's duration, action and dismissal lifecycle. */
+internal fun androidx.compose.material3.SnackbarData.withDismissControl(): androidx.compose.material3.SnackbarData {
+    val original = this
+    return object : androidx.compose.material3.SnackbarData by original {
+        override val visuals = object : androidx.compose.material3.SnackbarVisuals by original.visuals {
+            override val withDismissAction = true
+        }
+    }
+}

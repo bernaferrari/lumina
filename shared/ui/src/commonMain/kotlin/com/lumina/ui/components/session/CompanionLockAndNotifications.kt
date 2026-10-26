@@ -9,6 +9,11 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +26,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -40,7 +46,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -324,9 +336,44 @@ private fun CompanionNotificationInbox(
                 }
             }
             HorizontalDivider()
-            com.lumina.ui.components.settings.LuminaSwitchRow(l10nShowMessageText, null, contentEnabled, onContentEnabledChange)
-            com.lumina.ui.components.settings.LuminaSwitchRow(l10nPopUpNewOnes, null, bannersEnabled, onBannersEnabledChange)
+            NotificationPreferenceRow(l10nShowMessageText, contentEnabled, onContentEnabledChange)
+            NotificationPreferenceRow(l10nPopUpNewOnes, bannersEnabled, onBannersEnabledChange)
         }
+    }
+}
+
+/** The entire preference is one switch target, including its padding and visual switch. */
+@Composable
+internal fun NotificationPreferenceRow(title: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val focused by interaction.collectIsFocusedAsState()
+    val pressed by interaction.collectIsPressedAsState()
+    val on = stringResource(Res.string.settings_on)
+    val off = stringResource(Res.string.settings_off)
+    val colors = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(4.dp))
+            .background(if (hovered || focused || pressed) colors.primary.copy(alpha = 0.10f) else Color.Transparent)
+            .hoverable(interaction)
+            .toggleable(
+                value = checked,
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Switch,
+                onValueChange = onCheckedChange,
+            )
+            .semantics(mergeDescendants = true) {
+                contentDescription = title
+                stateDescription = if (checked) on else off
+            }
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        com.lumina.ui.components.settings.LuminaSwitch(checked, modifier = Modifier.clearAndSetSemantics {})
     }
 }
 

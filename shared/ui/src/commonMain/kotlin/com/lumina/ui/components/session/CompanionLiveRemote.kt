@@ -102,6 +102,7 @@ internal fun CompanionLiveRemote(
     host: String?,
     error: String?,
     onRetry: () -> Unit,
+    onLeave: (() -> Unit)? = null,
     onPair: () -> Unit,
     onCancelPair: () -> Unit,
     mode: SunshinePointerMode,
@@ -458,6 +459,11 @@ internal fun CompanionLiveRemote(
                                 OmarchyButton(onClick = onRetryVideo ?: onRetry) {
                                     Text(stringResource(Res.string.session_diagnostic_reconnect))
                                 }
+                                if (!nativeVideo.connected && onLeave != null) {
+                                    OmarchyTextButton(onClick = onLeave) {
+                                        Text(stringResource(Res.string.session_back_to_computers))
+                                    }
+                                }
                             }
                         }
                     }
@@ -492,6 +498,11 @@ internal fun CompanionLiveRemote(
                                     onRetryVideo?.let { retry ->
                                         OmarchyButton(onClick = retry) {
                                             Text(if (retryVideoReconnectsSession) l10nReconnect else l10nRetryVideo)
+                                        }
+                                    }
+                                    if (videoOnly && onLeave != null) {
+                                        OmarchyTextButton(onClick = onLeave) {
+                                            Text(stringResource(Res.string.session_back_to_computers))
                                         }
                                     }
                                 }
@@ -537,6 +548,11 @@ internal fun CompanionLiveRemote(
                                         OmarchyButton(onClick = {
                                             pairingDialog = true
                                         }) { Text(stringResource(Res.string.ux_screen_setup)) }
+                                    }
+                                    if (videoOnly && onLeave != null) {
+                                        OmarchyTextButton(onClick = onLeave) {
+                                            Text(stringResource(Res.string.session_back_to_computers))
+                                        }
                                     }
                                 }
                                 // Not paired yet is a step to take, not a failure.

@@ -59,6 +59,7 @@ class SessionControlDeckFixtureTest {
                 ),
             )
             var status by mutableStateOf<String?>(null)
+            var dismissMenu by mutableStateOf(false)
             var pictureBounds: Rect? = null
             var pictureMounted = false
             var pictureMounts = 0
@@ -72,7 +73,8 @@ class SessionControlDeckFixtureTest {
                             actions += it
                             status = "Sending…"
                         },
-                        actionStatus = status,
+                        actionStatus = status.takeUnless { dismissMenu },
+                        actionDismissesMenu = dismissMenu,
                         fullScreen = true,
                         sessionInputAvailable = true,
                         nativeVideo = NativeDeckVideo(
@@ -151,7 +153,7 @@ class SessionControlDeckFixtureTest {
                 assertEquals(listOf(launch), actions)
                 assertTrue(l10n(Res.string.fine_text_sending) in scene.texts(), "The active dialog must expose the actual action progress")
                 assertEquals(before, geometry(), "Pending feedback must not move the menu, panel or picture")
-                status = "Desktop accepted action"
+                status = l10n(Res.string.msg_desktop_accepted_action)
                 settle()
                 assertTrue(
                     l10n(Res.string.msg_desktop_accepted_action) in scene.texts(),
@@ -165,11 +167,26 @@ class SessionControlDeckFixtureTest {
                 assertEquals(listOf(launch), actions, "Feedback updates must not invoke or retry the remote action")
                 assertTrue(pictureMounted, "The modal keeps the native picture mounted throughout feedback")
                 assertEquals(1, pictureMounts, "Opening tools and action feedback must not remount the native presenter")
+                // An accepted app launch closes the modal. A stale success must
+                // not close it again when the person opens the menu later.
+                status = "Open request sent for Editor."
+                dismissMenu = true
+                settle()
+                assertFalse(
+                    scene.nodes().any {
+                        it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(l10n(Res.string.session_close_menu)) == true
+                    },
+                )
+                assertFalse("Open request sent for Editor." in scene.texts())
+                invoke("Tools")
+                assertTrue(
+                    scene.nodes().any {
+                        it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(l10n(Res.string.session_close_menu)) == true
+                    },
+                )
                 scene.nodes().single {
-                    it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(l10n(Res.string.session_close_menu)) ==
-                        true
-                }
-                    .config[SemanticsActions.OnClick].action!!.invoke()
+                    it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(l10n(Res.string.session_close_menu)) == true
+                }.config[SemanticsActions.OnClick].action!!.invoke()
                 settle()
                 assertEquals(originalDock, dockButton().boundsInRoot, "Closing the modal restores the dock at its original anchor")
                 assertEquals(originalPicture, pictureBounds)

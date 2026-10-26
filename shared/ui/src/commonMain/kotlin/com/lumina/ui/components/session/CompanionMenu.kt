@@ -81,6 +81,7 @@ internal fun CompanionMenu(
     val l10nBackToFolder = stringResource(Res.string.sui_back_to_folder)
     val l10nOmarchyMenu = stringResource(Res.string.session_omarchy_menu)
     val localizedSearchMenu = stringResource(Res.string.ui_search_menu_13a91d)
+    val installItem = stringResource(Res.string.menu_install_app)
 
     var folderId by rememberSaveable { mutableStateOf<String?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -214,6 +215,7 @@ internal fun CompanionMenu(
             ) {
                 items(visible, key = { it.id }) { item ->
                     val isFolder = menu.isFolder(item)
+                    val displayLabel = companionMenuActionLabel(item, installItem)
                     val operationBlocked = item.action?.let { companionOperationBlocksAction(it, operation) } == true
                     val canInvoke = isFolder || (actionsEnabled && item.action != null && !operationBlocked)
                     Row(
@@ -232,7 +234,7 @@ internal fun CompanionMenu(
                             )
                             .background(if (highlighted == item.id) accent.copy(alpha = .12f) else Color.Transparent)
                             .semantics {
-                                contentDescription = if (isFolder) l10nBrowse.fill(item.label) else l10nRun.fill(item.label)
+                                contentDescription = if (isFolder) l10nBrowse.fill(displayLabel) else l10nRun.fill(displayLabel)
                                 selected = highlighted == item.id
                                 if (operationBlocked) {
                                     stateDescription = l10nOperationRunning
@@ -270,7 +272,7 @@ internal fun CompanionMenu(
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                item.label,
+                                displayLabel,
                                 style = MaterialTheme.typography.bodyMedium.copy(
                                     fontFamily = MaterialTheme.typography.bodyMedium.fontFamily,
                                 ),
@@ -382,7 +384,7 @@ internal class CompanionMenuIndex(items: List<DesktopCompanionMenuItem>) {
                             item.description.orEmpty().contains(search, ignoreCase = true) ||
                             breadcrumb(item.parentId).contains(search, ignoreCase = true)
                         )
-            }
+            }.sortedBy { companionMenuSearchPriority(it.action) }
         }
     }
     fun breadcrumb(id: String?): String {

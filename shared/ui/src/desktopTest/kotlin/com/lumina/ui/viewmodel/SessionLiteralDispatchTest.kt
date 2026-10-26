@@ -78,7 +78,6 @@ import com.lumina.ui.viewmodel.session.SessionTextRoute
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -274,7 +273,9 @@ class SessionLiteralDispatchTest {
     }
 
     private fun TestScope.newHarness(): Harness {
-        val vmScope = CoroutineScope(coroutineContext.minusKey(Job) + SupervisorJob())
+        // Orbit reduces on Default. Keep integration timers on that same real
+        // clock instead of expiring notices while this harness polls across dispatchers.
+        val vmScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
         val engine = RecordingInputEngine()
         val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
         LuminaDatabase.Schema.create(driver)
@@ -368,6 +369,62 @@ class SessionLiteralDispatchTest {
             generation = 7L,
         )
 
+    @Test fun adjacentWorkspaceUsesDeclaredEmptySlotsInsteadOfOnlyLiveWorkspaces() = runTest {
+        val harness = newHarness()
+        try {
+            harness.engine.companionSnapshot = companionFixture().copy(
+                workspaces = listOf(
+                    com.lumina.engine.protocol.DesktopCompanionWorkspace(1, "1", true, 1),
+                    com.lumina.engine.protocol.DesktopCompanionWorkspace(2, "2", false, 0),
+                    com.lumina.engine.protocol.DesktopCompanionWorkspace(3, "3", false, 0),
+                ),
+            )
+            harness.connectAndAwait()
+            harness.vm.refreshDesktopCompanion()
+            harness.awaitFinalState { it.companion.companionSnapshot?.workspaces?.size == 3 }
+            harness.vm.invokeDesktopAction(DesktopCompanionAction("shortcut", "semantic:workspace_next"))
+            harness.awaitFinalState { harness.engine.desktopActions.isNotEmpty() && !it.companion.companionLoading }
+            assertEquals("workspace", harness.engine.desktopActions.last().type)
+            assertEquals("2", harness.engine.desktopActions.last().target)
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test fun finishedDesktopActionFeedbackDismissesAutomatically() = runTest {
+        val harness = newHarness()
+        try {
+            harness.engine.companionSnapshot = companionFixture()
+            harness.connectAndAwait()
+            harness.vm.refreshDesktopCompanion()
+            harness.awaitFinalState { it.companion.companionSnapshot?.supported == true }
+            harness.vm.invokeDesktopAction(DesktopCompanionAction("focus_window", "0xabc"))
+            harness.awaitFinalState { harness.engine.desktopActions.isNotEmpty() && !it.companion.companionLoading }
+            assertNotNull(harness.vm.container.stateFlow.value.companion.companionFeedback)
+            harness.awaitFinalState(timeoutMs = 6_000) { it.companion.companionFeedback == null }
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test fun failedDesktopActionCanBeDismissedAndDoesNotBlockFurtherInput() = runTest {
+        val harness = newHarness()
+        try {
+            harness.engine.companionSnapshot = companionFixture()
+            harness.engine.desktopActionResult = Result.failure(UnsupportedProtocolOperation("no adjacent workspace"))
+            harness.connectAndAwait()
+            harness.vm.refreshDesktopCompanion()
+            harness.awaitFinalState { it.companion.companionSnapshot?.supported == true }
+            harness.vm.invokeDesktopAction(DesktopCompanionAction("workspace", "2"))
+            harness.awaitFinalState { it.companion.companionFeedback?.failed == true && !it.companion.companionLoading }
+            harness.vm.dismissDesktopActionFeedback()
+            harness.awaitFinalState(timeoutMs = 2_000) { it.companion.companionFeedback == null }
+            assertEquals(ConnectionStatus.CONNECTED, harness.vm.container.stateFlow.value.connection.connectionStatus)
+        } finally {
+            harness.close()
+        }
+    }
+
     @Test fun literalTextSubmissionsRecordFailedWhenTheDispatchCannotDeliver() = runTest {
         val harness = newHarness()
         try {
@@ -456,7 +513,7 @@ class SessionLiteralDispatchTest {
                 sunshineStreamLive = true,
                 sessionConnectionAvailable = true,
             )
-            assertTrue(!controls.semanticActionsEnabled && !controls.literalInputEnabled)
+            assertTrue(!controls.semanticActionsEnabled && controls.literalInputEnabled)
             harness.vm.invokeDesktopAction(DesktopCompanionAction("focus_window", "0xabc")).join()
             assertEquals(1, harness.engine.desktopActions.size)
             harness.engine.desktopActionResult = null

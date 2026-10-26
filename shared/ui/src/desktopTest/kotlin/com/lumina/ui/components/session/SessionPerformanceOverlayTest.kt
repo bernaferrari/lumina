@@ -22,9 +22,10 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.Density
 import com.lumina.domain.model.StreamMetrics
 import com.lumina.ui.res.Res
+import com.lumina.ui.res.perf_desktop_idle
+import com.lumina.ui.res.session_disconnected_readings_paused
 import com.lumina.ui.res.session_frame_age
 import com.lumina.ui.res.session_no_recent_measurements
-import com.lumina.ui.res.session_readings_paused
 import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -80,6 +81,25 @@ class SessionPerformanceOverlayTest {
             scene.action("About these readings").config[SemanticsActions.OnClick].action!!.invoke()
             scene.draw()
             assertTrue(scene.tag("session-performance-graphs").boundsInRoot.height > initial.height, "About expands only when requested")
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test fun compactViewKeepsDiagnosticsInDetailsAndRecognizesAnIdleDesktop() {
+        val idle = samples.single().copy(fps = null, desktopIdle = true)
+        val scene = ImageComposeScene(500, 600, Density(1f)) {
+            LuminaTheme { SessionPerformanceGraphs(listOf(idle), true, true, {}, Modifier.fillMaxSize()) }
+        }
+        fun texts() = scene.nodes().flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.map { it.text }
+        try {
+            scene.draw()
+            assertTrue(l10n(Res.string.perf_desktop_idle) in texts())
+            assertFalse(texts().any { it.contains("bottleneck") || it.startsWith("Encode ") || it.contains("Queue ") })
+            scene.action("About these readings").config[SemanticsActions.OnClick].action!!.invoke()
+            scene.draw()
+            assertTrue(texts().any { it.startsWith("Encode ") }, "Detailed measurements stay available on request")
+            assertFalse(texts().any { it.contains("no clear bottleneck") })
         } finally {
             scene.close()
         }
@@ -197,10 +217,11 @@ class SessionPerformanceOverlayTest {
         }
     }
 
-    @Test fun collectionStopsWhenHiddenOrBackgroundedAndRestartsLocally() {
+    @Test fun collectionContinuesWithoutKeyboardFocusAndStopsWhenHiddenOrDisconnected() {
         val metrics = MutableStateFlow(StreamMetrics(presentedFps = 60.0, latencyMs = 12.0))
         var visible by mutableStateOf(true)
         var focused by mutableStateOf(true)
+        var connected by mutableStateOf(true)
         val scene = ImageComposeScene(500, 450, Density(1f)) {
             CompositionLocalProvider(
                 LocalWindowInfo provides object : WindowInfo {
@@ -208,7 +229,7 @@ class SessionPerformanceOverlayTest {
                 },
             ) {
                 LuminaTheme {
-                    if (visible) SessionPerformanceOverlay(metrics, null, true, { visible = false }, Modifier.fillMaxSize())
+                    if (visible) SessionPerformanceOverlay(metrics, null, connected, { visible = false }, Modifier.fillMaxSize())
                 }
             }
         }
@@ -231,21 +252,30 @@ class SessionPerformanceOverlayTest {
             )
             metrics.value = StreamMetrics(presentedFps = 61.0, latencyMs = 12.0)
             val readingDeadline = System.nanoTime() + 1_500_000_000
-            while (scene.nodes().none { it.text("61") } && System.nanoTime() < readingDeadline) {
+            while (scene.nodes().none { it.text("61 fps") } && System.nanoTime() < readingDeadline) {
                 Thread.sleep(20)
                 scene.draw()
             }
-            assertTrue(scene.nodes().any { it.text("61") }, "A new report must reach the bounded sampler")
+            assertTrue(scene.nodes().any { it.text("61 fps") }, "A new report must reach the bounded sampler")
             focused = false
+            awaitSubscriptions(1)
+            metrics.value = StreamMetrics(presentedFps = 62.0, latencyMs = 12.0)
+            val backgroundDeadline = System.nanoTime() + 1_500_000_000
+            while (scene.nodes().none { it.text("62 fps") } && System.nanoTime() < backgroundDeadline) {
+                Thread.sleep(20)
+                scene.draw()
+            }
+            assertTrue(scene.nodes().any { it.text("62 fps") }, "Readings continue when another app has keyboard focus")
+            connected = false
             awaitSubscriptions(0)
-            assertTrue(scene.nodes().any { it.text(l10n(Res.string.session_readings_paused)) })
-            focused = true
+            assertTrue(scene.nodes().any { it.text(l10n(Res.string.session_disconnected_readings_paused)) })
+            connected = true
             awaitSubscriptions(1)
             assertTrue(
                 scene.nodes().any {
                     it.text(l10n(Res.string.session_no_recent_measurements))
                 },
-                "Resume must wait for a fresh report",
+                "Reconnect must wait for a fresh report",
             )
             visible = false
             awaitSubscriptions(0)

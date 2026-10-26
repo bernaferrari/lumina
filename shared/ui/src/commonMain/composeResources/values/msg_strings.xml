@@ -80,11 +80,11 @@
     <string name="msg_that_didn_t_work_try_again">That didn’t work. Try again.</string>
     <string name="msg_your_computer_took_too_long_to">Your computer took too long to answer. Lumina keeps trying; check that it’s awake.</string>
     <string name="msg_this_device_isn_t_allowed_to">This device isn’t allowed to do that. You can change what it may do on the computer.</string>
-    <string name="msg_desktop_controls_aren_t_available_on">Desktop controls aren’t available on this computer right now.</string>
+    <string name="msg_desktop_controls_aren_t_available_on">Couldn’t reach the other computer’s desktop controls. Check its desktop, then refresh.</string>
     <string name="msg_that_didn_t_work_on_your">That didn’t work on your computer. Try again.</string>
     <string name="msg_moved_to_workspace">Moved to workspace %1$s</string>
     <string name="msg_key_sent_to_app">Key sent to app</string>
-    <string name="msg_desktop_accepted_action">Desktop accepted action</string>
+    <string name="msg_desktop_accepted_action">Request sent</string>
     <string name="msg_workspace_opened">Workspace %1$s opened</string>
     <string name="msg_switched_to">Switched to %1$s</string>
     <string name="msg_resized_to">Resized %1$s to %2$s×%3$s</string>
@@ -135,7 +135,7 @@
     <string name="msg_connection_cancelled_host_certificate_was_not">Connection cancelled — host certificate was not trusted.</string>
     <string name="msg_connection_interrupted_check_your_connection_and">Connection interrupted. Check your connection and try again.</string>
     <string name="msg_connection_interrupted">Connection interrupted</string>
-    <string name="msg_couldn_t_reconnect_after_tries">Couldn’t reconnect after %1$s tries</string>
+    <string name="msg_couldn_t_reconnect_after_tries">Couldn’t connect after %1$s retries</string>
     <string name="msg_tries_tap_retry">%1$s tries.</string>
     <string name="msg_session_saved_to">Session saved to %1$s</string>
     <string name="msg_session_exported_to">Session exported to %1$s</string>
@@ -193,7 +193,7 @@
     <string name="msg_pasted_to_remote">Pasted to remote</string>
     <string name="msg_sent_to_remote">Sent to remote</string>
     <string name="msg_couldn_t_send_text">Couldn’t send text</string>
-    <string name="msg_reconnecting_try_of_in_s">Reconnecting (try %1$s of %2$s) in %3$ss…</string>
+    <string name="msg_reconnecting_try_of_in_s">Trying again (retry %1$s of %2$s) in %3$ss…</string>
     <string name="msg_recording_started_video_only">Recording started (video only)</string>
     <string name="msg_recording_started">Recording started</string>
     <string name="msg_recording_exported_to">Recording exported to %1$s</string>
@@ -308,7 +308,7 @@
     <string name="msg_quality_detail_p3">%1$s×%2$s · %3$s Mbps · %4$s fps · P3</string>
     <string name="msg_quality_summary">%1$s · %2$s</string>
     <string name="msg_quality_profile_resolution">%1$s · %2$s×%3$s</string>
-    <string name="msg_couldn_t_reconnect_after_tries_tap_retry">Couldn’t reconnect after %1$s tries.</string>
+    <string name="msg_couldn_t_reconnect_after_tries_tap_retry">Couldn’t connect after %1$s retries.</string>
     <string name="msg_the_desktop_changed_just_then">The desktop changed just then. It’s up to date now, so try again.</string>
     <string name="msg_xfer_interrupted_file">%1$s · Interrupted. Select the file to try again.</string>
     <string name="msg_xfer_interrupted_folder">%1$s · Interrupted. Select the folder to try again.</string>
@@ -349,4 +349,8 @@
     <string name="msg_fullscreen_disabled_for">Fullscreen disabled for %1$s</string>
     <string name="msg_screenshot_saved_to_pictures">Screenshot saved to Pictures/Lumina</string>
     <string name="msg_input_outcome_uncertain">Input outcome is uncertain: %1$s of %2$s events may have applied (%3$s). Nothing was re-sent automatically.</string>
+    <string name="msg_retry_connection_in_progress">Trying again (retry %1$s of %2$s)…</string>
+    <string name="msg_app_open_requested">Open request sent for %1$s.</string>
+    <string name="msg_app_launch_requested">App launch requested.</string>
+    <string name="msg_workspace_switch_failed">Couldn’t switch workspaces. Refresh controls and try again.</string>
 </resources>

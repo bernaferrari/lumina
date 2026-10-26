@@ -27,6 +27,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.unit.dp
 import com.lumina.engine.protocol.DesktopCompanionAction
+import com.lumina.engine.protocol.DesktopCompanionMenuItem
 import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.ui.components.LuminaSearchField
 import com.lumina.ui.components.home.OmarchyHomeIcons
@@ -83,6 +84,7 @@ internal data class PaletteCopy(
     val windowCounts: Map<Int, String>,
     /** Readable key names for host bindings, from [rememberHyprlandKeyNames]. */
     val keyNames: Map<String, String>,
+    val installItem: String,
 )
 
 @Composable
@@ -99,9 +101,10 @@ internal fun rememberPaletteCopy(snapshot: DesktopCompanionSnapshot): PaletteCop
     val valuePair = stringResource(Res.string.sui_value_pair)
     val emptyWorkspace = stringResource(Res.string.sui_palette_workspace_empty)
     val keyNames = rememberHyprlandKeyNames()
+    val installItem = stringResource(Res.string.menu_install_app)
     return remember(
         windowCounts, screenOffTitle, screenOffDetail, screenOnTitle, screenOnDetail, displaySize,
-        workspace, workspaceNamed, valuePair, emptyWorkspace, keyNames,
+        workspace, workspaceNamed, valuePair, emptyWorkspace, keyNames, installItem,
     ) {
         PaletteCopy(
             screenOffTitle = screenOffTitle,
@@ -115,6 +118,7 @@ internal fun rememberPaletteCopy(snapshot: DesktopCompanionSnapshot): PaletteCop
             emptyWorkspace = emptyWorkspace,
             windowCounts = windowCounts,
             keyNames = keyNames,
+            installItem = installItem,
         )
     }
 }
@@ -201,7 +205,7 @@ internal fun companionPaletteEntries(
             PaletteEntry(
                 key = "menu:${item.id}",
                 kind = PaletteKind.Action,
-                title = item.label,
+                title = companionMenuActionLabel(item, copy.installItem),
                 detail = (path.takeIf { it.isNotEmpty() }?.joinToString(" › ") ?: item.description),
                 action = action,
                 keywords = path.joinToString(" "),
@@ -287,11 +291,13 @@ internal fun CompanionCommandPalette(
     val l10nMoveEnterRunEsc = stringResource(Res.string.session_move_enter_run_esc_close_ctrl)
     val l10nNothingMatches = stringResource(Res.string.session_nothing_matches)
     val l10nCanTBePressed = stringResource(Res.string.session_can_t_be_pressed_from_here)
+    val operationUnavailableReason = localizedCompanionOperationUnavailableReason(snapshot.operation)
     val l10nNeedsScreenViewing = stringResource(Res.string.session_needs_screen_viewing)
     val localizedGoTo = stringResource(Res.string.ui_go_to_b7d991)
     val localizedSearchWindowsWorkspacesAndActions = stringResource(Res.string.ui_search_windows_workspaces_and_actions_3c42f3)
 
     var query by remember { mutableStateOf("") }
+    var confirmation by remember { mutableStateOf<DesktopCompanionMenuItem?>(null) }
     val displayTarget = LocalClientDisplayTarget.current
     val virtualDisplayLab = LocalVirtualDisplayLab.current
     val copy = rememberPaletteCopy(snapshot)
@@ -303,9 +309,17 @@ internal fun CompanionCommandPalette(
     LaunchedEffect(query) { selected = 0 }
     val list = rememberLazyListState()
     LaunchedEffect(selected) { if (results.isNotEmpty()) list.animateScrollToItem(selected.coerceIn(0, results.lastIndex)) }
-    fun runnable(entry: PaletteEntry) = enabled && (entry.action != null || (entry.chord != null && onChord != null))
+    fun runnable(entry: PaletteEntry) = enabled &&
+        (
+            entry.action?.let { !companionOperationBlocksAction(it, snapshot.operation) } ?: (entry.chord != null && onChord != null)
+            )
     fun run(entry: PaletteEntry) {
         if (!runnable(entry)) return
+        val menuItem = snapshot.menu.firstOrNull { entry.key == "menu:${it.id}" }
+        if (menuItem != null && isDestructiveMenuItem(menuItem)) {
+            confirmation = menuItem
+            return
+        }
         onDismiss()
         entry.action?.let { onInvoke(it.scopedTo(snapshot)) } ?: entry.chord?.let { onChord?.invoke(it) }
     }
@@ -357,6 +371,7 @@ internal fun CompanionCommandPalette(
             LazyColumn(Modifier.heightIn(max = 420.dp), state = list) {
                 itemsIndexed(results, key = { _, entry -> entry.key }) { index, entry ->
                     val note = when {
+                        entry.action?.let { companionOperationBlocksAction(it, snapshot.operation) } == true -> operationUnavailableReason
                         entry.kind != PaletteKind.Keybind -> null
                         entry.chord == null -> l10nCanTBePressed
                         onChord == null -> l10nNeedsScreenViewing
@@ -366,6 +381,18 @@ internal fun CompanionCommandPalette(
                 }
             }
         }
+    }
+    confirmation?.let { item ->
+        CompanionMenuActionConfirmation(
+            item = item,
+            snapshot = snapshot,
+            enabled = enabled,
+            onInvoke = {
+                onDismiss()
+                onInvoke(it.scopedTo(snapshot))
+            },
+            onDismiss = { confirmation = null },
+        )
     }
 }
 

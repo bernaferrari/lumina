@@ -19,7 +19,6 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -27,28 +26,33 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.lumina.domain.model.StreamMetrics
 import com.lumina.engine.protocol.DesktopCompanionStreamPerformance
 import com.lumina.ui.components.OmarchyDropdownMenu
 import com.lumina.ui.components.OmarchyDropdownMenuItem
+import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.components.home.OmarchyHomeIcons
 import com.lumina.ui.res.Res
+import com.lumina.ui.res.perf_desktop_idle
+import com.lumina.ui.res.perf_fps_value
+import com.lumina.ui.res.perf_frame_rate
+import com.lumina.ui.res.perf_move_panel
+import com.lumina.ui.res.perf_network_latency
+import com.lumina.ui.res.perf_received_frame_rate
+import com.lumina.ui.res.perf_recent_activity
 import com.lumina.ui.res.session_about_these_readings
 import com.lumina.ui.res.session_close_performance_graphs
 import com.lumina.ui.res.session_disconnected_readings_paused
-import com.lumina.ui.res.session_display_fps_avg
 import com.lumina.ui.res.session_drag_performance_graphs
 import com.lumina.ui.res.session_encode_queue
 import com.lumina.ui.res.session_fps_and_encoding_time_are_averages
 import com.lumina.ui.res.session_frame_age
-import com.lumina.ui.res.session_last_30_seconds_no_clear_bottleneck
-import com.lumina.ui.res.session_network_round_trip
 import com.lumina.ui.res.session_no_recent_measurements
 import com.lumina.ui.res.session_over_the_last_30_seconds
 import com.lumina.ui.res.session_performance
 import com.lumina.ui.res.session_position_performance_graphs
 import com.lumina.ui.res.session_readings_paused
-import com.lumina.ui.res.session_received_fps_avg
 import com.lumina.ui.res.sui_perf_value_ms
 import com.lumina.ui.text.fill
 import kotlinx.coroutines.delay
@@ -76,7 +80,9 @@ internal fun SessionPerformanceOverlay(
     modifier: Modifier = Modifier,
 ) {
     val readings = remember(metrics) { PerformanceReadings() }
-    val active = connected && LocalWindowInfo.current.isWindowFocused
+    // Watching a remote desktop does not require keyboard focus. Keep sampling
+    // while the mounted session is connected, including behind another app.
+    val active = connected
     var samples by remember(metrics) { mutableStateOf(emptyList<SessionPerformanceSample>()) }
     val clock = remember(metrics) { TimeSource.Monotonic.markNow() }
     LaunchedEffect(hostPerformance, active) {
@@ -127,16 +133,18 @@ internal fun SessionPerformanceGraphs(
     val l10nAboutTheseReadings = stringResource(Res.string.session_about_these_readings)
     val l10nPositionPerformanceGraphs = stringResource(Res.string.session_position_performance_graphs)
     val l10nClosePerformanceGraphs = stringResource(Res.string.session_close_performance_graphs)
-    val l10nDisplayFpsAvg = stringResource(Res.string.session_display_fps_avg)
-    val l10nReceivedFpsAvg = stringResource(Res.string.session_received_fps_avg)
-    val l10nNetworkRoundTrip = stringResource(Res.string.session_network_round_trip)
+    val l10nDisplayFpsAvg = stringResource(Res.string.perf_frame_rate)
+    val l10nReceivedFpsAvg = stringResource(Res.string.perf_received_frame_rate)
+    val l10nNetworkRoundTrip = stringResource(Res.string.perf_network_latency)
     val l10nValueMs = stringResource(Res.string.sui_perf_value_ms)
     val l10nFrameAge = stringResource(Res.string.session_frame_age)
     val l10nEncodeQueue = stringResource(Res.string.session_encode_queue)
     val l10nDisconnectedReadingsPaused = stringResource(Res.string.session_disconnected_readings_paused)
     val l10nReadingsPaused = stringResource(Res.string.session_readings_paused)
     val l10nNoRecentMeasurements = stringResource(Res.string.session_no_recent_measurements)
-    val l10nLast30SecondsNo = stringResource(Res.string.session_last_30_seconds_no_clear_bottleneck)
+    val l10nRecentActivity = stringResource(Res.string.perf_recent_activity)
+    val l10nDesktopIdle = stringResource(Res.string.perf_desktop_idle)
+    val l10nFpsValue = stringResource(Res.string.perf_fps_value)
     val l10nFpsAndEncodingTime = stringResource(Res.string.session_fps_and_encoding_time_are_averages)
     var placement by remember { mutableStateOf(PerformanceOverlayPlacement.TopRight) }
     var panelSize by remember { mutableStateOf(IntSize.Zero) }
@@ -152,7 +160,7 @@ internal fun SessionPerformanceGraphs(
         val latest = samples.lastOrNull().takeIf { active }
         Surface(
             Modifier.offset { position }
-                .width(minOf(280.dp, (maxWidth - 16.dp).coerceAtLeast(0.dp)))
+                .width(minOf(304.dp, (maxWidth - 16.dp).coerceAtLeast(0.dp)))
                 .heightIn(max = (maxHeight - 16.dp).coerceAtLeast(0.dp))
                 .onSizeChanged { panelSize = it }
                 .testTag("session-performance-graphs")
@@ -168,7 +176,10 @@ internal fun SessionPerformanceGraphs(
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             shadowElevation = 3.dp,
         ) {
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 4.dp)) {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                     Row(
                         Modifier.weight(1f).heightIn(min = 44.dp)
@@ -210,8 +221,12 @@ internal fun SessionPerformanceGraphs(
                         Icon(OmarchyHomeIcons.Info, l10nAboutTheseReadings, Modifier.size(18.dp))
                     }
                     Box {
-                        IconButton(onClick = { positionsOpen = true }) {
-                            Icon(OmarchyHomeIcons.PictureInPicture, l10nPositionPerformanceGraphs, Modifier.size(18.dp))
+                        OmarchyTextButton(
+                            onClick = { positionsOpen = true },
+                            modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = l10nPositionPerformanceGraphs },
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                        ) {
+                            Text(stringResource(Res.string.perf_move_panel), style = MaterialTheme.typography.labelMedium)
                         }
                         OmarchyDropdownMenu(positionsOpen, onDismissRequest = { positionsOpen = false }) {
                             PerformanceOverlayPlacement.entries.forEach { target ->
@@ -243,36 +258,46 @@ internal fun SessionPerformanceGraphs(
                     { it.fps },
                     latest?.fps,
                     60.0,
-                    null,
+                    l10nFpsValue,
+                    displayValue = l10nDesktopIdle.takeIf { latest?.desktopIdle == true },
                 )
                 PerformanceGraph(l10nNetworkRoundTrip, samples, { it.roundTripMs }, latest?.roundTripMs, 100.0, l10nValueMs)
                 PerformanceGraph(l10nFrameAge, samples, { it.frameAgeMs }, latest?.frameAgeMs, 100.0, l10nValueMs)
-                val encode = performanceMetricValue(latest?.encodeMs, l10nValueMs)
-                val queue = latest?.queuedFrames?.let { "$it/${latest.queueCapacity}" } ?: "—"
-                Text(
-                    l10nEncodeQueue.fill(encode, queue),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
-                val observation = when {
+                // The compact view shows readings, not speculative diagnoses.
+                // Keep one fixed-height status line so measurements never resize it.
+                val status = when {
                     !connected -> l10nDisconnectedReadingsPaused
                     !active -> l10nReadingsPaused
-                    latest == null || (latest.fps == null && latest.roundTripMs == null && latest.encodeMs == null) ->
+                    latest == null ||
+                        (latest.fps == null && latest.roundTripMs == null && latest.encodeMs == null && !latest.desktopIdle) ->
                         l10nNoRecentMeasurements
-                    latest.observations().isNotEmpty() -> stringResource(latest.observations().first())
-                    else -> l10nLast30SecondsNo
+                    else -> l10nRecentActivity
                 }
                 Text(
-                    observation,
-                    style = MaterialTheme.typography.bodySmall,
+                    status,
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    minLines = 2,
-                    maxLines = 2,
+                    minLines = 1,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 4.dp, bottom = 6.dp),
+                    modifier = Modifier.padding(bottom = 4.dp),
                 )
                 if (about) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    val encode = performanceMetricValue(latest?.encodeMs, l10nValueMs)
+                    val queue = latest?.queuedFrames?.let { "$it/${latest.queueCapacity}" } ?: "—"
+                    Text(
+                        l10nEncodeQueue.fill(encode, queue),
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    latest?.observations()?.firstOrNull()?.let { observation ->
+                        Text(
+                            stringResource(observation),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     Text(
                         l10nFpsAndEncodingTime,
                         style = MaterialTheme.typography.bodySmall,
@@ -292,19 +317,27 @@ private fun PerformanceGraph(
     current: Double?,
     floor: Double,
     format: String?,
+    displayValue: String? = null,
 ) {
     val l10nOverTheLast30 = stringResource(Res.string.session_over_the_last_30_seconds)
     val colors = MaterialTheme.colorScheme
-    Column(Modifier.padding(vertical = 3.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+    Column(Modifier.padding(vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                performanceMetricValue(current, format),
-                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                label,
+                Modifier.weight(1f).padding(end = 8.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                displayValue ?: performanceMetricValue(current, format),
+                style = MaterialTheme.typography.titleMedium.copy(fontSize = 20.sp, fontFeatureSettings = "tnum"),
                 modifier = Modifier.widthIn(min = 44.dp),
             )
         }
-        Canvas(Modifier.fillMaxWidth().height(22.dp).semantics { contentDescription = l10nOverTheLast30.fill(label) }) {
+        Canvas(Modifier.fillMaxWidth().height(20.dp).semantics { contentDescription = l10nOverTheLast30.fill(label) }) {
             drawLine(colors.outlineVariant, Offset(0f, size.height), Offset(size.width, size.height), 1f)
             val end = samples.lastOrNull()?.timeMs ?: return@Canvas
             val maximum = maxOf(floor, samples.mapNotNull(value).maxOrNull() ?: floor)

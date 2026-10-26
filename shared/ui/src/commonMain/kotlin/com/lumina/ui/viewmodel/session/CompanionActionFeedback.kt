@@ -8,6 +8,9 @@ import com.lumina.engine.protocol.ProtocolOperationFailureKind
 import com.lumina.engine.rust.ConnectionFailureKind
 import com.lumina.engine.rust.RustBridgeErrorMapping
 import com.lumina.ui.res.Res
+import com.lumina.ui.res.msg_action_disabled_in_sharing
+import com.lumina.ui.res.msg_app_launch_requested
+import com.lumina.ui.res.msg_app_open_requested
 import com.lumina.ui.res.msg_completed
 import com.lumina.ui.res.msg_couldn_t_run_on_the_other
 import com.lumina.ui.res.msg_desktop_accepted_action
@@ -17,6 +20,7 @@ import com.lumina.ui.res.msg_floating_disabled_for
 import com.lumina.ui.res.msg_floating_enabled_for
 import com.lumina.ui.res.msg_fullscreen_disabled_for
 import com.lumina.ui.res.msg_fullscreen_enabled_for
+import com.lumina.ui.res.msg_installation_not_allowed
 import com.lumina.ui.res.msg_key_sent_to_app
 import com.lumina.ui.res.msg_moved_to_workspace
 import com.lumina.ui.res.msg_reordered_windows
@@ -32,6 +36,7 @@ import com.lumina.ui.res.msg_the_desktop_changed_just_then
 import com.lumina.ui.res.msg_this_desktop_action_could_not_be
 import com.lumina.ui.res.msg_this_device_isn_t_allowed_to
 import com.lumina.ui.res.msg_workspace_opened
+import com.lumina.ui.res.msg_workspace_switch_failed
 import com.lumina.ui.res.msg_your_computer_took_too_long_to
 import com.lumina.ui.text.UiText
 import com.lumina.ui.text.uiText
@@ -45,6 +50,9 @@ data class CompanionActionFeedback(
     val undo: DesktopCompanionAction? = null,
     val failed: Boolean = false,
     val navigation: Boolean = false,
+    /** A host-accepted app launch returns the person to the remote desktop. */
+    val dismissMenu: Boolean = false,
+    val pending: Boolean = false,
 )
 
 internal data class CompanionActionFailure(val feedback: CompanionActionFeedback, val availabilityError: UiText?)
@@ -76,6 +84,11 @@ internal fun companionActionFailure(
         // The host refuses an action aimed at a desktop that changed since it was shown.
         // The session refreshes on its own, so say what happened and what to do.
         error.isStaleDesktop() -> STALE_DESKTOP_MESSAGE
+        action.type in setOf("workspace", "workspace_next", "workspace_previous") &&
+            operationKind != ProtocolOperationFailureKind.DENIED -> uiText(Res.string.msg_workspace_switch_failed)
+        operationKind == ProtocolOperationFailureKind.DENIED &&
+            action.type == "menu_action" &&
+            action.target?.startsWith("install.") == true -> uiText(Res.string.msg_installation_not_allowed)
         operationKind != null -> friendlyCompanionError(error.message)
         action.type == "menu_action" -> uiText(Res.string.msg_the_app_or_command_could_not)
         else -> uiText(Res.string.msg_this_desktop_action_could_not_be)
@@ -96,6 +109,8 @@ internal fun friendlyCompanionError(raw: String?): UiText {
         text.isBlank() -> uiText(Res.string.msg_that_didn_t_work_try_again)
         "stale" in text -> STALE_DESKTOP_MESSAGE
         "timed out" in text || "timeout" in text -> uiText(Res.string.msg_your_computer_took_too_long_to)
+        "does not allow this" in text || "disabled on this computer" in text -> uiText(Res.string.msg_action_disabled_in_sharing)
+        "not granted" in text -> uiText(Res.string.msg_this_device_isn_t_allowed_to)
         "permission" in text || "not allowed" in text || "denied" in text ->
             uiText(Res.string.msg_this_device_isn_t_allowed_to)
         "hyprland" in text || "unsupported" in text || "not supported" in text ->
@@ -284,6 +299,20 @@ private fun confirmedOperationFeedback(action: DesktopCompanionAction, after: De
     if (action.type != "theme" && action.type != "menu_action") return null
     val operation = after.operation ?: return null
     val label = operation.label.trim().takeIf { it.isNotEmpty() } ?: return null
+    if (action.type == "menu_action" && label == "Launch app") {
+        val app = after.menu.firstOrNull { it.action?.target == action.target && it.action?.type == action.type }
+            ?.label?.trim()?.takeIf { it.isNotEmpty() }
+        return when (operation.status.lowercase()) {
+            // Launcher acceptance is not proof that a window has appeared. Do not
+            // leave a progress message alive for the lifetime of the application.
+            "running", "pending", "started", "completed", "complete", "succeeded", "success", "applied" -> CompanionActionFeedback(
+                app?.let { uiText(Res.string.msg_app_open_requested, it) } ?: uiText(Res.string.msg_app_launch_requested),
+                dismissMenu = true,
+            )
+            "failed", "error" -> CompanionActionFeedback(uiText(Res.string.msg_couldn_t_run_on_the_other, app ?: label), failed = true)
+            else -> null
+        }
+    }
     return when (operation.status.lowercase()) {
         "running", "pending", "started" -> CompanionActionFeedback(uiText(Res.string.msg_started, label))
         "completed", "complete", "succeeded", "success", "applied" -> CompanionActionFeedback(uiText(Res.string.msg_completed, label))

@@ -2,15 +2,17 @@ package com.lumina.ui.viewmodel.session
 
 import com.lumina.engine.protocol.*
 import com.lumina.ui.res.Res
+import com.lumina.ui.res.msg_app_launch_requested
+import com.lumina.ui.res.msg_app_open_requested
 import com.lumina.ui.res.msg_desktop_accepted_action
 import com.lumina.ui.res.msg_desktop_controls_are_unavailable_reconnect_to
 import com.lumina.ui.res.msg_floating_enabled_for
 import com.lumina.ui.res.msg_fullscreen_enabled_for
+import com.lumina.ui.res.msg_installation_not_allowed
 import com.lumina.ui.res.msg_key_sent_to_app
 import com.lumina.ui.res.msg_moved_to_workspace
 import com.lumina.ui.res.msg_reordered_windows
 import com.lumina.ui.res.msg_resized_to
-import com.lumina.ui.res.msg_started
 import com.lumina.ui.res.msg_switched_to
 import com.lumina.ui.res.msg_that_didn_t_work_on_your
 import com.lumina.ui.res.msg_the_computer_did_not_finish_this
@@ -21,6 +23,16 @@ import com.lumina.ui.text.assertText
 import kotlin.test.*
 
 class CompanionActionFeedbackTest {
+    @Test fun installerPermissionDenialExplainsThatTheInstalledAppCanBeOpened() {
+        val failure = companionActionFailure(
+            DesktopCompanionAction("menu_action", "install.ai.grok-bot"),
+            DeniedProtocolOperation("This computer does not allow this. Enable it in the host's sharing setup."),
+            connectionAvailable = true,
+        )
+        assertNull(failure.availabilityError)
+        assertTrue(failure.feedback.failed)
+        assertText(Res.string.msg_installation_not_allowed, failure.feedback.message)
+    }
     @Test fun aLeafDenialOrUnsupportedAppDoesNotMarkTheCompanionUnavailable() {
         val action = DesktopCompanionAction("menu_action", "launch.chatgpt")
         for ((error, expectedMessage) in listOf(
@@ -227,15 +239,39 @@ class CompanionActionFeedbackTest {
         )
     }
 
+    @Test fun appLaunchNamesTheAppWithoutClaimingItHasOpened() {
+        val action = DesktopCompanionAction("menu_action", "apps.chromium")
+        val app = DesktopCompanionMenuItem("chromium", label = "Chromium", action = action)
+        for ((status, message) in listOf(
+            "running" to Res.string.msg_app_open_requested,
+            "succeeded" to Res.string.msg_app_open_requested,
+        )) {
+            val after = snapshot(operation = DesktopCompanionOperation("Launch app", status)).copy(menu = listOf(app))
+            val feedback = companionActionFeedback(action, snapshot(), after)
+            assertText(message, feedback.message, "Chromium")
+            assertTrue(feedback.dismissMenu, "An accepted launch returns to the picture without a persistent progress label")
+        }
+    }
+
+    @Test fun rejectedAppLaunchKeepsTheMenuOpen() {
+        val action = DesktopCompanionAction("menu_action", "apps.chromium")
+        val feedback = companionActionFeedback(
+            action,
+            snapshot(),
+            snapshot(operation = DesktopCompanionOperation("Launch app", "failed")),
+        )
+        assertFalse(feedback.dismissMenu)
+        assertTrue(feedback.failed)
+    }
+
     @Test fun operationFeedbackRequiresAHostReportedOperationState() {
         assertText(
-            Res.string.msg_started,
+            Res.string.msg_app_launch_requested,
             companionActionFeedback(
                 DesktopCompanionAction("menu_action", "apps.terminal"),
                 snapshot(),
                 snapshot(operation = DesktopCompanionOperation("Launch app", "running")),
             ).message,
-            "Launch app",
         )
         assertText(
             Res.string.msg_desktop_accepted_action,

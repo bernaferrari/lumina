@@ -5,6 +5,7 @@ import com.lumina.domain.model.companionDeckLayout
 import com.lumina.domain.repository.ConfigRepository
 import com.lumina.engine.protocol.DesktopCompanionAction
 import com.lumina.engine.protocol.DesktopCompanionAsset
+import com.lumina.engine.protocol.ProtocolEngine
 import com.lumina.engine.protocol.UnavailableProtocolOperation
 import com.lumina.ui.res.Res
 import com.lumina.ui.res.msg_action_cancelled
@@ -23,6 +24,8 @@ import com.lumina.ui.viewmodel.connectionErrorText
 import com.lumina.ui.viewmodel.withNotificationContentConsent
 import com.lumina.ui.viewmodel.withoutNotificationContent
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
@@ -45,6 +48,7 @@ internal class SessionCompanionController(
     /** Serializes snapshot refreshes against actions; shared with session text delivery. */
     val requests = CompanionRequestGate()
     private var actionSequence = 0L
+    private var feedbackDismissJob: Job? = null
     private var previewSequence = 0L
     private var nativeMediaSequence = 0L
 
@@ -262,10 +266,11 @@ internal class SessionCompanionController(
             state.companion.companionSnapshot?.supported == true
         if (!canInvoke()) return@intent
         val sequence = ++actionSequence
+        feedbackDismissJob?.cancel()
         reduce {
             state.copy(
                 companion = state.companion.copy(
-                    companionFeedback = CompanionActionFeedback(uiText(Res.string.msg_waiting_for_desktop)),
+                    companionFeedback = CompanionActionFeedback(uiText(Res.string.msg_waiting_for_desktop), pending = true),
                 ),
             )
         }
@@ -286,16 +291,18 @@ internal class SessionCompanionController(
                         state
                     }
                 }
+                dismissFinishedFeedback(sequence, activeEngine, hostId)
                 return@action
             }
             val before = state.companion.companionSnapshot
+            val resolvedAction = action.withWorkspaceTarget(before)
             // Every mutating action is scoped to the exact desktop snapshot the
             // user acted on. The host can then reject a stale target instead of
             // applying a gesture to a replacement window/workspace.
             val scoped = when {
-                action.revisionToken != null -> action
-                action.type in ADDRESS_CHECKED_ACTIONS -> action
-                else -> action.scopedTo(before ?: return@action)
+                resolvedAction.revisionToken != null -> resolvedAction
+                resolvedAction.type in ADDRESS_CHECKED_ACTIONS -> resolvedAction
+                else -> resolvedAction.scopedTo(before ?: return@action)
             }
             val request = scoped.copy(actionId = action.actionId ?: "ui-action-$sequence")
             reduce {
@@ -306,7 +313,7 @@ internal class SessionCompanionController(
                             companionFeedback = if (sequence ==
                                 actionSequence
                             ) {
-                                CompanionActionFeedback(uiText(Res.string.msg_sending_2))
+                                CompanionActionFeedback(uiText(Res.string.msg_sending_2), pending = true)
                             } else {
                                 state.companion.companionFeedback
                             },
@@ -372,6 +379,34 @@ internal class SessionCompanionController(
                                 companionLoading = false,
                             ),
                         )
+                    } else {
+                        state
+                    }
+                }
+                dismissFinishedFeedback(sequence, activeEngine, hostId)
+            }
+        }
+    }
+
+    fun dismissActionFeedback() = host.intent {
+        feedbackDismissJob?.cancel()
+        reduce { state.copy(companion = state.companion.copy(companionFeedback = null)) }
+    }
+
+    /** A stale timer must never clear a newer action, another host, or a replacement session. */
+    private fun dismissFinishedFeedback(sequence: Long, owner: ProtocolEngine, hostId: String) {
+        if (sequence != actionSequence) return
+        val feedback = host.container.stateFlow.value.companion.companionFeedback ?: return
+        feedbackDismissJob?.cancel()
+        feedbackDismissJob = runtime.scope.launch {
+            delay(if (feedback.failed || feedback.undo != null) 8_000L else 4_000L)
+            host.intent {
+                if (runtime.closed || sequence != actionSequence || runtime.engine !== owner || state.connection.hostId != hostId) {
+                    return@intent
+                }
+                reduce {
+                    if (state.companion.companionFeedback === feedback) {
+                        state.copy(companion = state.companion.copy(companionFeedback = null))
                     } else {
                         state
                     }

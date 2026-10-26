@@ -75,7 +75,7 @@ internal fun SessionDeckHeader(
     // A Sunshine-only session is CONNECTED before its video exists;
     // the header must not claim more than the stream knows.
     val substate = if (nativeVideo != null) {
-        nativeVideo.status?.asString()
+        nativeVideo.status(videoStalled)?.asString()
     } else {
         sunshineDeckSubstate(
             videoOnly = videoOnly,

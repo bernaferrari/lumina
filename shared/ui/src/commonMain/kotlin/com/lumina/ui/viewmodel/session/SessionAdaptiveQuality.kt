@@ -49,7 +49,14 @@ internal class SessionAdaptiveQuality(
     /** Selects a quality preset. AUTO adapts to the network; the others freeze the level. */
     fun setPreset(preset: QualityPreset) = host.intent {
         presetSink.value = preset
-        controller?.setPreset(preset)
+        controller?.let { current ->
+            current.setPreset(preset)
+            // A mode change can keep the same quality rung, in which case its
+            // StateFlow emits nothing. Publish the chosen mode explicitly.
+            reduce {
+                state.copy(performance = state.performance.copy(streamQualityLabel = qualityLabel(preset, current.level.value)))
+            }
+        }
     }
 
     fun updateMetrics(metrics: StreamMetrics) {

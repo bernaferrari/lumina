@@ -2,6 +2,7 @@ package com.lumina.ui.components.session
 
 import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.ui.res.Res
+import com.lumina.ui.res.menu_install_app
 import com.lumina.ui.res.session_back_to_the_computer_s_screen
 import com.lumina.ui.res.session_workspace
 import com.lumina.ui.res.sui_display_size
@@ -28,6 +29,7 @@ internal fun resolvedPaletteCopy(snapshot: DesktopCompanionSnapshot): PaletteCop
     windowCounts = snapshot.workspaces.map { it.windows }.filter { it > 0 }.distinct()
         .associateWith { l10n(Res.plurals.sui_palette_window_count, it, it) },
     keyNames = hyprlandKeyNames.mapValues { l10n(it.value) },
+    installItem = l10n(Res.string.menu_install_app),
 )
 
 /** [companionPaletteEntries] with the copy the screen would resolve. */

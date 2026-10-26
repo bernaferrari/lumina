@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
-import androidx.compose.material3.Icon
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -29,13 +28,13 @@ import org.jetbrains.compose.resources.stringResource
 
 /**
  * What floats over the deck regardless of tools: the notification inbox and banners
- * (with the session's status surfaces), the lock screen, and the held-Super badge.
+ * (with the session's status surfaces), the lock screen, and the held-modifier badge.
  */
 @Composable
 internal fun BoxScope.SessionDeckStatusLayer(
     snapshot: DesktopCompanionSnapshot?,
     hostName: String?,
-    superHeld: Boolean,
+    heldModifiers: Set<RemoteModifier>,
     notificationsOpen: Boolean,
     notificationBanners: Boolean,
     onNotificationBannersChange: (Boolean) -> Unit,
@@ -50,7 +49,6 @@ internal fun BoxScope.SessionDeckStatusLayer(
 ) {
     val l10nThisComputer = stringResource(Res.string.session_this_computer)
     val scheme = MaterialTheme.colorScheme
-    val accent = scheme.primary
     val bg = scheme.background
     val density = LocalDensity.current
     Column(
@@ -92,30 +90,11 @@ internal fun BoxScope.SessionDeckStatusLayer(
         }
     }
     androidx.compose.animation.AnimatedVisibility(
-        visible = superHeld && snapshot?.supported == true,
+        visible = heldModifiers.isNotEmpty() && literalGate.enabled && !watchOnly,
         enter = androidx.compose.animation.fadeIn(),
         exit = androidx.compose.animation.fadeOut(),
         modifier = Modifier.align(Alignment.TopCenter).padding(top = 64.dp).zIndex(2f),
     ) {
-        Row(
-            Modifier.background(
-                accent,
-                androidx.compose.foundation.shape.RoundedCornerShape(3.dp),
-            ).padding(horizontal = 10.dp, vertical = 5.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                com.lumina.ui.components.home.OmarchyHomeIcons.Command,
-                null,
-                Modifier.size(13.dp),
-                tint = scheme.onPrimary,
-            )
-            Text(
-                stringResource(Res.string.ui_super_f6889f),
-                style = MaterialTheme.typography.labelMedium,
-                color = scheme.onPrimary,
-            )
-        }
+        RemoteModifierBadge(heldModifiers)
     }
 }

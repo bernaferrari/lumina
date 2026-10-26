@@ -5,6 +5,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -191,22 +192,30 @@ internal fun PickerWindowRow(
     val grabbed = lifted && controller.keyboard
     val interaction = remember { MutableInteractionSource() }
     val hovering by interaction.collectIsHoveredAsState()
+    val pressed by interaction.collectIsPressedAsState()
+    var rowFocused by remember(window.address) { mutableStateOf(false) }
+    var optionsFocused by remember(window.address) { mutableStateOf(false) }
     DisposableEffect(hovering) {
         if (hovering) controller.hovered = window.address
         onDispose { if (controller.hovered == window.address) controller.hovered = null }
     }
     val mapHover = controller.hovered == window.address && !hovering
     val activeWorkspace = snapshot.workspaces.firstOrNull { it.active }?.id
+    val itemActive = enabled && (hovering || rowFocused || optionsFocused)
     val background = when {
-        grabbed -> colors.primary.copy(alpha = .16f)
+        grabbed || (enabled && pressed) -> colors.primary.copy(alpha = .16f)
+        window.focused && itemActive -> colors.primary.copy(alpha = .20f)
         window.focused -> colors.primary.copy(alpha = .14f)
         moveTarget -> colors.primary.copy(alpha = .06f)
-        mapHover -> colors.onSurface.copy(alpha = .06f)
+        itemActive || mapHover -> colors.onSurface.copy(alpha = .06f)
         else -> colors.surface
     }
     Row(
         modifier.fillMaxWidth()
             .alpha(if (lifted && controller.dragging) 0.4f else 1f)
+            // The row owns hover/focus treatment. Its app glyph is decorative,
+            // while More keeps its own independently reachable button.
+            .hoverable(interaction, enabled = enabled)
             .background(background)
             .drawBehind {
                 val line = if (moveTarget) colors.primary else colors.outlineVariant
@@ -235,17 +244,17 @@ internal fun PickerWindowRow(
                     drawLine(colors.primary, Offset(0f, y), Offset(size.width, y), 3.dp.toPx())
                 }
             }
-            .then(if (highlighted || grabbed) Modifier.border(1.dp, colors.primary) else Modifier),
+            .then(if (highlighted || grabbed || rowFocused || optionsFocused) Modifier.border(1.dp, colors.primary) else Modifier),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
             Modifier.weight(1f).heightIn(min = if (compact) 60.dp else 65.dp)
                 .onFocusChanged {
+                    rowFocused = it.isFocused
                     if (it.isFocused) onFocus()
                     onFocusChanged(it.isFocused)
                 }
                 .onPreviewKeyEvent(onKey)
-                .hoverable(interaction)
                 .windowDragSource(
                     controller,
                     window.address,
@@ -255,7 +264,13 @@ internal fun PickerWindowRow(
                     onDrop = onCommit,
                     onCancel = {},
                 )
-                .clickable(enabled = enabled, role = Role.Button, onClick = onSelect).padding(horizontal = 9.dp, vertical = 6.dp)
+                .clickable(
+                    interactionSource = interaction,
+                    indication = null,
+                    enabled = enabled,
+                    role = Role.Button,
+                    onClick = onSelect,
+                ).padding(horizontal = 9.dp, vertical = 6.dp)
                 .semantics {
                     contentDescription = l10nOpen.fill(title, window.app)
                     selected = window.focused
@@ -292,13 +307,11 @@ internal fun PickerWindowRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Surface(
-                color = colors.primary.copy(alpha = .07f),
-                shape = RoundedCornerShape(4.dp),
-                border = BorderStroke(1.dp, colors.primary.copy(alpha = if (mapHover || grabbed) .6f else .20f)),
+            Box(
                 modifier = Modifier.size(if (compact) 28.dp else 33.dp),
+                contentAlignment = Alignment.Center,
             ) {
-                Box(contentAlignment = Alignment.Center) { WindowAppGlyph(window, if (compact) 18.dp else 20.dp, colors.primary) }
+                WindowAppGlyph(window, if (compact) 18.dp else 20.dp, colors.primary)
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
@@ -331,9 +344,11 @@ internal fun PickerWindowRow(
             }
         }
         Box {
-            IconButton(onClick = {
-                options = true
-            }, enabled = enabled) { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.More, l10nOptionsFor.fill(title)) }
+            IconButton(
+                onClick = { options = true },
+                enabled = enabled,
+                modifier = Modifier.onFocusChanged { optionsFocused = it.isFocused },
+            ) { Icon(com.lumina.ui.components.home.OmarchyHomeIcons.More, l10nOptionsFor.fill(title)) }
             OmarchyDropdownMenu(options, { options = false }) {
                 OmarchyDropdownMenuItem(text = { Text(stringResource(Res.string.ui_open_window_14fc93)) }, onClick = {
                     options = false
