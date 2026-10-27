@@ -38,6 +38,7 @@ import com.lumina.ui.components.home.FloatingAddComputerButton
 import com.lumina.ui.components.home.HomeAddPlacement
 import com.lumina.ui.components.home.LuminaHomeBar
 import com.lumina.ui.components.home.OmarchyHome
+import com.lumina.ui.components.home.ComputerDetailsPane
 import com.lumina.ui.components.home.RdpMachineRow
 import com.lumina.ui.components.home.VncMachineRow
 import com.lumina.ui.components.home.computerGroupRow
@@ -177,6 +178,7 @@ fun HomeScreen(
     var showAndroidShareOnboarding by rememberSaveable { mutableStateOf(false) }
     val addFlow = com.lumina.ui.components.home.rememberAddComputerFlowState()
     var showComputerSearch by rememberSaveable { mutableStateOf(false) }
+    var selectedHostId by rememberSaveable { mutableStateOf<String?>(null) }
     var searchSeed by rememberSaveable { mutableStateOf("") }
     // Edited and pending entities are kept as ids and re-resolved from state, so the
     // dialogs survive recomposition without saving the objects themselves.
@@ -436,118 +438,154 @@ fun HomeScreen(
                         modifier = Modifier.fillMaxSize().padding(padding),
                         contentAlignment = Alignment.TopCenter,
                     ) {
-                        OmarchyHome(
-                            onEnterId = { openAddComputer(address = true) },
-                            discovering = state.isDiscovering,
-                            loading = !state.hostsLoaded || !state.machinesLoaded,
-                            // The user's own order (hosts, then saved hosts by last seen):
-                            // availability flaps change a row's status, never its position.
-                            hosts = computers,
-                            reachability = hostReachability,
-                            transportOverrides = state.transportOverrides,
-                            defaultTransport = state.settings.transportPreference,
-                            onAdd = { openAddComputer() },
-                            // iOS 26 keeps Add in the system toolbar; Android phones float it.
-                            addPlacement = when {
-                                native != null -> HomeAddPlacement.Toolbar
-                                floatingAdd -> HomeAddPlacement.Floating
-                                else -> HomeAddPlacement.Heading
-                            },
-                            onSearch = if (hasSearchableComputers) ({ showComputerSearch = true }) else null,
-                            onConnect = { host -> connectFromHome(host) },
-                            onOpenCompanion = { host -> connectFromHome(host, companionMode = true) },
-                            onSetTransport = { host, preference -> viewModel.setSavedHostTransport(host.id, preference) },
-                            onRename = { host ->
-                                renameHostId = host.id
-                                renameHostName = com.lumina.ui.text.computerDisplayName(host.displayName)
-                            },
-                            onRemove = { pendingDeleteHostId = it.id },
-                            otherComputers = { offset, count ->
-                                // Machine rows continue the computer group as their own
-                                // keyed items, one per machine, in the saved order.
-                                items(state.vncMachines.size, key = { "vnc-${state.vncMachines[it].id}" }) { index ->
-                                    val machine = state.vncMachines[index]
-                                    // Per-row handlers are remembered so the rows stay
-                                    // skippable when an unrelated recomposition recreates
-                                    // this slot's lambdas.
-                                    // Handlers typed () -> Unit: the viewmodel calls
-                                    // return Job, and only the expected type coerces
-                                    // the lambda body (a bare remember{} would infer
-                                    // () -> Job, which is not a () -> Unit).
-                                    val onConnectVnc: () -> Unit =
-                                        remember(machine) { { viewModel.connectToVncMachine(machine) } }
-                                    val onWakeVnc: (() -> Unit)? =
-                                        remember(machine) { machine.wakeMacAddress?.let { { viewModel.wakeVncMachine(machine) } } }
-                                    val onEditVnc = remember(machine.id) { { addFlow.editingVncId = machine.id } }
-                                    val onRemoveVnc = remember(machine.id) { { pendingDeleteVncId = machine.id } }
-                                    Box(
-                                        Modifier.fillMaxWidth()
-                                            .computerGroupRow(computerGroupRowPosition(offset + index, count)),
-                                    ) {
-                                        VncMachineRow(
-                                            machine = machine,
-                                            onConnect = onConnectVnc,
-                                            onWake = onWakeVnc,
-                                            onEdit = onEditVnc,
-                                            onRemove = onRemoveVnc,
-                                            desktopLayout = desktopLayout,
-                                        )
-                                    }
-                                }
-                                items(state.rdpMachines.size, key = { "rdp-${state.rdpMachines[it].id}" }) { index ->
-                                    val machine = state.rdpMachines[index]
-                                    val onConnectRdp: () -> Unit =
-                                        remember(machine) { { viewModel.connectToRdpMachine(machine) } }
-                                    val onWakeRdp: (() -> Unit)? =
-                                        remember(machine) { machine.wakeMacAddress?.let { { viewModel.wakeRdpMachine(machine) } } }
-                                    val onEditRdp = remember(machine.id) { { addFlow.editingRdpId = machine.id } }
-                                    val onRemoveRdp = remember(machine.id) { { pendingDeleteRdpId = machine.id } }
-                                    Box(
-                                        Modifier.fillMaxWidth()
-                                            .computerGroupRow(computerGroupRowPosition(offset + state.vncMachines.size + index, count)),
-                                    ) {
-                                        RdpMachineRow(
-                                            machine = machine,
-                                            onConnect = onConnectRdp,
-                                            onWake = onWakeRdp,
-                                            onEdit = onEditRdp,
-                                            onRemove = onRemoveRdp,
-                                            desktopLayout = desktopLayout,
-                                        )
-                                    }
-                                }
-                            },
-                            otherComputerCount = state.vncMachines.size + state.rdpMachines.size,
-                            footer = {
-                                if (state.isAutoConnecting) {
-                                    item(key = "auto-connecting") {
-                                        Row(
-                                            Modifier.padding(top = 20.dp, start = 4.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        // Tablets: the list beside the selected computer's details, so a wide
+                        // screen shows how each computer is reached and when it was last used.
+                        val twoPane = desktopLayout && com.lumina.ui.platform.prefersOnScreenKeyboard && native == null && computers.isNotEmpty()
+                        val selected = if (twoPane) {
+                            computers.firstOrNull { it.id == selectedHostId }
+                                ?: computers.firstOrNull { it.id == state.settings.lastConnectedHostId }
+                                ?: computers.first()
+                        } else {
+                            null
+                        }
+                        Row(
+                            Modifier.fillMaxSize().padding(horizontal = if (twoPane) 24.dp else 0.dp),
+                            horizontalArrangement = Arrangement.spacedBy(32.dp, Alignment.CenterHorizontally),
+                        ) {
+                            OmarchyHome(
+                                onEnterId = { openAddComputer(address = true) },
+                                discovering = state.isDiscovering,
+                                loading = !state.hostsLoaded || !state.machinesLoaded,
+                                // The user's own order (hosts, then saved hosts by last seen):
+                                // availability flaps change a row's status, never its position.
+                                hosts = computers,
+                                reachability = hostReachability,
+                                transportOverrides = state.transportOverrides,
+                                defaultTransport = state.settings.transportPreference,
+                                onAdd = { openAddComputer() },
+                                // iOS 26 keeps Add in the system toolbar; Android phones float it.
+                                addPlacement = when {
+                                    native != null -> HomeAddPlacement.Toolbar
+                                    floatingAdd -> HomeAddPlacement.Floating
+                                    else -> HomeAddPlacement.Heading
+                                },
+                                onSearch = if (hasSearchableComputers) ({ showComputerSearch = true }) else null,
+                                onConnect = { host -> connectFromHome(host) },
+                                onOpenCompanion = { host -> connectFromHome(host, companionMode = true) },
+                                onSetTransport = { host, preference -> viewModel.setSavedHostTransport(host.id, preference) },
+                                onRename = { host ->
+                                    renameHostId = host.id
+                                    renameHostName = com.lumina.ui.text.computerDisplayName(host.displayName)
+                                },
+                                onRemove = { pendingDeleteHostId = it.id },
+                                otherComputers = { offset, count ->
+                                    // Machine rows continue the computer group as their own
+                                    // keyed items, one per machine, in the saved order.
+                                    items(state.vncMachines.size, key = { "vnc-${state.vncMachines[it].id}" }) { index ->
+                                        val machine = state.vncMachines[index]
+                                        // Per-row handlers are remembered so the rows stay
+                                        // skippable when an unrelated recomposition recreates
+                                        // this slot's lambdas.
+                                        // Handlers typed () -> Unit: the viewmodel calls
+                                        // return Job, and only the expected type coerces
+                                        // the lambda body (a bare remember{} would infer
+                                        // () -> Job, which is not a () -> Unit).
+                                        val onConnectVnc: () -> Unit =
+                                            remember(machine) { { viewModel.connectToVncMachine(machine) } }
+                                        val onWakeVnc: (() -> Unit)? =
+                                            remember(machine) { machine.wakeMacAddress?.let { { viewModel.wakeVncMachine(machine) } } }
+                                        val onEditVnc = remember(machine.id) { { addFlow.editingVncId = machine.id } }
+                                        val onRemoveVnc = remember(machine.id) { { pendingDeleteVncId = machine.id } }
+                                        Box(
+                                            Modifier.fillMaxWidth()
+                                                .computerGroupRow(computerGroupRowPosition(offset + index, count)),
                                         ) {
-                                            LuminaLoadingIndicator(size = 20.dp)
-                                            Text(
-                                                state.statusMessage.asString(),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            VncMachineRow(
+                                                machine = machine,
+                                                onConnect = onConnectVnc,
+                                                onWake = onWakeVnc,
+                                                onEdit = onEditVnc,
+                                                onRemove = onRemoveVnc,
+                                                desktopLayout = desktopLayout,
                                             )
                                         }
                                     }
-                                }
-                                if (recordings.isNotEmpty()) {
-                                    item(key = "recordings") {
-                                        RecordingsHomeEntry(
-                                            recordings = recordings,
-                                            onOpen = { showRecordings = true },
-                                            modifier = Modifier.padding(top = 16.dp),
-                                        )
+                                    items(state.rdpMachines.size, key = { "rdp-${state.rdpMachines[it].id}" }) { index ->
+                                        val machine = state.rdpMachines[index]
+                                        val onConnectRdp: () -> Unit =
+                                            remember(machine) { { viewModel.connectToRdpMachine(machine) } }
+                                        val onWakeRdp: (() -> Unit)? =
+                                            remember(machine) { machine.wakeMacAddress?.let { { viewModel.wakeRdpMachine(machine) } } }
+                                        val onEditRdp = remember(machine.id) { { addFlow.editingRdpId = machine.id } }
+                                        val onRemoveRdp = remember(machine.id) { { pendingDeleteRdpId = machine.id } }
+                                        Box(
+                                            Modifier.fillMaxWidth()
+                                                .computerGroupRow(computerGroupRowPosition(offset + state.vncMachines.size + index, count)),
+                                        ) {
+                                            RdpMachineRow(
+                                                machine = machine,
+                                                onConnect = onConnectRdp,
+                                                onWake = onWakeRdp,
+                                                onEdit = onEditRdp,
+                                                onRemove = onRemoveRdp,
+                                                desktopLayout = desktopLayout,
+                                            )
+                                        }
                                     }
-                                }
-                            },
-                            desktopLayout = desktopLayout,
-                            modifier = Modifier.widthIn(max = if (desktopLayout) 880.dp else 640.dp),
-                        )
+                                },
+                                otherComputerCount = state.vncMachines.size + state.rdpMachines.size,
+                                footer = {
+                                    if (state.isAutoConnecting) {
+                                        item(key = "auto-connecting") {
+                                            Row(
+                                                Modifier.padding(top = 20.dp, start = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                            ) {
+                                                LuminaLoadingIndicator(size = 20.dp)
+                                                Text(
+                                                    state.statusMessage.asString(),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (recordings.isNotEmpty()) {
+                                        item(key = "recordings") {
+                                            RecordingsHomeEntry(
+                                                recordings = recordings,
+                                                onOpen = { showRecordings = true },
+                                                modifier = Modifier.padding(top = 16.dp),
+                                            )
+                                        }
+                                    }
+                                },
+                                desktopLayout = desktopLayout,
+                                onSelect = if (twoPane) ({ host -> selectedHostId = host.id }) else null,
+                                selectedHostId = selected?.id,
+                                modifier = if (twoPane) {
+                                    Modifier.weight(1f).widthIn(max = 600.dp)
+                                } else {
+                                    Modifier.widthIn(max = if (desktopLayout) 880.dp else 640.dp)
+                                },
+                            )
+                            if (selected != null) {
+                                ComputerDetailsPane(
+                                    host = selected,
+                                    status = hostReachability[selected.id],
+                                    lastConnectedAt = state.settings.lastConnectedAt,
+                                    recent = computers.filter { it.id in state.settings.lastConnectedAt }
+                                        .sortedByDescending { state.settings.lastConnectedAt[it.id] }
+                                        .take(4),
+                                    transport = state.transportOverrides[selected.id] ?: state.settings.transportPreference,
+                                    onConnect = { connectFromHome(selected) },
+                                    onOpenCompanion = { connectFromHome(selected, companionMode = true) },
+                                    onSelect = { host -> selectedHostId = host.id },
+                                    modifier = Modifier.weight(1f).widthIn(max = 600.dp),
+                                )
+                            }
+                        }
                     }
                 }
             }

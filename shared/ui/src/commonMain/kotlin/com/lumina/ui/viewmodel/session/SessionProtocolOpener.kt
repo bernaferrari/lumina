@@ -192,6 +192,8 @@ internal class SessionProtocolOpener(
                             config.viewer.copy(
                                 lastConnectedHostId = hostId,
                                 lastConnectedHostName = config.viewer.lastConnectedHostName ?: hostId,
+                                lastConnectedAt = config.viewer.lastConnectedAt +
+                                    (hostId to kotlin.time.Clock.System.now().toEpochMilliseconds()),
                             ),
                         )
                     }

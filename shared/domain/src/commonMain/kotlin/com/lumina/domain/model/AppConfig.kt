@@ -63,6 +63,8 @@ data class ViewerSettings(
     /** Most recently opened remote host (used for auto-connect). */
     val lastConnectedHostId: String? = null,
     val lastConnectedHostName: String? = null,
+    /** When each computer last connected (epoch ms), for Home's details and recent list. */
+    val lastConnectedAt: Map<String, Long> = emptyMap(),
     /** Password for the pending relay device connection (9-digit ID flow). */
     val relayConnectPassword: String? = null,
     /**

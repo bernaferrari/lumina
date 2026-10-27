@@ -65,21 +65,30 @@ internal fun ComputerConnectionRow(
     editLabel: String = stringResource(Res.string.ux_edit_connection),
     icon: ImageVector = OmarchyHomeIcons.Computer,
     extraActions: @Composable (dismiss: () -> Unit) -> Unit = {},
+    /** Two-pane Home: the row whose details show beside the list. Its click then selects. */
+    selected: Boolean = false,
+    clickLabel: String = stringResource(Res.string.connect),
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     var rowFocused by remember { mutableStateOf(false) }
     val rowInteraction = remember { MutableInteractionSource() }
     val rowHovered by rowInteraction.collectIsHoveredAsState()
-    val active = rowHovered || rowFocused || menuOpen
+    val active = rowHovered || rowFocused || menuOpen || selected
     val intentAlpha by animateFloatAsState(if (desktopLayout && active) 1f else 0f)
     val colors = MaterialTheme.colorScheme
     Box(
         modifier.fillMaxWidth()
-            .background(if (active) colors.onSurface.copy(alpha = 0.045f) else Color.Transparent)
+            .background(
+                when {
+                    selected -> colors.primary.copy(alpha = 0.10f)
+                    active -> colors.onSurface.copy(alpha = 0.045f)
+                    else -> Color.Transparent
+                },
+            )
             .heightIn(min = if (desktopLayout) 72.dp else 68.dp)
             .onFocusChanged { rowFocused = it.isFocused }
             .hoverable(rowInteraction)
-            .clickable(role = Role.Button, onClickLabel = stringResource(Res.string.connect), onClick = onConnect)
+            .clickable(role = Role.Button, onClickLabel = clickLabel, onClick = onConnect)
             .padding(start = if (desktopLayout) 20.dp else 16.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
         contentAlignment = Alignment.CenterStart,
     ) {

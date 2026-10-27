@@ -77,6 +77,8 @@ data class HomeSettingsState(
     val onDisconnectAction: HostPowerAction = HostPowerAction.NONE,
     val trustedHosts: List<String> = emptyList(),
     val lastConnectedHostId: String? = null,
+    /** When each computer last connected (epoch ms). */
+    val lastConnectedAt: Map<String, Long> = emptyMap(),
     val menuBarIconEnabled: Boolean = true,
     val hideDockWhenBackgrounded: Boolean = false,
     val turnUrl: String = "",
@@ -193,6 +195,7 @@ internal fun LuminaConfig.toHomeSettingsState(): HomeSettingsState {
         onDisconnectAction = security.onDisconnectAction,
         trustedHosts = security.trustedHosts,
         lastConnectedHostId = viewer.lastConnectedHostId,
+        lastConnectedAt = viewer.lastConnectedAt,
         menuBarIconEnabled = app.menuBarIconEnabled,
         hideDockWhenBackgrounded = app.hideDockWhenBackgrounded,
         turnUrl = connectivity.turnUrl.orEmpty(),

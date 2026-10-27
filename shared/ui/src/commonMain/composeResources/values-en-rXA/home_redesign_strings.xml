@@ -50,4 +50,13 @@
     <string name="add_setup_terminal_hide">[Ĥîđé ţéŕɱîñåļ šéţûþ öñé ţŵö]</string>
     <string name="add_id_hint">[Å Ļûɱîñå ÎĐ. Éñţéŕ ţĥé þåššŵöŕđ šĥöŵñ ûñđéŕ îţ. öñé ţŵö ţĥŕéé ƒöûŕ]</string>
     <string name="add_id_needs_server">[Ļûɱîñå ÎĐš ñééđ å çöññéçţîöñ šéŕṽéŕ. Åđđ öñé îñ Šéţţîñĝš › Çöññéçţîöñš. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé]</string>
+    <string name="home_details_show">[Šĥöŵ đéţåîļš öñé]</string>
+    <string name="home_details_controls">[Đéšķţöþ çöñţŕöļš öñé ţŵö]</string>
+    <string name="home_details_controls_hint">[Ŵöŕķšþåçéš, ŵîñđöŵš åñđ ţĥé Öɱåŕçĥý ɱéñû, éṽéñ ŵîţĥ ţĥé ṽîđéö öƒƒ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé]</string>
+    <string name="home_details_address">[Åđđŕéšš öñé]</string>
+    <string name="home_details_reached">[Ŕéåçĥéđ ƀý öñé]</string>
+    <string name="home_details_security_code">[Šéçûŕîţý çöđé öñé ţŵö]</string>
+    <string name="home_details_last_connected">[Ļåšţ çöññéçţéđ öñé ţŵö]</string>
+    <string name="home_details_never">[Ñöţ ýéţ öñé]</string>
+    <string name="home_details_recent">[Ŕéçéñţ öñé]</string>
 </resources>

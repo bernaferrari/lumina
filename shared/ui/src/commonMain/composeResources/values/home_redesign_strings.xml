@@ -49,4 +49,13 @@
     <string name="add_setup_terminal_hide">Hide terminal setup</string>
     <string name="add_id_hint">A Lumina ID. Enter the password shown under it.</string>
     <string name="add_id_needs_server">Lumina IDs need a connection server. Add one in Settings › Connections.</string>
+    <string name="home_details_show">Show details</string>
+    <string name="home_details_controls">Desktop controls</string>
+    <string name="home_details_controls_hint">Workspaces, windows and the Omarchy menu, even with the video off.</string>
+    <string name="home_details_address">Address</string>
+    <string name="home_details_reached">Reached by</string>
+    <string name="home_details_security_code">Security code</string>
+    <string name="home_details_last_connected">Last connected</string>
+    <string name="home_details_never">Not yet</string>
+    <string name="home_details_recent">Recent</string>
 </resources>

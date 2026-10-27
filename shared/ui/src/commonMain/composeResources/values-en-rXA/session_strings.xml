@@ -164,7 +164,7 @@
     <string name="session_session_ended">[Šéššîöñ éñđéđ öñé ţŵö]</string>
     <string name="session_return_to_your_computers_to_connect">[Ŕéţûŕñ ţö ýöûŕ çöɱþûţéŕš ţö çöññéçţ åĝåîñ. öñé ţŵö ţĥŕéé]</string>
     <string name="session_your_desktop_will_appear_here_when">[Ýöûŕ đéšķţöþ ŵîļļ åþþéåŕ ĥéŕé ŵĥéñ îţ’š ŕéåđý. öñé ţŵö ţĥŕéé ƒöûŕ]</string>
-    <string name="session_exit_session">[Éхîţ šéššîöñ öñé ţŵö]</string>
+    <string name="session_exit_session">[Éẋîţ šéššîöñ öñé]</string>
     <string name="session_cancel_connection">[Çåñçéļ çöññéçţîöñ öñé ţŵö]</string>
     <string name="session_screen_sharing_unavailable">[Šçŕééñ šĥåŕîñĝ ûñåṽåîļåƀļé öñé ţŵö ţĥŕéé]</string>
     <string name="session_pair_with_this_computer_first">[Þåîŕ ŵîţĥ ţĥîš çöɱþûţéŕ ƒîŕšţ öñé ţŵö ţĥŕéé]</string>
@@ -231,7 +231,7 @@
     <string name="session_readings_paused">[Ŕéåđîñĝš þåûšéđ öñé ţŵö]</string>
     <string name="session_no_recent_measurements">[Ñö ŕéçéñţ ɱéåšûŕéɱéñţš öñé ţŵö]</string>
     <string name="session_last_30_seconds_no_clear_bottleneck">[Ļåšţ 30 šéçöñđš · ñö çļéåŕ ƀöţţļéñéçķ öñé ţŵö ţĥŕéé]</string>
-    <string name="session_fps_and_encoding_time_are_averages">[ƑÞŠ åñđ éñçöđîñĝ ţîɱé åŕé åṽéŕåĝéš; åñ ûñçĥåñĝéđ đéšķţöþ šéñđš ƒéŵéŕ ƒŕåɱéš. Ŕöûñđ-ţŕîþ ɱéåšûŕéš ţĥé ñéţŵöŕķ. Ƒŕåɱé åĝé îš ţĥé ļåţéšţ ṽîđéö-šţåĝé ŕéåđîñĝ åñđ çåñ îñçļûđé çļöçķ đîƒƒéŕéñçéš; îţ îšñ’ţ çļîçķ-ţö-šçŕééñ đéļåý. — ɱéåñš ñö ŕéçéñţ ɱéåšûŕéɱéñţ. Ţĥéšé ŕéåđîñĝš çåññöţ åļŵåýš îđéñţîƒý ţĥé çåûšé öƒ å šļöŵđöŵñ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ šéṽéñ éîĝĥţ ñîñé ţéñ öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ šéṽéñ éîĝĥţ ñîñé ţéñ öñé]</string>
+    <string name="session_fps_and_encoding_time_are_averages">[Ƒŕåɱé ŕåţé ɱéåšûŕéš ṽîđéö ûþđåţéš öṽéŕ ţĥé ļåšţ ţŵö šéçöñđš; åñ ûñçĥåñĝéđ đéšķţöþ šéñđš ƒéŵéŕ ƒŕåɱéš. Éñçöđîñĝ ţîɱé îš åñ åṽéŕåĝé. Ŕöûñđ-ţŕîþ ɱéåšûŕéš ţĥé ñéţŵöŕķ. Ƒŕåɱé åĝé îš ţĥé ļåţéšţ ṽîđéö-šţåĝé ŕéåđîñĝ åñđ çåñ îñçļûđé çļöçķ đîƒƒéŕéñçéš; îţ îšñ’ţ çļîçķ-ţö-šçŕééñ đéļåý. — ɱéåñš ñö ŕéçéñţ ɱéåšûŕéɱéñţ. Ţĥéšé ŕéåđîñĝš çåññöţ åļŵåýš îđéñţîƒý ţĥé çåûšé öƒ å šļöŵđöŵñ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ šéṽéñ éîĝĥţ ñîñé ţéñ öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ šéṽéñ éîĝĥţ ñîñé ţéñ öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé]</string>
     <string name="session_over_the_last_30_seconds">[%1$s öṽéŕ ţĥé ļåšţ 30 šéçöñđš öñé ţŵö]</string>
     <string name="session_recorded_frame_of">[Ŕéçöŕđéđ ƒŕåɱé %1$s öƒ %2$s öñé ţŵö]</string>
     <string name="session_pause">[Þåûšé öñé]</string>

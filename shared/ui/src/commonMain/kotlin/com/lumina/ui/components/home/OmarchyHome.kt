@@ -203,6 +203,9 @@ internal fun OmarchyHome(
     addPlacement: HomeAddPlacement = HomeAddPlacement.Heading,
     /** Saved computers are still being read: an empty list doesn't mean there are none. */
     loading: Boolean = false,
+    /** Two-pane Home: a row click shows that computer's details instead of connecting. */
+    onSelect: ((RemoteHost) -> Unit)? = null,
+    selectedHostId: String? = null,
 ) {
     val isEmpty = hosts.isEmpty() && otherComputerCount == 0
     val gutter = if (desktopLayout) 40.dp else 16.dp
@@ -275,7 +278,8 @@ internal fun OmarchyHome(
                 host = host,
                 status = reachability[host.id],
                 desktopLayout = desktopLayout,
-                onConnect = { onConnect(host) },
+                onConnect = { onSelect?.invoke(host) ?: onConnect(host) },
+                selected = onSelect != null && host.id == selectedHostId,
                 onRename = { onRename(host) },
                 onRemove = { onRemove(host) },
                 onOpenCompanion = onOpenCompanion?.let { open -> { open(host) } },
@@ -305,6 +309,7 @@ private fun LuminaHostRow(
     transport: TransportPreference,
     onSetTransport: ((TransportPreference) -> Unit)?,
     modifier: Modifier = Modifier,
+    selected: Boolean = false,
 ) {
     val l10nSunshine = stringResource(Res.string.home_sunshine)
     val nearby = host.presence.discoverySighting == DiscoverySighting.MDNS
@@ -332,6 +337,7 @@ private fun LuminaHostRow(
         onRemove = onRemove,
         editLabel = stringResource(Res.string.ux_rename),
         icon = host.homeDeviceIcon(),
+        selected = selected,
         extraActions = { dismiss ->
             var choosingRoute by remember { mutableStateOf(false) }
             if (onOpenCompanion != null) {
@@ -522,7 +528,7 @@ private fun EmptyHome(onAdd: () -> Unit, onEnterId: (() -> Unit)? = null) {
 }
 
 @Composable
-private fun homeConnectionPathLabel(host: RemoteHost, available: Boolean = false): String = stringResource(
+internal fun homeConnectionPathLabel(host: RemoteHost, available: Boolean = false): String = stringResource(
     when {
         host.presence.discoverySighting == DiscoverySighting.MDNS -> Res.string.ux_path_nearby
         // Presence, not a route: the device was seen in the tailnet, and Lumina
