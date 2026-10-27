@@ -18,10 +18,20 @@ SKIP_MOBILE=1 ./scripts/build-rust.sh debug
 ```
 
 For Android, `make android` builds the native libraries, bindings and a debug APK
-(`./gradlew :app:android:installDebug` installs it on a connected device). The app refuses to
-connect when its native runtime comes from a different source revision than the Kotlin code, so
-rebuild the libraries (`MOBILE_SCOPE=android ./scripts/build-rust-mobile.sh release`) after
-pulling. For iPhone and iPad, follow the [iOS guide](../app/ios/native/README.md)
+(`./gradlew :app:android:installDebug` installs it on a connected device).
+
+The native runtime (`liblumina_ffi.so`) carries the source revision, version and ABI it was built
+from, and the app refuses to connect when they differ from its Kotlin code. Every Android build
+checks this first (`:app:android:verifyNativeIdentity`) and stops with the revision each bundled
+library came from, so a stale library fails the build instead of the first connection. Rebuild the
+libraries after pulling or committing:
+
+```bash
+MOBILE_SCOPE=android ./scripts/build-rust-mobile.sh release
+```
+
+For UI-only work on an older library, `-Plumina.android.allowStaleNative=true` turns the failure
+into a warning; that build still can't connect to a computer. For iPhone and iPad, follow the [iOS guide](../app/ios/native/README.md)
 (`./scripts/build-ios-app.sh simulator` or `device`). The optional browser viewer runs locally
 with `./scripts/demo-web.sh`. Prerequisites are listed in
 [Contributing](CONTRIBUTING.md#development-environment).
@@ -114,7 +124,8 @@ The Google Play images in `store-listing/` come from the real Android app, conne
 Omarchy computer, on a dedicated emulator. The `storeCapture` build type
 (`app/android/src/storeCapture`) has its own application ID and seeds two fictional saved
 computers; `store-listing/host/` holds the fictional project, notes and web page opened on the
-Omarchy desktop for the shots.
+Omarchy desktop for the shots, and `theme.sh`, which switches the computer to a light theme for
+the "wears your theme" cards and always switches it back.
 
 ```bash
 ./gradlew :app:android:assembleStoreCapture
