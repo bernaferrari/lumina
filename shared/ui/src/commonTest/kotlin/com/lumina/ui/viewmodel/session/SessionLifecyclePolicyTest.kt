@@ -101,7 +101,7 @@ class SessionLifecyclePolicyTest {
         val error = FfiException("authentication failed", code = "AuthFailed")
         val message = classifyConnectionError(error, TransportType.QUIC)
 
-        assertEquals("This device no longer has access. Pair it again from Lumina on the other computer.", message)
+        assertEquals("This computer doesn’t accept this device’s pairing. A new pairing link expires if it isn’t used within 10 minutes. Pair again from Lumina on that computer.", message)
         assertNull(SessionLifecyclePolicy.reconnectReason(error, message))
     }
 

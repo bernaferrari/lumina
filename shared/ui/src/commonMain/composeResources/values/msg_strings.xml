@@ -291,7 +291,7 @@
     <string name="msg_conn_mac_screen_sharing_off">This Mac isn’t accepting Screen Sharing. On the Mac, open System Settings › General › Sharing, turn on Screen Sharing, then try again.</string>
     <string name="msg_conn_vnc_refused">This computer isn’t accepting screen sharing. Turn on its VNC server, then try again.</string>
     <string name="msg_conn_auth_failed">Authentication failed — check your password</string>
-    <string name="msg_conn_pairing_required">This device no longer has access. Pair it again from Lumina on the other computer.</string>
+    <string name="msg_conn_pairing_required">This computer doesn’t accept this device’s pairing. A new pairing link expires if it isn’t used within 10 minutes. Pair again from Lumina on that computer.</string>
     <string name="msg_conn_network_timeout">Network timeout — check your internet connection</string>
     <string name="msg_conn_relay_error">Couldn’t reach the connection server. It may be down; try again in a moment.</string>
     <string name="msg_conn_generic">Couldn’t connect. Check that the other device is online.</string>

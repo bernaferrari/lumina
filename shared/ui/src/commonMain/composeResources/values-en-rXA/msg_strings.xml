@@ -81,11 +81,11 @@
     <string name="msg_that_didn_t_work_try_again">[Ţĥåţ đîđñ’ţ ŵöŕķ. Ţŕý åĝåîñ. öñé ţŵö]</string>
     <string name="msg_your_computer_took_too_long_to">[Ýöûŕ çöɱþûţéŕ ţööķ ţöö ļöñĝ ţö åñšŵéŕ. Ļûɱîñå ķééþš ţŕýîñĝ; çĥéçķ ţĥåţ îţ’š åŵåķé. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ]</string>
     <string name="msg_this_device_isn_t_allowed_to">[Ţĥîš đéṽîçé îšñ’ţ åļļöŵéđ ţö đö ţĥåţ. Ýöû çåñ çĥåñĝé ŵĥåţ îţ ɱåý đö öñ ţĥé çöɱþûţéŕ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ]</string>
-    <string name="msg_desktop_controls_aren_t_available_on">[Đéšķţöþ çöñţŕöļš åŕéñ’ţ åṽåîļåƀļé öñ ţĥîš çöɱþûţéŕ ŕîĝĥţ ñöŵ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé]</string>
+    <string name="msg_desktop_controls_aren_t_available_on">[Çöûļđñ’ţ ŕéåçĥ ţĥé öţĥéŕ çöɱþûţéŕ’š đéšķţöþ çöñţŕöļš. Çĥéçķ îţš đéšķţöþ, ţĥéñ ŕéƒŕéšĥ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ]</string>
     <string name="msg_that_didn_t_work_on_your">[Ţĥåţ đîđñ’ţ ŵöŕķ öñ ýöûŕ çöɱþûţéŕ. Ţŕý åĝåîñ. öñé ţŵö ţĥŕéé]</string>
     <string name="msg_moved_to_workspace">[Ṁöṽéđ ţö ŵöŕķšþåçé %1$s öñé ţŵö]</string>
     <string name="msg_key_sent_to_app">[Ķéý šéñţ ţö åþþ öñé ţŵö]</string>
-    <string name="msg_desktop_accepted_action">[Đéšķţöþ åççéþţéđ åçţîöñ öñé ţŵö]</string>
+    <string name="msg_desktop_accepted_action">[Ŕéǫûéšţ šéñţ öñé]</string>
     <string name="msg_workspace_opened">[Ŵöŕķšþåçé %1$s öþéñéđ öñé ţŵö]</string>
     <string name="msg_switched_to">[Šŵîţçĥéđ ţö %1$s öñé]</string>
     <string name="msg_resized_to">[Ŕéšîžéđ %1$s ţö %2$s×%3$s öñé ţŵö]</string>
@@ -136,7 +136,7 @@
     <string name="msg_connection_cancelled_host_certificate_was_not">[Çöññéçţîöñ çåñçéļļéđ — ĥöšţ çéŕţîƒîçåţé ŵåš ñöţ ţŕûšţéđ. öñé ţŵö ţĥŕéé ƒöûŕ]</string>
     <string name="msg_connection_interrupted_check_your_connection_and">[Çöññéçţîöñ îñţéŕŕûþţéđ. Çĥéçķ ýöûŕ çöññéçţîöñ åñđ ţŕý åĝåîñ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé]</string>
     <string name="msg_connection_interrupted">[Çöññéçţîöñ îñţéŕŕûþţéđ öñé ţŵö]</string>
-    <string name="msg_couldn_t_reconnect_after_tries">[Çöûļđñ’ţ ŕéçöññéçţ åƒţéŕ %1$s ţŕîéš öñé ţŵö ţĥŕéé]</string>
+    <string name="msg_couldn_t_reconnect_after_tries">[Çöûļđñ’ţ çöññéçţ åƒţéŕ %1$s ŕéţŕîéš öñé ţŵö ţĥŕéé]</string>
     <string name="msg_tries_tap_retry">[%1$s ţŕîéš. öñé]</string>
     <string name="msg_session_saved_to">[Šéššîöñ šåṽéđ ţö %1$s öñé ţŵö]</string>
     <string name="msg_session_exported_to">[Šéššîöñ éẋþöŕţéđ ţö %1$s öñé ţŵö]</string>
@@ -194,7 +194,7 @@
     <string name="msg_pasted_to_remote">[Þåšţéđ ţö ŕéɱöţé öñé ţŵö]</string>
     <string name="msg_sent_to_remote">[Šéñţ ţö ŕéɱöţé öñé ţŵö]</string>
     <string name="msg_couldn_t_send_text">[Çöûļđñ’ţ šéñđ ţéẋţ öñé ţŵö]</string>
-    <string name="msg_reconnecting_try_of_in_s">[Ŕéçöññéçţîñĝ (ţŕý %1$s öƒ %2$s) îñ %3$sš… öñé ţŵö ţĥŕéé]</string>
+    <string name="msg_reconnecting_try_of_in_s">[Ţŕýîñĝ åĝåîñ (ŕéţŕý %1$s öƒ %2$s) îñ %3$sš… öñé ţŵö ţĥŕéé]</string>
     <string name="msg_recording_started_video_only">[Ŕéçöŕđîñĝ šţåŕţéđ (ṽîđéö öñļý) öñé ţŵö ţĥŕéé]</string>
     <string name="msg_recording_started">[Ŕéçöŕđîñĝ šţåŕţéđ öñé ţŵö]</string>
     <string name="msg_recording_exported_to">[Ŕéçöŕđîñĝ éẋþöŕţéđ ţö %1$s öñé ţŵö]</string>
@@ -292,7 +292,7 @@
     <string name="msg_conn_mac_screen_sharing_off">[Ţĥîš Ṁåç îšñ’ţ åççéþţîñĝ Šçŕééñ Šĥåŕîñĝ. Öñ ţĥé Ṁåç, öþéñ Šýšţéɱ Šéţţîñĝš › Ĝéñéŕåļ › Šĥåŕîñĝ, ţûŕñ öñ Šçŕééñ Šĥåŕîñĝ, ţĥéñ ţŕý åĝåîñ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ šéṽéñ éîĝĥţ ñîñé]</string>
     <string name="msg_conn_vnc_refused">[Ţĥîš çöɱþûţéŕ îšñ’ţ åççéþţîñĝ šçŕééñ šĥåŕîñĝ. Ţûŕñ öñ îţš ṼÑÇ šéŕṽéŕ, ţĥéñ ţŕý åĝåîñ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ]</string>
     <string name="msg_conn_auth_failed">[Åûţĥéñţîçåţîöñ ƒåîļéđ — çĥéçķ ýöûŕ þåššŵöŕđ öñé ţŵö ţĥŕéé ƒöûŕ]</string>
-    <string name="msg_conn_pairing_required">[Ţĥîš đéṽîçé ñö ļöñĝéŕ ĥåš åççéšš. Þåîŕ îţ åĝåîñ ƒŕöɱ Ļûɱîñå öñ ţĥé öţĥéŕ çöɱþûţéŕ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ]</string>
+    <string name="msg_conn_pairing_required">[Ţĥîš çöɱþûţéŕ đöéšñ’ţ åççéþţ ţĥîš đéṽîçé’š þåîŕîñĝ. Å ñéŵ þåîŕîñĝ ļîñķ éẋþîŕéš îƒ îţ îšñ’ţ ûšéđ ŵîţĥîñ 10 ɱîñûţéš. Þåîŕ åĝåîñ ƒŕöɱ Ļûɱîñå öñ ţĥåţ çöɱþûţéŕ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ šéṽéñ éîĝĥţ ñîñé ţéñ]</string>
     <string name="msg_conn_network_timeout">[Ñéţŵöŕķ ţîɱéöûţ — çĥéçķ ýöûŕ îñţéŕñéţ çöññéçţîöñ öñé ţŵö ţĥŕéé ƒöûŕ]</string>
     <string name="msg_conn_relay_error">[Çöûļđñ’ţ ŕéåçĥ ţĥé çöññéçţîöñ šéŕṽéŕ. Îţ ɱåý ƀé đöŵñ; ţŕý åĝåîñ îñ å ɱöɱéñţ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé]</string>
     <string name="msg_conn_generic">[Çöûļđñ’ţ çöññéçţ. Çĥéçķ ţĥåţ ţĥé öţĥéŕ đéṽîçé îš öñļîñé. öñé ţŵö ţĥŕéé ƒöûŕ]</string>
@@ -309,7 +309,7 @@
     <string name="msg_quality_detail_p3">[%1$s×%2$s · %3$s Ṁƀþš · %4$s ƒþš · Þ3 öñé ţŵö]</string>
     <string name="msg_quality_summary">[%1$s · %2$s öñé]</string>
     <string name="msg_quality_profile_resolution">[%1$s · %2$s×%3$s öñé]</string>
-    <string name="msg_couldn_t_reconnect_after_tries_tap_retry">[Çöûļđñ’ţ ŕéçöññéçţ åƒţéŕ %1$s ţŕîéš. öñé ţŵö ţĥŕéé]</string>
+    <string name="msg_couldn_t_reconnect_after_tries_tap_retry">[Çöûļđñ’ţ çöññéçţ åƒţéŕ %1$s ŕéţŕîéš. öñé ţŵö ţĥŕéé]</string>
     <string name="msg_the_desktop_changed_just_then">[Ţĥé đéšķţöþ çĥåñĝéđ ĵûšţ ţĥéñ. Îţ’š ûþ ţö đåţé ñöŵ, šö ţŕý åĝåîñ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé]</string>
     <string name="msg_xfer_interrupted_file">[%1$s · Îñţéŕŕûþţéđ. Šéļéçţ ţĥé ƒîļé ţö ţŕý åĝåîñ. öñé ţŵö ţĥŕéé]</string>
     <string name="msg_xfer_interrupted_folder">[%1$s · Îñţéŕŕûþţéđ. Šéļéçţ ţĥé ƒöļđéŕ ţö ţŕý åĝåîñ. öñé ţŵö ţĥŕéé ƒöûŕ]</string>
@@ -350,4 +350,8 @@
     <string name="msg_fullscreen_disabled_for">[Ƒûļļšçŕééñ đîšåƀļéđ ƒöŕ %1$s öñé ţŵö ţĥŕéé]</string>
     <string name="msg_screenshot_saved_to_pictures">[Šçŕééñšĥöţ šåṽéđ ţö Þîçţûŕéš/Ļûɱîñå öñé ţŵö ţĥŕéé]</string>
     <string name="msg_input_outcome_uncertain">[Îñþûţ öûţçöɱé îš ûñçéŕţåîñ: %1$s öƒ %2$s éṽéñţš ɱåý ĥåṽé åþþļîéđ (%3$s). Ñöţĥîñĝ ŵåš ŕé-šéñţ åûţöɱåţîçåļļý. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ šéṽéñ]</string>
+    <string name="msg_retry_connection_in_progress">[Ţŕýîñĝ åĝåîñ (ŕéţŕý %1$s öƒ %2$s)… öñé ţŵö]</string>
+    <string name="msg_app_open_requested">[Öþéñ ŕéǫûéšţ šéñţ ƒöŕ %1$s. öñé ţŵö]</string>
+    <string name="msg_app_launch_requested">[Åþþ ļåûñçĥ ŕéǫûéšţéđ. öñé ţŵö]</string>
+    <string name="msg_workspace_switch_failed">[Çöûļđñ’ţ šŵîţçĥ ŵöŕķšþåçéš. Ŕéƒŕéšĥ çöñţŕöļš åñđ ţŕý åĝåîñ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé]</string>
 </resources>

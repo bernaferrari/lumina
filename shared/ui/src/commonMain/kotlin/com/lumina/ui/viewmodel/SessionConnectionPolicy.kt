@@ -76,7 +76,7 @@ internal object ConnectionErrorMessages {
     const val VNC_REFUSED = "This computer isn’t accepting screen sharing. Turn on its VNC server, then try again."
     const val CONNECTION_REFUSED = "Connection refused — is Lumina running on the remote computer?"
     const val AUTH_FAILED = "Authentication failed — check your password"
-    const val PAIRING_REQUIRED = "This device no longer has access. Pair it again from Lumina on the other computer."
+    const val PAIRING_REQUIRED = "This computer doesn’t accept this device’s pairing. A new pairing link expires if it isn’t used within 10 minutes. Pair again from Lumina on that computer."
     const val NETWORK_TIMEOUT = "Network timeout — check your internet connection"
     const val RELAY_ERROR = "Couldn’t reach the connection server. It may be down; try again in a moment."
     const val GENERIC = "Couldn’t connect. Check that the other device is online."
