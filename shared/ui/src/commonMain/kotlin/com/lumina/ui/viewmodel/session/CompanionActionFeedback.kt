@@ -321,7 +321,7 @@ private fun confirmedOperationFeedback(action: DesktopCompanionAction, after: De
     return when (operation.status.lowercase()) {
         "running", "pending", "started" -> CompanionActionFeedback(uiText(Res.string.msg_started, label))
         "completed", "complete", "succeeded", "success", "applied" -> CompanionActionFeedback(uiText(Res.string.msg_completed, label))
-        "failed", "error" -> CompanionActionFeedback(uiText(Res.string.msg_couldn_t_run_on_the_other, label))
+        "failed", "error" -> CompanionActionFeedback(uiText(Res.string.msg_couldn_t_run_on_the_other, label), failed = true)
         else -> null
     }
 }

@@ -277,6 +277,18 @@ class CompanionActionFeedbackTest {
         assertTrue(feedback.failed)
     }
 
+    @Test fun failedNonLaunchOperationsUseErrorFeedback() {
+        for (status in listOf("failed", "error")) {
+            val feedback = companionActionFeedback(
+                DesktopCompanionAction("theme", "nord"),
+                snapshot(),
+                snapshot(operation = DesktopCompanionOperation("Change theme", status)),
+            )
+            assertTrue(feedback.failed, "Failed operations must use the error appearance and dismissal interval")
+            assertFalse(feedback.dismissMenu)
+        }
+    }
+
     @Test fun operationFeedbackRequiresAHostReportedOperationState() {
         assertText(
             Res.string.msg_app_launch_requested,
