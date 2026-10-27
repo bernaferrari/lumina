@@ -385,7 +385,10 @@ internal class CompanionMenuIndex(items: List<DesktopCompanionMenuItem>) {
                             item.description.orEmpty().contains(search, ignoreCase = true) ||
                             breadcrumb(item.parentId).contains(search, ignoreCase = true)
                         )
-            }.sortedBy { companionMenuSearchPriority(it.action) }
+            }.sortedWith(
+                compareBy<DesktopCompanionMenuItem> { companionMenuSearchPriority(it.action) }
+                    .thenBy { !it.label.equals(search, ignoreCase = true) },
+            )
         }
     }
     fun breadcrumb(id: String?): String {

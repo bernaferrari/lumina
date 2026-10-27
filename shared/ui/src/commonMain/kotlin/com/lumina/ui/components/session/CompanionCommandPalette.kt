@@ -251,7 +251,7 @@ internal fun companionPaletteEntries(
 }
 
 /**
- * Entries matching every word of [query], best first: title starts with the query, then a
+ * Entries matching every word of [query], best first: exact title, title starts with the query, then a
  * word in the title starts with it, then anywhere. An empty query lists windows first.
  */
 internal fun filterPalette(entries: List<PaletteEntry>, query: String): List<PaletteEntry> {
@@ -267,10 +267,11 @@ internal fun filterPalette(entries: List<PaletteEntry>, query: String): List<Pal
             compareBy<PaletteEntry> { entry ->
                 val title = entry.title.lowercase()
                 when {
-                    title.startsWith(needle) -> 0
-                    title.split(Regex("[^a-z0-9]+")).any { it.startsWith(words.first()) } -> 1
-                    needle in title -> 2
-                    else -> 3
+                    title == needle -> 0
+                    title.startsWith(needle) -> 1
+                    title.split(Regex("[^a-z0-9]+")).any { it.startsWith(words.first()) } -> 2
+                    needle in title -> 3
+                    else -> 4
                 }
             }.thenBy { companionMenuSearchPriority(it.action) },
         )

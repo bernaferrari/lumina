@@ -33,6 +33,22 @@ import kotlin.test.assertTrue
 /** The Hyprland session: palette search, workspace stepping, and the three-finger swipe. */
 @OptIn(ExperimentalComposeUiApi::class, androidx.compose.ui.InternalComposeUiApi::class)
 class HyprlandSessionTest {
+    @Test fun exactAppNameRanksBeforeLongerNamesRegardlessOfHostOrder() {
+        val bot = DesktopCompanionMenuItem(
+            "bot",
+            label = "Grok Bot",
+            action = DesktopCompanionAction("menu_action", "apps.app.app:491e46a2601055f2b87095310b48e400"),
+        )
+        val terminal = DesktopCompanionMenuItem(
+            "terminal",
+            label = "Grok",
+            action = DesktopCompanionAction("menu_action", "apps.app.agent:grok"),
+        )
+        val entries = paletteEntries(snapshot.copy(windows = emptyList(), menu = listOf(bot, terminal)))
+        assertEquals(terminal.action, filterPalette(entries, " GROK ").first().action)
+        assertEquals(bot.action, filterPalette(entries, "grok bot").first().action)
+    }
+
     @Test fun paletteDistinguishesInstallingFromOpeningTheSameApp() {
         val installer = DesktopCompanionMenuItem(
             "install-grok",

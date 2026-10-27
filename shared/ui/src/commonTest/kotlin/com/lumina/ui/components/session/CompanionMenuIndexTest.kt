@@ -8,6 +8,26 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class CompanionMenuIndexTest {
+    @Test fun exactAppNameRanksBeforeLongerNamesRegardlessOfHostOrder() {
+        val bot = DesktopCompanionMenuItem(
+            "bot",
+            label = "Grok Bot",
+            action = DesktopCompanionAction("menu_action", "apps.app.app:491e46a2601055f2b87095310b48e400"),
+        )
+        val terminal = DesktopCompanionMenuItem(
+            "terminal",
+            label = "Grok",
+            action = DesktopCompanionAction("menu_action", "apps.app.agent:grok"),
+        )
+        assertEquals(listOf(terminal, bot), CompanionMenuIndex(listOf(bot, terminal)).visibleItems(null, " GROK "))
+        val installer = DesktopCompanionMenuItem(
+            "installer",
+            label = "Grok",
+            action = DesktopCompanionAction("menu_action", "install.ai.grok"),
+        )
+        assertEquals(listOf(bot, installer), CompanionMenuIndex(listOf(installer, bot)).visibleItems(null, "grok"))
+    }
+
     @Test fun installedAppIsTheDefaultSearchResultInsteadOfItsInstaller() {
         val install = DesktopCompanionMenuItem("install", label = "Install")
         val apps = DesktopCompanionMenuItem("apps", label = "Apps")
