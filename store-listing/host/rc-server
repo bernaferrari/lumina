@@ -1,0 +1,5 @@
+PS1='\[\e[34m\]~/code/trailhead\[\e[0m\] \[\e[35m\]❯\[\e[0m\] '
+PROMPT_COMMAND=
+cd "$(dirname "${BASH_SOURCE[0]}")/site"
+printf '\e[34m~/code/trailhead/site\e[0m \e[35m❯\e[0m python3 -m http.server 8765\n'
+exec python3 -m http.server 8765 --bind 127.0.0.1

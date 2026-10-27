@@ -1,0 +1,197 @@
+{
+  "galleries": {
+    "phone": [
+      {
+        "file": "phone/phone-01-session.jpg",
+        "feature": "hero",
+        "slide": 0,
+        "width": 1080,
+        "height": 1920,
+        "bytes": 231720,
+        "sources": [
+          "raw/phone/06-keyboard.png"
+        ]
+      },
+      {
+        "file": "phone/phone-02-windows.jpg",
+        "feature": "windows",
+        "slide": 1,
+        "width": 1080,
+        "height": 1920,
+        "bytes": 185537,
+        "sources": [
+          "raw/phone/03-windows.png"
+        ]
+      },
+      {
+        "file": "phone/phone-03-menu.jpg",
+        "feature": "menu",
+        "slide": 2,
+        "width": 1080,
+        "height": 1920,
+        "bytes": 157704,
+        "sources": [
+          "raw/phone/05-menu.png"
+        ]
+      },
+      {
+        "file": "phone/phone-04-keyboard.jpg",
+        "feature": "keyboard",
+        "slide": 3,
+        "width": 1080,
+        "height": 1920,
+        "bytes": 235286,
+        "sources": [
+          "raw/phone/07-editor-keyboard.png"
+        ]
+      },
+      {
+        "file": "phone/phone-05-computers.jpg",
+        "feature": "computers",
+        "slide": 4,
+        "width": 1080,
+        "height": 1920,
+        "bytes": 168377,
+        "sources": [
+          "raw/phone/01-home.png"
+        ]
+      },
+      {
+        "file": "phone/phone-06-pair.jpg",
+        "feature": "pair",
+        "slide": 5,
+        "width": 1080,
+        "height": 1920,
+        "bytes": 202355,
+        "sources": [
+          "raw/phone/08-pair.png"
+        ]
+      }
+    ],
+    "tablet7": [
+      {
+        "file": "tablet7/tablet7-01-session.jpg",
+        "feature": "hero",
+        "slide": 0,
+        "width": 1200,
+        "height": 1920,
+        "bytes": 237753,
+        "sources": [
+          "raw/tablet7/02-session.png"
+        ]
+      },
+      {
+        "file": "tablet7/tablet7-02-hyprland.jpg",
+        "feature": "hyprland",
+        "slide": 1,
+        "width": 1200,
+        "height": 1920,
+        "bytes": 236135,
+        "sources": [
+          "raw/tablet7/03-desktop.png"
+        ]
+      },
+      {
+        "file": "tablet7/tablet7-03-menu.jpg",
+        "feature": "menu",
+        "slide": 2,
+        "width": 1200,
+        "height": 1920,
+        "bytes": 182214,
+        "sources": [
+          "raw/tablet7/05-menu.png"
+        ]
+      },
+      {
+        "file": "tablet7/tablet7-04-keyboard.jpg",
+        "feature": "keyboard",
+        "slide": 3,
+        "width": 1200,
+        "height": 1920,
+        "bytes": 243924,
+        "sources": [
+          "raw/tablet7/06-keyboard.png"
+        ]
+      },
+      {
+        "file": "tablet7/tablet7-05-pair.jpg",
+        "feature": "pair",
+        "slide": 4,
+        "width": 1200,
+        "height": 1920,
+        "bytes": 196972,
+        "sources": [
+          "raw/tablet7/08-pair.png"
+        ]
+      }
+    ],
+    "tablet10": [
+      {
+        "file": "tablet10/tablet10-01-session.jpg",
+        "feature": "hero",
+        "slide": 0,
+        "width": 1920,
+        "height": 1200,
+        "bytes": 223927,
+        "sources": [
+          "raw/tablet10/02-session.png"
+        ]
+      },
+      {
+        "file": "tablet10/tablet10-02-hyprland.jpg",
+        "feature": "hyprland",
+        "slide": 1,
+        "width": 1920,
+        "height": 1200,
+        "bytes": 208854,
+        "sources": [
+          "raw/tablet10/03-desktop.png"
+        ]
+      },
+      {
+        "file": "tablet10/tablet10-03-menu.jpg",
+        "feature": "menu",
+        "slide": 2,
+        "width": 1920,
+        "height": 1200,
+        "bytes": 195757,
+        "sources": [
+          "raw/tablet10/05-menu.png"
+        ]
+      },
+      {
+        "file": "tablet10/tablet10-04-keyboard.jpg",
+        "feature": "keyboard",
+        "slide": 3,
+        "width": 1920,
+        "height": 1200,
+        "bytes": 227217,
+        "sources": [
+          "raw/tablet10/06-keyboard.png"
+        ]
+      },
+      {
+        "file": "tablet10/tablet10-05-computers.jpg",
+        "feature": "computers",
+        "slide": 4,
+        "width": 1920,
+        "height": 1200,
+        "bytes": 173522,
+        "sources": [
+          "raw/tablet10/01-home.png"
+        ]
+      },
+      {
+        "file": "tablet10/tablet10-06-pair.jpg",
+        "feature": "pair",
+        "slide": 5,
+        "width": 1920,
+        "height": 1200,
+        "bytes": 186410,
+        "sources": [
+          "raw/tablet10/08-pair.png"
+        ]
+      }
+    ]
+  }
+}

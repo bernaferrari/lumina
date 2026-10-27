@@ -1,0 +1,9 @@
+{
+  "app": "Lumina",
+  "package": "com.lumina.app",
+  "locales": [
+    "en-US"
+  ],
+  "defaultLocale": "en-US",
+  "supersample": 2
+}

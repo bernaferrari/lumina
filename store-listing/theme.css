@@ -1,0 +1,53 @@
+/* Lumina: a Tokyo Night field under the whole strip, the app's own pixels drifting across it,
+   JetBrains Mono like the app and Omarchy, green for the one phrase that matters (the active
+   workspace's colour), and real screens in slate frames. */
+@font-face{font-family:LuminaMono;src:url(../shared/ui/src/commonMain/composeResources/font/jetbrains_mono_bold.ttf) format('truetype');font-weight:700;font-display:block}
+@font-face{font-family:LuminaMono;src:url(../shared/ui/src/commonMain/composeResources/font/jetbrains_mono_regular.ttf) format('truetype');font-weight:400;font-display:block}
+:root{--field:#16161f;--ink:#e6e9ff;--green:#9ece6a;--muted:#a3abd0;--frame-top:#3a3f5c;--frame-bottom:#232638}
+body,.campaign{background:var(--field);color:var(--ink)}
+body{font-family:LuminaMono,var(--script-font),monospace}
+
+header{left:64px;right:64px;top:118px;text-align:center;z-index:5}
+h1{font-size:92px;line-height:1.08;letter-spacing:-.035em;font-weight:700}
+/* The highlighted phrase: the green of Omarchy's active workspace, with a faint screen glow. */
+h1 em{font-style:normal;color:var(--green);text-shadow:0 0 40px #9ece6a40}
+header p{margin:30px auto 0;font-size:35px;line-height:1.35;font-weight:400;color:var(--muted);max-width:940px;white-space:pre-line;letter-spacing:-.01em}
+
+.brand{position:absolute;z-index:6;left:0;right:0;top:86px;display:flex;justify-content:center;align-items:center;gap:18px;
+  font-size:38px;font-weight:700;letter-spacing:.06em;color:#c8d0ff}
+.brand img{width:64px;height:64px;border-radius:16px;box-shadow:0 10px 28px #05060c99}
+.campaign.first header{top:196px}
+
+/* Frames: slate, lit from above, so light and dark screens sit in the same hand. */
+.device{--bezel:14px;--radius:78px;background:linear-gradient(170deg,var(--frame-top),var(--frame-bottom));
+  box-shadow:inset 0 0 0 2px #ffffff26,inset 0 3px 0 #ffffff1c,0 60px 120px -24px #04050bee,0 0 0 1px #00000060,0 0 160px -40px #6d7cf255}
+
+/* Phone: copy on top, the real screen large below it, running off the bottom edge. */
+.phone .big .primary{left:126px;top:556px;width:828px}
+.phone .first .primary{top:636px}
+
+/* 7-inch portrait: the same system, a little wider. */
+.tablet7 header{top:126px}
+.tablet7 h1{font-size:100px}
+.tablet7 header p{font-size:38px}
+.tablet7 .campaign.first header{top:214px}
+.tablet7 .big .primary{left:150px;top:636px;width:900px}
+.tablet7 .first .primary{top:716px}
+
+/* 10-inch landscape: copy on the left, the whole tablet on the right. */
+.tablet10 header{left:96px;right:auto;top:0;bottom:0;width:620px;text-align:left;display:flex;flex-direction:column;justify-content:center}
+.tablet10 h1{font-size:74px}
+.tablet10 h1 .line{white-space:normal}
+.tablet10 header p{margin:28px 0 0;font-size:31px;max-width:600px;white-space:normal}
+.tablet10 .brand{left:96px;right:auto;top:80px;justify-content:flex-start}
+.tablet10 .campaign.first header{top:0}
+.tablet10 .big .primary{left:736px;top:246px;width:1112px}
+
+/* The whole phone, when the point sits at the bottom of the screen (the security code). */
+.phone .whole .primary{left:250px;top:548px;width:580px}
+.tablet7 .whole .primary{left:250px;top:620px;width:700px}
+
+/* README art: wide and wordless, the same field and frames as the store cards. */
+.readme .hero .left{left:330px;top:300px;width:520px}
+.readme .hero .center{left:930px;top:150px;width:560px;z-index:3}
+.readme .hero .right{left:1570px;top:300px;width:520px}

@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Trailhead — Cedar Ridge</title>
+<style>
+  :root { --bg:#fbfaf6; --fg:#16181d; --muted:#5d636f; --line:#e6e3da; --accent:#2f6f4f; --map:#e9efe6; }
+  * { box-sizing: border-box; margin: 0; }
+  body { font: 17px/1.5 system-ui, sans-serif; background: var(--bg); color: var(--fg); }
+  nav { display: flex; align-items: center; gap: 30px; padding: 22px 48px; color: var(--muted); border-bottom: 1px solid var(--line); }
+  nav .logo { color: var(--fg); font-weight: 700; font-size: 21px; margin-right: auto; display: flex; gap: 10px; align-items: center; }
+  nav .logo i { width: 24px; height: 24px; border-radius: 7px; background: var(--accent); display: block; }
+  nav .btn { color: #fff; background: var(--fg); padding: 8px 18px; border-radius: 999px; }
+  main { display: grid; grid-template-columns: 1.05fr 1fr; gap: 40px; padding: 48px; align-items: start; }
+  small { color: var(--accent); font-weight: 650; letter-spacing: .08em; text-transform: uppercase; font-size: 14px; }
+  h1 { font-size: 58px; line-height: 1.02; letter-spacing: -0.035em; margin: 14px 0 18px; }
+  p { font-size: 19px; color: var(--muted); max-width: 560px; }
+  .cta { display: flex; gap: 12px; margin-top: 26px; }
+  .cta span { padding: 12px 22px; border-radius: 999px; border: 1.5px solid var(--line); }
+  .cta .on { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  .hours { display: grid; grid-template-columns: repeat(8, 1fr); gap: 8px; margin-top: 34px; }
+  .hours div { border: 1px solid var(--line); border-radius: 12px; padding: 10px 8px; text-align: center; font-size: 14px; color: var(--muted); }
+  .hours b { display: block; font-size: 19px; color: var(--fg); }
+  .hours .dry { background: #eaf3ec; border-color: #cfe3d4; } .hours .wet { background: #edf0f7; }
+  .map { position: relative; height: 560px; border-radius: 18px; background: var(--map); border: 1px solid var(--line); overflow: hidden; }
+  .map svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .card { position: absolute; left: 22px; bottom: 22px; width: 280px; background: #fff; border-radius: 14px; padding: 16px 18px; box-shadow: 0 10px 30px -14px #0004; font-size: 15px; }
+  .card h3 { font-size: 19px; } .row { display: flex; justify-content: space-between; color: var(--muted); margin-top: 8px; } .row b { color: var(--fg); }
+</style></head>
+<body>
+<nav><span class="logo"><i></i>Trailhead</span><span>Trails</span><span>Forecasts</span><span>Journal</span><span class="btn">Plan a hike</span></nav>
+<main>
+  <section>
+    <small>Cedar Ridge · 11.4 km loop</small>
+    <h1>Dry until 11,<br>then light rain.</h1>
+    <p>Two stations agree: the best window is 6 to 11 am, with wind under 20 km/h on the ridge. Start early and take the north fork down.</p>
+    <div class="cta"><span class="on">Save this window</span><span>Hourly detail</span></div>
+    <div class="hours">
+      <div class="dry">6:00<b>8°</b>12 km/h</div><div class="dry">7:00<b>9°</b>14 km/h</div><div class="dry">8:00<b>10°</b>15 km/h</div><div class="dry">9:00<b>12°</b>17 km/h</div>
+      <div class="dry">10:00<b>13°</b>19 km/h</div><div class="wet">11:00<b>13°</b>rain</div><div class="wet">12:00<b>12°</b>rain</div><div class="wet">13:00<b>12°</b>rain</div>
+    </div>
+  </section>
+  <div class="map">
+    <svg viewBox="0 0 600 560" preserveAspectRatio="xMidYMid slice">
+      <g fill="none" stroke="#c9d3c4" stroke-width="1.4">
+        <path d="M-20 470 C120 420 220 480 330 430 S520 360 640 390"/><path d="M-20 390 C110 340 240 400 350 350 S540 270 640 300"/>
+        <path d="M-20 310 C130 260 250 330 370 270 S560 180 640 210"/><path d="M-20 230 C140 180 270 250 390 190 S570 100 640 130"/>
+        <path d="M-20 150 C150 100 290 170 410 110 S580 30 640 50"/>
+      </g>
+      <path d="M150 470 C190 400 230 360 300 320 S410 200 470 190 S520 270 480 330 S350 410 270 430 S170 500 150 470" fill="none" stroke="#2f6f4f" stroke-width="6" stroke-linecap="round"/>
+      <circle cx="150" cy="470" r="10" fill="#fff" stroke="#2f6f4f" stroke-width="5"/>
+      <circle cx="470" cy="190" r="7" fill="#2f6f4f"/>
+    </svg>
+    <div class="card"><h3>Cedar Ridge loop</h3><div class="row"><span>Start</span><b>6:00</b></div><div class="row"><span>Wind</span><b>12–19 km/h</b></div><div class="row"><span>Rain</span><b>after 11:00</b></div></div>
+  </div>
+</main>
+</body></html>

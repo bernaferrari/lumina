@@ -1,0 +1,132 @@
+{
+  "phone": [
+    {
+      "feature": "hero",
+      "layout": "big",
+      "raw": "phone/06-keyboard.png",
+      "file": "phone/phone-01-session.jpg"
+    },
+    {
+      "feature": "windows",
+      "layout": "big",
+      "raw": "phone/03-windows.png",
+      "file": "phone/phone-02-windows.jpg"
+    },
+    {
+      "feature": "menu",
+      "layout": "big",
+      "raw": "phone/05-menu.png",
+      "file": "phone/phone-03-menu.jpg"
+    },
+    {
+      "feature": "keyboard",
+      "layout": "big",
+      "raw": "phone/07-editor-keyboard.png",
+      "file": "phone/phone-04-keyboard.jpg"
+    },
+    {
+      "feature": "computers",
+      "layout": "big",
+      "raw": "phone/01-home.png",
+      "file": "phone/phone-05-computers.jpg"
+    },
+    {
+      "feature": "pair",
+      "layout": "whole",
+      "raw": "phone/08-pair.png",
+      "file": "phone/phone-06-pair.jpg"
+    }
+  ],
+  "tablet7": [
+    {
+      "feature": "hero",
+      "layout": "big",
+      "raw": "tablet7/02-session.png",
+      "file": "tablet7/tablet7-01-session.jpg"
+    },
+    {
+      "feature": "hyprland",
+      "layout": "big",
+      "raw": "tablet7/03-desktop.png",
+      "file": "tablet7/tablet7-02-hyprland.jpg"
+    },
+    {
+      "feature": "menu",
+      "layout": "big",
+      "raw": "tablet7/05-menu.png",
+      "file": "tablet7/tablet7-03-menu.jpg"
+    },
+    {
+      "feature": "keyboard",
+      "layout": "big",
+      "raw": "tablet7/06-keyboard.png",
+      "file": "tablet7/tablet7-04-keyboard.jpg"
+    },
+    {
+      "feature": "pair",
+      "layout": "big",
+      "raw": "tablet7/08-pair.png",
+      "file": "tablet7/tablet7-05-pair.jpg"
+    }
+  ],
+  "tablet10": [
+    {
+      "feature": "hero",
+      "layout": "big",
+      "raw": "tablet10/02-session.png",
+      "file": "tablet10/tablet10-01-session.jpg"
+    },
+    {
+      "feature": "hyprland",
+      "layout": "big",
+      "raw": "tablet10/03-desktop.png",
+      "file": "tablet10/tablet10-02-hyprland.jpg"
+    },
+    {
+      "feature": "menu",
+      "layout": "big",
+      "raw": "tablet10/05-menu.png",
+      "file": "tablet10/tablet10-03-menu.jpg"
+    },
+    {
+      "feature": "keyboard",
+      "layout": "big",
+      "raw": "tablet10/06-keyboard.png",
+      "file": "tablet10/tablet10-04-keyboard.jpg"
+    },
+    {
+      "feature": "computers",
+      "layout": "big",
+      "raw": "tablet10/01-home.png",
+      "file": "tablet10/tablet10-05-computers.jpg"
+    },
+    {
+      "feature": "pair",
+      "layout": "big",
+      "raw": "tablet10/08-pair.png",
+      "file": "tablet10/tablet10-06-pair.jpg"
+    }
+  ],
+  "readme": [
+    {
+      "feature": "readme-hero",
+      "layout": "hero",
+      "file": "readme/hero.jpg",
+      "alt": "Lumina on phones connected to an Omarchy desktop: the window list, a live session with Lumina's keyboard, and the Omarchy menu",
+      "devices": [
+        {
+          "raw": "phone/03-windows.png",
+          "role": "left"
+        },
+        {
+          "raw": "phone/06-keyboard.png",
+          "role": "center"
+        },
+        {
+          "raw": "phone/05-menu.png",
+          "role": "right"
+        }
+      ]
+    }
+  ]
+}

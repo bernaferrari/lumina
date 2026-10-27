@@ -1,0 +1,59 @@
+{
+  "hero": {
+    "title": "Omarchy,\n*anywhere.*",
+    "body": "Your Hyprland desktop,\nright on your phone.",
+    "alt": "Lumina connected to an Omarchy desktop: a web page on workspace 2 above Lumina's keyboard"
+  },
+  "windows": {
+    "title": "Every window,\n*within reach.*",
+    "body": "Grouped by workspace,\ndrawn from the real layout.",
+    "alt": "The window list: windows grouped by workspace with a map of each layout"
+  },
+  "hyprland": {
+    "title": "It speaks\n*Hyprland.*",
+    "body": "Workspaces, windows and keybinds,\nnot just pixels.",
+    "alt": "An editor on workspace 1 of the Omarchy desktop, with the workspace switcher"
+  },
+  "menu": {
+    "title": "The Omarchy menu,\n*in your hand.*",
+    "body": "Apps, triggers and settings\nfrom the computer's own menu.",
+    "alt": "The Omarchy menu with Apps, Learn, Trigger, Style, Setup and more"
+  },
+  "keyboard": {
+    "title": "Super keys,\n*on glass.*",
+    "body": "Ctrl, Alt, Esc and arrows,\nstraight to the editor.",
+    "alt": "An editor on the Omarchy desktop above Lumina's keyboard with Ctrl, Super, Alt, Esc, Tab and arrows"
+  },
+  "computers": {
+    "title": "Every computer,\n*one tap away.*",
+    "body": "At home, at work\nor over Tailscale.",
+    "alt": "The computer list with three saved Linux computers"
+  },
+  "pair": {
+    "title": "No account.\n*No cloud.*",
+    "body": "Pair with a QR code and\nverify the computer's identity.",
+    "alt": "Adding a computer from a pairing link, with its security code to verify"
+  },
+  "tablet10/hero": {
+    "title": "Room for\n*every window.*",
+    "body": "The whole desktop, with your windows pinned beside it.",
+    "alt": "Lumina on a tablet: the Omarchy desktop with the window list pinned beside it"
+  },
+  "tablet7/hero": {
+    "title": "Omarchy,\n*anywhere.*",
+    "body": "Your Hyprland desktop,\nright on your tablet."
+  },
+  "tablet7/keyboard": {
+    "body": "Ctrl, Alt, Esc and arrows\nare one tap away.",
+    "alt": "A web page on the Omarchy desktop with Lumina's compact keyboard panel"
+  },
+  "tablet10/keyboard": {
+    "body": "Ctrl, Alt, Esc and arrows\nare one tap away.",
+    "alt": "A web page on the Omarchy desktop with Lumina's compact keyboard panel"
+  },
+  "readme-hero": {
+    "title": "",
+    "body": "",
+    "alt": "Lumina on phones connected to an Omarchy desktop: the window list, a live session with Lumina's keyboard, and the Omarchy menu"
+  }
+}

@@ -1,0 +1,5 @@
+PS1='\[\e[34m\]~/code/trailhead\[\e[0m\] \[\e[35m\]❯\[\e[0m\] '
+PROMPT_COMMAND=
+cd "$(dirname "${BASH_SOURCE[0]}")/trailhead"
+printf '\e[34m~/code/trailhead\e[0m \e[35m❯\e[0m python3 -m unittest -v\n'
+python3 -m unittest -v 2>&1 | sed 's/ (tests\.test_forecast\.ForecastTests\.[a-z_]*)//'
