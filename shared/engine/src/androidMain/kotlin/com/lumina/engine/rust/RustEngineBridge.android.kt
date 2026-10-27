@@ -58,8 +58,7 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
     }
 
     init {
-        System.setProperty("jna.nounpack", "true")
-        System.loadLibrary("lumina_ffi")
+        com.lumina.engine.security.NativeLibrary.ensureLoaded()
         // Register the Rust credential AEAD as the domain's preferred cipher
         // backend the moment the bridge exists; the domain falls back to its
         // built-in AES-GCM until then (and in its own unit tests).

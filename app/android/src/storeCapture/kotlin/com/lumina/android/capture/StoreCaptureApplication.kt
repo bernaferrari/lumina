@@ -45,26 +45,32 @@ class StoreCaptureApplication : Application() {
 
     private suspend fun seed() {
         val koin = GlobalContext.get()
-        // Constructing the native bridge registers the credential cipher the vault seals with.
-        koin.get<com.lumina.engine.rust.RustEngineBridge>()
         val pairing = koin.get<PairingImportCoordinator>()
-        listOf(
+        val ids = listOf(
             Triple("Travel Laptop", "192.168.1.52:4433", "view,input,clipboard,file_transfer"),
             Triple("Homelab", "100.92.14.7:4433", "view,input"),
-        ).forEach { (name, address, scopes) ->
+        ).map { (name, address, scopes) ->
             // A fixed, fictional identity per computer: the SHA-256 a host would put in its QR code.
             val fingerprint = MessageDigest.getInstance("SHA-256").digest("lumina-store-capture:$name".toByteArray())
             val f = Base64.encodeToString(fingerprint, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
             val credential = "capture-${name.lowercase().replace(' ', '-')}"
-            pairing.importPairing("lumina://pair?n=${Uri.encode(name)}&a=$address&f=$f&c=$credential&d=pixel-studio&p=$scopes").getOrThrow()
+            pairing.importPairing("lumina://pair?n=${Uri.encode(name)}&a=$address&f=$f&c=$credential&d=pixel-studio&p=$scopes").getOrThrow().id
         }
+        val now = System.currentTimeMillis()
         koin.get<ConfigRepository>().updateConfig { config ->
             config.copy(
                 app = config.app.copy(onboardingCompleted = true),
-                viewer = config.viewer.copy(liftHintSeen = true),
+                viewer = config.viewer.copy(
+                    liftHintSeen = true,
+                    // A believable history for Home's Recent list: the laptop this morning, the homelab last week.
+                    lastConnectedAt = config.viewer.lastConnectedAt + mapOf(ids[0] to now - 5 * HOUR, ids[1] to now - 6 * DAY),
+                ),
                 // Only the paired computers: nothing else on the capture machine's network shows up.
                 connectivity = config.connectivity.copy(mdnsDiscovery = false),
             )
         }
     }
 }
+
+private const val HOUR = 3_600_000L
+private const val DAY = 24 * HOUR

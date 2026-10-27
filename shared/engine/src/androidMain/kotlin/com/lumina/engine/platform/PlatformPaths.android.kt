@@ -7,6 +7,8 @@ private var appContext: Context? = null
 
 fun initPlatformContext(context: Context) {
     appContext = context.applicationContext
+    // Credential storage seals with the Rust AEAD; make it available before anything saves one.
+    com.lumina.engine.security.installNativeCredentialCipher()
 }
 
 internal fun requirePlatformContext(): Context = checkNotNull(appContext) {
