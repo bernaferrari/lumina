@@ -156,7 +156,7 @@ internal fun windowDropTargetLabel(snapshot: DesktopCompanionSnapshot, target: W
         )
         is WindowDropTarget.Swap -> {
             val other = snapshot.windows.firstOrNull { it.address == target.targetAddress }
-            val name = other?.title?.ifBlank { other.app }?.ifBlank { null }?.let(::verbatim)
+            val name = other?.title?.ifBlank { windowAppName(other.app) }?.ifBlank { null }?.let(::verbatim)
                 ?: uiText(Res.string.sui_arrange_that_window)
             val sentence = when (target.placement) {
                 CompanionWindowReorderPlacement.BEFORE ->

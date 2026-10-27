@@ -526,7 +526,7 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                         Text(focused.app.ifBlank { l10nApplication }, style = MaterialTheme.typography.labelSmall, color = scheme.primary)
                         Text(
                             focused.title.ifBlank {
-                                focused.app
+                                windowAppName(focused.app)
                             },
                             style = MaterialTheme.typography.titleMedium,
                             maxLines = 2,

@@ -172,12 +172,12 @@ internal fun companionPaletteEntries(
             PaletteEntry(
                 key = "window:${window.address}",
                 kind = PaletteKind.Window,
-                title = window.title.ifBlank { window.app },
+                title = window.title.ifBlank { windowAppName(window.app) },
                 detail = workspaceLabel(window.workspaceId, workspace).let { location ->
                     window.app.takeIf { it.isNotBlank() && it != window.title }?.let { copy.valuePair.fill(it, location) } ?: location
                 },
                 action = DesktopCompanionAction("focus_window", window.address),
-                keywords = "${window.app} ${window.workspaceId}",
+                keywords = "${window.app} ${windowAppName(window.app)} ${window.workspaceId}",
             ),
         )
     }

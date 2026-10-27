@@ -154,7 +154,7 @@ internal fun CompanionDesktopPage(
                                         },
                                     ),
                                     modifier = Modifier.size(60.dp).semantics {
-                                        contentDescription = l10nShow.fill(window.app, window.title)
+                                        contentDescription = l10nShow.fill(windowAppName(window.app), window.title)
                                         this.selected = pager.currentPage == page
                                     },
                                 ) {
@@ -216,7 +216,7 @@ private fun WindowStoryStage(
             contentAlignment = Alignment.Center,
         ) {
             if (image != null) {
-                Image(image, l10nPreviewOf.fill(window.app), Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                Image(image, l10nPreviewOf.fill(windowAppName(window.app)), Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
             } else {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -241,7 +241,7 @@ private fun WindowStoryStage(
         }
         Text(
             window.title.ifBlank {
-                window.app
+                windowAppName(window.app)
             },
             style = MaterialTheme.typography.bodyMedium,
             maxLines = 2,

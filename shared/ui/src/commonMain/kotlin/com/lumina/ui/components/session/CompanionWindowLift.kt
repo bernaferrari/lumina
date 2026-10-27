@@ -453,7 +453,7 @@ internal fun WindowLiftOverlay(
                 is LiftTarget.Workspace -> l10nMoveTo.fill(workspaceLabel(snapshot, target.id).asString())
                 is LiftTarget.Resize -> stringResource(Res.string.sui_display_size, target.width, target.height)
                 LiftTarget.Close -> l10nClose
-                null -> source.title.ifBlank { source.app }
+                null -> source.title.ifBlank { windowAppName(source.app) }
             }
             // On Close the pill says it already.
             if (target != LiftTarget.Close) {

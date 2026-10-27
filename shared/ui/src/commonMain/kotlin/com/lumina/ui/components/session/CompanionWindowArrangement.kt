@@ -84,7 +84,7 @@ internal sealed interface CompanionWindowGestureResult {
 
 /** A window's app name for status copy, or the generic "window" when the host reports none. */
 private fun windowName(app: String): UiText =
-    app.takeIf { it.isNotBlank() }?.let(::verbatim) ?: uiText(Res.string.sui_arrange_window_fallback)
+    windowAppName(app).takeIf { it.isNotBlank() }?.let(::verbatim) ?: uiText(Res.string.sui_arrange_window_fallback)
 
 internal fun companionWindowReorderGesture(
     snapshot: DesktopCompanionSnapshot,
@@ -149,7 +149,7 @@ internal fun companionWindowReorderGesture(
                 CompanionWindowReorderPlacement.AFTER -> Res.string.sui_arrange_reorder_committed_after
             },
             windowName(source.app),
-            target.app.takeIf { it.isNotBlank() }?.let(::verbatim) ?: uiText(Res.string.sui_arrange_the_target_window),
+            windowAppName(target.app).takeIf { it.isNotBlank() }?.let(::verbatim) ?: uiText(Res.string.sui_arrange_the_target_window),
         ),
     )
 }

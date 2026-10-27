@@ -704,7 +704,7 @@ internal fun CompanionLiveRemote(
                     keyboardDrafts[keyboardTarget] = record.text
                     onDismissText(keyboardTarget, record.opId)
                 },
-                targetLabel = focused?.let { streamKeyboardTargetLabel(it.title, it.app, null).asString() },
+                targetLabel = focused?.let { streamKeyboardTargetLabel(it.title, windowAppName(it.app), null).asString() },
                 onDismiss = {
                     keyboardPanelState.closeComposer()
                     keyboard = false

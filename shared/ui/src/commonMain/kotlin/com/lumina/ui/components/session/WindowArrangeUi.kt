@@ -386,7 +386,7 @@ private fun MiniMapTile(
             .hoverable(interaction)
             .dragSource(window.address)
             .clickable(enabled = enabled, role = Role.Button, onClick = onFocus)
-            .semantics { contentDescription = l10nTile.fill(window.title.ifBlank { window.app }) },
+            .semantics { contentDescription = l10nTile.fill(window.title.ifBlank { windowAppName(window.app) }) },
         contentAlignment = Alignment.Center,
     ) {
         val glyph = minOf(aw, ah) - 8.dp

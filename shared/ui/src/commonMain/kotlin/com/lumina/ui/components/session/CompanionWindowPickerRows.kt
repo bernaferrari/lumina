@@ -67,7 +67,7 @@ internal fun WorkspaceHeader(
     val name = when (val groupName = group.name) {
         null -> l10nWorkspaceNumber.fill(group.workspaceId)
         group.workspaceId.toString() ->
-            group.windows.map { it.app.ifBlank { it.title } }.filter { it.isNotBlank() }.distinct().joinToString(" · ")
+            group.windows.map { windowAppName(it.app).ifBlank { it.title } }.filter { it.isNotBlank() }.distinct().joinToString(" · ")
                 .ifBlank { l10nEmpty }
         else -> groupName
     }
@@ -187,7 +187,7 @@ internal fun PickerWindowRow(
     )
 
     var options by remember(window.address, snapshot.generation) { mutableStateOf(false) }
-    val title = window.title.ifBlank { window.app.ifBlank { l10nUntitledWindow } }
+    val title = window.title.ifBlank { windowAppName(window.app).ifBlank { l10nUntitledWindow } }
     val lifted = controller.lifted(window.address)
     val grabbed = lifted && controller.keyboard
     val interaction = remember { MutableInteractionSource() }
@@ -272,7 +272,7 @@ internal fun PickerWindowRow(
                     onClick = onSelect,
                 ).padding(horizontal = 9.dp, vertical = 6.dp)
                 .semantics {
-                    contentDescription = l10nOpen.fill(title, window.app)
+                    contentDescription = l10nOpen.fill(title, windowAppName(window.app))
                     selected = window.focused
                     if (pending) stateDescription = l10nWaitingForComputer
                     if (grabbed) stateDescription = l10nLifted
@@ -321,7 +321,7 @@ internal fun PickerWindowRow(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    window.app.ifBlank { l10nWindow }.let { app ->
+                    windowAppName(window.app).ifBlank { l10nWindow }.let { app ->
                         if (window.floating) stringResource(Res.string.sui_window_app_floating, app) else app
                     },
                     style = MaterialTheme.typography.bodySmall.copy(fontSize = if (compact) 10.sp else 11.sp),

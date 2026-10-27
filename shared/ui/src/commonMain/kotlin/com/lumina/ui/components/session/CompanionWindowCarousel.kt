@@ -192,13 +192,13 @@ internal fun CompanionWindowCarousel(
             ) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        focused?.title?.ifBlank { focused.app } ?: l10nChooseAWindow,
+                        focused?.title?.ifBlank { windowAppName(focused.app) } ?: l10nChooseAWindow,
                         style = MaterialTheme.typography.bodyMedium,
                         maxLines = 1,
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     )
                     Text(
-                        focused?.app ?: if (windows.isEmpty()) {
+                        focused?.app?.let(::windowAppName) ?: if (windows.isEmpty()) {
                             l10nNoWindowsInThis
                         } else {
                             pluralStringResource(Res.plurals.sui_palette_window_count, windows.size, windows.size)

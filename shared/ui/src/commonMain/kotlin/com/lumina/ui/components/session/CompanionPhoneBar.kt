@@ -198,14 +198,14 @@ internal fun CompanionPhoneBar(
             ) { _ ->
                 Column {
                     Text(
-                        focused?.title?.ifBlank { focused.app } ?: l10nNoWindow,
+                        focused?.title?.ifBlank { windowAppName(focused.app) } ?: l10nNoWindow,
                         style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium),
                         color = fg,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     val count = snapshot.windows.count { it.workspaceId == active?.id }
-                    val focusedApp = focused?.app?.takeIf { it.isNotBlank() }
+                    val focusedApp = focused?.app?.let(::windowAppName)?.takeIf { it.isNotBlank() }
                     val onThisWorkspace = if (count > 1) {
                         pluralStringResource(Res.plurals.sui_windows_on_this_workspace, count, count)
                     } else {

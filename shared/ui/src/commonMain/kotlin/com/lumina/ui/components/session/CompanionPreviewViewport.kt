@@ -163,7 +163,7 @@ internal fun CompanionPreviewViewport(
             } else if (current && image != null) {
                 Image(
                     image,
-                    l10nStillPreviewOf.fill(focused.app),
+                    l10nStillPreviewOf.fill(windowAppName(focused.app)),
                     contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxSize().pointerInput(expanded, focused.address) {
                         if (expanded) {
