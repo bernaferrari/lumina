@@ -81,6 +81,14 @@ android {
                     else -> null
                 }
         }
+        // Store screenshots (store-listing/capture-emulator.py): the real app with sample saved
+        // computers seeded on first start (src/storeCapture). Its own application ID; never released.
+        create("storeCapture") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".storecapture"
+            versionNameSuffix = "-storecapture"
+            matchingFallbacks += "debug"
+        }
     }
 
     buildFeatures {
@@ -126,6 +134,8 @@ dependencies {
     implementation(libs.koin.android)
     implementation(libs.koin.annotations)
     implementation(libs.koin.compose)
+
+    "storeCaptureImplementation"(libs.kotlinx.coroutines.core)
 
     testImplementation(libs.kotlin.test.junit)
 }

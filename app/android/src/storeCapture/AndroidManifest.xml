@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Store-capture build: the real app with sample saved computers, for store screenshots. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+
+    <application
+        android:name="com.lumina.android.capture.StoreCaptureApplication"
+        android:label="Lumina Capture"
+        tools:replace="android:label" />
+</manifest>
