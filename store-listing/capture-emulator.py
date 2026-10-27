@@ -14,7 +14,8 @@ app with `lumina-host-agent share pair` when it isn't paired yet (the link goes 
 to adb), drives the app by its English labels at phone, 7-inch and 10-inch sizes, and saves
 en-US/raw/<profile>/<scene>.png with a .nodes.json sidecar. Afterwards it closes those windows,
 removes ~/lumina-shots and resets the emulator. --fresh clears the app first; --forget removes this
-emulator's pairings from the computer at the end. Dismiss the computer's desktop notifications
+emulator's pairings from the computer at the end. --light-theme switches the computer to a light
+Omarchy theme for two shots and always switches it back. Dismiss the computer's desktop notifications
 before capturing, and look at every image for personal data before keeping it. Use your own AVD and port; never a personal phone.
 """
 import argparse
@@ -33,6 +34,8 @@ parser.add_argument('--address', required=True, help='host:port the emulator rea
 parser.add_argument('--profile', choices=['phone', 'tablet7', 'tablet10', 'all'], default='all')
 parser.add_argument('--only', help='Comma-separated scene names to capture (default: all)')
 parser.add_argument('--keep-desktop', action='store_true', help='Leave the fictional desktop open afterwards')
+parser.add_argument('--light-theme', default='Flexoki Light',
+                    help='Omarchy theme for the "wears your theme" shots; the original comes back afterwards ("" skips them)')
 parser.add_argument('--fresh', action='store_true', help="Clear the app's data first (seeds again and pairs again)")
 parser.add_argument('--forget', action='store_true', help="Remove this emulator's pairing from the computer afterwards")
 args = parser.parse_args()
@@ -288,6 +291,31 @@ def tablet_scenes():
     tap('Hide keyboard|Close keyboard')
 
 
+def light_scenes():
+    """The same session after the computer switches to a light Omarchy theme: Lumina follows it."""
+    if not args.light_theme or profile == 'tablet7':
+        return
+    ssh(f'~/lumina-shots/theme.sh set {shlex.quote(args.light_theme)}')
+    try:
+        time.sleep(12)  # the host repaints, and the next companion snapshot carries the theme
+        if profile == 'phone':
+            tap(r'.*, open windows', wait=4)
+            tap('Open Trailhead — Cedar Ridge.*', wait=6)
+            lumina_keyboard()
+            capture('10-light')
+            tap('Hide keyboard|Close keyboard')
+        else:
+            workspace(2)
+            if not present('Close windows'):
+                tap('Windows', wait=4, within=lambda b: b[1] < height * .1)
+            capture('09-light')
+            if present('Close windows'):
+                tap('Close windows', wait=3)
+    finally:
+        ssh('~/lumina-shots/theme.sh restore')
+        time.sleep(8)
+
+
 def show_fictional_pairing():
     """The Add computer sheet for a fictional computer (no host involved), with its identity shown."""
     fingerprint = 'q3pV0Wm8cXr2T6yLhN4aBdE7fGs9JkZ1uIoP5vR3wYk'
@@ -334,13 +362,15 @@ try:
         status_bar()
         launch()
         pair()
-        capture('01-home')
         connect()
         if profile == 'phone':
             phone_scenes()
         else:
             tablet_scenes()
+        light_scenes()
         disconnect()
+        find('Computers', attempts=20)
+        capture('01-home')  # after a session, so Home knows when the computer last connected
         show_fictional_pairing()
         capture('08-pair')
         back()
@@ -354,6 +384,7 @@ finally:
         adb('shell', 'settings', 'put', 'system', key, value if value not in ('', 'null') else ('1' if key == 'accelerometer_rotation' else '0'))
     for key, value in scales.items():
         adb('shell', 'settings', 'put', 'global', key, value if value not in ('', 'null') else '1')
+    ssh('if [ -x ~/lumina-shots/theme.sh ]; then ~/lumina-shots/theme.sh restore; fi')
     if not args.keep_desktop:
         ssh('~/lumina-shots/cleanup.sh')
     if args.forget:
