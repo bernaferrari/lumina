@@ -28,6 +28,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.KeyEventType
@@ -108,6 +110,8 @@ internal fun RemoteDesktopCanvas(
     onRightClick: (Float, Float) -> Unit = { _, _ -> },
     onMouseScroll: (Int, Int) -> Unit = { _, _ -> },
     onViewportTransform: (Float, Float, Float) -> Unit = { _, _, _ -> },
+    /** The focused window as fractions of the picture, for where a zoomed session opens. */
+    openingFocus: () -> Rect? = { null },
     hardwareInput: Modifier = Modifier,
     /** Observes physical typing on the focused surface, separately from local keycap dispatch. */
     onPhysicalKeyDown: (() -> Unit)? = null,
@@ -175,7 +179,12 @@ internal fun RemoteDesktopCanvas(
         openedReadable = true
         val fittedHeight = areaSize.width * frameHeight.toFloat() / frameWidth
         val zoom = readableOpeningZoom(areaSize.height / fittedHeight)
-        if (zoom > 1f && viewportTransform.value == SessionViewportTransform()) onViewportTransform(zoom, 0f, 0f)
+        if (zoom > 1f && viewportTransform.value == SessionViewportTransform()) {
+            // Open on the window you were using, not on the seam between two windows.
+            val area = Size(areaSize.width.toFloat(), areaSize.height.toFloat())
+            val pan = openingPan(area, Size(frameWidth.toFloat(), frameHeight.toFloat()), zoom, openingFocus())
+            onViewportTransform(zoom, pan.x, pan.y)
+        }
     }
     val followsPointer = pointerMode == RemotePointerMode.TRACKPAD
     val transformModifier =
@@ -527,6 +536,7 @@ internal fun SessionVideoRegion(viewModel: SessionViewModel, modifier: Modifier 
         onViewportTransform = { zoom, panX, panY ->
             viewModel.updateViewportTransform(zoom, panX, panY)
         },
+        openingFocus = { focusedWindowFraction(viewModel.companionState.value.companionSnapshot) },
         onPhysicalKeyDown = onPhysicalKeyDown,
         hardwareInput =
         Modifier.sessionHardwareInput(
