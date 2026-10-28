@@ -19,3 +19,5 @@ internal actual fun remoteCursorBitmap(shape: RemoteCursorShape): androidx.compo
         shape.width * 4,
     ).toComposeImageBitmap()
 }.getOrNull()
+
+internal actual fun embeddedRemoteSystemCursor(): PointerIcon? = null

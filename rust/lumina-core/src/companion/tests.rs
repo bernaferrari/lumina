@@ -1,6 +1,25 @@
 use super::*;
 
 #[test]
+fn asynchronous_operation_action_id_round_trips_and_legacy_hosts_remain_readable() {
+    let legacy: CompanionOperation = serde_json::from_value(serde_json::json!({
+        "label": "Theme", "status": "running"
+    }))
+    .unwrap();
+    assert_eq!(legacy.action_id, None);
+    let operation: CompanionOperation = serde_json::from_value(serde_json::json!({
+        "label": "Launch app", "status": "failed", "action_id": "ui-1",
+        "message": "operation exited with status 7"
+    }))
+    .unwrap();
+    assert_eq!(operation.action_id.as_deref(), Some("ui-1"));
+    assert_eq!(
+        serde_json::to_value(operation).unwrap()["action_id"],
+        "ui-1"
+    );
+}
+
+#[test]
 fn menu_icons_survive_the_native_response_round_trip() {
     let wire = serde_json::json!({
         "request_id": "menu-icons",
@@ -72,6 +91,7 @@ fn asset_hash_and_revision_are_optional_wire_metadata() {
             operation: None,
             capabilities: vec![],
             video_enabled: false,
+            cursor_presentation: None,
             focused_preview: None,
             workspace_viewport: None,
             generation: 0,
@@ -190,6 +210,7 @@ fn response_round_trips_optional_snapshot() {
             operation: None,
             capabilities: vec![],
             video_enabled: false,
+            cursor_presentation: None,
             focused_preview: None,
             workspace_viewport: None,
             generation: 0,
@@ -249,6 +270,7 @@ fn companion_metadata_validation_rejects_unbounded_arrays_and_assets() {
             operation: None,
             capabilities: vec![],
             video_enabled: false,
+            cursor_presentation: None,
             focused_preview: Some(CompanionPreview {
                 status: "ready".into(),
                 window_address: None,
@@ -625,6 +647,7 @@ fn notifications_available_false_survives_serialization() {
             operation: None,
             capabilities: vec![],
             video_enabled: false,
+            cursor_presentation: None,
             focused_preview: None,
             workspace_viewport: None,
             generation: 0,
@@ -662,6 +685,7 @@ fn notifications_available_false_survives_serialization() {
             operation: None,
             capabilities: vec![],
             video_enabled: false,
+            cursor_presentation: None,
             focused_preview: None,
             workspace_viewport: None,
             generation: 0,

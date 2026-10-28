@@ -5,6 +5,7 @@ import com.lumina.domain.model.companionDeckLayout
 import com.lumina.domain.repository.ConfigRepository
 import com.lumina.engine.protocol.DesktopCompanionAction
 import com.lumina.engine.protocol.DesktopCompanionAsset
+import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.engine.protocol.ProtocolEngine
 import com.lumina.engine.protocol.UnavailableProtocolOperation
 import com.lumina.ui.res.Res
@@ -48,6 +49,16 @@ internal class SessionCompanionController(
     /** Serializes snapshot refreshes against actions; shared with session text delivery. */
     val requests = CompanionRequestGate()
     private var actionSequence = 0L
+    private val actionPrefix = "ui-${kotlin.random.Random.nextLong().toString(16)}"
+    private data class PendingOperation(
+        val sequence: Long,
+        val owner: ProtocolEngine,
+        val generation: Long,
+        val hostId: String,
+        val action: DesktopCompanionAction,
+        val before: DesktopCompanionSnapshot?,
+    )
+    private var pendingOperation: PendingOperation? = null
     private var feedbackDismissJob: Job? = null
     private var previewSequence = 0L
     private var nativeMediaSequence = 0L
@@ -132,7 +143,10 @@ internal class SessionCompanionController(
         if (state.connection.browserScreenViewOnly) return@intent
         val activeEngine = runtime.engine ?: return@intent
         val hostId = state.connection.hostId
-        fun isCurrent() = runtime.engine === activeEngine &&
+        val generation = activeEngine.sessionGeneration
+        fun isCurrent() = !runtime.closed &&
+            runtime.engine === activeEngine &&
+            activeEngine.sessionGeneration == generation &&
             state.connection.hostId == hostId &&
             state.connection.connectionStatus == ConnectionStatus.CONNECTED
         if (!isCurrent()) return@intent
@@ -153,18 +167,44 @@ internal class SessionCompanionController(
                 val result = activeEngine.fetchDesktopCompanion()
                 if (!isCurrent()) return@refresh
                 result.onSuccess { snapshot ->
+                    val pending = pendingOperation?.takeIf {
+                        it.sequence == actionSequence &&
+                            it.owner === activeEngine &&
+                            it.hostId == hostId &&
+                            it.generation == activeEngine.sessionGeneration
+                    }
+                    val operation = snapshot.operation
+                    val finished = pending?.takeIf {
+                        operation?.actionId == it.action.actionId &&
+                            operation?.status?.lowercase() in
+                            setOf("failed", "error", "succeeded", "success", "completed", "complete", "applied")
+                    }
+                    val terminalFeedback = finished?.let { completed ->
+                        companionActionFeedback(completed.action, completed.before, snapshot).takeUnless {
+                            // Launch acceptance already returned to the desktop. A later
+                            // successful exit adds no new information; failures still matter.
+                            it.dismissMenu && !it.failed
+                        }
+                    }
+                    if (finished != null) pendingOperation = null
                     reduce {
                         if (isCurrent()) {
                             state.copy(
                                 companion = state.companion.copy(
                                     companionSnapshot = snapshot.withNotificationContentConsent(state.companion.notificationContentEnabled),
                                     companionErrorMessage = null,
+                                    companionFeedback = if (finished != null && finished.sequence == actionSequence) {
+                                        terminalFeedback ?: state.companion.companionFeedback
+                                    } else {
+                                        state.companion.companionFeedback
+                                    },
                                 ),
                             )
                         } else {
                             state
                         }
                     }
+                    if (finished != null && terminalFeedback != null) dismissFinishedFeedback(finished.sequence, activeEngine, hostId)
                 }.onFailure { error ->
                     if (error is CancellationException) throw error
                     // Host wording feeds the reconnect policy and the friendly mapping; it is never shown as is.
@@ -257,7 +297,10 @@ internal class SessionCompanionController(
     fun invokeDesktopAction(action: DesktopCompanionAction) = host.intent {
         val activeEngine = runtime.engine ?: return@intent
         val hostId = state.connection.hostId
-        fun isCurrent() = runtime.engine === activeEngine &&
+        val generation = activeEngine.sessionGeneration
+        fun isCurrent() = !runtime.closed &&
+            runtime.engine === activeEngine &&
+            activeEngine.sessionGeneration == generation &&
             state.connection.hostId == hostId &&
             state.connection.connectionStatus == ConnectionStatus.CONNECTED
         fun canInvoke() = isCurrent() &&
@@ -266,6 +309,7 @@ internal class SessionCompanionController(
             state.companion.companionSnapshot?.supported == true
         if (!canInvoke()) return@intent
         val sequence = ++actionSequence
+        pendingOperation = null
         feedbackDismissJob?.cancel()
         reduce {
             state.copy(
@@ -304,7 +348,7 @@ internal class SessionCompanionController(
                 resolvedAction.type in ADDRESS_CHECKED_ACTIONS -> resolvedAction
                 else -> resolvedAction.scopedTo(before ?: return@action)
             }
-            val request = scoped.copy(actionId = action.actionId ?: "ui-action-$sequence")
+            val request = scoped.copy(actionId = action.actionId ?: "$actionPrefix-$sequence")
             reduce {
                 if (isCurrent()) {
                     state.copy(
@@ -327,6 +371,16 @@ internal class SessionCompanionController(
                 val result = activeEngine.invokeDesktopAction(request)
                 if (!isCurrent()) return@action
                 result.onSuccess { snapshot ->
+                    // An updated host echoes the accepted action ID. Only that
+                    // operation may later replace this action's feedback. Older
+                    // hosts still show immediate acceptance without claiming a
+                    // terminal outcome from an uncorrelated polling snapshot.
+                    if (sequence == actionSequence &&
+                        snapshot.operation?.actionId == request.actionId &&
+                        snapshot.operation?.status?.lowercase() in setOf("running", "pending", "started")
+                    ) {
+                        pendingOperation = PendingOperation(sequence, activeEngine, generation, hostId, request, before)
+                    }
                     reduce {
                         if (isCurrent()) {
                             state.copy(
@@ -397,11 +451,17 @@ internal class SessionCompanionController(
     private fun dismissFinishedFeedback(sequence: Long, owner: ProtocolEngine, hostId: String) {
         if (sequence != actionSequence) return
         val feedback = host.container.stateFlow.value.companion.companionFeedback ?: return
+        val generation = owner.sessionGeneration
         feedbackDismissJob?.cancel()
         feedbackDismissJob = runtime.scope.launch {
             delay(if (feedback.failed || feedback.undo != null) 8_000L else 4_000L)
             host.intent {
-                if (runtime.closed || sequence != actionSequence || runtime.engine !== owner || state.connection.hostId != hostId) {
+                if (runtime.closed ||
+                    sequence != actionSequence ||
+                    runtime.engine !== owner ||
+                    owner.sessionGeneration != generation ||
+                    state.connection.hostId != hostId
+                ) {
                     return@intent
                 }
                 reduce {

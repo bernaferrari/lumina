@@ -41,15 +41,18 @@ internal class NativeDeckVideo(
     val viewportTransform: StateFlow<SessionViewportTransform> = FittedViewportTransform,
     /** Preserve the connection phase instead of describing every dropped session as an initial connect. */
     val connectionStatus: ConnectionStatus = if (connected) ConnectionStatus.CONNECTED else ConnectionStatus.DISCONNECTED,
+    /** Owned connection failure or automatic retry reason/countdown. */
+    val connectionMessage: String? = null,
 ) {
     val status: UiText? get() = status(videoStalled = false)
 
-    fun status(videoStalled: Boolean): UiText? = when {
-        error != null -> verbatim(error)
+    fun status(videoStalled: Boolean, includeConnectionMessage: Boolean = true): UiText? = when {
+        includeConnectionMessage && !connected && !connectionMessage.isNullOrBlank() -> verbatim(connectionMessage)
         connectionStatus == ConnectionStatus.RECONNECTING -> uiText(Res.string.session_reconnecting)
         connectionStatus == ConnectionStatus.CONNECTING || connectionStatus == ConnectionStatus.NEGOTIATING ->
             uiText(Res.string.sui_connecting_to_your_computer)
         !connected -> uiText(Res.string.sui_substate_connection_interrupted)
+        error != null -> verbatim(error)
         changing -> uiText(Res.string.sui_native_video_updating)
         !enabled -> uiText(Res.string.sui_native_video_turned_off)
         videoStalled -> uiText(Res.string.sui_substate_video_interrupted)

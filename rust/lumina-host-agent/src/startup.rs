@@ -409,24 +409,30 @@ pub(crate) fn start_shared_video(
             .name("lumina-capture".into())
             .spawn(move || {
                 let signal = capture.clone();
-                let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    run_shared_capture_loop(
-                        capture_display,
-                        capture_fps,
-                        capture_source,
-                        capture_cursor,
-                        capture_state,
-                        capture,
-                    )
-                }));
-                let status = capture_worker_exit_status(outcome);
-                signal.failed(
-                    status
-                        .reason
-                        .clone()
-                        .unwrap_or_else(|| "capture stopped".into()),
+                crate::capture_recovery::supervise_capture(
+                    || {
+                        run_shared_capture_loop(
+                            capture_display.clone(),
+                            capture_fps,
+                            capture_source,
+                            capture_cursor,
+                            capture_state.clone(),
+                            capture.clone(),
+                        )
+                    },
+                    |outcome| {
+                        let status = capture_worker_exit_status(outcome);
+                        signal.failed(
+                            status
+                                .reason
+                                .clone()
+                                .unwrap_or_else(|| "capture stopped".into()),
+                        );
+                        supervision.set_video(status);
+                        std::thread::sleep(crate::capture_policy::RECOVERY_PROBE_INTERVAL);
+                        true
+                    },
                 );
-                supervision.set_video(status);
             });
         if let Err(error) = worker {
             sharing_state.set_video(VideoServiceStatus::failed(format!(

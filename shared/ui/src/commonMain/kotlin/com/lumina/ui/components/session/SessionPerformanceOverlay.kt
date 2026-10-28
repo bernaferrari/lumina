@@ -29,6 +29,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lumina.domain.model.StreamMetrics
 import com.lumina.engine.protocol.DesktopCompanionStreamPerformance
+import com.lumina.engine.sunshine.SunshineStreamPhase
+import com.lumina.engine.sunshine.SunshineStreamState
 import com.lumina.ui.components.OmarchyDropdownMenu
 import com.lumina.ui.components.OmarchyDropdownMenuItem
 import com.lumina.ui.components.OmarchyTextButton
@@ -81,6 +83,8 @@ internal fun SessionPerformanceOverlay(
     modifier: Modifier = Modifier,
     resolution: IntSize? = null,
     desktopIdle: Boolean = false,
+    /** Non-null when Sunshine owns the displayed picture; native dimensions may be stale. */
+    sunshineStream: SunshineStreamState? = null,
 ) {
     val readings = remember(metrics) { PerformanceReadings() }
     // Watching a remote desktop does not require keyboard focus. Keep sampling
@@ -120,7 +124,13 @@ internal fun SessionPerformanceOverlay(
             }
         }
     }
-    SessionPerformanceGraphs(samples, active, connected, onClose, modifier, resolution, desktopIdle)
+    val receivedResolution = if (sunshineStream != null) {
+        sunshineStream.takeIf { it.phase == SunshineStreamPhase.STREAMING && it.width > 0 && it.height > 0 }
+            ?.let { IntSize(it.width, it.height) }
+    } else {
+        resolution
+    }
+    SessionPerformanceGraphs(samples, active, connected, onClose, modifier, receivedResolution, desktopIdle)
 }
 
 /** Local pointer targets occupy only the card; the rest of the picture remains interactive. */

@@ -102,6 +102,9 @@ internal fun OmarchySetupSheet(
      */
     saveOnly: Boolean = false,
 ) {
+    // Resolve before the modal installs its platform URI handler, preserving the
+    // enclosing app's routing (and the same handler used by the calling screen).
+    val uriHandler = LocalUriHandler.current
     val l10nPassword = stringResource(Res.string.home_password)
     val startPage = when {
         startWithNearby -> AddComputerPage.Nearby
@@ -351,7 +354,9 @@ internal fun OmarchySetupSheet(
                         )
                     }
                 }
-                AddComputerPage.Setup -> SetupOtherComputer()
+                AddComputerPage.Setup -> SetupOtherComputer(
+                    onOpenGuide = { uriHandler.openUri("https://github.com/bernaferrari/lumina/blob/main/omarchy/README.md") },
+                )
                 AddComputerPage.Other -> {
                     LuminaDialogText(stringResource(Res.string.ux_existing_service_help))
                     LuminaChoiceGroup {
@@ -498,15 +503,13 @@ private fun AddressOrInvitation(
 }
 
 @Composable
-private fun SetupOtherComputer() {
+private fun SetupOtherComputer(onOpenGuide: () -> Unit) {
     var technicalSetup by rememberSaveable { mutableStateOf(false) }
     var copied by remember { mutableStateOf(false) }
-    val uriHandler = LocalUriHandler.current
     val setupCommand = stringResource(Res.string.ux_setup_command)
-    val guide = "https://github.com/bernaferrari/lumina/blob/main/docs/native-cpu-engine.md"
     Column {
         SetupStep(1, stringResource(Res.string.add_setup_step1_title), stringResource(Res.string.add_setup_step1_body)) {
-            LuminaInlineLink(stringResource(Res.string.add_setup_guide), onClick = { uriHandler.openUri(guide) })
+            LuminaInlineLink(stringResource(Res.string.add_setup_guide), onClick = onOpenGuide)
         }
         SetupStep(2, stringResource(Res.string.add_setup_step2_title), stringResource(Res.string.add_setup_step2_body))
         SetupStep(3, stringResource(Res.string.add_setup_step3_title), stringResource(Res.string.add_setup_step3_body), last = true)

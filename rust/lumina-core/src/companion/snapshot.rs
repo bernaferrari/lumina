@@ -69,6 +69,9 @@ pub struct DesktopCompanionSnapshot {
     #[serde(default)]
     pub capabilities: Vec<String>,
     pub video_enabled: bool,
+    /// Authenticated declaration of how the captured picture presents its pointer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor_presentation: Option<String>,
     /// Optional host-provided assets. Absent on older hosts and when the host
     /// cannot provide a safe capture; clients must keep the text fallback.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -170,6 +173,9 @@ pub struct CompanionAsset {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CompanionOperation {
+    /// Correlates an asynchronous command with the action accepted by this host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action_id: Option<String>,
     pub label: String,
     pub status: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]

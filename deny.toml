@@ -20,8 +20,6 @@ unsound = "workspace"
 ignore = [
     { id = "RUSTSEC-2023-0071", reason = "rsa Marvin timing side-channel; transitive via ironrdp/picky (third-party RDP client); no fixed release upstream; not observable in our synchronous client connect path" },
     { id = "RUSTSEC-2025-0134", reason = "rustls-pemfile unmaintained; transitive via rustls-native-certs/quinn/moq-native-ietf; not used directly by workspace code; functionality absorbed into rustls-pki-types upstream" },
-    { id = "RUSTSEC-2026-0194", reason = "quick-xml quadratic attribute parse; transitive via xcap→xcb / wayland-scanner; not used to parse untrusted XML in Lumina paths; cannot bump past caret lock without replacing xcap" },
-    { id = "RUSTSEC-2026-0195", reason = "quick-xml NsReader allocation; same xcap/wayland transitive graph as RUSTSEC-2026-0194; no untrusted XML entrypoint in our code" },
 ]
 
 # --- Licenses: allow-list common OSS licenses (everything else is denied) -----
@@ -58,10 +56,8 @@ deny = [
     { name = "openssl", reason = "prefer rustls; no OpenSSL dependency in the workspace" },
 ]
 
-# --- Sources: crates.io plus explicitly pinned protocol implementation -------
+# --- Sources: crates.io plus audited local dependency copies -----------------
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-# Sunshine uses this clean-room protocol core at an immutable manifest revision.
-allow-git = ["https://github.com/Remade-With-Rust/starfire"]

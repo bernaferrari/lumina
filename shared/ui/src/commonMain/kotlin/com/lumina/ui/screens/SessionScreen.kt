@@ -343,6 +343,7 @@ fun SessionScreen(
             live = nativePictureSize != null && connected,
             connected = connected,
             connectionStatus = connection.connectionStatus,
+            connectionMessage = connection.errorMessage?.asString(),
             error = video.nativeVideoError?.asString(),
             width = nativePictureSize?.first ?: 1280,
             height = nativePictureSize?.second ?: 720,
@@ -402,6 +403,7 @@ fun SessionScreen(
                 metrics = viewModel.metricsFlow,
                 desktopIdle = videoHealth == VideoHealth.IdleButHealthy,
                 resolution = nativePictureSize?.let { (width, height) -> androidx.compose.ui.unit.IntSize(width, height) },
+                sunshineStream = sunshineState.takeIf { connection.sunshineOnly || connection.companionMode },
                 hostPerformance = companion.companionSnapshot?.streamPerformance,
                 connected = connected,
                 onClose = { performanceGraphsVisible = false },
@@ -484,6 +486,7 @@ fun SessionScreen(
                                     modifier = Modifier.fillMaxSize().padding(top = 80.dp),
                                     title = sessionTitle,
                                     pathLabel = pathLabel,
+                                    errorMessage = connection.errorMessage?.asString(),
                                 )
                             }
                         }
@@ -733,7 +736,7 @@ fun SessionScreen(
                         }
 
                         AnimatedVisibility(
-                            visible = connection.connectionStatus == ConnectionStatus.ERROR,
+                            visible = connection.connectionStatus == ConnectionStatus.ERROR && nativeDeckVideo == null,
                             enter = fadeIn(effectsSpec),
                             exit = fadeOut(effectsSpec),
                             modifier = Modifier.align(Alignment.Center),

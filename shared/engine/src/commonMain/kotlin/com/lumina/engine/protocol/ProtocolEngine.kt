@@ -69,6 +69,9 @@ interface ProtocolEngine {
 
     fun observeRemoteCursor(): Flow<RemoteCursor?> = kotlinx.coroutines.flow.flowOf(null)
 
+    /** Explicit authenticated host mode; absence never means embedded. */
+    val cursorPresentation: CursorPresentation get() = CursorPresentation.Unspecified
+
     /** Remote collaborator cursor positions. */
     fun observeCollaboratorCursors(): Flow<CollaboratorCursor> = emptyFlow()
 

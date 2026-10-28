@@ -204,7 +204,7 @@ class SessionConnectionPresentationTest {
         }
     }
 
-    @Test fun initialConnectionRetryShowsConnectingAndItsAttemptDetail() {
+    @Test fun initialConnectionRetryShowsReconnectingAndItsAttemptDetail() {
         val retryDetail = "Trying again (try 2 of 5) in 4s…"
         val scene = ImageComposeScene(1280, 720, Density(1f)) {
             LuminaTheme {
@@ -220,8 +220,8 @@ class SessionConnectionPresentationTest {
         }
         try {
             scene.settle()
-            assertTrue(l10n(Res.string.session_connecting) in scene.texts())
-            assertFalse(l10n(Res.string.session_reconnecting) in scene.texts())
+            assertTrue(l10n(Res.string.session_reconnecting) in scene.texts())
+            assertFalse(l10n(Res.string.session_connecting) in scene.texts())
             assertTrue(retryDetail in scene.texts(), "Retry progress must not be hidden by the route label")
         } finally {
             scene.close()

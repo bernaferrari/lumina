@@ -85,6 +85,47 @@ class CompanionLiveRemoteTest {
         }
     }
 
+    @Test fun nativeRecoveryShowsTheOwnedReasonAndAutomaticRetryCountdown() {
+        for (status in listOf(ConnectionStatus.ERROR, ConnectionStatus.RECONNECTING)) {
+            val detail = if (status == ConnectionStatus.ERROR) {
+                "Permission to share this screen was removed."
+            } else {
+                "Connection interrupted. Trying again (try 2 of 5) in 4s…"
+            }
+            val scene = ImageComposeScene(1280, 720, Density(1f)) {
+                LuminaTheme {
+                    CompanionLiveRemote(
+                        snapshot = DesktopCompanionSnapshot(schema = 1, supported = true, videoEnabled = true),
+                        enabled = false, invoke = {}, controller = null, stream = SunshineStreamState(),
+                        videoWanted = true, literalInputEnabled = false,
+                        paired = true, pairing = false, pairingPin = null, host = "omarchy", error = null,
+                        onRetry = {}, onLeave = {}, onPair = {}, onCancelPair = {},
+                        mode = SunshinePointerMode.Trackpad, fitRequest = 0,
+                        nativeVideo = NativeDeckVideo(
+                            enabled = true, changing = false, live = false, connected = false,
+                            error = "Older video error", connectionStatus = status, connectionMessage = detail,
+                            width = 1920, height = 1080, touchMode = false, audioSupported = false, audioEnabled = false,
+                            onEnabledChange = {}, onTouchModeChange = {}, onFit = {}, onToggleAudio = {}, surface = {},
+                        ),
+                    )
+                }
+            }
+            try {
+                scene.render()
+                assertTrue(scene.nodes().any { it.hasText(detail) })
+                assertFalse(scene.nodes().any { it.hasText("Older video error") })
+                assertEquals(
+                    status == ConnectionStatus.ERROR,
+                    scene.nodes().any {
+                        it.hasText(l10n(Res.string.session_diagnostic_reconnect))
+                    },
+                )
+            } finally {
+                scene.close()
+            }
+        }
+    }
+
     @Test fun sunshineOnlyFailureAndStallCanLeaveWithoutDisconnectingHealthyCompanionControls() {
         for (videoOnly in listOf(false, true)) {
             for (stalled in listOf(false, true)) {

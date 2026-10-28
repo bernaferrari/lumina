@@ -27,6 +27,7 @@ internal interface WebRtcSessionBackend {
     )
     fun fetchDisplays(): List<RemoteDisplay>
     fun getDisplays(): List<RemoteDisplay>
+    suspend fun cursorPresentation(): CursorPresentation = CursorPresentation.Unspecified
     suspend fun isConnected(): Boolean
     fun stopAudio()
     fun disconnectWebRtc()
@@ -74,6 +75,9 @@ internal class BridgeWebRtcSessionBackend(private val bridge: RustEngineBridge) 
 
     override fun fetchDisplays(): List<RemoteDisplay> = bridge.fetchDisplays()
     override fun getDisplays(): List<RemoteDisplay> = bridge.getDisplays()
+    override suspend fun cursorPresentation(): CursorPresentation = withContext(Dispatchers.IO) {
+        queryCursorPresentation(bridge::desktopCompanionRequest)
+    }
     override suspend fun isConnected(): Boolean = withContext(Dispatchers.IO) { bridge.webrtcIsConnected() }
     override fun stopAudio() = bridge.stopAudio()
     override fun disconnectWebRtc() = bridge.webrtcDisconnect()

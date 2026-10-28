@@ -107,6 +107,14 @@ pub(super) fn run_shared_capture_loop(
 ) -> Result<(), String> {
     let (mut active, mut pipeline) =
         open_capture_pipeline(&display, fps, source, cursor_mode, &state);
+    // A connection restart must retain the originally selected output even if
+    // enumeration slots are reused before the first successful capture.
+    bind_opened_output(
+        &display,
+        &mut active,
+        pipeline.active_display_index(),
+        pipeline.active_output_name(),
+    );
     let interval = Duration::from_micros(1_000_000 / u64::from(fps.max(1)));
     let mut next = Instant::now();
     let mut failures = 0u32;
@@ -124,6 +132,12 @@ pub(super) fn run_shared_capture_loop(
                 Ok(replacement) => {
                     pipeline = replacement;
                     active = requested;
+                    bind_opened_output(
+                        &display,
+                        &mut active,
+                        pipeline.active_display_index(),
+                        pipeline.active_output_name(),
+                    );
                     failures = 0;
                 }
                 Err(error) => {
@@ -134,7 +148,13 @@ pub(super) fn run_shared_capture_loop(
                 }
             }
         }
-        match pipeline.capture_frame() {
+        match crate::capture_recovery::capture_with_recovery(
+            &mut pipeline,
+            &mut failures,
+            CAPTURE_FAILURE_REPORT_AT,
+            |pipeline| pipeline.capture_frame().map_err(|error| error.to_string()),
+            || try_open_capture_pipeline(&active, fps, source, cursor_mode),
+        ) {
             Ok(frame) => {
                 failures = 0;
                 if !state.video_offered() {
@@ -174,7 +194,6 @@ pub(super) fn run_shared_capture_loop(
                         "Selected screen is unavailable. Reconnect it or select another screen.",
                     ));
                 }
-                failures = failures.saturating_add(1);
                 fanout.failed(error.to_string());
                 if failures >= CAPTURE_FAILURE_REPORT_AT {
                     state.set_video(VideoServiceStatus::failed(format!(
@@ -194,11 +213,58 @@ pub(super) fn run_shared_capture_loop(
     }
 }
 
+/// Bind the opened identity before a viewer or first frame is available. Both
+/// sides must agree: a local name alone would look like a selection change on
+/// the next iteration and could reopen a reused enumeration index.
+fn bind_opened_output(
+    selected: &crate::display_selection::DisplaySelection,
+    active: &mut crate::display_selection::DisplayRequest,
+    index: Option<usize>,
+    name: Option<&str>,
+) {
+    let index = index.unwrap_or(active.index);
+    if selected.observed_capture(active, index, name) {
+        active.index = index;
+        if active.name.is_none() {
+            active.name = name.map(str::to_owned);
+        }
+    }
+}
+
 #[cfg(test)]
 mod selection_tests {
     use std::sync::atomic::Ordering;
 
     use super::*;
+    #[test]
+    fn opened_identity_is_bound_before_viewers_or_first_frame() {
+        let selected = crate::display_selection::DisplaySelection::new(0);
+        let mut opened = crate::display_selection::DisplayRequest {
+            index: 0,
+            name: None,
+            generation: 0,
+            available: true,
+        };
+        bind_opened_output(&selected, &mut opened, Some(0), Some("original-output"));
+        assert_eq!(selected.request().name, opened.name);
+        assert_eq!(opened.name.as_deref(), Some("original-output"));
+        assert!(selected.select(
+            0,
+            &[lumina_core::control::DisplayInfo {
+                index: 0,
+                name: "replacement-output".into(),
+                width: 800,
+                height: 600,
+                primary: true,
+            }]
+        ));
+        bind_opened_output(&selected, &mut opened, Some(0), Some("original-output"));
+        assert_eq!(
+            selected.request().name.as_deref(),
+            Some("replacement-output")
+        );
+        assert!(selected.with_current(&opened, || ()).is_none());
+    }
     #[test]
     fn failed_initial_capture_observes_explicit_selection_before_retry() {
         let requested = std::sync::atomic::AtomicUsize::new(3);

@@ -41,13 +41,70 @@ impl CursorImage {
                     return None;
                 }
                 if image.rgba.chunks_exact(4).all(|p| p[3] == 0) {
-                    Some(themed(&image).unwrap_or(image))
+                    // Geometry cannot identify an ambiguous transparent raster.
+                    // Use an explicit ordinary pointer fallback; retaining the
+                    // previous text/resize shape or transparent image is misleading.
+                    Some(
+                        themed(&image)
+                            .filter(|shape| {
+                                shape.validate().is_ok()
+                                    && shape.rgba.chunks_exact(4).any(|pixel| pixel[3] != 0)
+                            })
+                            .unwrap_or_else(fallback_arrow),
+                    )
                 } else {
                     Some(image)
                 }
             });
         }
         self.resolved.clone()
+    }
+}
+
+/// Visible default pointer used only when compositor pixels and theme identity
+/// cannot resolve a shape. It intentionally makes no semantic text/resize claim.
+fn fallback_arrow() -> CursorShape {
+    const ROWS: &[&str] = &[
+        "B...............",
+        "BB..............",
+        "BWB.............",
+        "BWWB............",
+        "BWWWB...........",
+        "BWWWWB..........",
+        "BWWWWWB.........",
+        "BWWWWWWB........",
+        "BWWWWWWWB.......",
+        "BWWWWWWWWB......",
+        "BWWWWWWWWWB.....",
+        "BWWWWWWWWWWB....",
+        "BWWWWWWWWWWWB...",
+        "BWWWWWWBBBBBBB..",
+        "BWWBWWWB........",
+        "BWB.BWWB........",
+        "BB..BWWWB.......",
+        "B....BWWB.......",
+        ".....BWWWB......",
+        "......BWWB......",
+        "......BBBB......",
+        "................",
+        "................",
+        "................",
+    ];
+    CursorShape {
+        width: 16,
+        height: ROWS.len() as u32,
+        hotspot_x: 0,
+        hotspot_y: 0,
+        rgba: ROWS
+            .iter()
+            .flat_map(|row| {
+                row.bytes().flat_map(|pixel| match pixel {
+                    b'B' => [0, 0, 0, 255],
+                    b'W' => [255, 255, 255, 255],
+                    _ => [0, 0, 0, 0],
+                })
+            })
+            .collect(),
     }
 }
 
@@ -70,6 +127,28 @@ mod tests {
         resolved.rgba[3] = 255;
         resolved.rgba[0] = if image.hotspot_x == 3 { 10 } else { 20 };
         Some(resolved)
+    }
+
+    #[test]
+    fn unresolved_transparent_shape_replaces_previous_text_with_visible_default_pointer() {
+        let mut image = CursorImage::default();
+        image.ready(pixels(), (11, 12), theme);
+        assert_ne!(image.snapshot((11, 12), theme).unwrap(), fallback_arrow());
+        image.ready(pixels(), (11, 12), |_| None);
+        let fallback = image.snapshot((11, 12), |_| None).unwrap();
+        assert!(
+            fallback == fallback_arrow(),
+            "unresolved shape must use the explicit default pointer"
+        );
+        fallback.validate().unwrap();
+        assert!(fallback.rgba.chunks_exact(4).any(|pixel| pixel[3] != 0));
+    }
+
+    #[test]
+    fn transparent_theme_image_also_uses_the_visible_fallback() {
+        let mut image = CursorImage::default();
+        image.ready(pixels(), (3, 1), |shape| Some(shape.clone()));
+        assert!(image.snapshot((3, 1), |_| None).unwrap() == fallback_arrow());
     }
 
     #[test]

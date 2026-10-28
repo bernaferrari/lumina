@@ -321,15 +321,42 @@ struct ProviderExport {
     providers: BTreeMap<String, Vec<ProviderExportRow>>,
 }
 
+struct ProviderRow {
+    row_id: String,
+    label: String,
+    action: Option<String>,
+    app_launch_id: Option<String>,
+    icon: String,
+}
+
+fn app_provider_rows(
+    id: &str,
+    apps: Vec<apps::AppEntry>,
+    agent: Option<agent::AgentEntry>,
+) -> Vec<ProviderRow> {
+    // Keep the configured terminal launcher within a full application catalog.
+    agent
+        .into_iter()
+        .map(|row| ProviderRow {
+            row_id: format!("{id}.app.{}", row.launch_id),
+            label: row.label,
+            action: None,
+            app_launch_id: Some(row.launch_id),
+            icon: "utilities-terminal".into(),
+        })
+        .chain(apps.into_iter().map(|row| ProviderRow {
+            row_id: format!("{id}.app.{}", row.launch_id),
+            label: row.label,
+            action: None,
+            app_launch_id: Some(row.launch_id),
+            icon: row.icon,
+        }))
+        .take(MAX_PROVIDER_ROWS)
+        .collect()
+}
+
 fn add_providers(data: &mut Map<String, Value>, only: Option<&str>) {
     let exported = read_provider_export().unwrap_or_default();
-    struct ProviderRow {
-        row_id: String,
-        label: String,
-        action: Option<String>,
-        app_launch_id: Option<String>,
-        icon: String,
-    }
 
     let providers: Vec<_> = data
         .iter()
@@ -341,27 +368,11 @@ fn add_providers(data: &mut Map<String, Value>, only: Option<&str>) {
         .collect();
     for (id, provider) in providers {
         let rows: Vec<ProviderRow> = match provider.as_str() {
-            "apps" => apps::entries(&omarchy_root())
-                .into_iter()
-                .map(|row| ProviderRow {
-                    row_id: format!("{id}.app.{}", row.launch_id),
-                    label: row.label,
-                    action: None,
-                    app_launch_id: Some(row.launch_id),
-                    icon: row.icon,
-                })
-                .chain(
-                    agent::current(apps::executable_available)
-                        .into_iter()
-                        .map(|row| ProviderRow {
-                            row_id: format!("{id}.app.{}", row.launch_id),
-                            label: row.label,
-                            action: None,
-                            app_launch_id: Some(row.launch_id),
-                            icon: "utilities-terminal".into(),
-                        }),
-                )
-                .collect(),
+            "apps" => app_provider_rows(
+                &id,
+                apps::entries(&omarchy_root()),
+                agent::current(apps::executable_available),
+            ),
             "fonts" => local_output("omarchy-font-list", &[])
                 .unwrap_or_default()
                 .lines()
@@ -433,7 +444,7 @@ fn add_providers(data: &mut Map<String, Value>, only: Option<&str>) {
                 })
                 .collect(),
         };
-        for row in rows.into_iter().take(512) {
+        for row in rows.into_iter().take(MAX_PROVIDER_ROWS) {
             // Provider rows remain stable when discovery order changes. App
             // rows use an opaque launch ID; trusted menu providers retain
             // their existing content-based IDs.
@@ -913,6 +924,35 @@ mod tests {
                 .as_ref()
                 .and_then(|action| action.target.as_deref()),
             Some("apps.terminal")
+        );
+    }
+
+    #[test]
+    fn full_application_catalog_preserves_the_configured_terminal_agent() {
+        let apps: Vec<_> = (0..MAX_PROVIDER_ROWS)
+            .map(|index| apps::AppEntry {
+                launch_id: format!("app:{index:032x}"),
+                desktop_id: format!("app-{index}.desktop"),
+                label: format!("App {index}"),
+                icon: String::new(),
+            })
+            .collect();
+        let without_agent = app_provider_rows("apps", apps.clone(), None);
+        assert_eq!(without_agent.len(), MAX_PROVIDER_ROWS);
+        let rows = app_provider_rows(
+            "apps",
+            apps,
+            Some(agent::AgentEntry {
+                launch_id: "agent:grok".into(),
+                label: "Grok".into(),
+            }),
+        );
+        assert_eq!(rows.len(), MAX_PROVIDER_ROWS);
+        assert_eq!(rows[0].app_launch_id.as_deref(), Some("agent:grok"));
+        assert_eq!(rows[1].label, "App 0");
+        assert_eq!(
+            rows.last().unwrap().label,
+            format!("App {}", MAX_PROVIDER_ROWS - 2)
         );
     }
 

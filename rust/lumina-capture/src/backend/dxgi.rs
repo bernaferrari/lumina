@@ -28,6 +28,13 @@ impl DxgiBackend {
 }
 
 impl CaptureBackend for DxgiBackend {
+    fn active_output_name(&self) -> Option<&str> {
+        self.inner.active_output_name()
+    }
+    fn active_display_index(&self) -> Option<usize> {
+        self.inner.active_display_index()
+    }
+
     fn capture_frame(&mut self) -> Result<CapturedFrame> {
         self.inner.capture_frame()
     }

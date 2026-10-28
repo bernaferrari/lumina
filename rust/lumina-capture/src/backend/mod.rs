@@ -20,6 +20,8 @@ pub(crate) mod wlr;
 mod wlr_shm;
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod native_scrap;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod scrap;
 
 #[cfg(feature = "test-pattern")]

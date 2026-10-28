@@ -164,7 +164,7 @@ internal fun companionActionFeedback(
     confirmedWindowStateFeedback(action, before, after)?.let { return it }
     confirmedResizeFeedback(action, after)?.let { return it }
     confirmedReorderFeedback(action, before, after)?.let { return it }
-    confirmedOperationFeedback(action, after)?.let { return it }
+    confirmedOperationFeedback(action, before, after)?.let { return it }
 
     return CompanionActionFeedback(
         if (action.type ==
@@ -300,9 +300,16 @@ private fun confirmedReorderFeedback(
     return CompanionActionFeedback(uiText(Res.string.msg_reordered_windows))
 }
 
-private fun confirmedOperationFeedback(action: DesktopCompanionAction, after: DesktopCompanionSnapshot): CompanionActionFeedback? {
+private fun confirmedOperationFeedback(
+    action: DesktopCompanionAction,
+    before: DesktopCompanionSnapshot?,
+    after: DesktopCompanionSnapshot,
+): CompanionActionFeedback? {
     if (action.type != "theme" && action.type != "menu_action") return null
     val operation = after.operation ?: return null
+    if (operation.actionId != null && operation.actionId != action.actionId) return null
+    // A legacy host cannot prove that an unchanged operation belongs to this tap.
+    if (operation.actionId == null && operation == before?.operation) return null
     val label = operation.label.trim().takeIf { it.isNotEmpty() } ?: return null
     if (action.type == "menu_action" && label == "Launch app") {
         val app = after.menu.firstOrNull { it.action?.target == action.target && it.action?.type == action.type }

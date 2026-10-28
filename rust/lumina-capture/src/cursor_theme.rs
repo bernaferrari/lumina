@@ -1,17 +1,17 @@
 //! Pointer images from the desktop's Xcursor theme.
 //!
 //! Some compositors (Hyprland 0.56) answer cursor capture with the right size and hotspot
-//! but fully transparent pixels. The hotspot still identifies the shape, so the viewer can
-//! be shown the very same pointer from the theme the compositor draws it with.
+//! but fully transparent pixels. Size and hotspot only identify a theme image
+//! when every matching candidate has identical pixels.
 use lumina_core::remote_cursor::{CursorShape, MAX_CURSOR_EDGE};
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", test))]
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
 };
 
-/// Most common first: where several shapes share a hotspot, the likelier one wins.
-#[cfg(target_os = "linux")]
+/// Common names and aliases; geometry alone must never choose between different pixels.
+#[cfg(any(target_os = "linux", test))]
 const SHAPES: &[&str] = &[
     "default",
     "left_ptr",
@@ -40,7 +40,7 @@ const SHAPES: &[&str] = &[
 ];
 const IMAGE: u32 = 0xfffd_0002;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", test))]
 #[derive(Default)]
 pub(crate) struct ThemeCursors {
     loaded: bool,
@@ -48,7 +48,7 @@ pub(crate) struct ThemeCursors {
     by_key: HashMap<(u32, u32, u32, u32), Option<CursorShape>>,
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", test))]
 impl ThemeCursors {
     /// The theme pointer with this exact size and hotspot, or none when it is ambiguous.
     pub(crate) fn matching(
@@ -68,19 +68,25 @@ impl ThemeCursors {
             .or_insert_with(|| {
                 shapes
                     .iter()
-                    .find(|s| {
+                    .filter(|s| {
                         s.width == width
                             && s.height == height
                             && s.hotspot_x == hx
                             && s.hotspot_y == hy
                     })
+                    .try_fold(None, |unique: Option<&CursorShape>, shape| match unique {
+                        Some(previous) if previous != shape => Err(()),
+                        _ => Ok(Some(shape)),
+                    })
+                    .ok()
+                    .flatten()
                     .cloned()
             })
             .clone()
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", test))]
 fn load_theme_shapes() -> Vec<CursorShape> {
     let theme = std::env::var("XCURSOR_THEME")
         .ok()
@@ -95,14 +101,19 @@ fn load_theme_shapes() -> Vec<CursorShape> {
     for name in SHAPES {
         if let Some(file) = find_cursor(&dirs, &theme, name, 0) {
             if let Ok(bytes) = std::fs::read(&file) {
-                shapes.extend(parse_xcursor(&bytes, size));
+                for shape in parse_xcursor(&bytes, size) {
+                    // Theme aliases often resolve to the same raster.
+                    if !shapes.contains(&shape) {
+                        shapes.push(shape);
+                    }
+                }
             }
         }
     }
     shapes
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", test))]
 fn icon_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
@@ -121,7 +132,7 @@ fn icon_dirs() -> Vec<PathBuf> {
 }
 
 /// Follows `Inherits=` like libXcursor, with a depth bound against cycles.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", test))]
 fn find_cursor(dirs: &[PathBuf], theme: &str, name: &str, depth: u8) -> Option<PathBuf> {
     if depth > 4 || theme.contains('/') {
         return None;
@@ -254,6 +265,25 @@ mod tests {
             out.extend([0x40, 0x20, 0x10, 0x80]);
         }
         out
+    }
+
+    #[test]
+    fn identical_aliases_match_but_distinct_images_with_same_geometry_do_not() {
+        let first = parse_xcursor(&xcursor(2, 2, 1, 0), 24).remove(0);
+        let mut themes = ThemeCursors {
+            loaded: true,
+            shapes: vec![first.clone(), first.clone()],
+            by_key: Default::default(),
+        };
+        assert_eq!(themes.matching(2, 2, 1, 0), Some(first.clone()));
+        let mut second = first.clone();
+        second.rgba[0] ^= 255;
+        let mut themes = ThemeCursors {
+            loaded: true,
+            shapes: vec![first, second],
+            by_key: Default::default(),
+        };
+        assert!(themes.matching(2, 2, 1, 0).is_none());
     }
 
     #[test]

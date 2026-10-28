@@ -419,12 +419,12 @@ fn diagnostic_child() {
     if std::env::var_os("LUMINA_DIAGNOSTIC_TEST_CHILD").is_none() {
         return;
     }
+    // Production recording is best effort: a writer or another producer may
+    // cause a try_lock drop. This exact-coverage fixture runs every producer
+    // on one thread and lets the real writer drain only after they retire.
+    let writer_start = stage_trace::defer_writer_for_test();
     exercise_held_boundary();
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        // Exact byte-range coverage requires a lossless observation window.
-        // Serialize this real UDP pair's producers; concurrent recorder drops
-        // remain covered separately by stage_trace's held-lock regression.
-        .worker_threads(1)
+    let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .unwrap();
@@ -439,7 +439,29 @@ fn diagnostic_child() {
         tokio::time::sleep(Duration::from_millis(60)).await;
     });
     drop(runtime);
-    std::thread::sleep(Duration::from_millis(400));
+    let path = std::env::var_os("LUMINA_STAGE_TRACE_PATH").unwrap();
+    assert_eq!(
+        std::fs::metadata(&path).unwrap().len(),
+        0,
+        "writer must remain deferred throughout the exact-coverage window"
+    );
+    drop(writer_start);
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    loop {
+        if std::fs::read_to_string(&path)
+            .unwrap()
+            .lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .any(|row| row["kind"] == "checkpoint")
+        {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "real diagnostic writer did not flush its checkpoint"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 #[test]

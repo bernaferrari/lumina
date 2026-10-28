@@ -42,6 +42,7 @@ internal fun VideoFrameCanvas(
     collaboratorCursorFlow: StateFlow<List<CollaboratorCursor>>,
     remoteCursorFlow: StateFlow<com.lumina.engine.protocol.RemoteCursor?> = EmptyRemoteCursorFlow,
     remoteInputEnabled: Boolean,
+    embeddedCursor: Boolean = false,
     pointerMode: RemotePointerMode,
     trackpadCursorX: Float,
     trackpadCursorY: Float,
@@ -77,6 +78,7 @@ internal fun VideoFrameCanvas(
                     null
                 },
                 zoom = viewportZoom,
+                embeddedCursor = embeddedCursor,
             )
             // The native pointer arbiter must see one-finger movement before the
             // viewport transform detector consumes it as a pan. It cancels
@@ -119,7 +121,8 @@ internal fun VideoFrameCanvas(
                 filterQuality = if (smoothScaling) FilterQuality.High else FilterQuality.None,
             )
         }
-        if (remoteInputEnabled &&
+        if (!embeddedCursor &&
+            remoteInputEnabled &&
             pointerMode == RemotePointerMode.TRACKPAD &&
             prefersOnScreenKeyboard &&
             !cursorVisibility.hasVisibleImage(remoteCursorFlow.value?.shape)

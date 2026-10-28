@@ -25,3 +25,18 @@ internal fun mergeRemoteCursor(previous: RemoteCursor?, update: RustRemoteCursor
     }
     return RemoteCursor(update.displayIndex, update.visible, update.x, update.y, shape)
 }
+
+/** A declaration from this authenticated connection, independent of cursor pixels. */
+enum class CursorPresentation { Unspecified, Embedded, Metadata }
+
+/** The bounded JSON request used by native connect; old hosts omit the declaration. */
+internal suspend fun queryCursorPresentation(request: suspend (String) -> String): CursorPresentation {
+    val response = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+        .decodeFromString<CompanionWireResponse>(request("""{"type":"snapshot","target":"cursor_presentation"}"""))
+    if (response.error != null) return CursorPresentation.Unspecified
+    return when (response.snapshot?.cursorPresentation) {
+        "embedded" -> CursorPresentation.Embedded
+        "metadata" -> CursorPresentation.Metadata
+        else -> CursorPresentation.Unspecified
+    }
+}

@@ -6,6 +6,7 @@
 //! evdev key codes here instead of relying on the current keyboard layout.
 
 use super::hyprland_pointer::{hyprland_socket, HyprlandPointer};
+use super::wayland_clipboard::{run_wtype, WaylandClipboard};
 use super::wayland_pointer::WaylandPointer;
 use evdev::{
     uinput::VirtualDevice, AbsInfo, AbsoluteAxisCode, AttributeSet, InputEvent, KeyCode,
@@ -17,7 +18,6 @@ use std::{
     io::{self, ErrorKind, Read, Write},
     os::unix::net::UnixStream,
     path::PathBuf,
-    process::{Child, Command, Stdio},
     sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
 };
@@ -25,7 +25,6 @@ use std::{
 const ABS_MAX: i32 = 65_535;
 const HYPRLAND_READY_TIMEOUT: Duration = Duration::from_secs(2);
 static DEVICE_COUNTER: AtomicU64 = AtomicU64::new(1);
-const TEXT_PROCESS_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum TextBackend {
@@ -100,8 +99,8 @@ impl UInputBackend {
         &mut self,
         x: i32,
         y: i32,
-        display_width: u32,
-        display_height: u32,
+        _display_width: u32,
+        _display_height: u32,
     ) -> io::Result<()> {
         if self.hyprland_pointer.is_some() {
             return Err(io::Error::new(
@@ -109,6 +108,15 @@ impl UInputBackend {
                 "Hyprland absolute input requires selected output geometry",
             ));
         }
+        // Non-Hyprland uinput ABS axes span the whole desktop, not the
+        // selected monitor. The queued point uses native desktop units.
+        let bounds = crate::output_metadata::native_desktop_bounds().ok_or_else(|| {
+            io::Error::new(
+                ErrorKind::InvalidInput,
+                "native desktop geometry is unavailable",
+            )
+        })?;
+        let (x, y, display_width, display_height) = super::desktop_absolute_target(x, y, bounds)?;
         let x = scale_absolute(x, display_width);
         let y = scale_absolute(y, display_height);
         if !self.has_absolute_position {
@@ -154,7 +162,7 @@ impl UInputBackend {
         }) {
             return Err(io::Error::new(
                 ErrorKind::InvalidInput,
-                "selected output geometry changed before input delivery",
+                super::StaleOutputTarget,
             ));
         }
         if self.wayland_pointer.is_none() {
@@ -167,6 +175,20 @@ impl UInputBackend {
             point.width,
             point.height,
         )
+    }
+
+    pub fn cancel_gesture(&mut self) -> io::Result<()> {
+        // Keep tracking any release that fails so Drop can retry it.
+        for code in self.held_keys.clone() {
+            self.emit(&[InputEvent::new(evdev::EventType::KEY.0, code.0, 0)])?;
+            track(&mut self.held_keys, code, false);
+        }
+        for code in self.held_buttons.clone() {
+            self.emit(&[InputEvent::new(evdev::EventType::KEY.0, code.0, 0)])?;
+            track(&mut self.held_buttons, code, false);
+        }
+        self.has_absolute_position = false;
+        Ok(())
     }
 
     pub fn button(&mut self, button: u32, pressed: bool) -> io::Result<()> {
@@ -414,7 +436,10 @@ fn unsupported(message: impl Into<String>) -> io::Error {
 }
 
 fn select_text_backend() -> Option<TextBackend> {
-    select_text_backend_from_commands(command_available("wtype"), command_available("wl-copy"))
+    select_text_backend_from_commands(
+        command_available("wtype"),
+        command_available("wl-copy") && command_available("wl-paste"),
+    )
 }
 
 fn select_text_backend_from_commands(
@@ -434,113 +459,6 @@ fn command_available(command: &str) -> bool {
     std::env::var_os("PATH")
         .map(|path| std::env::split_paths(&path).any(|directory| directory.join(command).is_file()))
         .unwrap_or(false)
-}
-
-fn run_wtype(text: &str) -> io::Result<()> {
-    let mut child = Command::new("wtype")
-        .arg("--")
-        .arg(text)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()?;
-    wait_for_child(&mut child)
-}
-
-struct WaylandClipboard {
-    children: Vec<Child>,
-}
-
-impl WaylandClipboard {
-    fn new(text: &str) -> io::Result<Self> {
-        let mut clipboard = Self {
-            children: Vec::with_capacity(2),
-        };
-        for primary in [false, true] {
-            let mut command = Command::new("wl-copy");
-            command
-                .args(["--paste-once", "--type", "text/plain;charset=utf-8"])
-                .stdin(Stdio::piped())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null());
-            if primary {
-                command.arg("--primary");
-            }
-            let mut child = command.spawn()?;
-            child
-                .stdin
-                .take()
-                .ok_or_else(|| io::Error::new(ErrorKind::BrokenPipe, "wl-copy stdin unavailable"))?
-                .write_all(text.as_bytes())?;
-            if let Some(status) = child.try_wait()? {
-                return Err(io::Error::new(
-                    ErrorKind::BrokenPipe,
-                    format!("wl-copy exited before paste with {status}"),
-                ));
-            }
-            clipboard.children.push(child);
-        }
-        Ok(clipboard)
-    }
-
-    fn finish_paste(&mut self) -> io::Result<()> {
-        let primary = self
-            .children
-            .get_mut(1)
-            .ok_or_else(|| io::Error::new(ErrorKind::NotFound, "primary clipboard unavailable"))?;
-        let deadline = Instant::now() + TEXT_PROCESS_TIMEOUT;
-        loop {
-            if let Some(status) = primary.try_wait()? {
-                return if status.success() {
-                    Ok(())
-                } else {
-                    Err(io::Error::other(format!(
-                        "primary wl-copy exited with {status}"
-                    )))
-                };
-            }
-            if Instant::now() >= deadline {
-                return Err(io::Error::new(
-                    ErrorKind::TimedOut,
-                    "Wayland clipboard paste was not consumed within 2 seconds",
-                ));
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-    }
-}
-
-impl Drop for WaylandClipboard {
-    fn drop(&mut self) {
-        for child in &mut self.children {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-    }
-}
-
-fn wait_for_child(child: &mut Child) -> io::Result<()> {
-    let deadline = Instant::now() + TEXT_PROCESS_TIMEOUT;
-    loop {
-        if let Some(status) = child.try_wait()? {
-            return if status.success() {
-                Ok(())
-            } else {
-                Err(io::Error::other(format!(
-                    "text input helper exited with {status}"
-                )))
-            };
-        }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(io::Error::new(
-                ErrorKind::TimedOut,
-                "text input helper exceeded its 2 second limit",
-            ));
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
 }
 
 fn track(held: &mut Vec<KeyCode>, code: KeyCode, pressed: bool) {

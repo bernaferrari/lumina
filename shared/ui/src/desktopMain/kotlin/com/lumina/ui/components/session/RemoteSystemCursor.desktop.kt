@@ -36,3 +36,16 @@ internal actual fun remoteCursorBitmap(shape: RemoteCursorShape): androidx.compo
         shape.width * 4,
     ).toComposeImageBitmap()
 }.getOrNull()
+
+internal actual fun embeddedRemoteSystemCursor(): PointerIcon? = runCatching {
+    val toolkit = Toolkit.getDefaultToolkit()
+    val best = toolkit.getBestCursorSize(1, 1)
+    if (best.width <= 0 || best.height <= 0) return null
+    PointerIcon(
+        toolkit.createCustomCursor(
+            BufferedImage(best.width, best.height, BufferedImage.TYPE_INT_ARGB),
+            Point(0, 0),
+            "Embedded remote cursor",
+        ),
+    )
+}.getOrNull()

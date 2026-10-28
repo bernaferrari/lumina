@@ -985,3 +985,169 @@ fn tunnel_opens_require_the_current_device_grant_to_carry_tunnels() {
     assert!(!tunnel_open_permitted(&live, &admitted));
     let _ = fs::remove_dir_all(root);
 }
+
+// These faults occur at the real file-system operations, rather than replacing
+// the transaction with a mock. A directory cannot be opened/renamed as a file.
+#[test]
+fn anchor_write_failure_does_not_commit_or_report_a_mutation() {
+    let root =
+        std::env::temp_dir().join(format!("lumina-trust-anchor-fail-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let path = root.join("device-trust.json");
+    let mut store = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+    store.enroll("phone", "Phone", "secret", &scopes()).unwrap();
+    let committed = fs::read(&path).unwrap();
+    let stores = KeyStores::for_store(&path);
+    let anchor = fs::read_dir(&stores.file_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.extension().is_some_and(|ext| ext == "anchor"))
+        .unwrap();
+    let blocked = anchor.with_extension("anchor.tmp");
+    fs::create_dir(&blocked).unwrap();
+    assert!(store.revoke("phone").is_err());
+    assert_eq!(fs::read(&path).unwrap(), committed);
+    assert_eq!(store.state.devices["phone"].status, TrustStatus::Active);
+    forget_revision_anchors();
+    assert!(store.rotate("phone", "replacement").is_err());
+    assert_eq!(fs::read(&path).unwrap(), committed);
+    fs::remove_dir(&blocked).unwrap();
+    store.revoke("phone").unwrap();
+    let revoked = fs::read(&path).unwrap();
+    fs::write(&path, &committed).unwrap();
+    forget_revision_anchors();
+    assert!(DeviceTrustStore::load_or_migrate(&path, &identity(), None).is_err());
+    fs::write(&path, revoked).unwrap();
+    assert_eq!(
+        DeviceTrustStore::load_or_migrate(&path, &identity(), None)
+            .unwrap()
+            .state
+            .devices["phone"]
+            .status,
+        TrustStatus::Revoked
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn durable_anchor_recovers_revocation_after_primary_rename_failure() {
+    let root =
+        std::env::temp_dir().join(format!("lumina-trust-rename-fail-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let path = root.join("device-trust.json");
+    let mut store = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+    store.enroll("phone", "Phone", "secret", &scopes()).unwrap();
+    let committed = fs::read(&path).unwrap();
+    let mut pending = store.state.clone();
+    pending.revision += 1;
+    pending.devices.get_mut("phone").unwrap().status = TrustStatus::Revoked;
+    fs::remove_file(&path).unwrap();
+    fs::create_dir(&path).unwrap();
+    assert!(write_state_atomic(&path, &pending).is_err());
+    assert!(recovery_path(&path).is_file());
+    fs::remove_dir(&path).unwrap();
+    fs::write(&path, &committed).unwrap();
+    forget_revision_anchors();
+    crate::trust_key::forget_cached_keys();
+    // Model restart with the old primary and the durable staged transaction.
+    let recovered = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+    assert_eq!(
+        recovered.state.devices["phone"].status,
+        TrustStatus::Revoked
+    );
+    assert!(!recovery_path(&path).exists());
+    fs::write(&path, &committed).unwrap();
+    forget_revision_anchors();
+    assert!(DeviceTrustStore::load_or_migrate(&path, &identity(), None).is_err());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn legacy_migration_refuses_an_unreadable_os_anchor() {
+    let root = std::env::temp_dir().join(format!(
+        "lumina-trust-legacy-os-fail-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    let path = root.join("device-trust.json");
+    fs::create_dir_all(&root).unwrap();
+    let legacy = TrustState {
+        schema: CURRENT_SCHEMA,
+        revision: 1,
+        host_certificate_b64: base64::engine::general_purpose::STANDARD.encode(identity()),
+        devices: BTreeMap::new(),
+    };
+    let bytes = serde_json::to_vec(&legacy).unwrap();
+    fs::write(&path, &bytes).unwrap();
+    forget_revision_anchors();
+    crate::trust_key::with_failed_os_anchor_reads(|| {
+        for _ in 0..2 {
+            assert!(DeviceTrustStore::load_or_migrate(&path, &identity(), None).is_err());
+            assert_eq!(fs::read(&path).unwrap(), bytes);
+            assert!(!recovery_path(&path).exists());
+            forget_revision_anchors();
+        }
+    });
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn first_read_requires_a_durable_anchor() {
+    let root = std::env::temp_dir().join(format!(
+        "lumina-trust-first-anchor-fail-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    let path = root.join("device-trust.json");
+    let store = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+    let bytes = fs::read(&path).unwrap();
+    let stores = KeyStores::for_store(&path);
+    let anchor = fs::read_dir(&stores.file_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.extension().is_some_and(|ext| ext == "anchor"))
+        .unwrap();
+    fs::remove_file(&anchor).unwrap();
+    fs::create_dir(anchor.with_extension("anchor.tmp")).unwrap();
+    forget_revision_anchors();
+    for _ in 0..2 {
+        assert!(DeviceTrustStore::load_or_migrate(&path, &identity(), None).is_err());
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+    }
+    drop(store);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn reading_a_newer_store_repairs_an_older_durable_anchor_before_admission() {
+    let root =
+        std::env::temp_dir().join(format!("lumina-trust-anchor-repair-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let path = root.join("device-trust.json");
+    let mut store = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+    store.enroll("phone", "Phone", "secret", &scopes()).unwrap();
+    let active = fs::read(&path).unwrap();
+    let previous_revision = store.state.revision;
+    store.revoke("phone").unwrap();
+    let stores = KeyStores::for_store(&path);
+    stores
+        .store_anchor(KeySource::File, &path, previous_revision)
+        .unwrap();
+    let anchor = fs::read_dir(&stores.file_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.extension().is_some_and(|ext| ext == "anchor"))
+        .unwrap();
+    let blocked = anchor.with_extension("anchor.tmp");
+    fs::create_dir(&blocked).unwrap();
+    forget_revision_anchors();
+    assert!(DeviceTrustStore::load_or_migrate(&path, &identity(), None).is_err());
+    fs::remove_dir(&blocked).unwrap();
+    let reopened = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+    assert_eq!(reopened.state.devices["phone"].status, TrustStatus::Revoked);
+    fs::write(&path, active).unwrap();
+    forget_revision_anchors();
+    assert!(DeviceTrustStore::load_or_migrate(&path, &identity(), None).is_err());
+    fs::remove_dir_all(root).unwrap();
+}

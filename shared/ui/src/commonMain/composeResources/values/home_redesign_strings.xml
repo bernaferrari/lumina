@@ -45,7 +45,7 @@
     <string name="add_setup_step3_body">Choose Pair a device there and paste the link here. You’ll confirm its security code first.</string>
     <string name="add_setup_ready">It’s ready</string>
     <string name="add_setup_guide">Open setup guide</string>
-    <string name="add_setup_terminal">Set up from a terminal</string>
+    <string name="add_setup_terminal">Already installed? Terminal commands</string>
     <string name="add_setup_terminal_hide">Hide terminal setup</string>
     <string name="add_id_hint">A Lumina ID. Enter the password shown under it.</string>
     <string name="add_id_needs_server">Lumina IDs need a connection server. Add one in Settings › Connections.</string>

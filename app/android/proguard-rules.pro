@@ -13,6 +13,13 @@
 -keep class * implements com.sun.jna.Library { *; }
 -keepclassmembers class * extends com.sun.jna.** { <fields>; <methods>; }
 
+# ML Kit discovers these classes through manifest metadata and invokes their
+# public no-argument constructors. Its older consumer rule preserves the class
+# names, but R8 full mode can still remove the constructors and break discovery.
+-keep class * implements com.google.firebase.components.ComponentRegistrar {
+    public <init>();
+}
+
 # JNA's desktop-only AWT helpers are never loaded on Android.
 -dontwarn java.awt.**
 -dontwarn com.sun.jna.**

@@ -37,7 +37,9 @@ r2d2_sqlite = "0.35"
 # the async HTTP client passed to it (redirects disabled for SSRF safety).
 # Our OIDC transport adapter uses the relay's current reqwest release without
 # retaining the older reqwest major used by openidconnect's optional adapter.
-openidconnect = { version = "4.0", default-features = false }
+# Published 4.0.1 with the maintainer's p256/p384 dependency migration only;
+# see vendor/openidconnect/README.lumina.md (RUSTSEC-2026-0387).
+openidconnect = { path = "../vendor/openidconnect", default-features = false }
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 
 [dev-dependencies]

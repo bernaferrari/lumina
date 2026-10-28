@@ -74,11 +74,13 @@ internal fun SessionDeckToolPanels(
     val accent = scheme.primary
     // Tools cover the remote while its video surface stays mounted.
     if (toolPage in setOf("menu", "deck") && snapshot != null) {
-        // Reserve two readable lines even when empty; action
-        // feedback never resizes the mounted menu or picture.
+        // Match the notice's two text lines, 20dp text padding, 48dp dismiss
+        // target and this slot's 8dp padding even before any feedback arrives.
         val feedbackHeight = with(LocalDensity.current) {
-            (MaterialTheme.typography.bodySmall.lineHeight.toDp() * 2).coerceAtLeast(36.dp)
+            (MaterialTheme.typography.bodySmall.lineHeight.toDp() * 2 + 20.dp).coerceAtLeast(48.dp) + 8.dp
         }
+        val feedbackMessage = actionStatus?.takeIf { errorMessage == null && it.isNotBlank() }
+        val feedbackScroll = rememberScrollState()
         FineControlToolPanel(toolWidth, toolHeight, onDismiss = { toolPage = null }) {
             Column(
                 Modifier.fillMaxWidth().heightIn(
@@ -172,12 +174,13 @@ internal fun SessionDeckToolPanels(
                     }
                 }
                 Box(
-                    Modifier.fillMaxWidth().heightIn(
-                        min = feedbackHeight.coerceAtLeast(56.dp),
-                    ).padding(horizontal = 12.dp, vertical = 4.dp),
+                    Modifier.fillMaxWidth().height(feedbackHeight)
+                        // Empty reserved space must not become an accessibility scroll region.
+                        .then(if (feedbackMessage == null) Modifier else Modifier.verticalScroll(feedbackScroll))
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
                     contentAlignment = Alignment.CenterStart,
                 ) {
-                    actionStatus?.takeIf { errorMessage == null && it.isNotBlank() }?.let { status ->
+                    feedbackMessage?.let { status ->
                         CompanionActionNotice(status, failed = actionFailed, onDismiss = onDismissActionStatus)
                     }
                 }

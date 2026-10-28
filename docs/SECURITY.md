@@ -398,7 +398,12 @@ another key.
   and the host refuses a store older than that record, even one sealed under the
   same key. Restoring an earlier copy therefore cannot bring back a revoked
   device. A store created after the old one was moved aside starts above the
-  record, so pairing again works.
+  record, so pairing again works. Writes sync an encrypted recovery candidate
+  before advancing the durable revision record, then replace the primary.
+  If replacement is interrupted after the revision advances, a validated
+  recovery candidate completes that transaction. An unavailable revision
+  record fails closed; a failed revision write is never reported as success.
+  OS revision writes remain serialized even after a keyring timeout.
 - **Failure handling.** A missing, locked or wrong key fails closed and admits no
   one. The error names the key source (and the key id when known), and the store
   file is left unchanged. To recover, unlock or restore the key, or move the

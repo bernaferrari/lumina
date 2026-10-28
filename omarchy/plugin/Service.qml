@@ -158,7 +158,9 @@ Item {
       for (var i = 0; i < list.length; i++) {
         var device = list[i]
         var row = { deviceId: String(device.id), deviceName: String(device.name || "A device"),
-          lastUsedMs: Number(device.lastUsedMs || 0), lastAddress: String(device.lastAddress || "") }
+          lastUsedMs: device.lastUsedMs === null ? 0
+            : typeof device.lastUsedMs === "number" && Number.isFinite(device.lastUsedMs) && device.lastUsedMs >= 0 ? device.lastUsedMs : -1,
+          lastAddress: String(device.lastAddress || "") }
         var existing = -1
         for (var j = i; j < pairedDevicesModel.count; j++) {
           if (pairedDevicesModel.get(j).deviceId === row.deviceId) { existing = j; break }
@@ -178,7 +180,7 @@ Item {
     }
   }
 
-  // Answers the device asking right now: "decline", "view", "control" or "files".
+  // Answers the device asking right now: "decline", "view" or "control".
   // Anything but decline pairs it for good, with only the chosen permissions.
   function answer(grant) {
     if (!installed || !asking || actionProcess.running) return
@@ -197,8 +199,10 @@ Item {
   }
 
   function lastUsedLabel(device) {
-    var ms = Number(device && device.lastUsedMs || 0)
-    if (ms <= 0) return "Hasn’t connected yet"
+    if (!device || device.lastUsedMs === undefined) return "Last use unavailable"
+    var ms = Number(device.lastUsedMs)
+    if (!Number.isFinite(ms) || ms < 0) return "Last use unavailable"
+    if (ms === 0) return "Hasn’t connected yet"
     var minutes = Math.floor((Date.now() - ms) / 60000)
     var when = minutes < 1 ? "just now"
       : minutes < 60 ? minutes + " min ago"

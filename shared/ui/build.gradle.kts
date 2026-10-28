@@ -73,6 +73,7 @@ kotlin {
         }
         commonTest.dependencies {
             implementation(libs.kotlin.test)
+            implementation(libs.kotlinx.coroutines.test)
         }
         getByName("desktopTest").dependencies {
             // Coordinator credential tests run against the real CredentialVault over an
@@ -80,9 +81,6 @@ kotlin {
             implementation(project.dependencies.project(":shared:connectivity"))
             implementation(libs.kotlinx.coroutines.core)
             implementation(libs.sqldelight.jvm)
-            // SessionViewModel characterization tests drive the real Orbit
-            // container on a TestScope with virtual-time reconnect backoff.
-            implementation(libs.kotlinx.coroutines.test)
         }
         androidMain.dependencies {
             implementation(libs.androidx.activity.compose)

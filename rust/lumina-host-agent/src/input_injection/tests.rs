@@ -659,6 +659,34 @@ impl FakeDeviceBackend {
 }
 
 impl InputBackend for FakeDeviceBackend {
+    fn move_on_output(
+        &mut self,
+        output: &str,
+        _point: output_mapping::InputPoint,
+    ) -> std::io::Result<()> {
+        if output == "stale" {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                StaleOutputTarget,
+            ))
+        } else {
+            self.event("move");
+            Ok(())
+        }
+    }
+    fn cancel_gesture(&mut self) -> std::io::Result<()> {
+        if self.fail_key_releases {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::BrokenPipe,
+                "device write failed",
+            ));
+        }
+        for _ in std::mem::take(&mut self.held_keys) {
+            self.event("release");
+        }
+        Ok(())
+    }
+
     fn move_mouse(&mut self, _x: i32, _y: i32, _w: u32, _h: u32) -> std::io::Result<()> {
         self.event("move");
         Ok(())
@@ -1146,4 +1174,176 @@ fn malformed_carried_references_fall_back_to_the_stream_space_interpretation() {
         // (960, 540) in 1920×1080 stream space onto the 3840×2160 display.
         assert_eq!(injected, (1920, 1080, 3840, 2160), "payload: {payload}");
     }
+}
+
+#[test]
+fn stale_output_releases_held_state_and_owner_resumes_after_fresh_motion() {
+    let (events, received) = std::sync::mpsc::channel();
+    let owner = NativeOwner::start_with_result(
+        16,
+        move || {
+            Ok(FakeDeviceBackend {
+                events,
+                held_keys: Vec::new(),
+                fail_key_releases: false,
+                unsupported_key_codes: Vec::new(),
+            })
+        },
+        dispatch_real,
+    )
+    .unwrap();
+    owner.send(InputCommand::Key(16, true)).unwrap();
+    assert_eq!(
+        received.recv_timeout(Duration::from_secs(1)).unwrap(),
+        "press"
+    );
+    let point = output_mapping::InputPoint {
+        x: 2,
+        y: 3,
+        width: 100,
+        height: 100,
+        desktop_x: 2,
+        desktop_y: 3,
+    };
+    owner
+        .send(InputCommand::MoveOnOutput {
+            output: "stale".into(),
+            point,
+        })
+        .unwrap();
+    assert_eq!(
+        received.recv_timeout(Duration::from_secs(1)).unwrap(),
+        "release"
+    );
+    // An acknowledged non-pointer operation fences cancellation before the fresh gesture.
+    assert_eq!(owner.send_key_click(1), Err(InputStatus::Ignored));
+    assert_eq!(owner.status(), None);
+    owner.send(InputCommand::Button(0, true)).unwrap();
+    owner.send(InputCommand::Move(8, 9, 100, 100)).unwrap();
+    owner.send(InputCommand::Button(0, true)).unwrap();
+    assert_eq!(
+        received.recv_timeout(Duration::from_secs(1)).unwrap(),
+        "move"
+    );
+    assert_eq!(
+        received.recv_timeout(Duration::from_secs(1)).unwrap(),
+        "button"
+    );
+    assert!(received.try_recv().is_err());
+}
+
+#[test]
+fn stale_output_discards_queued_clicks_scroll_and_modifier_edges() {
+    let (events, received) = std::sync::mpsc::channel();
+    let (entered, entering) = std::sync::mpsc::channel();
+    let (release, blocked) = std::sync::mpsc::channel();
+    // Dispatch closures are Fn, so contain the receiver in a mutex.
+    let blocked = Mutex::new(blocked);
+    let owner = NativeOwner::start_with_result(
+        16,
+        move || {
+            Ok(FakeDeviceBackend {
+                events,
+                held_keys: Vec::new(),
+                fail_key_releases: false,
+                unsupported_key_codes: Vec::new(),
+            })
+        },
+        move |backend, command| {
+            if matches!(&command, InputCommand::MoveOnOutput { output, .. } if output == "stale") {
+                entered.send(()).unwrap();
+                blocked
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(1))
+                    .unwrap();
+            }
+            dispatch_real(backend, command)
+        },
+    )
+    .unwrap();
+    owner.send(InputCommand::Key(16, true)).unwrap();
+    assert_eq!(
+        received.recv_timeout(Duration::from_secs(1)).unwrap(),
+        "press"
+    );
+    let point = output_mapping::InputPoint {
+        x: 2,
+        y: 3,
+        width: 100,
+        height: 100,
+        desktop_x: 2,
+        desktop_y: 3,
+    };
+    owner
+        .send(InputCommand::MoveOnOutput {
+            output: "stale".into(),
+            point,
+        })
+        .unwrap();
+    entering.recv_timeout(Duration::from_secs(1)).unwrap();
+    owner.send(InputCommand::Button(0, true)).unwrap();
+    owner.send(InputCommand::Scroll(0, 1)).unwrap();
+    owner.send(InputCommand::Key(17, true)).unwrap();
+    owner.send(InputCommand::Button(0, false)).unwrap();
+    release.send(()).unwrap();
+    assert_eq!(
+        received.recv_timeout(Duration::from_secs(1)).unwrap(),
+        "release"
+    );
+    assert_eq!(owner.send_key_click(1), Err(InputStatus::Ignored));
+    assert!(
+        received.try_recv().is_err(),
+        "stale gesture edges must not reach native input"
+    );
+    assert_eq!(owner.status(), None);
+}
+
+#[test]
+fn stale_geometry_is_terminal_if_releasing_held_state_fails() {
+    let (events, _received) = std::sync::mpsc::channel();
+    let mut backend = FakeDeviceBackend {
+        events,
+        held_keys: vec![16],
+        fail_key_releases: true,
+        unsupported_key_codes: Vec::new(),
+    };
+    let point = output_mapping::InputPoint {
+        x: 2,
+        y: 3,
+        width: 100,
+        height: 100,
+        desktop_x: 2,
+        desktop_y: 3,
+    };
+    assert_eq!(
+        dispatch_real(
+            &mut backend,
+            InputCommand::MoveOnOutput {
+                output: "stale".into(),
+                point
+            }
+        ),
+        Err(InputStatus::BackendStopped)
+    );
+    assert_eq!(
+        backend.held_keys,
+        vec![16],
+        "failed releases stay tracked for Drop"
+    );
+}
+
+#[test]
+fn desktop_absolute_target_uses_whole_desktop_extent_and_negative_origin() {
+    let bounds = (-1920, -200, 4480, 1640);
+    assert_eq!(
+        desktop_absolute_target(-960, 340, bounds).unwrap(),
+        (960, 540, 4480, 1640)
+    );
+    assert_eq!(
+        desktop_absolute_target(1280, 520, bounds).unwrap(),
+        (3200, 720, 4480, 1640)
+    );
+    assert!(desktop_absolute_target(-1921, 340, bounds).is_err());
+    assert!(desktop_absolute_target(2560, 520, bounds).is_err());
 }

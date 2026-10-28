@@ -443,75 +443,12 @@ jobs:
           rustup target add aarch64-linux-android x86_64-linux-android
           cargo install cargo-ndk --locked
 
-      # Resolve the newest installed NDK (ubuntu-latest runners ship several)
-      # and export both variables cargo-ndk / the codec build scripts expect.
-      - name: Set up Android NDK
-        run: |
-          ndk="$(find "$ANDROID_HOME/ndk" -mindepth 2 -maxdepth 2 -name source.properties -print \
-            | sed 's#/source.properties$##' | sort -V | tail -1)"
-          if [[ -z "$ndk" ]]; then
-            echo "error: no Android NDK found under $ANDROID_HOME/ndk" >&2
-            exit 1
-          fi
-          echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
-          echo "NDK_HOME=$ndk" >> "$GITHUB_ENV"
-
-      # Build with the SHIPPED feature matrix (scripts/build-rust-mobile.sh:17),
-      # not the feature-bare default-less crate, so the .so matches the artifact
-      # that ships and the UniFFI bindings generated in the next step checksum-
-      # verify against symbols that actually exist. Vendored static Opus/libvpx
-      # are rebuilt from source (rust/vendor/ is gitignored) and wired via the
-      # same OPUS_*/VPX_* env vars build-rust-mobile.sh uses; the audiopus_sys
-      # / env-libvpx-sys build-script caches are cleared first because
-      # audiopus_sys declares no rerun-if-env-changed inputs (env-libvpx-sys
-      # does, but the purge is harmless defense for both).
-      - name: Cross-compile liblumina_ffi from source (shipped feature matrix)
-        run: |
-          cd rust
-          export CMAKE_ARGS="${CMAKE_ARGS:--DCMAKE_POLICY_VERSION_MINIMUM=3.5}"
-          chmod +x ../scripts/build-opus-mobile.sh ../scripts/build-libvpx-mobile.sh
-          ../scripts/build-opus-mobile.sh
-          ../scripts/build-libvpx-mobile.sh
-          for abi in arm64-v8a x86_64; do
-            case "$abi" in
-              arm64-v8a) rust_triple=aarch64-linux-android ;;
-              x86_64)    rust_triple=x86_64-linux-android ;;
-            esac
-            find "target/$rust_triple/release/build" -maxdepth 1 \
-              \( -name 'audiopus_sys-*' -o -name 'env-libvpx-sys-*' \) \
-              -exec rm -rf {} + 2>/dev/null || true
-            export OPUS_LIB_DIR="$PWD/vendor/opus/$abi"
-            export OPUS_STATIC=1
-            export OPUS_NO_PKG=1
-            export VPX_VERSION="$(sed -n 's/^VPX_VERSION="\${VPX_VERSION:-\(.*\)}"$/\1/p' ../scripts/build-libvpx-mobile.sh | head -1)"
-            export VPX_LIB_DIR="$PWD/vendor/libvpx/$abi/lib"
-            export VPX_INCLUDE_DIR="$PWD/vendor/libvpx/$abi/include"
-            export VPX_STATIC=1
-            export PKG_CONFIG_ALLOW_CROSS=1
-            cargo ndk -t "$abi" \
-              -o ../shared/engine/src/androidMain/jniLibs \
-              build --release --no-default-features \
-              --features webrtc,mobile-vpx-decode,mobile-openssl,vnc-sftp,audio-encode \
-              -p lumina-ffi
-            readelf="$(find "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt" -path '*/bin/llvm-readelf' -type f -print -quit)"
-            if [[ -z "$readelf" ]]; then
-              echo "error: llvm-readelf not found under $ANDROID_NDK_HOME" >&2
-              exit 1
-            fi
-            if "$readelf" --dyn-syms "../shared/engine/src/androidMain/jniLibs/$abi/liblumina_ffi.so" \
-                | grep -qE 'UND[[:space:]]+(opus_|vpx_)'; then
-              echo "error: $abi liblumina_ffi.so contains unresolved codec symbols" >&2
-              exit 1
-            fi
-            if ! "$readelf" --dyn-syms "../shared/engine/src/androidMain/jniLibs/$abi/liblumina_ffi.so" \
-                | grep -q uniffi_lumina_ffi_checksum_func_ssh_tunnel_open; then
-              echo "error: $abi liblumina_ffi.so missing vnc-sftp UniFFI exports (feature matrix diverged)" >&2
-              exit 1
-            fi
-          done
-
-      - name: Generate UniFFI Kotlin bindings
-        run: ./scripts/bindgen-kotlin.sh
+      # Use the same versioned codecs, feature matrix and Android-derived bindings
+      # as local builds. The script validates both JNI ABIs before Gradle runs.
+      - name: Build Android native libraries and Kotlin bindings
+        env:
+          MOBILE_SCOPE: android
+        run: ./scripts/build-rust-mobile.sh release
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0

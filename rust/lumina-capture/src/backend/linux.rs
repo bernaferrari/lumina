@@ -49,6 +49,8 @@ pub fn create(config: &CaptureConfig) -> Result<Box<dyn CaptureBackend>> {
 
 pub struct LinuxBackend {
     _recorder: VideoRecorder,
+    output_identity: String,
+    display_index: usize,
     receiver: Receiver<Frame>,
     width: u32,
     height: u32,
@@ -57,12 +59,15 @@ pub struct LinuxBackend {
 impl LinuxBackend {
     pub fn new(config: &CaptureConfig) -> Result<Self> {
         let monitors = Monitor::all().map_err(map_xcap)?;
-        let monitor = monitors
-            .into_iter()
-            .nth(config.display_index)
-            .ok_or_else(|| {
-                LuminaError::Capture(format!("display {} not found", config.display_index))
-            })?;
+        let (display_index, monitor) = match config.display_name.as_deref() {
+            Some(identity) => monitors
+                .into_iter()
+                .enumerate()
+                .find(|(_, monitor)| monitor.name().ok().as_deref() == Some(identity)),
+            None => monitors.into_iter().enumerate().nth(config.display_index),
+        }
+        .ok_or_else(|| LuminaError::Capture("selected X11 capture output is unavailable".into()))?;
+        let output_identity = monitor.name().map_err(map_xcap)?;
         let width = monitor.width().map_err(map_xcap)?;
         let height = monitor.height().map_err(map_xcap)?;
         let session = match session_from_env() {
@@ -77,6 +82,8 @@ impl LinuxBackend {
         recorder.start().map_err(map_xcap)?;
         Ok(Self {
             _recorder: recorder,
+            output_identity,
+            display_index,
             receiver,
             width,
             height,
@@ -85,6 +92,13 @@ impl LinuxBackend {
 }
 
 impl CaptureBackend for LinuxBackend {
+    fn active_output_name(&self) -> Option<&str> {
+        Some(&self.output_identity)
+    }
+    fn active_display_index(&self) -> Option<usize> {
+        Some(self.display_index)
+    }
+
     fn capture_frame(&mut self) -> Result<CapturedFrame> {
         for _ in 0..8 {
             match self.receiver.recv_timeout(Duration::from_millis(250)) {

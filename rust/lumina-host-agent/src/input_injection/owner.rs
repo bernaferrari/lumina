@@ -113,6 +113,19 @@ impl InputQueue {
         }
     }
 
+    fn discard_stale_gesture(&self) {
+        if let Ok(mut state) = self.state.lock() {
+            state.commands.retain(|command| {
+                matches!(
+                    command,
+                    InputCommand::Text { .. }
+                        | InputCommand::Paste { .. }
+                        | InputCommand::KeyClick { .. }
+                )
+            });
+        }
+    }
+
     pub(super) fn fail(&self, status: InputStatus) {
         record_failure(&self.failure, status);
         self.cancelled.store(true, Ordering::Release);
@@ -137,6 +150,16 @@ impl InputQueue {
     }
 }
 
+/// A validated output changed between queueing and native delivery.
+#[derive(Debug)]
+pub(super) struct StaleOutputTarget;
+impl std::fmt::Display for StaleOutputTarget {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("selected output geometry changed before input delivery")
+    }
+}
+impl std::error::Error for StaleOutputTarget {}
+
 /// Contract shared by every platform input backend.
 ///
 /// Raw event writes return `io::Result` so the session-owned worker can
@@ -152,6 +175,10 @@ pub(super) trait InputBackend {
         point: output_mapping::InputPoint,
     ) -> std::io::Result<()> {
         self.move_mouse(point.x, point.y, point.width, point.height)
+    }
+    /// Release native held state when an output change cancels a gesture.
+    fn cancel_gesture(&mut self) -> std::io::Result<()> {
+        Ok(())
     }
     fn button(&mut self, button: u32, pressed: bool) -> std::io::Result<()>;
     fn scroll(&mut self, dx: i32, dy: i32) -> std::io::Result<()>;
@@ -202,7 +229,20 @@ pub(super) fn dispatch_backend_event<B: InputBackend>(
             event_write_outcome(unsupported_events, backend.move_mouse(x, y, w, h))
         }
         InputCommand::MoveOnOutput { output, point } => {
-            event_write_outcome(unsupported_events, backend.move_on_output(&output, point))
+            match backend.move_on_output(&output, point) {
+                Err(error)
+                    if error
+                        .get_ref()
+                        .is_some_and(|cause| cause.is::<StaleOutputTarget>()) =>
+                {
+                    backend.cancel_gesture().map_err(|error| {
+                        warn!("native input could not release a cancelled gesture: {error}");
+                        InputStatus::BackendStopped
+                    })?;
+                    Err(InputStatus::StaleGeneration)
+                }
+                result => event_write_outcome(unsupported_events, result),
+            }
         }
         InputCommand::Button(button, pressed) => {
             event_write_outcome(unsupported_events, backend.button(button, pressed))
@@ -382,14 +422,35 @@ impl NativeOwner {
                             return;
                         }
                     };
+                let mut pointer_ready = true;
                 while let Some(command) = worker_queue.recv() {
                     if worker_cancelled.load(Ordering::Acquire) {
                         break;
                     }
+                    if !pointer_ready
+                        && matches!(
+                            &command,
+                            InputCommand::Button(..) | InputCommand::Scroll(..)
+                        )
+                    {
+                        continue;
+                    }
+                    let positions_pointer = matches!(
+                        &command,
+                        InputCommand::Move(..) | InputCommand::MoveOnOutput { .. }
+                    );
                     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         dispatch(&mut backend, command)
                     })) {
-                        Ok(Ok(())) => {}
+                        Ok(Ok(())) => {
+                            if positions_pointer {
+                                pointer_ready = true;
+                            }
+                        }
+                        Ok(Err(InputStatus::StaleGeneration)) => {
+                            pointer_ready = false;
+                            worker_queue.discard_stale_gesture();
+                        }
                         Ok(Err(InputStatus::TextBackendUnavailable)) => {
                             warn!("native Unicode text backend is unavailable for this input");
                         }

@@ -137,6 +137,7 @@ kotlin {
         }
         commonTest.dependencies {
             implementation(libs.kotlin.test)
+            implementation(libs.kotlinx.coroutines.test)
         }
         // src/jvmShared is compiled into each JVM target together with that
         // target's own UniFFI bindings (see below), never as a shared source
@@ -173,7 +174,6 @@ kotlin.sourceSets {
         kotlin.srcDir(generateRuntimeIdentity)
     }
     named("desktopTest") {
-        dependencies { implementation(libs.kotlinx.coroutines.test) }
         resources.srcDir(rootProject.file("docs/protocol/fixtures"))
         resources.srcDir(rootProject.file("shared/test-vectors"))
     }

@@ -193,6 +193,7 @@ data class SessionPerformanceState(
 
 /** Video settings: the Sunshine stream and pairing, and native screen sharing on/off. */
 data class SessionVideoState(
+    val cursorPresentation: com.lumina.engine.protocol.CursorPresentation = com.lumina.engine.protocol.CursorPresentation.Unspecified,
     val sunshineServerInfo: SunshineServerInfo? = null,
     val sunshineIdentityAvailable: Boolean = false,
     val sunshinePairing: Boolean = false,

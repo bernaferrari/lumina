@@ -30,6 +30,8 @@ import com.lumina.engine.files.ReceivedFileSource
 import com.lumina.engine.protocol.AudioFrame
 import com.lumina.engine.protocol.ClipboardPayload
 import com.lumina.engine.protocol.ConnectionEvent
+import com.lumina.engine.protocol.DesktopCompanionAction
+import com.lumina.engine.protocol.DesktopCompanionOperation
 import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.engine.protocol.FailedProtocolOperation
 import com.lumina.engine.protocol.FileTransferHandle
@@ -91,6 +93,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestCoroutineScheduler
@@ -112,6 +115,8 @@ import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNotSame
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -269,6 +274,7 @@ class SessionViewModelCharacterizationTest {
         useProductionKoinFactory: Boolean = false,
         native: Boolean = false,
         secondReplacementEngine: ProtocolEngine? = null,
+        configOverride: ConfigRepository? = null,
     ): Harness {
         // Detached from the TestScope's job (same scheduler, so the backoff stays
         // virtual): runTest must not wait on the VM's long-lived collectors
@@ -285,7 +291,7 @@ class SessionViewModelCharacterizationTest {
         LuminaDatabase.Schema.create(driver)
         val database = LuminaDatabase(driver)
         val vault = CredentialVault(database)
-        val configRepository = FakeConfigRepository(config)
+        val configRepository = configOverride ?: FakeConfigRepository(config)
         val sessionRepository = InMemorySessionRepository()
         val coordinator =
             SessionConnectCoordinator(
@@ -1272,6 +1278,226 @@ class SessionViewModelCharacterizationTest {
     }
 
     @Test
+    fun authenticatedCursorModeIsPublishedAndClearedBeforeAReplacementConnect() = runTest {
+        val harness = newHarness(native = true, config = nativeConfig, endpointResolver = StaticNativeEndpointResolver, realTime = true)
+        try {
+            harness.engine.cursorPresentation = com.lumina.engine.protocol.CursorPresentation.Embedded
+            harness.vm.connect(nativeHost, nativeProfile)
+            val connected = harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.CONNECTED }
+            assertEquals(com.lumina.engine.protocol.CursorPresentation.Embedded, connected.video.cursorPresentation)
+            harness.vm.disconnect().join()
+            harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.DISCONNECTED }
+            harness.engine.cursorPresentation = com.lumina.engine.protocol.CursorPresentation.Unspecified
+            harness.armConnectGate()
+            harness.vm.retryConnect()
+            val waiting = harness.awaitFinalState { harness.engine.parked.get() == 1 }
+            assertEquals(com.lumina.engine.protocol.CursorPresentation.Unspecified, waiting.video.cursorPresentation)
+            harness.releaseParkedConnect()
+            val replacement = harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.CONNECTED }
+            assertEquals(com.lumina.engine.protocol.CursorPresentation.Unspecified, replacement.video.cursorPresentation)
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test
+    fun polledAsynchronousActionFailureIsShownOnceForTheAcceptedAction() = runTest {
+        val harness = newHarness(native = true, config = nativeConfig, endpointResolver = StaticNativeEndpointResolver, realTime = true)
+        try {
+            harness.vm.connect(nativeHost, nativeProfile)
+            harness.awaitFinalState {
+                it.connection.connectionStatus == ConnectionStatus.CONNECTED &&
+                    it.companion.companionSnapshot != null &&
+                    !it.companion.companionLoading
+            }
+            harness.vm.invokeDesktopAction(DesktopCompanionAction("menu_action", "launch:fixture")).join()
+            val accepted = harness.engine.desktopActions.single()
+            assertFalse(accepted.actionId.isNullOrBlank())
+            assertTrue(harness.vm.container.stateFlow.value.companion.companionFeedback?.dismissMenu == true)
+            harness.engine.companionSnapshot = harness.engine.companionSnapshot.copy(
+                operation = DesktopCompanionOperation("Launch app", "failed", "operation exited with status 7", accepted.actionId),
+            )
+            harness.vm.refreshDesktopCompanion().join()
+            assertTrue(harness.vm.container.stateFlow.value.companion.companionFeedback?.failed == true)
+            harness.awaitFinalState(timeoutMs = 10_000) { it.companion.companionFeedback == null }
+            harness.vm.refreshDesktopCompanion().join()
+            assertEquals(
+                null,
+                harness.vm.container.stateFlow.value.companion.companionFeedback,
+                "Repeated polling must not resurrect an automatically dismissed failure",
+            )
+            assertEquals(ConnectionStatus.CONNECTED, harness.vm.container.stateFlow.value.connection.connectionStatus)
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test
+    fun polledLaunchSuccessDoesNotResurrectDismissedAcceptanceButThemeCompletionIsShown() = runTest {
+        val harness = newHarness(native = true, config = nativeConfig, endpointResolver = StaticNativeEndpointResolver, realTime = true)
+        try {
+            harness.vm.connect(nativeHost, nativeProfile)
+            harness.awaitFinalState {
+                it.connection.connectionStatus == ConnectionStatus.CONNECTED &&
+                    it.companion.companionSnapshot != null &&
+                    !it.companion.companionLoading
+            }
+            harness.vm.invokeDesktopAction(DesktopCompanionAction("menu_action", "launch:fixture")).join()
+            val launch = harness.engine.desktopActions.last()
+            assertTrue(harness.vm.container.stateFlow.value.companion.companionFeedback?.dismissMenu == true)
+            harness.vm.dismissDesktopActionFeedback()
+            harness.awaitFinalState { it.companion.companionFeedback == null }
+            harness.engine.companionSnapshot = harness.engine.companionSnapshot.copy(
+                operation = DesktopCompanionOperation("Launch app", "succeeded", actionId = launch.actionId),
+            )
+            harness.vm.refreshDesktopCompanion().join()
+            assertEquals(
+                null,
+                harness.vm.container.stateFlow.value.companion.companionFeedback,
+                "Successful process exit must not repeat an already accepted launch",
+            )
+
+            harness.vm.invokeDesktopAction(DesktopCompanionAction("theme", "fixture")).join()
+            val theme = harness.engine.desktopActions.last()
+            val started = harness.vm.container.stateFlow.value.companion.companionFeedback
+            assertNotNull(started)
+            harness.engine.companionSnapshot = harness.engine.companionSnapshot.copy(
+                operation = DesktopCompanionOperation("Theme", "succeeded", actionId = theme.actionId),
+            )
+            harness.vm.refreshDesktopCompanion().join()
+            val completed = harness.vm.container.stateFlow.value.companion.companionFeedback
+            assertNotNull(completed)
+            assertNotEquals(started, completed, "Theme completion provides new information after the initial progress")
+            assertFalse(completed.failed)
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test
+    fun lateOperationFromAnOlderActionCannotReplaceNewerFeedback() = runTest {
+        val harness = newHarness(native = true, config = nativeConfig, endpointResolver = StaticNativeEndpointResolver, realTime = true)
+        try {
+            harness.vm.connect(nativeHost, nativeProfile)
+            harness.awaitFinalState {
+                it.connection.connectionStatus == ConnectionStatus.CONNECTED &&
+                    it.companion.companionSnapshot != null &&
+                    !it.companion.companionLoading
+            }
+            harness.vm.invokeDesktopAction(DesktopCompanionAction("theme", "first")).join()
+            val older = harness.engine.desktopActions.single()
+            harness.vm.invokeDesktopAction(DesktopCompanionAction("theme", "second")).join()
+            val current = harness.engine.desktopActions.last()
+            val feedback = harness.vm.container.stateFlow.value.companion.companionFeedback
+            harness.engine.companionSnapshot = harness.engine.companionSnapshot.copy(
+                operation = DesktopCompanionOperation("Theme", "failed", actionId = older.actionId),
+            )
+            harness.vm.refreshDesktopCompanion().join()
+            assertEquals(feedback, harness.vm.container.stateFlow.value.companion.companionFeedback)
+            harness.engine.companionSnapshot = harness.engine.companionSnapshot.copy(
+                operation = DesktopCompanionOperation("Theme", "failed", actionId = current.actionId),
+            )
+            harness.vm.refreshDesktopCompanion().join()
+            assertTrue(harness.vm.container.stateFlow.value.companion.companionFeedback?.failed == true)
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test
+    fun oldSessionOperationCannotReportFailureAfterReconnectOnTheSameEngine() = runTest {
+        val harness = newHarness(native = true, config = nativeConfig, endpointResolver = StaticNativeEndpointResolver, realTime = true)
+        try {
+            harness.vm.connect(nativeHost, nativeProfile)
+            harness.awaitFinalState {
+                it.connection.connectionStatus == ConnectionStatus.CONNECTED &&
+                    it.companion.companionSnapshot != null &&
+                    !it.companion.companionLoading
+            }
+            harness.vm.invokeDesktopAction(DesktopCompanionAction("theme", "fixture")).join()
+            val accepted = harness.engine.desktopActions.single()
+            harness.vm.disconnect().join()
+            harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.DISCONNECTED }
+            harness.engine.companionSnapshot = harness.engine.companionSnapshot.copy(
+                operation = DesktopCompanionOperation("Theme", "failed", actionId = accepted.actionId),
+            )
+            harness.vm.retryConnect()
+            harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.CONNECTED && !it.companion.companionLoading }
+            harness.vm.refreshDesktopCompanion().join()
+            assertFalse(harness.vm.container.stateFlow.value.companion.companionFeedback?.failed == true)
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test
+    fun failedRecentConnectionSaveDoesNotStrandTheConnectedEngineOrFrameObserver() = runTest {
+        val uncaught = ConcurrentLinkedQueue<Throwable>()
+        val memory = FakeConfigRepository(LuminaConfig())
+        val saveAttempts = AtomicInteger()
+        val repository = object : ConfigRepository by memory {
+            override suspend fun updateConfig(transform: (LuminaConfig) -> LuminaConfig) {
+                val updated = transform(memory.getConfig())
+                if (updated.viewer.lastConnectedHostId == vncHost) {
+                    saveAttempts.incrementAndGet()
+                    throw IllegalStateException("fixture persistence unavailable")
+                }
+                memory.updateConfig { updated }
+            }
+        }
+        val harness = newHarness(configOverride = repository, onUncaught = { uncaught.add(it) })
+        try {
+            harness.vm.connect(vncHost, vncProfile)
+            harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.CONNECTED || uncaught.isNotEmpty() }
+            assertTrue(uncaught.isEmpty(), "Optional history must not escape the connection intent")
+            assertEquals(ConnectionStatus.CONNECTED, harness.vm.container.stateFlow.value.connection.connectionStatus)
+            assertEquals(1, saveAttempts.get())
+            val frame = VideoFrame(2, 2, 1, ByteArray(16), 8)
+            harness.engine.frames.value = frame
+            harness.awaitFinalState { harness.vm.frameFlow.value === frame }
+            assertTrue(harness.engine.isConnected)
+            assertEquals(0, harness.engine.disconnectCalls.get())
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test
+    fun disconnectWhileSavingRecentConnectionCancelsTheOwnerWithoutPublishingConnected() = runTest {
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val memory = FakeConfigRepository(LuminaConfig())
+        val uncaught = ConcurrentLinkedQueue<Throwable>()
+        val repository = object : ConfigRepository by memory {
+            override suspend fun updateConfig(transform: (LuminaConfig) -> LuminaConfig) {
+                val updated = transform(memory.getConfig())
+                if (updated.viewer.lastConnectedHostId == vncHost) {
+                    entered.complete(Unit)
+                    release.await()
+                }
+                memory.updateConfig { updated }
+            }
+        }
+        val harness = newHarness(configOverride = repository, onUncaught = { uncaught.add(it) }, realTime = true)
+        try {
+            harness.vm.connect(vncHost, vncProfile)
+            harness.awaitFinalState { entered.isCompleted }
+            harness.vm.disconnect().join()
+            harness.awaitFinalState { it.connection.connectionStatus == ConnectionStatus.DISCONNECTED }
+            release.complete(Unit)
+            harness.settle(100)
+            assertEquals(ConnectionStatus.DISCONNECTED, harness.vm.container.stateFlow.value.connection.connectionStatus)
+            assertEquals(null, harness.vm.frameFlow.value)
+            assertEquals(null, memory.getConfig().viewer.lastConnectedHostId)
+            assertTrue(uncaught.isEmpty(), "Cancellation must not become an ordinary connection error")
+            assertTrue(harness.sideEffects().none { it is SessionSideEffect.ShowToast })
+        } finally {
+            release.complete(Unit)
+            harness.close()
+        }
+    }
+
+    @Test
     fun diagnosticsUseTheAuthenticatedEndpointInsteadOfTheRequestedAddress() = runTest {
         val harness = newHarness()
         try {
@@ -2086,6 +2312,8 @@ class SessionViewModelCharacterizationTest {
             reversed = enabled
             return Result.success(Unit)
         }
+        override var cursorPresentation = com.lumina.engine.protocol.CursorPresentation.Unspecified
+        override var sessionGeneration = 0L
         val connectCalls = AtomicInteger()
         val disconnectCalls = AtomicInteger()
 
@@ -2128,6 +2356,7 @@ class SessionViewModelCharacterizationTest {
                 Result.failure(error)
             } else {
                 connected = true
+                sessionGeneration++
                 reversed = false
                 Result.success(Unit)
             }
@@ -2161,8 +2390,27 @@ class SessionViewModelCharacterizationTest {
             }
         }
 
+        @Volatile var companionSnapshot = DesktopCompanionSnapshot(schema = 1, supported = true, videoEnabled = true)
+        val desktopActions = ConcurrentLinkedQueue<DesktopCompanionAction>()
+        override suspend fun invokeDesktopAction(action: DesktopCompanionAction): Result<DesktopCompanionSnapshot> {
+            desktopActions.add(action)
+            companionSnapshot = companionSnapshot.copy(
+                operation = DesktopCompanionOperation(
+                    if (action.type ==
+                        "menu_action"
+                    ) {
+                        "Launch app"
+                    } else {
+                        "Theme"
+                    },
+                    "running",
+                    actionId = action.actionId,
+                ),
+            )
+            return Result.success(companionSnapshot)
+        }
         override suspend fun fetchDesktopCompanion(): Result<DesktopCompanionSnapshot> = if (transport == TransportType.QUIC) {
-            Result.success(DesktopCompanionSnapshot(schema = 1, supported = true, videoEnabled = true))
+            Result.success(companionSnapshot)
         } else {
             super<ProtocolEngine>.fetchDesktopCompanion()
         }
@@ -2198,7 +2446,8 @@ class SessionViewModelCharacterizationTest {
             return directoryReply?.await() ?: Result.success(RemoteDirectoryListing(currentPath = path.ifBlank { "/current" }))
         }
 
-        override fun observeVideoFrames(): Flow<VideoFrame> = emptyFlow()
+        val frames = MutableStateFlow<VideoFrame?>(null)
+        override fun observeVideoFrames(): Flow<VideoFrame> = frames.filterNotNull()
         override fun observeMetrics(): Flow<StreamMetrics> = emptyFlow()
         val inputEvents = ConcurrentLinkedQueue<InputEvent>()
 

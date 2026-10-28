@@ -2,6 +2,55 @@
 use lumina_core::remote_cursor::RemoteCursorUpdate;
 use std::sync::{Arc, OnceLock};
 use tokio::sync::watch;
+static PRESENTATION: OnceLock<Option<&'static str>> = OnceLock::new();
+
+pub(crate) fn configure(args: &crate::cli::Args) {
+    let _ = PRESENTATION.set(configured_presentation(args, embedded_capture_qualified()));
+}
+
+fn configured_presentation(args: &crate::cli::Args, embeds_cursor: bool) -> Option<&'static str> {
+    if args.companion_only || !matches!(args.source, crate::cli::Source::Screen) {
+        None
+    } else {
+        match args.cursor_mode {
+            crate::cli::CursorMode::Embedded if embeds_cursor => Some("embedded"),
+            crate::cli::CursorMode::Embedded => None,
+            crate::cli::CursorMode::Local => Some("metadata"),
+        }
+    }
+}
+
+/// Qualify the selected routing path, not just the operator's requested mode.
+/// Keep Linux detection identical to lumina-capture/backend/linux_session.rs:
+/// that route exclusively opens WlrBackend and refuses X11 fallback. Other
+/// backends are unverified; even macos-hw SCK can fall back to cursor-free scrap.
+fn embedded_capture_qualified() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        let signature = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE");
+        let desktop = std::env::var("XDG_CURRENT_DESKTOP").ok();
+        hyprland_capture_qualified(signature.as_deref(), desktop.as_deref())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn hyprland_capture_qualified(signature: Option<&std::ffi::OsStr>, desktop: Option<&str>) -> bool {
+    signature.is_some_and(|value| !value.is_empty())
+        || desktop.is_some_and(|value| {
+            value
+                .split(':')
+                .any(|name| name.eq_ignore_ascii_case("hyprland"))
+        })
+}
+
+pub(crate) fn presentation() -> Option<&'static str> {
+    PRESENTATION.get().copied().flatten()
+}
+
 static CURSOR: OnceLock<watch::Sender<Option<RemoteCursorUpdate>>> = OnceLock::new();
 pub fn receiver() -> Option<watch::Receiver<Option<RemoteCursorUpdate>>> {
     // Offered whenever pointer streaming runs, not only if an image happens to be ready at
@@ -59,4 +108,47 @@ pub fn start(display: Arc<crate::display_selection::DisplaySelection>) {
     }
     #[cfg(not(target_os = "linux"))]
     let _ = display;
+}
+
+#[cfg(test)]
+mod presentation_tests {
+    use super::*;
+    use clap::Parser;
+
+    #[test]
+    fn backend_qualification_matches_exclusive_hyprland_routing() {
+        use std::ffi::OsStr;
+        assert!(hyprland_capture_qualified(
+            Some(OsStr::new("instance")),
+            None
+        ));
+        assert!(hyprland_capture_qualified(None, Some("GNOME:Hyprland")));
+        assert!(!hyprland_capture_qualified(
+            Some(OsStr::new("")),
+            Some("GNOME")
+        ));
+        assert!(!hyprland_capture_qualified(None, Some("KDE")));
+        assert!(!hyprland_capture_qualified(None, Some("X-Cinnamon")));
+        assert!(!hyprland_capture_qualified(None, None));
+    }
+
+    #[test]
+    fn only_explicit_screen_capture_configuration_declares_embedded_pixels() {
+        let embedded =
+            crate::cli::Args::try_parse_from(["lumina-host-agent", "--cursor-mode", "embedded"])
+                .unwrap();
+        assert_eq!(configured_presentation(&embedded, true), Some("embedded"));
+        assert_eq!(
+            configured_presentation(&embedded, false),
+            None,
+            "a requested mode must not hide the viewer cursor on an unverified backend"
+        );
+        let local =
+            crate::cli::Args::try_parse_from(["lumina-host-agent", "--cursor-mode", "local"])
+                .unwrap();
+        assert_eq!(configured_presentation(&local, true), Some("metadata"));
+        let companion =
+            crate::cli::Args::try_parse_from(["lumina-host-agent", "--companion-only"]).unwrap();
+        assert_eq!(configured_presentation(&companion, true), None);
+    }
 }

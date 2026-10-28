@@ -1,5 +1,10 @@
 use lumina_core::control::DisplayInfo;
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[cfg(not(any(
+    target_os = "android",
+    target_os = "ios",
+    target_os = "macos",
+    target_os = "windows"
+)))]
 use lumina_core::error::LuminaError;
 use lumina_core::error::Result;
 
@@ -32,10 +37,20 @@ mod macos_name {
 }
 
 pub fn list_displays() -> Result<Vec<DisplayInfo>> {
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    return crate::native_geometry::list_native_displays()
+        .map(|displays| displays.into_iter().map(|display| display.info).collect());
+
     #[cfg(target_os = "linux")]
     {
         if crate::backend::linux_session::is_hyprland_session() {
             return crate::backend::wlr::list_displays();
+        }
+        if crate::backend::linux_session::session_from_env()
+            == crate::backend::linux_session::LinuxSession::X11
+        {
+            return crate::native_geometry::list_native_displays()
+                .map(|displays| displays.into_iter().map(|display| display.info).collect());
         }
         match xcap::Monitor::all() {
             Ok(monitors) => {
@@ -69,7 +84,12 @@ pub fn list_displays() -> Result<Vec<DisplayInfo>> {
         }
     }
 
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[cfg(not(any(
+        target_os = "android",
+        target_os = "ios",
+        target_os = "macos",
+        target_os = "windows"
+    )))]
     {
         use scrap::Display;
 
@@ -128,7 +148,7 @@ pub fn list_displays() -> Result<Vec<DisplayInfo>> {
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-fn display_name(index: usize, display_id: u32, builtin: bool) -> String {
+pub(crate) fn display_name(index: usize, display_id: u32, builtin: bool) -> String {
     #[cfg(target_os = "macos")]
     {
         if let Some(name) = macos_name::copy_name(display_id) {

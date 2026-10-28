@@ -31,7 +31,7 @@ socket2 = "0.6"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 rustls = { workspace = true }
 # Same version rustls already links; verifies the host handshake signature.
-webpki = { package = "rustls-webpki", version = "0.103", default-features = false, features = ["ring", "std"] }
+webpki = { package = "rustls-webpki", version = "0.103.16", default-features = false, features = ["ring", "std"] }
 rcgen = { workspace = true }
 ring = { workspace = true }
 rustls-pemfile = { workspace = true }
@@ -43,7 +43,7 @@ tun = { version = "0.8", default-features = false, features = ["async"], optiona
 reed-solomon-simd = "3.1.0"
 
 [dev-dependencies]
-lumina-core = { path = "../lumina-core", features = ["folder-test-hooks"] }
+lumina-core = { path = "../lumina-core", features = ["folder-test-hooks", "stage-trace-test-hooks"] }
 tracing-subscriber = { workspace = true }
 ## Paused-clock tests for the outbound writer's bounded audio-stall behavior.
 tokio = { workspace = true, features = ["test-util"] }

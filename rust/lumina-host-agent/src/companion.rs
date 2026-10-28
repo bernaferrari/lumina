@@ -183,6 +183,13 @@ fn handle_sync_with_runtime(
     }
     let result = match kind {
         CompanionActionKind::Snapshot
+            if request.action.target.as_deref() == Some("cursor_presentation") =>
+        {
+            Ok(cursor_presentation_response(
+                crate::remote_cursor::presentation(),
+            ))
+        }
+        CompanionActionKind::Snapshot
             if request.action.target.as_deref() == Some("stream_performance") =>
         {
             performance_snapshot(runtime)
@@ -248,8 +255,14 @@ fn handle_sync_with_runtime(
         | CompanionActionKind::ThemeMenu
         | CompanionActionKind::SystemMenu
         | CompanionActionKind::Scratchpad => dispatch_semantic(request.action.action_type.as_str()),
-        CompanionActionKind::Theme => dispatch_theme(request.action.target.as_deref()),
-        CompanionActionKind::MenuAction => dispatch_menu_action(request.action.target.as_deref()),
+        CompanionActionKind::Theme => dispatch_theme(
+            request.action.target.as_deref(),
+            request.action.action_id.as_deref(),
+        ),
+        CompanionActionKind::MenuAction => dispatch_menu_action(
+            request.action.target.as_deref(),
+            request.action.action_id.as_deref(),
+        ),
         CompanionActionKind::VirtualDisplay => {
             dispatch_virtual_display(request.action.target.as_deref())
         }

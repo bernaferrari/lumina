@@ -46,6 +46,8 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
     private val streams = RustStreamChannels()
     private val _remoteCursor = MutableStateFlow<RemoteCursor?>(null)
     override fun observeRemoteCursor(): Flow<RemoteCursor?> = _remoteCursor.asStateFlow()
+    override var cursorPresentation: CursorPresentation = CursorPresentation.Unspecified
+        private set
 
     private val _displays = MutableStateFlow<List<RemoteDisplay>>(emptyList())
     private val fileTransfers = FileTransferSnapshots("native")
@@ -65,6 +67,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
             val released = connection.retire()
             streams.clearVideoFrames()
             _remoteCursor.value = null
+            cursorPresentation = CursorPresentation.Unspecified
             _displays.value = emptyList()
             streams.metrics.value = StreamMetrics()
             released.release()
@@ -112,6 +115,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
     private suspend fun connectInternal(session: NegotiatedSession, companionMode: Boolean): Result<Unit> = runCatching {
         connection.clearConnected()
         _remoteCursor.value = null
+        cursorPresentation = CursorPresentation.Unspecified
         val generation = connectionGeneration.begin()
         connectionLossMonitor.stop()
         streams.clearVideoFrames()
@@ -288,6 +292,20 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
                     }
                 }
             }
+            if (!companionMode && transport == TransportType.QUIC) {
+                val presentation = try {
+                    withContext(Dispatchers.IO) {
+                        queryCursorPresentation(bridge::desktopCompanionRequest)
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    CursorPresentation.Unspecified
+                }
+                connectionGeneration.publishIfCurrent(generation) {
+                    cursorPresentation = presentation
+                }
+            }
             val displays =
                 runCatching { bridge.fetchDisplays() }
                     .getOrElse { bridge.getDisplays() }
@@ -341,6 +359,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
         if (!teardown.nativeTeardown) return@runCatching
         streams.clearVideoFrames()
         _remoteCursor.value = null
+        cursorPresentation = CursorPresentation.Unspecified
         _displays.value = emptyList()
         streams.metrics.value = StreamMetrics()
         desktopSnapshotCache.reset(connectionGeneration.current())

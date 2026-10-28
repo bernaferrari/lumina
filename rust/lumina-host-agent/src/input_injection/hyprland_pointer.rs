@@ -35,15 +35,15 @@ impl HyprlandPointer {
     /// Wire virtual keys use the US physical key convention. Configure only our
     /// generated keyboard, never the person's real keyboards or global layout.
     pub(super) fn configure_remote_keyboard(&self, name: &str) -> io::Result<()> {
-        let command = remote_keyboard_command(name, self.dialect)?;
-        let response = request(&self.socket, &command, 64)?;
-        if response == b"ok" || response == b"ok\n" {
-            Ok(())
-        } else {
-            Err(io::Error::other(
-                "compositor rejected remote keyboard layout",
-            ))
+        for command in remote_keyboard_commands(name, self.dialect)? {
+            let response = request(&self.socket, &command, 64)?;
+            if response != b"ok" && response != b"ok\n" {
+                return Err(io::Error::other(
+                    "compositor rejected remote keyboard layout",
+                ));
+            }
         }
+        Ok(())
     }
 }
 
@@ -61,6 +61,24 @@ fn pointer_dialect(version: &serde_json::Value) -> Option<PointerDialect> {
     } else {
         PointerDialect::Legacy
     })
+}
+
+fn remote_keyboard_commands(name: &str, dialect: PointerDialect) -> io::Result<Vec<String>> {
+    // Validate once before constructing any IPC, including legacy per-option requests.
+    let command = remote_keyboard_command(name, dialect)?;
+    if dialect == PointerDialect::Lua {
+        return Ok(vec![command]);
+    }
+    Ok([
+        ("kb_layout", "us"),
+        ("kb_variant", ""),
+        ("kb_options", ""),
+        ("kb_model", "pc105"),
+        ("kb_rules", ""),
+    ]
+    .into_iter()
+    .map(|(key, value)| format!("keyword device:{name}:{key} {value}"))
+    .collect())
 }
 
 fn remote_keyboard_command(name: &str, dialect: PointerDialect) -> io::Result<String> {
@@ -202,6 +220,86 @@ mod tests {
         ] {
             assert!(super::remote_keyboard_command(invalid, super::PointerDialect::Lua).is_err());
         }
+    }
+
+    #[test]
+    fn legacy_keyboard_clears_inherited_layout_settings() {
+        let commands = super::remote_keyboard_commands(
+            "lumina-remote-input-p1620-n2",
+            super::PointerDialect::Legacy,
+        )
+        .unwrap();
+        assert_eq!(
+            commands,
+            [
+                "kb_layout us",
+                "kb_variant ",
+                "kb_options ",
+                "kb_model pc105",
+                "kb_rules "
+            ]
+            .map(|option| format!("keyword device:lumina-remote-input-p1620-n2:{option}"))
+        );
+    }
+
+    #[test]
+    fn legacy_keyboard_setup_delivers_every_device_option_to_compositor() {
+        use std::os::unix::net::UnixListener;
+        let directory = std::env::temp_dir().join(format!(
+            "lumina-keyboard-options-{}-{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        std::fs::create_dir(&directory).unwrap();
+        let path = directory.join("ipc.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let host = std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
+            let mut commands = Vec::new();
+            while std::time::Instant::now() < deadline && commands.len() < 5 {
+                let (mut client, _) = match listener.accept() {
+                    Ok(connection) => connection,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(std::time::Duration::from_millis(1));
+                        continue;
+                    }
+                    Err(error) => panic!("{error}"),
+                };
+                client
+                    .set_read_timeout(Some(std::time::Duration::from_millis(200)))
+                    .unwrap();
+                let mut bytes = [0; 256];
+                let count = std::io::Read::read(&mut client, &mut bytes).unwrap();
+                commands.push(String::from_utf8(bytes[..count].to_vec()).unwrap());
+                std::io::Write::write_all(&mut client, b"ok").unwrap();
+            }
+            commands
+        });
+        let compositor = super::HyprlandPointer {
+            socket: path.clone(),
+            dialect: super::PointerDialect::Legacy,
+        };
+        compositor
+            .configure_remote_keyboard("lumina-remote-input-p1620-n2")
+            .unwrap();
+        let commands = host.join().unwrap();
+        assert_eq!(
+            commands.len(),
+            5,
+            "legacy keyboard must clear inherited keymap configuration"
+        );
+        assert!(commands
+            .contains(&"keyword device:lumina-remote-input-p1620-n2:kb_variant ".to_string()));
+        assert!(commands
+            .contains(&"keyword device:lumina-remote-input-p1620-n2:kb_options ".to_string()));
+        assert!(commands
+            .contains(&"keyword device:lumina-remote-input-p1620-n2:kb_model pc105".to_string()));
+        assert!(
+            commands.contains(&"keyword device:lumina-remote-input-p1620-n2:kb_rules ".to_string())
+        );
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(directory).unwrap();
     }
 
     #[test]

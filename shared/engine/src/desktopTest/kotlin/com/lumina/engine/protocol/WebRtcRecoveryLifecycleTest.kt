@@ -37,6 +37,50 @@ import kotlin.test.assertTrue
 /** Actual WebRTC engine lifecycle with only owned native operations replaced; no relay/media runtime claim. */
 class WebRtcRecoveryLifecycleTest {
     @Test
+    fun cursorModeIsOwnedByTheCurrentConnectionAndOptionalQueryFailureKeepsItUsable() = fixture {
+        backend.presentation = { CursorPresentation.Embedded }
+        connect()
+        assertEquals(CursorPresentation.Embedded, engine.cursorPresentation)
+        engine.disconnect().getOrThrow()
+        assertEquals(CursorPresentation.Unspecified, engine.cursorPresentation)
+        backend.presentation = { error("older host has no mode query") }
+        connect("older-host")
+        assertEquals(CursorPresentation.Unspecified, engine.cursorPresentation)
+        assertTrue(engine.isConnected)
+    }
+
+    @Test
+    fun disconnectedModeQueryCannotPublishItsEmbeddedDeclaration() = fixture {
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        backend.presentation = {
+            entered.complete(Unit)
+            withContext(NonCancellable) { release.await() }
+            CursorPresentation.Embedded
+        }
+        val pending = scope.launch {
+            val caps = Capability(transport = TransportType.WEBRTC)
+            engine.connect(
+                NegotiatedSession(
+                    "held",
+                    SessionRole.VIEWER,
+                    caps,
+                    caps,
+                    caps,
+                    relayEndpoint = "https://relay.example.test",
+                    certPath = "fixture-cert.der",
+                ),
+            )
+        }
+        withTimeout(1_500) { entered.await() }
+        engine.disconnect().getOrThrow()
+        release.complete(Unit)
+        withTimeout(1_500) { pending.join() }
+        assertEquals(CursorPresentation.Unspecified, engine.cursorPresentation)
+        assertFalse(engine.isConnected)
+    }
+
+    @Test
     fun unexpectedClosureRetainsOneLossAndInterruptsOnlyCurrentTransfer() = fixture {
         connect()
         val active = FileTransferProgress("owned-upload", 12, 100, state = FileTransferState.Transferring, canCancel = true)
@@ -209,6 +253,9 @@ class WebRtcRecoveryLifecycleTest {
     }
 
     private class FakeWebRtcSessionBackend : WebRtcSessionBackend {
+        var presentation: suspend () -> CursorPresentation = { CursorPresentation.Unspecified }
+        override suspend fun cursorPresentation(): CursorPresentation = presentation()
+
         @Volatile
         var connected = false
 

@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
-"""Fresh enrollment fixtures; no real trust, systemd, or GPU changes."""
+"""First-enrollment fixtures plus opt-in isolated real-host export regressions.
+
+LUMINA_PAIRING_TEST_HOST selects a built host for the production-format tests.
+Those tests use temporary file keys/authority, with no systemd, network or GPU.
+"""
 import base64
 import contextlib
+import hashlib
 import importlib.util
 import io
 import json
@@ -11,6 +16,7 @@ import shlex
 import subprocess
 import tempfile
 import unittest
+from urllib.parse import parse_qsl, urlencode, urlsplit
 from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location("native_install", Path(__file__).with_name("setup-native-cpu.py"))
@@ -36,6 +42,8 @@ class FirstPairingTests(unittest.TestCase):
         self.processes = self.root / "proc"
         self.active = self.enabled = self.fail_export = self.fail_restart = False
         self.bad_scopes = self.bad_certificate = False
+        self.compact_export = False
+        self.compact_mutation = None
         self.export_calls = []
         self.cert = b"fixture-only-certificate"
         self.secret = "fixture-only-device-credential"
@@ -79,7 +87,19 @@ class FirstPairingTests(unittest.TestCase):
         if self.bad_certificate:
             profile["certificate"] = "unexpected certificate"
         encoded = base64.urlsafe_b64encode(json.dumps(profile).encode()).decode().rstrip("=")
-        Path(value("--export-pairing")).write_text("lumina://host?data=" + encoded + "\n")
+        if self.compact_export:
+            fields = {"n": profile["name"], "a": profile["address"],
+                      "f": base64.urlsafe_b64encode(hashlib.sha256(self.cert).digest()).decode().rstrip("="),
+                      "c": profile["credential"], "d": profile["deviceId"],
+                      "p": ",".join(profile["permissions"])}
+            if self.bad_certificate:
+                fields["f"] = base64.urlsafe_b64encode(hashlib.sha256(b"different certificate").digest()).decode().rstrip("=")
+            if self.compact_mutation:
+                fields.update(self.compact_mutation)
+            link = "lumina://pair?" + urlencode(fields)
+        else:
+            link = "lumina://host?data=" + encoded
+        Path(value("--export-pairing")).write_text(link + "\n")
         return subprocess.CompletedProcess(arguments, 0, self.secret.encode())
 
     def ctl(self, *arguments, check=True):
@@ -136,6 +156,27 @@ class FirstPairingTests(unittest.TestCase):
         self.assertEqual(Path(self.export_calls[0][0]).name, "lumina-cpu-launch")
         self.assertNotIn("--allow-app-launch", self.export_calls[0])
         self.assertNotIn("--allow-system", self.export_calls[0])
+
+    def test_current_compact_export_creates_a_private_first_invitation(self):
+        self.compact_export = True
+        self.install(viewer_name="My Mac")
+        self.assertTrue((self.state / "pairing.txt").read_text().startswith("lumina://pair?"))
+        self.assertTrue(self.active)
+
+    def test_compact_export_rejects_identity_and_permission_mismatches(self):
+        self.compact_export = True
+        for mutation in ({"a": "different-host:4434"}, {"d": "different-device"},
+                         {"p": "view,input,system"}, {"n": "Unexpected host"}):
+            self.compact_mutation = mutation
+            with self.subTest(field=next(iter(mutation))), self.assertRaises(installer.InstallationError):
+                self.install()
+            self.assertFalse(self.state.exists())
+            self.assertFalse(self.unit.exists())
+        self.compact_mutation = None
+        self.bad_certificate = True
+        with self.assertRaises(installer.InstallationError):
+            self.install()
+        self.assertFalse(self.state.exists())
 
     def test_retained_legacy_credential_is_preserved_but_never_used_by_service(self):
         self.state.mkdir(parents=True, mode=0o700)
@@ -302,6 +343,92 @@ class FirstPairingTests(unittest.TestCase):
         self.assertFalse(self.unit.exists())
         self.assertFalse(self.active)
         self.assertFalse(self.enabled)
+
+
+@unittest.skipUnless(os.environ.get("LUMINA_PAIRING_TEST_HOST"), "set LUMINA_PAIRING_TEST_HOST to test a built production exporter")
+class ProductionExportTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix="lumina-pairing-production-")
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.source = self.root / "payload"
+        self.source.mkdir(mode=0o700)
+        binary = Path(os.environ["LUMINA_PAIRING_TEST_HOST"]).resolve()
+        self.assertTrue(binary.is_file())
+        (self.source / "lumina-host-agent").symlink_to(binary)
+        launcher = self.source / "lumina-cpu-launch"
+        launcher.write_text('#!/bin/sh\nexec "$@"\n')
+        launcher.chmod(0o700)
+        environment = patch.dict(os.environ, LUMINA_TRUST_KEY_STORE="file", LUMINA_TRUST_KEY_DIR=str(self.root / "keys"))
+        environment.start()
+        self.addCleanup(environment.stop)
+
+    def invitation(self, name, app_launch=False):
+        return installer.FirstInvitation(self.root / name, self.root / (name + ".service"),
+                                         "192.0.2.20:4434", 4434, None, "Viewer with spaces Ω", app_launch)
+
+    def test_actual_current_export_is_accepted_and_authorized(self):
+        for app_launch in (False, True):
+            invitation = self.invitation("launch" if app_launch else "default", app_launch)
+            self.addCleanup(invitation.rollback)
+            invitation.create(self.source)
+            # This assertion checks the actual exporter, not a reconstructed
+            # fixture pretending that the host still emits legacy JSON.
+            self.assertTrue(invitation.profile.startswith(b"lumina://pair?"))
+            invitation.publish()
+            self.assertEqual(invitation.output.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(invitation.fingerprint, hashlib.sha256((invitation.state / "identity/host-cert.der").read_bytes()).hexdigest().upper())
+
+    def test_actual_exports_reject_mismatched_and_ambiguous_fields(self):
+        changes = {
+            "address": ("a", "different-host:4434"),
+            "device": ("d", "different-device"),
+            "permissions": ("p", "view,input,system"),
+            "certificate": ("f", base64.urlsafe_b64encode(hashlib.sha256(b"different certificate").digest()).decode().rstrip("=")),
+            "host_name": ("n", "Different host"),
+            "credential": ("c", "fixture-only-wrong-credential"),
+            "blank_pin": ("f", ""),
+        }
+        real_run = subprocess.run
+        for name in (*changes, "duplicate", "extra", "missing", "invalid_encoding"):
+            invitation = self.invitation(name)
+            checked = []
+            def run(arguments, **kwargs):
+                if "--check-pairing" in arguments:
+                    checked.append(True)
+                result = real_run(arguments, **kwargs)
+                if "--export-pairing" in arguments:
+                    path = Path(arguments[arguments.index("--export-pairing") + 1])
+                    raw = path.read_text().strip()
+                    self.assertTrue(raw.startswith("lumina://pair?"))
+                    fields = parse_qsl(urlsplit(raw).query, keep_blank_values=True)
+                    if name in changes:
+                        key, value = changes[name]
+                        fields = [(field, value if field == key else original) for field, original in fields]
+                    elif name == "duplicate":
+                        fields.append(("d", invitation.device_id))
+                    elif name == "extra":
+                        fields.append(("x", "unexpected"))
+                    elif name == "missing":
+                        fields = [(key, value) for key, value in fields if key != "f"]
+                    changed = "lumina://pair?" + urlencode(fields)
+                    if name == "invalid_encoding":
+                        changed = changed.replace("n=Lumina+Native", "n=%ZZ")
+                    path.write_text(changed + "\n")
+                return result
+            try:
+                with self.subTest(field=name), patch.object(subprocess, "run", side_effect=run), self.assertRaises(installer.PairingError):
+                    invitation.create(self.source)
+                self.assertFalse(invitation.output.exists())
+                if name == "credential":
+                    # A structurally valid foreign credential is denied by the
+                    # real host's encrypted trust check, not only URI parsing.
+                    self.assertEqual(checked, [True])
+                else:
+                    self.assertEqual(checked, [])
+            finally:
+                invitation.rollback()
+            self.assertFalse(invitation.state.exists())
 
 
 if __name__ == "__main__":

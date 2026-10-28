@@ -109,11 +109,12 @@ impl KeyStores {
     /// The production configuration for a store at `store_path`. Unit tests
     /// stay off the real OS keyring and out of the user's data directory by
     /// keeping file keys next to their scratch store.
-    pub(crate) fn for_store(store_path: &Path) -> Self {
+    pub(crate) fn for_store(_store_path: &Path) -> Self {
+        #[cfg(test)]
         if cfg!(test) {
             return Self {
-                prefer_os: false,
-                file_dir: store_path
+                prefer_os: OS_ANCHOR_READ_FAILURE.with(std::cell::Cell::get),
+                file_dir: _store_path
                     .parent()
                     .unwrap_or_else(|| Path::new("."))
                     .join("trust-keys"),
@@ -240,12 +241,17 @@ impl KeyStores {
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
                 Err(error) => return Err(error.into()),
             },
-            os_source if os::SOURCE == Some(os_source) => load_from_os(&id).map_err(|error| {
-                std::io::Error::other(format!(
-                    "{} could not provide the device trust revision ({error:#}); unlock it and retry",
-                    os_source.describe()
-                ))
-            })?,
+            os_source if os::SOURCE == Some(os_source) => {
+                // A timed-out writer may still be committing. Do not admit the
+                // old primary or discard its recovery candidate in that window.
+                let _writer = lock_os_anchor_writer(&self.file_dir, &id)?;
+                load_from_os(&id).map_err(|error| {
+                    std::io::Error::other(format!(
+                        "{} could not provide the device trust revision ({error:#}); unlock it and retry",
+                        os_source.describe()
+                    ))
+                })?
+            }
             _ => None,
         };
         bytes.map(|bytes| decode_anchor(&bytes)).transpose()
@@ -257,7 +263,7 @@ impl KeyStores {
     pub(crate) fn find_anchor(&self, store_path: &Path) -> Result<Option<u64>> {
         let mut found = self.load_anchor(KeySource::File, store_path)?;
         if let (true, Some(source)) = (self.prefer_os, os::SOURCE) {
-            if let Ok(Some(revision)) = self.load_anchor(source, store_path) {
+            if let Some(revision) = self.load_anchor(source, store_path)? {
                 found = Some(found.map_or(revision, |known| known.max(revision)));
             }
         }
@@ -296,9 +302,23 @@ impl KeyStores {
                 file.sync_all()?;
                 drop(file);
                 fs::rename(&staging, &path)?;
+                crate::trust_store::sync_parent(&path)?;
                 Ok(())
             }
-            os_source if os::SOURCE == Some(os_source) => store_in_os(&id, &bytes),
+            os_source if os::SOURCE == Some(os_source) => {
+                let writer = lock_os_anchor_writer(&self.file_dir, &id)?;
+                // The lock lives in the worker, so even an OS call completing
+                // after our timeout cannot race a later writer and lower the
+                // revision. Keep this separate from the store transaction lock.
+                bounded(move || {
+                    let _writer = writer;
+                    write_monotonic_os_anchor(
+                        revision,
+                        || os::load(&id),
+                        |bytes| os::store(&id, bytes),
+                    )
+                })
+            }
             other => bail!(
                 "the device trust revision cannot be kept in {}",
                 other.describe()
@@ -341,10 +361,50 @@ impl KeyStores {
     }
 }
 
+/// Serialize OS writes beyond a caller's timeout and never lower an anchor.
+/// The stable lock inode is private alongside fallback keys, not in the
+/// replaceable trust-store directory. Closures keep OS storage injectable.
+fn lock_os_anchor_writer(directory: &Path, id: &str) -> Result<fs::File> {
+    fs::create_dir_all(directory)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(directory, fs::Permissions::from_mode(0o700))?;
+    }
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let lock = options.open(directory.join(format!("{id}.writer.lock")))?;
+    lock.try_lock().map_err(|error| {
+        std::io::Error::other(format!(
+            "device trust revision writer is unavailable: {error}"
+        ))
+    })?;
+    Ok(lock)
+}
+
+fn write_monotonic_os_anchor(
+    revision: u64,
+    load: impl Fn() -> Result<Option<Vec<u8>>>,
+    store: impl Fn(&[u8; KEY_LEN]) -> Result<()>,
+) -> Result<()> {
+    let previous = load()?.map(|bytes| decode_anchor(&bytes)).transpose()?;
+    let bytes = encode_anchor(previous.unwrap_or(0).max(revision));
+    store(&bytes)?;
+    match load()? {
+        Some(stored) if stored == bytes => Ok(()),
+        _ => bail!("the stored device trust revision could not be read back"),
+    }
+}
+
 type Cache = Mutex<HashMap<(KeySource, String, Option<PathBuf>), [u8; KEY_LEN]>>;
 
-/// Keys are looked up once per process: live trust refreshes re-read the
-/// store often and must not hit D-Bus or the Keychain every time.
+/// Wrapping keys are looked up once per process. Revision anchors remain
+/// uncached so reads observe other writers and unavailable anchor storage.
 fn cache() -> &'static Cache {
     static CACHE: OnceLock<Cache> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
@@ -354,6 +414,25 @@ fn cache() -> &'static Cache {
 #[cfg(test)]
 pub(crate) fn forget_cached_keys() {
     cache().lock().clear();
+}
+
+#[cfg(test)]
+thread_local! {
+    static OS_ANCHOR_READ_FAILURE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Scoped fault at the OS-storage boundary; never touches the real keyring.
+#[cfg(test)]
+pub(crate) fn with_failed_os_anchor_reads<T>(operation: impl FnOnce() -> T) -> T {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            OS_ANCHOR_READ_FAILURE.with(|fault| fault.set(false));
+        }
+    }
+    OS_ANCHOR_READ_FAILURE.with(|fault| fault.set(true));
+    let _reset = Reset;
+    operation()
 }
 
 const ANCHOR_MAGIC: &[u8; 4] = b"LTA1";
@@ -419,6 +498,10 @@ fn store_in_os(id: &str, bytes: &[u8; KEY_LEN]) -> Result<()> {
 }
 
 fn load_from_os(id: &str) -> Result<Option<Vec<u8>>> {
+    #[cfg(test)]
+    if id.starts_with("anchor-") && OS_ANCHOR_READ_FAILURE.with(std::cell::Cell::get) {
+        return Err(std::io::Error::other("injected OS anchor read failure").into());
+    }
     let id = id.to_owned();
     bounded(move || os::load(&id))
 }
@@ -607,5 +690,54 @@ mod tests {
                 assert!(!keys.starts_with(config.join("lumina")));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod anchor_writer_tests {
+    use super::*;
+
+    #[test]
+    fn an_in_flight_os_writer_denies_reads_until_it_completes() {
+        let root =
+            std::env::temp_dir().join(format!("lumina-anchor-os-busy-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let writer = lock_os_anchor_writer(&root, "anchor-fixture").unwrap();
+        assert!(lock_os_anchor_writer(&root, "anchor-fixture").is_err());
+        drop(writer);
+        assert!(lock_os_anchor_writer(&root, "anchor-fixture").is_ok());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_delayed_os_worker_cannot_lower_a_later_anchor() {
+        let root =
+            std::env::temp_dir().join(format!("lumina-anchor-os-order-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let storage = root.join("fake-os-record");
+        let (ready, started) = std::sync::mpsc::channel();
+        let (resume, released) = std::sync::mpsc::channel();
+        let worker_root = root.clone();
+        let worker_storage = storage.clone();
+        // Model a timed-out worker whose OS operation starts late. Its
+        // eventual request is older than the independently committed record.
+        let worker = std::thread::spawn(move || {
+            ready.send(()).unwrap();
+            released.recv().unwrap();
+            let _writer = lock_os_anchor_writer(&worker_root, "anchor-fixture").unwrap();
+            write_monotonic_os_anchor(
+                3,
+                || fs::read(&worker_storage).map(Some).map_err(Into::into),
+                |bytes| fs::write(&worker_storage, bytes).map_err(Into::into),
+            )
+            .unwrap();
+        });
+        started.recv().unwrap();
+        fs::create_dir_all(&root).unwrap();
+        fs::write(&storage, encode_anchor(5)).unwrap();
+        resume.send(()).unwrap();
+        worker.join().unwrap();
+        assert_eq!(decode_anchor(&fs::read(&storage).unwrap()).unwrap(), 5);
+        fs::remove_dir_all(root).unwrap();
     }
 }

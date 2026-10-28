@@ -11,6 +11,7 @@ pub mod gpu_motion;
 pub mod diff;
 pub mod displays;
 pub mod frame;
+pub mod native_geometry;
 pub mod pipeline;
 pub mod scale;
 pub mod shared_diff;

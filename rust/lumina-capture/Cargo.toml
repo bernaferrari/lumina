@@ -35,6 +35,7 @@ scrap = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 xcap = "0.9.8"
+x11rb = { version = "0.13.2", features = ["randr"] }
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
@@ -48,3 +49,6 @@ zbus = "5.19"
 
 [build-dependencies]
 cc = "1.7"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Graphics_Gdi", "Win32_Foundation"] }

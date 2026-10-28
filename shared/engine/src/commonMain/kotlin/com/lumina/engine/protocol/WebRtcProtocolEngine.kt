@@ -29,6 +29,9 @@ class WebRtcProtocolEngine internal constructor(private val bridge: RustEngineBr
     override var isConnected: Boolean = false
         private set
 
+    override var cursorPresentation: CursorPresentation = CursorPresentation.Unspecified
+        private set
+
     private val streams = RustStreamChannels()
     private val _displays = MutableStateFlow<List<RemoteDisplay>>(emptyList())
     private val fileTransfers = FileTransferSnapshots("native")
@@ -45,6 +48,7 @@ class WebRtcProtocolEngine internal constructor(private val bridge: RustEngineBr
             // Retirement invalidates callbacks; normal teardown still owns the open native session.
             fileTransfers.interruptActive()
             isConnected = false
+            cursorPresentation = CursorPresentation.Unspecified
             streams.clearVideoFrames()
             _displays.value = emptyList()
             streams.metrics.value = StreamMetrics()
@@ -87,6 +91,7 @@ class WebRtcProtocolEngine internal constructor(private val bridge: RustEngineBr
     override fun observeChat(): Flow<ChatMessage> = _chat.asSharedFlow()
 
     override suspend fun connect(session: NegotiatedSession): Result<Unit> = runSuspendCatching {
+        cursorPresentation = CursorPresentation.Unspecified
         if (session.pairingAuthority == PairingAuthorityKind.BROWSER_SCREEN) {
             require(
                 session.role == SessionRole.VIEWER &&
@@ -203,7 +208,19 @@ class WebRtcProtocolEngine internal constructor(private val bridge: RustEngineBr
             } else {
                 runCatching { nativeSession.fetchDisplays() }.getOrElse { nativeSession.getDisplays() }
             }
+            val presentation = if (session.pairingAuthority == PairingAuthorityKind.BROWSER_SCREEN) {
+                CursorPresentation.Unspecified
+            } else {
+                try {
+                    nativeSession.cursorPresentation()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    CursorPresentation.Unspecified
+                }
+            }
             connectionGeneration.publishIfCurrent(generation) {
+                cursorPresentation = presentation
                 _displays.value = displays
                 // Connected only once every pump has registered.
                 isConnected = true
@@ -224,6 +241,7 @@ class WebRtcProtocolEngine internal constructor(private val bridge: RustEngineBr
     }
 
     override suspend fun disconnect(): Result<Unit> = runCatching {
+        cursorPresentation = CursorPresentation.Unspecified
         // Retire even a disconnected/half-open owner before cancelling its monitor.
         connectionGeneration.retire()
         connectionLossMonitor.stop()

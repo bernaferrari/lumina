@@ -22,6 +22,8 @@ mod ownership_cleanup_tests;
 mod recording;
 #[cfg(target_os = "linux")]
 mod uinput;
+#[cfg(any(target_os = "linux", all(test, unix)))]
+mod wayland_clipboard;
 #[cfg(target_os = "linux")]
 mod wayland_pointer;
 
@@ -40,6 +42,32 @@ pub(crate) fn resolve_scroll_dy(raw_dy: i32, reversed: bool) -> i32 {
     } else {
         raw_dy
     }
+}
+
+/// Translate native desktop coordinates into one desktop-wide ABS device.
+#[cfg(any(target_os = "linux", test))]
+fn desktop_absolute_target(
+    x: i32,
+    y: i32,
+    (origin_x, origin_y, width, height): (i32, i32, u32, u32),
+) -> std::io::Result<(i32, i32, u32, u32)> {
+    let local_x = i64::from(x) - i64::from(origin_x);
+    let local_y = i64::from(y) - i64::from(origin_y);
+    if width == 0
+        || height == 0
+        || local_x < 0
+        || local_y < 0
+        || local_x >= i64::from(width)
+        || local_y >= i64::from(height)
+        || local_x > i64::from(i32::MAX)
+        || local_y > i64::from(i32::MAX)
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "native pointer is outside desktop geometry",
+        ));
+    }
+    Ok((local_x as i32, local_y as i32, width, height))
 }
 
 /// Result/status contract for the per-session native input owner.
@@ -375,20 +403,10 @@ impl InputInjector {
             stream_height,
             stream_width,
             stream_height,
-        )
-        .or_else(|| {
-            if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
-                return None;
-            }
-            output_mapping::legacy_mapping(
-                stream_width,
-                stream_height,
-                display_width,
-                display_height,
-            )
-        }) else {
+        ) else {
             self.release_owner();
-            return InputStatus::StaleGeneration;
+            warn!("selected output lacks verified native input geometry");
+            return InputStatus::BackendUnavailable;
         };
         self.inject_input_with_mapping(json, &mapping)
     }
@@ -563,8 +581,8 @@ fn inject_input_with(
                     point,
                 }),
                 Ok(point) => enqueue(InputCommand::Move(
-                    point.x,
-                    point.y,
+                    point.desktop_x,
+                    point.desktop_y,
                     point.width,
                     point.height,
                 )),

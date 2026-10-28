@@ -36,7 +36,10 @@ deploy/coturn/turnserver.prod.conf
 
 # Rust
 rust/target/
-rust/vendor/
+rust/vendor/*
+!rust/vendor/starfire/
+!rust/vendor/openidconnect/
+rust/vendor/*/Cargo.lock
 **/*.rs.bk
 
 # UniFFI generated

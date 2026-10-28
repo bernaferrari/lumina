@@ -41,7 +41,9 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
@@ -432,7 +434,7 @@ internal fun CompanionLiveRemote(
                 if (nativeVideo != null && (!nativeVideo.enabled || !nativeVideo.connected || videoStalled)) {
                     Surface(color = colors.background, modifier = Modifier.fillMaxSize()) {
                         Column(
-                            Modifier.fillMaxSize().padding(24.dp),
+                            Modifier.fillMaxSize().padding(24.dp).semantics { liveRegion = LiveRegionMode.Polite },
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
                         ) {
@@ -442,6 +444,8 @@ internal fun CompanionLiveRemote(
                                     !nativeVideo.enabled -> l10nVideoIsTurnedOff2
                                     else -> l10nVideoInterrupted
                                 },
+                                modifier = Modifier.widthIn(max = EmptyStateBodyWidth),
+                                textAlign = TextAlign.Center,
                                 style = MaterialTheme.typography.titleMedium,
                             )
                             if (nativeVideo.connected && !nativeVideo.enabled) {

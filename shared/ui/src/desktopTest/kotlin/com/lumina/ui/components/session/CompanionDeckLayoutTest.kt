@@ -238,6 +238,7 @@ class CompanionDeckLayoutTest {
     }
 
     @Test fun scaledTextControlsRemainReachableByScrollingInAShortWindow() {
+        val feedback = "This device is not allowed to open apps. Extend its app access on the computer."
         var invoked: DesktopCompanionAction? = null
         val scene = ImageComposeScene(640, 312, Density(1f, 1.5f)) {
             LuminaTheme(darkTheme = true) {
@@ -245,6 +246,7 @@ class CompanionDeckLayoutTest {
                     visible = true, snapshot = snapshot, loading = false, errorMessage = null,
                     watchOnly = false, onRefresh = {}, onDismiss = {}, onDisconnect = {},
                     onInvokeAction = { invoked = it }, fullScreen = true,
+                    actionStatus = feedback, actionFailed = true,
                 )
             }
         }
@@ -265,9 +267,11 @@ class CompanionDeckLayoutTest {
             settle()
             button(l10n(Res.string.ui_pinned_f93121)).config[SemanticsActions.OnClick].action!!.invoke()
             settle()
+            assertTrue(scene.nodes().any { it.hasLabel(feedback) }, "A prior refusal remains readable while controls stay usable")
             val scroller = scene.nodes().single {
                 it.config.getOrNull(SemanticsProperties.VerticalScrollAxisRange) != null &&
-                    it.config.getOrNull(SemanticsActions.ScrollByOffset) != null
+                    it.config.getOrNull(SemanticsActions.ScrollByOffset) != null &&
+                    nodes(it).any { child -> child.hasLabel(l10n(Res.string.ui_run_on_the_computer_in_one_tap_9bb48c)) }
             }
             val clock = object : MonotonicFrameClock {
                 override suspend fun <R> withFrameNanos(onFrame: (Long) -> R): R {
@@ -326,7 +330,8 @@ class CompanionDeckLayoutTest {
                 assertTrue(title.top - tabs.bottom in 0f..32f, "The deck header must follow its tab without an empty feedback gap")
                 val scroller = scene.nodes().single {
                     it.config.getOrNull(SemanticsProperties.VerticalScrollAxisRange) != null &&
-                        it.config.getOrNull(SemanticsActions.ScrollByOffset) != null
+                        it.config.getOrNull(SemanticsActions.ScrollByOffset) != null &&
+                        nodes(it).any { child -> child.hasLabel(l10n(Res.string.ui_run_on_the_computer_in_one_tap_9bb48c)) }
                 }
                 val clock = object : MonotonicFrameClock {
                     override suspend fun <R> withFrameNanos(onFrame: (Long) -> R): R {

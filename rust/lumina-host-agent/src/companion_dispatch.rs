@@ -389,23 +389,35 @@ pub(super) fn dispatch_semantic(_action: &str) -> Result<DesktopCompanionSnapsho
 }
 
 #[cfg(target_os = "linux")]
-pub(super) fn dispatch_theme(target: Option<&str>) -> Result<DesktopCompanionSnapshot, String> {
+pub(super) fn dispatch_theme(
+    target: Option<&str>,
+    action_id: Option<&str>,
+) -> Result<DesktopCompanionSnapshot, String> {
     let theme = companion_menu::validate_theme_target(target)?;
     if !companion_menu::theme_is_installed(&theme) {
         return Err("theme target is stale or unavailable".to_owned());
     }
-    companion_operation::start_fixed("/usr/bin/omarchy-theme-set", &[theme.as_str()], "Theme")?;
+    companion_operation::start_fixed(
+        "/usr/bin/omarchy-theme-set",
+        &[theme.as_str()],
+        "Theme",
+        action_id,
+    )?;
     snapshot()
 }
 
 #[cfg(not(target_os = "linux"))]
-pub(super) fn dispatch_theme(_target: Option<&str>) -> Result<DesktopCompanionSnapshot, String> {
+pub(super) fn dispatch_theme(
+    _target: Option<&str>,
+    _action_id: Option<&str>,
+) -> Result<DesktopCompanionSnapshot, String> {
     Err("Hyprland companion is only supported on Linux".to_owned())
 }
 
 #[cfg(target_os = "linux")]
 pub(super) fn dispatch_menu_action(
     target: Option<&str>,
+    action_id: Option<&str>,
 ) -> Result<DesktopCompanionSnapshot, String> {
     let target = target.ok_or_else(|| "menu action target is required".to_owned())?;
     if let Some(launch) = companion_menu::menu_app_launch_target(target) {
@@ -422,6 +434,7 @@ pub(super) fn dispatch_menu_action(
                     "/usr/bin/env",
                     &["--chdir", &home, "--", companion_menu::AGENT_LAUNCHER],
                     "Launch app",
+                    action_id,
                 )?;
             }
             companion_menu::AppLaunchTarget::Desktop(desktop_id) => {
@@ -431,6 +444,7 @@ pub(super) fn dispatch_menu_action(
                     "uwsm-app",
                     &["--", "gtk-launch", desktop_file.as_str()],
                     "Launch app",
+                    action_id,
                 )?;
             }
         }
@@ -438,13 +452,19 @@ pub(super) fn dispatch_menu_action(
     }
     let command = companion_menu::menu_action_command(target)
         .ok_or_else(|| "menu action is unsupported or stale".to_owned())?;
-    companion_operation::start_fixed("/usr/bin/bash", &["-c", &command], "Omarchy menu")?;
+    companion_operation::start_fixed(
+        "/usr/bin/bash",
+        &["-c", &command],
+        "Omarchy menu",
+        action_id,
+    )?;
     snapshot()
 }
 
 #[cfg(not(target_os = "linux"))]
 pub(super) fn dispatch_menu_action(
     _target: Option<&str>,
+    _action_id: Option<&str>,
 ) -> Result<DesktopCompanionSnapshot, String> {
     Err("Hyprland companion is only supported on Linux".to_owned())
 }

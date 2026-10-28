@@ -186,17 +186,28 @@ internal class SessionProtocolOpener(
                             "transport" to negotiated.agreed.transport.name,
                         ),
                     )
-                    configRepository.updateConfig { config ->
-                        config.copy(
-                            viewer =
-                            config.viewer.copy(
-                                lastConnectedHostId = hostId,
-                                lastConnectedHostName = config.viewer.lastConnectedHostName ?: hostId,
-                                lastConnectedAt = config.viewer.lastConnectedAt +
-                                    (hostId to kotlin.time.Clock.System.now().toEpochMilliseconds()),
-                            ),
-                        )
+                    // Recent-computer history is optional persistence. A storage
+                    // failure must not strand an authenticated engine before its
+                    // connected state and frame observer have been published.
+                    try {
+                        configRepository.updateConfig { config ->
+                            config.copy(
+                                viewer =
+                                config.viewer.copy(
+                                    lastConnectedHostId = hostId,
+                                    lastConnectedHostName = config.viewer.lastConnectedHostName ?: hostId,
+                                    lastConnectedAt = config.viewer.lastConnectedAt +
+                                        (hostId to kotlin.time.Clock.System.now().toEpochMilliseconds()),
+                                ),
+                            )
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        // The live session remains usable even if history is unavailable.
                     }
+                    currentCoroutineContext().ensureActive()
+                    if (!ownsConnectionAttempt()) return@onSuccess
                     negotiated.vncPassword?.let { savedPassword ->
                         runtime.scope.launch {
                             runCatching {
@@ -224,6 +235,7 @@ internal class SessionProtocolOpener(
                         state.copy(
                             connection = state.connection.copy(
                                 connectionStatus = ConnectionStatus.CONNECTED,
+                                errorMessage = null,
                                 resolvedEndpoint = connectedEndpoint ?: state.connection.resolvedEndpoint,
                                 connectionPath = if (connectedEndpoint != null && negotiated.agreed.transport == TransportType.QUIC) {
                                     com.lumina.connectivity.util.authenticatedEndpointPath(connectedEndpoint, negotiated.connectionPath)
@@ -231,6 +243,7 @@ internal class SessionProtocolOpener(
                                     state.connection.connectionPath
                                 },
                             ),
+                            video = state.video.copy(cursorPresentation = protocolEngine.cursorPresentation),
                             input = state.input.copy(
                                 // Native direction belongs to the fresh host connection, whose default is normal.
                                 reverseScroll = if (protocolEngine.scrollDirectionHandledByHost) false else state.input.reverseScroll,

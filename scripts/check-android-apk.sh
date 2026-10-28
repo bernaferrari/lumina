@@ -21,3 +21,5 @@ for abi in arm64-v8a x86_64; do
   done
   echo "verified Android APK runtimes: $abi"
 done
+
+python3 "$ROOT/scripts/check-android-registrars.py" "$APK"

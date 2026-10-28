@@ -8,6 +8,8 @@ license.workspace = true
 [features]
 # Explicit non-default filesystem boundary observers for dependent crate tests.
 folder-test-hooks = []
+# Explicit non-default writer scheduling for exact diagnostic fixture coverage.
+stage-trace-test-hooks = []
 
 [dependencies]
 serde = { workspace = true }

@@ -84,7 +84,11 @@ import com.lumina.ui.res.common_transfer_session
 import com.lumina.ui.res.msg_cancelled
 import com.lumina.ui.res.msg_complete
 import com.lumina.ui.res.pio_file_saved
+import com.lumina.ui.res.session_diagnostic_reconnect
+import com.lumina.ui.res.session_exit_session
+import com.lumina.ui.res.session_go_back
 import com.lumina.ui.res.session_save_file
+import com.lumina.ui.res.session_try_again
 import com.lumina.ui.res.ui_browse_remote_files_91539c
 import com.lumina.ui.res.ui_capture_share_3da814
 import com.lumina.ui.res.ui_dismiss_transfer_dd5203
@@ -420,6 +424,28 @@ class SessionScreenFileTransferIntegrationTest {
         fileName = "notes.txt",
         canCancel = true,
     )
+
+    @Test
+    fun nativeTerminalRecoveryHasOneReasonAndOneReconnectExitPair() {
+        val fixture = Fixture()
+        try {
+            fixture.showShared(native = true)
+            val reason = "Screen sharing permission was removed."
+            fixture.update {
+                it.copy(connection = it.connection.copy(connectionStatus = ConnectionStatus.ERROR, errorMessage = verbatim(reason)))
+            }
+            fixture.await { fixture.buttonsText(l10n(Res.string.session_diagnostic_reconnect)).size == 1 }
+            assertEquals(1, fixture.texts().count { it == reason })
+            assertEquals(1, fixture.buttonsText(l10n(Res.string.session_exit_session)).size)
+            assertTrue(
+                fixture.buttonsText(l10n(Res.string.session_try_again)).isEmpty(),
+                "The screen must not stack a second recovery overlay on the deck",
+            )
+            assertTrue(fixture.buttonsText(l10n(Res.string.session_go_back)).isEmpty())
+        } finally {
+            fixture.close()
+        }
+    }
 
     private class Fixture(private val navigation: Boolean = false) : AutoCloseable {
         private val parentScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)

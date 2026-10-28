@@ -33,6 +33,9 @@ internal val EmptyRemoteCursorFlow = MutableStateFlow<RemoteCursor?>(null)
 /** A system cursor is instant; only its image follows the authenticated host. */
 internal expect fun remoteSystemCursor(shape: RemoteCursorShape): PointerIcon?
 
+/** Transparent system pointer, only for explicitly embedded host pictures. */
+internal expect fun embeddedRemoteSystemCursor(): PointerIcon?
+
 /** The host pointer as an image with its transparency intact. */
 internal expect fun remoteCursorBitmap(shape: RemoteCursorShape): androidx.compose.ui.graphics.ImageBitmap?
 
@@ -48,6 +51,7 @@ internal fun Modifier.remoteCursorPresentation(
     pinnedPosition: androidx.compose.ui.geometry.Offset? = null,
     /** The picture's zoom, which the pointer is drawn inside of; see [MIN_POINTER_HEIGHT]. */
     zoom: Float = 1f,
+    embeddedCursor: Boolean = false,
 ): Modifier = composed {
     val pinned by rememberUpdatedState(pinnedPosition)
     val currentZoom by rememberUpdatedState(zoom.coerceAtLeast(1f))
@@ -58,10 +62,18 @@ internal fun Modifier.remoteCursorPresentation(
     val icon = remember(shape) { shape?.let(::remoteSystemCursor) }
     var inside by remember { mutableStateOf(false) }
     val focused = LocalWindowInfo.current.isWindowFocused
-    val local = inputEnabled && focused && inside && icon != null
+    val hiddenIcon = remember { embeddedRemoteSystemCursor() }
+    val hideLocal = embeddedCursor && inputEnabled && focused && inside && hiddenIcon != null
+    val local = !embeddedCursor && inputEnabled && focused && inside && icon != null
     val enabled by rememberUpdatedState(inputEnabled && focused)
     val cache = remember { DrawPhaseCursorCache(::remoteCursorBitmap) }
-    this.pointerHoverIcon(if (local) icon else PointerIcon.Default)
+    this.pointerHoverIcon(
+        when {
+            hideLocal -> hiddenIcon!!
+            local -> icon!!
+            else -> PointerIcon.Default
+        },
+    )
         .pointerInput(frameWidth, frameHeight) {
             try {
                 awaitPointerEventScope {
@@ -87,7 +99,7 @@ internal fun Modifier.remoteCursorPresentation(
         .drawWithContent {
             drawContent()
             val cursor = cursorState.value
-            if (cursor != null && cursor.visible && !local && frameWidth > 0 && frameHeight > 0) {
+            if (!embeddedCursor && cursor != null && cursor.visible && !local && frameWidth > 0 && frameHeight > 0) {
                 cache.bitmapFor(cursor.shape)?.let { image ->
                     // Compositors hand over high-resolution pointer buffers without saying so
                     // (Hyprland: ~96px for a 24px pointer). Pointer sizes are standard, so a

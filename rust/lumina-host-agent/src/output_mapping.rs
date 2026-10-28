@@ -1,4 +1,4 @@
-//! Canonical Hyprland output identity and frame/input coordinate mapping.
+//! Canonical native output identity and frame/input coordinate mapping.
 //!
 //! The capture path and native input path must agree about the same output
 //! geometry. This module keeps the compositor identity, desktop origin,
@@ -113,6 +113,10 @@ impl OutputGeometry {
     ) -> Option<Self> {
         if !origin_x.is_finite()
             || !origin_y.is_finite()
+            || origin_x < f64::from(i32::MIN)
+            || origin_y < f64::from(i32::MIN)
+            || origin_x + physical_width > f64::from(i32::MAX)
+            || origin_y + physical_height > f64::from(i32::MAX)
             || !physical_width.is_finite()
             || !physical_height.is_finite()
             || physical_width <= 0.0
@@ -202,6 +206,21 @@ impl OutputDescriptor {
             identity,
             geometry: OutputGeometry::new(x, y, width, height, scale, rotation)?,
             compositor_geometry: true,
+        })
+    }
+
+    fn from_native(display: &lumina_capture::native_geometry::NativeDisplay) -> Option<Self> {
+        Some(Self {
+            identity: OutputIdentity::from_display_name(&display.identity)?,
+            compositor_geometry: false,
+            geometry: OutputGeometry::new(
+                display.x,
+                display.y,
+                display.input_width,
+                display.input_height,
+                1.0,
+                Rotation::Deg0,
+            )?,
         })
     }
 
@@ -556,23 +575,23 @@ pub(crate) fn publish_capture_frame_from(
     stream_width: u32,
     stream_height: u32,
 ) -> Option<OutputMapping> {
-    let display = match name {
-        Some(name) => catalog.displays.iter().find(|display| display.name == name),
-        None => catalog
-            .displays
-            .iter()
-            .find(|display| display.index == display_index),
-    }?;
-    let descriptor = discover_descriptor(catalog, &display.name).or_else(|| {
-        if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
-            return None;
+    let descriptor = match name {
+        Some(name) => discover_descriptor(catalog, name),
+        None => {
+            let display = catalog
+                .displays
+                .iter()
+                .find(|display| display.index == display_index)?;
+            // Native index selection is resolved once by the capture backend;
+            // the stable token is carried on every subsequent frame.
+            catalog
+                .native
+                .iter()
+                .find(|native| native.info.index == display_index)
+                .and_then(OutputDescriptor::from_native)
+                .or_else(|| discover_descriptor(catalog, &display.name))
         }
-        OutputDescriptor::fallback(
-            OutputIdentity::from_display_name(&display.name)?,
-            display.width,
-            display.height,
-        )
-    })?;
+    }?;
     state.lock().ok()?.publish(
         descriptor,
         stream_width,
@@ -594,15 +613,10 @@ pub(crate) fn mapping_for_identity(
     surface_width: u32,
     surface_height: u32,
 ) -> Option<OutputMapping> {
-    let identity = OutputIdentity::from_display_name(identity)?;
+    let _ = (fallback_width, fallback_height);
     let catalog = crate::output_metadata::snapshot();
-    let name = identity.as_str().strip_prefix("name:")?;
-    let descriptor = discover_descriptor(&catalog, name).or_else(|| {
-        if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
-            return None;
-        }
-        OutputDescriptor::fallback(identity, fallback_width, fallback_height)
-    })?;
+    let descriptor =
+        discover_descriptor(&catalog, identity.strip_prefix("name:").unwrap_or(identity))?;
     let mut state = global_state().lock().ok()?;
     state.publish(
         descriptor,
@@ -639,15 +653,52 @@ fn discover_descriptor(
     catalog: &crate::output_metadata::Snapshot,
     name: &str,
 ) -> Option<OutputDescriptor> {
-    catalog
+    if catalog.displays.is_empty() {
+        return None;
+    }
+    let requested = OutputIdentity::from_display_name(name)?;
+    if let Some(output) = catalog
         .monitors
-        .as_ref()?
-        .as_array()?
-        .iter()
-        .find_map(|monitor| {
-            let output = OutputDescriptor::from_monitor(monitor)?;
-            (output.identity == OutputIdentity::from_display_name(name)?).then_some(output)
+        .as_ref()
+        .and_then(Value::as_array)
+        .and_then(|monitors| {
+            monitors.iter().find_map(|monitor| {
+                let output = OutputDescriptor::from_monitor(monitor)?;
+                (output.identity == requested
+                    && catalog.displays.iter().any(|display| display.name == name))
+                .then_some(output)
+            })
         })
+    {
+        return Some(output);
+    }
+    // Prefer the opaque native token. Friendly names are accepted only when
+    // unique, for older callers that have not yet resolved their selection.
+    if let Some(display) = catalog
+        .native
+        .iter()
+        .find(|display| display.identity == name)
+    {
+        return OutputDescriptor::from_native(display);
+    }
+    let mut matching = catalog
+        .native
+        .iter()
+        .filter(|display| display.info.name == name);
+    let display = matching.next();
+    if matching.next().is_some() {
+        return None;
+    }
+    if let Some(display) = display {
+        return OutputDescriptor::from_native(display);
+    }
+    #[cfg(feature = "e2e-test-hooks")]
+    if let Some(display) =
+        crate::e2e_hooks::synthetic_display().filter(|display| display.name == name)
+    {
+        return OutputDescriptor::fallback(requested, display.width, display.height);
+    }
+    None
 }
 
 pub(crate) fn from_monitors(

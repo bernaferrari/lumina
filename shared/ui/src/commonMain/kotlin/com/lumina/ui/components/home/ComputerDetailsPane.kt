@@ -76,12 +76,20 @@ internal fun ComputerDetailsPane(
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
                         com.lumina.ui.text.computerDisplayName(host.displayName),
-                        style = MaterialTheme.typography.headlineSmall.copy(fontSize = 26.sp, lineHeight = 32.sp, fontWeight = FontWeight.Medium),
+                        style = MaterialTheme.typography.headlineSmall.copy(
+                            fontSize = 26.sp,
+                            lineHeight = 32.sp,
+                            fontWeight = FontWeight.Medium,
+                        ),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        stringResource(Res.string.home_value_pair, friendlyPlatformLabel(host).asString(), homeConnectionPathLabel(host, available)),
+                        stringResource(
+                            Res.string.home_value_pair,
+                            friendlyPlatformLabel(host).asString(),
+                            homeConnectionPathLabel(host, available),
+                        ),
                         style = MaterialTheme.typography.bodyMedium,
                         color = colors.onSurfaceVariant,
                     )
@@ -135,7 +143,15 @@ internal fun ComputerDetailsPane(
                         Row(
                             Modifier.fillMaxWidth()
                                 .clickable { onSelect(other) }
-                                .background(if (other.id == host.id) colors.primary.copy(alpha = 0.08f) else colors.surface.copy(alpha = 0f))
+                                .background(
+                                    if (other.id ==
+                                        host.id
+                                    ) {
+                                        colors.primary.copy(alpha = 0.08f)
+                                    } else {
+                                        colors.surface.copy(alpha = 0f)
+                                    },
+                                )
                                 .padding(horizontal = 20.dp, vertical = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -149,7 +165,11 @@ internal fun ComputerDetailsPane(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             lastConnectedAt[other.id]?.let {
-                                Text(localizedLastSeenLabel(it), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                                Text(
+                                    localizedLastSeenLabel(it),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.onSurfaceVariant,
+                                )
                             }
                         }
                         if (index < recent.lastIndex) HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.5f))

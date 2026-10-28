@@ -1,11 +1,14 @@
 package com.lumina.ui.components.home
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Density
@@ -14,6 +17,8 @@ import com.lumina.ui.res.Res
 import com.lumina.ui.res.add_address_or_invite
 import com.lumina.ui.res.add_address_prefill
 import com.lumina.ui.res.add_address_prefill_from
+import com.lumina.ui.res.add_setup
+import com.lumina.ui.res.add_setup_guide
 import com.lumina.ui.res.cancel
 import com.lumina.ui.res.connect
 import com.lumina.ui.res.ux_add_open
@@ -59,20 +64,27 @@ class AddComputerSheetTest {
         width: Int = 1280,
         height: Int = 720,
         fontScale: Float = 1f,
+        onOpenUri: (String) -> Unit = {},
         test: (ImageComposeScene, MutableList<String>) -> Unit,
     ) {
         val calls = mutableListOf<String>()
         val scene = ImageComposeScene(width, height, Density(1f, fontScale)) {
             LuminaTheme {
-                OmarchySetupSheet(
-                    preview = preview, error = null, busy = busy,
-                    startWithAddress = startWithAddress,
-                    initialAddress = initialAddress, initialName = initialName,
-                    onPreview = { calls.add("preview:$it") }, onConfirm = { calls.add("confirm") },
-                    onDismiss = { calls.add("dismiss") }, onVnc = { calls.add("vnc") }, onRdp = { calls.add("rdp") },
-                    onDiscover = { calls.add("discover") }, onAddress = { calls.add("address:$it") },
-                    onCode = { _, _ -> calls.add("code") }, onSupportCode = { calls.add("support") }, relayEnabled = true,
-                )
+                CompositionLocalProvider(
+                    LocalUriHandler provides object : UriHandler {
+                        override fun openUri(uri: String) = onOpenUri(uri)
+                    },
+                ) {
+                    OmarchySetupSheet(
+                        preview = preview, error = null, busy = busy,
+                        startWithAddress = startWithAddress,
+                        initialAddress = initialAddress, initialName = initialName,
+                        onPreview = { calls.add("preview:$it") }, onConfirm = { calls.add("confirm") },
+                        onDismiss = { calls.add("dismiss") }, onVnc = { calls.add("vnc") }, onRdp = { calls.add("rdp") },
+                        onDiscover = { calls.add("discover") }, onAddress = { calls.add("address:$it") },
+                        onCode = { _, _ -> calls.add("code") }, onSupportCode = { calls.add("support") }, relayEnabled = true,
+                    )
+                }
             }
         }
         try {
@@ -80,6 +92,17 @@ class AddComputerSheetTest {
             test(scene, calls)
         } finally {
             scene.close()
+        }
+    }
+
+    @Test
+    fun firstTimeSetupOpensTheEndUserInstallerGuide() {
+        val opened = mutableListOf<String>()
+        withSheet(onOpenUri = { opened.add(it) }) { scene, calls ->
+            scene.click(l10n(Res.string.add_setup))
+            scene.click(l10n(Res.string.add_setup_guide))
+            assertEquals(listOf("https://github.com/bernaferrari/lumina/blob/main/omarchy/README.md"), opened)
+            assertTrue(calls.isEmpty(), "Opening setup instructions must not start a connection")
         }
     }
 

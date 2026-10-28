@@ -417,7 +417,7 @@
     <string name="ux_setup_beta_body">Public installers are not available yet. This build needs a matching host binary or a source build. Ask the person managing the computer to complete setup.</string>
     <string name="ux_host_guide">Open host setup guide</string>
     <string name="ux_setup_omarchy">On an Omarchy computer</string>
-    <string name="ux_setup_omarchy_body">Run these on the computer you want to share:</string>
+    <string name="ux_setup_omarchy_body">After installing the Omarchy host from the setup guide, run these on the computer you want to share:</string>
     <string name="ux_setup_command">lumina-host-agent doctor
 lumina-host-agent share start
 lumina-host-agent share pair</string>

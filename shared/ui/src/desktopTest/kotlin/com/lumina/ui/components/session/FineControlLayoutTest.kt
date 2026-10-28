@@ -47,6 +47,7 @@ import com.lumina.ui.res.session_open
 import com.lumina.ui.res.session_options_for
 import com.lumina.ui.res.session_session_tools
 import com.lumina.ui.res.session_show_window_controls
+import com.lumina.ui.res.session_tile
 import com.lumina.ui.res.sui_key_alt
 import com.lumina.ui.res.sui_key_ctrl
 import com.lumina.ui.res.sui_key_super
@@ -151,6 +152,54 @@ class FineControlLayoutTest {
             assertEquals(1, actions.size, "Host observations must not echo another request")
         } finally {
             scene.close()
+        }
+    }
+
+    @Test fun workspaceOverviewKeepsTouchTargetsAtCompactWideAndLargeTextSizes() {
+        val overview = fineControlFixture().let { fixture ->
+            fixture.copy(
+                workspaces = fixture.workspaces.map { it.copy(windows = 2) },
+                windows = fixture.windows.mapIndexed { index, window ->
+                    window.copy(
+                        workspaceId = if (index < 2) 1 else 2,
+                        x = index % 2 * 960,
+                        y = 0,
+                        width = 960,
+                        height = 1080,
+                    )
+                },
+            )
+        }
+        for ((width, scale) in listOf(390 to 1f, 390 to 2f, 960 to 1f)) {
+            val actions = mutableListOf<DesktopCompanionAction>()
+            val scene = ImageComposeScene(width, 844, Density(1f, scale)) {
+                LuminaTheme(darkTheme = true) {
+                    MaterialTheme(typography = fineControlTypography()) {
+                        CompanionWindowPicker(overview, true, actions::add, {})
+                    }
+                }
+            }
+            try {
+                scene.draw("picker-overview-$width-$scale")
+                val header = scene.nodes().single { node ->
+                    node.config.getOrNull(SemanticsProperties.ContentDescription)?.any {
+                        it.startsWith("Workspace 1,")
+                    } == true &&
+                        node.config.getOrNull(SemanticsActions.OnClick) != null
+                }
+                assertTrue(header.boundsInRoot.height >= 48f, "Workspace switching needs a complete touch target at $width, scale $scale")
+                assertTrue(header.boundsInRoot.left >= 0f && header.boundsInRoot.right <= width)
+                val tile = scene.nodes().single { it.named(l10n(Res.string.session_tile, "camera.rs")) }
+                assertTrue(
+                    tile.boundsInRoot.width >= 48f && tile.boundsInRoot.height >= 48f,
+                    "The compact map must retain usable window targets at $width, scale $scale",
+                )
+                assertTrue(tile.boundsInRoot.top >= 0f && tile.boundsInRoot.bottom <= 844f)
+                header.config[SemanticsActions.OnClick].action!!.invoke()
+                assertEquals(listOf(DesktopCompanionAction("workspace", "1").scopedTo(overview)), actions)
+            } finally {
+                scene.close()
+            }
         }
     }
 

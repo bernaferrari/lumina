@@ -148,6 +148,24 @@ impl Recorder {
 
 static RECORDER: OnceLock<Option<Arc<Recorder>>> = OnceLock::new();
 
+#[cfg(feature = "stage-trace-test-hooks")]
+static TEST_WRITER_START: Mutex<()> = Mutex::new(());
+
+/// Defer the real writer until a single-threaded fixture's producers stop.
+///
+/// Call before any recorder access, then drop the guard after all producers
+/// retire. Admission, capacity limits and drop accounting remain unchanged;
+/// this only prevents the writer from contending with a lossless test window.
+#[cfg(feature = "stage-trace-test-hooks")]
+#[doc(hidden)]
+pub fn defer_writer_for_test() -> parking_lot::MutexGuard<'static, ()> {
+    assert!(
+        RECORDER.get().is_none(),
+        "defer writer before recorder access"
+    );
+    TEST_WRITER_START.lock()
+}
+
 fn recorder() -> Option<&'static Arc<Recorder>> {
     RECORDER
         .get_or_init(|| {
@@ -166,6 +184,12 @@ fn recorder() -> Option<&'static Arc<Recorder>> {
             std::thread::Builder::new()
                 .name("lumina-stage-trace".into())
                 .spawn(move || {
+                    #[cfg(feature = "stage-trace-test-hooks")]
+                    {
+                        // The exact-coverage fixture releases this after its
+                        // single producer thread and runtime have retired.
+                        let _start = TEST_WRITER_START.lock();
+                    }
                     let _ = write_trace(worker, BufWriter::new(file));
                 })
                 .ok()?;

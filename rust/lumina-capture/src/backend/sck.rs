@@ -65,6 +65,8 @@ impl SCStreamOutputTrait for SckFrameHandler {
 
 pub struct SckBackend {
     slot: Arc<FrameSlot>,
+    output_identity: String,
+    display_index: usize,
     stream: Option<SCStream>,
     fallback: Option<ScrapBackend>,
 }
@@ -85,6 +87,8 @@ impl SckBackend {
                     slot: Arc::new(FrameSlot {
                         latest: Mutex::new(None),
                     }),
+                    output_identity: String::new(),
+                    display_index: config.display_index,
                     stream: None,
                     fallback: Some(ScrapBackend::new(config)?),
                 })
@@ -103,11 +107,25 @@ impl SckBackend {
     fn try_sck(config: &CaptureConfig) -> Result<Self> {
         let content = SCShareableContent::get()
             .map_err(|error| LuminaError::Capture(format!("SCK shareable content: {error}")))?;
+        let native = crate::native_geometry::list_native_displays()?;
+        let selected = crate::native_geometry::selected_native_display(
+            &native,
+            config.display_name.as_deref(),
+            config.display_index,
+        )
+        .ok_or_else(|| LuminaError::Capture("selected SCK display geometry unavailable".into()))?;
         let displays = content.displays();
-        let display = displays.get(config.display_index).ok_or_else(|| {
-            LuminaError::Capture(format!("SCK display {} not found", config.display_index))
-        })?;
+        let display = displays
+            .iter()
+            .find(|display| format!("cgdisplay:{}", display.display_id()) == selected.identity)
+            .ok_or_else(|| {
+                LuminaError::Capture(format!(
+                    "SCK selected output {} unavailable",
+                    selected.identity
+                ))
+            })?;
 
+        let output_identity = format!("cgdisplay:{}", display.display_id());
         let width = display.width();
         let height = display.height();
         let filter = SCContentFilter::create()
@@ -147,6 +165,8 @@ impl SckBackend {
             info!("ScreenCaptureKit capture using BGRA fallback");
             return Ok(Self {
                 slot,
+                output_identity,
+                display_index: selected.info.index,
                 stream: Some(stream),
                 fallback: None,
             });
@@ -155,6 +175,8 @@ impl SckBackend {
 
         Ok(Self {
             slot,
+            output_identity,
+            display_index: selected.info.index,
             stream: Some(stream),
             fallback: None,
         })
@@ -162,6 +184,19 @@ impl SckBackend {
 }
 
 impl CaptureBackend for SckBackend {
+    fn active_output_name(&self) -> Option<&str> {
+        self.fallback
+            .as_ref()
+            .and_then(|fallback| fallback.active_output_name())
+            .or(Some(&self.output_identity))
+    }
+    fn active_display_index(&self) -> Option<usize> {
+        self.fallback
+            .as_ref()
+            .and_then(|fallback| fallback.active_display_index())
+            .or(Some(self.display_index))
+    }
+
     fn capture_frame(&mut self) -> Result<CapturedFrame> {
         if let Some(fallback) = self.fallback.as_mut() {
             return fallback.capture_frame();

@@ -1,4 +1,33 @@
 #[test]
+fn cursor_presentation_query_is_read_only_and_needs_no_compositor_snapshot() {
+    let request: CompanionRequest = serde_json::from_value(serde_json::json!({
+        "request_id": "cursor-mode", "action": {"type": "snapshot", "target": "cursor_presentation"}
+    }))
+    .unwrap();
+    let viewing = CompanionPermissions::new(false, false);
+    let response = handle_sync(&request, viewing, viewing, &mut InputInjector::new());
+    assert!(
+        response.error.is_none(),
+        "mode query must not require compositor IPC: {:?}",
+        response.error
+    );
+    assert!(response.snapshot.is_some());
+    let denied = CompanionPermissions {
+        view: false,
+        ..viewing
+    };
+    let refused = handle_sync(&request, denied, denied, &mut InputInjector::new());
+    assert!(refused.error.is_some());
+    let response = CompanionResponse::with_snapshot(
+        "cursor-mode",
+        cursor_presentation_response(Some("embedded")),
+        None,
+    );
+    let wire = serde_json::to_value(response).unwrap();
+    assert_eq!(wire["snapshot"]["cursor_presentation"], "embedded");
+}
+
+#[test]
 fn icon_requests_are_denied_before_catalog_access_without_view_permission() {
     let request = serde_json::from_value(serde_json::json!({
         "request_id":"icons-no-view", "action":{"type":"assets", "target":"[\"/etc/passwd\"]"}
@@ -385,6 +414,7 @@ fn semantic_success_is_accepted_until_a_snapshot_proves_application() {
         operation: None,
         capabilities: vec![],
         video_enabled: false,
+        cursor_presentation: None,
         focused_preview: None,
         workspace_viewport: None,
         generation: 0,
@@ -412,6 +442,7 @@ fn semantic_success_is_accepted_until_a_snapshot_proves_application() {
         catalog_unchanged: false,
         menu_loading: false,
         operation: Some(lumina_core::companion::CompanionOperation {
+            action_id: None,
             label: "Theme".into(),
             status: "running".into(),
             message: None,

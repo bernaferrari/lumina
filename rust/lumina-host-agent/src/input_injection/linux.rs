@@ -25,6 +25,12 @@ impl super::InputBackend for InputInjector {
             Self::Wayland(backend) => backend.move_on_output(output, point),
         }
     }
+    fn cancel_gesture(&mut self) -> io::Result<()> {
+        match self {
+            Self::X11(backend) => backend.cancel_gesture(),
+            Self::Wayland(backend) => backend.cancel_gesture(),
+        }
+    }
     fn button(&mut self, button: u32, pressed: bool) -> io::Result<()> {
         match self {
             Self::X11(backend) => backend.button(button, pressed),

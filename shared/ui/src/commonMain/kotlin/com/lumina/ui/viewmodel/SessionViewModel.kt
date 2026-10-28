@@ -158,6 +158,13 @@ class SessionViewModel(
 
     private val adaptiveQuality = SessionAdaptiveQuality(this, runtime) { performanceComparison.state.value.busy }
 
+    /** Monotonic clock for congestion evidence; tests advance it with metrics. */
+    internal var adaptiveQualityNowMs: () -> Long
+        get() = adaptiveQuality.nowMillis
+        set(value) {
+            adaptiveQuality.nowMillis = value
+        }
+
     /** Current adaptive quality rung (EXCELLENT→CRITICAL). */
     val adaptiveQualityLevel: StateFlow<AdaptiveQualityLevel> = adaptiveQuality.level
 

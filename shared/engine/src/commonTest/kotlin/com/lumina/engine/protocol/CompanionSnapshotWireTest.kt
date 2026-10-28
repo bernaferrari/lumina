@@ -9,6 +9,20 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class CompanionSnapshotWireTest {
+    @Test fun asynchronousOperationCarriesItsAcceptedActionIdAndLegacyHostsStillDecode() {
+        val snapshot = Json.decodeFromString<DesktopCompanionSnapshot>(
+            """{"schema":1,"supported":true,"video_enabled":true,"operation":{"label":"Launch app","status":"failed","message":"operation exited with status 7","action_id":"ui-1"}}""",
+        )
+        assertEquals("ui-1", snapshot.operation?.actionId)
+        assertEquals("operation exited with status 7", snapshot.operation?.message)
+        val encoded = Json.encodeToString(DesktopCompanionSnapshot.serializer(), snapshot)
+        assertTrue(encoded.contains("\"action_id\":\"ui-1\""))
+        val legacy = Json.decodeFromString<DesktopCompanionSnapshot>(
+            """{"schema":1,"supported":true,"video_enabled":true,"operation":{"label":"Theme","status":"running"}}""",
+        )
+        assertNull(legacy.operation?.actionId)
+    }
+
     @Test fun runtimeResponsesAreDistinctFromFullDesktopState() {
         assertTrue(DesktopCompanionAction("snapshot", "stream_performance").isStreamPerformanceRequest)
         assertTrue(DesktopCompanionAction("encoder_mode", "gpu").isStreamPerformanceRequest)

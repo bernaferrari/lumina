@@ -39,10 +39,42 @@ pub(super) fn performance_response(
         operation: None,
         capabilities: Vec::new(),
         video_enabled: false,
+        cursor_presentation: None,
         focused_preview: None,
         workspace_viewport: None,
         generation: 0,
         revision: 0,
+    }
+}
+
+/// Immutable capture configuration, without compositor or menu IPC.
+pub(super) fn cursor_presentation_response(mode: Option<&str>) -> DesktopCompanionSnapshot {
+    DesktopCompanionSnapshot {
+        schema: 1,
+        supported: false,
+        message: None,
+        theme: None,
+        workspaces: Vec::new(),
+        windows: Vec::new(),
+        shortcuts: Vec::new(),
+        keybinds: Vec::new(),
+        virtual_display: None,
+        locked: false,
+        notifications: Vec::new(),
+        notifications_available: false,
+        menu: Vec::new(),
+        operation: None,
+        capabilities: Vec::new(),
+        video_enabled: false,
+        cursor_presentation: mode.map(str::to_owned),
+        focused_preview: None,
+        workspace_viewport: None,
+        generation: 0,
+        revision: 0,
+        stream_performance: None,
+        catalog_revision: None,
+        catalog_unchanged: false,
+        menu_loading: false,
     }
 }
 
@@ -256,6 +288,7 @@ pub(super) fn snapshot_authoritative() -> Result<DesktopCompanionSnapshot, Strin
             operation: companion_operation::current(),
             capabilities,
             video_enabled: false,
+            cursor_presentation: None,
             focused_preview: Some(lumina_core::companion::CompanionPreview {
                 status: "unsupported".into(),
                 window_address: None,

@@ -31,7 +31,7 @@ import kotlin.time.TimeSource
 internal class SessionAdaptiveQuality(
     private val host: SessionHost,
     private val runtime: SessionRuntime,
-    private val nowMillis: () -> Long = TimeSource.Monotonic.markNow().let { origin ->
+    internal var nowMillis: () -> Long = TimeSource.Monotonic.markNow().let { origin ->
         { origin.elapsedNow().inWholeMilliseconds }
     },
     private val comparisonBusy: () -> Boolean,

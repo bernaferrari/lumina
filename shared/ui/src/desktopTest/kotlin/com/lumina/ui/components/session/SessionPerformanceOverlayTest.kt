@@ -22,6 +22,8 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import com.lumina.domain.model.StreamMetrics
+import com.lumina.engine.sunshine.SunshineStreamPhase
+import com.lumina.engine.sunshine.SunshineStreamState
 import com.lumina.ui.res.Res
 import com.lumina.ui.res.perf_desktop_idle
 import com.lumina.ui.res.session_disconnected_readings_paused
@@ -252,6 +254,33 @@ class SessionPerformanceOverlayTest {
             assertResolution("—")
             resolution = IntSize(2560, 1440)
             assertResolution("2560 × 1440")
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test fun sunshineResolutionUsesReceivedDimensionsAndNeverFallsBackToThePreviousNativePicture() {
+        val metrics = MutableStateFlow(StreamMetrics())
+        var stream by mutableStateOf<SunshineStreamState?>(
+            SunshineStreamState(phase = SunshineStreamPhase.STREAMING, width = 2560, height = 1440),
+        )
+        val scene = ImageComposeScene(500, 600, Density(1f)) {
+            LuminaTheme {
+                SessionPerformanceOverlay(metrics, null, true, {}, Modifier.fillMaxSize(), IntSize(1920, 1080), sunshineStream = stream)
+            }
+        }
+        fun assertResolution(expected: String) {
+            scene.draw()
+            assertTrue(descendants(scene.tag("session-performance-resolution")).any { it.text(expected) })
+        }
+        try {
+            assertResolution("2560 × 1440")
+            stream = SunshineStreamState(phase = SunshineStreamPhase.CONNECTING, width = 2560, height = 1440)
+            assertResolution("—")
+            stream = SunshineStreamState(phase = SunshineStreamPhase.STREAMING, width = 1280, height = 720)
+            assertResolution("1280 × 720")
+            stream = null
+            assertResolution("1920 × 1080")
         } finally {
             scene.close()
         }

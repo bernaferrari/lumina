@@ -32,13 +32,13 @@ import com.lumina.ui.components.LuminaInvitationSheet
 import com.lumina.ui.components.LuminaLoadingIndicator
 import com.lumina.ui.components.LuminaOmarchyBackdrop
 import com.lumina.ui.components.LuminaRenameHostDialog
+import com.lumina.ui.components.home.ComputerDetailsPane
 import com.lumina.ui.components.home.ComputerSearchDialog
 import com.lumina.ui.components.home.ComputerSearchEntry
 import com.lumina.ui.components.home.FloatingAddComputerButton
 import com.lumina.ui.components.home.HomeAddPlacement
 import com.lumina.ui.components.home.LuminaHomeBar
 import com.lumina.ui.components.home.OmarchyHome
-import com.lumina.ui.components.home.ComputerDetailsPane
 import com.lumina.ui.components.home.RdpMachineRow
 import com.lumina.ui.components.home.VncMachineRow
 import com.lumina.ui.components.home.computerGroupRow
@@ -440,7 +440,8 @@ fun HomeScreen(
                     ) {
                         // Tablets: the list beside the selected computer's details, so a wide
                         // screen shows how each computer is reached and when it was last used.
-                        val twoPane = desktopLayout && com.lumina.ui.platform.prefersOnScreenKeyboard && native == null && computers.isNotEmpty()
+                        val twoPane =
+                            desktopLayout && com.lumina.ui.platform.prefersOnScreenKeyboard && native == null && computers.isNotEmpty()
                         val selected = if (twoPane) {
                             computers.firstOrNull { it.id == selectedHostId }
                                 ?: computers.firstOrNull { it.id == state.settings.lastConnectedHostId }

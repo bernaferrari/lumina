@@ -338,6 +338,7 @@ data class DesktopCompanionSnapshot(
     val operation: DesktopCompanionOperation? = null,
     val capabilities: List<String> = emptyList(),
     @SerialName("video_enabled") val videoEnabled: Boolean,
+    @SerialName("cursor_presentation") val cursorPresentation: String? = null,
     @SerialName("focused_preview") val focusedPreview: DesktopCompanionPreview? = null,
     @SerialName("workspace_viewport") val workspaceViewport: DesktopCompanionViewport? = null,
     /** Zero is the backward-compatible value supplied by older hosts. */
@@ -447,4 +448,9 @@ data class DesktopCompanionMenuItem(
 )
 
 @Serializable
-data class DesktopCompanionOperation(val label: String, val status: String, val message: String? = null)
+data class DesktopCompanionOperation(
+    val label: String,
+    val status: String,
+    val message: String? = null,
+    @SerialName("action_id") val actionId: String? = null,
+)

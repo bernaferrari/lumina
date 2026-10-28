@@ -39,34 +39,63 @@ impl DisplaySelection {
         self.request().index
     }
     pub fn current_output(&self) -> Option<DisplayInfo> {
-        self.resolve(&crate::output_metadata::snapshot().displays)
+        self.resolve_catalog(&crate::output_metadata::snapshot())
     }
+    fn resolve_catalog(&self, catalog: &crate::output_metadata::Snapshot) -> Option<DisplayInfo> {
+        self.resolve_from(&catalog.displays, &catalog.native)
+    }
+    #[cfg(test)]
     fn resolve(&self, displays: &[DisplayInfo]) -> Option<DisplayInfo> {
+        self.resolve_from(displays, &[])
+    }
+    fn resolve_from(
+        &self,
+        displays: &[DisplayInfo],
+        native: &[lumina_capture::native_geometry::NativeDisplay],
+    ) -> Option<DisplayInfo> {
         let mut selected = self.selected.write().unwrap_or_else(|e| e.into_inner());
         if !selected.available {
             return None;
         }
-        let output = match selected.name.as_deref() {
-            Some(name) => displays.iter().find(|output| output.name == name),
-            None => displays
-                .iter()
-                .find(|output| output.index == selected.index),
-        }?;
+        let output = displays
+            .iter()
+            .map(|output| canonical_output(output, native))
+            .find(|output| match selected.name.as_deref() {
+                Some(name) => output.name == name,
+                None => output.index == selected.index,
+            })?;
         if output.name.is_empty() {
             return None;
         }
         selected.name = Some(output.name.clone());
         selected.index = output.index;
-        Some(output.clone())
+        Some(output)
     }
     /// Only an explicit viewer selection may replace the bound output name.
+    #[cfg(test)]
     pub fn select(&self, index: usize, displays: &[DisplayInfo]) -> bool {
+        self.select_from(index, displays, &[])
+    }
+    pub fn select_from_catalog(
+        &self,
+        index: usize,
+        catalog: &crate::output_metadata::Snapshot,
+    ) -> bool {
+        self.select_from(index, &catalog.displays, &catalog.native)
+    }
+    fn select_from(
+        &self,
+        index: usize,
+        displays: &[DisplayInfo],
+        native: &[lumina_capture::native_geometry::NativeDisplay],
+    ) -> bool {
         let Some(output) = displays
             .iter()
             .find(|output| output.index == index && !output.name.is_empty())
         else {
             return false;
         };
+        let output = canonical_output(output, native);
         let mut selected = self.selected.write().unwrap_or_else(|e| e.into_inner());
         if selected.name.as_deref() != Some(output.name.as_str()) || !selected.available {
             selected.generation = selected.generation.wrapping_add(1);
@@ -127,6 +156,22 @@ impl DisplaySelection {
             selected.available = false;
         }
     }
+}
+
+// Internal selection and input paths carry a native token; the public catalog
+// keeps its human label. Never compare a native token with a friendly name.
+fn canonical_output(
+    output: &DisplayInfo,
+    native: &[lumina_capture::native_geometry::NativeDisplay],
+) -> DisplayInfo {
+    let mut resolved = output.clone();
+    if let Some(display) = native
+        .iter()
+        .find(|display| display.info.index == output.index && display.info.name == output.name)
+    {
+        resolved.name = display.identity.clone();
+    }
+    resolved
 }
 
 #[cfg(test)]
@@ -195,5 +240,105 @@ mod tests {
         assert!(selection.resolve(&catalog).is_none());
         assert!(selection.observed_capture(&request, 0, Some("DP-1")));
         assert_eq!(selection.resolve(&catalog).unwrap().name, "DP-1");
+    }
+    #[test]
+    fn prewarmed_native_catalog_binds_capture_token_and_publishes_after_reorder() {
+        use crate::output_mapping::{publish_capture_frame_from, MappingState};
+        use crate::output_metadata::Snapshot;
+        use lumina_capture::native_geometry::NativeDisplay;
+        use std::sync::Mutex;
+        let make = |index, identity: &str, x| NativeDisplay {
+            info: DisplayInfo {
+                index,
+                name: "Retina Display".into(),
+                width: 2880,
+                height: 1800,
+                primary: index == 0,
+            },
+            identity: identity.into(),
+            x,
+            y: 0.0,
+            input_width: 1440.0,
+            input_height: 900.0,
+        };
+        let first = make(0, "cgdisplay:41", -1440.0);
+        let second = make(1, "cgdisplay:42", 0.0);
+        let initial = Snapshot {
+            displays: vec![first.info.clone(), second.info.clone()],
+            native: vec![first.clone(), second.clone()],
+            monitors: None,
+        };
+        let selected = DisplaySelection::unresolved(0);
+        // Mirrors startup's prewarm before the capture worker opens a backend.
+        let resolved = selected.resolve_catalog(&initial).unwrap();
+        let request = selected.selected.read().unwrap().clone();
+        assert!(
+            selected.observed_capture(&request, 0, Some("cgdisplay:41")),
+            "native frame was rejected after prewarming a human-label catalog"
+        );
+        assert_eq!(resolved.name, "cgdisplay:41");
+        assert_eq!(initial.displays[0].name, "Retina Display");
+        let state = Mutex::new(MappingState::default());
+        let mapping = selected
+            .with_current(&request, || {
+                publish_capture_frame_from(&state, &initial, Some("cgdisplay:41"), 0, 2880, 1800)
+            })
+            .flatten()
+            .unwrap();
+        assert_eq!(
+            mapping
+                .stream_to_input(1440.0, 900.0, None)
+                .unwrap()
+                .desktop_x,
+            -720
+        );
+        let reordered = Snapshot {
+            displays: vec![
+                DisplayInfo {
+                    index: 0,
+                    ..second.info.clone()
+                },
+                DisplayInfo {
+                    index: 1,
+                    ..first.info.clone()
+                },
+            ],
+            native: vec![
+                NativeDisplay {
+                    info: DisplayInfo {
+                        index: 0,
+                        ..second.info
+                    },
+                    ..second
+                },
+                NativeDisplay {
+                    info: DisplayInfo {
+                        index: 1,
+                        ..first.info
+                    },
+                    ..first
+                },
+            ],
+            monitors: None,
+        };
+        assert_eq!(selected.resolve_catalog(&reordered).unwrap().index, 1);
+        assert!(selected.observed_capture(&request, 1, Some("cgdisplay:41")));
+        let restored = selected
+            .with_current(&request, || {
+                publish_capture_frame_from(&state, &reordered, Some("cgdisplay:41"), 1, 2880, 1800)
+            })
+            .flatten()
+            .unwrap();
+        assert_eq!(mapping.identity, restored.identity);
+        assert_eq!(mapping.generation, restored.generation);
+        assert!(!selected.observed_capture(&request, 0, Some("cgdisplay:42")));
+        // Explicit selection at the reused index binds the OTHER native ID,
+        // even though both outputs have the same human label.
+        assert!(selected.select_from_catalog(0, &reordered));
+        assert_eq!(
+            selected.selected.read().unwrap().name.as_deref(),
+            Some("cgdisplay:42")
+        );
+        assert!(selected.with_current(&request, || ()).is_none());
     }
 }

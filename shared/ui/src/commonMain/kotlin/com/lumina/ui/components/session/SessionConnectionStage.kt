@@ -38,6 +38,7 @@ internal fun SessionConnectionStage(
     modifier: Modifier = Modifier,
     title: String? = null,
     pathLabel: String? = null,
+    errorMessage: String? = null,
 ) {
     val ended = status == ConnectionStatus.DISCONNECTED
     Box(modifier.padding(16.dp), contentAlignment = Alignment.TopCenter) {
@@ -75,6 +76,7 @@ internal fun SessionConnectionStage(
                 detail = when {
                     awaitingAuthentication -> null
                     ended -> stringResource(Res.string.session_return_to_your_computers_to_connect)
+                    !errorMessage.isNullOrBlank() -> errorMessage
                     pathLabel != null -> pathLabel
                     else -> stringResource(Res.string.session_your_desktop_will_appear_here_when)
                 },
@@ -190,6 +192,7 @@ internal fun SessionConnectDialog(
                 unpaired -> stringResource(Res.string.session_pair_with_this_computer_first)
                 failed -> stringResource(Res.string.access_could_not_connect)
                 waitingForPicture -> stringResource(Res.string.session_starting_screen_sharing)
+                status == ConnectionStatus.RECONNECTING -> stringResource(Res.string.session_reconnecting)
                 status == ConnectionStatus.NEGOTIATING -> stringResource(Res.string.session_securing_the_connection)
                 else -> stringResource(Res.string.session_connecting)
             },

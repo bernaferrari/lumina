@@ -1,4 +1,6 @@
-use enigo::{Axis, Button, Coordinate, Direction, Enigo, Key, Keyboard, Mouse, Settings};
+#[cfg(not(target_os = "windows"))]
+use enigo::Coordinate;
+use enigo::{Axis, Button, Direction, Enigo, Key, Keyboard, Mouse, Settings};
 use std::io::{self, ErrorKind};
 use tracing::warn;
 
@@ -87,12 +89,39 @@ impl InputInjector {
 
 impl InputBackend for InputInjector {
     fn move_mouse(&mut self, x: i32, y: i32, _w: u32, _h: u32) -> io::Result<()> {
-        let Some(enigo) = self.enigo.as_mut() else {
+        if self.enigo.is_none() {
             return Err(io::Error::other("native mouse backend unavailable"));
-        };
-        enigo
+        }
+        #[cfg(target_os = "windows")]
+        {
+            #[link(name = "user32")]
+            extern "system" {
+                fn SetPhysicalCursorPos(x: i32, y: i32) -> i32;
+            }
+            // SAFETY: the call accepts signed physical desktop coordinates,
+            // including negative secondary-display origins, and no pointers.
+            // Enigo 0.6 normalizes Abs against the primary display only.
+            if unsafe { SetPhysicalCursorPos(x, y) } == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        }
+        #[cfg(not(target_os = "windows"))]
+        self.enigo
+            .as_mut()
+            .expect("backend checked above")
             .move_mouse(x, y, Coordinate::Abs)
             .map_err(|error| io::Error::other(error.to_string()))
+    }
+
+    fn cancel_gesture(&mut self) -> io::Result<()> {
+        for key in self.held_keys.clone() {
+            self.key(key, false)?;
+        }
+        for button in self.held_buttons.clone() {
+            self.button(button, false)?;
+        }
+        Ok(())
     }
 
     fn button(&mut self, button: u32, pressed: bool) -> io::Result<()> {

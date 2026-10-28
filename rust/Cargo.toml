@@ -1,5 +1,6 @@
 [workspace]
 resolver = "2"
+exclude = ["vendor/starfire", "vendor/openidconnect"]
 members = [
     "lumina-core",
     "lumina-capture",
@@ -47,7 +48,7 @@ authors = ["Lumina Contributors"]
 
 [workspace.dependencies]
 # Async runtime
-tokio = { version = "1.53", features = ["full"] }
+tokio = { version = "1.53.3", features = ["full"] }
 async-trait = "0.1"
 
 # Serialization
@@ -56,7 +57,7 @@ serde_json = "1.0"
 
 # Networking — QUIC
 quinn = "0.11"
-rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std"] }
 
 # Crypto
 ring = "0.17"

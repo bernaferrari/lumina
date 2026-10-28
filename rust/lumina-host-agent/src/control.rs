@@ -1049,8 +1049,8 @@ fn select_display(
 ) {
     match message.parse_select_display_index() {
         Ok(index) => {
-            let displays = list_displays().unwrap_or_default();
-            if context.display_index.select(index, &displays) {
+            let catalog = crate::output_metadata::snapshot();
+            if context.display_index.select_from_catalog(index, &catalog) {
                 input.release_owner();
                 context.stream_config.request_keyframe();
                 info!("viewer selected display {index}");

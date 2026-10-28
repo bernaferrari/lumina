@@ -1,0 +1,36 @@
+# Starfire workspace — clean-room Rust client for the Sunshine GameStream protocol.
+# See docs/README.md for the engineering plan and bit-for-bit methodology.
+[workspace]
+resolver = "2"
+members = ["crates/starfire-core", "crates/starfire-protocol", "crates/starfire-rt", "crates/starfire-testkit"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2021"
+license = "Apache-2.0"
+repository = "https://github.com/Ttimmahlax/starfire"
+rust-version = "1.95"
+
+# Shared, permissive-only dependencies. cargo-deny enforces zero GPL/LGPL.
+[workspace.dependencies]
+thiserror = "2"
+tracing = "0.1"
+rusty_erasure = "0.4.1"
+sha2 = "0.10"
+aes = "0.8"
+aes-gcm = "0.10"
+quick-xml = "0.41"
+rcgen = "0.13"     # self-signed client identity cert (F2)
+getrandom = "0.2"  # OS randomness for salt/challenge/secret (F2)
+p256 = { version = "=0.14.0-rc.14", features = ["ecdsa", "pkcs8", "pem"] } # sign pairing secret (F2)
+x509-parser = "0.16" # extract X.509 cert signature bytes for the hash chain (F2)
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] } # mTLS HTTPS (F3)
+rustls-pki-types = { version = "1", features = ["std"] } # PEM cert/key parsing (F3)
+rusty_enet = "0.4" # reliable-UDP control channel (F6)
+socket2 = "0.6"    # socket options std lacks: a large SO_RCVBUF on the media sockets
+toml = "0.8"
+serde = { version = "1", features = ["derive"] }
+
+[workspace.lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"

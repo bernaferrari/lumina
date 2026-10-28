@@ -769,7 +769,31 @@ fn read_state_with_recovery_locked(
             // Identity disagreement is never repaired by an older temp file.
             validate_state(&state)?;
             validate_candidate_identity(&state, expected_identity, allow_unbound)?;
-            enforce_revision_anchor(path, &state, format)?;
+            if let Err(error) = enforce_revision_anchor(path, &state, format) {
+                // Only a sealed, rollback-rejected primary can be superseded by
+                // an already anchored staging file. Other validation/read errors
+                // must remain errors, including unavailable anchor storage.
+                if let StoreFormat::Sealed(source) = format {
+                    let anchor = KeyStores::for_store(path).load_anchor(source, path)?;
+                    if anchor.is_some_and(|revision| state.revision < revision) {
+                        if let Some((pending, pending_format)) = read_json(&recovery_path(path))? {
+                            validate_state(&pending)?;
+                            validate_candidate_identity(
+                                &pending,
+                                expected_identity,
+                                allow_unbound,
+                            )?;
+                            if pending_format == format && Some(pending.revision) == anchor {
+                                enforce_revision_anchor(path, &pending, pending_format)?;
+                                fs::rename(recovery_path(path), path)?;
+                                sync_parent(path)?;
+                                return Ok(Some(pending));
+                            }
+                        }
+                    }
+                }
+                return Err(error);
+            }
             if format == StoreFormat::Legacy {
                 write_state_atomic(path, &state)?;
                 retire_legacy_key(path);
@@ -904,16 +928,14 @@ pub(crate) fn forget_revision_anchors() {
 fn enforce_revision_anchor(path: &Path, state: &TrustState, format: StoreFormat) -> Result<()> {
     let primary = primary_path(path);
     let mut anchors = revision_anchors().lock();
-    let known = match anchors.get(&primary) {
-        Some(revision) => Some(*revision),
-        None => {
-            let stores = KeyStores::for_store(&primary);
-            match format {
-                StoreFormat::Sealed(source) => stores.load_anchor(source, &primary)?,
-                StoreFormat::Legacy => stores.find_anchor(&primary)?,
-            }
-        }
+    // Another process may have raised the durable anchor since our last read.
+    // Never let the process cache hide an unavailable keyring or a newer write.
+    let stores = KeyStores::for_store(&primary);
+    let stored = match format {
+        StoreFormat::Sealed(source) => stores.load_anchor(source, &primary)?,
+        StoreFormat::Legacy => stores.find_anchor(&primary)?,
     };
+    let known = anchors.get(&primary).copied().max(stored);
     if let Some(anchor) = known {
         if format == StoreFormat::Legacy {
             bail!(
@@ -933,16 +955,14 @@ fn enforce_revision_anchor(path: &Path, state: &TrustState, format: StoreFormat)
             );
         }
     }
-    anchors.insert(primary.clone(), known.unwrap_or(0).max(state.revision));
-    drop(anchors);
-    if let (None, StoreFormat::Sealed(source)) = (known, format) {
-        // First read of a store from before anchors: anchor it now.
-        if let Err(error) =
-            KeyStores::for_store(&primary).store_anchor(source, &primary, state.revision)
-        {
-            tracing::warn!("device trust revision could not be recorded: {error:#}");
+    if let StoreFormat::Sealed(source) = format {
+        // Repair older releases' interrupted anchor writes as well as stores
+        // from before anchors existed. A process cache is never durability.
+        if stored.is_none_or(|revision| revision < state.revision) {
+            stores.store_anchor(source, &primary, state.revision)?;
         }
     }
+    anchors.insert(primary, known.unwrap_or(0).max(state.revision));
     Ok(())
 }
 
@@ -1050,21 +1070,20 @@ fn write_state_atomic(path: &Path, state: &TrustState) -> Result<()> {
     file.write_all(&bytes)?;
     file.sync_all()?;
     drop(file);
-    fs::rename(&recovery, path)?;
-    set_private_file(path)?;
-    // Committed: raise the anchor. A failure here leaves the previous anchor,
-    // which still refuses anything older than it.
+    // Persist the recovery name before advancing the independent anchor. If
+    // replacement then fails (or the process exits), a reader can finish this
+    // exact transaction without discarding a legitimate revocation.
+    sync_parent(&recovery)?;
     let primary = primary_path(path);
+    KeyStores::for_store(&primary).store_anchor(key.source, &primary, state.revision)?;
     {
         let mut anchors = revision_anchors().lock();
-        let entry = anchors.entry(primary.clone()).or_insert(0);
+        let entry = anchors.entry(primary).or_insert(0);
         *entry = (*entry).max(state.revision);
     }
-    if let Err(error) =
-        KeyStores::for_store(&primary).store_anchor(key.source, &primary, state.revision)
-    {
-        tracing::warn!("device trust revision could not be recorded: {error:#}");
-    }
+    fs::rename(&recovery, path)?;
+    set_private_file(path)?;
+    sync_parent(path)?;
     Ok(())
 }
 
@@ -1101,6 +1120,19 @@ fn retire_legacy_key(path: &Path) {
 
 fn recovery_path(path: &Path) -> PathBuf {
     PathBuf::from(format!("{}.tmp", path.display()))
+}
+
+/// Make directory-entry changes durable as well as the file contents.
+/// Windows does not permit opening directories through std::fs::File.
+pub(crate) fn sync_parent(path: &Path) -> Result<()> {
+    #[cfg(unix)]
+    if let Some(parent) = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        File::open(parent)?.sync_all()?;
+    }
+    Ok(())
 }
 
 fn set_private_file(path: &Path) -> Result<()> {

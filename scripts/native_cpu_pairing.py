@@ -9,7 +9,7 @@ import re
 import secrets
 import shutil
 import subprocess
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 
 class PairingError(ValueError):
@@ -89,19 +89,15 @@ class FirstInvitation:
             if self.staged_output.stat().st_size > 65536:
                 raise ValueError("Oversized invitation")
             self.profile = self.staged_output.read_bytes()
-            invitation = urlsplit(self.profile.decode().strip())
-            data = parse_qs(invitation.query)
-            if invitation.scheme != "lumina" or invitation.netloc != "host" or invitation.path or invitation.fragment or set(data) != {"data"} or len(data["data"]) != 1:
-                raise ValueError("Invalid invitation")
-            encoded = data["data"][0]
-            if not re.fullmatch(r"[A-Za-z0-9_-]+", encoded):
-                raise ValueError("Invalid invitation encoding")
-            payload = json.loads(base64.b64decode(encoded + "=" * (-len(encoded) % 4), altchars=b"-_", validate=True))
             certificate = (identity / "host-cert.der").read_bytes()
-            if type(payload["version"]) is not int or payload["version"] != 1 or payload["address"] != self.address or payload["deviceId"] != self.device_id or payload["deviceName"] != self.viewer_name:
-                raise ValueError("Unexpected invitation identity")
-            if payload["certificate"] != base64.b64encode(certificate).decode() or payload["permissions"] != self.permissions or not isinstance(payload["credential"], str) or not 1 <= len(payload["credential"].encode()) <= 512:
-                raise ValueError("Unexpected invitation certificate or permissions")
+            self._validate_exported_profile(certificate)
+            # The host owns encrypted trust and both invitation decoders. Bind
+            # the exported credential to its retained grant as well as checking
+            # the installer-requested identity, destination and scopes below.
+            subprocess.run([str(source / "lumina-cpu-launch"), str(source / "lumina-host-agent"),
+                            "--identity-dir", str(identity), "--trust-store", str(self.state / "trust.json"),
+                            "--check-pairing", str(self.staged_output), "--no-nearby", "--on-disconnect", "none"],
+                           capture_output=True, check=True, timeout=15)
             for path in self.state.rglob("*"):
                 if path.is_symlink():
                     raise ValueError("Unexpected authority symlink")
@@ -109,6 +105,56 @@ class FirstInvitation:
             self.fingerprint = hashlib.sha256(certificate).hexdigest().upper()
         except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as error:
             raise PairingError("Could not create a valid first-device invitation; no invitation was published") from error
+
+    def _validate_exported_profile(self, certificate):
+        raw = self.profile.decode().strip()
+        if any(ord(character) < 32 or ord(character) == 127 for character in raw) or "#" in raw:
+            raise ValueError("Invalid invitation")
+        invitation = urlsplit(raw)
+        if invitation.scheme != "lumina" or invitation.netloc not in ("host", "pair") or invitation.path or invitation.fragment:
+            raise ValueError("Invalid invitation")
+        pairs = parse_qsl(invitation.query, keep_blank_values=True, strict_parsing=True,
+                          encoding="utf-8", errors="strict", max_num_fields=6)
+        if len({key for key, _ in pairs}) != len(pairs) or urlencode(pairs) != invitation.query:
+            raise ValueError("Invalid invitation fields or encoding")
+        data = dict(pairs)
+        if invitation.netloc == "pair":
+            # Current direct exports carry a SHA-256 certificate pin rather
+            # than the certificate, and intentionally omit the viewer label.
+            if set(data) != {"n", "a", "f", "c", "d", "p"}:
+                raise ValueError("Invalid compact invitation")
+            fingerprint = base64.urlsafe_b64encode(hashlib.sha256(certificate).digest()).decode().rstrip("=")
+            if not secrets.compare_digest(data["f"], fingerprint):
+                raise ValueError("Unexpected invitation certificate")
+            payload = {"name": data["n"], "address": data["a"], "credential": data["c"],
+                       "deviceId": data["d"], "permissions": data["p"].split(",")}
+        else:
+            if set(data) != {"data"} or not re.fullmatch(r"[A-Za-z0-9_-]+", data["data"]):
+                raise ValueError("Invalid legacy invitation")
+            encoded = data["data"]
+            def unique_fields(fields):
+                result = {}
+                for key, value in fields:
+                    if key in result:
+                        raise ValueError("Duplicate invitation field")
+                    result[key] = value
+                return result
+            payload = json.loads(base64.b64decode(encoded + "=" * (-len(encoded) % 4),
+                                                 altchars=b"-_", validate=True),
+                                 object_pairs_hook=unique_fields)
+            if type(payload) is not dict or set(payload) != {"version", "name", "address", "certificate", "credential", "deviceId", "deviceName", "permissions"}:
+                raise ValueError("Invalid legacy invitation fields")
+            if type(payload["version"]) is not int or payload["version"] != 1 or payload["deviceName"] != self.viewer_name:
+                raise ValueError("Unexpected invitation identity")
+            if payload["certificate"] != base64.b64encode(certificate).decode():
+                raise ValueError("Unexpected invitation certificate")
+        if payload["name"] != "Lumina Native" or payload["address"] != self.address or payload["deviceId"] != self.device_id:
+            raise ValueError("Unexpected invitation identity")
+        credential = payload["credential"]
+        if (payload["permissions"] != self.permissions or not isinstance(credential, str)
+                or not 1 <= len(credential.encode()) <= 512 or credential != credential.strip()
+                or any(ord(character) < 32 or ord(character) == 127 for character in credential)):
+            raise ValueError("Unexpected invitation credential or permissions")
 
     def publish(self):
         require_private_parent(self.output.parent)

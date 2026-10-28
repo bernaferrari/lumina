@@ -73,7 +73,7 @@ test("busy action does not lose the visible request", () => {
   assert.equal(c.asking?.id, "one");
 });
 test("each choice answers that request with exactly its own word", () => {
-  for (const grant of ["decline", "view", "control", "files"]) {
+  for (const grant of ["decline", "view", "control"]) {
     const c = service(); c.asking = { id: "one", name: "iPad" };
     c.answer(grant);
     assert.equal(c.actionProcess.command.join(" "),
@@ -81,7 +81,7 @@ test("each choice answers that request with exactly its own word", () => {
   }
 });
 test("anything but a known choice answers nothing", () => {
-  for (const grant of [true, false, undefined, "allow", "yes", ""]) {
+  for (const grant of [true, false, undefined, "allow", "yes", "files", ""]) {
     const c = service(); c.asking = { id: "one", name: "iPad" };
     c.answer(grant);
     assert.equal(c.actionProcess.running, false, String(grant));
@@ -119,6 +119,17 @@ test("malformed refresh preserves the current device list", () => {
 });
 test("unknown last use has honest copy", () => {
   assert.equal(service().lastUsedLabel({}), "Last use unavailable");
+});
+test("device refresh distinguishes never connected from missing or malformed activity", () => {
+  const c = service();
+  c.parseDevices(JSON.stringify([
+    { id: "never", name: "Never", lastUsedMs: null },
+    { id: "missing", name: "Missing" },
+    { id: "invalid", name: "Invalid", lastUsedMs: "bad" },
+  ]));
+  assert.equal(c.lastUsedLabel(c.pairedDevicesModel.get(0)), "Hasn’t connected yet");
+  assert.equal(c.lastUsedLabel(c.pairedDevicesModel.get(1)), "Last use unavailable");
+  assert.equal(c.lastUsedLabel(c.pairedDevicesModel.get(2)), "Last use unavailable");
 });
 
 test("starting sharing waits for actual readiness before making the first invitation", () => {
@@ -204,7 +215,7 @@ test("a question starts on Decline, so Enter right away declines", () => {
     vm.runInContext(`function ${name}(${match[1]}) {${match[2]}\n}`, c);
   }
   c.lumina.asking = { id: "one", name: "iPad" };
-  assert.equal(c.rows.slice(0, 4).map(row => row.key).join(","), "decline,view,control,files");
+  assert.equal(c.rows.slice(0, 3).map(row => row.key).join(","), "decline,view,control");
   // The IPC handler the host calls puts the cursor on row 0.
   assert.match(panel, /function ask\(\): string \{[^}]*root\.cursor = 0/);
   c.cursor = 0; c.activateCursor();

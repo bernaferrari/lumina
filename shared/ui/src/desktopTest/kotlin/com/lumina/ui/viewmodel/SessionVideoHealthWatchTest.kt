@@ -212,6 +212,7 @@ class SessionVideoHealthWatchTest {
                 receivedFilesHistory = com.lumina.ui.platform.createReceivedFilesHistory(vmScope),
             )
         vm.videoStallNowMs = { clock.get() }
+        vm.adaptiveQualityNowMs = { clock.get() }
         return Harness(vm, engine, testScheduler, clock, vmScope)
     }
 
@@ -510,13 +511,46 @@ class SessionVideoHealthWatchTest {
         }
     }
 
+    /** Distinct, acknowledged samples travel through the production metrics StateFlow. */
+    private suspend fun Harness.emitQualitySample(latencyMs: Double, elapsedMs: Long = 1_000) {
+        clock.addAndGet(elapsedMs)
+        engine.emitMetrics(latencyMs)
+        withContext(Dispatchers.Default) {
+            withTimeout(5_000) { while (vm.metricsFlow.value.latencyMs != latencyMs) delay(10) }
+            // Publication follows adaptive-quality evaluation in the production observer.
+        }
+    }
+
+    private suspend fun Harness.emitSustainedCongestion() {
+        emitQualitySample(600.0)
+        emitQualitySample(601.0)
+        assertTrue(engine.streamConfigs.isEmpty(), "Two congestion observations must not bypass the evidence window")
+        emitQualitySample(602.0)
+    }
+
+    @Test fun nativeTransientLatencySpikeDoesNotDowngradeTheStream() = runTest {
+        val harness = newHarness(native = true)
+        try {
+            harness.vm.connect("native-fixture", ConnectionProfile(id = "native-fixture", name = "Native", hostId = "native-fixture"))
+            harness.awaitState { it.connection.connectionStatus == ConnectionStatus.CONNECTED && it.connection.nativeVideoSession }
+            harness.emitQualitySample(600.0)
+            repeat(4) { harness.emitQualitySample(20.0 + it) }
+            assertTrue(
+                harness.engine.streamConfigs.isEmpty(),
+                "An isolated spike followed by healthy samples must keep the negotiated stream",
+            )
+        } finally {
+            harness.close()
+        }
+    }
+
     @Test fun nativeAutoQualityKeepsLockedFrameRateUnderDegradedMetrics() = runTest {
         val harness = newHarness(native = true, streaming = StreamingSettings(frameRateLock = true))
         try {
             harness.vm.connect("native-fixture", ConnectionProfile(id = "native-fixture", name = "Native", hostId = "native-fixture"))
             harness.awaitState { it.connection.connectionStatus == ConnectionStatus.CONNECTED && it.connection.nativeVideoSession }
             assertEquals(60, harness.engine.negotiated!!.agreed.maxFps)
-            harness.engine.emitMetrics(600.0)
+            harness.emitSustainedCongestion()
             withContext(Dispatchers.Default) {
                 withTimeout(5_000) { while (harness.engine.streamConfigs.isEmpty()) delay(10) }
             }
@@ -533,7 +567,7 @@ class SessionVideoHealthWatchTest {
         try {
             harness.vm.connect("native-fixture", ConnectionProfile(id = "native-fixture", name = "Native", hostId = "native-fixture"))
             harness.awaitState { it.connection.connectionStatus == ConnectionStatus.CONNECTED && it.connection.nativeVideoSession }
-            harness.engine.emitMetrics(600.0)
+            harness.emitSustainedCongestion()
             withContext(Dispatchers.Default) {
                 withTimeout(5_000) { while (harness.engine.streamConfigs.isEmpty()) delay(10) }
             }
@@ -556,7 +590,7 @@ class SessionVideoHealthWatchTest {
                 harness.vm.connect("native-fixture", ConnectionProfile(id = "native-fixture", name = "Native", hostId = "native-fixture"))
                 harness.awaitState { it.connection.connectionStatus == ConnectionStatus.CONNECTED && it.connection.nativeVideoSession }
                 assertEquals(expected, harness.engine.negotiated!!.agreed.maxFps)
-                harness.engine.emitMetrics(600.0)
+                harness.emitSustainedCongestion()
                 withContext(Dispatchers.Default) {
                     withTimeout(5_000) { while (harness.engine.streamConfigs.isEmpty()) delay(10) }
                 }

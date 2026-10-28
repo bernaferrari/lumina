@@ -258,6 +258,7 @@ internal class SessionConnectFlow(
                     sunshineSelectedCodec = null,
                     sunshineVideoEnabled = sunshineVideoOnConnect,
                     nativeVideoEnabled = nativeVideoOnConnect,
+                    cursorPresentation = com.lumina.engine.protocol.CursorPresentation.Unspecified,
                     nativeVideoChanging = false,
                     nativeVideoError = null,
                 ),

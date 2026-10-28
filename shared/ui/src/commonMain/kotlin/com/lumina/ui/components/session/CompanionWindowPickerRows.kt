@@ -81,7 +81,7 @@ internal fun WorkspaceHeader(
     )
     Column(modifier.fillMaxWidth().padding(top = if (first) 0.dp else 12.dp).background(fill).border(1.dp, border)) {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 40.dp)
+            Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 .clickable(enabled = enabled && workspace != null, role = Role.Button, onClick = onSwitch)
                 .semantics {
                     contentDescription = headerDescription
@@ -120,12 +120,12 @@ internal fun WorkspaceHeader(
             )
         }
         if (mapWindows.isNotEmpty()) {
-            Box(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, bottom = 10.dp)) {
+            BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, bottom = 10.dp)) {
                 WorkspaceMiniMap(
                     windows = mapWindows,
                     controller = controller,
                     isMoveTarget = moveTarget,
-                    maxHeight = if (compact) 88.dp else 112.dp,
+                    maxHeight = if (compact || maxWidth < 480.dp) 88.dp else 112.dp,
                     reducedMotion = reducedMotion,
                     enabled = enabled,
                     onFocus = onFocusWindow,

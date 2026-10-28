@@ -17,9 +17,9 @@ aes = "0.9"
 cbc = "0.2"
 socket2 = "0.6"
 
-# Starfire is an Apache-2.0 clean-room protocol core. Keep this revision pinned
-# until the protocol fixtures have been independently validated against Sunshine.
-starfire-core = { git = "https://github.com/Remade-With-Rust/starfire", rev = "b61b135a1154c57d2fbc87ff761ed2746a29cb80" }
+# Audited, narrowly patched copy of the same pinned protocol revision. See
+# vendor/starfire/README.lumina.md for provenance and the security-only changes.
+starfire-core = { path = "../vendor/starfire/crates/starfire-core" }
 
 [dev-dependencies]
 lumina-core = { path = "../lumina-core" }

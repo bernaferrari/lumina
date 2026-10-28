@@ -4,7 +4,7 @@ package com.lumina.ui.components.session
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.*
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
@@ -18,15 +18,108 @@ import androidx.compose.ui.platform.LocalPointerIconService
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.WindowInfo
 import androidx.compose.ui.unit.Density
+import com.lumina.domain.model.ConnectionStatus
+import com.lumina.domain.model.ViewportPreset
+import com.lumina.engine.protocol.CollaboratorCursor
 import com.lumina.engine.protocol.RemoteCursor
 import com.lumina.engine.protocol.RemoteCursorShape
+import com.lumina.engine.protocol.VideoFrame
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlin.test.Test
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 
 @OptIn(ExperimentalComposeUiApi::class)
 class RemoteCursorHoverTest {
+    @Test fun embeddedCursorHidesOnlyOverTheFocusedLiveImageAndResetsForReplacementConnections() {
+        val frames = MutableStateFlow<VideoFrame?>(VideoFrame(400, 200, 1, ByteArray(400 * 200 * 4), 1600))
+        var embedded by mutableStateOf(false)
+        var status by mutableStateOf(ConnectionStatus.CONNECTED)
+        var focused by mutableStateOf(true)
+        var inputEnabled by mutableStateOf(true)
+        var applied: PointerIcon? = null
+        val service = object : PointerIconService {
+            override fun getStylusHoverIcon(): PointerIcon? = null
+            override fun setStylusHoverIcon(value: PointerIcon?) = Unit
+            override fun getIcon() = applied
+            override fun setIcon(value: PointerIcon?) {
+                applied = value
+            }
+        }
+        val scene = ImageComposeScene(400, 400, Density(1f)) {
+            CompositionLocalProvider(
+                LocalPointerIconService provides service,
+                LocalWindowInfo provides object : WindowInfo {
+                    override val isWindowFocused get() = focused
+                },
+            ) {
+                RemoteDesktopCanvas(
+                    frameFlow = frames,
+                    viewportPreset = ViewportPreset.Full,
+                    collaboratorCursorFlow = MutableStateFlow<List<CollaboratorCursor>>(emptyList()),
+                    connectionStatus = status,
+                    remoteInputEnabled = inputEnabled,
+                    embeddedCursor = embedded,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        fun settle() {
+            repeat(6) {
+                Snapshot.sendApplyNotifications()
+                scene.render().close()
+            }
+        }
+        fun move(x: Float, y: Float) {
+            scene.sendPointerEvent(PointerEventType.Move, Offset(x, y), type = PointerType.Mouse)
+            settle()
+        }
+        fun restored() {
+            assertTrue(applied == null || applied == PointerIcon.Default, "The local system cursor must be restored")
+        }
+        try {
+            settle()
+            move(200f, 200f)
+            restored() // No declaration and no shape is never inferred as embedded.
+            embedded = true
+            settle()
+            val hidden = assertNotNull(applied)
+            assertNotEquals(PointerIcon.Default, hidden)
+            move(200f, 20f)
+            restored() // Letterbox / local chrome.
+            move(200f, 200f)
+            assertTrue(applied == hidden)
+            focused = false
+            settle()
+            restored()
+            focused = true
+            settle()
+            assertTrue(applied == hidden)
+            inputEnabled = false
+            settle()
+            restored()
+            inputEnabled = true
+            settle()
+            status = ConnectionStatus.RECONNECTING
+            settle()
+            restored()
+            embedded = false
+            status = ConnectionStatus.CONNECTED
+            settle()
+            restored()
+            embedded = true
+            settle()
+            assertTrue(applied == hidden)
+            frames.value = null
+            settle()
+            move(200f, 200f)
+            restored()
+        } finally {
+            scene.close()
+        }
+    }
+
     @Test fun hostShapeReturnsToArrowWithoutAnotherLocalMouseEvent() {
         fun shape(channel: Int) = RemoteCursorShape(
             24,

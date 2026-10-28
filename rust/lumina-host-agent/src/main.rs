@@ -3,6 +3,7 @@ mod audio_playback;
 mod audit;
 mod capture_fanout;
 mod capture_policy;
+mod capture_recovery;
 mod capture_worker;
 mod clipboard_sync;
 mod viewer_video;
@@ -188,6 +189,7 @@ async fn main() -> anyhow::Result<()> {
     ));
     let display_index = Arc::new(display_selection::DisplaySelection::new(args.display));
     let _ = display_index.current_output();
+    remote_cursor::configure(&args);
     if !args.companion_only && args.cursor_mode == CursorMode::Local {
         remote_cursor::start(display_index.clone());
     }
