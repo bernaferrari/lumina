@@ -1,53 +1,86 @@
-/* Lumina: a Tokyo Night field under the whole strip, the app's own pixels drifting across it,
-   JetBrains Mono like the app and Omarchy, green for the one phrase that matters (the active
-   workspace's colour), and real screens in slate frames. */
+/* Lumina: the strip is a Hyprland desktop. A Waybar runs along the top of every card with its
+   workspace numbers (this card's lit), the copy sits in a tiled window with Omarchy's gaps and
+   rounded corners, and the real app is the active window, wearing Hyprland's cyan-to-green
+   active border; a second device sits behind it with the grey inactive one. JetBrains Mono like
+   the app, Tokyo Night colours, green for the one phrase that matters. */
 @font-face{font-family:LuminaMono;src:url(../shared/ui/src/commonMain/composeResources/font/jetbrains_mono_bold.ttf) format('truetype');font-weight:700;font-display:block}
 @font-face{font-family:LuminaMono;src:url(../shared/ui/src/commonMain/composeResources/font/jetbrains_mono_regular.ttf) format('truetype');font-weight:400;font-display:block}
-:root{--field:#16161f;--ink:#e6e9ff;--green:#9ece6a;--muted:#a3abd0;--frame-top:#3a3f5c;--frame-bottom:#232638}
+:root{--field:#15161e;--ink:#e6e9ff;--green:#9ece6a;--cyan:#7dcfff;--muted:#a3abd0;--tile:#1a1b26d9;--inactive:#565f89;
+  --active:linear-gradient(135deg,#33ccff,#00ff99)}
 body,.campaign{background:var(--field);color:var(--ink)}
 body{font-family:LuminaMono,var(--script-font),monospace}
 
-header{left:64px;right:64px;top:118px;text-align:center;z-index:5}
-h1{font-size:92px;line-height:1.08;letter-spacing:-.035em;font-weight:700}
-/* The highlighted phrase: the green of Omarchy's active workspace, with a faint screen glow. */
-h1 em{font-style:normal;color:var(--green);text-shadow:0 0 40px #9ece6a40}
-header p{margin:30px auto 0;font-size:35px;line-height:1.35;font-weight:400;color:var(--muted);max-width:940px;white-space:pre-line;letter-spacing:-.01em}
+/* The copy is a window: Hyprland's gap from the bar, rounded corners, the grey inactive border,
+   and a prompt line in place of a title bar. Its text starts where the device below starts. */
+header{left:86px;right:86px;top:112px;z-index:5;padding:30px 40px 36px;border-radius:18px;
+  background:var(--tile);border:3px solid var(--inactive);box-shadow:0 30px 60px -30px #000c}
+.prompt{font-size:28px;line-height:1;color:var(--cyan);margin-bottom:26px;letter-spacing:-.01em}
+.prompt b{color:var(--green);font-weight:400}
+h1{font-size:88px;line-height:1.08;letter-spacing:-.035em;font-weight:700}
+h1 em{font-style:normal;color:var(--green)}
+header p{margin:24px 0 0;font-size:33px;line-height:1.36;font-weight:400;color:var(--muted);white-space:pre-line;letter-spacing:-.01em}
 
-.brand{position:absolute;z-index:6;left:0;right:0;top:86px;display:flex;justify-content:center;align-items:center;gap:18px;
-  font-size:38px;font-weight:700;letter-spacing:.06em;color:#c8d0ff}
-.brand img{width:64px;height:64px;border-radius:16px;box-shadow:0 10px 28px #05060c99}
-.campaign.first header{top:196px}
+/* The Waybar's brand: the app icon before the workspaces on the first card. */
+.brand{position:absolute;z-index:6;left:28px;top:10px;height:44px;display:flex;align-items:center;gap:12px;
+  font-size:26px;font-weight:700;letter-spacing:.08em;color:#c0caf5}
+.brand img{width:38px;height:38px;border-radius:10px}
 
-/* Frames: slate, lit from above, so light and dark screens sit in the same hand. */
-.device{--bezel:14px;--radius:78px;background:linear-gradient(170deg,var(--frame-top),var(--frame-bottom));
-  box-shadow:inset 0 0 0 2px #ffffff26,inset 0 3px 0 #ffffff1c,0 60px 120px -24px #04050bee,0 0 0 1px #00000060,0 0 160px -40px #6d7cf255}
+/* Devices: the focused window's gradient border around a Tokyo Night bezel. */
+.device{--bezel:12px;--radius:74px;--ring:6px;border:var(--ring) solid transparent;
+  background:linear-gradient(#16161e,#16161e) padding-box,var(--active) border-box;
+  box-shadow:0 60px 120px -24px #000e,0 0 120px -30px #33ccff55}
+/* The window behind is inactive: Hyprland's grey border, and a little dimmer. */
+.device.behind{background:linear-gradient(#16161e,#16161e) padding-box,linear-gradient(var(--inactive),var(--inactive)) border-box;
+  box-shadow:0 50px 100px -24px #000d;filter:brightness(.88)}
 
-/* Phone: copy on top, the real screen large below it, running off the bottom edge. */
-.phone .big .primary{left:126px;top:556px;width:828px}
-.phone .first .primary{top:636px}
+/* Phone: copy window on top, the app below it, running off the bottom edge. */
+.phone .one .primary{left:126px;top:592px;width:828px}
+.phone .first header{top:112px}
+/* Sheets: the phone hangs from the top so the sheet is in view; the copy window moves to the bottom. */
+.phone .drop header{top:auto;bottom:96px}
+.phone .drop .primary{left:126px;top:-560px;width:828px}
+/* Two windows, one hanging from the top and one rising from the bottom, the copy tiled between them. */
+.phone .stack header{top:808px}
+.phone .stack .primary{left:126px;top:-830px;width:640px}
+.phone .stack .secondary{left:314px;top:1300px;width:640px}
+/* Dark and light, side by side: Tokyo Night behind, the light theme in front. */
+.phone .duo .primary{left:126px;top:640px;width:540px}
+.phone .duo .secondary{left:470px;top:800px;width:540px;z-index:3}
+/* A tablet with the phone in front of it. */
+.phone .room .primary{left:126px;top:640px;width:1180px}
+.phone .room .secondary{left:86px;top:1040px;width:400px;z-index:3}
+/* The whole phone, when the point sits at the bottom of the screen (the security code). */
+.phone .whole .primary{left:250px;top:600px;width:580px}
 
 /* 7-inch portrait: the same system, a little wider. */
-.tablet7 header{top:126px}
-.tablet7 h1{font-size:100px}
-.tablet7 header p{font-size:38px}
-.tablet7 .campaign.first header{top:214px}
-.tablet7 .big .primary{left:150px;top:636px;width:900px}
-.tablet7 .first .primary{top:716px}
+.tablet7 header{left:110px;right:110px;top:116px}
+.tablet7 h1{font-size:96px}
+.tablet7 header p{font-size:36px}
+.tablet7 .one .primary{left:150px;top:640px;width:900px}
+.tablet7 .drop header{top:auto;bottom:100px}
+.tablet7 .drop .primary{left:150px;top:-500px;width:900px}
+.tablet7 .whole .primary{left:250px;top:640px;width:700px}
 
-/* 10-inch landscape: copy on the left, the whole tablet on the right. */
-.tablet10 header{left:96px;right:auto;top:0;bottom:0;width:620px;text-align:left;display:flex;flex-direction:column;justify-content:center}
-.tablet10 h1{font-size:74px}
+/* 10-inch landscape: the copy window on the left, the tablet as the active window on the right. */
+.tablet10 header{left:72px;right:auto;top:150px;bottom:110px;width:560px;display:flex;flex-direction:column;justify-content:center}
+.tablet10 h1{font-size:72px}
 .tablet10 h1 .line{white-space:normal}
-.tablet10 header p{margin:28px 0 0;font-size:31px;max-width:600px;white-space:normal}
-.tablet10 .brand{left:96px;right:auto;top:80px;justify-content:flex-start}
-.tablet10 .campaign.first header{top:0}
-.tablet10 .big .primary{left:736px;top:246px;width:1112px}
+.tablet10 header p{margin:24px 0 0;font-size:30px;white-space:normal}
+.tablet10 .prompt{font-size:24px}
+.tablet10 .one .primary{left:690px;top:180px;width:1170px}
+.tablet10 .pair .primary{left:690px;top:110px;width:900px}
+.tablet10 .pair .secondary{left:960px;top:420px;width:900px;z-index:3}
 
-/* The whole phone, when the point sits at the bottom of the screen (the security code). */
-.phone .whole .primary{left:250px;top:548px;width:580px}
-.tablet7 .whole .primary{left:250px;top:620px;width:700px}
-
-/* README art: wide and wordless, the same field and frames as the store cards. */
+/* README art: wide and wordless, the same desktop. */
 .readme .hero .left{left:330px;top:300px;width:520px}
 .readme .hero .center{left:930px;top:150px;width:560px;z-index:3}
 .readme .hero .right{left:1570px;top:300px;width:520px}
+/* README tablet image: the copy window, the tablet behind as the active window, and the phone in front. */
+.readme .spread header{left:90px;right:auto;top:200px;bottom:200px;width:700px;display:flex;flex-direction:column;justify-content:center}
+.readme .spread h1{font-size:100px}
+.readme .spread header p{font-size:38px}
+.readme .spread .primary{left:900px;top:190px;width:1420px}
+.readme .spread .secondary{left:820px;top:560px;width:380px;z-index:4}
+
+/* README strips: the outermost brand stays off, the bar joins straight through. */
+html[data-strip="middle"] .brand,html[data-strip="last"] .brand{display:none}

@@ -6,13 +6,13 @@
   },
   "windows": {
     "title": "Every window,\n*within reach.*",
-    "body": "Grouped by workspace,\ndrawn from the real layout.",
-    "alt": "The window list: windows grouped by workspace with a map of each layout"
+    "body": "Grouped by workspace, with\nthe keys Hyprland lives on.",
+    "alt": "An editor with Lumina's keyboard above the window list grouped by workspace"
   },
   "hyprland": {
     "title": "It speaks\n*Hyprland.*",
     "body": "Workspaces, windows and keybinds,\nnot just pixels.",
-    "alt": "An editor on workspace 1 of the Omarchy desktop, with the workspace switcher"
+    "alt": "An editor on workspace 1 of the Omarchy desktop, filling the phone's screen"
   },
   "menu": {
     "title": "The Omarchy menu,\n*in your hand.*",
@@ -27,7 +27,7 @@
   "computers": {
     "title": "Every computer,\n*one tap away.*",
     "body": "At home, at work\nor over Tailscale.",
-    "alt": "The computer list with three saved Linux computers"
+    "alt": "The computer list with the Omarchy desktop and two other saved Linux computers"
   },
   "pair": {
     "title": "No account.\n*No cloud.*",
@@ -40,7 +40,6 @@
     "alt": "Lumina on a tablet: the Omarchy desktop with the window list pinned beside it"
   },
   "tablet7/hero": {
-    "title": "Omarchy,\n*anywhere.*",
     "body": "Your Hyprland desktop,\nright on your tablet."
   },
   "tablet7/keyboard": {
@@ -55,5 +54,18 @@
     "title": "",
     "body": "",
     "alt": "Lumina on phones connected to an Omarchy desktop: the window list, a live session with Lumina's keyboard, and the Omarchy menu"
+  },
+  "theme": {
+    "title": "It wears\n*your theme.*",
+    "body": "Change the computer's Omarchy\ntheme, and Lumina follows.",
+    "alt": "The same session in Tokyo Night and, after the computer switched themes, in Flexoki Light"
+  },
+  "tablet10/theme": {
+    "body": "Change the computer's Omarchy theme, and Lumina follows it.",
+    "alt": "Lumina on a tablet in Flexoki Light, following the computer's Omarchy theme, with the window list beside the desktop"
+  },
+  "tablet10/computers": {
+    "body": "How each one is reached, its security code and when you last connected.",
+    "alt": "Home on a tablet: the computer list beside the selected computer's details and recent connections"
   }
 }
