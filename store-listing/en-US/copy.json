@@ -50,22 +50,21 @@
     "body": "Ctrl, Alt, Esc and arrows\nare one tap away.",
     "alt": "A web page on the Omarchy desktop with Lumina's compact keyboard panel"
   },
-  "readme-hero": {
-    "title": "",
-    "body": "",
-    "alt": "Lumina on phones connected to an Omarchy desktop: the window list, a live session with Lumina's keyboard, and the Omarchy menu"
-  },
-  "theme": {
-    "title": "It wears\n*your theme.*",
-    "body": "Change the computer's Omarchy\ntheme, and Lumina follows.",
-    "alt": "The same session in Tokyo Night and, after the computer switched themes, in Flexoki Light"
-  },
-  "tablet10/theme": {
-    "body": "Change the computer's Omarchy theme, and Lumina follows it.",
-    "alt": "Lumina on a tablet in Flexoki Light, following the computer's Omarchy theme, with the window list beside the desktop"
-  },
   "tablet10/computers": {
     "body": "How each one is reached, its security code and when you last connected.",
     "alt": "Home on a tablet: the computer list beside the selected computer's details and recent connections"
+  },
+  "readme-identity": {
+    "title": "Lumina",
+    "alt": "Lumina: the window list grouped by workspace, a live Omarchy session above Lumina's keyboard, and an editor on workspace 1"
+  },
+  "readme-tools": {
+    "title": "Built for *Omarchy.*",
+    "alt": "The list of saved computers, the Omarchy menu opened from the phone, and pairing a new computer with a security code to verify"
+  },
+  "readme-big-screen": {
+    "title": "Room for\n*every window.*",
+    "body": "The desktop on a tablet,\nthe keyboard on your phone.",
+    "alt": "Lumina on a landscape tablet showing an Omarchy desktop with the window list beside it, and a phone with Lumina's keyboard in front"
   }
 }

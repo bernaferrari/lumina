@@ -9,25 +9,16 @@
     },
     {
       "feature": "windows",
-      "layout": "stack",
+      "layout": "drop",
       "prompt": "windows",
       "file": "phone/phone-02-windows.jpg",
-      "devices": [
-        {
-          "raw": "phone/07-editor-keyboard.png",
-          "role": "primary"
-        },
-        {
-          "raw": "phone/03-windows.png",
-          "role": "secondary behind"
-        }
-      ]
+      "raw": "phone/03-windows.png"
     },
     {
       "feature": "hyprland",
       "layout": "one",
       "prompt": "workspace 1",
-      "raw": "phone/02-session.png",
+      "raw": "phone/07-editor-keyboard.png",
       "file": "phone/phone-03-hyprland.jpg"
     },
     {
@@ -38,44 +29,18 @@
       "file": "phone/phone-04-menu.jpg"
     },
     {
-      "feature": "theme",
-      "layout": "duo",
-      "prompt": "omarchy-theme-set",
-      "file": "phone/phone-05-theme.jpg",
-      "devices": [
-        {
-          "raw": "phone/06-keyboard.png",
-          "role": "primary behind"
-        },
-        {
-          "raw": "phone/10-light.png",
-          "role": "secondary"
-        }
-      ]
-    },
-    {
       "feature": "computers",
-      "layout": "room",
+      "layout": "one",
       "prompt": "computers",
-      "file": "phone/phone-06-computers.jpg",
-      "devices": [
-        {
-          "raw": "tablet10/01-home.png",
-          "role": "primary behind",
-          "frame": "tablet"
-        },
-        {
-          "raw": "phone/01-home.png",
-          "role": "secondary"
-        }
-      ]
+      "file": "phone/phone-05-computers.jpg",
+      "raw": "phone/01-home.png"
     },
     {
       "feature": "pair",
       "layout": "whole",
       "prompt": "pair",
       "raw": "phone/08-pair.png",
-      "file": "phone/phone-07-pair.jpg"
+      "file": "phone/phone-06-pair.jpg"
     }
   ],
   "tablet7": [
@@ -131,49 +96,33 @@
       "file": "tablet10/tablet10-02-hyprland.jpg"
     },
     {
-      "feature": "theme",
-      "layout": "pair",
-      "prompt": "omarchy-theme-set",
-      "file": "tablet10/tablet10-03-theme.jpg",
-      "devices": [
-        {
-          "raw": "tablet10/02-session.png",
-          "role": "primary behind"
-        },
-        {
-          "raw": "tablet10/09-light.png",
-          "role": "secondary"
-        }
-      ]
-    },
-    {
       "feature": "menu",
       "layout": "one",
       "prompt": "omarchy-menu",
       "raw": "tablet10/05-menu.png",
-      "file": "tablet10/tablet10-04-menu.jpg"
+      "file": "tablet10/tablet10-03-menu.jpg"
     },
     {
       "feature": "computers",
       "layout": "one",
       "prompt": "computers",
       "raw": "tablet10/01-home.png",
-      "file": "tablet10/tablet10-05-computers.jpg"
+      "file": "tablet10/tablet10-04-computers.jpg"
     },
     {
       "feature": "pair",
       "layout": "one",
       "prompt": "pair",
       "raw": "tablet10/08-pair.png",
-      "file": "tablet10/tablet10-06-pair.jpg"
+      "file": "tablet10/tablet10-05-pair.jpg"
     }
   ],
   "readme": [
     {
-      "feature": "readme-hero",
+      "feature": "readme-identity",
       "layout": "hero",
       "file": "readme/hero.jpg",
-      "alt": "Lumina on phones connected to an Omarchy desktop: the window list, a live session with Lumina's keyboard, and the Omarchy menu",
+      "identity": true,
       "devices": [
         {
           "raw": "phone/03-windows.png",
@@ -184,8 +133,46 @@
           "role": "center"
         },
         {
-          "raw": "phone/05-menu.png",
+          "raw": "phone/07-editor-keyboard.png",
           "role": "right"
+        }
+      ]
+    },
+    {
+      "feature": "readme-tools",
+      "layout": "trio",
+      "file": "readme/tools.jpg",
+      "devices": [
+        {
+          "raw": "phone/01-home.png",
+          "role": "one",
+          "label": "Every *computer*"
+        },
+        {
+          "raw": "phone/05-menu.png",
+          "role": "two",
+          "label": "The Omarchy *menu*"
+        },
+        {
+          "raw": "phone/08-pair.png",
+          "role": "three",
+          "label": "*No* cloud"
+        }
+      ]
+    },
+    {
+      "feature": "readme-big-screen",
+      "layout": "spread",
+      "file": "readme/big-screen.jpg",
+      "devices": [
+        {
+          "raw": "tablet10/02-session.png",
+          "role": "primary",
+          "frame": "tablet"
+        },
+        {
+          "raw": "phone/06-keyboard.png",
+          "role": "secondary"
         }
       ]
     }

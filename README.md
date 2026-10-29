@@ -1,8 +1,6 @@
-<p align="center">
-  <img src="app/web/icons/icon-192.png" width="88" height="88" alt="Lumina icon">
-</p>
-
-<h1 align="center">Lumina</h1>
+<h1 align="center">
+  <img src="store-listing/en-US/readme/hero.jpg" width="100%" alt="Lumina: the window list grouped by workspace, a live Omarchy session above Lumina's keyboard, and an editor on workspace 1">
+</h1>
 
 <p align="center"><strong>Omarchy, anywhere.</strong></p>
 
@@ -19,20 +17,11 @@
   <a href="CHANGELOG.md">Changelog</a>
 </p>
 
-<p align="center">
-  <img src="store-listing/en-US/readme/hero.jpg" width="100%" alt="Lumina on three phones connected to an Omarchy desktop: the window list, a live session with Lumina's keyboard, and the Omarchy menu">
-</p>
-
 ## Not a picture of your desktop. Your desktop.
 
-<table>
-  <tr>
-    <td width="25%"><img src="store-listing/en-US/phone/phone-02-windows.jpg" alt="Windows grouped by workspace, drawn from their real layout"></td>
-    <td width="25%"><img src="store-listing/en-US/phone/phone-03-menu.jpg" alt="The Omarchy menu, opened from the phone"></td>
-    <td width="25%"><img src="store-listing/en-US/phone/phone-04-keyboard.jpg" alt="An editor on the Omarchy desktop above Lumina's keyboard with Ctrl, Super and Alt"></td>
-    <td width="25%"><img src="store-listing/en-US/phone/phone-06-pair.jpg" alt="Adding a computer from its QR code, with its identity to verify"></td>
-  </tr>
-</table>
+<p align="center">
+  <img src="store-listing/en-US/readme/tools.jpg" width="100%" alt="Built for Omarchy: the list of saved computers, the Omarchy menu opened from the phone, and pairing a new computer with a security code to verify">
+</p>
 
 Most remote desktops send a picture and a mouse. Lumina also speaks Hyprland, so the phone knows your workspaces, windows, keybinds, menu and theme.
 
@@ -42,10 +31,8 @@ Most remote desktops send a picture and a mouse. Lumina also speaks Hyprland, so
 
 ## On a tablet
 
-The whole desktop fits on screen, with the window list beside it.
-
 <p align="center">
-  <img src="store-listing/en-US/tablet10/tablet10-01-session.jpg" width="80%" alt="Lumina on a landscape tablet showing an Omarchy desktop with the window list pinned beside it">
+  <img src="store-listing/en-US/readme/big-screen.jpg" width="100%" alt="Room for every window: an Omarchy desktop on a landscape tablet with the window list beside it, and a phone with Lumina's keyboard in front">
 </p>
 
 ## Set up the computer

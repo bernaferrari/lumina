@@ -7,7 +7,7 @@
         "slide": 0,
         "width": 1080,
         "height": 1920,
-        "bytes": 231720,
+        "bytes": 243875,
         "sources": [
           "raw/phone/06-keyboard.png"
         ]
@@ -18,31 +18,34 @@
         "slide": 1,
         "width": 1080,
         "height": 1920,
-        "bytes": 185537,
+        "bytes": 194829,
         "sources": [
           "raw/phone/03-windows.png"
         ]
       },
       {
-        "file": "phone/phone-03-menu.jpg",
-        "feature": "menu",
+        "file": "phone/phone-03-hyprland.jpg",
+        "feature": "hyprland",
         "slide": 2,
         "width": 1080,
         "height": 1920,
-        "bytes": 157704,
+        "bytes": 241488,
         "sources": [
-          "raw/phone/05-menu.png"
+          "raw/phone/07-editor-keyboard.png"
         ]
       },
       {
-        "file": "phone/phone-04-keyboard.jpg",
-        "feature": "keyboard",
+        "file": "phone/phone-04-menu.jpg",
+        "feature": "menu",
         "slide": 3,
         "width": 1080,
         "height": 1920,
-        "bytes": 235286,
+        "bytes": 165871,
         "sources": [
-          "raw/phone/07-editor-keyboard.png"
+          "raw/phone/05-menu.png"
+        ],
+        "notes": [
+          "copy shrunk to 96%"
         ]
       },
       {
@@ -51,7 +54,7 @@
         "slide": 4,
         "width": 1080,
         "height": 1920,
-        "bytes": 168377,
+        "bytes": 178486,
         "sources": [
           "raw/phone/01-home.png"
         ]
@@ -62,7 +65,7 @@
         "slide": 5,
         "width": 1080,
         "height": 1920,
-        "bytes": 202355,
+        "bytes": 194758,
         "sources": [
           "raw/phone/08-pair.png"
         ]
@@ -75,7 +78,7 @@
         "slide": 0,
         "width": 1200,
         "height": 1920,
-        "bytes": 237753,
+        "bytes": 248312,
         "sources": [
           "raw/tablet7/02-session.png"
         ]
@@ -86,7 +89,7 @@
         "slide": 1,
         "width": 1200,
         "height": 1920,
-        "bytes": 236135,
+        "bytes": 242469,
         "sources": [
           "raw/tablet7/03-desktop.png"
         ]
@@ -97,9 +100,12 @@
         "slide": 2,
         "width": 1200,
         "height": 1920,
-        "bytes": 182214,
+        "bytes": 173104,
         "sources": [
           "raw/tablet7/05-menu.png"
+        ],
+        "notes": [
+          "copy shrunk to 96%"
         ]
       },
       {
@@ -108,7 +114,7 @@
         "slide": 3,
         "width": 1200,
         "height": 1920,
-        "bytes": 243924,
+        "bytes": 248394,
         "sources": [
           "raw/tablet7/06-keyboard.png"
         ]
@@ -119,7 +125,7 @@
         "slide": 4,
         "width": 1200,
         "height": 1920,
-        "bytes": 196972,
+        "bytes": 192727,
         "sources": [
           "raw/tablet7/08-pair.png"
         ]
@@ -132,7 +138,7 @@
         "slide": 0,
         "width": 1920,
         "height": 1200,
-        "bytes": 223927,
+        "bytes": 223965,
         "sources": [
           "raw/tablet10/02-session.png"
         ]
@@ -143,7 +149,7 @@
         "slide": 1,
         "width": 1920,
         "height": 1200,
-        "bytes": 208854,
+        "bytes": 207130,
         "sources": [
           "raw/tablet10/03-desktop.png"
         ]
@@ -154,42 +160,74 @@
         "slide": 2,
         "width": 1920,
         "height": 1200,
-        "bytes": 195757,
+        "bytes": 190320,
         "sources": [
           "raw/tablet10/05-menu.png"
         ]
       },
       {
-        "file": "tablet10/tablet10-04-keyboard.jpg",
-        "feature": "keyboard",
+        "file": "tablet10/tablet10-04-computers.jpg",
+        "feature": "computers",
         "slide": 3,
         "width": 1920,
         "height": 1200,
-        "bytes": 227217,
-        "sources": [
-          "raw/tablet10/06-keyboard.png"
-        ]
-      },
-      {
-        "file": "tablet10/tablet10-05-computers.jpg",
-        "feature": "computers",
-        "slide": 4,
-        "width": 1920,
-        "height": 1200,
-        "bytes": 173522,
+        "bytes": 178032,
         "sources": [
           "raw/tablet10/01-home.png"
         ]
       },
       {
-        "file": "tablet10/tablet10-06-pair.jpg",
+        "file": "tablet10/tablet10-05-pair.jpg",
         "feature": "pair",
-        "slide": 5,
+        "slide": 4,
         "width": 1920,
         "height": 1200,
-        "bytes": 186410,
+        "bytes": 160663,
         "sources": [
           "raw/tablet10/08-pair.png"
+        ]
+      }
+    ],
+    "readme": [
+      {
+        "file": "readme/hero.jpg",
+        "feature": "readme-identity",
+        "slide": 0,
+        "width": 2400,
+        "height": 1260,
+        "bytes": 275745,
+        "sources": [
+          "raw/phone/03-windows.png",
+          "raw/phone/06-keyboard.png",
+          "raw/phone/07-editor-keyboard.png"
+        ]
+      },
+      {
+        "file": "readme/tools.jpg",
+        "feature": "readme-tools",
+        "slide": 1,
+        "width": 2400,
+        "height": 1260,
+        "bytes": 245680,
+        "sources": [
+          "raw/phone/01-home.png",
+          "raw/phone/05-menu.png",
+          "raw/phone/08-pair.png"
+        ]
+      },
+      {
+        "file": "readme/big-screen.jpg",
+        "feature": "readme-big-screen",
+        "slide": 2,
+        "width": 2400,
+        "height": 1260,
+        "bytes": 301939,
+        "sources": [
+          "raw/tablet10/02-session.png",
+          "raw/phone/06-keyboard.png"
+        ],
+        "notes": [
+          "copy shrunk to 98%"
         ]
       }
     ]

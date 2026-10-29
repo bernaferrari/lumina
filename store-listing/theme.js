@@ -29,9 +29,13 @@ function art(ctx) {
     body += `<text x="${x + size / 2}" y="${bar / 2}" dy=".36em" text-anchor="middle" ${font} font-weight="700" fill="${on ? '#15161e' : '#7a83b0'}">${k + 1}</text>`;
     x += size + gap;
   });
-  body += `<text x="${W / 2}" y="${bar / 2}" dy=".36em" text-anchor="middle" ${font} fill="#c0caf5">Tue 9:41</text>`;
-  const tray = ['wifi', '100%'];
-  body += `<text x="${W - 32}" y="${bar / 2}" dy=".36em" text-anchor="end" ${font} fill="#7a83b0">${tray.join('   ')}</text>`;
+  // The clock sits in the middle where there is room; on a narrow card it moves to the right and the tray goes.
+  if (W > 1500) {
+    body += `<text x="${W / 2}" y="${bar / 2}" dy=".36em" text-anchor="middle" ${font} fill="#c0caf5">Tue 9:41</text>`;
+    body += `<text x="${W - 32}" y="${bar / 2}" dy=".36em" text-anchor="end" ${font} fill="#7a83b0">wifi   100%</text>`;
+  } else {
+    body += `<text x="${W - 32}" y="${bar / 2}" dy=".36em" text-anchor="end" ${font} fill="#c0caf5">Tue 9:41</text>`;
+  }
   return `<defs>${defs}</defs>${body}`;
 }
 
@@ -46,6 +50,14 @@ export default {
       prompt.className = 'prompt';
       prompt.innerHTML = `~/lumina <b>❯</b> ${slide.prompt}`;
       header.prepend(prompt);
+    }
+    if (slide.identity) {
+      main.querySelector('header')?.remove();
+      const id = document.createElement('div');
+      id.className = 'identity';
+      id.dataset.checkBounds = '';
+      id.innerHTML = '<img src="../../app/web/icons/icon-512.png" alt=""><span>Lumina</span><small>~ <b>❯</b> omarchy, anywhere</small>';
+      main.append(id);
     }
     if (index !== 0 || kind === 'readme') return;
     main.classList.add('first');
@@ -69,7 +81,11 @@ export default {
   },
 
   // Screens may run off the top or bottom, never off the sides; most of each stays in view.
-  decorate({W, H, slide, devices}) {
+  decorate({W, H, slide, devices, main}) {
+    // Captions mark their key word like the headlines: *word* turns green.
+    for (const span of main.querySelectorAll('.device-label span')) {
+      span.innerHTML = span.textContent.replace(/[&<>]/g, c => `&#${c.charCodeAt(0)};`).replace(/\*([^*]+)\*/g, '<em>$1</em>');
+    }
     for (const {box, spec} of devices) {
       if (box.left < 0 || box.left + box.width > W + 1) {
         if (!/room/.test(slide.layout || '')) throw new Error(`Screen leaves the side of the card: ${spec.raw}`);
