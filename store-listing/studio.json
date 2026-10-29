@@ -5,5 +5,24 @@
     "en-US"
   ],
   "defaultLocale": "en-US",
-  "supersample": 2
+  "supersample": 2,
+  "capture": {
+    "build": "./gradlew :app:android:assembleStoreCapture -q",
+    "install": [
+      {
+        "apk": "app/android/build/outputs/apk/storeCapture/android-storeCapture.apk",
+        "package": "com.lumina.app.storecapture"
+      }
+    ],
+    "runs": [
+      {
+        "args": [
+          "--host",
+          "${LUMINA_HOST}",
+          "--address",
+          "${LUMINA_ADDRESS}"
+        ]
+      }
+    ]
+  }
 }

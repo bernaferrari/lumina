@@ -4,9 +4,11 @@ Needs adb, Python 3 and SSH access to the Omarchy computer (the one running the 
 Install the capture build first. It is the real app with its own application ID; on first start it
 saves two fictional computers beside the real one:
 
-    ./gradlew :app:android:assembleStoreCapture
-    adb -s emulator-5574 install -r app/android/build/outputs/apk/storeCapture/android-storeCapture.apk
-    python3 store-listing/capture-emulator.py --serial emulator-5574 --host user@omarchy.example --address 100.64.0.7:4435 --fresh --forget
+    LUMINA_HOST=user@omarchy.example LUMINA_ADDRESS=100.64.0.7:4435 node store-listing/studio/recapture.cjs
+
+builds and installs it, runs this tour for every device size and exports. Run alone:
+
+    python3 store-listing/capture-emulator.py --host user@omarchy.example --address 100.64.0.7:4435 --fresh --forget
 
 The script copies store-listing/host/ to ~/lumina-shots on the computer and runs arrange.sh there
 (a fictional Python project, its tests, a local web page and notes on workspaces 1-3), pairs the
@@ -16,10 +18,8 @@ en-US/raw/<profile>/<scene>.png with a .nodes.json sidecar. Afterwards it closes
 removes ~/lumina-shots and resets the emulator. --fresh clears the app first; --forget removes this
 emulator's pairings from the computer at the end. --light-theme switches the computer to a light
 Omarchy theme for two shots and always switches it back. Dismiss the computer's desktop notifications
-before capturing, and look at every image for personal data before keeping it. Use your own AVD and port; never a personal phone.
+before capturing, and look at every image for personal data before keeping it. The emulator plumbing is the studio's capture.py; never a personal phone.
 """
-import argparse
-import json
 import re
 import shlex
 import subprocess
@@ -27,41 +27,23 @@ import sys
 import time
 from pathlib import Path
 
-parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-parser.add_argument('--serial', required=True, help='Dedicated emulator serial; never a physical phone')
+listing = Path(__file__).resolve().parent
+sys.path.insert(0, str(listing / 'studio'))
+from capture import Device, parser  # noqa: E402
+
+parser = parser(__doc__)
 parser.add_argument('--host', required=True, help='SSH destination of the Omarchy computer, e.g. user@omarchy.local')
 parser.add_argument('--address', required=True, help='host:port the emulator reaches the Lumina host on')
-parser.add_argument('--profile', choices=['phone', 'tablet7', 'tablet10', 'all'], default='all')
-parser.add_argument('--only', help='Comma-separated scene names to capture (default: all)')
 parser.add_argument('--keep-desktop', action='store_true', help='Leave the fictional desktop open afterwards')
 parser.add_argument('--light-theme', default='Flexoki Light',
                     help='Omarchy theme for the "wears your theme" shots; the original comes back afterwards ("" skips them)')
 parser.add_argument('--fresh', action='store_true', help="Clear the app's data first (seeds again and pairs again)")
 parser.add_argument('--forget', action='store_true', help="Remove this emulator's pairing from the computer afterwards")
 args = parser.parse_args()
-assert args.serial.startswith('emulator-'), 'Use a dedicated emulator, not a personal device.'
-
-listing = Path(__file__).resolve().parent
-sys.path.insert(0, str(listing / 'studio'))
-from uitree import write_sidecar  # noqa: E402
-
-raw = listing / 'en-US' / 'raw'
 package = 'com.lumina.app.storecapture'
-activity = package + '/com.lumina.android.MainActivity'
-only = set(args.only.split(',')) if args.only else None
-
-
-def adb(*parts, timeout=180):
-    return subprocess.check_output(['adb', '-s', args.serial, *parts], stderr=subprocess.STDOUT, timeout=timeout)
-
-
-def shell(*parts):
-    return adb('shell', *parts).decode()
-
-
-def app_files():
-    run = subprocess.run(['adb', '-s', args.serial, 'shell', 'run-as', package, 'ls', 'files'], capture_output=True, text=True)
-    return run.stdout
+# The app reaches the real computer, so the network stays on; English only, so taps go by label.
+d = Device(args, package, 'com.lumina.android.MainActivity', tap_map=None, offline=False, animations=False, locale=False)
+activity = d.component()
 
 
 def ssh(command, capture=False):
@@ -71,110 +53,38 @@ def ssh(command, capture=False):
     return run.stdout if capture else None
 
 
-def broadcast(*extra):
-    adb('shell', 'am', 'broadcast', '-a', 'com.android.systemui.demo', '--es', 'command', *extra)
-
-
-last_xml = None
-
-
-def dump():
-    global last_xml
-    for attempt in range(8):
-        try:
-            adb('shell', 'rm', '-f', '/sdcard/lumina-capture.xml')
-            adb('shell', 'uiautomator', 'dump', '--compressed', '/sdcard/lumina-capture.xml')
-            last_xml = shell('cat', '/sdcard/lumina-capture.xml')
-            # A busy emulator can raise "isn't responding" over the app; keep waiting for it.
-            wait = re.search(r'resource-id="android:id/aerr_wait"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', last_xml)
-            if wait:
-                x1, y1, x2, y2 = map(int, wait.groups())
-                adb('shell', 'input', 'tap', str((x1 + x2) // 2), str((y1 + y2) // 2))
-                time.sleep(3)
-                continue
-            if f'package="{package}"' in last_xml:
-                return last_xml
-        except subprocess.CalledProcessError:
-            pass
-        time.sleep(2)
-    raise AssertionError('The Lumina capture build is not in the foreground')
-
-
-def nodes():
-    for match in re.finditer(r'<node [^>]*>', last_xml):
-        node = match.group(0)
-        text = re.search(r' text="([^"]*)"', node).group(1)
-        desc = re.search(r' content-desc="([^"]*)"', node).group(1)
-        bounds = tuple(map(int, re.findall(r'-?\d+', re.search(r'bounds="([^"]*)"', node).group(1))))
-        yield text, desc, bounds
-
-
 def find(label, attempts=6, within=None):
-    """A node whose text or description matches `label` (a regular expression), optionally inside a box."""
-    pattern = re.compile(label)
-    for attempt in range(attempts):
-        dump()
-        for text, desc, b in nodes():
-            if (pattern.fullmatch(text) or pattern.fullmatch(desc)) and (within is None or within(b)):
-                return b
-        time.sleep(1.5)
-    raise AssertionError(f'No "{label}" on screen')
+    """The bounds of a node whose text or description matches `label`, optionally inside a box."""
+    return d.find(label, within=within, attempts=attempts, pause=1.5)['b']
 
 
 def present(label):
-    try:
-        find(label, attempts=1)
-        return True
-    except AssertionError:
-        return False
+    return d.present(label)
 
 
 def tap(label, wait=2.5, within=None):
-    x1, y1, x2, y2 = find(label, within=within)
-    adb('shell', 'input', 'tap', str((x1 + x2) // 2), str((y1 + y2) // 2))
-    time.sleep(wait)
+    d.tap(label, wait, within=within, attempts=6, pause=1.5)
 
 
 def back(wait=2):
-    adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
-    time.sleep(wait)
+    d.back(wait)
 
 
 def capture(name):
-    if only and name not in only:
-        return
-    time.sleep(2)
-    xml = dump()
-    png = adb('exec-out', 'screencap', '-p')
-    png = png[png.index(b'\x89PNG\r\n\x1a\n'):]  # some emulators print a display warning first
-    w, h = int.from_bytes(png[16:20], 'big'), int.from_bytes(png[20:24], 'big')
-    assert (w, h) in ((width, height), (height, width)), (w, h)
-    path = raw / profile / f'{name}.png'
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(png)
-    write_sidecar(path, xml, w, h)
-    print(path.relative_to(listing), flush=True)
+    d.shot(name, settle=2, either=True)
 
 
-def status_bar():
-    broadcast('exit')
-    for extra in [('enter',), ('clock', '--es', 'hhmm', '0941'),
-                  ('battery', '--es', 'level', '100', '--es', 'plugged', 'false'),
-                  ('notifications', '--es', 'visible', 'false'),
-                  ('network', '--es', 'wifi', 'show', '--es', 'level', '4', '--es', 'fully', 'true',
-                   '--es', 'mobile', 'hide', '--es', 'sims', '0', '--es', 'airplane', 'hide')]:
-        broadcast(*extra)
+def adb(*words, timeout=300):
+    return d.adb(*words, timeout=timeout)
 
 
-def rotate(landscape):
-    adb('shell', 'settings', 'put', 'system', 'accelerometer_rotation', '0')
-    adb('shell', 'settings', 'put', 'system', 'user_rotation', '1' if landscape else '0')
-    time.sleep(4)
+def app_files():
+    return d.app_files()
 
 
 def forget_pairings():
     """Remove every pairing this emulator made on the computer (they carry the emulator's model name)."""
-    model = shell('getprop', 'ro.product.model').strip()
+    model = d.shell('getprop', 'ro.product.model').strip()
     devices = ssh('lumina-host-agent share devices', capture=True)
     for name, device in re.findall(r'^(.+?)\s+\(.*\)\n\s+id: (\S+)', devices, re.M):
         if name.strip() == model:
@@ -269,10 +179,10 @@ def phone_scenes():
 
 def tablet_scenes():
     workspace(2)
-    if profile == 'tablet10':
+    if d.profile == 'tablet10':
         # The window list pinned beside the whole desktop.
         if not present('Close windows'):
-            tap('Windows', wait=4, within=lambda b: b[1] < height * .1)
+            tap('Windows', wait=4, within=lambda b: b[1] < d.height * .1)
         if present('Pin Windows panel to left'):
             tap('Pin Windows panel to left', wait=5)
     elif present('Close windows'):
@@ -283,7 +193,7 @@ def tablet_scenes():
     workspace(1)
     capture('03-desktop')
     workspace(2)
-    tap('Omarchy menu', wait=4, within=lambda b: b[1] < height * .1)
+    tap('Omarchy menu', wait=4, within=lambda b: b[1] < d.height * .1)
     capture('05-menu')
     tap('Close menu')
     lumina_keyboard()
@@ -293,12 +203,12 @@ def tablet_scenes():
 
 def light_scenes():
     """The same session after the computer switches to a light Omarchy theme: Lumina follows it."""
-    if not args.light_theme or profile == 'tablet7':
+    if not args.light_theme or d.profile == 'tablet7':
         return
     ssh(f'~/lumina-shots/theme.sh set {shlex.quote(args.light_theme)}')
     try:
         time.sleep(12)  # the host repaints, and the next companion snapshot carries the theme
-        if profile == 'phone':
+        if d.profile == 'phone':
             tap(r'.*, open windows', wait=4)
             tap('Open Trailhead — Cedar Ridge.*', wait=6)
             lumina_keyboard()
@@ -307,7 +217,7 @@ def light_scenes():
         else:
             workspace(2)
             if not present('Close windows'):
-                tap('Windows', wait=4, within=lambda b: b[1] < height * .1)
+                tap('Windows', wait=4, within=lambda b: b[1] < d.height * .1)
             capture('09-light')
             if present('Close windows'):
                 tap('Close windows', wait=3)
@@ -325,72 +235,41 @@ def show_fictional_pairing():
     tap('Verify computer identity', wait=2)
 
 
-profiles = {name: (p['captureWidth'], p['captureHeight'], p['captureDensity'])
-            for name, p in json.loads((listing / 'profiles.json').read_text()).items() if 'captureWidth' in p}
-original = shell('wm', 'size') + shell('wm', 'density')
-assert 'Override' not in original, 'Reset wm size/density first (an interrupted run leaves overrides).'
-heads_up = shell('settings', 'get', 'global', 'heads_up_notifications_enabled').strip()
-rotation = {key: shell('settings', 'get', 'system', key).strip() for key in ('accelerometer_rotation', 'user_rotation')}
-scales = {key: shell('settings', 'get', 'global', key).strip()
-          for key in ('animator_duration_scale', 'transition_animation_scale', 'window_animation_scale')}
-
 # The fictional desktop on the real computer.
 ssh('if [ -x ~/lumina-shots/cleanup.sh ]; then ~/lumina-shots/cleanup.sh; fi; rm -rf ~/lumina-shots && mkdir -p ~/lumina-shots')
 subprocess.check_call(['scp', '-q', '-o', 'BatchMode=yes', '-r', *[str(p) for p in sorted((listing / 'host').iterdir())],
-                       f'{args.host}:lumina-shots/'])
+                      f'{args.host}:lumina-shots/'])
 ssh('~/lumina-shots/arrange.sh')
-if args.fresh:
-    adb('shell', 'pm', 'clear', package)
-    forget_pairings()
-
-profile = None
-width = height = 0
 try:
-    adb('shell', 'cmd', 'overlay', 'enable-exclusive', '--category', 'com.android.internal.systemui.navbar.gestural')
-    adb('shell', 'settings', 'put', 'global', 'sysui_demo_allowed', '1')
-    adb('shell', 'settings', 'put', 'global', 'heads_up_notifications_enabled', '0')
-    adb('shell', 'cmd', 'uimode', 'night', 'no')
-    for key in scales:
-        adb('shell', 'settings', 'put', 'global', key, '0')
-    for profile, (width, height, density) in profiles.items():
-        if args.profile not in ('all', profile):
-            continue
-        rotate(False)
-        adb('shell', 'wm', 'size', f'{width}x{height}')
-        adb('shell', 'wm', 'density', str(density))
-        time.sleep(3)
-        status_bar()
-        launch()
-        pair()
-        connect()
-        if profile == 'phone':
-            phone_scenes()
-        else:
-            tablet_scenes()
-        light_scenes()
-        disconnect()
-        find('Computers', attempts=20)
-        capture('01-home')  # after a session, so Home knows when the computer last connected
-        show_fictional_pairing()
-        capture('08-pair')
-        back()
-        if profile == 'phone':
-            # The Omarchy themes Lumina can wear, for the README banner.
-            tap('Settings')
-            tap('Appearance')
-            capture('09-themes')
+    with d:
+        if args.fresh:
+            adb('shell', 'pm', 'clear', package)
+            forget_pairings()
+        d.night(False)
+        for profile in d.profiles():
+            d.rotate(False)
+            launch()
+            pair()
+            connect()
+            if profile == 'phone':
+                phone_scenes()
+            else:
+                tablet_scenes()
+            light_scenes()
+            disconnect()
+            find('Computers', attempts=20)
+            capture('01-home')  # after a session, so Home knows when the computer last connected
+            show_fictional_pairing()
+            capture('08-pair')
             back()
-            back()
+            if profile == 'phone':
+                # The Omarchy themes Lumina can wear, for the README banner.
+                tap('Settings')
+                tap('Appearance')
+                capture('09-themes')
+                back()
+                back()
 finally:
-    adb('shell', 'am', 'force-stop', package)
-    adb('shell', 'wm', 'size', 'reset')
-    adb('shell', 'wm', 'density', 'reset')
-    broadcast('exit')
-    adb('shell', 'settings', 'put', 'global', 'heads_up_notifications_enabled', heads_up if heads_up in ('0', '1') else '1')
-    for key, value in rotation.items():
-        adb('shell', 'settings', 'put', 'system', key, value if value not in ('', 'null') else ('1' if key == 'accelerometer_rotation' else '0'))
-    for key, value in scales.items():
-        adb('shell', 'settings', 'put', 'global', key, value if value not in ('', 'null') else '1')
     ssh('if [ -x ~/lumina-shots/theme.sh ]; then ~/lumina-shots/theme.sh restore; fi')
     if not args.keep_desktop:
         ssh('~/lumina-shots/cleanup.sh')
