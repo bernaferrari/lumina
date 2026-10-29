@@ -56,11 +56,11 @@
   },
   "readme-identity": {
     "title": "Lumina",
-    "alt": "Lumina: adding a computer with its identity to verify, a live Omarchy session above Lumina's keyboard, and the Omarchy themes Lumina can wear"
+    "alt": "Lumina: the list of saved computers, a live Omarchy session above Lumina's keyboard, and the Omarchy themes Lumina can wear"
   },
   "readme-tools": {
     "title": "Built for *Omarchy.*",
-    "alt": "Built for Omarchy: the list of saved computers, the windows grouped by workspace, and the Omarchy menu opened from the phone"
+    "alt": "Built for Omarchy: adding a computer with its identity to verify, the windows grouped by workspace, and the Omarchy menu opened from the phone"
   },
   "readme-big-screen": {
     "title": "Room for\n*every window.*",

@@ -1,5 +1,5 @@
 <h1 align="center">
-  <img src="store-listing/en-US/readme/hero.jpg" width="100%" alt="Lumina: adding a computer with its identity to verify, a live Omarchy session above Lumina's keyboard, and the Omarchy themes Lumina can wear">
+  <img src="store-listing/en-US/readme/hero.jpg" width="100%" alt="Lumina: the list of saved computers, a live Omarchy session above Lumina's keyboard, and the Omarchy themes Lumina can wear">
 </h1>
 
 <p align="center"><strong>Omarchy, anywhere.</strong></p>
@@ -20,7 +20,7 @@
 ## Not a picture of your desktop. Your desktop.
 
 <p align="center">
-  <img src="store-listing/en-US/readme/tools.jpg" width="100%" alt="Built for Omarchy: the list of saved computers, the windows grouped by workspace, and the Omarchy menu opened from the phone">
+  <img src="store-listing/en-US/readme/tools.jpg" width="100%" alt="Built for Omarchy: adding a computer with its identity to verify, the windows grouped by workspace, and the Omarchy menu opened from the phone">
 </p>
 
 Most remote desktops send a picture and a mouse. Lumina also speaks Hyprland, so the phone knows your workspaces, windows, keybinds, menu and theme.

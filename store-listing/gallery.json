@@ -125,7 +125,7 @@
       "identity": true,
       "devices": [
         {
-          "raw": "phone/08-pair.png",
+          "raw": "phone/01-home.png",
           "role": "left"
         },
         {
@@ -144,9 +144,9 @@
       "file": "readme/tools.jpg",
       "devices": [
         {
-          "raw": "phone/01-home.png",
+          "raw": "phone/08-pair.png",
           "role": "one",
-          "label": "*Every* computer"
+          "label": "*Verified* pairing"
         },
         {
           "raw": "phone/03-windows.png",
