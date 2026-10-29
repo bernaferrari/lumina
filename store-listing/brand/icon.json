@@ -1,0 +1,23 @@
+{
+  "android": {"res": "app/android/src/main/res"},
+  "files": [
+    {"path": "app/web/icons/icon-16.png", "size": 16, "shape": "rounded"},
+    {"path": "app/web/icons/icon-32.png", "size": 32, "shape": "rounded"},
+    {"path": "app/web/icons/icon-48.png", "size": 48, "shape": "rounded"},
+    {"path": "app/web/icons/icon-128.png", "size": 128, "shape": "rounded"},
+    {"path": "app/web/icons/icon-192.png", "size": 192, "shape": "rounded"},
+    {"path": "app/web/icons/icon-512.png", "size": 512, "shape": "rounded"},
+    {"path": "app/web/extension/icons/icon-16.png", "size": 16, "shape": "rounded"},
+    {"path": "app/web/extension/icons/icon-32.png", "size": 32, "shape": "rounded"},
+    {"path": "app/web/extension/icons/icon-48.png", "size": 48, "shape": "rounded"},
+    {"path": "app/web/extension/icons/icon-128.png", "size": 128, "shape": "rounded"},
+    {"path": "app/web/extension/icons/icon-192.png", "size": 192, "shape": "rounded"},
+    {"path": "app/web/extension/icons/icon-512.png", "size": 512, "shape": "rounded"},
+    {"path": "app/web/extension/icons/icon16.png", "size": 16, "shape": "rounded"},
+    {"path": "app/web/extension/icons/icon32.png", "size": 32, "shape": "rounded"},
+    {"path": "app/web/extension/icons/icon48.png", "size": 48, "shape": "rounded"},
+    {"path": "app/web/extension/icons/icon128.png", "size": 128, "shape": "rounded"},
+    {"path": "website/app/icon.png", "size": 512, "shape": "rounded"},
+    {"path": "store-listing/brand/icon.png", "size": 512, "shape": "square"}
+  ]
+}

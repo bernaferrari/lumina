@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108">
+  <!-- A Hyprland desktop: the focused window with the cyan-to-green active border and a star of light, two stacked windows beside it. -->
+  <defs>
+    <linearGradient id="active" x1="30" y1="30" x2="78" y2="78" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#33ccff"/><stop offset="1" stop-color="#00ff99"/></linearGradient>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+  </defs>
+  <g transform="translate(54 54) scale(.9) translate(-54 -54)">
+    <g filter="url(#glow)"><rect x="30" y="31" width="27" height="46" rx="6" fill="#1f2233" stroke="url(#active)" stroke-width="3.6"/></g>
+    <rect x="62" y="31" width="16" height="20.5" rx="5" fill="#1f2233" stroke="#4a5070" stroke-width="2.6"/>
+    <rect x="62" y="56.5" width="16" height="20.5" rx="5" fill="#1f2233" stroke="#4a5070" stroke-width="2.6"/>
+    <g filter="url(#glow)"><path d="M43.5 46.5C44.7 52.8 44.7 52.8 51 54C44.7 55.2 44.7 55.2 43.5 61.5C42.3 55.2 42.3 55.2 36 54C42.3 52.8 42.3 52.8 43.5 46.5Z" fill="#e6f7ff"/></g>
+  </g>
+</svg>

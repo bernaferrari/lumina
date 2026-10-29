@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ic_launcher_background">#4C66E8</color>
     <!-- The app's own background before it draws (Flexoki Light; values-night: Tokyo Night),
          so launch never flashes a colour the app doesn't use. -->
     <color name="launch_background">#FFFCF0</color>

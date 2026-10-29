@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108">
+  <!-- Tokyo Night, lit a little from the top left. -->
+  <defs><radialGradient id="night" cx="40" cy="32" r="80" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#2a2f4a"/><stop offset="1" stop-color="#14151d"/></radialGradient></defs>
+  <rect width="108" height="108" fill="url(#night)"/>
+</svg>
