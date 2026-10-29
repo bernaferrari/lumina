@@ -84,10 +84,6 @@ export default {
 
   // Screens may run off the top or bottom, never off the sides; most of each stays in view.
   decorate({W, H, slide, devices, main}) {
-    // Captions mark their key word like the headlines: *word* turns green.
-    for (const span of main.querySelectorAll('.device-label span')) {
-      span.innerHTML = span.textContent.replace(/[&<>]/g, c => `&#${c.charCodeAt(0)};`).replace(/\*([^*]+)\*/g, '<em>$1</em>');
-    }
     for (const {box, spec} of devices) {
       if (box.left < 0 || box.left + box.width > W + 1) {
         if (!/room/.test(slide.layout || '')) throw new Error(`Screen leaves the side of the card: ${spec.raw}`);

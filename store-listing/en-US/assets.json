@@ -7,7 +7,7 @@
         "slide": 0,
         "width": 1080,
         "height": 1920,
-        "bytes": 243875,
+        "bytes": 243712,
         "sources": [
           "raw/phone/06-keyboard.png"
         ]
@@ -78,7 +78,7 @@
         "slide": 0,
         "width": 1200,
         "height": 1920,
-        "bytes": 248312,
+        "bytes": 248168,
         "sources": [
           "raw/tablet7/02-session.png"
         ]
@@ -138,7 +138,7 @@
         "slide": 0,
         "width": 1920,
         "height": 1200,
-        "bytes": 223965,
+        "bytes": 223786,
         "sources": [
           "raw/tablet10/02-session.png"
         ]
@@ -195,7 +195,7 @@
         "slide": 0,
         "width": 2400,
         "height": 1260,
-        "bytes": 287465,
+        "bytes": 286471,
         "sources": [
           "raw/phone/01-home.png",
           "raw/phone/06-keyboard.png",
