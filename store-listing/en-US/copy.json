@@ -56,11 +56,11 @@
   },
   "readme-identity": {
     "title": "Lumina",
-    "alt": "Lumina: the window list grouped by workspace, a live Omarchy session above Lumina's keyboard, and an editor on workspace 1"
+    "alt": "Lumina: adding a computer with its identity to verify, a live Omarchy session above Lumina's keyboard, and an editor on workspace 1"
   },
   "readme-tools": {
     "title": "Built for *Omarchy.*",
-    "alt": "Built for Omarchy: the list of saved computers, the Omarchy menu opened from the phone, and an editor above Lumina's keyboard with Esc, Tab, arrows, Ctrl, Super and Alt"
+    "alt": "Built for Omarchy: the list of saved computers, the windows grouped by workspace, and the Omarchy menu opened from the phone"
   },
   "readme-big-screen": {
     "title": "Room for\n*every window.*",

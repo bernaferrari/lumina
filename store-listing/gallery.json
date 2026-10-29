@@ -125,7 +125,7 @@
       "identity": true,
       "devices": [
         {
-          "raw": "phone/03-windows.png",
+          "raw": "phone/08-pair.png",
           "role": "left"
         },
         {
@@ -149,14 +149,14 @@
           "label": "*Every* computer"
         },
         {
-          "raw": "phone/05-menu.png",
+          "raw": "phone/03-windows.png",
           "role": "two",
-          "label": "The Omarchy *menu*"
+          "label": "Windows *by workspace*"
         },
         {
-          "raw": "phone/07-editor-keyboard.png",
+          "raw": "phone/05-menu.png",
           "role": "three",
-          "label": "*Super* keys"
+          "label": "The Omarchy *menu*"
         }
       ]
     },

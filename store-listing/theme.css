@@ -80,14 +80,14 @@ header p{margin:24px 0 0;font-size:33px;line-height:1.36;font-weight:400;color:v
 .readme .hero .left{left:330px;top:440px;width:520px}
 .readme .hero .center{left:930px;top:360px;width:560px;z-index:3}
 .readme .hero .right{left:1570px;top:440px;width:520px}
-/* README trio: one headline, then three whole phones under short captions, so the keyboard shows in full. */
-.readme .trio header{left:50%;right:auto;transform:translateX(-50%);top:46px;padding:24px 48px 28px;text-align:center;white-space:nowrap}
+/* README trio: one headline, then equal phones under short captions. */
+.readme .trio header{left:50%;right:auto;transform:translateX(-50%);top:70px;padding:24px 48px 28px;text-align:center;white-space:nowrap}
 .readme .trio h1{font-size:84px}
-.readme .trio .device{width:420px;top:316px}
-.readme .trio .one{left:240px}
-.readme .trio .two{left:990px}
-.readme .trio .three{left:1740px}
-.readme .trio .device-label{transform:translateY(calc(-100% - 18px));display:flex;justify-content:center;white-space:nowrap;text-align:center;font-size:44px;line-height:1;font-weight:400;color:var(--ink)}
+.readme .trio .device{width:560px;top:400px}
+.readme .trio .one{left:170px}
+.readme .trio .two{left:920px}
+.readme .trio .three{left:1670px}
+.readme .trio .device-label{transform:translateY(calc(-100% - 22px));display:flex;justify-content:center;white-space:nowrap;text-align:center;font-size:44px;line-height:1;font-weight:400;color:var(--ink)}
 .readme .trio .device-label em{font-style:normal;font-weight:700;color:var(--green)}
 /* README tablet image: the copy window, the tablet behind as the active window, and the phone in front. */
 .readme .spread header{left:90px;right:auto;top:50%;transform:translateY(-50%);width:auto;max-width:720px}
