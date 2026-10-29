@@ -20,7 +20,7 @@
 ## Not a picture of your desktop. Your desktop.
 
 <p align="center">
-  <img src="store-listing/en-US/readme/tools.jpg" width="100%" alt="Built for Omarchy: the list of saved computers, the Omarchy menu opened from the phone, and pairing a new computer with a security code to verify">
+  <img src="store-listing/en-US/readme/tools.jpg" width="100%" alt="Built for Omarchy: the list of saved computers, the Omarchy menu opened from the phone, and Lumina's keyboard with Ctrl, Alt, Esc and arrows over a web page">
 </p>
 
 Most remote desktops send a picture and a mouse. Lumina also speaks Hyprland, so the phone knows your workspaces, windows, keybinds, menu and theme.

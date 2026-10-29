@@ -146,7 +146,7 @@
         {
           "raw": "phone/01-home.png",
           "role": "one",
-          "label": "Every *computer*"
+          "label": "*Every* computer"
         },
         {
           "raw": "phone/05-menu.png",
@@ -154,9 +154,10 @@
           "label": "The Omarchy *menu*"
         },
         {
-          "raw": "phone/08-pair.png",
+          "raw": "tablet7/06-keyboard.png",
           "role": "three",
-          "label": "*No* cloud"
+          "frame": "tablet",
+          "label": "*Super* keys"
         }
       ]
     },
