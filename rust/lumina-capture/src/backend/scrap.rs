@@ -17,6 +17,7 @@ pub struct ScrapBackend {
     width: u32,
     height: u32,
     stride: u32,
+    last_frame: Option<CapturedFrame>,
 }
 
 impl ScrapBackend {
@@ -42,6 +43,7 @@ impl ScrapBackend {
             width,
             height,
             stride,
+            last_frame: None,
         })
     }
 }
@@ -55,22 +57,30 @@ impl CaptureBackend for ScrapBackend {
     }
 
     fn capture_frame(&mut self) -> Result<CapturedFrame> {
-        for _ in 0..4 {
+        for _ in 0..1000 {
             match self.capturer.frame_bytes() {
                 Ok(frame) => {
-                    return Ok(CapturedFrame {
+                    let stride = native_row_pitch(frame.len(), self.height, self.stride)?;
+                    let captured = CapturedFrame {
                         width: self.width,
                         height: self.height,
-                        stride: self.stride,
+                        stride,
                         timestamp_us: now_micros()?,
                         data: frame,
                         format: PixelFormat::Bgra,
                         #[cfg(all(feature = "sck", target_os = "macos"))]
                         pixel_buffer: None,
-                    });
+                    };
+                    self.last_frame = Some(captured.clone());
+                    return Ok(captured);
                 }
                 Err(error) if error.kind() == ErrorKind::WouldBlock => {
-                    thread::sleep(Duration::from_micros(250));
+                    if let Some(frame) = &self.last_frame {
+                        let mut frame = frame.clone();
+                        frame.timestamp_us = now_micros()?;
+                        return Ok(frame);
+                    }
+                    thread::sleep(Duration::from_millis(1));
                 }
                 Err(error) => return Err(LuminaError::Capture(error.to_string())),
             }
@@ -81,4 +91,26 @@ impl CaptureBackend for ScrapBackend {
 
 fn now_micros() -> Result<u64> {
     crate::capture_clock::now_micros()
+}
+
+fn native_row_pitch(bytes: usize, height: u32, minimum: u32) -> Result<u32> {
+    if height == 0 || !bytes.is_multiple_of(height as usize) {
+        return Err(LuminaError::Capture("invalid native frame size".into()));
+    }
+    u32::try_from(bytes / height as usize)
+        .ok()
+        .filter(|pitch| *pitch >= minimum)
+        .ok_or_else(|| LuminaError::Capture("invalid native row pitch".into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn retains_padded_native_rows_and_rejects_truncation() {
+        assert_eq!(native_row_pitch(256 * 10, 10, 240).unwrap(), 256);
+        assert_eq!(native_row_pitch(240 * 10, 10, 240).unwrap(), 240);
+        assert!(native_row_pitch(239 * 10, 10, 240).is_err());
+        assert!(native_row_pitch(256 * 10 - 1, 10, 240).is_err());
+    }
 }

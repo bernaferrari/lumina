@@ -72,7 +72,7 @@ export class StreamDecoder {
     if (!this.supported || !this.selectedCodec) return false;
     if (
       this.decoder &&
-      this.configured &&
+      this.configured && this.decoder.state !== "closed" &&
       this.configuredWidth === width &&
       this.configuredHeight === height
     ) {
@@ -101,7 +101,12 @@ export class StreamDecoder {
               this.onFrame(frame);
             },
             error: (error) => {
-              if (generation === this.generation) console.error(`${candidate.label} decode error`, error);
+              if (generation === this.generation) {
+                console.error(`${candidate.label} decode error`, error);
+                this.close();
+                this.selectedCodec = selected;
+                this.needsKeyframe = true;
+              }
             },
           });
           try { decoder.configure(chosen.config); }
@@ -133,6 +138,7 @@ export class StreamDecoder {
 
   async decode(packet) {
     if (!this.supported || packet.encrypted) return false;
+    if (this.needsKeyframe && !packet.keyframe) return false;
     const configured = this.ensure(packet.width, packet.height);
     const generation = this.generation;
     if (!(await configured) || generation !== this.generation || !this.decoder) return false;

@@ -55,7 +55,8 @@ function buildSocketUrl(gatewayWs, host, port) {
 }
 
 class GatewaySocket {
-  constructor(wsUrl, host, port) {
+  constructor(wsUrl, host, port, token = "") {
+    this.token = token;
     this.host = host;
     this.port = port;
     this.url = wsUrl;
@@ -71,6 +72,7 @@ class GatewaySocket {
     this._ws = new WebSocket(this.url);
     this._ws.binaryType = "arraybuffer";
     this._ws.onopen = () => {
+      if (this.token) this._ws.send(JSON.stringify({ type: "authenticate", token: this.token }));
       this._ws.send(JSON.stringify({ host: this.host, port: this.port }));
     };
     this._ws.onmessage = (event) => {
@@ -144,7 +146,7 @@ els.connectForm.addEventListener("submit", async (event) => {
   if (attempt !== attemptId) return;
   let connection;
   try {
-    gatewaySocket = new GatewaySocket(gateway, host, port);
+    gatewaySocket = new GatewaySocket(gateway, host, port, document.getElementById("gateway-token")?.value || "");
     gatewaySocket.open();
     connection = new RFB(els.vncScreen, gatewaySocket, { credentials: { password } });
   } catch {

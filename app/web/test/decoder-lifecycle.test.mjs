@@ -57,3 +57,19 @@ test("changing codecs retires a pending configuration for the old codec", async 
   assert.equal(decoder.activeCodec, "VP8");
   decoder.close();
 });
+
+test("decoder failure retires the instance and resumes on a fresh keyframe", async () => {
+  const decoder = new StreamDecoder(() => {}, "H264");
+  const initial = decoder.decode(packet);
+  probes.at(-1).resolve({ supported: true });
+  await initial;
+  const failed = instances.at(-1);
+  failed.callbacks.error(new Error("decoder resource failure"));
+  assert.equal(failed.closed, true);
+  assert.equal(await decoder.decode({ ...packet, keyframe: false }), false);
+  const recovered = decoder.decode(packet);
+  probes.at(-1).resolve({ supported: true });
+  assert.equal(await recovered, true);
+  assert.notEqual(instances.at(-1), failed);
+  decoder.close();
+});

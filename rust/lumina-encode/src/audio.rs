@@ -13,6 +13,7 @@ pub struct EncodedAudioFrame {
 
 pub struct AudioEncoder {
     encoder: OpusEncoder,
+    pending: Vec<i16>,
     sample_rate: u32,
     channels: u8,
 }
@@ -36,6 +37,7 @@ impl AudioEncoder {
 
         Ok(Self {
             encoder,
+            pending: Vec::new(),
             sample_rate,
             channels,
         })
@@ -77,6 +79,9 @@ impl AudioEncoder {
 
         let channels = usize::from(self.channels.max(1));
         let frame_samples = FRAME_SAMPLES * channels;
+        self.pending.extend_from_slice(pcm);
+        let complete = self.pending.len() / frame_samples * frame_samples;
+        let pcm: Vec<i16> = self.pending.drain(..complete).collect();
         let mut frames = Vec::new();
         let mut offset = 0usize;
         let mut frame_index = 0u64;
@@ -156,6 +161,18 @@ pub fn pcm_i16_to_le_bytes(pcm: &[i16]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chunked_audio_retains_resampled_tails() {
+        let mut encoder = AudioEncoder::new(48_000, 2).unwrap();
+        let pcm = vec![0; 1044 * 2];
+        let mut count = 0;
+        for _ in 0..80 {
+            count += encoder.encode_chunked(&pcm, 0).unwrap().len();
+        }
+        assert_eq!(count, 80 * 1044 / 960);
+        assert_eq!(encoder.pending.len(), (80 * 1044 % 960) * 2);
+    }
 
     #[test]
     fn opus_roundtrip_preserves_full_stereo_frame() {

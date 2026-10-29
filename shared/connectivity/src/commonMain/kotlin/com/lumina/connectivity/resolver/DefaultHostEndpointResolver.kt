@@ -165,6 +165,11 @@ class DefaultHostEndpointResolver(
             connectivity.preconnectHosts
                 .mapNotNull { parsePreconnectEntry(it, defaultPort) }
                 .firstOrNull(preconnectMatchesHost)
+                ?.takeIf { entry ->
+                    val tailnetRequired = profile.tailscaleEnabled ||
+                        (connectivity.tailscaleEnabled && connectivity.preferTailscaleOverLan)
+                    !tailnetRequired || isTailscaleAddress(entry.host) || isTailscaleDnsName(entry.host)
+                }
                 ?.let { entry ->
                     return ResolvedEndpoint(
                         hostAddress = formatHostPort(entry.host, entry.port),

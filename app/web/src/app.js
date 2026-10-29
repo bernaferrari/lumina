@@ -1048,7 +1048,7 @@ function bindInput() {
   els.canvas.addEventListener("contextmenu", (event) => event.preventDefault());
 
   const forwardKey = (event) => {
-    if (state.watchOnly || !state.connected) return;
+    if (event.defaultPrevented || state.watchOnly || !state.connected) return;
     if (!shouldCaptureKey(event)) return;
     const code = hostKeyCode(event);
     if (code == null) return;
@@ -1214,8 +1214,9 @@ function bindChrome() {
   els.btnPaste.addEventListener("click", async () => {
     if (state.watchOnly) return;
     try {
+      const owner = sessionControl.captureTransport();
       const text = await navigator.clipboard.readText();
-      if (text) sendInput(pasteText(text));
+      if (text && !state.watchOnly) owner.sendInput(pasteText(text));
     } catch (_) {
       setStatus("Clipboard blocked — allow paste permission", "error");
     }
@@ -1641,10 +1642,11 @@ function screenshotCanvas() {
 
 function pasteLocalClipboard() {
   if (!state.connected || state.watchOnly) return;
+  const owner = sessionControl.captureTransport();
   navigator.clipboard
     ?.readText()
     .then((text) => {
-      if (text) sendInput(pasteText(text));
+      if (text && !state.watchOnly) owner.sendInput(pasteText(text));
     })
     .catch(() => setStatus("Clipboard blocked — allow paste permission", "error"));
 }

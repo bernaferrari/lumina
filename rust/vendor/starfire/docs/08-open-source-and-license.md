@@ -8,7 +8,7 @@
 - **No copyleft anywhere.** Zero GPL/LGPL (or other reciprocal) dependencies.
 - Every source file carries the SPDX header: `// SPDX-License-Identifier: Apache-2.0`
   plus, for protocol modules, the clean-room provenance line
-  ([`clean-room-policy.md`](clean-room-policy.md)).
+  (`clean-room-policy.md`).
 
 ## CI license gate (`cargo-deny`)
 
@@ -36,7 +36,7 @@ Confirm every actual license via `cargo-deny`, not this table.
 ## Governance
 
 - **DCO or CLA** so the project can keep relicensing/embedding flexibility (the
-  dual-deployment model in [`01-overview.md`](01-overview.md) depends on it).
+  dual-deployment model in `01-overview.md` depends on it).
 - Documented **clean-room policy**; PR template includes a clean-room attestation.
 - **Commitment honesty:** either staff light-touch stewardship or label it
   "source-available, best-effort." An abandoned thrown-over-the-wall repo
@@ -46,7 +46,7 @@ Confirm every actual license via `cargo-deny`, not this table.
 
 - Standalone repo, own brand — **never "Moonlight"** in code, brand, or docs.
 - Clean public API on `starfire-core`; the four platform traits
-  ([`04-platform-backends.md`](04-platform-backends.md)) are the documented
+  (`04-platform-backends.md`) are the documented
   extension surface.
 - Ship a **"build your own platform backend"** guide pointing at the decoder /
   renderer / input / audio traits — that's what the community extends.
