@@ -52,7 +52,7 @@ The whole desktop fits on screen, with the window list pinned beside it and the 
 
 Stuck? `lumina-omarchy check` reports anything left to do, and the [Omarchy setup guide](omarchy/README.md) covers permissions, removal and command-line controls.
 
-Connect over the same network or Tailscale; the installer only opens the firewall to those. Reaching a computer anywhere else goes through a [connection server you run yourself](docs/DISTRIBUTION.md#self-host-relay-operators). Lumina also runs on macOS, Windows, iPhone, iPad and in the browser; the [development guide](docs/DEVELOPMENT.md#platforms-and-connections) lists what each platform does.
+Connect over the same network or Tailscale; the installer only opens the firewall to those. Reaching a computer anywhere else goes through a [connection server you run yourself](docs/DISTRIBUTION.md#self-host-relay-operators). Lumina also runs on macOS, Windows, iPhone, iPad and in the browser; the [development guide](docs/DEVELOPMENT.md#run-it) lists what each platform does.
 
 ## Private by default
 
