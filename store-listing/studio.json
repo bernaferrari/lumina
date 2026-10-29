@@ -24,5 +24,32 @@
         ]
       }
     ]
+  },
+  "identity": {
+    "icon": "../app/web/icons/icon-512.png"
+  },
+  "frames": {
+    "phone": {
+      "bezel": 0.018,
+      "radius": 0.088
+    },
+    "tablet": {
+      "bezel": 0.016,
+      "radius": 0.048
+    },
+    "landscape": {
+      "bezel": 0.01,
+      "radius": 0.032
+    }
+  },
+  "bounds": {
+    "top": true,
+    "visible": 0.45,
+    "layouts": {
+      "room": {
+        "sides": true,
+        "cut": true
+      }
+    }
   }
 }

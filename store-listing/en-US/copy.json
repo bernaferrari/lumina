@@ -56,7 +56,8 @@
   },
   "readme-identity": {
     "title": "Lumina",
-    "alt": "Lumina: the list of saved computers, a live Omarchy session above Lumina's keyboard, and the Omarchy themes Lumina can wear"
+    "alt": "Lumina: the list of saved computers, a live Omarchy session above Lumina's keyboard, and the Omarchy themes Lumina can wear",
+    "tagline": "~ *❯* omarchy, anywhere"
   },
   "readme-tools": {
     "title": "",

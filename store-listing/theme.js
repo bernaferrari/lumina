@@ -1,20 +1,15 @@
 // Lumina: the strip is one Hyprland desktop. A Waybar spans every card (workspace numbers on the
 // left, this card's lit; the clock in the middle), over a Tokyo Night wallpaper glow laid out in
 // panorama coordinates so cards join exactly in the store carousel.
-import {panoramaGradient, panoramaX} from './studio/shapes.js';
+import {panoramaGradient, panoramaLights} from './studio/shapes.js';
 
 function art(ctx) {
   const {W, H, slides, index, kind} = ctx;
-  const unit = Math.max(W, H);
   const landscape = W > H;
   let defs = panoramaGradient(ctx, 'field', ['#13141c', '#191a26', '#14151d', '#1b1c2a', '#15161e', '#1a1b27']);
   let body = `<rect width="${W}" height="${H}" fill="url(#field)"/>`;
-  // Wallpaper light: indigo behind each card's device, a little cyan near the seams.
-  slides.forEach((_, k) => {
-    const cx = panoramaX(ctx, k + (landscape ? .68 : .5)), cy = H * (landscape ? .58 : .72);
-    defs += `<radialGradient id="glow${k}" gradientUnits="userSpaceOnUse" cx="${cx}" cy="${cy}" r="${unit * .6}"><stop offset="0" stop-color="#5468f0" stop-opacity=".30"/><stop offset=".55" stop-color="#5468f0" stop-opacity=".07"/><stop offset="1" stop-color="#5468f0" stop-opacity="0"/></radialGradient>`;
-    body += `<rect width="${W}" height="${H}" fill="url(#glow${k})"/>`;
-  });
+  // Wallpaper light: indigo behind each card's device.
+  body += panoramaLights(ctx, [{x: landscape ? .68 : .5, y: landscape ? .58 : .72, r: .6, color: '#5468f0', stops: [[0, .3], [.55, .07], [1, 0]]}], {id: 'glow'});
   if (kind === 'readme' && !ctx.slide.strip) return `<defs>${defs}</defs>${body}`;
 
   // The Waybar: one continuous strip across the cards, with this card's workspace lit.
@@ -41,6 +36,7 @@ function art(ctx) {
 
 export default {
   art,
+  continuous: true,
 
   compose({index, kind, slide, main}) {
     // A card without a headline (the README trio, under its own section heading) has no copy window.
@@ -53,14 +49,6 @@ export default {
       prompt.innerHTML = `~/lumina <b>❯</b> ${slide.prompt}`;
       header.prepend(prompt);
     }
-    if (slide.identity) {
-      main.querySelector('header')?.remove();
-      const id = document.createElement('div');
-      id.className = 'identity';
-      id.dataset.checkBounds = '';
-      id.innerHTML = '<img src="../../app/web/icons/icon-512.png" alt=""><span>Lumina</span><small>~ <b>❯</b> omarchy, anywhere</small>';
-      main.append(id);
-    }
     if (index !== 0 || kind === 'readme') return;
     main.classList.add('first');
     const brand = document.createElement('div');
@@ -70,29 +58,8 @@ export default {
     main.append(brand);
   },
 
-  /** Bezel and corners follow the frame's width, so phones and tablets look like one family. */
+  /** The focused window's border grows with the frame. */
   layout({main}) {
-    for (const node of main.querySelectorAll('.device:not(.device-frame-none)')) {
-      const image = node.querySelector('img'), width = node.clientWidth;
-      const landscape = image.naturalWidth > image.naturalHeight;
-      const tablet = node.classList.contains('device-frame-tablet');
-      node.style.setProperty('--bezel', `${Math.round(width * (landscape ? .010 : tablet ? .016 : .018))}px`);
-      node.style.setProperty('--radius', `${Math.round(width * (landscape ? .032 : tablet ? .048 : .088))}px`);
-      node.style.setProperty('--ring', `${Math.max(4, Math.round(width * .0065))}px`);
-    }
-  },
-
-  // Screens may run off the top or bottom, never off the sides; most of each stays in view.
-  decorate({W, H, slide, devices, main}) {
-    for (const {box, spec} of devices) {
-      if (box.left < 0 || box.left + box.width > W + 1) {
-        if (!/room/.test(slide.layout || '')) throw new Error(`Screen leaves the side of the card: ${spec.raw}`);
-      }
-      const visible = Math.min(box.top + box.height, H) - Math.max(box.top, 0);
-      if (visible / box.height < .45) throw new Error(`Too little of ${spec.raw} is visible`);
-      if (box.width > box.height && box.top + box.height > H + 1 && !/room/.test(slide.layout || '')) {
-        throw new Error(`Landscape tablet is cut: ${spec.raw}`);
-      }
-    }
+    for (const node of main.querySelectorAll('.device:not(.device-frame-none)')) node.style.setProperty('--ring', `${Math.max(4, Math.round(node.clientWidth * .0065))}px`);
   },
 };

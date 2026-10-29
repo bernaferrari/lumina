@@ -72,11 +72,11 @@ header p{margin:24px 0 0;font-size:33px;line-height:1.36;font-weight:400;color:v
 .tablet10 .pair .secondary{left:960px;top:420px;width:900px;z-index:3}
 
 /* README name banner: the icon and name, with a prompt for a tagline, above three phones. */
-.readme .identity{position:absolute;z-index:5;left:0;right:0;top:64px;display:grid;grid-template-columns:auto auto;justify-content:center;align-items:center;column-gap:40px;color:var(--ink)}
-.readme .identity img{grid-row:span 2;width:164px;height:164px;border-radius:40px;display:block;box-shadow:0 24px 60px -18px #33ccff66}
-.readme .identity span{font-size:132px;font-weight:700;letter-spacing:-.04em;line-height:1}
+.readme .identity{top:64px;color:var(--ink)}
+.readme .identity img{width:164px;height:164px;border-radius:40px;box-shadow:0 24px 60px -18px #33ccff66}
+.readme .identity span{font-size:132px;letter-spacing:-.04em}
 .readme .identity small{font-size:38px;color:var(--cyan);margin-top:10px}
-.readme .identity small b{color:var(--green);font-weight:400}
+.readme .identity small em{color:var(--green);font-weight:400}
 .readme .hero .left{left:330px;top:440px;width:520px}
 .readme .hero .center{left:930px;top:360px;width:560px;z-index:3}
 .readme .hero .right{left:1570px;top:440px;width:520px}
@@ -87,14 +87,14 @@ header p{margin:24px 0 0;font-size:33px;line-height:1.36;font-weight:400;color:v
 .readme .trio .one{left:170px}
 .readme .trio .two{left:920px}
 .readme .trio .three{left:1670px}
-.readme .trio .device-label{transform:translateY(calc(-100% - 22px));display:flex;justify-content:center;white-space:nowrap;text-align:center;font-size:44px;line-height:1;font-weight:400;color:var(--ink)}
+.readme .trio .device-label{transform:translateY(calc(-100% - 22px));font-size:44px;font-weight:400;color:var(--ink)}
 .readme .trio .device-label em{font-style:normal;font-weight:700;color:var(--green)}
 /* README tablet image: the copy window, the tablet behind as the active window, and the phone in front. */
-.readme .spread header{left:90px;right:auto;top:50%;transform:translateY(-50%);width:auto;max-width:720px}
+.readme .spread header{left:90px;top:50%;bottom:auto;transform:translateY(-50%);width:auto;max-width:720px;display:block}
 .readme .spread h1{font-size:88px}
 .readme .spread header p{font-size:38px}
 .readme .spread .primary{left:900px;top:190px;width:1420px}
-.readme .spread .secondary{left:820px;top:560px;width:380px;z-index:4}
+.readme .spread .secondary{left:820px;top:560px;width:380px}
 
 /* README strips: the outermost brand stays off, the bar joins straight through. */
 html[data-strip="middle"] .brand,html[data-strip="last"] .brand{display:none}
