@@ -1,9 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108">
-  <!-- The same desktop in one colour, for themed icons. -->
-  <g transform="translate(54 54) scale(.9) translate(-54 -54)" fill="none" stroke="#ffffff">
-    <rect x="30" y="31" width="27" height="46" rx="6" stroke-width="4"/>
-    <rect x="62" y="31" width="16" height="20.5" rx="5" stroke-width="3"/>
-    <rect x="62" y="56.5" width="16" height="20.5" rx="5" stroke-width="3"/>
-    <path d="M43.5 46.5C44.7 52.8 44.7 52.8 51 54C44.7 55.2 44.7 55.2 43.5 61.5C42.3 55.2 42.3 55.2 36 54C42.3 52.8 42.3 52.8 43.5 46.5Z" fill="#ffffff" stroke="none"/>
+  <!-- The same mark in one colour, for themed icons. -->
+  <g fill="none" stroke="#ffffff" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M66,33 L45,33 Q33,33 33,45 L33,66"/>
+    <path d="M42,75 L63,75 Q75,75 75,63 L75,42"/>
   </g>
+  <path d="M54 43C55.8 52.2 55.8 52.2 65 54C55.8 55.8 55.8 55.8 54 65C52.2 55.8 52.2 55.8 43 54C52.2 52.2 52.2 52.2 54 43Z" fill="#ffffff"/>
 </svg>
