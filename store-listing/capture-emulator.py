@@ -374,6 +374,13 @@ try:
         show_fictional_pairing()
         capture('08-pair')
         back()
+        if profile == 'phone':
+            # The Omarchy themes Lumina can wear, for the README banner.
+            tap('Settings')
+            tap('Appearance')
+            capture('09-themes')
+            back()
+            back()
 finally:
     adb('shell', 'am', 'force-stop', package)
     adb('shell', 'wm', 'size', 'reset')

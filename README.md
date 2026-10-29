@@ -1,5 +1,5 @@
 <h1 align="center">
-  <img src="store-listing/en-US/readme/hero.jpg" width="100%" alt="Lumina: adding a computer with its identity to verify, a live Omarchy session above Lumina's keyboard, and an editor on workspace 1">
+  <img src="store-listing/en-US/readme/hero.jpg" width="100%" alt="Lumina: adding a computer with its identity to verify, a live Omarchy session above Lumina's keyboard, and the Omarchy themes Lumina can wear">
 </h1>
 
 <p align="center"><strong>Omarchy, anywhere.</strong></p>
