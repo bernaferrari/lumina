@@ -43,8 +43,10 @@ export default {
   art,
 
   compose({index, kind, slide, main}) {
-    // A prompt line where a terminal window would have its title: where we are, what we ran.
+    // A card without a headline (the README trio, under its own section heading) has no copy window.
     const header = main.querySelector('header');
+    if (header && !header.querySelector('h1')?.textContent.trim()) { header.remove(); return; }
+    // A prompt line where a terminal window would have its title: where we are, what we ran.
     if (header && slide.prompt) {
       const prompt = document.createElement('div');
       prompt.className = 'prompt';

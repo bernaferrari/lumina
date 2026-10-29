@@ -80,10 +80,10 @@ header p{margin:24px 0 0;font-size:33px;line-height:1.36;font-weight:400;color:v
 .readme .hero .left{left:330px;top:440px;width:520px}
 .readme .hero .center{left:930px;top:360px;width:560px;z-index:3}
 .readme .hero .right{left:1570px;top:440px;width:520px}
-/* README trio: one headline, then equal phones under short captions. */
+/* README trio: no headline (the section heading above it says it), just equal phones under short captions. */
 .readme .trio header{left:50%;right:auto;transform:translateX(-50%);top:70px;padding:24px 48px 28px;text-align:center;white-space:nowrap}
 .readme .trio h1{font-size:84px}
-.readme .trio .device{width:560px;top:400px}
+.readme .trio .device{width:560px;top:200px}
 .readme .trio .one{left:170px}
 .readme .trio .two{left:920px}
 .readme .trio .three{left:1670px}

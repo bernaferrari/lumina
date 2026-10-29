@@ -195,11 +195,11 @@
         "slide": 0,
         "width": 2400,
         "height": 1260,
-        "bytes": 275745,
+        "bytes": 287465,
         "sources": [
-          "raw/phone/03-windows.png",
+          "raw/phone/01-home.png",
           "raw/phone/06-keyboard.png",
-          "raw/phone/07-editor-keyboard.png"
+          "raw/phone/09-themes.png"
         ]
       },
       {
@@ -208,11 +208,11 @@
         "slide": 1,
         "width": 2400,
         "height": 1260,
-        "bytes": 245680,
+        "bytes": 257154,
         "sources": [
-          "raw/phone/01-home.png",
-          "raw/phone/05-menu.png",
-          "raw/phone/08-pair.png"
+          "raw/phone/08-pair.png",
+          "raw/phone/03-windows.png",
+          "raw/phone/05-menu.png"
         ]
       },
       {
