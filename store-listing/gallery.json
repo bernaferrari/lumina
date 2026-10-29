@@ -154,9 +154,8 @@
           "label": "The Omarchy *menu*"
         },
         {
-          "raw": "tablet7/06-keyboard.png",
+          "raw": "phone/07-editor-keyboard.png",
           "role": "three",
-          "frame": "tablet",
           "label": "*Super* keys"
         }
       ]
