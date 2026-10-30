@@ -6,17 +6,17 @@ use lumina_core::{
     error::{LuminaError, Result},
 };
 use openh264::{
+    OpenH264API, Timestamp,
     encoder::{
         BitRate, Complexity, Encoder, EncoderConfig, FrameRate, FrameType, QpRange,
         RateControlMode, UsageType, VuiConfig,
     },
     formats::YUVSlices,
-    OpenH264API, Timestamp,
 };
 
 use crate::{
     video::{EncodedVideoFrame, VideoEncoderConfig},
-    yuv::{rgba_to_yuv420_into, ColorMatrix, Yuv420Frame},
+    yuv::{ColorMatrix, Yuv420Frame, rgba_to_yuv420_into},
 };
 
 pub struct SoftwareH264Encoder {

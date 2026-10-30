@@ -99,13 +99,13 @@ fn load_theme_shapes() -> Vec<CursorShape> {
     let dirs = icon_dirs();
     let mut shapes = Vec::new();
     for name in SHAPES {
-        if let Some(file) = find_cursor(&dirs, &theme, name, 0) {
-            if let Ok(bytes) = std::fs::read(&file) {
-                for shape in parse_xcursor(&bytes, size) {
-                    // Theme aliases often resolve to the same raster.
-                    if !shapes.contains(&shape) {
-                        shapes.push(shape);
-                    }
+        if let Some(file) = find_cursor(&dirs, &theme, name, 0)
+            && let Ok(bytes) = std::fs::read(&file)
+        {
+            for shape in parse_xcursor(&bytes, size) {
+                // Theme aliases often resolve to the same raster.
+                if !shapes.contains(&shape) {
+                    shapes.push(shape);
                 }
             }
         }

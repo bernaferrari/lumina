@@ -110,7 +110,7 @@ impl DownloadStage {
             Ok(_) => {
                 return Err(io::Error::other(
                     "Temporary download file ownership changed",
-                ))
+                ));
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(error),

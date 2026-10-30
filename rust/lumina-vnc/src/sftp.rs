@@ -338,10 +338,12 @@ mod download_tests {
             result.is_err(),
             "a received filename must not follow an existing symlink"
         );
-        assert!(fs::symlink_metadata(&path)
-            .unwrap()
-            .file_type()
-            .is_symlink());
+        assert!(
+            fs::symlink_metadata(&path)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
         assert_eq!(fs::read(&target).unwrap(), b"unrelated file");
     }
 
@@ -425,10 +427,12 @@ mod download_tests {
             result.is_err(),
             "a newly introduced symlink is not a completed receive path"
         );
-        assert!(fs::symlink_metadata(&path)
-            .unwrap()
-            .file_type()
-            .is_symlink());
+        assert!(
+            fs::symlink_metadata(&path)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
         assert_eq!(fs::read(&target).unwrap(), b"unrelated file");
         assert_eq!(fs::read_dir(&scratch.0).unwrap().count(), 2);
     }

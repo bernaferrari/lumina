@@ -1,14 +1,14 @@
 //! One authenticated direct (QUIC) viewer session: admission, trust
 //! supervision, session intent, control and the paced video pump.
 
-use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 use std::time::{Duration, Instant};
 
 use lumina_core::capabilities::VideoCodec;
 use lumina_core::protocol::VideoPacket;
 use lumina_core::remote_cursor::RemoteCursorUpdate;
-use lumina_crypto::{encrypt_video_packet, Encryptor, LABEL_VIDEO_S2C};
+use lumina_crypto::{Encryptor, LABEL_VIDEO_S2C, encrypt_video_packet};
 use lumina_encode::video::EncodedVideoFrame;
 use tracing::{debug, info, warn};
 
@@ -858,12 +858,12 @@ async fn next_video_frame(
     stream_config: &StreamRuntimeConfig,
 ) -> lumina_core::error::Result<Result<EncodedVideoFrame, tokio::sync::broadcast::error::RecvError>>
 {
-    if packet_rx.is_some() {
-        if let Some(video) = stream.as_mut() {
-            let (_, _, _, fps, _) = stream_config.snapshot();
-            video.set_frame_rate(fps);
-            video.ready_for_packet().await?;
-        }
+    if packet_rx.is_some()
+        && let Some(video) = stream.as_mut()
+    {
+        let (_, _, _, fps, _) = stream_config.snapshot();
+        video.set_frame_rate(fps);
+        video.ready_for_packet().await?;
     }
     let span = lumina_core::stage_trace::Span::start(
         lumina_core::stage_trace::Stage::BroadcastRead,

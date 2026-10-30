@@ -359,11 +359,11 @@ pub(super) async fn run_upload(
                     total_bytes,
                     confirmation,
                 }) if actual == group_id && total_bytes == job.task.record.lock().total_bytes => {
-                    return Ok(Completion::Upload(confirmation))
+                    return Ok(Completion::Upload(confirmation));
                 }
                 Ok(FolderOutcome::Cancelled { group_id: actual }) if actual == group_id => {}
                 _ if matches!(&result, Err(JobError::Cancelled)) => {
-                    return Err(JobError::Failed(Failure::TimedOut))
+                    return Err(JobError::Failed(Failure::TimedOut));
                 }
                 _ => {}
             }
@@ -388,12 +388,12 @@ pub(super) async fn run_upload(
                     }) if job.task.total_known.load(Ordering::Acquire)
                         && total_bytes == job.task.record.lock().total_bytes =>
                     {
-                        return Ok(Completion::Upload(confirmation))
+                        return Ok(Completion::Upload(confirmation));
                     }
                     Ok(FolderOutcome::CancelledPending { request_id })
                         if request_id == original => {}
                     _ if matches!(&result, Err(JobError::Cancelled)) => {
-                        return Err(JobError::Failed(Failure::TimedOut))
+                        return Err(JobError::Failed(Failure::TimedOut));
                     }
                     _ => {}
                 }

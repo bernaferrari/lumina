@@ -20,12 +20,27 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{Result, anyhow, bail};
 use parking_lot::Mutex;
 
 pub(crate) const KEY_LEN: usize = 32;
 /// OS secret stores can block on a desktop unlock prompt; never wait forever.
 const OS_STORE_TIMEOUT: Duration = Duration::from_secs(20);
+
+#[derive(Debug)]
+struct OsAnchorUnavailable(anyhow::Error);
+
+impl std::fmt::Display for OsAnchorUnavailable {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "device trust revision is unavailable ({}); unlock it and retry",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for OsAnchorUnavailable {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum KeySource {
@@ -113,7 +128,7 @@ impl KeyStores {
         #[cfg(test)]
         if cfg!(test) {
             return Self {
-                prefer_os: OS_ANCHOR_READ_FAILURE.with(std::cell::Cell::get),
+                prefer_os: OS_ANCHOR_FAULT.with(|fault| fault.get().is_some()),
                 file_dir: _store_path
                     .parent()
                     .unwrap_or_else(|| Path::new("."))
@@ -151,8 +166,7 @@ impl KeyStores {
                 ),
             },
             (false, _) => tracing::info!(
-                "device trust key stored in a private 0600 file in {} \
-                 (LUMINA_TRUST_KEY_STORE=file)",
+                "device trust key stored in a private 0600 file in {}",
                 self.file_dir.display()
             ),
             (true, None) => tracing::warn!(
@@ -163,6 +177,103 @@ impl KeyStores {
         }
         self.store_file(&id, &bytes)?;
         Ok(self.remember(KeySource::File, id, bytes))
+    }
+
+    /// Only for an absent primary and recovery candidate, under the store lock.
+    /// An unavailable OS anchor does not prove this path has never held grants.
+    /// Bind a fresh key in the independent private directory before writing the
+    /// new store, so an old OS-backed copy stays refused after the OS recovers.
+    pub(crate) fn prepare_fresh_store(&self, path: &Path) -> Result<(WrappingKey, Option<u64>)> {
+        let mut revision = self.load_anchor(KeySource::File, path)?;
+        let mut creation = self.clone();
+        if let (true, Some(source)) = (self.prefer_os, os::SOURCE) {
+            match self.load_anchor(source, path) {
+                Ok(anchor) => revision = revision.max(anchor),
+                Err(error) if error.is::<OsAnchorUnavailable>() => {
+                    tracing::warn!(
+                        "{} is unavailable ({error:#}); initializing the absent device trust \
+                         store with a fresh private file key in {}",
+                        source.describe(),
+                        self.file_dir.display()
+                    );
+                    creation.prefer_os = false;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        let key = creation.create()?;
+        self.bind_store_key(path, &key)?;
+        Ok((key, revision))
+    }
+
+    /// Older installations have no binding. Once an absent store is initialized,
+    /// only its new key may authenticate a primary or recovery file at this path.
+    pub(crate) fn check_store_binding(
+        &self,
+        path: &Path,
+        key: Option<(KeySource, &str)>,
+    ) -> Result<()> {
+        let binding = match fs::read(self.binding_path(path)) {
+            Ok(binding) => binding,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error.into()),
+        };
+        if key.is_some_and(|(source, id)| binding == Self::binding_bytes(source, id)) {
+            return Ok(());
+        }
+        bail!(
+            "device trust store belongs to an older or different wrapping key. Nothing was changed: restore the current store or move it aside and pair again"
+        )
+    }
+
+    pub(crate) fn bound_store_key(&self, path: &Path) -> Result<Option<WrappingKey>> {
+        let bytes = match fs::read(self.binding_path(path)) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        let binding = std::str::from_utf8(&bytes)?;
+        let (source, id) = binding
+            .strip_prefix("lumina-trust-key:v1:")
+            .and_then(|binding| binding.split_once(':'))
+            .ok_or_else(|| anyhow!("device trust key binding is corrupt"))?;
+        let source = KeySource::from_tag(source)
+            .ok_or_else(|| anyhow!("device trust key binding names an unknown source"))?;
+        self.load(source, id).map(Some)
+    }
+
+    fn binding_path(&self, path: &Path) -> PathBuf {
+        self.file_dir.join(format!("{}.binding", anchor_id(path)))
+    }
+
+    fn binding_bytes(source: KeySource, id: &str) -> Vec<u8> {
+        format!("lumina-trust-key:v1:{}:{id}", source.tag()).into_bytes()
+    }
+
+    fn bind_store_key(&self, path: &Path, key: &WrappingKey) -> Result<()> {
+        fs::create_dir_all(&self.file_dir)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&self.file_dir, fs::Permissions::from_mode(0o700))?;
+        }
+        let binding = self.binding_path(path);
+        let staging = binding.with_extension("binding.tmp");
+        let _ = fs::remove_file(&staging);
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&staging)?;
+        file.write_all(&Self::binding_bytes(key.source, &key.id))?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(staging, &binding)?;
+        crate::trust_store::sync_parent(&binding)?;
+        Ok(())
     }
 
     /// Load the key a store header names. Errors explain where the key was
@@ -245,12 +356,7 @@ impl KeyStores {
                 // A timed-out writer may still be committing. Do not admit the
                 // old primary or discard its recovery candidate in that window.
                 let _writer = lock_os_anchor_writer(&self.file_dir, &id)?;
-                load_from_os(&id).map_err(|error| {
-                    std::io::Error::other(format!(
-                        "{} could not provide the device trust revision ({error:#}); unlock it and retry",
-                        os_source.describe()
-                    ))
-                })?
+                load_from_os(&id).map_err(OsAnchorUnavailable)?
             }
             _ => None,
         };
@@ -262,10 +368,10 @@ impl KeyStores {
     /// whether a store in a pre-v3 format may still be migrated.
     pub(crate) fn find_anchor(&self, store_path: &Path) -> Result<Option<u64>> {
         let mut found = self.load_anchor(KeySource::File, store_path)?;
-        if let (true, Some(source)) = (self.prefer_os, os::SOURCE) {
-            if let Some(revision) = self.load_anchor(source, store_path)? {
-                found = Some(found.map_or(revision, |known| known.max(revision)));
-            }
+        if let (true, Some(source)) = (self.prefer_os, os::SOURCE)
+            && let Some(revision) = self.load_anchor(source, store_path)?
+        {
+            found = Some(found.map_or(revision, |known| known.max(revision)));
         }
         Ok(found)
     }
@@ -344,9 +450,11 @@ impl KeyStores {
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
         }
-        let mut file = options.open(self.file_path(id))?;
+        let path = self.file_path(id);
+        let mut file = options.open(&path)?;
         file.write_all(bytes)?;
         file.sync_all()?;
+        crate::trust_store::sync_parent(&path)?;
         Ok(())
     }
 
@@ -417,22 +525,48 @@ pub(crate) fn forget_cached_keys() {
 }
 
 #[cfg(test)]
+#[derive(Clone, Copy)]
+enum OsAnchorFault {
+    Unavailable,
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    Malformed,
+}
+
+#[cfg(test)]
 thread_local! {
-    static OS_ANCHOR_READ_FAILURE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static OS_ANCHOR_FAULT: std::cell::Cell<Option<OsAnchorFault>> = const { std::cell::Cell::new(None) };
 }
 
 /// Scoped fault at the OS-storage boundary; never touches the real keyring.
 #[cfg(test)]
 pub(crate) fn with_failed_os_anchor_reads<T>(operation: impl FnOnce() -> T) -> T {
+    with_os_anchor_fault(OsAnchorFault::Unavailable, operation)
+}
+
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
+pub(crate) fn with_malformed_os_anchor<T>(operation: impl FnOnce() -> T) -> T {
+    with_os_anchor_fault(OsAnchorFault::Malformed, operation)
+}
+
+#[cfg(test)]
+fn with_os_anchor_fault<T>(fault: OsAnchorFault, operation: impl FnOnce() -> T) -> T {
     struct Reset;
     impl Drop for Reset {
         fn drop(&mut self) {
-            OS_ANCHOR_READ_FAILURE.with(|fault| fault.set(false));
+            OS_ANCHOR_FAULT.with(|fault| fault.set(None));
         }
     }
-    OS_ANCHOR_READ_FAILURE.with(|fault| fault.set(true));
+    OS_ANCHOR_FAULT.with(|slot| slot.set(Some(fault)));
     let _reset = Reset;
     operation()
+}
+
+/// Synthetic OS key for store/anchor fault tests; never writes to the keyring.
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
+pub(crate) fn remember_test_os_key(path: &Path, id: &str, bytes: [u8; KEY_LEN]) -> KeySource {
+    let source = os::SOURCE.unwrap();
+    KeyStores::for_store(path).remember(source, id.to_owned(), bytes);
+    source
 }
 
 const ANCHOR_MAGIC: &[u8; 4] = b"LTA1";
@@ -499,8 +633,19 @@ fn store_in_os(id: &str, bytes: &[u8; KEY_LEN]) -> Result<()> {
 
 fn load_from_os(id: &str) -> Result<Option<Vec<u8>>> {
     #[cfg(test)]
-    if id.starts_with("anchor-") && OS_ANCHOR_READ_FAILURE.with(std::cell::Cell::get) {
-        return Err(std::io::Error::other("injected OS anchor read failure").into());
+    if !id.starts_with("anchor-") && OS_ANCHOR_FAULT.with(|fault| fault.get().is_some()) {
+        return Err(std::io::Error::other("injected OS key read failure").into());
+    }
+    #[cfg(test)]
+    if id.starts_with("anchor-") {
+        match OS_ANCHOR_FAULT.with(std::cell::Cell::get) {
+            Some(OsAnchorFault::Unavailable) => {
+                return Err(std::io::Error::other("injected OS anchor read failure").into());
+            }
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            Some(OsAnchorFault::Malformed) => return Ok(Some(b"malformed anchor".to_vec())),
+            None => {}
+        }
     }
     let id = id.to_owned();
     bounded(move || os::load(&id))
@@ -509,7 +654,7 @@ fn load_from_os(id: &str) -> Result<Option<Vec<u8>>> {
 #[cfg(target_os = "macos")]
 mod os {
     use super::KeySource;
-    use anyhow::{anyhow, Result};
+    use anyhow::{Result, anyhow};
     use security_framework::passwords::{get_generic_password, set_generic_password};
 
     pub(super) const SOURCE: Option<KeySource> = Some(KeySource::Keychain);
@@ -534,9 +679,9 @@ mod os {
 #[cfg(target_os = "linux")]
 mod os {
     use super::KeySource;
-    use anyhow::{anyhow, bail, Result};
-    use secret_service::blocking::SecretService;
+    use anyhow::{Result, anyhow, bail};
     use secret_service::EncryptionType;
+    use secret_service::blocking::SecretService;
     use std::collections::HashMap;
     use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -607,7 +752,7 @@ mod os {
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 mod os {
     use super::KeySource;
-    use anyhow::{bail, Result};
+    use anyhow::{Result, bail};
 
     pub(super) const SOURCE: Option<KeySource> = None;
 
@@ -685,10 +830,10 @@ mod tests {
     fn default_file_keys_live_outside_the_config_directory() {
         let keys = default_key_dir();
         assert!(keys.ends_with("lumina/trust-keys"));
-        if let Some(config) = dirs::config_dir() {
-            if dirs::data_local_dir() != Some(config.clone()) {
-                assert!(!keys.starts_with(config.join("lumina")));
-            }
+        if let Some(config) = dirs::config_dir()
+            && dirs::data_local_dir() != Some(config.clone())
+        {
+            assert!(!keys.starts_with(config.join("lumina")));
         }
     }
 }

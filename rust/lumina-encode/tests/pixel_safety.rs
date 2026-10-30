@@ -1,8 +1,8 @@
 //! Public conversion paths: shared kernels under Miri, parallel dispatch in native tests.
 use lumina_capture::{CapturedFrame, PixelFormat};
 use lumina_encode::yuv::{
-    pack_nv12_into, rgba_to_nv12_with_matrix_into, rgba_to_yuv420_into, ColorMatrix, Nv12Frame,
-    Yuv420Frame,
+    ColorMatrix, Nv12Frame, Yuv420Frame, pack_nv12_into, rgba_to_nv12_with_matrix_into,
+    rgba_to_yuv420_into,
 };
 
 #[test]

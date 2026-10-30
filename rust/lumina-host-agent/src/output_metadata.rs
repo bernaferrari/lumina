@@ -76,12 +76,14 @@ fn global() -> &'static Arc<Catalog> {
         let observer = Arc::downgrade(&catalog);
         if let Err(error) = std::thread::Builder::new()
             .name("lumina-output-metadata".into())
-            .spawn(move || loop {
-                std::thread::sleep(REFRESH_INTERVAL);
-                let Some(catalog) = observer.upgrade() else {
-                    break;
-                };
-                catalog.refresh_with(load);
+            .spawn(move || {
+                loop {
+                    std::thread::sleep(REFRESH_INTERVAL);
+                    let Some(catalog) = observer.upgrade() else {
+                        break;
+                    };
+                    catalog.refresh_with(load);
+                }
             })
         {
             tracing::warn!(%error, "output metadata observer unavailable");
@@ -182,7 +184,7 @@ fn hyprland_monitors() -> Option<Value> {
                     std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
                 ) =>
             {
-                break
+                break;
             }
             Err(_) => return None,
         }
@@ -198,8 +200,8 @@ fn hyprland_monitors() -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::output_mapping::{publish_capture_frame_from, MappingState};
-    use std::sync::{mpsc, Mutex};
+    use crate::output_mapping::{MappingState, publish_capture_frame_from};
+    use std::sync::{Mutex, mpsc};
 
     fn metadata(x: i32, scale: f64) -> Snapshot {
         Snapshot {
@@ -296,9 +298,10 @@ mod tests {
             .reference_to_input(1440.0, 540.0, 1920.0, 1080.0, None)
             .unwrap();
         assert_eq!((point.x, point.y), (960, 360));
-        assert!(new
-            .reference_to_input(10.0, 10.0, 1920.0, 1080.0, Some(old.generation))
-            .is_err());
+        assert!(
+            new.reference_to_input(10.0, 10.0, 1920.0, 1080.0, Some(old.generation))
+                .is_err()
+        );
         let preserved = publish_capture_frame_from(
             &Mutex::new(MappingState::default()),
             &immutable_old,
@@ -310,15 +313,10 @@ mod tests {
         .unwrap();
         assert_eq!(preserved.display_size(), (1920, 1080));
         catalog.refresh_with(|| Some(Snapshot::default()));
-        assert!(publish_capture_frame_from(
-            &state,
-            &catalog.snapshot(),
-            Some("DP-1"),
-            0,
-            1920,
-            1080
-        )
-        .is_none());
+        assert!(
+            publish_capture_frame_from(&state, &catalog.snapshot(), Some("DP-1"), 0, 1920, 1080)
+                .is_none()
+        );
     }
     #[test]
     fn capture_identity_never_inherits_a_reused_or_reordered_catalog_index() {
@@ -480,15 +478,17 @@ mod tests {
                 .desktop_x,
             -720
         );
-        assert!(publish_capture_frame_from(
-            &Mutex::new(MappingState::default()),
-            &catalog,
-            Some("cgdisplay:removed"),
-            0,
-            2880,
-            1800
-        )
-        .is_none());
+        assert!(
+            publish_capture_frame_from(
+                &Mutex::new(MappingState::default()),
+                &catalog,
+                Some("cgdisplay:removed"),
+                0,
+                2880,
+                1800
+            )
+            .is_none()
+        );
     }
 
     #[test]
@@ -530,14 +530,16 @@ mod tests {
             native: Vec::new(),
             monitors: None,
         };
-        assert!(publish_capture_frame_from(
-            &Mutex::new(MappingState::default()),
-            &catalog,
-            Some("Portal source"),
-            0,
-            1920,
-            1080
-        )
-        .is_none());
+        assert!(
+            publish_capture_frame_from(
+                &Mutex::new(MappingState::default()),
+                &catalog,
+                Some("Portal source"),
+                0,
+                1920,
+                1080
+            )
+            .is_none()
+        );
     }
 }

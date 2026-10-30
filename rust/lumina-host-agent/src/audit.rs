@@ -39,16 +39,16 @@ use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, TrySendError};
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use parking_lot::Mutex;
-use rusqlite::{params, Connection};
+use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tracing::{info, warn};
 
 use lumina_core::error::{LuminaError, Result};
@@ -357,10 +357,10 @@ fn record(event_type: &str, details: Value) {
 /// carried forward, so no drop is ever silently forgotten.
 fn enqueue_record(tx: &SyncSender<WriterMessage>, mut record: PendingRecord) -> bool {
     let unreported = UNREPORTED_DROPS.swap(0, Ordering::AcqRel);
-    if unreported > 0 {
-        if let Some(details) = record.details.as_object_mut() {
-            details.insert("audit_records_dropped".to_owned(), Value::from(unreported));
-        }
+    if unreported > 0
+        && let Some(details) = record.details.as_object_mut()
+    {
+        details.insert("audit_records_dropped".to_owned(), Value::from(unreported));
     }
     match tx.try_send(WriterMessage::Record(record)) {
         Ok(()) => true,
@@ -481,10 +481,10 @@ fn coalesce_input(
         .remove(&session_id)
         .map(|window| window.suppressed)
         .unwrap_or(0);
-    if carried > 0 {
-        if let Some(details) = record.details.as_object_mut() {
-            details.insert("coalesced".to_owned(), Value::from(carried));
-        }
+    if carried > 0
+        && let Some(details) = record.details.as_object_mut()
+    {
+        details.insert("coalesced".to_owned(), Value::from(carried));
     }
     input_windows.insert(
         session_id,

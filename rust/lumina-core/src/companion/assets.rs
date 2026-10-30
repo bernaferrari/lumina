@@ -134,10 +134,10 @@ impl CompanionResponse {
     pub fn project_menu_asset_references(&mut self) {
         if let Some(snapshot) = self.snapshot.as_mut() {
             for item in &mut snapshot.menu {
-                if let Some(asset) = item.icon.as_mut() {
-                    if validate_reference(asset).is_ok() {
-                        asset.data_base64.clear();
-                    }
+                if let Some(asset) = item.icon.as_mut()
+                    && validate_reference(asset).is_ok()
+                {
+                    asset.data_base64.clear();
                 }
             }
         }

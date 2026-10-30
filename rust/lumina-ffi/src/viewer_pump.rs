@@ -1,5 +1,5 @@
 use lumina_core::protocol::VideoPacket;
-use lumina_crypto::{decrypt_video_packet, Decryptor};
+use lumina_crypto::{Decryptor, decrypt_video_packet};
 use parking_lot::Mutex;
 
 #[cfg(feature = "software-decode")]

@@ -3,7 +3,7 @@
 //! They do not claim authenticated network, UI, Android hardware, or folder upload coverage.
 use std::fs;
 use std::io::Read;
-use std::os::unix::fs::{symlink, DirBuilderExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -12,7 +12,7 @@ use lumina_core::control::{FileStartPayload, FileTransferState};
 use lumina_core::file_transfer::{CommittedReceivedFile, FileTransferReceiver};
 use lumina_core::folder_transfer::{
     Admission, FolderDownloadPlan, FolderEntry, FolderEntryKind, FolderManifest,
-    ReceivedFolderBuilder, MAX_FOLDER_ENTRIES, MAX_FOLDER_PAGE_BYTES,
+    MAX_FOLDER_ENTRIES, MAX_FOLDER_PAGE_BYTES, ReceivedFolderBuilder,
 };
 
 static SERIAL: Mutex<()> = Mutex::new(());
@@ -124,10 +124,12 @@ fn real_manifest_preserves_unicode_hidden_and_empty_entries_and_held_root() {
     assert_eq!(manifest.root_name, "旅行 📁");
     assert_eq!(manifest.entries.len(), 4);
     assert_eq!(manifest.total_bytes, 13);
-    assert!(manifest
-        .entries
-        .iter()
-        .any(|entry| entry.components == ["empty"] && entry.kind == FolderEntryKind::Directory));
+    assert!(
+        manifest
+            .entries
+            .iter()
+            .any(|entry| entry.components == ["empty"] && entry.kind == FolderEntryKind::Directory)
+    );
     fs::rename(&source, scratch.path.join("source-renamed")).unwrap();
     fs::create_dir(&source).unwrap();
     fs::write(source.join("zero.txt"), b"foreign").unwrap();
@@ -139,9 +141,11 @@ fn real_manifest_preserves_unicode_hidden_and_empty_entries_and_held_root() {
     assert_eq!(name, "hello 🦀.txt");
     assert_eq!(size, 13);
     assert_eq!(bytes, b"unicode bytes");
-    assert!(source_plan
-        .open_file(file_id(manifest, &["empty"]))
-        .is_err());
+    assert!(
+        source_plan
+            .open_file(file_id(manifest, &["empty"]))
+            .is_err()
+    );
 }
 
 #[test]
@@ -191,11 +195,13 @@ fn genuine_eof_children_mint_one_independent_group_and_never_trust_wire_names() 
             & 0o077,
         0
     );
-    assert!(group
-        .manifest()
-        .entries
-        .iter()
-        .any(|entry| entry.components == ["zero"] && entry.size == 0));
+    assert!(
+        group
+            .manifest()
+            .entries
+            .iter()
+            .any(|entry| entry.components == ["zero"] && entry.size == 0)
+    );
     let reader = group.clone();
     assert_eq!(reader.read_at(data_id, 0, 2).unwrap(), vec![7; 2]);
     group.revoke().unwrap();
@@ -230,9 +236,11 @@ fn seventy_genuine_sequential_eof_imports_do_not_fill_receiver_receipt_capacity(
         source.read_to_end(&mut bytes).unwrap();
         let genuine = receive(&scratch, &mut receiver, entry.id, &bytes);
         builder.import(entry.id, genuine).unwrap();
-        assert!(receiver
-            .committed_file(&format!("actual-eof-{}", entry.id))
-            .is_none());
+        assert!(
+            receiver
+                .committed_file(&format!("actual-eof-{}", entry.id))
+                .is_none()
+        );
     }
     let group = builder.finish().unwrap();
     drop(receiver);
@@ -319,9 +327,11 @@ fn permission_retirement_cancels_source_and_unpublished_group_but_not_other_file
     active.store(false, Ordering::Release);
     assert!(source.open_file(manifest.entries[1].id).is_err());
     let genuine = receive(&scratch, &mut receiver, manifest.entries[1].id, b"b");
-    assert!(builder
-        .import(manifest.entries[1].id, genuine.clone())
-        .is_err());
+    assert!(
+        builder
+            .import(manifest.entries[1].id, genuine.clone())
+            .is_err()
+    );
     assert!(!genuine.is_active());
     builder.abort().unwrap();
     assert!(!scratch.path.join("cancelled").exists());
@@ -383,12 +393,14 @@ fn source_symlinks_anchor_symlinks_and_changed_descendants_are_rejected() {
     .unwrap();
     assert!(FolderDownloadPlan::prepare(&scratch.path, Path::new("source"), allow()).is_err());
     symlink(&scratch.path, scratch.path.join("anchor-link")).unwrap();
-    assert!(FolderDownloadPlan::prepare(
-        &scratch.path.join("anchor-link"),
-        Path::new("source"),
-        allow()
-    )
-    .is_err());
+    assert!(
+        FolderDownloadPlan::prepare(
+            &scratch.path.join("anchor-link"),
+            Path::new("source"),
+            allow()
+        )
+        .is_err()
+    );
     assert!(FolderDownloadPlan::prepare(&scratch.path, Path::new("../source"), allow()).is_err());
     assert!(
         FolderDownloadPlan::prepare(&scratch.path, Path::new("source"), Arc::new(|| false))
@@ -747,13 +759,15 @@ fn existing_spool_symlink_and_nonprivate_storage_are_refused_without_touching_ta
         fs::Permissions::from_mode(0o755),
     )
     .unwrap();
-    assert!(ReceivedFolderBuilder::create(
-        &scratch.path.join("public-cache"),
-        "spool",
-        manifest,
-        allow()
-    )
-    .is_err());
+    assert!(
+        ReceivedFolderBuilder::create(
+            &scratch.path.join("public-cache"),
+            "spool",
+            manifest,
+            allow()
+        )
+        .is_err()
+    );
     assert!(!scratch.path.join("public-cache/spool").exists());
 }
 
@@ -968,12 +982,14 @@ fn ambiguous_private_tree_retains_and_reports_foreign_symlink_instead_of_deletin
     let staging = export_staging(&parent);
     symlink(scratch.path.join("unrelated"), staging.join("foreign")).unwrap();
     assert!(export.abort().is_err());
-    assert!(staging
-        .join("foreign")
-        .symlink_metadata()
-        .unwrap()
-        .file_type()
-        .is_symlink());
+    assert!(
+        staging
+            .join("foreign")
+            .symlink_metadata()
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
     assert_eq!(fs::read(scratch.path.join("unrelated")).unwrap(), b"keep");
 }
 

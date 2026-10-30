@@ -23,8 +23,8 @@ use lumina_core::control::ControlMessage;
 use lumina_core::error::LuminaError;
 use lumina_crypto::{Decryptor, Encryptor, LABEL_VIDEO_S2C};
 use lumina_transport::{
-    client_handshake, server_handshake, session_intent, QuicClient, QuicConfig, QuicServer,
-    VideoPacket,
+    QuicClient, QuicConfig, QuicServer, VideoPacket, client_handshake, server_handshake,
+    session_intent,
 };
 
 /// The shared credential both endpoints know (e.g. device access code). Because
@@ -151,7 +151,10 @@ async fn negotiated_datagrams_preserve_pinned_e2ee_and_allow_control_during_medi
         "a second datagram reader must fail before waiting for another stream"
     );
     drop(video);
-    assert!(connection.accept_video_stream().await.is_err(), "replacing media requires a fresh connection so old datagrams cannot enter the new sequence");
+    assert!(
+        connection.accept_video_stream().await.is_err(),
+        "replacing media requires a fresh connection so old datagrams cannot enter the new sequence"
+    );
     control
         .send_message(&ControlMessage::chat("media authenticated", false))
         .await
@@ -195,10 +198,12 @@ async fn default_host_does_not_activate_experimental_datagrams() {
     let ack = control.recv_message().await.unwrap();
     let payload: lumina_core::control::SessionOpenAckPayload =
         serde_json::from_slice(&ack.payload).unwrap();
-    assert!(!payload
-        .features
-        .iter()
-        .any(|f| f == lumina_core::control::SESSION_FEATURE_VIDEO_DATAGRAMS));
+    assert!(
+        !payload
+            .features
+            .iter()
+            .any(|f| f == lumina_core::control::SESSION_FEATURE_VIDEO_DATAGRAMS)
+    );
     control
         .send_message(&ControlMessage::chat("negotiated default media", false))
         .await
@@ -209,8 +214,8 @@ async fn default_host_does_not_activate_experimental_datagrams() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn negotiated_video_waits_for_receipts_without_parking_control() {
     use std::sync::{
-        atomic::{AtomicUsize, Ordering},
         Arc,
+        atomic::{AtomicUsize, Ordering},
     };
     use std::time::Duration;
     install_ring_provider();

@@ -2,7 +2,7 @@
 //! and encrypted control intent on private OS QUIC loopback sockets.
 //! No media, physical desktop, or GUI reconnect claim is made by these tests.
 
-use super::{NativeViewerSession, ENGINE};
+use super::{ENGINE, NativeViewerSession};
 use crate::engine::lock_engine_tests;
 use lumina_core::control::ControlMessage;
 use lumina_transport::quic::{QuicConfig, QuicConnection, QuicServer};
@@ -27,7 +27,7 @@ async fn bound_host_handshake(
 }
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 const DEADLINE: Duration = Duration::from_secs(3);

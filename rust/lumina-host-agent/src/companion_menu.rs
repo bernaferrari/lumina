@@ -274,10 +274,10 @@ fn evaluate_guards(data: &mut Map<String, Value>) {
         return;
     };
     for line in output.lines() {
-        if let Some((n, value)) = line.split_once(':') {
-            if let Some((id, result)) = n.parse::<usize>().ok().and_then(|n| checks.get(n)) {
-                data[id][*result] = Value::Bool(value == "1");
-            }
+        if let Some((n, value)) = line.split_once(':')
+            && let Some((id, result)) = n.parse::<usize>().ok().and_then(|n| checks.get(n))
+        {
+            data[id][*result] = Value::Bool(value == "1");
         }
     }
 }
@@ -903,10 +903,10 @@ mod tests {
         expand_target_links(&mut data);
         let menu = catalog(&data);
         assert!(menu.iter().any(|row| row.label == "Appearance"));
-        assert!(menu
-            .iter()
-            .any(|row| row.label == "Theme"
-                && row.parent_id == Some("omarchy:setup.appearance".into())));
+        assert!(
+            menu.iter().any(|row| row.label == "Theme"
+                && row.parent_id == Some("omarchy:setup.appearance".into()))
+        );
         assert!(!menu.iter().any(|row| row.label == "Bad"));
     }
 

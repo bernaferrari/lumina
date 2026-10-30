@@ -1,16 +1,16 @@
 //! Session lifecycle handlers: create, fetch, and history.
 
-use axum::extract::{Path, Query, State};
-use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
-use axum::response::IntoResponse;
 use axum::Json;
-use serde_json::{json, Value};
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::IntoResponse;
+use serde_json::{Value, json};
 
 use crate::state::{
-    AppState, CloseSessionRequest, HistoryQuery, NotesUpdateRequest, SessionCredentials,
+    AppState, CloseSessionRequest, HistoryQuery, MAX_PENDING_TRANSFERS, NotesUpdateRequest,
+    PENDING_TRANSFER_TTL_SEC, RATE_MAX_DEFAULT, SESSION_HISTORY_DEFAULT_LIMIT, SessionCredentials,
     SessionRole, TransferActionRequest, TransferIncomingQuery, TransferRequest,
-    TransferSessionRequest, MAX_PENDING_TRANSFERS, PENDING_TRANSFER_TTL_SEC, RATE_MAX_DEFAULT,
-    SESSION_HISTORY_DEFAULT_LIMIT,
+    TransferSessionRequest,
 };
 use crate::store::TransferRecord;
 use crate::util::{
@@ -20,7 +20,7 @@ use crate::util::{
 };
 
 use super::{
-    check_session_role, db, record_auth_failure, refuse_exhausted_auth, try_or_respond, PeerAddr,
+    PeerAddr, check_session_role, db, record_auth_failure, refuse_exhausted_auth, try_or_respond,
 };
 
 /// The password-only legacy mint is retired. Password-based viewers must use

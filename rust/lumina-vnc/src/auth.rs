@@ -1,5 +1,5 @@
-use des::cipher::{Block, BlockCipherEncrypt, KeyInit};
 use des::Des;
+use des::cipher::{Block, BlockCipherEncrypt, KeyInit};
 
 pub fn encrypt_challenge(password: &str, challenge: &[u8]) -> lumina_core::error::Result<[u8; 16]> {
     if challenge.len() != 16 {

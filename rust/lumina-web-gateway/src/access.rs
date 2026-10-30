@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
-use anyhow::{bail, Context as _};
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use anyhow::{Context as _, bail};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 
 pub(crate) const ACCESS_TOKEN_ENV: &str = "LUMINA_GATEWAY_ACCESS_TOKEN";
 /// 256 bits of CSPRNG output, URL-safe base64 without padding (43 chars).
@@ -155,7 +155,7 @@ fn read_token_file(path: &Path) -> anyhow::Result<Option<String>> {
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
         Err(error) => {
             return Err(error)
-                .with_context(|| format!("Can't read access token file {}", path.display()))
+                .with_context(|| format!("Can't read access token file {}", path.display()));
         }
     };
     if !before.is_file() {
@@ -309,10 +309,10 @@ impl HandshakePolicy {
         if !self.host_allowed(host) {
             return Err("host not allowed");
         }
-        if let Some(origin) = origin {
-            if !self.origin_allowed(origin) {
-                return Err("origin not allowed");
-            }
+        if let Some(origin) = origin
+            && !self.origin_allowed(origin)
+        {
+            return Err("origin not allowed");
         }
         Ok(())
     }
@@ -324,10 +324,10 @@ impl HandshakePolicy {
         if host == "localhost" {
             return true;
         }
-        if let Ok(ip) = host.parse::<IpAddr>() {
-            if ip.is_loopback() || ip == self.bind_ip || self.bind_ip.is_unspecified() {
-                return true;
-            }
+        if let Ok(ip) = host.parse::<IpAddr>()
+            && (ip.is_loopback() || ip == self.bind_ip || self.bind_ip.is_unspecified())
+        {
+            return true;
         }
         self.allowed_hosts.iter().any(|(allowed, allowed_port)| {
             *allowed == host && allowed_port.is_none_or(|expected| Some(expected) == port)
@@ -515,9 +515,11 @@ mod tests {
         for token in &tokens {
             assert_eq!(token.len(), 43, "256 bits as unpadded base64");
             assert!(URL_SAFE_NO_PAD.decode(token).unwrap().len() * 8 >= 128);
-            assert!(token
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')));
+            assert!(
+                token
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+            );
         }
     }
 
@@ -541,10 +543,12 @@ mod tests {
         assert_eq!(resolved.token, "env-token-0123456789");
         assert_eq!(resolved.source, TokenSource::Environment);
         assert!(resolved.warnings.iter().any(|w| w == ARGV_TOKEN_WARNING));
-        assert!(resolved
-            .warnings
-            .iter()
-            .any(|w| w.contains("takes priority")));
+        assert!(
+            resolved
+                .warnings
+                .iter()
+                .any(|w| w.contains("takes priority"))
+        );
     }
 
     #[test]
@@ -557,11 +561,13 @@ mod tests {
         assert_eq!(resolved.token, "argv-token-0123456789");
         assert_eq!(resolved.source, TokenSource::CommandLine);
         assert_eq!(resolved.warnings, [ARGV_TOKEN_WARNING]);
-        assert!(resolve_access_token(TokenInputs {
-            argv: Some(" "),
-            ..Default::default()
-        })
-        .is_err());
+        assert!(
+            resolve_access_token(TokenInputs {
+                argv: Some(" "),
+                ..Default::default()
+            })
+            .is_err()
+        );
     }
 
     #[test]
@@ -584,7 +590,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn token_file_is_trimmed_and_must_be_private_regular_and_non_empty() {
-        use std::os::unix::fs::{symlink, PermissionsExt};
+        use std::os::unix::fs::{PermissionsExt, symlink};
         let directory = temp_dir();
         let path = directory.join("token");
         write_private(&path, "  file-token-0123456789\n", 0o600);
@@ -609,25 +615,31 @@ mod tests {
         }
 
         write_private(&path, " \n\t", 0o600);
-        assert!(resolve_access_token(TokenInputs {
-            file: Some(&path),
-            ..Default::default()
-        })
-        .is_err());
+        assert!(
+            resolve_access_token(TokenInputs {
+                file: Some(&path),
+                ..Default::default()
+            })
+            .is_err()
+        );
 
         write_private(&path, "file-token-0123456789", 0o600);
         let link = directory.join("link");
         symlink(&path, &link).unwrap();
-        assert!(resolve_access_token(TokenInputs {
-            file: Some(&link),
-            ..Default::default()
-        })
-        .is_err());
-        assert!(resolve_access_token(TokenInputs {
-            file: Some(&directory),
-            ..Default::default()
-        })
-        .is_err());
+        assert!(
+            resolve_access_token(TokenInputs {
+                file: Some(&link),
+                ..Default::default()
+            })
+            .is_err()
+        );
+        assert!(
+            resolve_access_token(TokenInputs {
+                file: Some(&directory),
+                ..Default::default()
+            })
+            .is_err()
+        );
         std::fs::remove_dir_all(directory).unwrap();
     }
 
@@ -800,20 +812,24 @@ mod tests {
         ] {
             assert!(viewer_origin(invalid).is_err(), "{invalid}");
         }
-        assert!(HandshakePolicy::new(
-            "127.0.0.1:8090".parse().unwrap(),
-            &["bad/host".into()],
-            &[],
-            "http://127.0.0.1:8080/"
-        )
-        .is_err());
-        assert!(HandshakePolicy::new(
-            "127.0.0.1:8090".parse().unwrap(),
-            &[],
-            &["not an origin".into()],
-            "http://127.0.0.1:8080/"
-        )
-        .is_err());
+        assert!(
+            HandshakePolicy::new(
+                "127.0.0.1:8090".parse().unwrap(),
+                &["bad/host".into()],
+                &[],
+                "http://127.0.0.1:8080/"
+            )
+            .is_err()
+        );
+        assert!(
+            HandshakePolicy::new(
+                "127.0.0.1:8090".parse().unwrap(),
+                &[],
+                &["not an origin".into()],
+                "http://127.0.0.1:8080/"
+            )
+            .is_err()
+        );
     }
 
     #[test]

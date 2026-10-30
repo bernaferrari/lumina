@@ -15,7 +15,7 @@ use lumina_core::error::LuminaError;
 use lumina_core::error::Result;
 use lumina_transport::file_transfers::FileTransferSender;
 use lumina_transport::quic::{
-    ControlStream, DemotedSendQueue, QuicConnection, SharedControlSender, DEMOTED_QUEUE_CAPACITY,
+    ControlStream, DEMOTED_QUEUE_CAPACITY, DemotedSendQueue, QuicConnection, SharedControlSender,
 };
 use lumina_transport::webrtc::WebRtcConnection;
 use parking_lot::Mutex;

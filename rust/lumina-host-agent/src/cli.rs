@@ -482,7 +482,7 @@ fn display_host_name(name: &str) -> String {
 
 #[cfg(test)]
 mod upload_limit_tests {
-    use super::{parse_byte_size, Args};
+    use super::{Args, parse_byte_size};
     use clap::Parser;
     use lumina_core::file_transfer::{
         DEFAULT_MAX_UPLOAD_FILE_BYTES, DEFAULT_MAX_UPLOAD_SESSION_BYTES,

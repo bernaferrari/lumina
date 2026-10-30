@@ -1,9 +1,9 @@
 use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
-use std::sync::mpsc::{sync_channel, TrySendError};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::mpsc::{TrySendError, sync_channel};
 use std::thread;
 use std::time::Instant;
 
@@ -14,7 +14,7 @@ use lumina_core::control::{
     MSG_STREAM_CONFIG, MSG_SWITCH_SIDES, MSG_VIEWER_VIDEO,
 };
 use lumina_core::protocol::VideoPacket;
-use lumina_crypto::{encrypt_video_packet, Encryptor, LABEL_VIDEO_S2C};
+use lumina_crypto::{Encryptor, LABEL_VIDEO_S2C, encrypt_video_packet};
 use lumina_transport::quic::{ControlStream, QuicConfig, QuicServer, VideoStream};
 use lumina_transport::tls;
 use parking_lot::Mutex;
@@ -115,25 +115,30 @@ fn ensure_host_input_drain_thread() {
         return;
     }
     let queue = Arc::clone(&HOST_INPUT_QUEUE);
-    thread::spawn(move || loop {
-        let event = queue.pop();
-        let dropped = queue.take_dropped();
-        if dropped > 0 {
-            tracing::warn!(
-                "host input callback lagged; dropped {dropped} oldest event(s) at capacity {}",
-                HOST_INPUT_QUEUE_CAPACITY
-            );
-        }
-        let callback = HOST_INPUT_CALLBACK.lock().clone();
-        if let Some(callback) = callback.filter(|_| event.authority.is_current()) {
-            callback.on_input_json(
-                event.json,
-                Arc::new(NativeHostInputAdmission {
-                    authority: event.authority,
-                }),
-            );
-        } else {
-            tracing::debug!("host input dropped (no injector registered)");
+    thread::spawn(move || {
+        loop {
+            let event = queue.pop();
+            let dropped = queue.take_dropped();
+            if dropped > 0 {
+                tracing::warn!(
+                    "host input callback lagged; dropped {dropped} oldest event(s) at capacity {}",
+                    HOST_INPUT_QUEUE_CAPACITY
+                );
+            }
+            let callback = HOST_INPUT_CALLBACK.lock().clone();
+            match callback.filter(|_| event.authority.is_current()) {
+                Some(callback) => {
+                    callback.on_input_json(
+                        event.json,
+                        Arc::new(NativeHostInputAdmission {
+                            authority: event.authority,
+                        }),
+                    );
+                }
+                _ => {
+                    tracing::debug!("host input dropped (no injector registered)");
+                }
+            }
         }
     });
 }
@@ -142,8 +147,8 @@ mod input_admission;
 mod media;
 pub(crate) mod private_paths;
 pub use input_admission::NativeHostInputAdmission;
-pub use media::configure_host_video;
 use media::HostVideoReady;
+pub use media::configure_host_video;
 #[cfg(feature = "webrtc")]
 pub(crate) use media::{host_apply_granted_stream_config, host_video_readiness};
 mod grants;
@@ -151,9 +156,9 @@ mod grants;
 pub(crate) use grants::host_identity;
 #[cfg(any(test, feature = "webrtc"))]
 pub(crate) use grants::resolve_host_grant;
+pub(crate) use grants::{HostGrantSnapshot, host_grant_is_current};
+use grants::{HostLifetime, current_host_grant, revoke_grant_locked};
 pub use grants::{create_host_invitation, host_relay_authorization, revoke_host_invitation};
-use grants::{current_host_grant, revoke_grant_locked, HostLifetime};
-pub(crate) use grants::{host_grant_is_current, HostGrantSnapshot};
 
 const PACKET_QUEUE_DEPTH: usize = 4;
 
@@ -616,8 +621,8 @@ async fn run_host_control_loop_inner(
                     .await?;
             }
             MSG_CLIPBOARD => {
-                if let Ok(text) = message.clipboard_text() {
-                    if !text.is_empty() {
+                if let Ok(text) = message.clipboard_text()
+                    && !text.is_empty() {
                         tracing::info!("host clipboard from viewer ({} chars)", text.len());
                         host_forward_granted_control(
                             serde_json::json!({ "type": "clipboard", "text": text }).to_string(),
@@ -627,7 +632,6 @@ async fn run_host_control_loop_inner(
                             session_lifetime,
                         );
                     }
-                }
             }
             MSG_SELECT_DISPLAY => match message.parse_select_display_index() {
                 Ok(index) => {

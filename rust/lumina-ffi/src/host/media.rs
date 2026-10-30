@@ -59,8 +59,8 @@ pub fn configure_host_video(
 
 /// Immutable descriptor published only after the application's encoder starts.
 #[cfg(feature = "webrtc")]
-pub(crate) fn host_video_readiness(
-) -> Result<(VideoCodec, lumina_core::control::StreamConfigPayload), LuminaFfiError> {
+pub(crate) fn host_video_readiness()
+-> Result<(VideoCodec, lumina_core::control::StreamConfigPayload), LuminaFfiError> {
     let state = HOST.lock();
     if !state.running.load(Ordering::SeqCst) {
         return Err(LuminaFfiError::NotInitialized);

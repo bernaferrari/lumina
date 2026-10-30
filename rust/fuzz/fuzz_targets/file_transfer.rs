@@ -99,9 +99,11 @@ fn check_resolution(requested: &str) {
             resolved.starts_with(&*HOME),
             "{requested:?} escaped to {resolved:?}"
         );
-        assert!(!resolved
-            .components()
-            .any(|component| matches!(component, Component::ParentDir)));
+        assert!(
+            !resolved
+                .components()
+                .any(|component| matches!(component, Component::ParentDir))
+        );
         assert!(validate_remote_file_path(&resolved, &HOME).is_ok());
     }
 }

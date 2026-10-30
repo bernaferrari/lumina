@@ -418,10 +418,10 @@ fn desktop_entries() -> Vec<DesktopEntry> {
     static ENTRIES: OnceLock<Mutex<CachedEntries>> = OnceLock::new();
     let cache = ENTRIES.get_or_init(|| Mutex::new(None));
     let mut cached = cache.lock();
-    if let Some((created, entries)) = cached.as_ref() {
-        if created.elapsed() < CACHE_TTL {
-            return entries.clone();
-        }
+    if let Some((created, entries)) = cached.as_ref()
+        && created.elapsed() < CACHE_TTL
+    {
+        return entries.clone();
     }
     let entries = {
         let mut roots = Vec::new();
@@ -741,8 +741,8 @@ fn icon_from_bytes(bytes: &[u8], variant: AssetVariant, kind: &str) -> Option<Co
     // Icons are encoded once per cached source revision, then sent repeatedly.
     // Spend compression work here instead of carrying fast-PNG overhead in
     // every catalog reply. Dimensions, transparency and pixels stay identical.
-    use image::codecs::png::{CompressionType, FilterType, PngEncoder};
     use image::ImageEncoder;
+    use image::codecs::png::{CompressionType, FilterType, PngEncoder};
     PngEncoder::new_with_quality(&mut png, CompressionType::Best, FilterType::Adaptive)
         .write_image(
             thumbnail.as_raw(),
@@ -899,10 +899,10 @@ fn find_icon(
             return None;
         }
         // Do not follow directory symlinks into cycles or outside icon roots.
-        if entry.file_type().ok().is_some_and(|kind| kind.is_dir()) {
-            if let Some(found) = find_icon(&entry.path(), candidates, depth + 1, visited) {
-                return Some(found);
-            }
+        if entry.file_type().ok().is_some_and(|kind| kind.is_dir())
+            && let Some(found) = find_icon(&entry.path(), candidates, depth + 1, visited)
+        {
+            return Some(found);
         }
     }
     None

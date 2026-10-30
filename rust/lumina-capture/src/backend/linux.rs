@@ -12,8 +12,8 @@ use xcap::Monitor;
 use crate::frame::{CapturedFrame, PixelFormat};
 use crate::pipeline::CaptureConfig;
 
-use super::linux_session::{self, LinuxSession};
 use super::CaptureBackend;
+use super::linux_session::{self, LinuxSession};
 
 /// Detect Wayland conservatively so a custom socket never permits X11 fallback.
 pub(crate) fn session_from_env() -> LinuxSession {

@@ -1,18 +1,18 @@
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 use std::time::Duration;
 #[cfg(not(target_os = "linux"))]
 use std::time::Instant;
 
+#[cfg(not(target_os = "linux"))]
+use cpal::SampleFormat;
 #[cfg(target_os = "windows")]
 use cpal::traits::HostTrait;
 #[cfg(not(target_os = "linux"))]
 use cpal::traits::{DeviceTrait, StreamTrait};
 #[cfg(not(target_os = "linux"))]
-use cpal::SampleFormat;
-#[cfg(not(target_os = "linux"))]
-use lumina_capture::audio::pcm::{resample_to_stereo_48k, TARGET_CHANNELS, TARGET_SAMPLE_RATE};
+use lumina_capture::audio::pcm::{TARGET_CHANNELS, TARGET_SAMPLE_RATE, resample_to_stereo_48k};
 #[cfg(not(target_os = "linux"))]
 use lumina_encode::AudioEncoder;
 use lumina_encode::EncodedAudioFrame;
@@ -252,7 +252,7 @@ fn append_samples_f32(data: &[f32], channels: u8, out: &mut Vec<i16>) {
 
 #[cfg(test)]
 mod tests {
-    use lumina_capture::audio::pcm::{resample_to_stereo_48k, TARGET_SAMPLE_RATE};
+    use lumina_capture::audio::pcm::{TARGET_SAMPLE_RATE, resample_to_stereo_48k};
     #[test]
     fn resample_to_stereo_48k_duplicates_mono() {
         let mono = vec![100i16, -100, 200];

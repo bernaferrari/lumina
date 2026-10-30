@@ -77,19 +77,21 @@ mod tests {
         let mut failures = 0;
         let mut opens = 0;
         for _ in 0..5 {
-            assert!(capture_with_recovery(
-                &mut connected,
-                &mut failures,
-                5,
-                |connected| connected
-                    .then_some("fresh pixels")
-                    .ok_or("dead connection".into()),
-                || {
-                    opens += 1;
-                    Ok(true)
-                },
-            )
-            .is_err());
+            assert!(
+                capture_with_recovery(
+                    &mut connected,
+                    &mut failures,
+                    5,
+                    |connected| connected
+                        .then_some("fresh pixels")
+                        .ok_or("dead connection".into()),
+                    || {
+                        opens += 1;
+                        Ok(true)
+                    },
+                )
+                .is_err()
+            );
         }
         assert_eq!(
             opens, 1,

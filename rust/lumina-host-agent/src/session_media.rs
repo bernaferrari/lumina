@@ -3,8 +3,9 @@
 pub(crate) mod companion_lease;
 
 use lumina_core::companion::{
-    CompanionActionKind, CompanionActionOutcome, CompanionLeaseCommand, CompanionLimitError,
-    CompanionRequest, CompanionResponse, COMPANION_MAX_REQUEST_BYTES, COMPANION_MAX_TEXT_BYTES,
+    COMPANION_MAX_REQUEST_BYTES, COMPANION_MAX_TEXT_BYTES, CompanionActionKind,
+    CompanionActionOutcome, CompanionLeaseCommand, CompanionLimitError, CompanionRequest,
+    CompanionResponse,
 };
 use lumina_core::control::ControlMessage;
 use tokio::sync::watch;
@@ -113,10 +114,8 @@ pub(crate) async fn handle_companion(
     // session was subscribed; an unsubscribed retry must not receive bodies.
     // (The transform is idempotent; the fresh-dispatch copy inside
     // `dispatch_companion` also gates what gets cached.)
-    if !*notification_content {
-        if let Some(snapshot) = response.snapshot.as_mut() {
-            crate::companion::strip_notification_content(snapshot);
-        }
+    if !*notification_content && let Some(snapshot) = response.snapshot.as_mut() {
+        crate::companion::strip_notification_content(snapshot);
     }
     // Project only the outgoing copy, after canonical replay recording. A retry
     // may acknowledge a different catalog, so cached mutations must stay complete.
@@ -149,12 +148,11 @@ fn malformed_request_response(payload: &[u8], error: &serde_json::Error) -> Comp
 }
 
 fn project_catalog_for_reply(response: &mut CompanionResponse, known_revision: Option<&str>) {
-    if let Some(snapshot) = response.snapshot.as_mut() {
-        if snapshot.catalog_revision.is_some() {
-            if let Err(error) = snapshot.project_catalog(known_revision) {
-                tracing::warn!(%error, "catalog projection failed; sending complete desktop details");
-            }
-        }
+    if let Some(snapshot) = response.snapshot.as_mut()
+        && snapshot.catalog_revision.is_some()
+        && let Err(error) = snapshot.project_catalog(known_revision)
+    {
+        tracing::warn!(%error, "catalog projection failed; sending complete desktop details");
     }
 }
 
@@ -198,7 +196,7 @@ async fn dispatch_companion(
         match replay_cache.lookup(session_id, &request, crate::now_millis()) {
             ReplayDecision::Execute => {}
             ReplayDecision::Replay(response) | ReplayDecision::Reject(response) => {
-                return Some(response)
+                return Some(response);
             }
         }
     }
@@ -224,7 +222,7 @@ async fn dispatch_companion(
                 return Some(CompanionResponse::rejected(
                     request.request_id,
                     "video target must be true or false",
-                ))
+                ));
             }
         };
         if enabled && !permissions.view {
@@ -386,8 +384,8 @@ impl Drop for SessionGuard {
 mod tests {
     use super::*;
     use lumina_core::companion::{
-        CompanionAction, CompanionLeaseCommand, CompanionRequest, COMPANION_LEASE_ACQUIRE_ACTION,
-        COMPANION_LEASE_RELEASE_ACTION,
+        COMPANION_LEASE_ACQUIRE_ACTION, COMPANION_LEASE_RELEASE_ACTION, CompanionAction,
+        CompanionLeaseCommand, CompanionRequest,
     };
 
     #[tokio::test]
@@ -624,10 +622,12 @@ mod tests {
             .expect("malformed requests must be answered");
             assert_eq!(response.request_id, expected_id);
             assert_eq!(response.outcome, Some(CompanionActionOutcome::Rejected));
-            assert!(response
-                .error
-                .as_deref()
-                .is_some_and(|error| error.starts_with("malformed companion request")));
+            assert!(
+                response
+                    .error
+                    .as_deref()
+                    .is_some_and(|error| error.starts_with("malformed companion request"))
+            );
             assert!(response.snapshot.is_none());
         }
     }
@@ -1068,9 +1068,11 @@ mod tests {
                     .is_none_or(|body| body.as_str() == Some("")),
                 "bodies must be emptied (or omitted) on the wire: {notification}"
             );
-            assert!(notification["app"]
-                .as_str()
-                .is_some_and(|app| !app.is_empty()));
+            assert!(
+                notification["app"]
+                    .as_str()
+                    .is_some_and(|app| !app.is_empty())
+            );
         }
         assert!(
             parsed["snapshot"]["notifications_available"] == serde_json::json!(true),

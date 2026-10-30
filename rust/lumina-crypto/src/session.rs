@@ -5,7 +5,7 @@
 //! observer, so it provided no end-to-end confidentiality. Session keys now
 //! come from the authenticated ECDHE handshake (see [`crate::handshake`]).
 
-use ring::digest::{digest, SHA256};
+use ring::digest::{SHA256, digest};
 
 use crate::{Decryptor, Encryptor};
 use lumina_core::error::{LuminaError, Result};

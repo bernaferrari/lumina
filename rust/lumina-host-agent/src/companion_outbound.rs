@@ -2,14 +2,14 @@
 //! One session-owned worker admits complete replies to the existing ordered
 //! control writer; a bounded waiting queue makes sustained backpressure fail.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use lumina_core::companion::CompanionResponse;
 use lumina_core::control::{ControlMessage, MAX_CONTROL_PAYLOAD_BYTES, MSG_COMPANION_RESPONSE};
 use lumina_core::error::{LuminaError, Result};
 use lumina_core::remote_cursor::RemoteCursorUpdate;
-use tokio::sync::{mpsc, watch, OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch};
 use tokio::task::JoinSet;
 
 // Retain at most five companion replies total, including any active record.
@@ -83,11 +83,10 @@ impl CompanionOutbound {
                 let mut cursor_state = None;
                 let (message, _slot) = match reply {
                     Reply::Companion(mut response, slot) => {
-                        if !consent.load(Ordering::Acquire) {
-                            if let Some(snapshot) = response.snapshot.as_mut() {
+                        if !consent.load(Ordering::Acquire)
+                            && let Some(snapshot) = response.snapshot.as_mut() {
                                 crate::companion::strip_notification_content(snapshot);
                             }
-                        }
                         let payload = serde_json::to_vec(&response)
                             .map_err(|error| LuminaError::Transport(error.to_string()))?;
                         (ControlMessage { kind: MSG_COMPANION_RESPONSE, payload }, Some(slot))

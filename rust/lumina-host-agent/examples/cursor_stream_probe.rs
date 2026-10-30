@@ -1,8 +1,9 @@
 //! Bounded authenticated cursor metadata probe; never injects input or saves pixels.
 use clap::Parser;
 use lumina_transport::{
+    HostPin,
     quic::{QuicClient, QuicConfig},
-    tls, HostPin,
+    tls,
 };
 use std::{path::PathBuf, time::Duration};
 #[derive(Parser)]

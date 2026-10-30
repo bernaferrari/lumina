@@ -2,7 +2,7 @@ use super::*;
 use lumina_core::capabilities::VideoCodec;
 use lumina_core::control::{ControlMessage, MSG_REQUEST_KEYFRAME};
 use lumina_core::protocol::VideoPacket;
-use lumina_transport::latest::{EncodedQueue, ENCODED_QUEUE_CAPACITY};
+use lumina_transport::latest::{ENCODED_QUEUE_CAPACITY, EncodedQueue};
 use lumina_transport::quic::{QuicClient, QuicConfig, QuicServer};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -285,10 +285,11 @@ fn malformed_keyframe_and_retired_decoder_cannot_refill_admission() {
     assert!(decode_picture(&peer, queue.epoch(), malformed, &mut decoder).is_none());
     peer.request(queue.epoch());
     assert_eq!(peer.recovery.last_submission(), Some(submitted));
-    assert!(peer
-        .received
-        .recv_timeout(Duration::from_millis(100))
-        .is_err());
+    assert!(
+        peer.received
+            .recv_timeout(Duration::from_millis(100))
+            .is_err()
+    );
     // Retire this exact transport while its already-admitted decoder can still
     // produce a genuine backend picture. The new writer is not published.
     ENGINE
@@ -300,10 +301,11 @@ fn malformed_keyframe_and_retired_decoder_cannot_refill_admission() {
     queue.invalidate();
     peer.request(queue.epoch());
     assert_eq!(peer.recovery.last_submission(), Some(submitted));
-    assert!(peer
-        .received
-        .recv_timeout(Duration::from_millis(100))
-        .is_err());
+    assert!(
+        peer.received
+            .recv_timeout(Duration::from_millis(100))
+            .is_err()
+    );
 }
 
 #[test]
@@ -443,19 +445,21 @@ fn ongoing_native_decode_retries_an_unfulfilled_known_break_after_500ms() {
     malformed.payload = vec![0];
     assert!(queue.push(malformed, true));
     let (mut packet, _, epoch) = queue.wait_take().unwrap();
-    assert!(decode_owned_video_packet(
-        DecodePacketContext {
-            epoch,
-            transport_latency_ms: None,
-        },
-        &mut packet,
-        &mut decoder,
-        &callback,
-        None,
-        &mut state,
-        &peer.recovery
-    )
-    .is_none());
+    assert!(
+        decode_owned_video_packet(
+            DecodePacketContext {
+                epoch,
+                transport_latency_ms: None,
+            },
+            &mut packet,
+            &mut decoder,
+            &callback,
+            None,
+            &mut state,
+            &peer.recovery
+        )
+        .is_none()
+    );
     // Admission of the malformed advertised keyframe opened the queue. A later
     // small delta reaches the actual native decode path without a new overflow.
     assert!(queue.push(packets[7].clone(), false));
@@ -492,10 +496,11 @@ fn stale_broken_epoch_cannot_reopen_an_already_validated_chain() {
     for _ in 0..256 {
         peer.request(2);
     }
-    assert!(peer
-        .received
-        .recv_timeout(Duration::from_millis(100))
-        .is_err());
+    assert!(
+        peer.received
+            .recv_timeout(Duration::from_millis(100))
+            .is_err()
+    );
 }
 
 #[test]
@@ -520,10 +525,11 @@ fn pending_send_coalesces_only_the_latest_new_broken_chain() {
     drop(held);
     peer.observe_request(Instant::now() + Duration::from_millis(150));
     peer.observe_request(Instant::now() + Duration::from_millis(150));
-    assert!(peer
-        .received
-        .recv_timeout(Duration::from_millis(100))
-        .is_err());
+    assert!(
+        peer.received
+            .recv_timeout(Duration::from_millis(100))
+            .is_err()
+    );
 }
 
 #[test]
@@ -547,10 +553,11 @@ fn decoder_replacement_retires_buffered_proof_and_old_health() {
     peer.recovery.decoded(&old_picture);
     peer.request(3);
     assert_eq!(peer.recovery.last_submission(), Some(submitted));
-    assert!(peer
-        .received
-        .recv_timeout(Duration::from_millis(100))
-        .is_err());
+    assert!(
+        peer.received
+            .recv_timeout(Duration::from_millis(100))
+            .is_err()
+    );
     decode_picture(&peer, 3, packets[12].clone(), &mut replacement)
         .expect("actual new-backend picture");
     peer.request(4);
@@ -562,10 +569,11 @@ fn decoder_replacement_retires_buffered_proof_and_old_health() {
         .synchronize_decoder(final_decoder.reference_identity());
     peer.request(3);
     // Request4 is still unfulfilled; no decoder reset bypasses its500ms bound.
-    assert!(peer
-        .received
-        .recv_timeout(Duration::from_millis(100))
-        .is_err());
+    assert!(
+        peer.received
+            .recv_timeout(Duration::from_millis(100))
+            .is_err()
+    );
 }
 
 #[test]
@@ -586,10 +594,11 @@ fn reset_health_allows_same_epoch_break_but_duplicate_pts_cannot_fulfill_it() {
     decode_picture(&peer, 2, packets[6].clone(), &mut decoder).unwrap();
     peer.request(3);
     assert_eq!(peer.recovery.last_submission(), Some(submitted));
-    assert!(peer
-        .received
-        .recv_timeout(Duration::from_millis(100))
-        .is_err());
+    assert!(
+        peer.received
+            .recv_timeout(Duration::from_millis(100))
+            .is_err()
+    );
     decode_picture(&peer, 2, packets[12].clone(), &mut decoder).unwrap();
     peer.observe_request(submitted + Duration::from_millis(450));
 }
@@ -614,10 +623,11 @@ fn candidate_bound_evicts_proof_conservatively_without_inventing_identity() {
     peer.recovery.decoded(&old);
     peer.request(3);
     assert_eq!(peer.recovery.last_submission(), Some(submitted));
-    assert!(peer
-        .received
-        .recv_timeout(Duration::from_millis(100))
-        .is_err());
+    assert!(
+        peer.received
+            .recv_timeout(Duration::from_millis(100))
+            .is_err()
+    );
     let mut current = packets[0].clone();
     current.timestamp_us = 65;
     let current = decode_backend_picture(&peer, current, &mut decoder).unwrap();
@@ -1006,7 +1016,7 @@ fn assert_sampled_clock_pixels(frame: &crate::LuminaVideoFrame, source_pts: u64,
 fn sampled_wall_provider_recovery_is_live_after_backward_civil_sample() {
     use actual_wall_capture_clock::WallCaptureClock;
     use lumina_crypto::{Decryptor, Encryptor};
-    use lumina_encode::{vpx::VpxEncoder, VideoEncoderConfig};
+    use lumina_encode::{VideoEncoderConfig, vpx::VpxEncoder};
 
     let _serial = crate::engine::lock_engine_tests();
     let peer = ControlPeer::new();
@@ -1101,7 +1111,7 @@ fn sampled_wall_provider_recovery_is_live_after_backward_civil_sample() {
 fn fresh_nonce_duplicate_provider_pts_cannot_fulfill_recovery_after_decoder_reset() {
     use actual_wall_capture_clock::WallCaptureClock;
     use lumina_crypto::{Decryptor, Encryptor};
-    use lumina_encode::{vpx::VpxEncoder, VideoEncoderConfig};
+    use lumina_encode::{VideoEncoderConfig, vpx::VpxEncoder};
 
     let _serial = crate::engine::lock_engine_tests();
     let peer = ControlPeer::new();
@@ -1173,10 +1183,11 @@ fn fresh_nonce_duplicate_provider_pts_cannot_fulfill_recovery_after_decoder_rese
     queue.invalidate();
     peer.request(queue.epoch());
     assert_eq!(peer.recovery.last_submission(), Some(submitted));
-    assert!(peer
-        .received
-        .recv_timeout(Duration::from_millis(100))
-        .is_err());
+    assert!(
+        peer.received
+            .recv_timeout(Duration::from_millis(100))
+            .is_err()
+    );
     assert!(submitted.elapsed() < Duration::from_millis(500));
 
     // A genuinely new provider sample remains usable after that rejection.

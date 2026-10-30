@@ -13,7 +13,7 @@ mod macos_name {
     use std::ffi::CStr;
     use std::os::raw::c_char;
 
-    extern "C" {
+    unsafe extern "C" {
         fn lumina_cg_display_copy_name(display_id: u32) -> *mut c_char;
         fn lumina_cg_display_free_name(name: *mut c_char);
     }
@@ -28,11 +28,7 @@ mod macos_name {
             .to_string_lossy()
             .into_owned();
         unsafe { lumina_cg_display_free_name(ptr) };
-        if name.is_empty() {
-            None
-        } else {
-            Some(name)
-        }
+        if name.is_empty() { None } else { Some(name) }
     }
 }
 
@@ -72,7 +68,7 @@ pub fn list_displays() -> Result<Vec<DisplayInfo>> {
                             primary: monitor.is_primary().unwrap_or(index == 0),
                         }
                     })
-                    .collect())
+                    .collect());
             }
             Err(error)
                 if crate::backend::linux_session::session_from_env()

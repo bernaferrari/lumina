@@ -2,9 +2,9 @@
 
 use std::sync::{Arc, Mutex};
 
-use ironrdp_core::{impl_as_any, Decode as _, ReadCursor};
-use ironrdp_displaycontrol::pdu::{DisplayControlPdu, MonitorLayoutEntry};
+use ironrdp_core::{Decode as _, ReadCursor, impl_as_any};
 use ironrdp_displaycontrol::CHANNEL_NAME;
+use ironrdp_displaycontrol::pdu::{DisplayControlPdu, MonitorLayoutEntry};
 use ironrdp_dvc::DvcMessage;
 use ironrdp_dvc::DvcProcessor;
 use ironrdp_pdu::PduResult;
@@ -85,11 +85,11 @@ impl DvcProcessor for LuminaDisplayControl {
         }
 
         let max_monitors = caps_max_monitors(payload);
-        if max_monitors > 0 {
-            if let Ok(mut guard) = self.state.lock() {
-                guard.ready = true;
-                guard.max_num_monitors = max_monitors.max(1);
-            }
+        if max_monitors > 0
+            && let Ok(mut guard) = self.state.lock()
+        {
+            guard.ready = true;
+            guard.max_num_monitors = max_monitors.max(1);
         }
 
         Ok(Vec::new())

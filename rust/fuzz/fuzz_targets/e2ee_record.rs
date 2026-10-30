@@ -7,9 +7,9 @@ use libfuzzer_sys::fuzz_target;
 use lumina_core::protocol::VideoPacket;
 use lumina_crypto::handshake::{decode_frame, transcript};
 use lumina_crypto::{
-    decrypt_video_packet, decrypt_video_packet_unordered, encrypt_video_packet,
-    server_session_secret, split_moq_salt_prefix, verify_client, AuthProof, ClientHello, Decryptor,
-    Encryptor, KeyPair, ServerHello, HANDSHAKE_VERSION, MOQ_SALT_PREFIX_LEN,
+    AuthProof, ClientHello, Decryptor, Encryptor, HANDSHAKE_VERSION, KeyPair, MOQ_SALT_PREFIX_LEN,
+    ServerHello, decrypt_video_packet, decrypt_video_packet_unordered, encrypt_video_packet,
+    server_session_secret, split_moq_salt_prefix, verify_client,
 };
 
 const KEY: [u8; 32] = [0x42; 32];
@@ -73,9 +73,11 @@ fn tamper_record(data: &[u8]) {
         assert!(decryptor.decrypt_packet_with_aad(&forged, aad).is_err());
     } else {
         assert!(opened.is_err(), "modified record authenticated");
-        assert!(Decryptor::new(&KEY)
-            .decrypt_packet_unchecked_with_aad(&forged, aad)
-            .is_err());
+        assert!(
+            Decryptor::new(&KEY)
+                .decrypt_packet_unchecked_with_aad(&forged, aad)
+                .is_err()
+        );
     }
 }
 

@@ -71,12 +71,16 @@ fn receive_sockets_are_unique_and_ignore_occupied_legacy_defaults() {
     ];
     assert_ne!(first_ports[0], first_ports[1]);
     assert_ne!(second_ports[0], second_ports[1]);
-    assert!(first_ports
-        .iter()
-        .all(|port| ![50000, 50001].contains(port)));
-    assert!(second_ports
-        .iter()
-        .all(|port| ![50000, 50001].contains(port)));
+    assert!(
+        first_ports
+            .iter()
+            .all(|port| ![50000, 50001].contains(port))
+    );
+    assert!(
+        second_ports
+            .iter()
+            .all(|port| ![50000, 50001].contains(port))
+    );
     assert!(first_ports.iter().all(|port| !second_ports.contains(port)));
 }
 
@@ -127,11 +131,13 @@ fn rejects_unpaired_identity() {
         },
     );
     assert!(result.is_err());
-    assert!(result
-        .err()
-        .unwrap()
-        .to_string()
-        .contains("server certificate"));
+    assert!(
+        result
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("server certificate")
+    );
 }
 #[test]
 fn rejects_bad_pin() {
@@ -398,9 +404,11 @@ fn audio_queue_holds_until_the_declared_startup_latency() {
         presentation_timestamp_us: timing::AUDIO_STARTUP_LATENCY_US as i64,
         sync_decision: AvSyncDecision::await_other_stream(),
     });
-    assert!(queue
-        .pop_ready(timing::AUDIO_STARTUP_LATENCY_US - 1)
-        .is_none());
+    assert!(
+        queue
+            .pop_ready(timing::AUDIO_STARTUP_LATENCY_US - 1)
+            .is_none()
+    );
     assert_eq!(
         queue
             .pop_ready(timing::AUDIO_STARTUP_LATENCY_US)

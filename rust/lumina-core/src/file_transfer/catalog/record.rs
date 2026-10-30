@@ -1,5 +1,5 @@
 //! Immutable domain-separated AEAD records, tied to their own original descriptor identity.
-use super::anchor::{invalid, safe_leaf, AnchoredDirectory, RootIdentity};
+use super::anchor::{AnchoredDirectory, RootIdentity, invalid, safe_leaf};
 use super::witness::{FileFingerprint, FileWitness};
 use ring::{aead, hmac};
 use serde::{Deserialize, Serialize};

@@ -2,7 +2,7 @@ use std::io::{Read, Write};
 
 use lumina_core::error::{LuminaError, Result};
 
-use crate::protocol::{read_u32_be, read_u8};
+use crate::protocol::{read_u8, read_u32_be};
 
 pub const SECURITY_VENCRYPT: u8 = 19;
 

@@ -1,23 +1,23 @@
 //! Device lifecycle handlers: registration, connection, listing, heartbeats,
 //! pending-session polling, and pinning.
 
+use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
-use axum::Json;
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::auth::{
     generate_device_id, generate_password, hash_password_off_thread, verify_password_off_thread,
     verify_totp_step,
 };
-use crate::sso::{groups_allow_access, OidcClaims};
+use crate::sso::{OidcClaims, groups_allow_access};
 use crate::state::{
-    AppState, AuthQuery, ConnectDeviceRequest, DeviceListItem, DeviceRecord, HeartbeatRequest,
-    PendingQuery, QueueQuery, QueuedViewer, RegisterDeviceRequest, RegisterHostRequest,
-    SessionCredentials, ESTIMATED_WAIT_PER_VIEWER_SEC, RATE_MAX_CONNECT, RATE_MAX_DEFAULT,
-    RATE_MAX_REGISTER, RATE_REGISTER_WINDOW,
+    AppState, AuthQuery, ConnectDeviceRequest, DeviceListItem, DeviceRecord,
+    ESTIMATED_WAIT_PER_VIEWER_SEC, HeartbeatRequest, PendingQuery, QueueQuery, QueuedViewer,
+    RATE_MAX_CONNECT, RATE_MAX_DEFAULT, RATE_MAX_REGISTER, RATE_REGISTER_WINDOW,
+    RegisterDeviceRequest, RegisterHostRequest, SessionCredentials,
 };
 use crate::store::{NewDeviceOutcome, ReregisterResult};
 use crate::util::{
@@ -27,7 +27,7 @@ use crate::util::{
     touch_session_unless_ghost,
 };
 
-use super::{db, try_or_respond, PeerAddr};
+use super::{PeerAddr, db, try_or_respond};
 
 /// `POST /v1/hosts/register` — **removed** for production.
 ///
@@ -155,7 +155,7 @@ pub(in crate::routes) async fn register_device(
                     StatusCode::UNAUTHORIZED,
                     Json(json!({"error": "Device registration no longer exists"})),
                 )
-                    .into_response()
+                    .into_response();
             }
         }
     } else if enrollment_allowed {
@@ -901,32 +901,32 @@ pub(in crate::routes) async fn device_queue(
     };
     // Host view: device owner reads the whole queue.
     let lookup = id.clone();
-    if let Some(device) = db!(state, |s| s.store.get_device(&lookup)) {
-        if device_token_matches(&device.token, token) {
-            let (count, entries): (usize, Vec<Value>) = {
-                let e = state.ephemeral.read();
-                let queue = e.viewer_queues.get(&id).cloned().unwrap_or_default();
-                let total = queue.len();
-                let entries = queue
-                    .iter()
-                    .enumerate()
-                    .map(|(i, viewer)| {
-                        json!({
-                            "viewerId": viewer.viewer_id,
-                            "position": i + 1,
-                            "queuedAt": viewer.queued_at,
-                            "estimatedWaitSeconds": (i + 1) as u64 * ESTIMATED_WAIT_PER_VIEWER_SEC,
-                        })
+    if let Some(device) = db!(state, |s| s.store.get_device(&lookup))
+        && device_token_matches(&device.token, token)
+    {
+        let (count, entries): (usize, Vec<Value>) = {
+            let e = state.ephemeral.read();
+            let queue = e.viewer_queues.get(&id).cloned().unwrap_or_default();
+            let total = queue.len();
+            let entries = queue
+                .iter()
+                .enumerate()
+                .map(|(i, viewer)| {
+                    json!({
+                        "viewerId": viewer.viewer_id,
+                        "position": i + 1,
+                        "queuedAt": viewer.queued_at,
+                        "estimatedWaitSeconds": (i + 1) as u64 * ESTIMATED_WAIT_PER_VIEWER_SEC,
                     })
-                    .collect();
-                (total, entries)
-            };
-            return (
-                StatusCode::OK,
-                Json(json!({ "deviceId": id, "status": "ok", "count": count, "queue": entries })),
-            )
-                .into_response();
-        }
+                })
+                .collect();
+            (total, entries)
+        };
+        return (
+            StatusCode::OK,
+            Json(json!({ "deviceId": id, "status": "ok", "count": count, "queue": entries })),
+        )
+            .into_response();
     }
     if query.viewer_id.is_empty() {
         return (

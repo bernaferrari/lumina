@@ -22,10 +22,10 @@ pub mod mf_h264;
 pub mod vaapi;
 
 #[cfg(feature = "audio")]
-pub use audio::{pcm_i16_to_le_bytes, AudioDecoder, AudioEncoder, EncodedAudioFrame};
+pub use audio::{AudioDecoder, AudioEncoder, EncodedAudioFrame, pcm_i16_to_le_bytes};
 pub use diff::FrameDiff;
 pub use fast_av1::FastAv1Tuning;
-pub use motion::{compute_motion_diff, MotionMetrics};
+pub use motion::{MotionMetrics, compute_motion_diff};
 #[cfg(feature = "svt-av1-encode")]
 pub use svt_av1::SvtAv1Encoder;
 #[cfg(all(target_os = "linux", feature = "vaapi-encode"))]

@@ -8,8 +8,8 @@
 
 use std::collections::HashMap;
 use std::net::{Ipv4Addr, Ipv6Addr};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use lumina_core::tunnel::encode_tunnel_header;
 use parking_lot::Mutex;
@@ -17,8 +17,8 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
 use crate::{
-    engine::{SessionLease, ENGINE},
     LuminaFfiError,
+    engine::{ENGINE, SessionLease},
 };
 
 /// SOCKS5 protocol version.

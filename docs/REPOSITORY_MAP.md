@@ -92,7 +92,7 @@ These checks need a build product, so they run in the CI job that builds it:
 |---|---|---|
 | `scripts/check-android-jni.sh`, `scripts/test-android-jni-artifact.py`, `scripts/check-android-apk.sh` | Current Android JNI libraries and bindings, APKs | Android job |
 | `scripts/test-ios-host-encoder.sh`, `scripts/test-ios-received-file-errors.sh` | Host debug `lumina-ffi` dylib and `uniffi-bindgen`, Xcode | macOS Rust job |
-| `scripts/test-native-presentation.sh`, `scripts/test-rust-memory.sh` | Xcode clang / pinned Miri toolchain | macOS Rust and Miri jobs |
+| `scripts/test-native-presentation.sh`, `scripts/test-rust-memory.sh` | Xcode clang / nightly Miri | macOS Rust and Miri jobs |
 | `scripts/check-ios-artifact.sh`, `scripts/build-ios-app.sh` | iOS XCFramework and Kotlin framework | iOS Kotlin job |
 | `scripts/test-security-inputs.sh` | Rust workspace native dependencies | Rust job |
 | `scripts/test-ios-shell.sh` | Xcode, XcodeGen and an iOS Simulator (no Kotlin or Rust build) | iOS shell job |

@@ -802,10 +802,12 @@ mod tests {
     #[test]
     fn sdp_security_attributes_fail_closed_on_malformed_or_conflicting_values() {
         assert!(parse_sdp(b"a=x-ss-general.encryptionRequested:not-a-number\r\n").is_err());
-        assert!(parse_sdp(
-            b"a=x-ss-general.encryptionRequested:1\r\na=x-ss-general.encryptionRequested:2\r\n"
-        )
-        .is_err());
+        assert!(
+            parse_sdp(
+                b"a=x-ss-general.encryptionRequested:1\r\na=x-ss-general.encryptionRequested:2\r\n"
+            )
+            .is_err()
+        );
         assert!(parse_sdp(&[b'a', b'=', 0xff]).is_err());
     }
 

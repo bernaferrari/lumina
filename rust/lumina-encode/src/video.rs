@@ -8,9 +8,9 @@ use rav1e::prelude::{
     SceneDetectionSpeed, TransferCharacteristics,
 };
 
-use crate::fast_av1::{tune_from_metrics, FastAv1Tuning};
+use crate::fast_av1::{FastAv1Tuning, tune_from_metrics};
 use crate::motion::MotionMetrics;
-use crate::yuv::{rgba_to_yuv420_into, ColorMatrix, Yuv420Frame};
+use crate::yuv::{ColorMatrix, Yuv420Frame, rgba_to_yuv420_into};
 
 #[derive(Debug, Clone)]
 pub struct VideoEncoderConfig {

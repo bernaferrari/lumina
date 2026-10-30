@@ -8,9 +8,9 @@ use lumina_transport::quic::ControlSendHalf;
 use parking_lot::Mutex;
 use tokio::runtime::Runtime;
 
-use crate::engine::{transport_is_current, SessionLease, ENGINE};
-use crate::transport_registry::{NativeTransportKind, TransportLease};
 use crate::LuminaFfiError;
+use crate::engine::{ENGINE, SessionLease, transport_is_current};
+use crate::transport_registry::{NativeTransportKind, TransportLease};
 
 pub(crate) const RECOVERY_INTERVAL: Duration = Duration::from_millis(250);
 const RECOVERY_DEADLINE: Duration = Duration::from_millis(250);
@@ -230,8 +230,8 @@ async fn send_captured(
 mod tests {
     #[test]
     fn unpolled_task_drop_runs_its_completion_once() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
         use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
         let hits = Arc::new(AtomicUsize::new(0));
         let completion = hits.clone();
         let task = super::completing_task(std::future::pending(), move || {

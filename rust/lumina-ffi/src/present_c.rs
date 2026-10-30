@@ -14,7 +14,7 @@
 
 use std::ffi::c_void;
 
-use lumina_core::ffi_boundary::{catch_panic, FFI_PANICKED};
+use lumina_core::ffi_boundary::{FFI_PANICKED, catch_panic};
 
 use crate::present_views;
 
@@ -45,14 +45,14 @@ fn with_view(
 
 /// Create a native view and return its handle, or `0` when the platform has
 /// no GPU present path (or on failure).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn lumina_present_create() -> u64 {
     catch_panic("lumina_present_create", 0, present_views::create_native)
 }
 
 /// Release a view. Returns `1` the first time, `0` for a repeated or stale
 /// handle, so destroying twice is safe.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn lumina_present_destroy(view: u64) -> i32 {
     catch_panic("lumina_present_destroy", FFI_PANICKED, || {
         status(present_views::destroy(view))
@@ -64,7 +64,7 @@ pub extern "C" fn lumina_present_destroy(view: u64) -> i32 {
 /// # Safety
 /// `parent_view` must be null or a live `NSView`/`UIView` pointer that the
 /// caller keeps alive until this call returns. It is not retained by Rust.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn lumina_present_attach_to_parent(
     view: u64,
     parent_view: *mut c_void,
@@ -83,7 +83,7 @@ pub unsafe extern "C" fn lumina_present_attach_to_parent(
 /// # Safety
 /// `surface` must be null or the macOS `JAWT_SurfaceLayers` platform info of
 /// a drawing surface the caller keeps locked until this call returns.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn lumina_present_attach_to_awt_surface(
     view: u64,
     surface: *mut c_void,
@@ -101,14 +101,14 @@ pub unsafe extern "C" fn lumina_present_attach_to_awt_surface(
 
 /// `1` once the attached view has a frame ready for display; `0` otherwise,
 /// including after the view was destroyed.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn lumina_present_ready_for_display(view: u64) -> i32 {
     with_view("lumina_present_ready_for_display", view, |target| {
         target.ready_for_display()
     })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn lumina_present_detach_from_parent(view: u64) -> i32 {
     with_view("lumina_present_detach_from_parent", view, |target| {
         target.detach_from_parent();
@@ -116,7 +116,7 @@ pub extern "C" fn lumina_present_detach_from_parent(view: u64) -> i32 {
     })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn lumina_present_set_bounds(
     view: u64,
     x: f64,
@@ -134,8 +134,8 @@ pub extern "C" fn lumina_present_set_bounds(
 mod tests {
     use super::*;
     use crate::present_views::test_support::FakeView;
-    use std::sync::atomic::Ordering;
     use std::sync::Arc;
+    use std::sync::atomic::Ordering;
 
     #[test]
     fn stale_and_forged_handles_are_harmless_no_ops() {

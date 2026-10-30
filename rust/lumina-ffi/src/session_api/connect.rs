@@ -171,10 +171,10 @@ impl std::ops::Deref for ConnectRuntime {
 
 impl Drop for ConnectRuntime {
     fn drop(&mut self) {
-        if let Some(runtime) = self.0.take() {
-            if let Ok(runtime) = Arc::try_unwrap(runtime) {
-                runtime.shutdown_background();
-            }
+        if let Some(runtime) = self.0.take()
+            && let Ok(runtime) = Arc::try_unwrap(runtime)
+        {
+            runtime.shutdown_background();
         }
     }
 }

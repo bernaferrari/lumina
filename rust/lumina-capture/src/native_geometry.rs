@@ -46,7 +46,7 @@ fn platform_displays() -> Result<Vec<NativeDisplay>> {
         size: Size,
     }
     #[link(name = "CoreGraphics", kind = "framework")]
-    extern "C" {
+    unsafe extern "C" {
         fn CGDisplayBounds(display: u32) -> Rect;
     }
     let displays = scrap::quartz::Display::online()
@@ -85,9 +85,9 @@ fn platform_displays() -> Result<Vec<NativeDisplay>> {
         // geometry absent so input cannot target a different desktop output.
         return Ok(Vec::new());
     }
+    use x11rb::CURRENT_TIME;
     use x11rb::connection::Connection;
     use x11rb::protocol::randr::ConnectionExt;
-    use x11rb::CURRENT_TIME;
     let error = |error: &dyn std::fmt::Display| LuminaError::Capture(error.to_string());
     let (connection, screen) = x11rb::connect(None).map_err(|e| error(&e))?;
     let root = connection.setup().roots[screen].root;
@@ -130,7 +130,7 @@ fn platform_displays() -> Result<Vec<NativeDisplay>> {
 #[cfg(target_os = "windows")]
 fn platform_displays() -> Result<Vec<NativeDisplay>> {
     use windows_sys::Win32::Graphics::Gdi::{
-        EnumDisplaySettingsExW, DEVMODEW, ENUM_CURRENT_SETTINGS,
+        DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsExW,
     };
     let displays =
         scrap::dxgi::Displays::new().map_err(|error| LuminaError::Capture(error.to_string()))?;

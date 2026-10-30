@@ -112,7 +112,10 @@ async fn main() -> anyhow::Result<()> {
         first_ms.get_or_insert_with(|| started.elapsed().as_millis());
         packets += 1;
     }
-    println!("native_audio packets={packets} first_ms={} max_rms={max_rms:.2} sample_rate=48000 channels=2", first_ms.unwrap_or_default());
+    println!(
+        "native_audio packets={packets} first_ms={} max_rms={max_rms:.2} sample_rate=48000 channels=2",
+        first_ms.unwrap_or_default()
+    );
     anyhow::ensure!(
         packets >= args.seconds * 20,
         "native audio cadence below acceptance floor"

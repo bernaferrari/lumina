@@ -5,9 +5,9 @@ mod record;
 pub(super) mod witness;
 
 use super::CommittedReceivedFile;
-use anchor::{invalid, AnchoredDirectory};
+use anchor::{AnchoredDirectory, invalid};
 use parking_lot::Mutex;
-use record::{is_record_leaf, new_id, record_leaf, Record, RecordCipher, RecordIdentity};
+use record::{Record, RecordCipher, RecordIdentity, is_record_leaf, new_id, record_leaf};
 use rustix::fs::{self, AtFlags, Mode, OFlags};
 use std::fs::File;
 use std::io::{self, Write};

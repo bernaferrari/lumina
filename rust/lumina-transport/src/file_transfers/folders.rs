@@ -8,7 +8,7 @@ use lumina_core::control::{
 use lumina_core::file_transfer::PrivateReceiveDirectory;
 use lumina_core::folder_transfer::{
     Admission, FolderDownloadPlan, FolderEntry, FolderEntryKind, FolderExport,
-    FolderExportPublication, FolderManifest, ReceivedFolderBuilder, MAX_FOLDER_MANIFEST_BYTES,
+    FolderExportPublication, FolderManifest, MAX_FOLDER_MANIFEST_BYTES, ReceivedFolderBuilder,
 };
 use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
@@ -117,10 +117,10 @@ impl FolderSession {
         }
     }
     pub(super) fn download_completed(&mut self, group: &str, entry: u32) {
-        if let Some(Group::Download { id, completed, .. }) = &mut self.group {
-            if id == group {
-                completed.insert(entry);
-            }
+        if let Some(Group::Download { id, completed, .. }) = &mut self.group
+            && id == group
+        {
+            completed.insert(entry);
         }
     }
     pub(super) fn private_start(
@@ -400,26 +400,25 @@ impl FolderSession {
         request: FolderRequest,
         permitted: bool,
     ) -> Result<()> {
-        if permitted {
-            if let FolderOperation::Finish { group_id } = &request.operation {
-                if matches!(&self.group, Some(Group::Upload(group)) if group.id == *group_id) {
-                    match self
-                        .finish_upload(files, group_id.clone(), request.request_id.clone())
-                        .await
-                    {
-                        Ok(()) => return Ok(()), // owned worker sends the correlated terminal
-                        Err(error) => {
-                            let response = FolderResponse {
-                                version: 1,
-                                request_id: request.request_id,
-                                outcome: FolderOutcome::Failed { error },
-                            };
-                            return files
-                                .sender
-                                .send(ControlMessage::folder_response(&response)?)
-                                .await;
-                        }
-                    }
+        if permitted
+            && let FolderOperation::Finish { group_id } = &request.operation
+            && matches!(&self.group, Some(Group::Upload(group)) if group.id == *group_id)
+        {
+            match self
+                .finish_upload(files, group_id.clone(), request.request_id.clone())
+                .await
+            {
+                Ok(()) => return Ok(()), // owned worker sends the correlated terminal
+                Err(error) => {
+                    let response = FolderResponse {
+                        version: 1,
+                        request_id: request.request_id,
+                        outcome: FolderOutcome::Failed { error },
+                    };
+                    return files
+                        .sender
+                        .send(ControlMessage::folder_response(&response)?)
+                        .await;
                 }
             }
         }
@@ -453,10 +452,11 @@ impl FolderSession {
             self.operation(files, request.operation, fence.clone())
                 .await
         };
-        if outcome.is_err() && self.group.is_none() {
-            if let Some(group) = consumed_draft {
-                files.preparations.lock().retire_group(&group);
-            }
+        if outcome.is_err()
+            && self.group.is_none()
+            && let Some(group) = consumed_draft
+        {
+            files.preparations.lock().retire_group(&group);
         }
         if prepare {
             let group = match &outcome {
@@ -487,15 +487,14 @@ impl FolderSession {
                 };
             }
         }
-        if let Some(group) = retired_group {
-            if self.group.is_none()
-                && matches!(
-                    &outcome,
-                    Ok(FolderOutcome::Completed { .. } | FolderOutcome::Cancelled { .. })
-                )
-            {
-                files.preparations.lock().retire_group(&group);
-            }
+        if let Some(group) = retired_group
+            && self.group.is_none()
+            && matches!(
+                &outcome,
+                Ok(FolderOutcome::Completed { .. } | FolderOutcome::Cancelled { .. })
+            )
+        {
+            files.preparations.lock().retire_group(&group);
         }
         let response = FolderResponse {
             version: 1,
@@ -1005,25 +1004,24 @@ impl FolderSession {
                     if cleanup.is_ok() {
                         files.preparations.lock().retire_group(&group);
                     }
-                    if let Some((publication, confirmed, total_bytes)) = committed {
-                        if publication
+                    if let Some((publication, confirmed, total_bytes)) = committed
+                        && publication
                             .lock()
                             .as_ref()
                             .is_some_and(FolderExportPublication::was_published)
-                        {
-                            return Ok(FolderOutcome::Completed {
-                                group_id: group,
-                                total_bytes,
-                                confirmation: if cleanup.is_ok()
-                                    && confirmed.load(Ordering::Acquire)
-                                {
-                                    FolderConfirmation::Confirmed
-                                } else {
-                                    tracing::warn!("Published folder cleanup or durability remains unconfirmed");
-                                    FolderConfirmation::PublishedUnconfirmed
-                                },
-                            });
-                        }
+                    {
+                        return Ok(FolderOutcome::Completed {
+                            group_id: group,
+                            total_bytes,
+                            confirmation: if cleanup.is_ok() && confirmed.load(Ordering::Acquire) {
+                                FolderConfirmation::Confirmed
+                            } else {
+                                tracing::warn!(
+                                    "Published folder cleanup or durability remains unconfirmed"
+                                );
+                                FolderConfirmation::PublishedUnconfirmed
+                            },
+                        });
                     }
                     cleanup?;
                 }
@@ -1049,25 +1047,24 @@ impl FolderSession {
                     _ => None,
                 };
                 let result = self.cancel(files).await;
-                if let Some((publication, confirmed, total_bytes)) = committed {
-                    if publication
+                if let Some((publication, confirmed, total_bytes)) = committed
+                    && publication
                         .lock()
                         .as_ref()
                         .is_some_and(FolderExportPublication::was_published)
-                    {
-                        return Ok(FolderOutcome::Completed {
-                            group_id,
-                            total_bytes,
-                            confirmation: if result.is_ok() && confirmed.load(Ordering::Acquire) {
-                                FolderConfirmation::Confirmed
-                            } else {
-                                tracing::warn!(
-                                    "Published folder cleanup or durability remains unconfirmed"
-                                );
-                                FolderConfirmation::PublishedUnconfirmed
-                            },
-                        });
-                    }
+                {
+                    return Ok(FolderOutcome::Completed {
+                        group_id,
+                        total_bytes,
+                        confirmation: if result.is_ok() && confirmed.load(Ordering::Acquire) {
+                            FolderConfirmation::Confirmed
+                        } else {
+                            tracing::warn!(
+                                "Published folder cleanup or durability remains unconfirmed"
+                            );
+                            FolderConfirmation::PublishedUnconfirmed
+                        },
+                    });
                 }
                 result.map(|()| FolderOutcome::Cancelled { group_id })
             }

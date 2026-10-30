@@ -5,7 +5,7 @@ use lumina_core::{
     file_transfer::FileTransferReceiver,
 };
 use std::fs::{self, OpenOptions};
-use std::os::unix::fs::{symlink, FileExt, PermissionsExt};
+use std::os::unix::fs::{FileExt, PermissionsExt, symlink};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -437,10 +437,12 @@ fn accepted_eof_has_free_memory_gates_and_real_close_waits_for_actual_io_worker(
         .recv_timeout(std::time::Duration::from_secs(2))
         .unwrap()
         .unwrap();
-    assert!(finished
-        .recv_timeout(std::time::Duration::from_secs(2))
-        .unwrap()
-        .is_ok());
+    assert!(
+        finished
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .unwrap()
+            .is_ok()
+    );
     let recovered = disk.open();
     let rows = recovered.files().unwrap();
     assert_eq!(rows.len(), 1);
@@ -572,15 +574,17 @@ fn protected_catalog_receipts_share_one_bound_and_cannot_be_evicted_by_legacy_in
     let owner = Mutex::new(true);
     let task = Mutex::new(true);
     let extra = disk.eof("legacy-extra", "extra.txt", b"unpublished extra bytes");
-    assert!(crate::received_file::publish_into(
-        &store,
-        &transport,
-        &owner,
-        &task,
-        "extra.txt".into(),
-        extra.clone()
-    )
-    .is_none());
+    assert!(
+        crate::received_file::publish_into(
+            &store,
+            &transport,
+            &owner,
+            &task,
+            "extra.txt".into(),
+            extra.clone()
+        )
+        .is_none()
+    );
     assert_eq!(store.retained_count(), 64);
     assert_eq!(catalog.files().unwrap(), rows);
     for token in tokens {

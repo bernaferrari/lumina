@@ -298,8 +298,8 @@ fn exercise_held_boundary() {
 
 async fn exercise_production_negotiated_pair() {
     use crate::{
-        client_handshake, server_handshake, session_intent, QuicClient, QuicConfig, QuicServer,
-        VideoPacket,
+        QuicClient, QuicConfig, QuicServer, VideoPacket, client_handshake, server_handshake,
+        session_intent,
     };
     use lumina_core::control::{ControlMessage, SessionOpenPayload};
     use lumina_crypto::{Decryptor, Encryptor, LABEL_VIDEO_S2C};
@@ -598,21 +598,27 @@ fn actual_probe_isolated_enabled_and_disabled() {
                 }
                 covered_receipts += 1;
             }
-            assert!(stage("QuicSocketSend")
-                .iter()
-                .any(|row| row["outcome"] == "Rejected"));
-            assert!(stage("QuicSocketWritable")
-                .iter()
-                .any(|row| row["outcome"] == "NoOutput"));
+            assert!(
+                stage("QuicSocketSend")
+                    .iter()
+                    .any(|row| row["outcome"] == "Rejected")
+            );
+            assert!(
+                stage("QuicSocketWritable")
+                    .iter()
+                    .any(|row| row["outcome"] == "NoOutput")
+            );
         } else {
-            assert!(!rows
-                .iter()
-                .any(|row| row["stage"]
-                    .as_str()
-                    .is_some_and(|name| name.starts_with("Quic")
-                        || name == "ReceiptRange"
-                        || name == "ReceiptReadRange"
-                        || name == "ReceiptPoll")));
+            assert!(
+                !rows
+                    .iter()
+                    .any(|row| row["stage"]
+                        .as_str()
+                        .is_some_and(|name| name.starts_with("Quic")
+                            || name == "ReceiptRange"
+                            || name == "ReceiptReadRange"
+                            || name == "ReceiptPoll"))
+            );
         }
         println!(
             "diagnostic_active={} checkpoint=true final_footer=false completed_attempts={} written={} dropped={} prepared_ingress_covered_receipts={}",

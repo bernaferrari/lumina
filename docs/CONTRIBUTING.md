@@ -15,7 +15,7 @@ script, relay path, or browser extension contract a change belongs to.
 |------|---------|-------|
 | **JDK** | 17 | Temurin recommended |
 | **Gradle** | 9.8.1 (wrapper) + AGP 9.4.1 | always use `./gradlew`, never a system Gradle |
-| **Rust** | 1.99 (pinned) | Installed automatically from `rust-toolchain.toml`; install `cargo-deny` for the full gate |
+| **Rust** | stable | Installed automatically from `rust-toolchain.toml` (minimum 1.99); install `cargo-deny` for the full gate |
 | **Android SDK + NDK** | minSdk 26 | set `ANDROID_HOME`; `cargo install cargo-ndk` for mobile |
 | **Xcode** | current | iOS + macOS hardware paths (macOS only) |
 

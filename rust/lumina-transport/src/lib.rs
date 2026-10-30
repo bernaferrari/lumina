@@ -22,16 +22,16 @@ pub mod vpn;
 pub mod webrtc;
 
 pub use handshake::{
-    client_handshake, client_handshake_pinned, server_handshake, server_handshake_io_bound,
-    server_handshake_io_with_credentials, server_handshake_quic, AuthenticatedSession,
-    HostIdentity, HostPin,
+    AuthenticatedSession, HostIdentity, HostPin, client_handshake, client_handshake_pinned,
+    server_handshake, server_handshake_io_bound, server_handshake_io_with_credentials,
+    server_handshake_quic,
 };
 #[cfg(feature = "webrtc")]
 pub use handshake::{
-    client_handshake_webrtc_pinned, server_handshake_webrtc, server_handshake_webrtc_bound,
-    server_handshake_webrtc_with_credentials, WebRtcHandshakeIo,
+    WebRtcHandshakeIo, client_handshake_webrtc_pinned, server_handshake_webrtc,
+    server_handshake_webrtc_bound, server_handshake_webrtc_with_credentials,
 };
-pub use latest::{coalesce_latest_broadcast, LatestSlot};
+pub use latest::{LatestSlot, coalesce_latest_broadcast};
 pub use lumina_core::protocol::VideoPacket;
 pub use metrics::{StreamMetricsSampler, StreamMetricsSnapshot};
 pub use quic::{QuicClient, QuicConfig, QuicConnection, QuicServer, VideoStream};

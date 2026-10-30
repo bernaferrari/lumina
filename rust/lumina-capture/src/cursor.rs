@@ -1,7 +1,7 @@
 //! Cursor-only SHM capture. Independent Wayland connection, no DRM/DMA-BUF/EGL.
 use lumina_core::{
     error::{LuminaError, Result},
-    remote_cursor::{CursorShape, RemoteCursorUpdate, MAX_CURSOR_EDGE},
+    remote_cursor::{CursorShape, MAX_CURSOR_EDGE, RemoteCursorUpdate},
 };
 use memmap2::MmapMut;
 use std::{
@@ -10,9 +10,8 @@ use std::{
     time::{Duration, Instant},
 };
 use wayland_client::{
-    delegate_noop,
+    Connection, Dispatch, EventQueue, QueueHandle, WEnum, delegate_noop,
     protocol::{wl_buffer, wl_output, wl_pointer, wl_registry, wl_seat, wl_shm, wl_shm_pool},
-    Connection, Dispatch, EventQueue, QueueHandle, WEnum,
 };
 use wayland_protocols::ext::{
     image_capture_source::v1::client::{

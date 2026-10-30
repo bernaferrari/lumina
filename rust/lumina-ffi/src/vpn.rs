@@ -1,13 +1,13 @@
 //! Viewer-side VPN tunnels belong to an explicit native QUIC session.
 
-use crate::engine::{SessionLease, ENGINE};
+use crate::engine::{ENGINE, SessionLease};
 use crate::errors::LuminaFfiError;
 #[cfg(feature = "vpn")]
 use lumina_core::control::ControlMessage;
 use parking_lot::Mutex;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 struct ViewerVpn {
     owner: SessionLease,
@@ -181,10 +181,9 @@ pub(crate) fn clear_vpn_for(owner: &SessionLease) {
     if registry
         .get(&owner.generation())
         .is_some_and(|entry| entry.owner.same_identity(owner))
+        && let Some(entry) = registry.remove(&owner.generation())
     {
-        if let Some(entry) = registry.remove(&owner.generation()) {
-            stop_entry(entry);
-        }
+        stop_entry(entry);
     }
 }
 

@@ -2,8 +2,8 @@ use std::collections::VecDeque;
 use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
     Arc,
+    atomic::{AtomicBool, Ordering},
 };
 use std::time::Duration;
 
@@ -16,7 +16,7 @@ use parking_lot::Mutex;
 use quinn::rustls::pki_types::CertificateDer;
 use quinn::{Connection, Endpoint, RecvStream, SendStream};
 use tokio::io::AsyncReadExt;
-use tokio::sync::{mpsc, oneshot, Notify};
+use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::time;
 
 use crate::tls::{self, SelfSigned};
@@ -57,10 +57,9 @@ fn control_read_error(error: std::io::Error) -> LuminaError {
     if let Some(quinn::ReadError::ConnectionLost(connection)) = error
         .get_ref()
         .and_then(|error| error.downcast_ref::<quinn::ReadError>())
+        && let Some(error) = application_close_error(connection)
     {
-        if let Some(error) = application_close_error(connection) {
-            return error;
-        }
+        return error;
     }
     LuminaError::Transport(error.to_string())
 }

@@ -589,10 +589,10 @@ pub(super) fn map_text_error(error: std::io::Error) -> InputStatus {
 }
 
 pub(super) fn record_failure(failure: &Mutex<Option<InputStatus>>, status: InputStatus) {
-    if let Ok(mut failure) = failure.lock() {
-        if failure.is_none() {
-            *failure = Some(status);
-        }
+    if let Ok(mut failure) = failure.lock()
+        && failure.is_none()
+    {
+        *failure = Some(status);
     }
 }
 

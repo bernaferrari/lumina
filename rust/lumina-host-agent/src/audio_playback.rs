@@ -1,11 +1,11 @@
 #[path = "audio_playback_pcm.rs"]
 mod pcm;
 
-use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::thread;
 
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::SampleFormat;
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use tracing::warn;
 
 pub fn spawn_viewer_audio_playback() -> SyncSender<(u32, u8, Vec<u8>)> {

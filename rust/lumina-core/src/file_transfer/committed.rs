@@ -10,8 +10,8 @@ use std::fs::{self, File, Metadata};
 use std::io;
 use std::path::PathBuf;
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
     Arc,
+    atomic::{AtomicBool, Ordering},
 };
 
 #[derive(Clone, Debug)]
@@ -445,10 +445,10 @@ impl CommittedReceivedFile {
             })();
             // Success and refusal both retire the original capability. Keep
             // the authentic FD clone alive until the ownership check ends.
-            if result.is_err() {
-                if let Some(file) = &file {
-                    directory.retain_failed_child(file.clone(), leaf.clone());
-                }
+            if result.is_err()
+                && let Some(file) = &file
+            {
+                directory.retain_failed_child(file.clone(), leaf.clone());
             }
             self.revoke();
             result

@@ -1,8 +1,8 @@
 //! Bounded QUIC video delivery. Ordered reliable receipts check reader liveness,
 //! but never grant per-frame credit or hold fresh media behind retransmission.
 use std::sync::{
-    atomic::{AtomicBool, AtomicU64, Ordering},
     Arc,
+    atomic::{AtomicBool, AtomicU64, Ordering},
 };
 use std::time::{Duration, Instant};
 
@@ -10,7 +10,7 @@ use lumina_core::error::{LuminaError, Result};
 use lumina_core::protocol::VideoPacket;
 use parking_lot::Mutex;
 use quinn::{Connection, RecvStream, SendStream};
-use tokio::sync::{watch, Notify};
+use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
 use tokio::time::Instant as RetryInstant;
 
@@ -285,7 +285,9 @@ impl Sender {
     pub fn retry_keyframe_recovery(&self) {
         self.progress.retry_keyframe_recovery();
     }
-    pub fn recovery_wakeup(&self) -> impl std::future::Future<Output = ()> + Send + 'static {
+    pub fn recovery_wakeup(
+        &self,
+    ) -> impl std::future::Future<Output = ()> + Send + 'static + use<> {
         self.progress.clone().recovery_wakeup()
     }
     /// False means the frame missed its send budget. The host must recover at
@@ -562,12 +564,14 @@ mod tests {
         }
         assert!(progress.ready().is_err());
         assert!(!progress.take_recovery_request());
-        assert!(progress
-            .acknowledge(Receipt {
-                sequence: 5,
-                recovery: false
-            })
-            .is_err());
+        assert!(
+            progress
+                .acknowledge(Receipt {
+                    sequence: 5,
+                    recovery: false
+                })
+                .is_err()
+        );
         progress.paused.store(true, Ordering::Release);
         progress.ready().unwrap();
         progress
@@ -645,12 +649,14 @@ mod tests {
         progress.sent.store(1, Ordering::Release);
         progress.keyframe_sent(1);
         // Canceling a host select wait does not discard the attempt deadline.
-        assert!(tokio::time::timeout(
-            KEYFRAME_RETRY_INTERVAL - Duration::from_millis(1),
-            progress.clone().recovery_wakeup()
-        )
-        .await
-        .is_err());
+        assert!(
+            tokio::time::timeout(
+                KEYFRAME_RETRY_INTERVAL - Duration::from_millis(1),
+                progress.clone().recovery_wakeup()
+            )
+            .await
+            .is_err()
+        );
         tokio::time::advance(Duration::from_millis(1)).await;
         tokio::time::timeout(Duration::from_millis(1), progress.clone().recovery_wakeup())
             .await
@@ -659,12 +665,14 @@ mod tests {
         assert!(progress.take_recovery_request());
         assert!(!progress.take_recovery_request());
         // If capture itself never produces a refresh, retry remains bounded.
-        assert!(tokio::time::timeout(
-            KEYFRAME_RETRY_INTERVAL - Duration::from_millis(1),
-            progress.clone().recovery_wakeup()
-        )
-        .await
-        .is_err());
+        assert!(
+            tokio::time::timeout(
+                KEYFRAME_RETRY_INTERVAL - Duration::from_millis(1),
+                progress.clone().recovery_wakeup()
+            )
+            .await
+            .is_err()
+        );
         tokio::time::advance(Duration::from_millis(1)).await;
         progress.clone().recovery_wakeup().await;
         progress.retry_keyframe_recovery();
@@ -677,33 +685,39 @@ mod tests {
         progress.sent.store(1, Ordering::Release);
         progress.keyframe_sent(1);
         progress.pause();
-        assert!(tokio::time::timeout(
-            KEYFRAME_RETRY_INTERVAL * 2,
-            progress.clone().recovery_wakeup()
-        )
-        .await
-        .is_err());
+        assert!(
+            tokio::time::timeout(
+                KEYFRAME_RETRY_INTERVAL * 2,
+                progress.clone().recovery_wakeup()
+            )
+            .await
+            .is_err()
+        );
         progress.retry_keyframe_recovery();
         assert!(!progress.take_recovery_request());
         progress.ready().unwrap();
-        assert!(tokio::time::timeout(
-            KEYFRAME_RETRY_INTERVAL - Duration::from_millis(1),
-            progress.clone().recovery_wakeup()
-        )
-        .await
-        .is_err());
+        assert!(
+            tokio::time::timeout(
+                KEYFRAME_RETRY_INTERVAL - Duration::from_millis(1),
+                progress.clone().recovery_wakeup()
+            )
+            .await
+            .is_err()
+        );
         progress
             .acknowledge(Receipt {
                 sequence: 1,
                 recovery: false,
             })
             .unwrap();
-        assert!(tokio::time::timeout(
-            KEYFRAME_RETRY_INTERVAL * 2,
-            progress.clone().recovery_wakeup()
-        )
-        .await
-        .is_err());
+        assert!(
+            tokio::time::timeout(
+                KEYFRAME_RETRY_INTERVAL * 2,
+                progress.clone().recovery_wakeup()
+            )
+            .await
+            .is_err()
+        );
         progress.retry_keyframe_recovery();
         assert!(!progress.take_recovery_request());
         // The wait owns no detached task. Cancel and drop the old stream state;
@@ -713,12 +727,14 @@ mod tests {
         drop(progress);
         assert!(retired.upgrade().is_none());
         let replacement = Arc::new(Progress::default());
-        assert!(tokio::time::timeout(
-            KEYFRAME_RETRY_INTERVAL * 2,
-            replacement.clone().recovery_wakeup()
-        )
-        .await
-        .is_err());
+        assert!(
+            tokio::time::timeout(
+                KEYFRAME_RETRY_INTERVAL * 2,
+                replacement.clone().recovery_wakeup()
+            )
+            .await
+            .is_err()
+        );
         assert!(!replacement.take_recovery_request());
     }
 

@@ -175,12 +175,14 @@ async fn receipt_fixture() -> ReceiptFixture {
 #[tokio::test]
 async fn reliable_video_does_not_acquire_a_lossy_keyframe_retry_timer() {
     let fixture = receipt_fixture().await;
-    assert!(time::timeout(
-        Duration::from_millis(20),
-        fixture.video.keyframe_recovery_wakeup()
-    )
-    .await
-    .is_err());
+    assert!(
+        time::timeout(
+            Duration::from_millis(20),
+            fixture.video.keyframe_recovery_wakeup()
+        )
+        .await
+        .is_err()
+    );
     fixture.video.retry_keyframe_recovery();
     assert!(!fixture.video.take_keyframe_request());
 }
@@ -251,9 +253,11 @@ async fn duplicate_receipt_flood_cannot_extend_the_wait_budget() {
     });
     let result = time::timeout(Duration::from_secs(6), fixture.video.ready_for_packet()).await;
     flood.abort();
-    assert!(result
-        .expect("duplicate receipts must not reset the deadline")
-        .is_err());
+    assert!(
+        result
+            .expect("duplicate receipts must not reset the deadline")
+            .is_err()
+    );
     assert!(fixture.video.ready_for_packet().await.is_err());
 }
 

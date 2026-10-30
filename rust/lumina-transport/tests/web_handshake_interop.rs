@@ -6,7 +6,7 @@ use lumina_core::{
     protocol::VideoPacket,
 };
 use lumina_crypto::{Decryptor, Encryptor, LABEL_VIDEO_S2C};
-use lumina_transport::handshake::{client_handshake_io, server_handshake_io, HandshakeIo};
+use lumina_transport::handshake::{HandshakeIo, client_handshake_io, server_handshake_io};
 use std::{future::Future, path::PathBuf, pin::Pin, process::Stdio};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::process::{ChildStdin, ChildStdout, Command};

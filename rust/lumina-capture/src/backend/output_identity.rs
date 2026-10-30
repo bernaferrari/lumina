@@ -37,7 +37,7 @@ pub(crate) fn matching_output_index(
 
 #[cfg(test)]
 mod tests {
-    use super::{matching_output_index, LinuxOutputIdentity, OutputCandidate};
+    use super::{LinuxOutputIdentity, OutputCandidate, matching_output_index};
 
     fn candidate(name: &str, index: usize) -> OutputCandidate {
         OutputCandidate {

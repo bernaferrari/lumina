@@ -1,7 +1,7 @@
 //! Viewer-owned configuration, encoder, keyframe requests and media lifetime.
 use std::sync::{
-    atomic::{AtomicBool, AtomicU64, Ordering},
     Arc,
+    atomic::{AtomicBool, AtomicU64, Ordering},
 };
 use tokio::sync::broadcast;
 

@@ -4,8 +4,8 @@ use crate::control::{
     FileStartPayload, FileTransferFailure as Failure, FileTransferState as State,
 };
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 

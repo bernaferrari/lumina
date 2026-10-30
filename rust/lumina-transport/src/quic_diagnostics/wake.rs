@@ -1,10 +1,10 @@
-use super::{enabled, ConnectionProbe};
+use super::{ConnectionProbe, enabled};
 use lumina_core::stage_trace::{self, Outcome, Stage};
 use parking_lot::Mutex;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::task::{Context, Poll, Wake, Waker};
 
 #[derive(Default)]
@@ -27,13 +27,13 @@ impl WakeTap {
     }
 
     fn signal(&self) {
-        if enabled() {
-            if let Some(now) = stage_trace::timestamp_ns() {
-                let _ =
-                    self.at_ns
-                        .compare_exchange(0, now.max(1), Ordering::AcqRel, Ordering::Relaxed);
-                self.wakes.fetch_add(1, Ordering::Relaxed);
-            }
+        if enabled()
+            && let Some(now) = stage_trace::timestamp_ns()
+        {
+            let _ = self
+                .at_ns
+                .compare_exchange(0, now.max(1), Ordering::AcqRel, Ordering::Relaxed);
+            self.wakes.fetch_add(1, Ordering::Relaxed);
         }
         let parent = self.parent.lock().clone();
         if let Some(parent) = parent {

@@ -43,8 +43,8 @@ pub(crate) async fn accept_while_reaping<F: Future, T: Send + 'static>(
 mod tests {
     use super::*;
     use std::sync::{
-        atomic::{AtomicUsize, Ordering},
         Arc,
+        atomic::{AtomicUsize, Ordering},
     };
     use tokio::sync::Notify;
 

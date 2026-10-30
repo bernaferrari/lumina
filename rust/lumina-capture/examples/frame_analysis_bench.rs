@@ -92,7 +92,9 @@ fn main() {
                 &frames,
                 iterations,
             );
-            println!("{{\"case\":\"{case}\",\"trial\":\"{trial}\",\"profile\":\"{profile}\",\"width\":1920,\"height\":1080,\"samples\":{iterations},\"p50_us\":{p50_us:.3},\"p95_us\":{p95_us:.3},\"claim\":\"analysis_only_no_stream_latency\"}}");
+            println!(
+                "{{\"case\":\"{case}\",\"trial\":\"{trial}\",\"profile\":\"{profile}\",\"width\":1920,\"height\":1080,\"samples\":{iterations},\"p50_us\":{p50_us:.3},\"p95_us\":{p95_us:.3},\"claim\":\"analysis_only_no_stream_latency\"}}"
+            );
         }
     }
 }

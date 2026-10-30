@@ -5,23 +5,23 @@ use std::time::{Duration, Instant};
 use lumina_core::error::{LuminaError, Result};
 
 use crate::auth::encrypt_challenge;
-use crate::auth_ard::{authenticate_ard, SECURITY_ARD};
+use crate::auth_ard::{SECURITY_ARD, authenticate_ard};
 use crate::encodings::{
-    decode_hextile, decode_rre, decode_tight, decode_zrle, read_pixel, Framebuffer,
     CLIENT_ENCODINGS, ENCODING_COPY_RECT, ENCODING_HEXTILE, ENCODING_RAW, ENCODING_RRE,
-    ENCODING_TIGHT, ENCODING_ZRLE, PSEUDO_CURSOR, PSEUDO_DESKTOP_SIZE,
-    PSEUDO_EXTENDED_DESKTOP_SIZE,
+    ENCODING_TIGHT, ENCODING_ZRLE, Framebuffer, PSEUDO_CURSOR, PSEUDO_DESKTOP_SIZE,
+    PSEUDO_EXTENDED_DESKTOP_SIZE, decode_hextile, decode_rre, decode_tight, decode_zrle,
+    read_pixel,
 };
 use crate::extended_clipboard::{
-    self, encode_image_provide, encode_text_provide, ExtendedClipboardData,
+    self, ExtendedClipboardData, encode_image_provide, encode_text_provide,
 };
 use crate::protocol::{
-    decode_cut_text, encode_client_cut_text, parse_server_init, parse_vnc_endpoint, write_u16_be,
-    write_u32_be, PixelFormat, ServerInfo, VncAuthMode, VncConnectOptions, VncEndpoint,
-    RFB_VERSION, SECURITY_NONE, SECURITY_VNC_AUTH,
+    PixelFormat, RFB_VERSION, SECURITY_NONE, SECURITY_VNC_AUTH, ServerInfo, VncAuthMode,
+    VncConnectOptions, VncEndpoint, decode_cut_text, encode_client_cut_text, parse_server_init,
+    parse_vnc_endpoint, write_u16_be, write_u32_be,
 };
 use crate::tls_stream::TlsVncStream;
-use crate::vencrypt::{negotiate_vencrypt, SECURITY_VENCRYPT};
+use crate::vencrypt::{SECURITY_VENCRYPT, negotiate_vencrypt};
 
 #[cfg(feature = "ssh-tunnel")]
 use crate::tunnel::{SshTunnel, SshTunnelConfig};
@@ -620,7 +620,7 @@ impl VncClient {
                 VncTransport::Memory(_) => {
                     return Err(LuminaError::Transport(
                         "TLS is not available on an in-memory stream".into(),
-                    ))
+                    ));
                 }
             };
         if let VncTransport::Tls(tls) = &self.stream {
@@ -1385,9 +1385,11 @@ mod tests {
         client.request_framebuffer_update(true).unwrap();
         // Answer with an empty FramebufferUpdate; the next request goes out again.
         send(&mut server_end, &[0, 0, 0, 0]);
-        assert!(client
-            .poll_server_message(Duration::from_secs(2), &mut no_frame, &mut no_clipboard)
-            .unwrap());
+        assert!(
+            client
+                .poll_server_message(Duration::from_secs(2), &mut no_frame, &mut no_clipboard)
+                .unwrap()
+        );
         client.request_framebuffer_update(true).unwrap();
         server_end
             .set_read_timeout(Some(Duration::from_millis(300)))

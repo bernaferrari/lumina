@@ -360,7 +360,8 @@ fn finish(
         {
             return Err(closed());
         }
-        let metadata = match state
+
+        match state
             .records
             .iter()
             .find(|entry| entry.catalog_id == metadata.catalog_id)
@@ -370,8 +371,7 @@ fn finish(
                 state.records.push(metadata.clone());
                 metadata
             }
-        };
-        metadata
+        }
     };
     Ok(metadata)
 }

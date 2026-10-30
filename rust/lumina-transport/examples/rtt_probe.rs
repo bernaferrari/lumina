@@ -10,7 +10,7 @@ use std::env;
 use std::net::SocketAddr;
 use std::time::Instant;
 
-use lumina_transport::{client_handshake, server_handshake, QuicClient, QuicConfig, QuicServer};
+use lumina_transport::{QuicClient, QuicConfig, QuicServer, client_handshake, server_handshake};
 
 const CREDENTIAL: &[u8] = b"latency-bakeoff";
 

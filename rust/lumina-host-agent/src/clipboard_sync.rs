@@ -334,10 +334,10 @@ fn run_worker(
             continue;
         }
         next_poll = Instant::now() + interval;
-        if let Some(change) = watch.poll(&mut backend) {
-            if changes.blocking_send(change).is_err() {
-                return;
-            }
+        if let Some(change) = watch.poll(&mut backend)
+            && changes.blocking_send(change).is_err()
+        {
+            return;
         }
     }
 }

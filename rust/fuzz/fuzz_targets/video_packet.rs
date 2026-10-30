@@ -4,7 +4,7 @@
 
 use libfuzzer_sys::fuzz_target;
 use lumina_core::protocol::VideoPacket;
-use lumina_transport::video_fragment::{fragment_frame, FrameReassembler, ReassemblyOutcome};
+use lumina_transport::video_fragment::{FrameReassembler, ReassemblyOutcome, fragment_frame};
 
 fuzz_target!(|data: &[u8]| {
     let Some((&mode, rest)) = data.split_first() else {

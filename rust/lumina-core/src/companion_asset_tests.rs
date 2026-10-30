@@ -1,5 +1,5 @@
 use super::*;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 fn icon(data: &str) -> Value {
     json!({
@@ -29,9 +29,11 @@ fn bounded_menu_icon_references_cross_the_native_validation_boundary() {
         "metadata must carry an icon reference without its PNG bytes"
     );
     let wire = serde_json::to_value(response).unwrap();
-    assert!(wire["snapshot"]["menu"][0]["icon"]
-        .get("data_base64")
-        .is_none());
+    assert!(
+        wire["snapshot"]["menu"][0]["icon"]
+            .get("data_base64")
+            .is_none()
+    );
 }
 
 #[test]
@@ -99,14 +101,16 @@ fn reference_projection_preserves_canonical_assets_and_menu_actions() {
         wire["snapshot"]["menu"][0]["icon"]["hash"],
         original["snapshot"]["menu"][0]["icon"]["hash"]
     );
-    assert!(wire["snapshot"]["menu"][0]["icon"]
-        .get("data_base64")
-        .is_none());
+    assert!(
+        wire["snapshot"]["menu"][0]["icon"]
+            .get("data_base64")
+            .is_none()
+    );
 }
 
 #[test]
 fn batches_defer_known_icons_that_do_not_fit_and_reject_invalid_requests() {
-    use assets::{parse_hashes, CompanionAssetBatch};
+    use assets::{CompanionAssetBatch, parse_hashes};
     for target in ["[]", "[\"/etc/passwd\"]", "{}"] {
         assert!(parse_hashes(Some(target)).is_err());
     }

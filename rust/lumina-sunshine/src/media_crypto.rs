@@ -8,10 +8,10 @@
 
 use aes::Aes128;
 use aes_gcm::{
-    aead::{consts::U12, consts::U16, AeadInOut, KeyInit, Tag},
     AesGcm,
+    aead::{AeadInOut, KeyInit, Tag, consts::U12, consts::U16},
 };
-use cbc::cipher::{block_padding::Pkcs7, BlockModeDecrypt, KeyIvInit};
+use cbc::cipher::{BlockModeDecrypt, KeyIvInit, block_padding::Pkcs7};
 use std::collections::{HashSet, VecDeque};
 
 use crate::Error;
@@ -214,10 +214,10 @@ impl VideoDecryptor {
             })?;
         self.seen_nonces.insert(nonce);
         self.nonce_order.push_back(nonce);
-        if self.nonce_order.len() > MAX_SEEN_VIDEO_NONCES {
-            if let Some(old) = self.nonce_order.pop_front() {
-                self.seen_nonces.remove(&old);
-            }
+        if self.nonce_order.len() > MAX_SEEN_VIDEO_NONCES
+            && let Some(old) = self.nonce_order.pop_front()
+        {
+            self.seen_nonces.remove(&old);
         }
         Ok(plaintext)
     }
@@ -265,8 +265,8 @@ impl AudioDecryptor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aes::cipher::{block_padding::Pkcs7, BlockModeEncrypt, KeyIvInit};
-    use starfire_core::input::{key, mouse_button, mouse_move_abs, mouse_move_rel, MouseButton};
+    use aes::cipher::{BlockModeEncrypt, KeyIvInit, block_padding::Pkcs7};
+    use starfire_core::input::{MouseButton, key, mouse_button, mouse_move_abs, mouse_move_rel};
 
     type Aes128CbcEnc = cbc::Encryptor<Aes128>;
 
@@ -421,11 +421,15 @@ mod tests {
 
         let mut tampered = ciphertext.clone();
         *tampered.last_mut().unwrap() ^= 1;
-        assert!(AudioDecryptor::new(&key, key_id)
-            .open(0, &tampered)
-            .is_err());
-        assert!(AudioDecryptor::new(&[0x32; 16], key_id)
-            .open(0, &ciphertext)
-            .is_err());
+        assert!(
+            AudioDecryptor::new(&key, key_id)
+                .open(0, &tampered)
+                .is_err()
+        );
+        assert!(
+            AudioDecryptor::new(&[0x32; 16], key_id)
+                .open(0, &ciphertext)
+                .is_err()
+        );
     }
 }

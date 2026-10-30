@@ -177,11 +177,13 @@ mod tests {
             4410 * 2,
             "100ms, with one source frame retained for interpolation"
         );
-        assert!(output
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .all(|frame| frame[0] == frame[1]));
+        assert!(
+            output
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .all(|frame| frame[0] == frame[1])
+        );
         assert!(output[2000] > output[1000]);
         assert!((output[output.len() - 1] - 4799).abs() <= 1);
     }
@@ -197,10 +199,12 @@ mod tests {
             .flat_map(|packet| split.convert(48_000, 1, &bytes(packet)).unwrap())
             .collect();
         assert_eq!(actual.len(), expected.len());
-        assert!(actual
-            .iter()
-            .zip(expected)
-            .all(|(actual, expected)| (i32::from(*actual) - i32::from(expected)).abs() <= 1));
+        assert!(
+            actual
+                .iter()
+                .zip(expected)
+                .all(|(actual, expected)| (i32::from(*actual) - i32::from(expected)).abs() <= 1)
+        );
     }
 
     #[test]

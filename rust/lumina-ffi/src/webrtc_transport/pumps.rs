@@ -724,22 +724,21 @@ impl ControlReceiver<'_> {
             .lock()
             .with_session(self.session, |state| state.audio_enabled)
             .unwrap_or(false);
-        if audio_enabled {
-            if let (Some(callback), Ok(payload)) = (audio, message.parse_audio_frame()) {
-                #[cfg(feature = "audio-encode")]
-                let samples = self
-                    .audio_decoder
-                    .decode(payload.sample_rate, payload.channels, &payload.samples)
-                    .unwrap_or(payload.samples);
-                #[cfg(not(feature = "audio-encode"))]
-                let samples = payload.samples.clone();
-                callback.on_audio_frame(
-                    payload.timestamp_us,
-                    payload.sample_rate,
-                    payload.channels,
-                    samples,
-                );
-            }
+        if audio_enabled && let (Some(callback), Ok(payload)) = (audio, message.parse_audio_frame())
+        {
+            #[cfg(feature = "audio-encode")]
+            let samples = self
+                .audio_decoder
+                .decode(payload.sample_rate, payload.channels, &payload.samples)
+                .unwrap_or(payload.samples);
+            #[cfg(not(feature = "audio-encode"))]
+            let samples = payload.samples.clone();
+            callback.on_audio_frame(
+                payload.timestamp_us,
+                payload.sample_rate,
+                payload.channels,
+                samples,
+            );
         }
     }
 
@@ -770,14 +769,13 @@ impl ControlReceiver<'_> {
                 _ => None,
             },
         };
-        if let Some((sender, response)) = answer {
-            if sender
+        if let Some((sender, response)) = answer
+            && sender
                 .send_async(ControlMessage::file_transfer_response(&response))
                 .await
                 .is_err()
-            {
-                return ControlFlow::Break(());
-            }
+        {
+            return ControlFlow::Break(());
         }
         ControlFlow::Continue(())
     }

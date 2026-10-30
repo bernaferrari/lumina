@@ -184,9 +184,11 @@ fn rejects_json_shapes_that_exceed_the_collection_budget() {
 fn input_parser_requires_one_bounded_json_value() {
     let valid = ControlMessage::input(r#"{"kind":"key"}"#);
     assert_eq!(valid.parse_input_json().unwrap(), r#"{"kind":"key"}"#);
-    assert!(ControlMessage::input("not-json")
-        .parse_input_json()
-        .is_err());
+    assert!(
+        ControlMessage::input("not-json")
+            .parse_input_json()
+            .is_err()
+    );
 }
 
 #[test]
@@ -379,13 +381,15 @@ fn session_transfers_written_to_the_audit_log_are_bounded_and_printable() {
             "{id:?} {from:?} {to:?}"
         );
     }
-    assert!(transfer(
-        "t",
-        "Laptop",
-        "Phone",
-        Some("n".repeat(SESSION_TRANSFER_MAX_NOTE_CHARS + 1))
-    )
-    .is_err());
+    assert!(
+        transfer(
+            "t",
+            "Laptop",
+            "Phone",
+            Some("n".repeat(SESSION_TRANSFER_MAX_NOTE_CHARS + 1))
+        )
+        .is_err()
+    );
     let oversized = ControlMessage {
         kind: MSG_SESSION_TRANSFER,
         payload: vec![b' '; SESSION_TRANSFER_MAX_BYTES + 1],

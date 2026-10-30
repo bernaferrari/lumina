@@ -5,13 +5,13 @@ use std::sync::OnceLock;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+use ironrdp::cliprdr::CliprdrClient;
 use ironrdp::cliprdr::backend::CliprdrBackend;
 use ironrdp::cliprdr::pdu::{
     ClipboardFormat, ClipboardFormatId, ClipboardGeneralCapabilityFlags, FileContentsRequest,
     FileContentsResponse, FormatDataRequest, FormatDataResponse, LockDataId,
     OwnedFormatDataResponse,
 };
-use ironrdp::cliprdr::CliprdrClient;
 
 use ironrdp::rdpdr::Rdpdr;
 
@@ -131,12 +131,11 @@ impl CliprdrBackend for LuminaCliprdrBackend {
             return;
         }
         let data = response.data();
-        if !data.is_empty() {
-            if let Ok(png) = crate::clipboard_image::decode_dib_to_png(data) {
-                if let Ok(mut guard) = self.state.lock() {
-                    guard.remote_image_png = Some(png);
-                }
-            }
+        if !data.is_empty()
+            && let Ok(png) = crate::clipboard_image::decode_dib_to_png(data)
+            && let Ok(mut guard) = self.state.lock()
+        {
+            guard.remote_image_png = Some(png);
         }
     }
 

@@ -243,9 +243,11 @@ fn legacy_requests_and_other_versions_are_told_to_update() {
     };
     let good = to_hex(&[9u8; 32]);
     assert!(parse_ask(&ask(ACCESS_SAS_VERSION, good.clone(), "Phone".into())).is_ok());
-    assert!(parse_ask(&ask(0, good.clone(), "Phone".into()))
-        .unwrap_err()
-        .contains("Update Lumina"));
+    assert!(
+        parse_ask(&ask(0, good.clone(), "Phone".into()))
+            .unwrap_err()
+            .contains("Update Lumina")
+    );
     assert!(
         parse_ask(&ask(ACCESS_SAS_VERSION + 1, good.clone(), "Phone".into()))
             .unwrap_err()

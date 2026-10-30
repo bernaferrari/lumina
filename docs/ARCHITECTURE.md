@@ -191,7 +191,8 @@ and [DISTRIBUTION.md](DISTRIBUTION.md).
 
 | Tool | Version | Source |
 | --- | --- | --- |
-| Rust | 1.99.0 | `rust-toolchain.toml`, `rust-version` in `rust/Cargo.toml` |
+| Rust | stable | `rust-toolchain.toml`. Minimum `rust-version` in `rust/Cargo.toml` is 1.99 |
+| Rust edition | 2024 | Product workspace and fuzz harness; vendored dependencies retain their own editions |
 | Gradle | 9.8.1 | `gradle/wrapper/gradle-wrapper.properties` |
 | Android Gradle Plugin | 9.4.1 | `gradle/libs.versions.toml` |
 | Kotlin | 2.4.21 | `gradle/libs.versions.toml` |

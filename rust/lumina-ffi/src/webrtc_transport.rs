@@ -283,10 +283,10 @@ impl Drop for WebRtcConnectGuard {
         if !self.armed {
             return;
         }
-        if let Some(state) = WEBRTC.lock().state_for_mut(&self.session) {
-            if state.disconnect_epoch == self.disconnect_epoch {
-                state.connecting = false;
-            }
+        if let Some(state) = WEBRTC.lock().state_for_mut(&self.session)
+            && state.disconnect_epoch == self.disconnect_epoch
+        {
+            state.connecting = false;
         }
     }
 }

@@ -20,7 +20,7 @@ use crate::video::{EncodedVideoFrame, VideoEncoder, VideoEncoderConfig};
 mod ffi {
     use std::os::raw::c_int;
 
-    extern "C" {
+    unsafe extern "C" {
         pub fn vt_encoder_available(codec_type: i32) -> c_int;
         pub fn vt_encoder_create(
             width: i32,

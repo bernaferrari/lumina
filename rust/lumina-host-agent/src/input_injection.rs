@@ -1,9 +1,9 @@
 use serde_json::Value;
 use std::collections::VecDeque;
 use std::sync::{
-    atomic::{AtomicBool, AtomicU64, Ordering},
-    mpsc::{sync_channel, SyncSender},
     Arc, Condvar, Mutex,
+    atomic::{AtomicBool, AtomicU64, Ordering},
+    mpsc::{SyncSender, sync_channel},
 };
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -328,16 +328,16 @@ impl InputInjector {
             .pending_status
             .take()
             .or_else(|| self.owner.as_ref().and_then(NativeOwner::status));
-        if let Some(status) = status {
-            if let Some(reason) = status.failure_reason() {
-                // A failed owner is never reused. Dropping it also initiates
-                // backend-owned held-state cleanup before recovery is allowed.
-                self.owner.take();
-                self.failure = Some(InputFailedEvent {
-                    reason,
-                    recoverable: true,
-                });
-            }
+        if let Some(status) = status
+            && let Some(reason) = status.failure_reason()
+        {
+            // A failed owner is never reused. Dropping it also initiates
+            // backend-owned held-state cleanup before recovery is allowed.
+            self.owner.take();
+            self.failure = Some(InputFailedEvent {
+                reason,
+                recoverable: true,
+            });
         }
     }
 

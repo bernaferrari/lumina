@@ -200,11 +200,7 @@ pub(super) fn initial_desktop_generation() -> u64 {
         .unwrap_or(1);
     let pid = u64::from(std::process::id());
     let generation = nanos ^ pid.rotate_left(17);
-    if generation == 0 {
-        1
-    } else {
-        generation
-    }
+    if generation == 0 { 1 } else { generation }
 }
 
 pub(super) fn advance_desktop_generation() -> u64 {

@@ -587,7 +587,9 @@ async fn real_download_waits_for_receiver_acceptance_before_file_data() {
     drop(pair);
     drop(source);
     drop(destination);
-    eprintln!("credit_download_acceptance control_seen={control_seen} premature_chunks={premature_chunks} premature_bytes={premature_bytes}");
+    eprintln!(
+        "credit_download_acceptance control_seen={control_seen} premature_chunks={premature_chunks} premature_bytes={premature_bytes}"
+    );
     assert!(
         control_seen,
         "ordinary control must pass while receiver acceptance is withheld"
@@ -701,10 +703,10 @@ async fn real_download_bounds_unacknowledged_data_and_allows_control_then_cancel
             .await
             .unwrap()
             .unwrap();
-        if let Ok(response) = message.parse_file_transfer_response() {
-            if response.transfer_id == id {
-                break response;
-            }
+        if let Ok(response) = message.parse_file_transfer_response()
+            && response.transfer_id == id
+        {
+            break response;
         }
     };
     retired_download_worker(worker).await;
@@ -715,7 +717,9 @@ async fn real_download_bounds_unacknowledged_data_and_allows_control_then_cancel
     drop(pair);
     drop(source);
     drop(destination);
-    eprintln!("credit_download_progress control_seen={control_seen} premature_chunks={premature_chunks} premature_bytes={premature_bytes}");
+    eprintln!(
+        "credit_download_progress control_seen={control_seen} premature_chunks={premature_chunks} premature_bytes={premature_bytes}"
+    );
     assert!(
         control_seen,
         "ordinary control must pass during withheld progress credit"

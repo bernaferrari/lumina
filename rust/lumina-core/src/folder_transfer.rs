@@ -11,8 +11,8 @@ use std::fs::{File, Metadata};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use rustix::fs::{self, AtFlags, Dir, FileType, Mode, OFlags};
 use serde::{Deserialize, Serialize};
@@ -528,7 +528,7 @@ impl ReceivedFolderBuilder {
                         return Err(io::Error::new(
                             io::ErrorKind::WriteZero,
                             "Folder spool write stopped",
-                        ))
+                        ));
                     }
                     Ok(count) => written += count,
                 }
@@ -1095,10 +1095,10 @@ impl CreatedEmptyDirectory {
 }
 impl Drop for CreatedEmptyDirectory {
     fn drop(&mut self) {
-        if self.armed {
-            if let Err(error) = self.cleanup() {
-                tracing::warn!(kind = ?error.kind(), "New empty folder namespace cleanup could not be confirmed");
-            }
+        if self.armed
+            && let Err(error) = self.cleanup()
+        {
+            tracing::warn!(kind = ?error.kind(), "New empty folder namespace cleanup could not be confirmed");
         }
     }
 }

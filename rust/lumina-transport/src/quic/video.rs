@@ -143,7 +143,7 @@ impl VideoStream {
     /// media has no lossy recovery timer and leaves this branch pending.
     pub fn keyframe_recovery_wakeup(
         &self,
-    ) -> impl std::future::Future<Output = ()> + Send + 'static {
+    ) -> impl std::future::Future<Output = ()> + Send + 'static + use<> {
         let wakeup = match &self.media {
             VideoMedia::Datagrams {
                 delivery: crate::datagram_video::Delivery::Sender(sender),
@@ -218,10 +218,10 @@ impl VideoStream {
                 let window = feedback.sender()?;
                 let span = span.detail(window.trace_counters(allowance));
                 let counters = window.trace_counters(allowance);
-                if counters[0].saturating_sub(counters[1]) >= allowance {
-                    if let Some(probe) = &self.diagnostics {
-                        probe.snapshot(&self.connection);
-                    }
+                if counters[0].saturating_sub(counters[1]) >= allowance
+                    && let Some(probe) = &self.diagnostics
+                {
+                    probe.snapshot(&self.connection);
                 }
                 let result = window
                     .ready(recv, allowance, self.trace_owner, self.diagnostics.as_ref())

@@ -526,9 +526,11 @@ mod tests {
         receiver.push(&parts[0], now).unwrap();
         let corrupt = take_frame(&mut receiver, now);
         let packet = VideoPacket::decode(&corrupt).unwrap();
-        assert!(Decryptor::new(&[4; 32])
-            .decrypt_packet(&packet.payload)
-            .is_err());
+        assert!(
+            Decryptor::new(&[4; 32])
+                .decrypt_packet(&packet.payload)
+                .is_err()
+        );
     }
 
     #[test]

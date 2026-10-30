@@ -6,7 +6,7 @@ use lumina_core::error::{LuminaError, Result};
 use lumina_core::frame_layout::FrameLayout;
 use vpx_sys::*;
 
-use crate::yuv::{i420_to_rgba as convert_i420, Matrix, Plane, Range};
+use crate::yuv::{Matrix, Plane, Range, i420_to_rgba as convert_i420};
 
 pub struct VpxDecoder {
     ctx: vpx_codec_ctx_t,
@@ -199,7 +199,7 @@ fn i420_to_rgba(
 }
 
 macro_rules! call_vpx {
-    ($x:expr) => {{
+    ($x:expr_2021) => {{
         let result = unsafe { $x };
         let code = unsafe { std::mem::transmute::<vpx_sys::vpx_codec_err_t, i32>(result) };
         if code != 0 {
@@ -211,7 +211,7 @@ macro_rules! call_vpx {
 }
 
 macro_rules! call_vpx_ptr {
-    ($x:expr) => {{
+    ($x:expr_2021) => {{
         let result = unsafe { $x };
         if result.is_null() {
             Err(LuminaError::Codec("libvpx returned null".into()))

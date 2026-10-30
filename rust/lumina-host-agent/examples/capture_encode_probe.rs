@@ -1,6 +1,6 @@
 //! Bounded capture/encoder comparison. Stage timings are not display latency.
 use clap::Parser;
-use lumina_capture::{downscale_for_encode, CaptureConfig, CapturePipeline, FrameDiffer};
+use lumina_capture::{CaptureConfig, CapturePipeline, FrameDiffer, downscale_for_encode};
 use lumina_core::capabilities::VideoCodec;
 use lumina_encode::{
     compute_motion_diff,
@@ -130,9 +130,25 @@ fn main() -> anyhow::Result<()> {
         std::thread::sleep(interval.saturating_sub(iteration.elapsed()));
     }
     anyhow::ensure!(count > 0, "encoder produced no packets");
-    println!("native_pipeline codec={codec:?} backend={backend} frames={} packets={count} elapsed_ms={} capture_p50_ms={:.2} capture_p95_ms={:.2} scale_p50_ms={:.2} analyse_p50_ms={:.2} encode_p50_ms={:.2} encode_p95_ms={:.2} payload_bytes={bytes}", args.frames, started.elapsed().as_millis(), percentile(&mut captures, 50), percentile(&mut captures, 95), percentile(&mut scales, 50), percentile(&mut analyses, 50), percentile(&mut encodes, 50), percentile(&mut encodes, 95));
+    println!(
+        "native_pipeline codec={codec:?} backend={backend} frames={} packets={count} elapsed_ms={} capture_p50_ms={:.2} capture_p95_ms={:.2} scale_p50_ms={:.2} analyse_p50_ms={:.2} encode_p50_ms={:.2} encode_p95_ms={:.2} payload_bytes={bytes}",
+        args.frames,
+        started.elapsed().as_millis(),
+        percentile(&mut captures, 50),
+        percentile(&mut captures, 95),
+        percentile(&mut scales, 50),
+        percentile(&mut analyses, 50),
+        percentile(&mut encodes, 50),
+        percentile(&mut encodes, 95)
+    );
     if !capture_source.is_empty() {
-        println!("capture_source_p50_ms={:.2} capture_source_p95_ms={:.2} capture_queue_p50_ms={:.2} capture_queue_p95_ms={:.2}", percentile(&mut capture_source, 50), percentile(&mut capture_source, 95), percentile(&mut capture_queue, 50), percentile(&mut capture_queue, 95));
+        println!(
+            "capture_source_p50_ms={:.2} capture_source_p95_ms={:.2} capture_queue_p50_ms={:.2} capture_queue_p95_ms={:.2}",
+            percentile(&mut capture_source, 50),
+            percentile(&mut capture_source, 95),
+            percentile(&mut capture_queue, 50),
+            percentile(&mut capture_queue, 95)
+        );
     }
     Ok(())
 }

@@ -2,7 +2,7 @@ use super::*;
 use lumina_core::control::ControlMessage;
 use lumina_core::protocol::VideoPacket;
 use lumina_transport::quic::QuicConnection;
-use lumina_transport::{tls, QuicConfig, QuicServer};
+use lumina_transport::{QuicConfig, QuicServer, tls};
 
 const CREDIT_BYTES: u32 = 32 * 1024;
 

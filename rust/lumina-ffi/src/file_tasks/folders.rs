@@ -381,15 +381,20 @@ impl FileTasks {
             .collect();
         let mut result = Ok(jobs.len());
         for job in jobs {
-            if let Some(mut owned) = PendingFolderJoin::take(&job.supervisor) {
-                let joined = owned.handle.as_mut().expect("exact owned supervisor").await;
-                owned.handle.take();
-                job.joined.store(true, Ordering::Release);
-                if joined.is_err() {
-                    result = Err("actual supervisor panicked");
+            match PendingFolderJoin::take(&job.supervisor) {
+                Some(mut owned) => {
+                    let joined = owned.handle.as_mut().expect("exact owned supervisor").await;
+                    owned.handle.take();
+                    job.joined.store(true, Ordering::Release);
+                    if joined.is_err() {
+                        result = Err("actual supervisor panicked");
+                    }
                 }
-            } else if !job.joined.load(Ordering::Acquire) {
-                result = Err("actual supervisor remains owned by another join waiter");
+                _ => {
+                    if !job.joined.load(Ordering::Acquire) {
+                        result = Err("actual supervisor remains owned by another join waiter");
+                    }
+                }
             }
         }
         result
@@ -638,25 +643,21 @@ async fn next(
     allow_cancel: bool,
     wait: Duration,
 ) -> Result<ControlMessage, JobError> {
-    if !allow_cancel {
-        if let Some(error) = job.error() {
-            return Err(error);
-        }
+    if !allow_cancel && let Some(error) = job.error() {
+        return Err(error);
     }
     let end = tokio::time::Instant::now() + wait;
     loop {
         let changed = job.task.folder_changed.notified();
         tokio::pin!(changed);
         changed.as_mut().enable();
-        if !allow_cancel {
-            if let Some(error) = job.error() {
-                return Err(error);
-            }
+        if !allow_cancel && let Some(error) = job.error() {
+            return Err(error);
         }
         tokio::select! {
             biased;
             _ = job.task.transport.cancelled() => return Err(JobError::Disconnected),
-            _ = &mut changed => { if !allow_cancel { if let Some(error) = job.error() { return Err(error); } } },
+            _ = &mut changed => { if !allow_cancel && let Some(error) = job.error() { return Err(error); } },
             result = tokio::time::timeout_at(end, queue.recv()) => return match result {
                 Ok(Some(message)) => Ok(message), Ok(None) => Err(JobError::Disconnected),
                 Err(_) => Err(JobError::Failed(Failure::TimedOut)),
@@ -726,12 +727,13 @@ async fn request(
             FOLDER_WAIT
         };
     #[cfg(test)]
-    if is_finish && !allow_cancel {
-        if let Some(files) = job.files.upgrade() {
-            let held = files.folders.held_finish_reply.lock().clone();
-            if let Some(held) = held {
-                held.observe_deadline(&id, end);
-            }
+    if is_finish
+        && !allow_cancel
+        && let Some(files) = job.files.upgrade()
+    {
+        let held = files.folders.held_finish_reply.lock().clone();
+        if let Some(held) = held {
+            held.observe_deadline(&id, end);
         }
     }
     loop {

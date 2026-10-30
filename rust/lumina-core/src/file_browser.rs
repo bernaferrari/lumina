@@ -693,7 +693,7 @@ pub fn open_download_file(requested_path: &str) -> Result<(fs::File, String, u64
 fn open_regular_download(path: &Path) -> Result<fs::File> {
     #[cfg(unix)]
     let file = {
-        use rustix::fs::{openat, Mode, OFlags};
+        use rustix::fs::{Mode, OFlags, openat};
         let parent = path
             .parent()
             .ok_or_else(|| LuminaError::Transport("download target has no parent".into()))?;
@@ -935,12 +935,10 @@ mod tests {
             }
         }
         assert!(resolve_safe_path_for("Documents", &home, RemoteAccess::Write).is_ok());
-        assert!(validate_remote_access(
-            &home.join("Downloads/new.txt"),
-            &home,
-            RemoteAccess::Write
-        )
-        .is_ok());
+        assert!(
+            validate_remote_access(&home.join("Downloads/new.txt"), &home, RemoteAccess::Write)
+                .is_ok()
+        );
     }
 
     #[test]
@@ -1026,10 +1024,12 @@ mod tests {
         assert_eq!(names, ["Pictures", "visible.txt"], "home={home:?}");
         // The home listing never contains dot entries either.
         let home_listing = list_directory("");
-        assert!(home_listing
-            .entries
-            .iter()
-            .all(|entry| !entry.name.starts_with('.')));
+        assert!(
+            home_listing
+                .entries
+                .iter()
+                .all(|entry| !entry.name.starts_with('.'))
+        );
     }
 
     #[test]
@@ -1137,12 +1137,14 @@ mod tests {
             "the profile folder must not accept uploads"
         );
         // Reading them stays allowed, and ordinary neighbours stay writable.
-        assert!(resolve_safe_path_for(
-            "Documents/PowerShell/profile.ps1",
-            &home,
-            RemoteAccess::Read
-        )
-        .is_ok());
+        assert!(
+            resolve_safe_path_for(
+                "Documents/PowerShell/profile.ps1",
+                &home,
+                RemoteAccess::Read
+            )
+            .is_ok()
+        );
         for relative in [
             "Documents/report.ps1",
             "Documents/PowerShell notes.txt",
@@ -1386,9 +1388,10 @@ mod tests {
         };
         for name in [".bashrc", ".profile", "../.ssh", "Startup", "Library"] {
             assert!(validate_upload_destination(&dir, name).is_err(), "{name}");
-            assert!(!dir
-                .join(crate::file_transfer::sanitize_file_name(name))
-                .exists());
+            assert!(
+                !dir.join(crate::file_transfer::sanitize_file_name(name))
+                    .exists()
+            );
         }
         assert!(validate_upload_destination(&dir, "ação 😀.txt").is_ok());
     }
@@ -1401,11 +1404,13 @@ mod tests {
             return;
         };
         let fifo = dir.join("pipe");
-        assert!(std::process::Command::new("mkfifo")
-            .arg(&fifo)
-            .status()
-            .unwrap()
-            .success());
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&fifo)
+                .status()
+                .unwrap()
+                .success()
+        );
         // There is deliberately no writer: a blocking open would hang this test.
         assert!(open_download_file(fifo.to_str().unwrap()).is_err());
         let canonical_leaf = dir.join("formerly-regular.txt");

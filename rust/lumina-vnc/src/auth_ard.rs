@@ -21,8 +21,8 @@
 
 use std::io::{Read, Write};
 
-use aes::cipher::{Block, BlockCipherEncrypt, Key, KeyInit};
 use aes::Aes128;
+use aes::cipher::{Block, BlockCipherEncrypt, Key, KeyInit};
 use crypto_bigint::{BoxedUint, Odd};
 
 use lumina_core::error::{LuminaError, Result};

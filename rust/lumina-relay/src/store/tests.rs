@@ -119,9 +119,11 @@ fn password_rotation_overwrites_hash() {
 
     // Rotate to a real scrypt hash; the previous value is gone immediately.
     let new_hash = crate::auth::hash_password("new-secret");
-    assert!(store
-        .set_device_password_hash("333333333", &new_hash)
-        .unwrap());
+    assert!(
+        store
+            .set_device_password_hash("333333333", &new_hash)
+            .unwrap()
+    );
     let rotated = store.get_device("333333333").unwrap().unwrap();
     assert_eq!(rotated.password_hash, new_hash);
     assert!(crate::auth::verify_password(
@@ -134,9 +136,11 @@ fn password_rotation_overwrites_hash() {
     ));
 
     // Unknown device -> no row touched.
-    assert!(!store
-        .set_device_password_hash("missing", &new_hash)
-        .unwrap());
+    assert!(
+        !store
+            .set_device_password_hash("missing", &new_hash)
+            .unwrap()
+    );
 }
 
 #[test]
@@ -196,9 +200,11 @@ fn write_failures_are_reported_not_swallowed() {
         .unwrap_err();
     assert!(!error.is_busy(), "{error}");
     assert!(store.insert_session_log(&log("s", "d", 1.0)).is_err());
-    assert!(store
-        .insert_session_with_log("s", "d", "t", "h", "WEBRTC", 1.0, &log("s", "d", 1.0))
-        .is_err());
+    assert!(
+        store
+            .insert_session_with_log("s", "d", "t", "h", "WEBRTC", 1.0, &log("s", "d", 1.0))
+            .is_err()
+    );
     assert!(store.get_session("s").unwrap().is_none());
 }
 
@@ -214,9 +220,11 @@ fn session_and_history_rows_are_written_atomically() {
                  BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
         )
         .unwrap();
-    assert!(store
-        .insert_session_with_log("s", "d", "t", "h", "WEBRTC", 1.0, &log("s", "d", 1.0))
-        .is_err());
+    assert!(
+        store
+            .insert_session_with_log("s", "d", "t", "h", "WEBRTC", 1.0, &log("s", "d", 1.0))
+            .is_err()
+    );
     // The ledger row must not survive the failed history insert.
     assert!(store.get_session("s").unwrap().is_none());
 }
@@ -240,9 +248,11 @@ fn exhausted_pool_is_a_typed_busy_error_not_a_panic() {
 #[test]
 fn failed_delete_does_not_redeem_a_support_code() {
     let store = RelayStore::in_memory().unwrap();
-    assert!(store
-        .insert_support_code("ONE", "dev", "hash", 10.0)
-        .unwrap());
+    assert!(
+        store
+            .insert_support_code("ONE", "dev", "hash", 10.0)
+            .unwrap()
+    );
     store.conn.lock().unwrap().execute_batch("CREATE TRIGGER prevent_delete BEFORE DELETE ON support_codes BEGIN SELECT RAISE(ABORT, 'unavailable'); END;").unwrap();
     assert!(store.take_support_code("ONE", 1.0).is_err());
     assert!(store.support_code_exists("ONE").unwrap());
@@ -262,9 +272,11 @@ fn support_codes_are_never_overwritten() {
 #[test]
 fn expired_support_codes_cannot_be_redeemed() {
     let store = RelayStore::in_memory().unwrap();
-    assert!(store
-        .insert_support_code("OLD", "dev", "hash", 10.0)
-        .unwrap());
+    assert!(
+        store
+            .insert_support_code("OLD", "dev", "hash", 10.0)
+            .unwrap()
+    );
     // At/after expiry the atomic redeem matches nothing...
     assert!(store.take_support_code("OLD", 10.0).unwrap().is_none());
     assert!(store.take_support_code("OLD", 11.0).unwrap().is_none());
@@ -280,9 +292,11 @@ fn pooled_concurrent_redeemers_have_exactly_one_winner() {
     let racers = store.max_connections() as usize;
     for round in 0..24 {
         let code = format!("ONCE-{round}");
-        assert!(store
-            .insert_support_code(&code, "dev", "hash", 1e12)
-            .unwrap());
+        assert!(
+            store
+                .insert_support_code(&code, "dev", "hash", 1e12)
+                .unwrap()
+        );
         let barrier = std::sync::Arc::new(std::sync::Barrier::new(racers));
         let outcomes: Vec<_> = std::thread::scope(|scope| {
             let handles: Vec<_> = (0..racers)
@@ -322,9 +336,11 @@ fn pooled_concurrent_redeemers_have_exactly_one_winner() {
 #[test]
 fn support_codes_are_consumed_atomically() {
     let store = RelayStore::in_memory().unwrap();
-    assert!(store
-        .insert_support_code("ABC123", "dev", "hash", 10.0)
-        .unwrap());
+    assert!(
+        store
+            .insert_support_code("ABC123", "dev", "hash", 10.0)
+            .unwrap()
+    );
     assert!(store.support_code_exists("ABC123").unwrap());
     let taken = store.take_support_code("ABC123", 1.0).unwrap().unwrap();
     assert_eq!(taken, ("dev".into(), "hash".into(), 10.0));
@@ -522,12 +538,14 @@ fn sessions_ledger_insert_get_end() {
     store
         .insert_session("sess", "dev", "tok2", "MOQ", 10.0)
         .unwrap();
-    assert!(store
-        .get_session("sess")
-        .unwrap()
-        .unwrap()
-        .ended_at
-        .is_none());
+    assert!(
+        store
+            .get_session("sess")
+            .unwrap()
+            .unwrap()
+            .ended_at
+            .is_none()
+    );
 }
 
 #[test]

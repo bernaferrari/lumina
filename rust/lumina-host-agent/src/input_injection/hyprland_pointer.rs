@@ -168,7 +168,7 @@ fn request(socket: &std::path::Path, command: &str, limit: usize) -> io::Result<
         let count = match stream.read(&mut chunk) {
             Ok(count) => count,
             Err(error) if error.kind() == ErrorKind::WouldBlock => {
-                use rustix::event::{poll, PollFd, PollFlags, Timespec};
+                use rustix::event::{PollFd, PollFlags, Timespec, poll};
                 let timeout = Timespec::try_from(remaining).map_err(|_| {
                     io::Error::new(
                         ErrorKind::InvalidInput,
@@ -289,12 +289,19 @@ mod tests {
             5,
             "legacy keyboard must clear inherited keymap configuration"
         );
-        assert!(commands
-            .contains(&"keyword device:lumina-remote-input-p1620-n2:kb_variant ".to_string()));
-        assert!(commands
-            .contains(&"keyword device:lumina-remote-input-p1620-n2:kb_options ".to_string()));
-        assert!(commands
-            .contains(&"keyword device:lumina-remote-input-p1620-n2:kb_model pc105".to_string()));
+        assert!(
+            commands
+                .contains(&"keyword device:lumina-remote-input-p1620-n2:kb_variant ".to_string())
+        );
+        assert!(
+            commands
+                .contains(&"keyword device:lumina-remote-input-p1620-n2:kb_options ".to_string())
+        );
+        assert!(
+            commands.contains(
+                &"keyword device:lumina-remote-input-p1620-n2:kb_model pc105".to_string()
+            )
+        );
         assert!(
             commands.contains(&"keyword device:lumina-remote-input-p1620-n2:kb_rules ".to_string())
         );
@@ -442,7 +449,7 @@ mod tests {
 
     #[test]
     fn dialect_matches_the_compositor_dispatch_migration_and_rejects_unknown_versions() {
-        use super::{pointer_dialect, PointerDialect};
+        use super::{PointerDialect, pointer_dialect};
         assert_eq!(
             pointer_dialect(&serde_json::json!({"version":"0.54.3"})),
             Some(PointerDialect::Legacy)

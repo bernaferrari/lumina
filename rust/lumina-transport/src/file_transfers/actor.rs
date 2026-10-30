@@ -313,14 +313,17 @@ impl Drop for FileTransferActor {
         // A cancelled caller cannot truthfully certify cleanup. Preserve the
         // join owner in the captured runtime, which outlives normal host tasks.
         if let Some(worker) = self.worker.take() {
-            if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-                runtime.spawn(async move {
-                    if !matches!(worker.await, Ok(Ok(()))) {
-                        tracing::warn!("Owned file actor cleanup could not be confirmed");
-                    }
-                });
-            } else {
-                tracing::warn!("Owned file actor join owner unavailable; cleanup unconfirmed");
+            match tokio::runtime::Handle::try_current() {
+                Ok(runtime) => {
+                    runtime.spawn(async move {
+                        if !matches!(worker.await, Ok(Ok(()))) {
+                            tracing::warn!("Owned file actor cleanup could not be confirmed");
+                        }
+                    });
+                }
+                _ => {
+                    tracing::warn!("Owned file actor join owner unavailable; cleanup unconfirmed");
+                }
             }
         }
     }

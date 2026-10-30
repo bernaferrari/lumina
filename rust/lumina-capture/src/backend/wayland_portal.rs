@@ -15,9 +15,9 @@ use std::{
     io::Cursor,
     os::fd::OwnedFd,
     sync::{
+        Arc,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError, SyncSender},
-        Arc,
     },
     thread,
     time::Duration,
@@ -32,19 +32,19 @@ use pipewire::{
     properties,
     spa::{
         param::{
+            ParamType,
             format::{FormatProperties, MediaSubtype, MediaType},
             format_utils,
             video::{VideoFormat, VideoInfoRaw},
-            ParamType,
         },
-        pod::{self, serialize::PodSerializer, Pod},
+        pod::{self, Pod, serialize::PodSerializer},
         utils::{Direction, Fraction, Rectangle, SpaTypes},
     },
     stream::{StreamFlags, StreamRc},
 };
 use serde::de::DeserializeOwned;
 use zbus::{
-    blocking::{proxy::SignalIterator, Connection, Proxy},
+    blocking::{Connection, Proxy, proxy::SignalIterator},
     zvariant::{DeserializeDict, OwnedFd as ZbusOwnedFd, OwnedObjectPath, Type, Value},
 };
 

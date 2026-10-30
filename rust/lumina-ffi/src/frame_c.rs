@@ -3,11 +3,11 @@
 
 use std::ffi::c_void;
 
-use lumina_core::ffi_boundary::{catch_panic, FFI_PANICKED};
+use lumina_core::ffi_boundary::{FFI_PANICKED, catch_panic};
 
 /// Opt this session into native frame delivery. Returns `1` on success, `0`
 /// for an unknown session and `-1` if Rust panicked.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn lumina_frames_enable(generation: u64) -> i32 {
     catch_panic("lumina_frames_enable", FFI_PANICKED, || {
         frames_enable(generation)
@@ -48,7 +48,7 @@ fn frames_enable(generation: u64) -> i32 {
 ///
 /// Returns `1` after a copy, `0` when no matching frame is available and `-1`
 /// if Rust panicked (no partial result is reported in that case).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn lumina_frames_copy_with_timestamp(
     generation: u64,
     width: u32,
@@ -164,17 +164,19 @@ mod tests {
             let lease = registry
                 .session_by_generation(session.generation())
                 .unwrap();
-            assert!(registry
-                .with_session_mut(&lease, |state| {
-                    state.last_frame = Some(std::sync::Arc::new(LuminaVideoFrame {
-                        width: 2,
-                        height: 2,
-                        timestamp_us: 42,
-                        data: vec![color; 16],
-                        stride: 8,
-                    }));
-                })
-                .is_some());
+            assert!(
+                registry
+                    .with_session_mut(&lease, |state| {
+                        state.last_frame = Some(std::sync::Arc::new(LuminaVideoFrame {
+                            width: 2,
+                            height: 2,
+                            timestamp_us: 42,
+                            data: vec![color; 16],
+                            stride: 8,
+                        }));
+                    })
+                    .is_some()
+            );
         }
         drop(registry);
         second.activate().unwrap();
@@ -216,17 +218,19 @@ mod tests {
         {
             let mut registry = crate::ENGINE.lock();
             let lease = registry.session_by_generation(owner.generation()).unwrap();
-            assert!(registry
-                .with_session_mut(&lease, |state| {
-                    state.last_frame = Some(std::sync::Arc::new(LuminaVideoFrame {
-                        width: 2,
-                        height: 2,
-                        timestamp_us: 42,
-                        data: vec![42; 16],
-                        stride: 8,
-                    }));
-                })
-                .is_some());
+            assert!(
+                registry
+                    .with_session_mut(&lease, |state| {
+                        state.last_frame = Some(std::sync::Arc::new(LuminaVideoFrame {
+                            width: 2,
+                            height: 2,
+                            timestamp_us: 42,
+                            data: vec![42; 16],
+                            stride: 8,
+                        }));
+                    })
+                    .is_some()
+            );
         }
         let mut pixels = [17u8; 16];
         let mut actual_timestamp = 99;
@@ -329,17 +333,19 @@ mod tests {
         {
             let mut registry = crate::ENGINE.lock();
             let lease = registry.session_by_generation(owner.generation()).unwrap();
-            assert!(registry
-                .with_session_mut(&lease, |state| {
-                    state.last_frame = Some(std::sync::Arc::new(LuminaVideoFrame {
-                        width: 2,
-                        height: 2,
-                        timestamp_us: 42,
-                        data: vec![42; 15],
-                        stride: 8,
-                    }));
-                })
-                .is_some());
+            assert!(
+                registry
+                    .with_session_mut(&lease, |state| {
+                        state.last_frame = Some(std::sync::Arc::new(LuminaVideoFrame {
+                            width: 2,
+                            height: 2,
+                            timestamp_us: 42,
+                            data: vec![42; 15],
+                            stride: 8,
+                        }));
+                    })
+                    .is_some()
+            );
         }
         pixels.fill(17);
         actual_timestamp = 99;

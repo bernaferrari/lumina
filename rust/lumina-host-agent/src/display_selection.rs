@@ -117,10 +117,10 @@ impl DisplaySelection {
         if selected.generation != request.generation {
             return false;
         }
-        if let (Some(bound), Some(actual)) = (selected.name.as_deref(), name) {
-            if bound != actual {
-                return false;
-            }
+        if let (Some(bound), Some(actual)) = (selected.name.as_deref(), name)
+            && bound != actual
+        {
+            return false;
         }
         if selected.name.is_none() {
             selected.name = name.map(str::to_owned);
@@ -214,9 +214,11 @@ mod tests {
         let old = selection.selected.read().unwrap().clone();
         assert!(selection.select(0, &[output(0, "HDMI-A-1")]));
         assert!(!selection.observed_capture(&old, 1, Some("DP-1")));
-        assert!(selection
-            .with_current(&old, || panic!("old frame/packet was published"))
-            .is_none());
+        assert!(
+            selection
+                .with_current(&old, || panic!("old frame/packet was published"))
+                .is_none()
+        );
         assert_eq!(
             selection.selected.read().unwrap().name.as_deref(),
             Some("HDMI-A-1")
@@ -243,7 +245,7 @@ mod tests {
     }
     #[test]
     fn prewarmed_native_catalog_binds_capture_token_and_publishes_after_reorder() {
-        use crate::output_mapping::{publish_capture_frame_from, MappingState};
+        use crate::output_mapping::{MappingState, publish_capture_frame_from};
         use crate::output_metadata::Snapshot;
         use lumina_capture::native_geometry::NativeDisplay;
         use std::sync::Mutex;

@@ -3,9 +3,9 @@
 //! The module is intentionally independent of the network/control loop.  The
 //! caller authenticates the request and supplies the existing scoped
 use lumina_core::companion::{
-    validate_paste_destination, CompanionActionKind, CompanionActionOutcome, CompanionCapability,
-    CompanionPermission, CompanionRequest, CompanionResponse, CompanionShortcut, CompanionTheme,
-    DesktopCompanionSnapshot,
+    CompanionActionKind, CompanionActionOutcome, CompanionCapability, CompanionPermission,
+    CompanionRequest, CompanionResponse, CompanionShortcut, CompanionTheme,
+    DesktopCompanionSnapshot, validate_paste_destination,
 };
 #[cfg(target_os = "linux")]
 use lumina_core::companion::{CompanionWindow, CompanionWorkspace};
@@ -19,8 +19,8 @@ use std::io::{ErrorKind, Read};
 #[cfg(target_os = "linux")]
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 #[cfg(target_os = "linux")]
 use std::time::Instant;
@@ -172,14 +172,14 @@ fn handle_sync_with_runtime(
     // delivering into whichever window gained focus. Runs AFTER authorize, so
     // an unpermissioned viewer never learns the focus. Legacy actions without
     // the field keep today's behavior (no destination binding).
-    if kind == CompanionActionKind::PasteText {
-        if let Some(refusal) = paste_destination_refusal(
+    if kind == CompanionActionKind::PasteText
+        && let Some(refusal) = paste_destination_refusal(
             request,
             current_focused_window_address().as_deref(),
             desktop_generation(),
-        ) {
-            return refusal;
-        }
+        )
+    {
+        return refusal;
     }
     let result = match kind {
         CompanionActionKind::Snapshot

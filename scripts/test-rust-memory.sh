@@ -2,10 +2,17 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-TOOLCHAIN="${LUMINA_MIRI_TOOLCHAIN:-nightly-2026-09-13}"
+# Miri is shipped with nightly only. `nightly` is the rolling toolchain; set
+# LUMINA_MIRI_TOOLCHAIN to pin a date when a result has to be reproduced.
+TOOLCHAIN="${LUMINA_MIRI_TOOLCHAIN:-nightly}"
 MODE="${1:-all}"
 case "$MODE" in all|--core-only|--pixels-only|--ffi-only|--ffi-tsan) ;; *)
     echo "Usage: $0 [--core-only|--pixels-only|--ffi-only|--ffi-tsan]" >&2; exit 2 ;; esac
+if [[ "$MODE" != "--ffi-tsan" ]] && ! rustup run "$TOOLCHAIN" miri --version >/dev/null 2>&1; then
+    echo "Miri is not installed for +$TOOLCHAIN. It is not part of stable Rust." >&2
+    echo "rustup toolchain install $TOOLCHAIN --profile minimal --component miri" >&2
+    exit 2
+fi
 
 # Keep isolation, provenance, alias, race and leak checks enabled. Each seed
 # exercises another schedule; these bounded tests do not need live devices.

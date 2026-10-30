@@ -65,45 +65,49 @@ pub fn start(display: Arc<crate::display_selection::DisplaySelection>) {
         if CURSOR.set(sender.clone()).is_err() {
             return;
         }
-        std::thread::spawn(move || loop {
-            let request = display.request();
-            let Some(output) = display.current_output() else {
-                sender.send_replace(None);
-                std::thread::sleep(std::time::Duration::from_millis(250));
-                continue;
-            };
-            match lumina_capture::cursor::CursorCapture::for_output(output.index, &output.name) {
-                Ok(mut capture) => {
-                    tracing::info!("cursor metadata capture uses CPU shared memory");
-                    while display.request().generation == request.generation
-                        && display.current_output().is_some_and(|current| {
-                            current.index == output.index && current.name == output.name
-                        })
-                    {
-                        match capture.poll() {
-                            Ok(Some(update)) => {
-                                if sender.borrow().is_none() {
-                                    tracing::info!(
-                                        width = update.shape.as_ref().map(|shape| shape.width),
-                                        height = update.shape.as_ref().map(|shape| shape.height),
-                                        "cursor metadata: first pointer image"
-                                    );
+        std::thread::spawn(move || {
+            loop {
+                let request = display.request();
+                let Some(output) = display.current_output() else {
+                    sender.send_replace(None);
+                    std::thread::sleep(std::time::Duration::from_millis(250));
+                    continue;
+                };
+                match lumina_capture::cursor::CursorCapture::for_output(output.index, &output.name)
+                {
+                    Ok(mut capture) => {
+                        tracing::info!("cursor metadata capture uses CPU shared memory");
+                        while display.request().generation == request.generation
+                            && display.current_output().is_some_and(|current| {
+                                current.index == output.index && current.name == output.name
+                            })
+                        {
+                            match capture.poll() {
+                                Ok(Some(update)) => {
+                                    if sender.borrow().is_none() {
+                                        tracing::info!(
+                                            width = update.shape.as_ref().map(|shape| shape.width),
+                                            height =
+                                                update.shape.as_ref().map(|shape| shape.height),
+                                            "cursor metadata: first pointer image"
+                                        );
+                                    }
+                                    sender.send_replace(Some(update));
                                 }
-                                sender.send_replace(Some(update));
+                                Ok(None) => (),
+                                Err(error) => {
+                                    tracing::warn!("cursor metadata stopped: {error}");
+                                    break;
+                                }
                             }
-                            Ok(None) => (),
-                            Err(error) => {
-                                tracing::warn!("cursor metadata stopped: {error}");
-                                break;
-                            }
+                            std::thread::sleep(std::time::Duration::from_millis(16));
                         }
-                        std::thread::sleep(std::time::Duration::from_millis(16));
                     }
+                    Err(error) => tracing::info!("cursor metadata unavailable: {error}"),
                 }
-                Err(error) => tracing::info!("cursor metadata unavailable: {error}"),
+                sender.send_replace(None);
+                std::thread::sleep(std::time::Duration::from_secs(2));
             }
-            sender.send_replace(None);
-            std::thread::sleep(std::time::Duration::from_secs(2));
         });
     }
     #[cfg(not(target_os = "linux"))]

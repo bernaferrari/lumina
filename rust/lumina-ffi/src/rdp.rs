@@ -1,10 +1,10 @@
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use lumina_rdp::{
-    download_to_local, list_directory, read_file_bytes, upload_local_file, write_file_bytes,
-    RdpClient, RdpConnectOptions,
+    RdpClient, RdpConnectOptions, download_to_local, list_directory, read_file_bytes,
+    upload_local_file, write_file_bytes,
 };
 
 use crate::{LuminaFfiError, LuminaVideoFrame};

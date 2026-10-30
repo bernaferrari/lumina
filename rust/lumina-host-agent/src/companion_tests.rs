@@ -50,11 +50,13 @@ fn icon_requests_are_denied_before_catalog_access_without_view_permission() {
         host,
         &mut crate::input_injection::InputInjector::new(),
     );
-    assert!(response
-        .error
-        .as_deref()
-        .unwrap()
-        .contains("viewing permission"));
+    assert!(
+        response
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("viewing permission")
+    );
     assert!(response.asset_batch.is_none());
     assert!(response.snapshot.is_none());
 }
@@ -373,12 +375,16 @@ fn filters_unsafe_bind_dispatchers() {
 #[test]
 fn semantic_catalog_has_touch_actions_without_fake_shortcuts() {
     let shortcuts = semantic_shortcuts();
-    assert!(shortcuts
-        .iter()
-        .any(|item| item.id == "semantic:focus_left"));
-    assert!(shortcuts
-        .iter()
-        .any(|item| item.id == "semantic:scratchpad"));
+    assert!(
+        shortcuts
+            .iter()
+            .any(|item| item.id == "semantic:focus_left")
+    );
+    assert!(
+        shortcuts
+            .iter()
+            .any(|item| item.id == "semantic:scratchpad")
+    );
     assert!(shortcuts.iter().all(|item| item.shortcut.is_empty()));
 }
 

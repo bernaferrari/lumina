@@ -2,14 +2,14 @@
 #[cfg(feature = "software-h264")]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     use lumina_capture::{CapturedFrame, PixelFormat};
-    use lumina_encode::yuv::{rgba_to_yuv420_into, ColorMatrix, Yuv420Frame};
+    use lumina_encode::yuv::{ColorMatrix, Yuv420Frame, rgba_to_yuv420_into};
     use openh264::{
+        OpenH264API, Timestamp,
         encoder::{
             BitRate, Complexity, Encoder, EncoderConfig, FrameRate, QpRange, RateControlMode,
             UsageType, VuiConfig,
         },
         formats::YUVSlices,
-        OpenH264API, Timestamp,
     };
     use std::{fs, path::PathBuf, time::Instant};
     let args: Vec<_> = std::env::args().collect();

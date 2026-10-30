@@ -54,10 +54,10 @@ pub(crate) fn export_pairing_profile(
         .export_pairing
         .as_ref()
         .ok_or_else(|| anyhow::anyhow!("Missing pairing output path"))?;
-    if let Some(relay_id) = args.relay_device_id.as_deref() {
-        if relay_id.len() != 9 || !relay_id.bytes().all(|byte| byte.is_ascii_digit()) {
-            anyhow::bail!("Invalid relay routing id; expected the relay's 9-digit device code");
-        }
+    if let Some(relay_id) = args.relay_device_id.as_deref()
+        && (relay_id.len() != 9 || !relay_id.bytes().all(|byte| byte.is_ascii_digit()))
+    {
+        anyhow::bail!("Invalid relay routing id; expected the relay's 9-digit device code");
     }
     let address = args
         .advertise_address
@@ -209,10 +209,14 @@ pub(crate) fn anonymous_development_allowed(
     let unconfigured = store.list().next().is_none();
     let anonymous = !args.require_pairing && unconfigured;
     if anonymous && !args.bind.ip().is_loopback() {
-        anyhow::bail!("Pairing is required for a network listener. Use --require-pairing and export a viewer profile with --pairing-device-id; anonymous development is limited to loopback.");
+        anyhow::bail!(
+            "Pairing is required for a network listener. Use --require-pairing and export a viewer profile with --pairing-device-id; anonymous development is limited to loopback."
+        );
     }
     if args.moq_relay.is_some() && !anonymous {
-        anyhow::bail!("Paired sharing uses per-device QUIC or WebRTC. Shared MoQ publication does not support paired device authorization; remove --moq-relay.");
+        anyhow::bail!(
+            "Paired sharing uses per-device QUIC or WebRTC. Shared MoQ publication does not support paired device authorization; remove --moq-relay."
+        );
     }
     Ok(anonymous)
 }

@@ -4,16 +4,16 @@
 //! It is CPU backed today; the returned image is copied into the common frame
 //! representation. DMA-BUF and GPU fallback are deliberately disabled.
 
-use std::sync::{atomic::AtomicBool, Arc};
+use std::sync::{Arc, atomic::AtomicBool};
 
 use super::wlr_shm::{CpuScreencopy, OutputInfo, Transform};
 use lumina_core::control::DisplayInfo;
 use lumina_core::error::{LuminaError, Result};
 
-use crate::backend::output_identity::{
-    matching_output_index, LinuxOutputIdentity, OutputCandidate,
-};
 use crate::backend::CaptureBackend;
+use crate::backend::output_identity::{
+    LinuxOutputIdentity, OutputCandidate, matching_output_index,
+};
 use crate::frame::{CapturedFrame, PixelFormat};
 use crate::pipeline::CaptureConfig;
 

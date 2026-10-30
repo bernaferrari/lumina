@@ -157,7 +157,9 @@ impl RelayStore {
                  token = excluded.token,
                  host_token = excluded.host_token,
                  ended_at = NULL",
-            params![session_id, device_id, token, transport, started_at, host_token],
+            params![
+                session_id, device_id, token, transport, started_at, host_token
+            ],
         )?;
         insert_log_row(&tx, entry, &tags)?;
         tx.commit()?;

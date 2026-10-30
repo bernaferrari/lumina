@@ -5,13 +5,13 @@
 //! One Rust owner uses the codec context on the capture thread; no GPU or
 //! libavcodec state is shared between sessions.
 
-use std::ffi::{c_char, c_int, c_void, CStr, CString};
+use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::ptr::NonNull;
 
 use lumina_core::capabilities::VideoCodec;
 use lumina_core::error::{LuminaError, Result};
 
-use crate::yuv::{rgba_to_nv12_with_scratch, ColorMatrix, Nv12Frame, Yuv420Frame};
+use crate::yuv::{ColorMatrix, Nv12Frame, Yuv420Frame, rgba_to_nv12_with_scratch};
 use lumina_capture::CapturedFrame;
 
 const RENDER_NODES: &[&str] = &[

@@ -21,6 +21,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::thread::sleep(Duration::from_millis(16).saturating_sub(started.elapsed()));
     }
     timings.sort_by(f64::total_cmp);
-    println!("capture_probe frames={count} size={}x{} open_ms={open_ms} capture_p50_ms={:.2} capture_p95_ms={:.2} total_ms={}", size.0, size.1, timings[count / 2], timings[(count - 1) * 95 / 100], opened_at.elapsed().as_millis());
+    println!(
+        "capture_probe frames={count} size={}x{} open_ms={open_ms} capture_p50_ms={:.2} capture_p95_ms={:.2} total_ms={}",
+        size.0,
+        size.1,
+        timings[count / 2],
+        timings[(count - 1) * 95 / 100],
+        opened_at.elapsed().as_millis()
+    );
     Ok(())
 }

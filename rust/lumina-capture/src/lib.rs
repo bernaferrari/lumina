@@ -18,7 +18,7 @@ pub mod shared_diff;
 
 #[cfg(feature = "test-pattern")]
 pub use backend::{TestPattern, TestPatternBackend};
-pub use diff::{dirty_regions, DirtyRect, FrameDiffer, TileGrid, TILE_SIZE};
+pub use diff::{DirtyRect, FrameDiffer, TILE_SIZE, TileGrid, dirty_regions};
 pub use displays::list_displays;
 #[cfg(all(feature = "sck", target_os = "macos"))]
 pub use frame::pixel_format_from_cv;

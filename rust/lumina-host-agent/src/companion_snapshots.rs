@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 
 use lumina_core::companion::{
-    CompanionActionKind, CompanionRequest, CompanionResponse, COMPANION_MAX_REQUEST_BYTES,
+    COMPANION_MAX_REQUEST_BYTES, CompanionActionKind, CompanionRequest, CompanionResponse,
 };
 use lumina_core::control::ControlMessage;
 use tokio::sync::watch;
@@ -197,25 +197,33 @@ mod tests {
     #[tokio::test]
     async fn busy_snapshot_lane_never_accepts_mutations_and_remains_bounded() {
         let mut replies = SnapshotReplies::default();
-        assert!(replies
-            .try_queue(&request("remote_key", "key"), context())
-            .is_none());
-        assert!(replies
-            .try_queue(&request("control_lease", "lease"), context())
-            .is_none());
-        assert!(replies
-            .try_queue(&request("snapshot", ""), context())
-            .is_none());
+        assert!(
+            replies
+                .try_queue(&request("remote_key", "key"), context())
+                .is_none()
+        );
+        assert!(
+            replies
+                .try_queue(&request("control_lease", "lease"), context())
+                .is_none()
+        );
+        assert!(
+            replies
+                .try_queue(&request("snapshot", ""), context())
+                .is_none()
+        );
         // A parked worker models compositor work. Queueing is synchronous and
         // never waits on it, so the control loop remains available for input.
         replies.active_request_id = Some("parked".into());
         replies.tasks.spawn(std::future::pending());
         for n in 0..MAX_PENDING - 1 {
-            assert!(replies
-                .try_queue(&request("snapshot", &format!("read-{n}")), context())
-                .unwrap()
-                .immediate_response
-                .is_none());
+            assert!(
+                replies
+                    .try_queue(&request("snapshot", &format!("read-{n}")), context())
+                    .unwrap()
+                    .immediate_response
+                    .is_none()
+            );
         }
         let overflow = replies
             .try_queue(&request("snapshot", "overflow"), context())
@@ -241,9 +249,11 @@ mod tests {
         assert!(queued.immediate_response.is_none());
         assert_eq!(replies.queue.len(), 1);
         assert_eq!(replies.tasks.len(), 1);
-        assert!(replies
-            .try_queue(&request("remote_key", "input"), context())
-            .is_none());
+        assert!(
+            replies
+                .try_queue(&request("remote_key", "input"), context())
+                .is_none()
+        );
     }
 
     #[tokio::test]

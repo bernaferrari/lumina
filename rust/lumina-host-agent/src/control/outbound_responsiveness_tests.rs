@@ -5,18 +5,18 @@ use std::sync::atomic::AtomicUsize;
 
 use crate::control_transport::QuicControl;
 use lumina_core::companion::{
-    CompanionRequest, CompanionResponse, DesktopCompanionSnapshot, COMPANION_LEASE_ACQUIRE_ACTION,
-    COMPANION_LEASE_RELEASE_ACTION, COMPANION_LEASE_RENEW_ACTION,
+    COMPANION_LEASE_ACQUIRE_ACTION, COMPANION_LEASE_RELEASE_ACTION, COMPANION_LEASE_RENEW_ACTION,
+    CompanionRequest, CompanionResponse, DesktopCompanionSnapshot,
 };
 use lumina_core::control::{
-    SessionOpenAckPayload, SessionOpenPayload, StreamConfigPayload, MAX_CONTROL_PAYLOAD_BYTES,
-    MSG_COMPANION_RESPONSE, MSG_REMOTE_CURSOR, MSG_SESSION_OPEN, MSG_SESSION_OPEN_ACK,
+    MAX_CONTROL_PAYLOAD_BYTES, MSG_COMPANION_RESPONSE, MSG_REMOTE_CURSOR, MSG_SESSION_OPEN,
+    MSG_SESSION_OPEN_ACK, SessionOpenAckPayload, SessionOpenPayload, StreamConfigPayload,
 };
 use lumina_core::error::LuminaError;
 use lumina_crypto::{Decryptor, Encryptor, MIN_RECORD_LEN};
 use lumina_transport::handshake::HandshakeIo;
 use lumina_transport::quic::ControlStream;
-use lumina_transport::{tls, QuicConfig, QuicServer};
+use lumina_transport::{QuicConfig, QuicServer, tls};
 
 static LIVE_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -216,9 +216,11 @@ async fn connected_peer_with_file_status(
             .await
             .unwrap();
         assert!(control.crypto_enabled());
-        assert!(!lumina_transport::session_intent::server(&mut control)
-            .await
-            .unwrap());
+        assert!(
+            !lumina_transport::session_intent::server(&mut control)
+                .await
+                .unwrap()
+        );
         (server, connection, control)
     });
     let connection = endpoint
@@ -802,9 +804,11 @@ async fn retained_response_and_total_message_limits_hold_behind_non_companion_re
             .enqueue(CompanionResponse::applied(format!("reply-{index}")))
             .unwrap();
     }
-    assert!(outbound
-        .enqueue(CompanionResponse::applied("overflow"))
-        .is_err());
+    assert!(
+        outbound
+            .enqueue(CompanionResponse::applied("overflow"))
+            .is_err()
+    );
     let mut controls = Vec::new();
     loop {
         let message = ControlMessage::chat(format!("control-{}", controls.len()), true);
@@ -936,10 +940,12 @@ async fn power_executor_runs_only_after_successful_actual_confirmation_write() {
     outbound.enqueue(full_catalog_reply()).unwrap();
     assert!(failed_peer.observe_encrypted_prefix().await > 8 * CREDIT_BYTES as usize);
     failed_peer.recv.stop(0u32.into()).unwrap();
-    assert!(time::timeout(Duration::from_secs(1), outbound.failed())
-        .await
-        .unwrap()
-        .is_err());
+    assert!(
+        time::timeout(Duration::from_secs(1), outbound.failed())
+            .await
+            .unwrap()
+            .is_err()
+    );
     let failed_calls = Arc::new(AtomicUsize::new(0));
     let counted = failed_calls.clone();
     let result = execute_confirmed_power_action(

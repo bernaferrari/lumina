@@ -3,12 +3,13 @@
 Run the focused safety suite without connecting to a computer:
 
 ```sh
-rustup toolchain install nightly-2026-09-13 --profile minimal --component miri
+rustup toolchain install nightly --profile minimal --component miri
 ./scripts/test-rust-memory.sh
 ```
 
-The application still builds with the repository's stable Rust toolchain. The
-nightly compiler is used only for Miri. The pinned version is also used in CI.
+The application still builds with the repository's stable Rust toolchain. Miri
+is part of nightly Rust, so the suite uses that channel. CI installs the same
+channel. Set `LUMINA_MIRI_TOOLCHAIN` to a dated nightly to reproduce one result.
 Native codec build dependencies are required for the pixel conversion target;
 `--core-only` runs without those dependencies. `--pixels-only` runs just conversion.
 

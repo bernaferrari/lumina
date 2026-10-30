@@ -1,22 +1,23 @@
 //! WebRTC signaling exchange handlers (offer/answer/ICE trickle) plus the
 //! authenticated ICE-server list used by signaling peers.
 
+use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
-use axum::Json;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::state::{
-    AppState, AuthQuery, SessionRole, WebRtcSignalPost, WebRtcSignalQuery, MAX_ICE_CANDIDATES,
-    MAX_ICE_CANDIDATE_BYTES, MAX_SDP_BYTES, MAX_SDP_MID_BYTES, RATE_MAX_DEFAULT, RATE_MAX_SIGNAL,
+    AppState, AuthQuery, MAX_ICE_CANDIDATE_BYTES, MAX_ICE_CANDIDATES, MAX_SDP_BYTES,
+    MAX_SDP_MID_BYTES, RATE_MAX_DEFAULT, RATE_MAX_SIGNAL, SessionRole, WebRtcSignalPost,
+    WebRtcSignalQuery,
 };
 use crate::util::{
     bearer_token, client_ip, ice_servers_for_user, now_epoch, rate_limited, rate_limited_for,
     resolve_authed_device,
 };
 
-use super::{check_session_role, check_session_token, try_or_respond, PeerAddr};
+use super::{PeerAddr, check_session_role, check_session_token, try_or_respond};
 
 /// `GET /v1/webrtc/signal` — read the current offer/answer/ICE-candidates for a
 /// session's signaling room.
@@ -228,10 +229,10 @@ pub(in crate::routes) async fn webrtc_signal_post(
             // The other side's candidates are never touched.
             let mine =
                 |entry: &Value| entry.get("role").and_then(Value::as_str) == Some(role.as_str());
-            if room.ice.iter().filter(|entry| mine(entry)).count() >= MAX_ICE_CANDIDATES {
-                if let Some(oldest) = room.ice.iter().position(mine) {
-                    room.ice.remove(oldest);
-                }
+            if room.ice.iter().filter(|entry| mine(entry)).count() >= MAX_ICE_CANDIDATES
+                && let Some(oldest) = room.ice.iter().position(mine)
+            {
+                room.ice.remove(oldest);
             }
             room.ice.push(json!({
                 "role": role.as_str(),

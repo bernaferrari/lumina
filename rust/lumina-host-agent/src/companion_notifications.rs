@@ -285,7 +285,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn quickshell_actual_files_are_bounded_and_never_follow_symlinks_or_read_history() {
-        use std::os::unix::fs::{symlink, PermissionsExt};
+        use std::os::unix::fs::{PermissionsExt, symlink};
         let home = std::env::temp_dir().join(format!(
             "lumina-notifications-{}-{}",
             std::process::id(),

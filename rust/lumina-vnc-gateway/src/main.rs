@@ -31,18 +31,18 @@ use std::time::Duration;
 use clap::Parser;
 use futures_util::{Sink, SinkExt, Stream, StreamExt};
 use lumina_vnc_gateway::{
-    classify, constant_time_eq, destination_allowed, origin_allowed, parse_auth_json,
-    parse_connect_json, parse_rfb_banner, port_allowed, private_targets_allowed, Verdict, VncAuth,
-    VncConnectRequest, RFB_BANNER_LEN,
+    RFB_BANNER_LEN, Verdict, VncAuth, VncConnectRequest, classify, constant_time_eq,
+    destination_allowed, origin_allowed, parse_auth_json, parse_connect_json, parse_rfb_banner,
+    port_allowed, private_targets_allowed,
 };
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Mutex;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
-use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
-use tokio_tungstenite::{accept_hdr_async, WebSocketStream};
+use tokio_tungstenite::{WebSocketStream, accept_hdr_async};
 use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
 

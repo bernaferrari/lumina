@@ -5,10 +5,10 @@ use crate::control::{FileStartPayload, FileTransferState};
 use crate::file_transfer::{CommittedReceivedFile, FileTransferReceiver};
 use std::fs::{self, File, FileTimes, OpenOptions};
 use std::io::Write;
-use std::os::unix::fs::{symlink, FileExt, MetadataExt, PermissionsExt};
+use std::os::unix::fs::{FileExt, MetadataExt, PermissionsExt, symlink};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 const TEST_KEY: [u8; 32] = [0x3d; 32]; // deterministic synthetic fixture key; no real credential.
 static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -175,10 +175,12 @@ fn zero_bytes_and_unicode_name_recover_from_authentic_completions() {
         bytes_from(&second.open_receipt(&unicode.id).unwrap()),
         b"actual unicode filename"
     );
-    assert!(second
-        .entries()
-        .iter()
-        .any(|entry| entry.name == "résumé-🐧.txt"));
+    assert!(
+        second
+            .entries()
+            .iter()
+            .any(|entry| entry.name == "résumé-🐧.txt")
+    );
 }
 
 #[test]
@@ -527,9 +529,11 @@ fn publication_parent_sync_failure_withholds_success_and_retries_same_owned_reco
     let catalog = fixture.open();
     let original = fixture.complete("publication-sync", "original.txt", b"original bytes");
     catalog.sync_probe.failures.store(1, Ordering::Release);
-    assert!(catalog
-        .commit("original.txt".into(), original.clone())
-        .is_err());
+    assert!(
+        catalog
+            .commit("original.txt".into(), original.clone())
+            .is_err()
+    );
     assert!(
         catalog.entries().is_empty(),
         "Unconfirmed durability cannot publish a recovered UI row"
@@ -718,10 +722,12 @@ fn preexisting_catalog_symlink_or_file_is_never_adopted_or_overwritten() {
     std::fs::create_dir(&foreign).unwrap();
     std::os::unix::fs::symlink(&foreign, &fresh).unwrap();
     assert!(ReceivedFileCatalog::create_or_open(&fresh, &disk.incoming, &TEST_KEY).is_err());
-    assert!(std::fs::symlink_metadata(&fresh)
-        .unwrap()
-        .file_type()
-        .is_symlink());
+    assert!(
+        std::fs::symlink_metadata(&fresh)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
     std::fs::remove_file(&fresh).unwrap();
     std::fs::write(&fresh, b"foreign bytes").unwrap();
     assert!(ReceivedFileCatalog::create_or_open(&fresh, &disk.incoming, &TEST_KEY).is_err());

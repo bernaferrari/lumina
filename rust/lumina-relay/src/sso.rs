@@ -40,7 +40,7 @@ use std::time::{Duration, Instant};
 use base64::Engine;
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use openidconnect::core::{CoreAuthenticationFlow, CoreClient, CoreIdToken, CoreProviderMetadata};
 use openidconnect::{
@@ -241,10 +241,10 @@ impl OidcProvider {
     async fn metadata(&self) -> Result<CoreProviderMetadata, String> {
         {
             let guard = self.cache.read();
-            if let Some(c) = guard.as_ref() {
-                if c.fetched_at.elapsed() < DISCOVERY_TTL {
-                    return Ok(c.metadata.clone());
-                }
+            if let Some(c) = guard.as_ref()
+                && c.fetched_at.elapsed() < DISCOVERY_TTL
+            {
+                return Ok(c.metadata.clone());
             }
         }
         let issuer = IssuerUrl::new(self.config.issuer_url.clone())
@@ -625,6 +625,12 @@ pub fn groups_allow_access(viewer_groups: &[String], allowed: &[String]) -> bool
 }
 
 #[cfg(test)]
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/support/environment.rs"
+));
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -703,10 +709,18 @@ mod tests {
 
     #[test]
     fn required_groups_parse() {
-        std::env::set_var("RELAY_SSO_REQUIRED_GROUPS", "admins, dev , ,ops");
+        if isolated_environment(&[("RELAY_SSO_REQUIRED_GROUPS", Some("admins, dev , ,ops"))]) {
+            return;
+        }
         let g = required_groups_from_env();
         assert_eq!(g, vec!["admins", "dev", "ops"]);
-        std::env::remove_var("RELAY_SSO_REQUIRED_GROUPS");
+    }
+
+    #[test]
+    fn missing_required_groups_are_empty() {
+        if isolated_environment(&[("RELAY_SSO_REQUIRED_GROUPS", None)]) {
+            return;
+        }
         assert!(required_groups_from_env().is_empty());
     }
 
@@ -813,7 +827,9 @@ mod tests {
 
     #[test]
     fn config_requires_all_four_vars() {
-        std::env::remove_var("RELAY_OIDC_ISSUER");
+        if isolated_environment(&[("RELAY_OIDC_ISSUER", None)]) {
+            return;
+        }
         assert!(OidcConfig::from_env().is_none());
     }
 }

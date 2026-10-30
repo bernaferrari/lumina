@@ -9,8 +9,8 @@
 //! *public* API (no `pub(crate)` shortcuts).
 
 use lumina_crypto::{
-    client_session_secret, server_session_secret, ClientHello, Decryptor, Encryptor, KeyPair,
-    ServerHello, SessionSecret, LABEL_AUTH, LABEL_CTRL_C2S, LABEL_CTRL_S2C, LABEL_VIDEO_S2C,
+    ClientHello, Decryptor, Encryptor, KeyPair, LABEL_AUTH, LABEL_CTRL_C2S, LABEL_CTRL_S2C,
+    LABEL_VIDEO_S2C, ServerHello, SessionSecret, client_session_secret, server_session_secret,
 };
 
 const CREDENTIAL: &[u8] = b"integration-test-password";

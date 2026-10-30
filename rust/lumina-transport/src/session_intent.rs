@@ -2,14 +2,14 @@
 use crate::{handshake::HandshakeIo, quic::ControlStream};
 use lumina_core::capabilities::VideoCodec;
 use lumina_core::control::{
-    ControlMessage, SessionOpenAckPayload, SessionOpenPayload, StreamConfigPayload,
-    MSG_SESSION_OPEN, MSG_SESSION_OPEN_ACK, SESSION_FEATURE_CODEC_REPORT,
+    ControlMessage, MSG_SESSION_OPEN, MSG_SESSION_OPEN_ACK, SESSION_FEATURE_CODEC_REPORT,
     SESSION_FEATURE_COMPANION_DEFLATE, SESSION_FEATURE_CONTROL_ONLY,
     SESSION_FEATURE_FILE_TRANSFER_STATUS, SESSION_FEATURE_REMOTE_CURSOR, SESSION_FEATURE_VIDEO,
     SESSION_FEATURE_VIDEO_DATAGRAMS, SESSION_FEATURE_VIDEO_PROFILE, SESSION_FEATURE_VIDEO_RECEIPTS,
-    SESSION_INTENT_MAX_BYTES, SESSION_INTENT_MAX_FEATURES, SESSION_INTENT_MAX_FEATURE_NAME_LENGTH,
+    SESSION_INTENT_MAX_BYTES, SESSION_INTENT_MAX_FEATURE_NAME_LENGTH, SESSION_INTENT_MAX_FEATURES,
     SESSION_PROTOCOL_VERSION, SESSION_UNSUPPORTED_VERSION_CODE,
-    SESSION_UNSUPPORTED_VERSION_MESSAGE,
+    SESSION_UNSUPPORTED_VERSION_MESSAGE, SessionOpenAckPayload, SessionOpenPayload,
+    StreamConfigPayload,
 };
 use lumina_core::error::{LuminaError, Result};
 
@@ -172,16 +172,15 @@ fn validate_payload(payload: SessionOpenPayload) -> std::result::Result<ParsedIn
         None => return Err(IntentError::InvalidMode),
     };
 
-    if let Some(profile) = &payload.video_profile {
-        if !video
+    if let Some(profile) = &payload.video_profile
+        && (!video
             || !payload
                 .features
                 .iter()
                 .any(|feature| feature == SESSION_FEATURE_VIDEO_PROFILE)
-            || !valid_profile(profile)
-        {
-            return Err(IntentError::InvalidProfile);
-        }
+            || !valid_profile(profile))
+    {
+        return Err(IntentError::InvalidProfile);
     }
     Ok(ParsedIntent {
         legacy: payload.protocol_version.is_none()
@@ -589,11 +588,10 @@ async fn server_with_codec_policy(
             .features
             .iter()
             .any(|feature| feature == SESSION_FEATURE_CODEC_REPORT)
+        && let Some(codec) = codec
     {
-        if let Some(codec) = codec {
-            ack.video_codec = Some(codec);
-            ack.features.push(SESSION_FEATURE_CODEC_REPORT.to_owned());
-        }
+        ack.video_codec = Some(codec);
+        ack.features.push(SESSION_FEATURE_CODEC_REPORT.to_owned());
     }
     let cursor_enabled = requested.video
         && cursor_available
@@ -768,23 +766,27 @@ mod tests {
             b"{\"video\":null}",
             b"{\"video\":false,\"features\":[\"control_only\",\"video\"]}",
         ] {
-            assert!(intent(
+            assert!(
+                intent(
+                    &ControlMessage {
+                        kind: MSG_SESSION_OPEN,
+                        payload: payload.to_vec()
+                    },
+                    MSG_SESSION_OPEN
+                )
+                .is_err()
+            );
+        }
+        assert!(
+            intent(
                 &ControlMessage {
-                    kind: MSG_SESSION_OPEN,
-                    payload: payload.to_vec()
+                    kind: 13,
+                    payload: b"{\"video\":true}".to_vec()
                 },
                 MSG_SESSION_OPEN
             )
-            .is_err());
-        }
-        assert!(intent(
-            &ControlMessage {
-                kind: 13,
-                payload: b"{\"video\":true}".to_vec()
-            },
-            MSG_SESSION_OPEN
-        )
-        .is_err());
+            .is_err()
+        );
     }
 
     #[test]

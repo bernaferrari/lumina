@@ -8,15 +8,15 @@
 
 use libfuzzer_sys::fuzz_target;
 use lumina_core::control::{
-    AccessAskPayload, AccessDecisionPayload, AccessNoncePayload, AccessRevealPayload,
-    ControlMessage, ACCESS_EXCHANGE_MAX_BYTES, MSG_ACCESS_ASK, MSG_ACCESS_DECISION,
+    ACCESS_EXCHANGE_MAX_BYTES, AccessAskPayload, AccessDecisionPayload, AccessNoncePayload,
+    AccessRevealPayload, ControlMessage, MSG_ACCESS_ASK, MSG_ACCESS_DECISION,
     MSG_ACCESS_HOST_NONCE, MSG_ACCESS_REVEAL,
 };
 use lumina_crypto::access_sas::{
-    commitment, format_security_code, from_hex32, to_hex, HostSas, SasError, SasTranscript,
-    ViewerSas, ACCESS_SAS_VERSION, SECURITY_CODE_DIGITS,
+    ACCESS_SAS_VERSION, HostSas, SECURITY_CODE_DIGITS, SasError, SasTranscript, ViewerSas,
+    commitment, format_security_code, from_hex32, to_hex,
 };
-use lumina_transport::access::{parse_ask, MAX_DEVICE_NAME_CHARS};
+use lumina_transport::access::{MAX_DEVICE_NAME_CHARS, parse_ask};
 
 const HOST_NONCE: [u8; 32] = [0x5c; 32];
 const BINDING: [u8; 32] = [0x11; 32];

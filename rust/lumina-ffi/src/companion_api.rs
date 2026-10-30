@@ -6,7 +6,7 @@ use lumina_core::companion::{
 };
 use lumina_core::control::ControlMessage;
 
-use crate::engine::{dispatch_control_message, dispatch_control_message_for, SessionLease, ENGINE};
+use crate::engine::{ENGINE, SessionLease, dispatch_control_message, dispatch_control_message_for};
 
 static NEXT_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);

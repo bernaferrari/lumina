@@ -21,8 +21,8 @@ use std::time::Duration;
 
 use axum::extract::{ConnectInfo, DefaultBodyLimit, FromRequestParts, Request, State};
 use axum::http::request::Parts;
-use axum::http::{header, HeaderValue, Method, StatusCode};
-use axum::middleware::{from_fn_with_state, Next};
+use axum::http::{HeaderValue, Method, StatusCode, header};
+use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
@@ -36,11 +36,11 @@ use crate::auth::PasswordWorkError;
 use crate::rate_limit::RateLimiter;
 use crate::sso_store::SsoStore;
 use crate::state::{
-    AppState, RelayEphemeralState, SessionRole, MAX_QUEUE_SIZE_DEFAULT, RATE_MAX_AUTH_FAILURES,
-    RATE_WINDOW, UNUSED_DEVICE_TTL_SEC_DEFAULT,
+    AppState, MAX_QUEUE_SIZE_DEFAULT, RATE_MAX_AUTH_FAILURES, RATE_WINDOW, RelayEphemeralState,
+    SessionRole, UNUSED_DEVICE_TTL_SEC_DEFAULT,
 };
 use crate::store::{RegistrationLimits, RelayStore, StoreError};
-use crate::util::{validate_session_role, SessionRefusal};
+use crate::util::{SessionRefusal, validate_session_role};
 
 /// The one Content-Security-Policy for the browser viewer (`app/web`).
 ///
@@ -120,7 +120,7 @@ impl IntoResponse for PasswordWorkError {
 /// Unwrap a `Result` whose error converts into a response, or return that
 /// response from the enclosing handler.
 macro_rules! try_or_respond {
-    ($result:expr) => {
+    ($result:expr_2021) => {
         match $result {
             Ok(value) => value,
             Err(error) => return axum::response::IntoResponse::into_response(error),
@@ -132,7 +132,7 @@ pub(crate) use try_or_respond;
 /// Run a blocking store closure via [`AppState::db`] and unwrap it, returning
 /// a 503/500 response from the handler on failure.
 macro_rules! db {
-    ($state:expr, |$s:ident| $body:expr) => {
+    ($state:expr_2021, |$s:ident| $body:expr_2021) => {
         $crate::routes::try_or_respond!($state.db(move |$s| $body).await)
     };
 }
@@ -314,7 +314,7 @@ async fn admission(State(slots): State<Arc<Semaphore>>, request: Request, next: 
                 [(header::RETRY_AFTER, HeaderValue::from_static("1"))],
                 "Relay is busy. Try again shortly.",
             )
-                .into_response()
+                .into_response();
         }
     };
     let response = tokio::time::timeout(REQUEST_TIMEOUT, next.run(request))
@@ -438,10 +438,10 @@ pub fn test_state() -> AppState {
 
 #[cfg(test)]
 mod cors_tests {
-    use axum::body::Body;
-    use axum::http::{header, Request, StatusCode};
-    use axum::routing::put;
     use axum::Router;
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode, header};
+    use axum::routing::put;
     use tower::ServiceExt;
 
     use super::cors_layer_for_origins;
@@ -453,9 +453,9 @@ mod cors_tests {
                 "/v1/sessions/example/notes",
                 put(|| async { StatusCode::OK }),
             )
-            .layer(cors_layer_for_origins(vec!["https://viewer.example"
-                .parse()
-                .unwrap()]));
+            .layer(cors_layer_for_origins(vec![
+                "https://viewer.example".parse().unwrap(),
+            ]));
         let request = Request::builder()
             .method("OPTIONS")
             .uri("/v1/sessions/example/notes")
@@ -467,11 +467,13 @@ mod cors_tests {
         let response = app.oneshot(request).await.unwrap();
 
         assert_eq!(response.status(), StatusCode::OK);
-        assert!(response
-            .headers()
-            .get(header::ACCESS_CONTROL_ALLOW_METHODS)
-            .and_then(|value| value.to_str().ok())
-            .is_some_and(|methods| methods.split(',').any(|method| method.trim() == "PUT")));
+        assert!(
+            response
+                .headers()
+                .get(header::ACCESS_CONTROL_ALLOW_METHODS)
+                .and_then(|value| value.to_str().ok())
+                .is_some_and(|methods| methods.split(',').any(|method| method.trim() == "PUT"))
+        );
     }
 }
 

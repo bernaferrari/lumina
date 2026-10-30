@@ -17,7 +17,7 @@ use std::net::SocketAddr;
 
 use lumina_core::error::LuminaError;
 use lumina_crypto::{LABEL_AUTH, LABEL_CTRL_C2S, LABEL_CTRL_S2C, LABEL_VIDEO_S2C};
-use lumina_transport::{client_handshake, server_handshake, QuicClient, QuicConfig, QuicServer};
+use lumina_transport::{QuicClient, QuicConfig, QuicServer, client_handshake, server_handshake};
 
 /// The shared credential both endpoints know (device access code). It is mixed
 /// into HKDF-Extract, so only parties that know it can derive traffic keys — a

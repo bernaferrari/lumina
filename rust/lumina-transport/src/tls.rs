@@ -128,12 +128,11 @@ pub fn transport_config(enable_bbr: bool, max_idle_timeout_ms: u64) -> Arc<quinn
     if enable_bbr {
         transport.congestion_controller_factory(Arc::new(BbrConfig::default()));
     }
-    if max_idle_timeout_ms > 0 {
-        if let Ok(timeout) =
+    if max_idle_timeout_ms > 0
+        && let Ok(timeout) =
             quinn::IdleTimeout::try_from(Duration::from_millis(max_idle_timeout_ms))
-        {
-            transport.max_idle_timeout(Some(timeout));
-        }
+    {
+        transport.max_idle_timeout(Some(timeout));
     }
     // A few datagrams, not megabytes of obsolete video, may wait for QUIC pacing.
     transport.datagram_send_buffer_size(16 * 1024);

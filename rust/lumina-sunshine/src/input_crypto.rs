@@ -2,7 +2,7 @@
 //! Wire contract: Sunshine src/stream.cpp IDX_INPUT_DATA handler, src/crypto.cpp
 //! gcm_t, and src/nvhttp.cpp make_launch_session. No client implementation copied.
 use crate::Error;
-use aes_gcm::{aead::consts::U16, aes::Aes128, AeadInOut, AesGcm, KeyInit};
+use aes_gcm::{AeadInOut, AesGcm, KeyInit, aead::consts::U16, aes::Aes128};
 
 type InputGcm = AesGcm<Aes128, U16>;
 
@@ -51,7 +51,7 @@ impl InputCipher {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use starfire_core::input::{mouse_button, mouse_move_abs, MouseButton};
+    use starfire_core::input::{MouseButton, mouse_button, mouse_move_abs};
 
     #[test]
     fn encrypted_input_matches_host_tag_prefix_and_iv_chaining() {

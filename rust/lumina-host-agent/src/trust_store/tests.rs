@@ -339,9 +339,11 @@ fn durable_trust_seals_credentials_and_migrates_without_repairing() {
         migrated.active_credentials()[0].credential,
         b"must-not-appear-on-disk"
     );
-    assert!(fs::read(&fresh_path)
-        .unwrap()
-        .starts_with(V3_PREFIX.as_bytes()));
+    assert!(
+        fs::read(&fresh_path)
+            .unwrap()
+            .starts_with(V3_PREFIX.as_bytes())
+    );
     assert!(sealed.starts_with(V3_PREFIX.as_bytes()));
     assert!(!String::from_utf8_lossy(&sealed).contains("must-not-appear-on-disk"));
     // Losing the wrapping key fails closed and leaves the store intact.
@@ -471,28 +473,25 @@ fn decrypt_failures_are_explained_and_never_reset_trust() {
     let committed = fs::read(&path).unwrap();
     let (_, id) = v3_header_of(&path);
 
-    // A different key under the same id (e.g. a restored backup of the
-    // wrong machine): fresh process state, so bypass the key cache by
-    // re-labelling the record to a second, real key instead.
-    let other = KeyStores::for_store(&path).create().unwrap();
-    let relabelled = String::from_utf8(committed.clone())
-        .unwrap()
-        .replacen(&id, &other.id, 1);
-    fs::write(&path, &relabelled).unwrap();
+    // Model a backup containing the wrong key bytes under the correct ID.
+    // Keep the header/binding intact so this exercises AEAD failure itself.
+    let stores = KeyStores::for_store(&path);
+    let key_file = stores.file_path(&id);
+    let correct_key = fs::read(&key_file).unwrap();
+    let other = stores.create().unwrap();
+    fs::write(&key_file, other.bytes()).unwrap();
+    crate::trust_key::forget_cached_keys();
     let error = match DeviceTrustStore::load_or_migrate(&path, &identity(), None) {
         Ok(_) => panic!("a store sealed under another key must not open"),
         Err(error) => error.to_string(),
     };
     assert!(error.contains("could not be decrypted"), "{error}");
     assert!(error.contains("Nothing was changed"), "{error}");
-    assert_eq!(
-        fs::read_to_string(&path).unwrap(),
-        relabelled,
-        "store untouched"
-    );
+    assert_eq!(fs::read(&path).unwrap(), committed, "store untouched");
 
     // Restoring the original record recovers every device.
-    fs::write(&path, &committed).unwrap();
+    fs::write(key_file, correct_key).unwrap();
+    crate::trust_key::forget_cached_keys();
     let store = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
     assert_eq!(store.active_credentials()[0].credential, b"kept-secret");
     let _ = fs::remove_dir_all(root);
@@ -1059,6 +1058,201 @@ fn durable_anchor_recovers_revocation_after_primary_rename_failure() {
     fs::write(&path, &committed).unwrap();
     forget_revision_anchors();
     assert!(DeviceTrustStore::load_or_migrate(&path, &identity(), None).is_err());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn fresh_store_uses_private_file_keys_when_os_anchor_is_unavailable() {
+    let root =
+        std::env::temp_dir().join(format!("lumina-trust-fresh-os-fail-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let path = root.join("device-trust.json");
+    crate::trust_key::with_failed_os_anchor_reads(|| {
+        let mut store = DeviceTrustStore::load_or_migrate(&path, &identity(), None)
+            .expect("a fresh host must be able to use private file keys without an OS keyring");
+        assert!(
+            fs::read(&path)
+                .unwrap()
+                .starts_with(b"lumina-trust:v3:file:")
+        );
+        store.enroll("phone", "Phone", "secret", &scopes()).unwrap();
+        let active = fs::read(&path).unwrap();
+        store.revoke("phone").unwrap();
+        let revoked = fs::read(&path).unwrap();
+        forget_revision_anchors();
+        crate::trust_key::forget_cached_keys();
+        let restarted = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+        assert_eq!(
+            restarted.state.devices["phone"].status,
+            TrustStatus::Revoked
+        );
+        fs::write(&path, active).unwrap();
+        forget_revision_anchors();
+        assert!(DeviceTrustStore::load_or_migrate(&path, &identity(), None).is_err());
+        fs::write(&path, revoked).unwrap();
+    });
+    // A recovered OS service must not change the selected backend on restart.
+    let current = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+    assert_eq!(current.state.devices["phone"].status, TrustStatus::Revoked);
+    assert!(
+        fs::read(&path)
+            .unwrap()
+            .starts_with(b"lumina-trust:v3:file:")
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn unavailable_existing_os_store_is_not_replaced_and_cannot_return_after_fresh_setup() {
+    let root = std::env::temp_dir().join(format!("lumina-trust-os-reset-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    let path = root.join("device-trust.json");
+    let key_id = "0123456789abcdef0123456789abcdef";
+    let key = [17; crate::trust_key::KEY_LEN];
+    let source = crate::trust_key::remember_test_os_key(&path, key_id, key);
+    let header = format!("{V3_PREFIX}{}:{key_id}:", source.tag());
+    let state = TrustState {
+        schema: CURRENT_SCHEMA,
+        revision: 500,
+        host_certificate_b64: base64::engine::general_purpose::STANDARD.encode(identity()),
+        devices: BTreeMap::new(),
+    };
+    let sealed = lumina_crypto::vault::seal_with_aad(
+        &key,
+        header.as_bytes(),
+        &serde_json::to_vec(&state).unwrap(),
+    )
+    .unwrap();
+    let old = format!(
+        "{header}{}",
+        base64::engine::general_purpose::STANDARD.encode(sealed)
+    );
+    fs::write(&path, &old).unwrap();
+    crate::trust_key::with_failed_os_anchor_reads(|| {
+        assert!(DeviceTrustStore::load_or_migrate(&path, &identity(), None).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), old);
+        assert!(!recovery_path(&path).exists());
+        // Deliberate removal allows fresh pairing, although the OS anchor's
+        // old high revision cannot currently be read.
+        fs::remove_file(&path).unwrap();
+        let mut fresh = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+        fresh
+            .enroll("phone", "Phone", "new-secret", &scopes())
+            .unwrap();
+    });
+    let current = fs::read(&path).unwrap();
+    let current_header = v3_header_of(&path);
+    assert_eq!(current_header.0, KeySource::File);
+    forget_revision_anchors();
+    // Keep the synthetic OS key cached to model a service that has recovered.
+    // The binding must refuse the old store before querying its OS anchor.
+    fs::write(&path, old).unwrap();
+    let error = DeviceTrustStore::load_or_migrate(&path, &identity(), None)
+        .err()
+        .unwrap();
+    assert!(
+        error.to_string().contains("different wrapping key"),
+        "{error:#}"
+    );
+    fs::write(&path, &current).unwrap();
+    crate::trust_key::forget_cached_keys();
+    let reopened = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+    assert_eq!(reopened.state.devices["phone"].credential, "new-secret");
+    assert_eq!(v3_header_of(&path), current_header);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn fresh_setup_does_not_hide_a_malformed_os_anchor() {
+    let root =
+        std::env::temp_dir().join(format!("lumina-trust-malformed-os-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let path = root.join("device-trust.json");
+    crate::trust_key::with_malformed_os_anchor(|| {
+        let error = DeviceTrustStore::load_or_migrate(&path, &identity(), None)
+            .err()
+            .unwrap();
+        assert!(
+            error.to_string().contains("revision record is corrupt"),
+            "{error:#}"
+        );
+        assert!(!path.exists());
+        assert!(!recovery_path(&path).exists());
+    });
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn fresh_setup_does_not_hide_an_unreadable_file_anchor() {
+    let root = std::env::temp_dir().join(format!(
+        "lumina-trust-file-anchor-read-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    let path = root.join("device-trust.json");
+    DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+    let stores = KeyStores::for_store(&path);
+    let anchor = fs::read_dir(&stores.file_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "anchor")
+        })
+        .unwrap();
+    fs::remove_file(&path).unwrap();
+    fs::remove_file(&anchor).unwrap();
+    fs::create_dir(&anchor).unwrap();
+    assert!(DeviceTrustStore::load_or_migrate(&path, &identity(), None).is_err());
+    assert!(!path.exists());
+    assert!(!recovery_path(&path).exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn fresh_setup_requires_a_durable_key_binding_before_committing() {
+    let root =
+        std::env::temp_dir().join(format!("lumina-trust-binding-fail-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let path = root.join("device-trust.json");
+    DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+    let stores = KeyStores::for_store(&path);
+    let binding = fs::read_dir(&stores.file_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "binding")
+        })
+        .unwrap();
+    let anchor = fs::read_dir(&stores.file_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "anchor")
+        })
+        .unwrap();
+    let revision = fs::read(&anchor).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(&binding).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+    fs::remove_file(&path).unwrap();
+    fs::remove_file(&binding).unwrap();
+    fs::create_dir(&binding).unwrap();
+    assert!(DeviceTrustStore::load_or_migrate(&path, &identity(), None).is_err());
+    assert!(!path.exists());
+    assert!(!recovery_path(&path).exists());
+    assert_eq!(fs::read(&anchor).unwrap(), revision);
     fs::remove_dir_all(root).unwrap();
 }
 

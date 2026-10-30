@@ -262,15 +262,18 @@ pub(crate) fn inspect() -> Report {
     Report {
         schema_version: 1,
         platform: std::env::consts::OS,
-        checks: vec![Check {
-            id: "platform",
-            status: Status::Blocked,
-            detail: "This prerequisite inspector targets Linux hosts. Run `lumina-host-agent doctor` in the Omarchy desktop session.",
-        }, Check {
-            id: "session_validation",
-            status: Status::Unverified,
-            detail: "Capture and input were not tested on this platform.",
-        }],
+        checks: vec![
+            Check {
+                id: "platform",
+                status: Status::Blocked,
+                detail: "This prerequisite inspector targets Linux hosts. Run `lumina-host-agent doctor` in the Omarchy desktop session.",
+            },
+            Check {
+                id: "session_validation",
+                status: Status::Unverified,
+                detail: "Capture and input were not tested on this platform.",
+            },
+        ],
     }
 }
 
@@ -366,10 +369,12 @@ mod tests {
             ..LinuxFacts::default()
         });
         assert!(!report.has_blockers());
-        assert!(!report
-            .checks
-            .iter()
-            .any(|c| c.id == "xcap_monitor_discovery"));
+        assert!(
+            !report
+                .checks
+                .iter()
+                .any(|c| c.id == "xcap_monitor_discovery")
+        );
         assert_eq!(
             report
                 .checks

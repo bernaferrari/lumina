@@ -270,24 +270,24 @@ async fn main() -> anyhow::Result<()> {
                 packet.height,
                 packet.keyframe,
             )?;
-            if let (Some(frame), Some(path)) = (&frame, &args.frame_out) {
-                if decoded == 0 {
-                    let mut options = std::fs::OpenOptions::new();
-                    options.write(true).create_new(true);
-                    #[cfg(unix)]
-                    {
-                        use std::os::unix::fs::OpenOptionsExt;
-                        options.mode(0o600);
-                    }
-                    let file = options.open(path)?;
-                    image::ImageEncoder::write_image(
-                        image::codecs::png::PngEncoder::new(file),
-                        &frame.rgba,
-                        frame.width,
-                        frame.height,
-                        image::ExtendedColorType::Rgba8,
-                    )?;
+            if let (Some(frame), Some(path)) = (&frame, &args.frame_out)
+                && decoded == 0
+            {
+                let mut options = std::fs::OpenOptions::new();
+                options.write(true).create_new(true);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::OpenOptionsExt;
+                    options.mode(0o600);
                 }
+                let file = options.open(path)?;
+                image::ImageEncoder::write_image(
+                    image::codecs::png::PngEncoder::new(file),
+                    &frame.rgba,
+                    frame.width,
+                    frame.height,
+                    image::ExtendedColorType::Rgba8,
+                )?;
             }
             frame.map(|frame| (frame.width, frame.height))
         };
@@ -315,9 +315,18 @@ async fn main() -> anyhow::Result<()> {
     let decode_p95 = percentile(&mut decode_ms, 0.95);
     println!(
         "native codec={codec:?} zero_copy={} decoded={} packets={} width={} height={} elapsed_s={:.2} fps={:.2} first_decoded_ms={} interval_p50_ms={:.2} interval_p95_ms={:.2} payload_mbps={:.2} quic_rtt_ms={:.2} decode_p50_ms={decode_p50:.2} decode_p95_ms={decode_p95:.2} silent_5s_intervals={silent_intervals}",
-        args.zero_copy, decoded, packets, dimensions.0, dimensions.1, elapsed, decoded as f64 / elapsed,
-        first_decoded_ms.unwrap_or_default(), p50, p95,
-        (bytes as f64 * 8.0) / elapsed / 1_000_000.0, connection.rtt_ms(),
+        args.zero_copy,
+        decoded,
+        packets,
+        dimensions.0,
+        dimensions.1,
+        elapsed,
+        decoded as f64 / elapsed,
+        first_decoded_ms.unwrap_or_default(),
+        p50,
+        p95,
+        (bytes as f64 * 8.0) / elapsed / 1_000_000.0,
+        connection.rtt_ms(),
     );
     connection.close(0, b"video bakeoff complete");
     Ok(())

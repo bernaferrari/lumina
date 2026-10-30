@@ -2,7 +2,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 
-use super::{is_capacity_error, CommittedReceivedFile, IncomingFileTransfers, UploadLimits};
+use super::{CommittedReceivedFile, IncomingFileTransfers, UploadLimits, is_capacity_error};
 use crate::control::{
     FileStartPayload, FileTransferFailure as Failure, FileTransferResponse as Response,
     FileTransferState as State,
@@ -444,10 +444,12 @@ mod tests {
         assert_eq!(refused.error, Some(Failure::DestinationExists));
         assert!(receiver.committed_file(&payload.transfer_id).is_none());
         assert_eq!(std::fs::read(&foreign).unwrap(), b"foreign bytes");
-        assert!(std::fs::symlink_metadata(&destination)
-            .unwrap()
-            .file_type()
-            .is_symlink());
+        assert!(
+            std::fs::symlink_metadata(&destination)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
         assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 2);
     }
 
@@ -582,10 +584,12 @@ mod tests {
             State::Failed
         );
         assert_eq!(std::fs::read(&foreign).unwrap(), b"foreign");
-        assert!(std::fs::symlink_metadata(&destination)
-            .unwrap()
-            .file_type()
-            .is_symlink());
+        assert!(
+            std::fs::symlink_metadata(&destination)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
     }
 
     #[test]

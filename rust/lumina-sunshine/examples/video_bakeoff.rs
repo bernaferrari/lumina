@@ -66,10 +66,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let polled = session.poll_frame();
         if last_report.elapsed() >= Duration::from_secs(1) || polled.is_err() {
             let stats = session.video_transport_stats();
-            println!("SUNSHINE_PROBE elapsed_ms={} frames={packets} datagrams={} auth_failures={} losses={} assembled={}",
-                start.elapsed().as_millis(), stats.datagrams_received,
-                stats.authentication_failures, stats.reassembly_loss_events,
-                stats.assembled_frames);
+            println!(
+                "SUNSHINE_PROBE elapsed_ms={} frames={packets} datagrams={} auth_failures={} losses={} assembled={}",
+                start.elapsed().as_millis(),
+                stats.datagrams_received,
+                stats.authentication_failures,
+                stats.reassembly_loss_events,
+                stats.assembled_frames
+            );
             last_report = Instant::now();
         }
         if let Some(frame) = polled? {
@@ -127,9 +131,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let host_p95 = percentile(&mut host_latency_ms, 0.95);
     println!(
         "sunshine codec={codec:?} encoded_only={encoded_only} zero_copy={zero_copy} decoded={decoded} packets={packets} width={} height={} elapsed_s={elapsed:.2} fps={:.2} first_frame_ms={} interval_p50_ms={interval_p50:.2} interval_p95_ms={interval_p95:.2} host_latency_p50_ms={host_p50:.2} host_latency_p95_ms={host_p95:.2} dropped={} stale={} expired={} payload_mbps={:.2}",
-        dimensions.0, dimensions.1, measured_frames as f64 / elapsed,
-        first_frame_ms.unwrap_or_default(), stats.dropped_frames, stats.stale_frames,
-        stats.expired_frames, (bytes as f64 * 8.0) / elapsed / 1_000_000.0,
+        dimensions.0,
+        dimensions.1,
+        measured_frames as f64 / elapsed,
+        first_frame_ms.unwrap_or_default(),
+        stats.dropped_frames,
+        stats.stale_frames,
+        stats.expired_frames,
+        (bytes as f64 * 8.0) / elapsed / 1_000_000.0,
     );
     Ok(())
 }

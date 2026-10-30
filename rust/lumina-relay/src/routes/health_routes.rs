@@ -1,10 +1,10 @@
 //! Liveness and bootstrap (TURN/STUN config) handlers.
 
+use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
-use axum::Json;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::state::{AppState, AuthQuery, RATE_MAX_DEFAULT};
 use crate::util::{
@@ -12,7 +12,7 @@ use crate::util::{
     relay_endpoint, resolve_authed_device, split_ice_urls, turn_shared_secret,
 };
 
-use super::{try_or_respond, PeerAddr};
+use super::{PeerAddr, try_or_respond};
 
 /// `GET /health` — minimal liveness probe.
 pub(in crate::routes) async fn health(State(_state): State<AppState>) -> Json<Value> {

@@ -3,7 +3,7 @@ use std::net::TcpStream;
 use std::sync::{Arc, LazyLock};
 
 use anyhow::Context as _;
-use ring::digest::{digest, SHA256};
+use ring::digest::{SHA256, digest};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::WebPkiSupportedAlgorithms;
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
@@ -203,8 +203,9 @@ mod tests {
         let b = cert_fingerprint_hex(b"abc");
         assert_eq!(a, b);
         assert_eq!(a.len(), 64);
-        assert!(a
-            .chars()
-            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+        assert!(
+            a.chars()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+        );
     }
 }

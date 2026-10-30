@@ -142,7 +142,7 @@ pub async fn stream_moq_control_only(
 mod limit_tests {
     use super::*;
     use lumina_core::control::ControlMessage;
-    use lumina_transport::{tls, QuicConfig, QuicServer};
+    use lumina_transport::{QuicConfig, QuicServer, tls};
 
     fn no_permissions() -> control::HostPermissions {
         control::HostPermissions {
@@ -334,9 +334,11 @@ mod limit_tests {
                     .await
                     .unwrap();
             } else {
-                assert!(viewer_handshake(&viewer, &server, b"not-the-pairing")
-                    .await
-                    .is_err());
+                assert!(
+                    viewer_handshake(&viewer, &server, b"not-the-pairing")
+                        .await
+                        .is_err()
+                );
             }
             let result = tokio::time::timeout(std::time::Duration::from_secs(5), host_session)
                 .await
@@ -394,9 +396,8 @@ mod control_framing_tests {
     //! decoded stream-config message into the shared runtime config.
 
     use lumina_core::control::{
-        ClipboardPayload, ControlMessage, StreamConfigPayload, MAX_CONTROL_PAYLOAD_BYTES,
-        MSG_CLIPBOARD, MSG_FILE_CHUNK, MSG_INPUT, MSG_LIST_DISPLAYS, MSG_SELECT_DISPLAY,
-        MSG_STREAM_CONFIG,
+        ClipboardPayload, ControlMessage, MAX_CONTROL_PAYLOAD_BYTES, MSG_CLIPBOARD, MSG_FILE_CHUNK,
+        MSG_INPUT, MSG_LIST_DISPLAYS, MSG_SELECT_DISPLAY, MSG_STREAM_CONFIG, StreamConfigPayload,
     };
     use lumina_encode::yuv::ColorMatrix;
 

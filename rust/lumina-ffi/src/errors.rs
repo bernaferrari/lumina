@@ -81,7 +81,10 @@ mod received_download_tests {
         let LuminaFfiError::InvalidInput(message) = result else {
             panic!("collision must retain its actionable cause");
         };
-        assert_eq!(message, "A file with this name is already in received files. Rename it or move it, then try again.");
+        assert_eq!(
+            message,
+            "A file with this name is already in received files. Rename it or move it, then try again."
+        );
     }
 
     #[test]

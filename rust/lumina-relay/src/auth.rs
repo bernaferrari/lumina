@@ -57,21 +57,16 @@ pub fn verify_password(plain: &str, stored: &str) -> bool {
 }
 
 fn minimum_scrypt_log_n() -> u8 {
-    if cfg!(debug_assertions) {
-        8
-    } else {
-        14
-    }
+    if cfg!(debug_assertions) { 8 } else { 14 }
 }
 
 fn scrypt_log_n() -> u8 {
     #[cfg(debug_assertions)]
-    if let Ok(value) = std::env::var("LUMINA_TEST_SCRYPT_LOG_N") {
-        if let Ok(value) = value.parse::<u8>() {
-            if (minimum_scrypt_log_n()..=14).contains(&value) {
-                return value;
-            }
-        }
+    if let Ok(value) = std::env::var("LUMINA_TEST_SCRYPT_LOG_N")
+        && let Ok(value) = value.parse::<u8>()
+        && (minimum_scrypt_log_n()..=14).contains(&value)
+    {
+        return value;
     }
     14
 }

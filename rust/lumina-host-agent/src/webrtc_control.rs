@@ -5,8 +5,8 @@
 //! report and session limit is the same code direct QUIC and MoQ sessions
 //! run (`control::run_control_loop`); only the transport edge differs.
 
-use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 
 use lumina_encode::EncodedAudioFrame;
 use lumina_transport::webrtc::WebRtcConnection;
@@ -113,9 +113,11 @@ mod tests {
         assert!(!session.allow_power_actions);
         assert!(!session.enable_vpn);
         assert!(matches!(session.on_disconnect, DisconnectPowerAction::None));
-        assert!(session
-            .companion_media
-            .as_ref()
-            .is_some_and(|(_, video)| *video));
+        assert!(
+            session
+                .companion_media
+                .as_ref()
+                .is_some_and(|(_, video)| *video)
+        );
     }
 }

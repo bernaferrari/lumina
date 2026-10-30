@@ -21,7 +21,7 @@ MOBILE_SCOPE=android ./scripts/build-rust-mobile.sh release && ./gradlew :app:an
 | Tool | Version | Notes |
 | --- | --- | --- |
 | JDK | 17 | Gradle 9.8.1 comes from the wrapper. Always use `./gradlew`. |
-| Rust | 1.99.0 | Pinned in `rust-toolchain.toml`. Android also needs `rustup target add aarch64-linux-android x86_64-linux-android` and `cargo install cargo-ndk --locked`. |
+| Rust | stable | Tracked in `rust-toolchain.toml` (minimum 1.99). Android also needs `rustup target add aarch64-linux-android x86_64-linux-android` and `cargo install cargo-ndk --locked`. |
 | Android SDK + NDK | compileSdk 37, minSdk 26 | Set `ANDROID_HOME`. The NDK is found in the SDK or through `ANDROID_NDK_HOME`. |
 | Xcode, XcodeGen, CocoaPods | current | Only for iOS, on macOS. |
 | Node | 26 | Only for web viewer tests, the website and Screenshot Studio. |

@@ -8,8 +8,8 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
 use libfuzzer_sys::fuzz_target;
 use lumina_vnc_gateway::{
-    classify, destination_allowed, origin_allowed, parse_auth_json, parse_connect_json,
-    parse_rfb_banner, port_allowed, RFB_BANNER_LEN,
+    RFB_BANNER_LEN, classify, destination_allowed, origin_allowed, parse_auth_json,
+    parse_connect_json, parse_rfb_banner, port_allowed,
 };
 
 fuzz_target!(|data: &[u8]| {

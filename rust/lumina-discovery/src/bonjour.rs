@@ -1,7 +1,7 @@
 //! macOS discovery uses mDNSResponder, sharing the system's Bonjour cache and
 //! interface handling instead of competing with it for multicast sockets.
 use std::collections::{HashMap, HashSet};
-use std::ffi::{c_char, c_void, CStr, CString};
+use std::ffi::{CStr, CString, c_char, c_void};
 use std::net::Ipv4Addr;
 use std::sync::mpsc::{self, Sender};
 use std::time::{Duration, Instant};

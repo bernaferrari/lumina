@@ -13,11 +13,11 @@ use screencapturekit::prelude::*;
 use screencapturekit::stream::configuration::pixel_format::PixelFormat as SckPixelFormat;
 use tracing::{info, warn};
 
-use crate::frame::{pixel_format_from_cv, CapturedFrame, PixelFormat};
+use crate::frame::{CapturedFrame, PixelFormat, pixel_format_from_cv};
 use crate::pipeline::CaptureConfig;
 
-use super::scrap::ScrapBackend;
 use super::CaptureBackend;
+use super::scrap::ScrapBackend;
 
 struct FrameSlot {
     latest: Mutex<Option<CapturedFrame>>,

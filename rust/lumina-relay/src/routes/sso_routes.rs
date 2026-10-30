@@ -5,14 +5,14 @@
 //! config probe, `{ "enabled": false }`). This keeps SSO fully opt-in and never
 //! breaks the legacy relay.
 
+use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect};
-use axum::Json;
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::sso::{SsoVerifyError, NONCE_TTL};
+use crate::sso::{NONCE_TTL, SsoVerifyError};
 use crate::state::{AppState, RATE_MAX_DEFAULT};
 use crate::util::{client_ip, rate_limited};
 

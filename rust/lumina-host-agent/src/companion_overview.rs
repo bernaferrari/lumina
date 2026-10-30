@@ -395,14 +395,18 @@ mod tests {
         let clients = json!([{"address":"0xabc"}]);
         let workspaces = json!([{"id":3}]);
         assert!(target.validate_current(&clients, &workspaces).is_ok());
-        assert!(target
-            .validate_current(&json!([]), &workspaces)
-            .unwrap_err()
-            .contains("window"));
-        assert!(target
-            .validate_current(&clients, &json!([{"id":2}]))
-            .unwrap_err()
-            .contains("workspace"));
+        assert!(
+            target
+                .validate_current(&json!([]), &workspaces)
+                .unwrap_err()
+                .contains("window")
+        );
+        assert!(
+            target
+                .validate_current(&clients, &json!([{"id":2}]))
+                .unwrap_err()
+                .contains("workspace")
+        );
         assert!(target.validate_current(&Value::Null, &workspaces).is_err());
     }
 
@@ -410,19 +414,23 @@ mod tests {
     fn conditional_move_requires_the_window_to_still_be_on_expected_workspace() {
         let target = MoveWindowTarget::parse(Some("0xabc@3@2")).unwrap();
         let workspaces = json!([{"id": 2}, {"id": 3}]);
-        assert!(target
-            .validate_current(
-                &json!([{"address":"0xabc", "workspace":{"id":2}}]),
-                &workspaces
-            )
-            .is_ok());
-        assert!(target
-            .validate_current(
-                &json!([{"address":"0xabc", "workspace":{"id":1}}]),
-                &workspaces
-            )
-            .unwrap_err()
-            .contains("moved"));
+        assert!(
+            target
+                .validate_current(
+                    &json!([{"address":"0xabc", "workspace":{"id":2}}]),
+                    &workspaces
+                )
+                .is_ok()
+        );
+        assert!(
+            target
+                .validate_current(
+                    &json!([{"address":"0xabc", "workspace":{"id":1}}]),
+                    &workspaces
+                )
+                .unwrap_err()
+                .contains("moved")
+        );
     }
 
     #[test]
@@ -448,27 +456,33 @@ mod tests {
         assert!(target.validate_current(&clients, &json!({"id":2})).is_ok());
         // Another workspace is fine: the dispatch focuses the source first.
         assert!(target.validate_current(&clients, &json!({"id":3})).is_ok());
-        assert!(target
-            .validate_current(
-                &json!([
-                    {"address":"0xabc", "workspace":{"id":2}, "mapped":true},
-                    {"address":"0xdef", "workspace":{"id":3}, "mapped":true}
-                ]),
-                &json!({"id":2})
-            )
-            .is_err());
-        assert!(target
-            .validate_current(&json!([]), &json!({"id":2}))
-            .is_err());
-        assert!(target
-            .validate_current(
-                &json!([
-                    {"address":"0xabc", "workspace":{"id":2}, "mapped":false},
-                    {"address":"0xdef", "workspace":{"id":2}, "mapped":true}
-                ]),
-                &json!({"id":2})
-            )
-            .is_err());
+        assert!(
+            target
+                .validate_current(
+                    &json!([
+                        {"address":"0xabc", "workspace":{"id":2}, "mapped":true},
+                        {"address":"0xdef", "workspace":{"id":3}, "mapped":true}
+                    ]),
+                    &json!({"id":2})
+                )
+                .is_err()
+        );
+        assert!(
+            target
+                .validate_current(&json!([]), &json!({"id":2}))
+                .is_err()
+        );
+        assert!(
+            target
+                .validate_current(
+                    &json!([
+                        {"address":"0xabc", "workspace":{"id":2}, "mapped":false},
+                        {"address":"0xdef", "workspace":{"id":2}, "mapped":true}
+                    ]),
+                    &json!({"id":2})
+                )
+                .is_err()
+        );
         assert_eq!(target.source(), "0xabc");
         assert_eq!(
             target.commands(),
@@ -500,12 +514,14 @@ mod tests {
         }]);
         assert!(target.validate_current(&clients, &json!({"id":2})).is_ok());
         assert!(target.validate_current(&clients, &json!({"id":3})).is_err());
-        assert!(target
-            .validate_current(
-                &json!([{"address":"0xabc", "workspace":{"id":2}}]),
-                &json!({"id":2})
-            )
-            .is_err());
+        assert!(
+            target
+                .validate_current(
+                    &json!([{"address":"0xabc", "workspace":{"id":2}}]),
+                    &json!({"id":2})
+                )
+                .is_err()
+        );
         assert_eq!(
             target.commands(),
             (
@@ -529,11 +545,13 @@ mod tests {
             assert!(validate_current_window(target, &clients, &json!({"id":2})).is_err());
         }
         assert!(validate_current_window(Some("0xabc"), &clients, &json!({"id":3})).is_err());
-        assert!(validate_current_window(
-            Some("0xabc"),
-            &json!([{"address":"0xabc", "workspace":{"id":2}, "mapped":false}]),
-            &json!({"id":2})
-        )
-        .is_err());
+        assert!(
+            validate_current_window(
+                Some("0xabc"),
+                &json!([{"address":"0xabc", "workspace":{"id":2}, "mapped":false}]),
+                &json!({"id":2})
+            )
+            .is_err()
+        );
     }
 }

@@ -75,7 +75,7 @@ fn main() {
     std::fs::write(
         out.join("native_identity_stamp.rs"),
         format!(
-            "#[used]\n#[no_mangle]\npub static LUMINA_RUNTIME_IDENTITY_STAMP: [u8; {}] = [{}];\n",
+            "#[used]\n#[unsafe(no_mangle)]\npub static LUMINA_RUNTIME_IDENTITY_STAMP: [u8; {}] = [{}];\n",
             stamp.len(),
             bytes
         ),

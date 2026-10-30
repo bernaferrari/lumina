@@ -5,10 +5,11 @@ use super::{CaptureBackend, CaptureTiming};
 use crate::CapturedFrame;
 use lumina_core::error::{LuminaError, Result};
 use std::{
-    panic::{catch_unwind, AssertUnwindSafe},
+    panic::{AssertUnwindSafe, catch_unwind},
     sync::{
+        Arc, Condvar, Mutex,
         atomic::{AtomicBool, Ordering},
-        mpsc, Arc, Condvar, Mutex,
+        mpsc,
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -386,11 +387,13 @@ mod tests {
         assert_eq!(capture.active_display_index(), Some(3));
         assert_eq!(capture.selected_output_available(), Some(true));
         replies.send(0).unwrap();
-        assert!(capture
-            .capture_frame()
-            .unwrap_err()
-            .to_string()
-            .contains("scripted capture failure"));
+        assert!(
+            capture
+                .capture_frame()
+                .unwrap_err()
+                .to_string()
+                .contains("scripted capture failure")
+        );
         assert_eq!(capture.active_output_name(), Some("DP-1"));
         assert_eq!(capture.selected_output_available(), Some(false));
         capture.pause();
@@ -429,10 +432,12 @@ mod tests {
             }
         }
         let mut capture = LatestCapture::open(60, |_| Ok(Panic)).unwrap();
-        assert!(capture
-            .capture_frame()
-            .unwrap_err()
-            .to_string()
-            .contains("panicked"));
+        assert!(
+            capture
+                .capture_frame()
+                .unwrap_err()
+                .to_string()
+                .contains("panicked")
+        );
     }
 }

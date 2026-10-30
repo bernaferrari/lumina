@@ -14,16 +14,16 @@ use std::time::Duration;
 
 use lumina_core::stage_trace::{self, Outcome, Span, Stage};
 use quinn::{AsyncTimer, AsyncUdpSocket, Connection, Endpoint, Runtime};
-use tracing::instrument::WithSubscriber;
 use tracing::Dispatch;
+use tracing::instrument::WithSubscriber;
 
 mod socket;
 mod stream_subscriber;
 mod wake;
 use socket::ProbeSocket;
 use stream_subscriber::StreamSubscriber;
-pub(crate) use wake::receipt_read;
 use wake::WakeTap;
+pub(crate) use wake::receipt_read;
 
 static OPT_IN: OnceLock<bool> = OnceLock::new();
 const HEARTBEAT: Duration = Duration::from_millis(20);

@@ -9,7 +9,7 @@ use screencapturekit::cm::{AudioBuffer, AudioBufferList};
 use screencapturekit::prelude::*;
 use tracing::{info, warn};
 
-use super::pcm::{resample_to_stereo_48k, TARGET_CHANNELS, TARGET_SAMPLE_RATE};
+use super::pcm::{TARGET_CHANNELS, TARGET_SAMPLE_RATE, resample_to_stereo_48k};
 
 pub type PcmCallback = Box<dyn FnMut(&[i16]) + Send>;
 

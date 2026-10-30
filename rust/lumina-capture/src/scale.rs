@@ -1,4 +1,4 @@
-use fast_image_resize::{images::Image, FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};
+use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer, images::Image};
 use image::{ImageBuffer, Rgba};
 use lumina_core::error::{LuminaError, Result};
 
@@ -211,12 +211,14 @@ mod tests {
                 (resized.width, resized.height, resized.timestamp_us),
                 (4, 2, 123)
             );
-            assert!(resized
-                .data
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .all(|pixel| *pixel == expected));
+            assert!(
+                resized
+                    .data
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .all(|pixel| *pixel == expected)
+            );
         }
     }
     #[test]

@@ -8,7 +8,7 @@ use tokio::sync::broadcast;
 use tracing::warn;
 use url::Url;
 
-use crate::publisher::{run_moq_publisher_with, KeyframeRequester, PublisherOptions};
+use crate::publisher::{KeyframeRequester, PublisherOptions, run_moq_publisher_with};
 use crate::tls_config::client_tls_trust_host_cert;
 
 /// Connect to `relay_url` and publish `video_rx` on MoQT namespace

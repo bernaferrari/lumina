@@ -9,12 +9,12 @@
 
 use std::collections::HashMap;
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use parking_lot::Mutex;
 
-use crate::engine::{SessionLease, ENGINE};
+use crate::engine::{ENGINE, SessionLease};
 
 const MAX_SURFACES: usize = 8;
 

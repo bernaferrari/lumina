@@ -101,10 +101,10 @@ pub fn validate_paste_destination(
     if current_target != Some(expected_target) {
         return Err(current());
     }
-    if let Some(expected_generation) = expected_generation {
-        if expected_generation != current_generation {
-            return Err(current());
-        }
+    if let Some(expected_generation) = expected_generation
+        && expected_generation != current_generation
+    {
+        return Err(current());
     }
     Ok(())
 }
@@ -457,11 +457,12 @@ fn validate_optional_asset(asset: Option<&CompanionAsset>) -> Result<(), String>
     {
         return Err("companion asset exceeds the bounded limit".to_owned());
     }
-    if let Some(hash) = asset.hash.as_deref() {
-        if hash.len() > 128 || hash.is_empty() || !hash.bytes().all(|byte| byte.is_ascii_hexdigit())
-        {
-            return Err("companion asset hash is malformed".to_owned());
-        }
+    if let Some(hash) = asset.hash.as_deref()
+        && (hash.len() > 128
+            || hash.is_empty()
+            || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()))
+    {
+        return Err("companion asset hash is malformed".to_owned());
     }
     if let Some(revision) = asset.revision.as_deref() {
         validate_text("companion asset revision", revision, 256)?;

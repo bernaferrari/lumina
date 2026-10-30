@@ -5,16 +5,16 @@ pub use actor::FileTransferActor;
 mod folders;
 use crate::quic::SharedControlSender;
 use lumina_core::control::{
-    ControlMessage, FileStartPayload, FileTransferFailure as Failure,
-    FileTransferResponse as Response, FileTransferState as State, FILE_CHUNK_SIZE, MSG_FILE_ACK,
-    MSG_FILE_CANCEL, MSG_FILE_CHUNK, MSG_FILE_DOWNLOAD_REQUEST, MSG_FILE_START,
+    ControlMessage, FILE_CHUNK_SIZE, FileStartPayload, FileTransferFailure as Failure,
+    FileTransferResponse as Response, FileTransferState as State, MSG_FILE_ACK, MSG_FILE_CANCEL,
+    MSG_FILE_CHUNK, MSG_FILE_DOWNLOAD_REQUEST, MSG_FILE_START,
 };
 use lumina_core::error::{LuminaError, Result};
 use lumina_core::file_browser::{
     open_download_file, resolve_upload_directory, validate_upload_destination,
 };
 use lumina_core::file_transfer::{
-    host_upload_limits, FileChunker, FileTransferReceiver, UploadLimits,
+    FileChunker, FileTransferReceiver, UploadLimits, host_upload_limits,
 };
 use parking_lot::Mutex;
 use std::collections::HashMap;
@@ -197,17 +197,20 @@ impl Drop for DownloadWorker {
         let Some(join) = self.join.take() else {
             return;
         };
-        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            // This preserves ownership; it does not certify cleanup to a caller
-            // whose wait was cancelled or timed out.
-            runtime.spawn(async move {
-                if join.await.is_err() {
-                    tracing::warn!("Owned download source cleanup could not be confirmed");
-                }
-            });
-        } else {
-            // The blocking closure still owns its real file until it returns.
-            tracing::warn!("Owned download source join owner unavailable; cleanup unconfirmed");
+        match tokio::runtime::Handle::try_current() {
+            Ok(runtime) => {
+                // This preserves ownership; it does not certify cleanup to a caller
+                // whose wait was cancelled or timed out.
+                runtime.spawn(async move {
+                    if join.await.is_err() {
+                        tracing::warn!("Owned download source cleanup could not be confirmed");
+                    }
+                });
+            }
+            _ => {
+                // The blocking closure still owns its real file until it returns.
+                tracing::warn!("Owned download source join owner unavailable; cleanup unconfirmed");
+            }
         }
     }
 }
@@ -297,14 +300,15 @@ impl FileTransferSession {
             source_failed |= (&mut task.worker).await.is_err();
         }
         #[cfg(unix)]
-        let cleanup = if let Some(mut folders) = self.folders.take() {
-            let result = folders.retire_joined(self).await.map_err(|_| {
-                LuminaError::Io(std::io::Error::other("Owned folder cleanup unconfirmed"))
-            });
-            self.folders = Some(folders);
-            result
-        } else {
-            Ok(())
+        let cleanup = match self.folders.take() {
+            Some(mut folders) => {
+                let result = folders.retire_joined(self).await.map_err(|_| {
+                    LuminaError::Io(std::io::Error::other("Owned folder cleanup unconfirmed"))
+                });
+                self.folders = Some(folders);
+                result
+            }
+            _ => Ok(()),
         };
         #[cfg(not(unix))]
         let cleanup: Result<()> = Ok(());
@@ -581,13 +585,13 @@ impl FileTransferSession {
                     let folder_entry = task.folder_entry.clone();
                     let (file_name, _) = retire_download(task).await?;
                     #[cfg(unix)]
-                    if response.state == State::Completed {
-                        if let Some((group, entry)) = folder_entry {
-                            self.folders
-                                .as_mut()
-                                .expect("folder session")
-                                .download_completed(&group, entry);
-                        }
+                    if response.state == State::Completed
+                        && let Some((group, entry)) = folder_entry
+                    {
+                        self.folders
+                            .as_mut()
+                            .expect("folder session")
+                            .download_completed(&group, entry);
                     }
                     if response.state == State::Completed {
                         self.completed("download", &file_name, response.bytes_received);

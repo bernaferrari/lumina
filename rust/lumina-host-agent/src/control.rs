@@ -543,10 +543,10 @@ impl SessionLoop {
         if message.kind == MSG_INPUT {
             context.limits.record_input();
         }
-        if let Some(files) = files {
-            if files.try_submit(&message, context.permissions.files)? {
-                return Ok(());
-            }
+        if let Some(files) = files
+            && files.try_submit(&message, context.permissions.files)?
+        {
+            return Ok(());
         }
         self.handle_control_message(context, transport, message)
             .await

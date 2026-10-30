@@ -9,8 +9,8 @@ use tracing::info;
 use crate::frame::CapturedFrame;
 use crate::pipeline::CaptureConfig;
 
-use super::scrap::ScrapBackend;
 use super::CaptureBackend;
+use super::scrap::ScrapBackend;
 
 pub struct DxgiBackend {
     inner: ScrapBackend,

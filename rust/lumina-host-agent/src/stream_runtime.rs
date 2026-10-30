@@ -94,8 +94,8 @@ mod tests {
     use super::*;
     use lumina_encode::yuv::ColorMatrix;
     use parking_lot::Mutex;
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::time::Duration;
 
     #[test]

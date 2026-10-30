@@ -46,14 +46,14 @@ impl LocalReceivedEntry {
                 None => {
                     return Err(LuminaFfiError::InvalidInput(
                         "Received file must be reopened through its catalog.".into(),
-                    ))
+                    ));
                 }
             },
             #[cfg(unix)]
             Self::Finishing(_) => {
                 return Err(LuminaFfiError::InvalidInput(
                     "This download is still finishing.".into(),
-                ))
+                ));
             }
             #[cfg(unix)]
             Self::Folder(folder) => folder.receipt.validate(),
@@ -212,12 +212,12 @@ impl LocalReceivedFiles {
                         .ok_or_else(|| {
                             LuminaFfiError::InvalidInput("Received files are closed.".into())
                         })?
-                        .forget_file(token.into())
+                        .forget_file(token.into());
                 }
                 LocalReceivedEntry::Finishing(_) => {
                     return Err(LuminaFfiError::InvalidInput(
                         "This download is still finishing.".into(),
-                    ))
+                    ));
                 }
                 _ => {}
             }
@@ -488,10 +488,10 @@ pub(crate) fn publish_entry_into(
     };
     match published {
         Some(evicted) => {
-            if let Some(evicted) = evicted {
-                if evicted.revoke().is_err() {
-                    tracing::warn!("Evicted local received-data cleanup could not be confirmed");
-                }
+            if let Some(evicted) = evicted
+                && evicted.revoke().is_err()
+            {
+                tracing::warn!("Evicted local received-data cleanup could not be confirmed");
             }
             Some(token)
         }
@@ -655,7 +655,7 @@ pub fn forget_local_received_file(completion_token: String) -> Result<(), Lumina
 mod tests {
     use super::*;
     use crate::{
-        engine::{SessionLease, ENGINE},
+        engine::{ENGINE, SessionLease},
         session_api::NativeViewerSession,
         transport_registry::{NativeTransportKind, TransportRegistry},
         types::{LuminaFileTransfer, LuminaFileTransferDirection, LuminaFileTransferState},
@@ -1048,7 +1048,7 @@ mod tests {
     fn genuine_eof_ordinary_reopen_denial_keeps_same_receipt_for_offline_save_retry_and_forget() {
         use std::io::Write;
         use std::os::unix::fs::PermissionsExt;
-        use std::panic::{catch_unwind, AssertUnwindSafe};
+        use std::panic::{AssertUnwindSafe, catch_unwind};
         let _serial = crate::engine::lock_engine_tests();
         let mut scratch = OrdinaryReopenDirectory::new();
         let mut downloads = NativeDownloads::new(&scratch.path);
@@ -1322,9 +1322,11 @@ mod tests {
         assert!(acquired.validate().is_err());
         assert!(store.open(&latest).is_err());
         assert!(store.open("../../foreign").is_err());
-        assert!(store
-            .open(&format!("{TOKEN_PREFIX}{}", "0".repeat(64)))
-            .is_err());
+        assert!(
+            store
+                .open(&format!("{TOKEN_PREFIX}{}", "0".repeat(64)))
+                .is_err()
+        );
         assert_eq!(
             std::fs::read(directory.0.join("file 0.txt")).unwrap(),
             b"data"
@@ -1381,27 +1383,31 @@ mod tests {
         )
         .unwrap();
         std::fs::write(directory.0.join("replaced.txt"), b"evil").unwrap();
-        assert!(publish_into(
-            &store,
-            &transport,
-            &owner,
-            &task,
-            "replaced.txt".into(),
-            replaced.clone()
-        )
-        .is_none());
+        assert!(
+            publish_into(
+                &store,
+                &transport,
+                &owner,
+                &task,
+                "replaced.txt".into(),
+                replaced.clone()
+            )
+            .is_none()
+        );
         assert!(!replaced.is_active());
         let late = authentic_file(&directory.0, "wire-late", "late.txt", b"data");
         assert!(registry.close(&transport));
-        assert!(publish_into(
-            &store,
-            &transport,
-            &owner,
-            &task,
-            "late.txt".into(),
-            late.clone()
-        )
-        .is_none());
+        assert!(
+            publish_into(
+                &store,
+                &transport,
+                &owner,
+                &task,
+                "late.txt".into(),
+                late.clone()
+            )
+            .is_none()
+        );
         assert!(!late.is_active());
         assert!(store.files.lock().is_empty());
         assert_eq!(

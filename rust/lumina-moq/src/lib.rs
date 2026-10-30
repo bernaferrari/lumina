@@ -14,8 +14,8 @@ mod tls_config;
 pub use catalog::{DEFAULT_NAMESPACE, DEFAULT_RELAY_PORT, TRACK_CONTROL, TRACK_VIDEO};
 pub use packet::{decode_packet, encode_packet};
 pub use publisher::{
+    DEFAULT_CONNECT_TIMEOUT, KeyframeRequester, PublisherOptions, ReconnectPolicy,
     default_namespace as publisher_default_namespace, run_moq_publisher, run_moq_publisher_with,
-    KeyframeRequester, PublisherOptions, ReconnectPolicy, DEFAULT_CONNECT_TIMEOUT,
 };
 pub use spawn::spawn_moq_publisher;
 pub use subscriber::{

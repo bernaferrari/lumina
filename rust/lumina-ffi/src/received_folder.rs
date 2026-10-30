@@ -3,15 +3,15 @@
 use crate::errors::LuminaFfiError;
 use parking_lot::Mutex;
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
     Arc,
+    atomic::{AtomicBool, Ordering},
 };
 
 #[cfg(unix)]
-use crate::received_file::{LocalReceivedEntry, LOCAL_RECEIVED_FILES};
+use crate::received_file::{LOCAL_RECEIVED_FILES, LocalReceivedEntry};
 #[cfg(all(test, unix))]
 use crate::{
-    received_file::{publish_entry_into, LocalReceivedFiles},
+    received_file::{LocalReceivedFiles, publish_entry_into},
     transport_registry::TransportLease,
 };
 #[cfg(unix)]

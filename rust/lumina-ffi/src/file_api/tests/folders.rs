@@ -1,13 +1,13 @@
 //! Actual owned folder calls and pumps over pinned, authenticated loopback QUIC.
 //! Host records use the production file actor; child receipts are genuine EOFs.
-use super::{lock_engine_tests, NativeViewerSession, Noop, ENGINE};
+use super::{ENGINE, NativeViewerSession, Noop, lock_engine_tests};
 use crate::transport_registry::NativeTransportKind;
 use crate::types::{
     FileTransferCallback, LuminaFileTransfer, LuminaFileTransferState as State,
     LuminaFolderConfirmation, LuminaTransferItemKind as Kind,
 };
 use lumina_core::control::{ControlMessage, MSG_LIST_DIR};
-use lumina_core::file_browser::{home_directory, list_directory, FolderTransferCapability};
+use lumina_core::file_browser::{FolderTransferCapability, home_directory, list_directory};
 use lumina_core::file_transfer::PrivateReceiveDirectory;
 use lumina_core::viewer_lifecycle::ConnectionPhase;
 use lumina_transport::file_transfers::{
@@ -18,8 +18,9 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::{
     path::{Path, PathBuf},
     sync::{
+        Arc,
         atomic::{AtomicBool, Ordering},
-        mpsc, Arc,
+        mpsc,
     },
     time::{Duration, Instant},
 };
@@ -76,7 +77,10 @@ impl FolderPeerRetirement {
             && self.supervisors_joined.is_ok()
     }
     fn assert_complete(&self) {
-        assert!(self.owners_joined(), "actual client/host/endpoint-drain/pump/supervisor joins must succeed before causal assertions; uncertain fixture retained");
+        assert!(
+            self.owners_joined(),
+            "actual client/host/endpoint-drain/pump/supervisor joins must succeed before causal assertions; uncertain fixture retained"
+        );
         assert!(
             self.receipts_retired.is_ok() && self.host_cache_empty && self.receive_cache_empty,
             "real private receipts and caches must retire; uncertain fixture retained"
@@ -266,9 +270,11 @@ impl FolderPeer {
             .owner
             .fetch_remote_directory(peer.scratch.to_string_lossy().into_owned())
             .unwrap();
-        assert!(listing
-            .folder_transfer
-            .is_some_and(|cap| cap.version == 1 && cap.download && cap.upload));
+        assert!(
+            listing
+                .folder_transfer
+                .is_some_and(|cap| cap.version == 1 && cap.download && cap.upload)
+        );
         peer
     }
     fn source(&self, name: &str, files: usize) -> PathBuf {
@@ -1272,7 +1278,10 @@ fn owned_public_folder_reopen_validation_failure_keeps_same_receipt_for_offline_
         retained_before, retained_during,
         "validation failure cannot remove retained receipt authority"
     );
-    assert_eq!(before, after, "spool dev/inode/owner/mode/size/mtime/ctime and bytes were never changed by the reversible control");
+    assert_eq!(
+        before, after,
+        "spool dev/inode/owner/mode/size/mtime/ctime and bytes were never changed by the reversible control"
+    );
     assert!(
         same_receipt,
         "retry must reuse the exact genuine committed receipt, never remint path/size authority"

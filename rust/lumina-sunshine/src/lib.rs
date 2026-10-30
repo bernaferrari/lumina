@@ -32,8 +32,8 @@ use session::*;
 pub use session::{InputEvent, Session};
 
 pub use timing::{
-    AvSyncDecision, SyncAction, SyncConfidence, AUDIO_CLOCK_RATE_HZ, AUDIO_STARTUP_LATENCY_US,
-    MAX_AUDIO_QUEUE_AGE_US, MAX_AV_SKEW_US, MAX_VIDEO_QUEUE_AGE_US, MAX_VIDEO_QUEUE_FRAMES,
+    AUDIO_CLOCK_RATE_HZ, AUDIO_STARTUP_LATENCY_US, AvSyncDecision, MAX_AUDIO_QUEUE_AGE_US,
+    MAX_AV_SKEW_US, MAX_VIDEO_QUEUE_AGE_US, MAX_VIDEO_QUEUE_FRAMES, SyncAction, SyncConfidence,
 };
 
 const MAX_DATAGRAM: usize = 2048;
@@ -375,10 +375,10 @@ impl SessionSetup {
 
 impl Drop for SessionSetup {
     fn drop(&mut self) {
-        if self.launched {
-            if let Some(client) = self.client.as_ref() {
-                let _ = client.cancel();
-            }
+        if self.launched
+            && let Some(client) = self.client.as_ref()
+        {
+            let _ = client.cancel();
         }
     }
 }

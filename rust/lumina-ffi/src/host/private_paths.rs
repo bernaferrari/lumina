@@ -48,7 +48,7 @@ pub(crate) fn protect(cert_path: Option<&Path>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lumina_core::file_browser::{resolve_safe_path_for, validate_remote_access, RemoteAccess};
+    use lumina_core::file_browser::{RemoteAccess, resolve_safe_path_for, validate_remote_access};
 
     #[test]
     fn the_embedded_host_certificate_and_credential_keys_are_refused_for_read_and_write() {

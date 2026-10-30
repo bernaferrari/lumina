@@ -882,14 +882,18 @@ mod tests {
 
     #[test]
     fn invalid_geometry_never_creates_a_mapping() {
-        assert!(OutputDescriptor::from_monitor(&json!({
-            "name": "DP-1", "x": 0, "y": 0, "width": 1920, "height": 1080, "scale": 0
-        }))
-        .is_none());
-        assert!(OutputDescriptor::from_monitor(&json!({
-            "name": "DP-1", "x": 0, "y": 0, "width": 1920, "height": 1080, "scale": 1
-        }))
-        .is_some());
+        assert!(
+            OutputDescriptor::from_monitor(&json!({
+                "name": "DP-1", "x": 0, "y": 0, "width": 1920, "height": 1080, "scale": 0
+            }))
+            .is_none()
+        );
+        assert!(
+            OutputDescriptor::from_monitor(&json!({
+                "name": "DP-1", "x": 0, "y": 0, "width": 1920, "height": 1080, "scale": 1
+            }))
+            .is_some()
+        );
     }
 
     #[test]
@@ -948,9 +952,11 @@ mod tests {
             mapping.reference_to_input(2880.0, 540.0, 1920.0, 1080.0, None),
             Err(MappingError::OutsideContent)
         ));
-        assert!(mapping
-            .reference_to_input(1919.0, 1079.0, 1920.0, 1080.0, None)
-            .is_ok());
+        assert!(
+            mapping
+                .reference_to_input(1919.0, 1079.0, 1920.0, 1080.0, None)
+                .is_ok()
+        );
     }
     #[test]
     fn queued_absolute_target_retains_output_origin_and_rejects_hotplug_changes() {

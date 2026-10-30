@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use lumina_core::capabilities::{CapabilitySet, TransportKind, VideoCodec};
 use lumina_core::control::{
-    AudioFramePayload, CollabCursorPayload, ControlMessage, StreamConfigPayload,
-    ViewerVideoPayload, MSG_DISPLAY_LIST,
+    AudioFramePayload, CollabCursorPayload, ControlMessage, MSG_DISPLAY_LIST, StreamConfigPayload,
+    ViewerVideoPayload,
 };
 use lumina_core::session::{SessionConfig, SessionState};
 use lumina_crypto::{Decryptor, LABEL_VIDEO_S2C};
@@ -18,8 +18,8 @@ use parking_lot::Mutex;
 use serde::Deserialize;
 
 use crate::engine::{
-    dispatch_control_message, dispatch_control_message_for, send_control_message,
-    to_lumina_display, DEFAULT_HOST, ENGINE,
+    DEFAULT_HOST, ENGINE, dispatch_control_message, dispatch_control_message_for,
+    send_control_message, to_lumina_display,
 };
 use crate::errors::LuminaFfiError;
 use crate::transport_registry::NativeTransportKind;

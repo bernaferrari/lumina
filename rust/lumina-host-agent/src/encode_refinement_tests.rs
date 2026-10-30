@@ -147,9 +147,11 @@ fn optional_encode_failure_does_not_start_an_unchanged_picture_retry_loop() {
     assert!(analyzed.refinement);
     let mut malformed = image.as_ref().clone();
     malformed.data.clear();
-    assert!(state
-        .encode_frame(&context, &Arc::new(malformed), &analyzed, &mut timings)
-        .is_none());
+    assert!(
+        state
+            .encode_frame(&context, &Arc::new(malformed), &analyzed, &mut timings)
+            .is_none()
+    );
     assert!(encode(&mut state, &context, &image).is_none());
     assert!(!state.retry.owed);
     let next = encode(&mut state, &context, &frame(100)).unwrap();
@@ -203,12 +205,16 @@ fn pipeline_replacements_never_carry_refinement_budget_or_failed_references() {
 fn other_codecs_keep_their_existing_static_skip_policy() {
     let (mut state, context) = fixture(VideoCodec::Av1);
     let image = frame(80);
-    assert!(state
-        .analyze_frame(&context, &image, &mut FrameTimings::default())
-        .is_some());
+    assert!(
+        state
+            .analyze_frame(&context, &image, &mut FrameTimings::default())
+            .is_some()
+    );
     state.retry.force_keyframe = false;
-    assert!(state
-        .analyze_frame(&context, &image, &mut FrameTimings::default())
-        .is_none());
+    assert!(
+        state
+            .analyze_frame(&context, &image, &mut FrameTimings::default())
+            .is_none()
+    );
     assert_eq!(state.refinement.frames_left, 0);
 }

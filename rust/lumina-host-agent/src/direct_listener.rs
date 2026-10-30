@@ -10,7 +10,7 @@ use lumina_transport::quic::QuicServer;
 use tracing::{info, warn};
 
 use crate::cli::Args;
-use crate::direct_session::{stream_to_client, DirectSession};
+use crate::direct_session::{DirectSession, stream_to_client};
 use crate::display_selection::DisplaySelection;
 use crate::sharing_state::SharingState;
 use crate::stream_runtime::StreamRuntimeConfig;

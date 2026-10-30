@@ -16,7 +16,7 @@ use lumina_transport::quic::{VideoEvent, VideoStream};
 use parking_lot::Mutex;
 
 use crate::control_api::dispatch_clipboard_payload;
-use crate::engine::{to_lumina_display, SessionLease, ENGINE};
+use crate::engine::{ENGINE, SessionLease, to_lumina_display};
 use crate::errors::LuminaFfiError;
 use crate::transport_registry::{NativeTransportKind, TransportLease};
 use crate::types::{
@@ -743,8 +743,8 @@ pub(crate) fn start_control_pump_for(
                             .lock()
                             .with_session(&pump_session, |state| state.audio_enabled)
                             .unwrap_or(false);
-                        if audio_enabled {
-                            if let (Some(callback), Ok(payload)) =
+                        if audio_enabled
+                            && let (Some(callback), Ok(payload)) =
                                 (audio.clone(), message.parse_audio_frame())
                             {
                                 #[cfg(feature = "audio-encode")]
@@ -763,7 +763,6 @@ pub(crate) fn start_control_pump_for(
                                     samples,
                                 );
                             }
-                        }
                     }
                     MSG_DESKTOP_IDLE => {
                         // The host's explicit production statement: capture

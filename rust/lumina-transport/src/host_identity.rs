@@ -11,11 +11,11 @@ use std::path::Path;
 use std::sync::Arc;
 
 use lumina_core::error::{LuminaError, Result};
+use rustls::SignatureScheme;
 use rustls::pki_types::CertificateDer;
 use rustls::sign::SigningKey;
-use rustls::SignatureScheme;
 
-use crate::tls::{SelfSigned, SIGNATURE_ALGS};
+use crate::tls::{SIGNATURE_ALGS, SelfSigned};
 
 /// Signature schemes a host may sign the transcript with. `rcgen` generates
 /// ECDSA P-256 identities; the others cover imported keys.
@@ -210,33 +210,37 @@ mod tests {
             )
             .unwrap();
             // Wrong message, wrong signature, or a different certificate.
-            assert!(pin
-                .verify(identity.certificate_der(), scheme, b"other", &signature)
-                .is_err());
+            assert!(
+                pin.verify(identity.certificate_der(), scheme, b"other", &signature)
+                    .is_err()
+            );
             let mut tampered = signature.clone();
             *tampered.last_mut().unwrap() ^= 1;
-            assert!(pin
-                .verify(identity.certificate_der(), scheme, b"transcript", &tampered)
-                .is_err());
+            assert!(
+                pin.verify(identity.certificate_der(), scheme, b"transcript", &tampered)
+                    .is_err()
+            );
             let impostor = HostIdentity::new(&other).unwrap();
             let (impostor_scheme, impostor_signature) = impostor.sign(b"transcript").unwrap();
-            assert!(pin
-                .verify(
+            assert!(
+                pin.verify(
                     impostor.certificate_der(),
                     impostor_scheme,
                     b"transcript",
                     &impostor_signature
                 )
-                .is_err());
+                .is_err()
+            );
             // A scheme outside the allowed set is refused even if it parses.
-            assert!(pin
-                .verify(
+            assert!(
+                pin.verify(
                     identity.certificate_der(),
                     u16::from(SignatureScheme::RSA_PKCS1_SHA256),
                     b"transcript",
                     &signature
                 )
-                .is_err());
+                .is_err()
+            );
         }
         assert!(HostPin::new(Vec::new()).is_err());
     }

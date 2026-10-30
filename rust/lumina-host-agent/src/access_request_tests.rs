@@ -81,9 +81,11 @@ fn every_system_prompt_defaults_to_decline() {
         .filter(|arg| arg.starts_with("--action="))
         .collect();
     assert_eq!(actions[0], "--action=decline=Decline");
-    assert!(!actions
-        .iter()
-        .any(|action| action.starts_with("--action=default")));
+    assert!(
+        !actions
+            .iter()
+            .any(|action| action.starts_with("--action=default"))
+    );
     assert!(args.iter().any(|arg| arg.contains("123 456")));
     assert!(args.iter().any(|arg| arg.contains("not verified")));
     // The macOS list preselects Decline, and its cancel button is Decline too.
@@ -160,9 +162,10 @@ fn a_noisy_device_holds_one_slot_and_others_still_get_through() {
         .admit(now, ip("10.0.0.66"), "Noisy", &commitment(1))
         .unwrap();
     // Asking again, from the same address or under another name, doesn't take more.
-    assert!(gate
-        .admit(now, ip("10.0.0.66"), "Noisy 2", &commitment(2))
-        .is_err());
+    assert!(
+        gate.admit(now, ip("10.0.0.66"), "Noisy 2", &commitment(2))
+            .is_err()
+    );
     // The device the owner expects is not crowded out.
     let expected = gate
         .admit(now, ip("10.0.0.2"), "Bernardo's phone", &commitment(3))
@@ -171,9 +174,10 @@ fn a_noisy_device_holds_one_slot_and_others_still_get_through() {
         .admit(now, ip("10.0.0.3"), "Tablet", &commitment(4))
         .unwrap();
     // A fourth concurrent prompt waits.
-    assert!(gate
-        .admit(now, ip("10.0.0.4"), "Laptop", &commitment(5))
-        .is_err());
+    assert!(
+        gate.admit(now, ip("10.0.0.4"), "Laptop", &commitment(5))
+            .is_err()
+    );
     gate.finish(noisy, now, false);
     gate.admit(now, ip("10.0.0.4"), "Laptop", &commitment(6))
         .unwrap();
@@ -187,9 +191,10 @@ fn one_claimed_name_holds_one_slot_whatever_its_address() {
     let now = Instant::now();
     gate.admit(now, ip("10.0.0.2"), "iPhone", &commitment(1))
         .unwrap();
-    assert!(gate
-        .admit(now, ip("10.0.0.3"), "IPHONE", &commitment(2))
-        .is_err());
+    assert!(
+        gate.admit(now, ip("10.0.0.3"), "IPHONE", &commitment(2))
+            .is_err()
+    );
 }
 
 #[test]
@@ -198,9 +203,10 @@ fn an_ipv6_prefix_is_one_source() {
     let now = Instant::now();
     gate.admit(now, ip("2001:db8::1"), "A", &commitment(1))
         .unwrap();
-    assert!(gate
-        .admit(now, ip("2001:db8::2"), "B", &commitment(2))
-        .is_err());
+    assert!(
+        gate.admit(now, ip("2001:db8::2"), "B", &commitment(2))
+            .is_err()
+    );
     gate.admit(now, ip("2001:db8:0:1::1"), "C", &commitment(3))
         .unwrap();
     assert_eq!(source_key(ip("::ffff:10.0.0.2")), ip("10.0.0.2"));
@@ -221,13 +227,15 @@ fn per_requester_budgets_do_not_spend_anyone_elses() {
             .unwrap();
         gate.finish(ticket, start, false);
     }
-    assert!(gate
-        .admit(start, ip("10.0.0.66"), "Renamed", &next())
-        .is_err());
+    assert!(
+        gate.admit(start, ip("10.0.0.66"), "Renamed", &next())
+            .is_err()
+    );
     // Same name from elsewhere is also out of budget.
-    assert!(gate
-        .admit(start, ip("10.0.0.67"), "noisy", &next())
-        .is_err());
+    assert!(
+        gate.admit(start, ip("10.0.0.67"), "noisy", &next())
+            .is_err()
+    );
     // Everyone else still has theirs.
     let ticket = gate.admit(start, ip("10.0.0.2"), "Phone", &next()).unwrap();
     gate.finish(ticket, start, false);
@@ -252,9 +260,10 @@ fn the_overall_rate_stays_bounded() {
             .unwrap();
         gate.finish(ticket, now, false);
     }
-    assert!(gate
-        .admit(now, ip("10.0.2.1"), "Late", &commitment(999))
-        .is_err());
+    assert!(
+        gate.admit(now, ip("10.0.2.1"), "Late", &commitment(999))
+            .is_err()
+    );
 }
 
 #[test]
@@ -279,9 +288,10 @@ fn a_declined_device_cools_down() {
         .admit(now, ip("10.0.0.2"), "Phone", &commitment(1))
         .unwrap();
     gate.finish(ticket, now, true);
-    assert!(gate
-        .admit(now, ip("10.0.0.2"), "Phone", &commitment(2))
-        .is_err());
+    assert!(
+        gate.admit(now, ip("10.0.0.2"), "Phone", &commitment(2))
+            .is_err()
+    );
     gate.admit(now, ip("10.0.0.3"), "Tablet", &commitment(3))
         .unwrap();
     let later = now + DECLINED_COOL_DOWN + Duration::from_secs(1);

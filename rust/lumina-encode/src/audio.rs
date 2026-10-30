@@ -167,11 +167,11 @@ mod tests {
         let mut encoder = AudioEncoder::new(48_000, 2).unwrap();
         let pcm = vec![0; 1044 * 2];
         let mut count = 0;
-        for _ in 0..80 {
+        for _ in 0..81 {
             count += encoder.encode_chunked(&pcm, 0).unwrap().len();
         }
-        assert_eq!(count, 80 * 1044 / 960);
-        assert_eq!(encoder.pending.len(), (80 * 1044 % 960) * 2);
+        assert_eq!(count, 81 * 1044 / 960);
+        assert_eq!(encoder.pending.len(), (81 * 1044 % 960) * 2);
     }
 
     #[test]

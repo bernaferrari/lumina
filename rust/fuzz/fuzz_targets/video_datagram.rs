@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use libfuzzer_sys::fuzz_target;
 use lumina_transport::frame_datagrams::{
-    fragment, FrameEvent, Reassembler, FRAME_DEADLINE, KEYFRAME_DEADLINE, MAX_BUFFERED_BYTES,
+    FRAME_DEADLINE, FrameEvent, KEYFRAME_DEADLINE, MAX_BUFFERED_BYTES, Reassembler, fragment,
 };
 
 fuzz_target!(|data: &[u8]| {

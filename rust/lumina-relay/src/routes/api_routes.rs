@@ -1,22 +1,22 @@
 //! REST automation API handlers (AnyDesk parity) — all auth-gated by a device
 //! or session bearer token.
 
+use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
-use axum::Json;
 use serde_json::json;
 
 use crate::state::{
-    ApiCreateSessionRequest, AppState, AuthQuery, DeviceListItem, SessionCredentials,
-    RATE_MAX_CONNECT, RATE_MAX_DEFAULT,
+    ApiCreateSessionRequest, AppState, AuthQuery, DeviceListItem, RATE_MAX_CONNECT,
+    RATE_MAX_DEFAULT, SessionCredentials,
 };
 use crate::util::{
     bearer_token, client_ip, device_online, device_token_matches, ice_servers_for_user, now_epoch,
     persist_session, rate_limited, relay_endpoint, reserve_session, resolve_authed_device,
 };
 
-use super::{db, try_or_respond, PeerAddr};
+use super::{PeerAddr, db, try_or_respond};
 
 /// `GET /v1/api/devices` — return only the device represented by the caller's
 /// device/session credential. Credentials are never tenant-wide capabilities.

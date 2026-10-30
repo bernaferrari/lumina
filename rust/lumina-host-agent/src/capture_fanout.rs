@@ -2,8 +2,8 @@
 //! Slow encoders skip raw frames, never encoded reference frames. Subscribers
 //! borrow the same immutable pixels, so adding a viewer does not copy capture.
 use std::sync::{
-    atomic::{AtomicUsize, Ordering},
     Arc,
+    atomic::{AtomicUsize, Ordering},
 };
 use std::time::{Duration, Instant};
 
@@ -94,18 +94,18 @@ impl CaptureSubscription {
             if let Some(reason) = &latest.failure {
                 return Err(reason.clone());
             }
-            if latest.sequence != self.sequence {
-                if let Some(captured) = &latest.captured {
-                    self.sequence = latest.sequence;
-                    self.selection = captured.selection.clone();
-                    self.timing = captured.timing.map(|(source, queue)| {
-                        (
-                            source,
-                            queue.saturating_add(captured.published.elapsed().as_micros() as u64),
-                        )
-                    });
-                    return Ok(captured.frame.clone());
-                }
+            if latest.sequence != self.sequence
+                && let Some(captured) = &latest.captured
+            {
+                self.sequence = latest.sequence;
+                self.selection = captured.selection.clone();
+                self.timing = captured.timing.map(|(source, queue)| {
+                    (
+                        source,
+                        queue.saturating_add(captured.published.elapsed().as_micros() as u64),
+                    )
+                });
+                return Ok(captured.frame.clone());
             }
             if self
                 .fanout

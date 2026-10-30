@@ -1,5 +1,5 @@
 #[cfg(feature = "audio-encode")]
-use lumina_encode::{pcm_i16_to_le_bytes, AudioDecoder};
+use lumina_encode::{AudioDecoder, pcm_i16_to_le_bytes};
 
 pub(crate) const SUNSHINE_AUDIO_SAMPLE_RATE: u32 = 48_000;
 pub(crate) const SUNSHINE_AUDIO_CHANNELS: u8 = 2;
@@ -132,9 +132,11 @@ mod tests {
         let mut decoder = SunshineOpusDecoder::new().expect("test Opus decoder");
 
         assert!(decoder.decode(&[]).is_none());
-        assert!(decoder
-            .decode(&vec![0u8; MAX_SUNSHINE_OPUS_PACKET_BYTES + 1])
-            .is_none());
+        assert!(
+            decoder
+                .decode(&vec![0u8; MAX_SUNSHINE_OPUS_PACKET_BYTES + 1])
+                .is_none()
+        );
     }
 
     #[cfg(feature = "audio-encode")]
@@ -149,20 +151,24 @@ mod tests {
         let mut first = super::SessionAudioDecoder::default();
         let mut second = super::SessionAudioDecoder::default();
 
-        assert!(first
-            .decode(
-                SUNSHINE_AUDIO_SAMPLE_RATE,
-                SUNSHINE_AUDIO_CHANNELS,
-                &encoded
-            )
-            .is_some());
-        assert!(second
-            .decode(
-                SUNSHINE_AUDIO_SAMPLE_RATE,
-                SUNSHINE_AUDIO_CHANNELS,
-                &encoded
-            )
-            .is_some());
+        assert!(
+            first
+                .decode(
+                    SUNSHINE_AUDIO_SAMPLE_RATE,
+                    SUNSHINE_AUDIO_CHANNELS,
+                    &encoded
+                )
+                .is_some()
+        );
+        assert!(
+            second
+                .decode(
+                    SUNSHINE_AUDIO_SAMPLE_RATE,
+                    SUNSHINE_AUDIO_CHANNELS,
+                    &encoded
+                )
+                .is_some()
+        );
     }
 
     #[cfg(not(feature = "audio-encode"))]

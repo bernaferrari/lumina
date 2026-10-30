@@ -291,7 +291,7 @@ pub fn accept_encoded_frame(needs_keyframe: &mut bool, keyframe: bool) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{accept_encoded_frame, EncodedQueue, LatestSlot, ENCODED_QUEUE_CAPACITY};
+    use super::{ENCODED_QUEUE_CAPACITY, EncodedQueue, LatestSlot, accept_encoded_frame};
     use std::sync::Arc;
     use std::time::Duration;
 

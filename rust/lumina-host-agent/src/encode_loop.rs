@@ -1,17 +1,17 @@
 //! One viewer's encoder: waits for demand, follows the viewer's stream
 //! settings and display selection, and publishes encoded frames.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use lumina_capture::{downscale_cpu_frame, CapturedFrame, DirtyRect};
+use lumina_capture::{CapturedFrame, DirtyRect, downscale_cpu_frame};
 use lumina_core::capabilities::VideoCodec;
 use lumina_encode::video::{
     EncodedVideoFrame, EncoderPreference, PendingOutput, VideoEncoderBackend, VideoEncoderConfig,
 };
-use lumina_encode::{compute_motion_diff, MotionMetrics};
+use lumina_encode::{MotionMetrics, compute_motion_diff};
 use parking_lot::Mutex;
 use tracing::{debug, info, warn};
 
@@ -480,20 +480,20 @@ impl EncodeState {
         timings: &mut FrameTimings,
     ) -> Option<Arc<CapturedFrame>> {
         let preparation_started = Instant::now();
-        if let Some(recovered_display) = self.capture.active_display_index() {
-            if recovered_display != self.active.display {
-                info!(
-                    "capture output re-enumerated: display {} -> {recovered_display}",
-                    self.active.display
-                );
-                self.active.display = recovered_display;
-                // Only the shared capture producer may update the selected
-                // output index; an encoder can still hold an older frame.
-                self.previous = None;
-                self.differ.reset();
-                self.refinement = StaticRefinement::default();
-                self.retry.force_keyframe = true;
-            }
+        if let Some(recovered_display) = self.capture.active_display_index()
+            && recovered_display != self.active.display
+        {
+            info!(
+                "capture output re-enumerated: display {} -> {recovered_display}",
+                self.active.display
+            );
+            self.active.display = recovered_display;
+            // Only the shared capture producer may update the selected
+            // output index; an encoder can still hold an older frame.
+            self.previous = None;
+            self.differ.reset();
+            self.refinement = StaticRefinement::default();
+            self.retry.force_keyframe = true;
         }
         let zero_copy =
             raw_frame.prefers_zero_copy_encode(self.active.max_width, self.active.max_height);
@@ -501,10 +501,10 @@ impl EncodeState {
             if raw_frame.data.is_empty() {
                 Arc::make_mut(&mut raw_frame).ensure_cpu_pixels();
             }
-            if let Some(prev) = &mut self.previous {
-                if prev.data.is_empty() {
-                    Arc::make_mut(prev).ensure_cpu_pixels();
-                }
+            if let Some(prev) = &mut self.previous
+                && prev.data.is_empty()
+            {
+                Arc::make_mut(prev).ensure_cpu_pixels();
             }
         }
         if ctx.encoder_runtime.activity_active() {

@@ -75,7 +75,10 @@ impl AppState {
     /// [`StoreError::Busy`] (HTTP 503) rather than queuing without bound. The
     /// closure receives the whole state so it can combine store calls with
     /// brief ephemeral-map updates, but it must not await.
-    pub fn db<T, F>(&self, work: F) -> impl Future<Output = StoreResult<T>> + Send + 'static
+    pub fn db<T, F>(
+        &self,
+        work: F,
+    ) -> impl Future<Output = StoreResult<T>> + Send + 'static + use<T, F>
     where
         F: FnOnce(&AppState) -> StoreResult<T> + Send + 'static,
         T: Send + 'static,

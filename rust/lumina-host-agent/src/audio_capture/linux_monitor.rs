@@ -6,8 +6,8 @@ use std::{
     os::fd::AsRawFd,
     process::{Child, ChildStdout, Command, Stdio},
     sync::{
-        atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -202,13 +202,15 @@ mod tests {
         let (mut reader, _writer) = UnixStream::pair().unwrap();
         let mut bytes = [0u8; 4];
         let started = Instant::now();
-        assert!(read_frame(
-            &mut reader,
-            &mut bytes,
-            &AtomicBool::new(true),
-            Duration::from_millis(20)
-        )
-        .is_err());
+        assert!(
+            read_frame(
+                &mut reader,
+                &mut bytes,
+                &AtomicBool::new(true),
+                Duration::from_millis(20)
+            )
+            .is_err()
+        );
         assert!(started.elapsed() < Duration::from_millis(200));
         assert!(!read_frame(&mut reader, &mut bytes, &AtomicBool::new(false), READ_LIMIT).unwrap());
     }

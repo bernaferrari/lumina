@@ -84,7 +84,7 @@ jobs:
           echo "Server = https://archive.archlinux.org/repos/${ARCH_ARCHIVE_DATE}/\$repo/os/\$arch" > /etc/pacman.d/mirrorlist
           pacman -Syu --noconfirm --needed git curl python openssl clang pkgconf nasm yasm wayland libxcb libxrandr dbus pipewire libvpx opus dav1d alsa-lib mesa libglvnd libva libdrm
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@70dec6087f2cb6bab9fbac4da23160afbe848e91 # 1.99.0
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
       - name: Verify update safety
         run: |
           python3 scripts/test-host-updates.py
@@ -175,7 +175,7 @@ jobs:
         with:
           java-version: 21
           distribution: temurin
-      - uses: dtolnay/rust-toolchain@70dec6087f2cb6bab9fbac4da23160afbe848e91 # 1.99.0
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
       - name: Install native codec dependencies
         run: HOMEBREW_NO_AUTO_UPDATE=1 brew install dav1d libvpx opus pkg-config cmake nasm autoconf automake libtool
       - name: Build the signed macOS package

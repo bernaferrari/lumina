@@ -1,13 +1,13 @@
 //! Sunshine sessions are independent of the companion transport and its decoder.
-use crate::audio::{SunshineOpusDecoder, SUNSHINE_AUDIO_CHANNELS, SUNSHINE_AUDIO_SAMPLE_RATE};
+use crate::audio::{SUNSHINE_AUDIO_CHANNELS, SUNSHINE_AUDIO_SAMPLE_RATE, SunshineOpusDecoder};
 use crate::{LuminaEncodedPacket, LuminaVideoFrame};
 use lumina_sunshine::{
     AvSyncDecision, Identity, InputEvent, Session, SessionConfig, SunshineEndpoint, SyncAction,
     SyncConfidence,
 };
 use parking_lot::Mutex;
-use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender, TrySendError};
 use std::sync::Arc;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
 use std::thread::JoinHandle;
 use std::time::Duration;
 #[cfg(feature = "software-decode")]
@@ -485,21 +485,18 @@ impl SunshineConnection {
                         if decoder
                             .last_screenshot_at
                             .is_none_or(|last| now.duration_since(last) >= SCREENSHOT_INTERVAL)
-                        {
-                            if let Some((width, height, rgba)) =
+                            && let Some((width, height, rgba)) =
                                 lumina_decode::copy_pixel_buffer_rgba(ptr)
-                            {
-                                if let Some(stride) = width.checked_mul(4) {
-                                    decoder.screenshot = Some(LuminaVideoFrame {
-                                        width,
-                                        height,
-                                        timestamp_us: decoded.timestamp_us,
-                                        data: rgba,
-                                        stride,
-                                    });
-                                    decoder.last_screenshot_at = Some(now);
-                                }
-                            }
+                            && let Some(stride) = width.checked_mul(4)
+                        {
+                            decoder.screenshot = Some(LuminaVideoFrame {
+                                width,
+                                height,
+                                timestamp_us: decoded.timestamp_us,
+                                data: rgba,
+                                stride,
+                            });
+                            decoder.last_screenshot_at = Some(now);
                         }
                         return Ok(Some(LuminaVideoFrame {
                             width: decoded.width,
@@ -745,11 +742,11 @@ fn input_worker<S: InputSession>(
                     }
                     _ => {}
                 }
-                if let Some(session) = session.lock().as_mut() {
-                    if let Err(err) = session.send_input(event) {
-                        *error.lock() = Some(err.to_string());
-                        break;
-                    }
+                if let Some(session) = session.lock().as_mut()
+                    && let Err(err) = session.send_input(event)
+                {
+                    *error.lock() = Some(err.to_string());
+                    break;
                 }
             }
             Ok(InputCommand::Stop) | Err(RecvTimeoutError::Disconnected) => break,

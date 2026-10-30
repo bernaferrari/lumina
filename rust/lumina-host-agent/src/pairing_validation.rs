@@ -1,6 +1,6 @@
 //! Verify both exported invitation formats against the retained host identity and grant.
 use crate::trust_store::{DeviceTrustStore, TrustStatus};
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use base64::Engine;
 use std::collections::BTreeMap;
 
@@ -125,12 +125,14 @@ mod tests {
                 "accepted changed {field}"
             );
         }
-        assert!(verify(
-            &format!("{}&d=duplicate", compact.trim()),
-            &reopened,
-            identity.cert().as_ref()
-        )
-        .is_err());
+        assert!(
+            verify(
+                &format!("{}&d=duplicate", compact.trim()),
+                &reopened,
+                identity.cert().as_ref()
+            )
+            .is_err()
+        );
         args.relay_device_id = Some("123456789".into());
         crate::pairing_cli::export_pairing_profile(&args, &identity, &mut store).unwrap();
         let routed = std::fs::read_to_string(&output).unwrap();

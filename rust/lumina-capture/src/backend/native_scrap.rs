@@ -211,30 +211,34 @@ mod tests {
         )
         .unwrap();
         assert_eq!(selected.id, "selected");
-        assert!(source_for_identity(
-            [Source {
-                id: "replacement",
-                width: 2880
-            }],
-            "selected",
-            |source| source.id.into()
-        )
-        .is_err());
-        assert!(source_for_identity(
-            [
-                Source {
-                    id: "selected",
+        assert!(
+            source_for_identity(
+                [Source {
+                    id: "replacement",
                     width: 2880
-                },
-                Source {
-                    id: "selected",
-                    width: 2880
-                }
-            ],
-            "selected",
-            |source| source.id.into()
-        )
-        .is_err());
+                }],
+                "selected",
+                |source| source.id.into()
+            )
+            .is_err()
+        );
+        assert!(
+            source_for_identity(
+                [
+                    Source {
+                        id: "selected",
+                        width: 2880
+                    },
+                    Source {
+                        id: "selected",
+                        width: 2880
+                    }
+                ],
+                "selected",
+                |source| source.id.into()
+            )
+            .is_err()
+        );
     }
     #[test]
     fn cloned_x11_outputs_capture_their_rectangle_instead_of_monitor_array_index() {

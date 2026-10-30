@@ -40,7 +40,7 @@ impl CursorImage {
                 if image.validate().is_err() {
                     return None;
                 }
-                if image.rgba.chunks_exact(4).all(|p| p[3] == 0) {
+                if image.rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 0) {
                     // Geometry cannot identify an ambiguous transparent raster.
                     // Use an explicit ordinary pointer fallback; retaining the
                     // previous text/resize shape or transparent image is misleading.
@@ -48,7 +48,12 @@ impl CursorImage {
                         themed(&image)
                             .filter(|shape| {
                                 shape.validate().is_ok()
-                                    && shape.rgba.chunks_exact(4).any(|pixel| pixel[3] != 0)
+                                    && shape
+                                        .rgba
+                                        .as_chunks::<4>()
+                                        .0
+                                        .iter()
+                                        .any(|pixel| pixel[3] != 0)
                             })
                             .unwrap_or_else(fallback_arrow),
                     )
@@ -141,7 +146,14 @@ mod tests {
             "unresolved shape must use the explicit default pointer"
         );
         fallback.validate().unwrap();
-        assert!(fallback.rgba.chunks_exact(4).any(|pixel| pixel[3] != 0));
+        assert!(
+            fallback
+                .rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|pixel| pixel[3] != 0)
+        );
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! Actual authenticated QUIC records exercise the unchanged five-second FFI
 //! deadline. No native callbacks, input injection, or shortened product timers.
-use super::{send_control_message, CONTROL_SEND_TIMEOUT};
+use super::{CONTROL_SEND_TIMEOUT, send_control_message};
 use crate::errors::LuminaFfiError;
 use lumina_core::control::{ControlMessage, MSG_CHAT, MSG_INPUT};
 use lumina_core::error::{LuminaError, Result};
@@ -9,7 +9,7 @@ use lumina_transport::handshake::HandshakeIo;
 use lumina_transport::quic::{ControlSendHalf, QuicClient, QuicConfig, QuicConnection, QuicServer};
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::{mpsc, Arc};
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::oneshot;
@@ -329,8 +329,11 @@ fn control_deadline_after_real_admission_resets_actual_partial_record() {
     else {
         panic!("setup: wrong peer script")
     };
-    println!("deadline_wire first_committed={first_committed} first_bytes={first_length} second_bytes={second_length} elapsed_ms={} trailing_bytes={trailing_bytes} connection_closed={connection_closed} next_write_ok={}",
-        second_elapsed.as_millis(), third_result.is_ok());
+    println!(
+        "deadline_wire first_committed={first_committed} first_bytes={first_length} second_bytes={second_length} elapsed_ms={} trailing_bytes={trailing_bytes} connection_closed={connection_closed} next_write_ok={}",
+        second_elapsed.as_millis(),
+        third_result.is_ok()
+    );
     // These are setup/causal witnesses, not substitutes for the reset assertion.
     assert!(
         first_result.is_ok() && first_committed,

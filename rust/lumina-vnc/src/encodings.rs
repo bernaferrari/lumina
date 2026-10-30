@@ -3,7 +3,7 @@ use std::io::Read;
 use flate2::read::ZlibDecoder;
 use lumina_core::error::{LuminaError, Result};
 
-use crate::protocol::{read_u16_be, read_u32_be, PixelFormat};
+use crate::protocol::{PixelFormat, read_u16_be, read_u32_be};
 
 pub const ENCODING_RAW: i32 = 0;
 pub const ENCODING_COPY_RECT: i32 = 1;
@@ -116,7 +116,7 @@ fn checked_allocation_bytes(width: u16, height: u16, format: &PixelFormat) -> Re
         other => {
             return Err(LuminaError::Other(format!(
                 "unsupported bits per pixel {other}"
-            )))
+            )));
         }
     }
     let bytes = width as usize * height as usize * (format.bits_per_pixel as usize / 8);
@@ -896,8 +896,8 @@ fn decode_tight_jpeg(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use flate2::write::ZlibEncoder;
     use flate2::Compression;
+    use flate2::write::ZlibEncoder;
     use std::io::Write;
 
     fn rgba16() -> PixelFormat {
@@ -1018,7 +1018,7 @@ mod tests {
         data.extend_from_slice(&[0x10, 0x20, 0x30]); // palette color 0
         data.extend_from_slice(&[0x40, 0x50, 0x60]); // palette color 1
         data.extend_from_slice(&[0x70, 0x80, 0x90]); // palette color 2
-                                                     // 8-bit indices, 4 rows of 4 (>= 12 bytes, so zlib-compressed).
+        // 8-bit indices, 4 rows of 4 (>= 12 bytes, so zlib-compressed).
         let indices = [0u8, 1, 2, 0, 2, 1, 0, 2, 1, 0, 2, 1, 2, 0, 1, 2];
         let compressed = zlib_compress(&indices);
         push_compact_length(&mut data, compressed.len());
@@ -1091,9 +1091,11 @@ mod tests {
 
         let mut stream = std::io::Cursor::new([0xC0u8, 0, 0, 0].as_slice());
         let error = decode_tight(&mut framebuffer, 0, 0, 4, 4, &mut stream).unwrap_err();
-        assert!(error
-            .to_string()
-            .contains("invalid Tight compression control"));
+        assert!(
+            error
+                .to_string()
+                .contains("invalid Tight compression control")
+        );
     }
 
     #[test]

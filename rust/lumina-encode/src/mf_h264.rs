@@ -1,7 +1,7 @@
 //! Windows Media Foundation H.264 MFT encoder (feature `windows-mf`).
 
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Once;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use lumina_capture::CapturedFrame;
 use lumina_core::capabilities::VideoCodec;
@@ -13,14 +13,14 @@ use crate::yuv::{pack_nv12, rgba_to_nv12_with_matrix};
 
 #[cfg(all(feature = "windows-mf", target_os = "windows"))]
 mod imp {
-    use windows::core::{Interface, GUID};
     use windows::Win32::Foundation::{E_UNEXPECTED, RPC_E_CHANGED_MODE};
     use windows::Win32::Media::MediaFoundation::*;
     use windows::Win32::System::Com::{
-        CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_INPROC_SERVER,
-        COINIT_MULTITHREADED,
+        CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
+        CoTaskMemFree, CoUninitialize,
     };
     use windows::Win32::System::Variant::InitVariantFromInt32Array;
+    use windows::core::{GUID, Interface};
 
     use super::*;
 

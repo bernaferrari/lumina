@@ -95,7 +95,7 @@ impl InputBackend for InputInjector {
         #[cfg(target_os = "windows")]
         {
             #[link(name = "user32")]
-            extern "system" {
+            unsafe extern "system" {
                 fn SetPhysicalCursorPos(x: i32, y: i32) -> i32;
             }
             // SAFETY: the call accepts signed physical desktop coordinates,

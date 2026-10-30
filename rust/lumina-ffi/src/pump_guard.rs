@@ -7,7 +7,7 @@
 //! the transport it served, so `is_connected`/`connected_endpoint` turn false
 //! and the app's normal connection-loss path runs.
 
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::thread::{self, JoinHandle};
 
 use lumina_core::ffi_boundary::panic_message;

@@ -26,8 +26,8 @@
 //! `u32 LE length || packet bytes` so the receiver can recover packet boundaries.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use ipnet::IpNet;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -259,7 +259,7 @@ mod tests {
 
     #[tokio::test]
     async fn frames_and_deframes_packets_in_memory() {
-        use tokio::io::{duplex, AsyncReadExt, AsyncWriteExt};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt, duplex};
         // Simulate the QUIC byte stream with a tokio duplex.
         let (mut client, server) = duplex(8 * 1024);
         let (sink_tx, mut sink_rx) = duplex(8 * 1024);

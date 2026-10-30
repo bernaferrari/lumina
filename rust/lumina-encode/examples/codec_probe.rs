@@ -8,7 +8,7 @@ use std::env;
 use std::path::Path;
 
 use lumina_core::capabilities::VideoCodec;
-use lumina_encode::video::{select_backend, VideoEncoderBackend, VideoEncoderConfig};
+use lumina_encode::video::{VideoEncoderBackend, VideoEncoderConfig, select_backend};
 use serde::Serialize;
 
 #[derive(Serialize)]

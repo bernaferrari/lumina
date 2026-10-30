@@ -2,7 +2,7 @@
 
 use lumina_core::capabilities::VideoCodec;
 use lumina_decode::VideoDecoder;
-use starfire_core::video::{reassembly::Depacketizer, Codec};
+use starfire_core::video::{Codec, reassembly::Depacketizer};
 
 fn captured_hevc_keyframe() -> Vec<u8> {
     let mut bytes = include_bytes!("fixtures/first-hevc-frame.bin").as_slice();
@@ -79,14 +79,18 @@ fn videotoolbox_keeps_decoding_after_h264_keyframe() {
         .expect("second access-unit delimiter")
         + 1;
     let mut decoder = VideoDecoder::try_new(VideoCodec::H264).expect("H264 VideoToolbox decoder");
-    assert!(decoder
-        .decode(&sequence[..second], 1_000_000, 64, 64, true)
-        .expect("decode IDR")
-        .is_some());
-    assert!(decoder
-        .decode(&sequence[second..], 1_500_000, 64, 64, false)
-        .expect("decode P-frame")
-        .is_some());
+    assert!(
+        decoder
+            .decode(&sequence[..second], 1_000_000, 64, 64, true)
+            .expect("decode IDR")
+            .is_some()
+    );
+    assert!(
+        decoder
+            .decode(&sequence[second..], 1_500_000, 64, 64, false)
+            .expect("decode P-frame")
+            .is_some()
+    );
 }
 
 #[test]
@@ -99,19 +103,25 @@ fn videotoolbox_discards_old_format_after_incomplete_h264_parameters() {
         .expect("second access-unit delimiter")
         + 1;
     let mut decoder = VideoDecoder::try_new(VideoCodec::H264).expect("H264 VideoToolbox decoder");
-    assert!(decoder
-        .decode_zero_copy(&sequence[..second], 1_000_000, 64, 64, true)
-        .expect("decode IDR")
-        .is_some());
+    assert!(
+        decoder
+            .decode_zero_copy(&sequence[..second], 1_000_000, 64, 64, true)
+            .expect("decode IDR")
+            .is_some()
+    );
 
     // An incomplete new SPS must invalidate the old session. A following P-frame
     // cannot safely use the previous format and should wait for another keyframe.
-    assert!(decoder
-        .decode_zero_copy(&[0, 0, 0, 1, 0x67, 0], 1_250_000, 64, 64, false)
-        .expect("reject incomplete SPS")
-        .is_none());
-    assert!(decoder
-        .decode_zero_copy(&sequence[second..], 1_500_000, 64, 64, false)
-        .expect("reject P-frame without a valid format")
-        .is_none());
+    assert!(
+        decoder
+            .decode_zero_copy(&[0, 0, 0, 1, 0x67, 0], 1_250_000, 64, 64, false)
+            .expect("reject incomplete SPS")
+            .is_none()
+    );
+    assert!(
+        decoder
+            .decode_zero_copy(&sequence[second..], 1_500_000, 64, 64, false)
+            .expect("reject P-frame without a valid format")
+            .is_none()
+    );
 }

@@ -1,18 +1,18 @@
 //! Security handlers: 2FA setup/disable, one-time support codes, and the
 //! magic-link sign-in stub.
 
-use axum::extract::{Path, State};
-use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
-use axum::response::IntoResponse;
 use axum::Json;
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::IntoResponse;
 use serde_json::json;
 
 use crate::auth::{generate_support_code, generate_totp_secret, totp_provisioning_url};
 use crate::state::{
-    AppState, MagicLinkRequestBody, SessionCredentials, SupportCodeConnectRequest,
-    SupportCodeCreateRequest, TwoFaActionRequest, TwoFaSetupResponse,
-    GLOBAL_SUPPORT_FAILURE_BUDGET, MAX_LIVE_SUPPORT_CODES_PER_DEVICE, RATE_MAX_CONNECT,
-    RATE_MAX_DEFAULT, RATE_WINDOW, SUPPORT_CODE_TTL_SEC,
+    AppState, GLOBAL_SUPPORT_FAILURE_BUDGET, MAX_LIVE_SUPPORT_CODES_PER_DEVICE,
+    MagicLinkRequestBody, RATE_MAX_CONNECT, RATE_MAX_DEFAULT, RATE_WINDOW, SUPPORT_CODE_TTL_SEC,
+    SessionCredentials, SupportCodeConnectRequest, SupportCodeCreateRequest, TwoFaActionRequest,
+    TwoFaSetupResponse,
 };
 
 /// Limiter scope of the relay-wide failed-redemption budget.
@@ -23,7 +23,7 @@ use crate::util::{
     persist_session, rate_limited, relay_endpoint, reserve_session,
 };
 
-use super::{db, try_or_respond, PeerAddr};
+use super::{PeerAddr, db, try_or_respond};
 
 /// `POST /v1/devices/support-code` — mint a one-time support code for a device
 /// (owner-token gated). A support code lets a helper connect without the device

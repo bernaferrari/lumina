@@ -570,7 +570,7 @@ fn decode_dav1d(
     {
         Ok(picture) => {
             let timestamp_us = decoder_output_timestamp(picture.timestamp())?;
-            use crate::yuv::{i420_to_rgba, Matrix, Plane, Range};
+            use crate::yuv::{Matrix, Plane, Range, i420_to_rgba};
             use dav1d::pixel::{
                 ColorPrimaries, MatrixCoefficients, TransferCharacteristic, YUVRange,
             };

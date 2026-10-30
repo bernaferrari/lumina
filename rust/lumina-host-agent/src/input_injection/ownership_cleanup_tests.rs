@@ -3,7 +3,7 @@ use super::*;
 use crate::session_media::companion_lease::CompanionLeaseRegistry;
 use lumina_core::companion::CompanionLeaseError;
 use std::collections::HashSet;
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{Receiver, Sender, channel};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Hold {

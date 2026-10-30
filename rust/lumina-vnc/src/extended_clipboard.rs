@@ -4,8 +4,8 @@
 //! without an SSH side channel. Servers that only implement legacy cut-text
 //! continue to work via the positive-length code path.
 
-use flate2::write::ZlibEncoder;
 use flate2::Compression;
+use flate2::write::ZlibEncoder;
 use image::{DynamicImage, ImageFormat};
 use lumina_core::error::{LuminaError, Result};
 use std::io::Write;

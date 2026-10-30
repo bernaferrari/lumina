@@ -205,10 +205,11 @@ where
             active = line == "[Desktop Entry]";
             continue;
         }
-        if active && !line.starts_with('#') {
-            if let Some((key, value)) = line.split_once('=') {
-                fields.insert(key.trim(), value.trim());
-            }
+        if active
+            && !line.starts_with('#')
+            && let Some((key, value)) = line.split_once('=')
+        {
+            fields.insert(key.trim(), value.trim());
         }
     }
     if fields.get("Type").copied() != Some("Application")
@@ -222,20 +223,20 @@ where
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .collect();
-    if let Some(only) = fields.get("OnlyShowIn") {
-        if !desktop_list_matches(only, &desktops) {
-            return None;
-        }
+    if let Some(only) = fields.get("OnlyShowIn")
+        && !desktop_list_matches(only, &desktops)
+    {
+        return None;
     }
-    if let Some(excluded) = fields.get("NotShowIn") {
-        if desktop_list_matches(excluded, &desktops) {
-            return None;
-        }
+    if let Some(excluded) = fields.get("NotShowIn")
+        && desktop_list_matches(excluded, &desktops)
+    {
+        return None;
     }
-    if let Some(program) = fields.get("TryExec") {
-        if program.is_empty() || !try_exec_available(program) {
-            return None;
-        }
+    if let Some(program) = fields.get("TryExec")
+        && (program.is_empty() || !try_exec_available(program))
+    {
+        return None;
     }
     let locale = locale.split(['.', '@']).next().unwrap_or("");
     let key = format!("Name[{locale}]");
@@ -478,14 +479,16 @@ mod tests {
             "example.desktop",
             &application("Hidden now", "Hidden=true\n"),
         );
-        assert!(discover(
-            std::slice::from_ref(&fixture.root),
-            "",
-            "Hyprland",
-            "",
-            |_| true,
-        )
-        .is_empty());
+        assert!(
+            discover(
+                std::slice::from_ref(&fixture.root),
+                "",
+                "Hyprland",
+                "",
+                |_| true,
+            )
+            .is_empty()
+        );
     }
 
     #[test]

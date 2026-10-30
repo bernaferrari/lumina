@@ -34,7 +34,7 @@ use serde::{Deserialize, Serialize};
 use lumina_core::error::{LuminaError, Result};
 use ring::rand::SecureRandom;
 
-use crate::keys::{EcdhSecret, KeyPair, SessionSecret, ROLE_CLIENT, ROLE_SERVER};
+use crate::keys::{EcdhSecret, KeyPair, ROLE_CLIENT, ROLE_SERVER, SessionSecret};
 
 /// The unbound handshake: credential proofs only, no channel or host binding.
 pub const HANDSHAKE_VERSION: u8 = 2;

@@ -258,11 +258,7 @@ pub(crate) fn reconfig_decision(
     active: &ActivePipeline,
     opened: bool,
 ) -> ActivePipeline {
-    if opened {
-        *requested
-    } else {
-        *active
-    }
+    if opened { *requested } else { *active }
 }
 
 /// Consecutive-encode-failure threshold crossing, mirroring

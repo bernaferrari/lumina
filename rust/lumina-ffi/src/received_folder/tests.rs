@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     engine::SessionLease,
-    received_file::{publish_into, LocalReceivedFiles},
+    received_file::{LocalReceivedFiles, publish_into},
     transport_registry::{NativeTransportKind, TransportRegistry},
 };
 use lumina_core::{
@@ -193,15 +193,19 @@ fn published_genuine_group_has_offline_independent_readers_and_typed_tokens() {
     assert_eq!(first.read_chunk(3).unwrap(), b"aut");
     assert_eq!(second.read_chunk(14).unwrap(), b"authentic data");
     assert!(second.read_chunk(1).unwrap().is_empty());
-    assert!(folder
-        .open_entry(zero)
-        .unwrap()
-        .read_chunk(1)
-        .unwrap()
-        .is_empty());
-    assert!(folder
-        .open_entry(data_id(&folder.folder.receipt, &[".empty"]))
-        .is_err());
+    assert!(
+        folder
+            .open_entry(zero)
+            .unwrap()
+            .read_chunk(1)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        folder
+            .open_entry(data_id(&folder.folder.receipt, &[".empty"]))
+            .is_err()
+    );
     assert!(registry.close(&transport));
     *owner.lock() = false;
     *task.lock() = false;
@@ -326,16 +330,18 @@ fn retired_owner_task_wrong_generation_and_closed_transport_reject_genuine_group
         *owner.lock() = owner_live;
         *task.lock() = task_live;
         let receipt = authentic_group(&scratch, label, &[("file", b"real")]);
-        assert!(publish_folder_into(
-            &store,
-            &transport,
-            expected,
-            &owner,
-            &task,
-            label.into(),
-            receipt.clone()
-        )
-        .is_none());
+        assert!(
+            publish_folder_into(
+                &store,
+                &transport,
+                expected,
+                &owner,
+                &task,
+                label.into(),
+                receipt.clone()
+            )
+            .is_none()
+        );
         assert!(receipt.validate().is_err());
         assert!(!scratch.spool(label).exists());
         assert_eq!(store.retained_count(), 0);
@@ -344,16 +350,18 @@ fn retired_owner_task_wrong_generation_and_closed_transport_reject_genuine_group
     *task.lock() = true;
     assert!(registry.close(&transport));
     let late = authentic_group(&scratch, "closed", &[("file", b"real")]);
-    assert!(publish_folder_into(
-        &store,
-        &transport,
-        transport.generation(),
-        &owner,
-        &task,
-        "closed".into(),
-        late.clone()
-    )
-    .is_none());
+    assert!(
+        publish_folder_into(
+            &store,
+            &transport,
+            transport.generation(),
+            &owner,
+            &task,
+            "closed".into(),
+            late.clone()
+        )
+        .is_none()
+    );
     assert!(late.validate().is_err());
     assert!(!scratch.spool("closed").exists());
     assert_eq!(store.retained_count(), 0);
@@ -418,9 +426,11 @@ fn save_materializes_real_structure_without_overwrite_and_forget_preserves_saved
         1,
         "Failed collision cleans only its own staging namespace"
     );
-    assert!(folder
-        .save_to(parent_name.clone(), "../escape".into())
-        .is_err());
+    assert!(
+        folder
+            .save_to(parent_name.clone(), "../escape".into())
+            .is_err()
+    );
     assert!(!scratch.0.join("escape").exists());
     folder.release_reader();
     assert!(folder.save_to(parent_name, "closed".into()).is_err());

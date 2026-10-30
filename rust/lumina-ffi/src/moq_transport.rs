@@ -5,13 +5,13 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
 use lumina_core::capabilities::TransportKind;
-use lumina_core::control::{ControlMessage, StreamConfigPayload, MSG_DISPLAY_LIST};
+use lumina_core::control::{ControlMessage, MSG_DISPLAY_LIST, StreamConfigPayload};
 use lumina_core::protocol::VideoPacket;
 use lumina_core::session::SessionState;
-use lumina_crypto::{salted_password_video_key, split_moq_salt_prefix, Decryptor};
+use lumina_crypto::{Decryptor, salted_password_video_key, split_moq_salt_prefix};
 use lumina_moq::{
-    client_tls_trust_host_cert, relay_url_for_host, run_moq_subscriber, DEFAULT_NAMESPACE,
-    DEFAULT_RELAY_PORT,
+    DEFAULT_NAMESPACE, DEFAULT_RELAY_PORT, client_tls_trust_host_cert, relay_url_for_host,
+    run_moq_subscriber,
 };
 use lumina_transport::quic::{QuicClient, QuicConfig};
 use lumina_transport::tls;
@@ -23,8 +23,8 @@ use crate::transport_registry::{NativeTransportKind, TransportLease};
 #[cfg(feature = "software-decode")]
 use crate::viewer_pump;
 use crate::{
-    to_lumina_display, EncodedPacketCallback, LuminaDisplay, LuminaEncodedPacket, LuminaFfiError,
-    MetricsCallback, ENGINE,
+    ENGINE, EncodedPacketCallback, LuminaDisplay, LuminaEncodedPacket, LuminaFfiError,
+    MetricsCallback, to_lumina_display,
 };
 
 pub(crate) fn clear_moq_flag() {
@@ -483,8 +483,8 @@ pub(crate) fn spawn_moq_frame_pump(
 mod tests {
     use super::*;
     use lumina_crypto::{
-        encrypt_video_packet, moq_salt_prefix, random_session_salt, salted_password_video_key,
-        Encryptor,
+        Encryptor, encrypt_video_packet, moq_salt_prefix, random_session_salt,
+        salted_password_video_key,
     };
 
     struct PacketProbe(std::sync::mpsc::Sender<LuminaEncodedPacket>);
@@ -549,9 +549,11 @@ mod tests {
             [7],
             "the actual pump must not publish the plaintext downgrade"
         );
-        assert!(delivered
-            .recv_timeout(std::time::Duration::from_millis(100))
-            .is_err());
+        assert!(
+            delivered
+                .recv_timeout(std::time::Duration::from_millis(100))
+                .is_err()
+        );
     }
 
     fn seal(credential: &[u8], salt: Option<&[u8; 32]>, plaintext: &[u8]) -> VideoPacket {

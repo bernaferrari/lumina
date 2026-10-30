@@ -109,7 +109,9 @@ fn actual_pending_av1_prime_same_decoder(decoder: &mut dav1d::Decoder) {
     assert_eq!(picture.timestamp(), Some(99));
     assert_eq!((picture.width(), picture.height()), (64, 64));
     drop(picture);
-    eprintln!("dav1d_pending_pressure actual_inputs=3 retained_input_pts=101 send_again=true first_picture_pts=99");
+    eprintln!(
+        "dav1d_pending_pressure actual_inputs=3 retained_input_pts=101 send_again=true first_picture_pts=99"
+    );
 }
 
 fn actual_pending_av1_bounded_eos_drain(decoder: &mut dav1d::Decoder) -> Vec<u64> {
@@ -138,7 +140,10 @@ fn actual_pending_av1_next_admission_never_panics_and_preserves_original_pts() {
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         decode_dav1d(&mut decoder, &mut rgba, &next_packet, 202)
     }));
-    assert!(result.is_ok(), "ADAPTER_PANIC_REAL_PENDING_INPUT: actual retained101 data reached the next production invocation");
+    assert!(
+        result.is_ok(),
+        "ADAPTER_PANIC_REAL_PENDING_INPUT: actual retained101 data reached the next production invocation"
+    );
     let mut decoded = result
         .unwrap()
         .expect("actual retained input must permit bounded admission");

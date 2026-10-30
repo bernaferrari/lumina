@@ -164,8 +164,8 @@ fn genuine_download_accepted_eof_rejects_late_cancel_until_actual_finish() {
     struct Captured(Arc<(Mutex<Vec<LuminaFileTransfer>>, Condvar)>);
     impl FileTransferCallback for Captured {
         fn on_transfers_changed(&self, rows: Vec<LuminaFileTransfer>) {
-            *self.0 .0.lock() = rows;
-            self.0 .1.notify_all();
+            *self.0.0.lock() = rows;
+            self.0.1.notify_all();
         }
     }
     let snapshots = Arc::new((Mutex::new(Vec::new()), Condvar::new()));
@@ -354,14 +354,16 @@ fn interrupted_task_cannot_publish_a_late_real_receipt_on_a_still_active_transpo
         "Fixture isolates task retirement from transport invalidation"
     );
     let (receipt, directory) = committed_app_fixture(&task);
-    assert!(crate::received_file::publish_local_received_file(
-        &task.transport,
-        &task.received_owner_active,
-        &task.received_task_active,
-        "file.txt".into(),
-        receipt.clone()
-    )
-    .is_none());
+    assert!(
+        crate::received_file::publish_local_received_file(
+            &task.transport,
+            &task.received_owner_active,
+            &task.received_task_active,
+            "file.txt".into(),
+            receipt.clone()
+        )
+        .is_none()
+    );
     assert!(!receipt.is_active());
     assert!(receipt.read_at(0, 4).is_err());
     assert_eq!(std::fs::read(directory.join("file.txt")).unwrap(), b"data");
@@ -424,7 +426,7 @@ fn failed_cancel_waits_for_worker_release_and_cannot_be_replaced_by_late_progres
 }
 #[test]
 fn control_retirement_does_not_hold_engine_while_receiver_record_is_busy() {
-    use crate::engine::{lock_engine_tests, retire_closed_control_for, ENGINE};
+    use crate::engine::{ENGINE, lock_engine_tests, retire_closed_control_for};
     use crate::session_api::NativeViewerSession;
     let _serial = lock_engine_tests();
     let _catalog = crate::received_catalog::TemporaryCatalog::new();

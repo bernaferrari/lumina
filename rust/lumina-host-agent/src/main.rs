@@ -56,9 +56,9 @@ mod webrtc_control;
 
 use std::net::IpAddr;
 
+use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
-use std::sync::Arc;
 use std::time::SystemTime;
 
 use clap::Parser;
@@ -107,15 +107,15 @@ pub(crate) fn check_session_timeouts(
     idle_timeout_millis: Option<u64>,
 ) -> Option<&'static str> {
     let now = now_millis();
-    if let Some(max) = max_session_millis {
-        if now.saturating_sub(session_start_millis) >= max {
-            return Some("max_session_exceeded");
-        }
+    if let Some(max) = max_session_millis
+        && now.saturating_sub(session_start_millis) >= max
+    {
+        return Some("max_session_exceeded");
     }
-    if let Some(idle) = idle_timeout_millis {
-        if now.saturating_sub(last_input_millis) >= idle {
-            return Some("idle_timeout");
-        }
+    if let Some(idle) = idle_timeout_millis
+        && now.saturating_sub(last_input_millis) >= idle
+    {
+        return Some("idle_timeout");
     }
     None
 }

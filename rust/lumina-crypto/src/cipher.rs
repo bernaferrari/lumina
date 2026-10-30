@@ -13,8 +13,8 @@
 //! reliable QUIC bi-streams used here.
 
 use chacha20poly1305::{
-    aead::{Aead, Payload},
     ChaCha20Poly1305, KeyInit,
+    aead::{Aead, Payload},
 };
 use lumina_core::error::{LuminaError, Result};
 

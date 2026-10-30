@@ -108,8 +108,10 @@ fn roundtrip(codec: VideoCodec) {
                 let at = (y * WIDTH as usize + x) * 4;
                 for (component, expected) in expected.into_iter().enumerate() {
                     let actual = decoded.rgba[at + component];
-                    assert!(actual.abs_diff(expected) <= 5,
-                        "{codec:?} stripe{stripe} component{component} ({x},{y}): expected{expected} got{actual}");
+                    assert!(
+                        actual.abs_diff(expected) <= 5,
+                        "{codec:?} stripe{stripe} component{component} ({x},{y}): expected{expected} got{actual}"
+                    );
                 }
                 assert_eq!(decoded.rgba[at + 3], 255);
             }

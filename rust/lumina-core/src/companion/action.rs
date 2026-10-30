@@ -446,15 +446,15 @@ impl CompanionAction {
         if let Some(revision) = self.known_catalog_revision.as_deref() {
             validate_text("known catalog revision", revision, 128)?;
         }
-        if let Some(target) = self.target.as_deref() {
-            if target.len() > MAX_COMPANION_TARGET_BYTES || target.contains('\0') {
-                return Err("companion action target exceeds the bounded limit".to_owned());
-            }
+        if let Some(target) = self.target.as_deref()
+            && (target.len() > MAX_COMPANION_TARGET_BYTES || target.contains('\0'))
+        {
+            return Err("companion action target exceeds the bounded limit".to_owned());
         }
-        if let Some(expected) = self.expected_target.as_deref() {
-            if expected.len() > MAX_COMPANION_TARGET_BYTES || expected.contains('\0') {
-                return Err("companion action expected target exceeds the bounded limit".to_owned());
-            }
+        if let Some(expected) = self.expected_target.as_deref()
+            && (expected.len() > MAX_COMPANION_TARGET_BYTES || expected.contains('\0'))
+        {
+            return Err("companion action expected target exceeds the bounded limit".to_owned());
         }
         Ok(())
     }

@@ -7,9 +7,9 @@ use ironrdp::cliprdr::CliprdrClient;
 use ironrdp::connector::{self, ClientConnector, ConnectionResult, Credentials};
 use ironrdp::graphics::image_processing::PixelFormat;
 use ironrdp::pdu::gcc::KeyboardType;
+use ironrdp::pdu::input::MousePdu;
 use ironrdp::pdu::input::fast_path::{FastPathInputEvent, KeyboardFlags};
 use ironrdp::pdu::input::mouse::PointerFlags;
-use ironrdp::pdu::input::MousePdu;
 use ironrdp::pdu::rdp::capability_sets::MajorPlatformType;
 use ironrdp::pdu::rdp::client_info::{CompressionType, PerformanceFlags, TimezoneInfo};
 use ironrdp::rdpdr::Rdpdr;
@@ -23,11 +23,11 @@ use sspi::network_client::reqwest_network_client::ReqwestNetworkClient;
 use tracing::debug;
 
 use crate::channels::{
-    build_cliprdr, build_rdpdr, build_rdpsnd, dib_image_format, unicode_text_format, RdpAudioState,
-    RdpClipboardState,
+    RdpAudioState, RdpClipboardState, build_cliprdr, build_rdpdr, build_rdpsnd, dib_image_format,
+    unicode_text_format,
 };
 use crate::display_control::{
-    new_display_control_state, populate_displays, LuminaDisplayControl, RdpDisplayControlState,
+    LuminaDisplayControl, RdpDisplayControlState, new_display_control_state, populate_displays,
 };
 use crate::rdpdr_backend::LuminaRdpdrBackend;
 use crate::tls::{self, TlsStream};

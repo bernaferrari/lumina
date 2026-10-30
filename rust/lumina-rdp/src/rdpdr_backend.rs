@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use ironrdp::rdpdr::backend::RdpdrBackend;
+use ironrdp::rdpdr::pdu::RdpdrPdu;
 use ironrdp::rdpdr::pdu::efs::{
     Boolean, Characteristics, ClientDriveQueryDirectoryResponse,
     ClientDriveQueryInformationResponse, ClientDriveQueryVolumeInformationResponse,
@@ -26,7 +27,6 @@ use ironrdp::rdpdr::pdu::efs::{
     ServerDriveQueryVolumeInformationRequest, ServerDriveSetInformationRequest,
 };
 use ironrdp::rdpdr::pdu::esc::{LongReturn, ReturnCode, ScardCall, ScardIoCtlCode};
-use ironrdp::rdpdr::pdu::RdpdrPdu;
 use ironrdp_core::impl_as_any;
 use ironrdp_pdu::{PduErrorExt, PduResult};
 use ironrdp_svc::SvcMessage;
@@ -359,10 +359,11 @@ impl LuminaRdpdrBackend {
             )));
         }
 
-        if write && !exists {
-            if let Some(parent) = local_path.parent() {
-                let _ = fs::create_dir_all(parent);
-            }
+        if write
+            && !exists
+            && let Some(parent) = local_path.parent()
+        {
+            let _ = fs::create_dir_all(parent);
         }
 
         let file = match options.open(&local_path) {
@@ -492,10 +493,10 @@ impl LuminaRdpdrBackend {
                 self.apply_file_len(file_id, *allocation_size)
             }
             FileInformationClass::Disposition(FileDispositionInformation { delete_pending }) => {
-                if *delete_pending != 0 {
-                    if let Some(path) = self.handles.get(&file_id).and_then(handle_path).cloned() {
-                        let _ = fs::remove_file(&path);
-                    }
+                if *delete_pending != 0
+                    && let Some(path) = self.handles.get(&file_id).and_then(handle_path).cloned()
+                {
+                    let _ = fs::remove_file(&path);
                 }
                 NtStatus::SUCCESS
             }
@@ -1019,13 +1020,14 @@ fn build_dir_entries(dir_path: &Path, pattern: &str) -> Result<Vec<DirEntry>, Nt
 
     // `..` only when it stays inside the share: at the root itself the parent
     // would point outside the share and advertise an out-of-root path.
-    if let Some(parent) = dir_path.parent() {
-        if parent != dir_path && share_root_contains(parent) {
-            entries.push(DirEntry {
-                name: "..".to_owned(),
-                path: parent.to_path_buf(),
-            });
-        }
+    if let Some(parent) = dir_path.parent()
+        && parent != dir_path
+        && share_root_contains(parent)
+    {
+        entries.push(DirEntry {
+            name: "..".to_owned(),
+            path: parent.to_path_buf(),
+        });
     }
 
     let read_dir = fs::read_dir(dir_path).map_err(LuminaRdpdrBackend::io_error_status)?;

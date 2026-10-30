@@ -806,10 +806,10 @@ impl CreatedEmptyFile {
 }
 impl Drop for CreatedEmptyFile {
     fn drop(&mut self) {
-        if self.armed {
-            if let Err(error) = self.cleanup_owned() {
-                tracing::warn!(kind = ?error.kind(), "New empty folder file cleanup could not be confirmed");
-            }
+        if self.armed
+            && let Err(error) = self.cleanup_owned()
+        {
+            tracing::warn!(kind = ?error.kind(), "New empty folder file cleanup could not be confirmed");
         }
     }
 }
@@ -1020,7 +1020,7 @@ mod durability_tests {
 
 #[cfg(test)]
 mod creation_boundary_tests {
-    use super::durability_tests::{genuine_nested_group, Scratch};
+    use super::durability_tests::{Scratch, genuine_nested_group};
     use super::*;
 
     fn fails_at_real_created_entry(boundary: CreationBoundary) {
@@ -1038,45 +1038,48 @@ mod creation_boundary_tests {
         let publication = export.publication();
         let entered = Arc::new(AtomicBool::new(false));
         let witness = entered.clone();
-        export.creation_boundary_observer =
-            Some(Arc::new(move |actual, components, point| {
-                if point != boundary {
-                    return Ok(());
+        export.creation_boundary_observer = Some(Arc::new(move |actual, components, point| {
+            if point != boundary {
+                return Ok(());
+            }
+            let target = match point {
+                CreationBoundary::DirectoryCreatedBeforeOpen => {
+                    vec!["outer".to_owned(), "inner".to_owned()]
                 }
-                let target = match point {
-                    CreationBoundary::DirectoryCreatedBeforeOpen => {
-                        vec!["outer".to_owned(), "inner".to_owned()]
-                    }
-                    CreationBoundary::FileOpenedBeforeRefresh => vec![
-                        "outer".to_owned(),
-                        "inner".to_owned(),
-                        "payload.txt".to_owned(),
-                    ],
-                };
-                if components != target {
-                    return Ok(());
+                CreationBoundary::FileOpenedBeforeRefresh => vec![
+                    "outer".to_owned(),
+                    "inner".to_owned(),
+                    "payload.txt".to_owned(),
+                ],
+            };
+            if components != target {
+                return Ok(());
+            }
+            match point {
+                CreationBoundary::DirectoryCreatedBeforeOpen => {
+                    let held = open_directory(actual, components.last().unwrap())?;
+                    assert!(held.metadata()?.is_dir());
+                    assert!(
+                        Dir::read_from(&held)?.all(|entry| {
+                            let entry = entry.unwrap();
+                            let name = entry.file_name().to_bytes();
+                            name == b"." || name == b".."
+                        }),
+                        "The actual exclusive nested directory is empty before open/refresh fails"
+                    );
                 }
-                match point {
-                    CreationBoundary::DirectoryCreatedBeforeOpen => {
-                        let held = open_directory(actual, components.last().unwrap())?;
-                        assert!(held.metadata()?.is_dir());
-                        assert!(Dir::read_from(&held)?.all(|entry| {
-                        let entry = entry.unwrap(); let name = entry.file_name().to_bytes();
-                        name == b"." || name == b".."
-                    }), "The actual exclusive nested directory is empty before open/refresh fails");
-                    }
-                    CreationBoundary::FileOpenedBeforeRefresh => {
-                        assert!(actual.metadata()?.is_file());
-                        assert_eq!(
-                            actual.metadata()?.len(),
-                            0,
-                            "The real exclusive file exists before parent refresh"
-                        );
-                    }
+                CreationBoundary::FileOpenedBeforeRefresh => {
+                    assert!(actual.metadata()?.is_file());
+                    assert_eq!(
+                        actual.metadata()?.len(),
+                        0,
+                        "The real exclusive file exists before parent refresh"
+                    );
                 }
-                witness.store(true, Ordering::Release);
-                Err(io::Error::from_raw_os_error(5)) // Test-only IO boundary injection, not physical FS failure.
-            }));
+            }
+            witness.store(true, Ordering::Release);
+            Err(io::Error::from_raw_os_error(5)) // Test-only IO boundary injection, not physical FS failure.
+        }));
         let result = export.write_group(receipt.clone(), &admission);
         let rejected = result
             .as_ref()
@@ -1100,8 +1103,10 @@ mod creation_boundary_tests {
         );
         assert!(retired.is_ok());
         assert_eq!(unrelated, b"keep unrelated original");
-        assert!(cleanup.is_ok() && no_staging,
-            "A real exclusive object must be owned before fallible open/refresh so safe staged cleanup succeeds");
+        assert!(
+            cleanup.is_ok() && no_staging,
+            "A real exclusive object must be owned before fallible open/refresh so safe staged cleanup succeeds"
+        );
         assert!(!ready && !publication.was_published() && final_absent);
     }
 

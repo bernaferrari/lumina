@@ -2,7 +2,7 @@ use std::io::{Read, Write};
 use std::sync::{Arc, LazyLock};
 
 use lumina_core::error::{LuminaError, Result};
-use ring::digest::{digest, SHA256};
+use ring::digest::{SHA256, digest};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::WebPkiSupportedAlgorithms;
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};

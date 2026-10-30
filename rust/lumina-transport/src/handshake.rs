@@ -15,12 +15,13 @@
 use std::future::Future;
 use std::pin::Pin;
 
-use lumina_core::control::{parse_bounded_json, ControlMessage, MSG_HANDSHAKE};
+use lumina_core::control::{ControlMessage, MSG_HANDSHAKE, parse_bounded_json};
 use lumina_core::error::{LuminaError, Result};
 use lumina_crypto::{
-    client_proof, client_session_secret_for, host_signature_message, server_ecdh, server_proof,
-    verify_client, verify_server, AuthProof, ClientHello, HandshakeBinding, KeyPair, ServerHello,
-    SessionSecret, HANDSHAKE_VERSION, HANDSHAKE_VERSION_BOUND, LABEL_CTRL_C2S, LABEL_CTRL_S2C,
+    AuthProof, ClientHello, HANDSHAKE_VERSION, HANDSHAKE_VERSION_BOUND, HandshakeBinding, KeyPair,
+    LABEL_CTRL_C2S, LABEL_CTRL_S2C, ServerHello, SessionSecret, client_proof,
+    client_session_secret_for, host_signature_message, server_ecdh, server_proof, verify_client,
+    verify_server,
 };
 
 pub use crate::host_identity::{HostIdentity, HostPin};
@@ -219,7 +220,7 @@ async fn client_handshake_inner(
         // indistinguishable from a network failure, so it stays a transport
         // error (retryable), with a message that names the likely cause.
         Err(LuminaError::Transport(_)) if expectation.is_some() => {
-            return Err(LuminaError::Transport(OLDER_HOST.into()))
+            return Err(LuminaError::Transport(OLDER_HOST.into()));
         }
         Err(error) => return Err(error),
     };
@@ -371,12 +372,12 @@ async fn server_handshake_inner(
         (HANDSHAKE_VERSION_BOUND, None) => {
             return Err(LuminaError::NegotiationFailed(
                 "This connection cannot prove the computer's identity yet.".into(),
-            ))
+            ));
         }
         _ => {
             return Err(LuminaError::NegotiationFailed(
                 "Update Lumina on both devices to establish a secure connection.".into(),
-            ))
+            ));
         }
     };
     let binding = bound.as_ref().map(|(_, binding)| binding);

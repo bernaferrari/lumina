@@ -23,10 +23,10 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use r2d2::{Pool, PooledConnection};
 use r2d2_sqlite::SqliteConnectionManager;
-use rusqlite::{params, Connection, OptionalExtension, Row};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::sso::OidcClaims;
-use crate::store::{configure_connection, StoreResult};
+use crate::store::{StoreResult, configure_connection};
 use crate::util::now_epoch;
 
 /// One bound device↔identity row.

@@ -1,5 +1,5 @@
 //! Bounded authenticated folder operations. File permission is still connection owned.
-use super::{parse_json, validate_transfer_id, ControlMessage};
+use super::{ControlMessage, parse_json, validate_transfer_id};
 use crate::error::{LuminaError, Result};
 use crate::folder_transfer::{
     FolderEntry, FolderManifest, MAX_FOLDER_ENTRIES, MAX_FOLDER_PAGE_BYTES,

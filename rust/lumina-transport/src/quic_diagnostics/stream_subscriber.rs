@@ -1,8 +1,8 @@
 use super::{driver_id, driver_poll, enabled};
 use lumina_core::stage_trace::{Outcome, Span, Stage};
 use std::fmt::{self, Write as _};
-use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU8, Ordering};
 use tracing::callsite::Identifier;
 use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
@@ -116,18 +116,18 @@ impl Subscriber for StreamSubscriber {
         self.forward.current_span()
     }
     fn event(&self, event: &Event<'_>) {
-        if enabled() {
-            if let Some(stage) = self.accepted(event.metadata()) {
-                let mut fields = StreamFields::default();
-                event.record(&mut fields);
-                if let (Some(stream), Some(offset), Some(length)) =
-                    (fields.id, fields.offset, fields.length)
-                {
-                    let owner = driver_id();
-                    if owner != 0 {
-                        Span::start(stage, owner, 0)
-                            .finish(Outcome::Success, [stream, offset, length, driver_poll()]);
-                    }
+        if enabled()
+            && let Some(stage) = self.accepted(event.metadata())
+        {
+            let mut fields = StreamFields::default();
+            event.record(&mut fields);
+            if let (Some(stream), Some(offset), Some(length)) =
+                (fields.id, fields.offset, fields.length)
+            {
+                let owner = driver_id();
+                if owner != 0 {
+                    Span::start(stage, owner, 0)
+                        .finish(Outcome::Success, [stream, offset, length, driver_poll()]);
                 }
             }
         }

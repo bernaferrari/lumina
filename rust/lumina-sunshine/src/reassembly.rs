@@ -1,6 +1,6 @@
 //! Bounded Sunshine video assembly. Wire layout is documented by Sunshine's
 //! stream.cpp; FEC mathematics comes from the pinned Apache-2.0 Starfire core.
-use starfire_core::video::{fec, rtp, AccessUnit, Codec};
+use starfire_core::video::{AccessUnit, Codec, fec, rtp};
 
 const MAX_PACKET: usize = 2048;
 const MAX_FRAME: usize = 8 * 1024 * 1024;
@@ -248,56 +248,67 @@ mod tests {
             .push(&packet(5, 0, 2, &[0, 0, 0, 2, 2, 0, 0, 0, 1, 2]))
             .unwrap();
         assert_eq!(frame.data, [1, 2, 3, 4]);
-        assert!(r
-            .push(&packet(4, 0, 1, &[0, 0, 0, 2, 9, 0, 0, 0, 8]))
-            .is_none());
+        assert!(
+            r.push(&packet(4, 0, 1, &[0, 0, 0, 2, 9, 0, 0, 0, 8]))
+                .is_none()
+        );
         assert!(!r.take_loss());
-        assert!(r
-            .push(&packet(6, 0, 1, &[0, 0, 0, 1, 9, 0, 0, 0, 8]))
-            .is_some());
+        assert!(
+            r.push(&packet(6, 0, 1, &[0, 0, 0, 1, 9, 0, 0, 0, 8]))
+                .is_some()
+        );
     }
 
     #[test]
     fn suppresses_interframes_after_loss_until_new_keyframe() {
         let mut r = Reassembler::new(Codec::Hevc);
-        assert!(r
-            .push(&packet(1, 0, 1, &[0, 0, 0, 2, 9, 0, 0, 0, 8]))
-            .is_some());
-        assert!(r
-            .push(&packet(3, 0, 1, &[0, 0, 0, 1, 9, 0, 0, 0, 8]))
-            .is_none());
+        assert!(
+            r.push(&packet(1, 0, 1, &[0, 0, 0, 2, 9, 0, 0, 0, 8]))
+                .is_some()
+        );
+        assert!(
+            r.push(&packet(3, 0, 1, &[0, 0, 0, 1, 9, 0, 0, 0, 8]))
+                .is_none()
+        );
         assert!(r.take_loss());
-        assert!(r
-            .push(&packet(4, 0, 1, &[0, 0, 0, 2, 9, 0, 0, 0, 8]))
-            .is_some());
+        assert!(
+            r.push(&packet(4, 0, 1, &[0, 0, 0, 2, 9, 0, 0, 0, 8]))
+                .is_some()
+        );
     }
 
     #[test]
     fn one_broken_reference_chain_reports_one_loss_until_keyframe() {
         let mut r = Reassembler::new(Codec::H264);
-        assert!(r
-            .push(&packet(1, 0, 1, &[0, 0, 0, 2, 9, 0, 0, 0, 8]))
-            .is_some());
+        assert!(
+            r.push(&packet(1, 0, 1, &[0, 0, 0, 2, 9, 0, 0, 0, 8]))
+                .is_some()
+        );
         // Frame 2 was lost. Frames 3 and 4 depend on it and must be withheld,
         // but they are not additional network loss events.
-        assert!(r
-            .push(&packet(3, 0, 1, &[0, 0, 0, 1, 9, 0, 0, 0, 8]))
-            .is_none());
+        assert!(
+            r.push(&packet(3, 0, 1, &[0, 0, 0, 1, 9, 0, 0, 0, 8]))
+                .is_none()
+        );
         assert!(r.take_loss());
-        assert!(r
-            .push(&packet(4, 0, 1, &[0, 0, 0, 1, 9, 0, 0, 0, 8]))
-            .is_none());
+        assert!(
+            r.push(&packet(4, 0, 1, &[0, 0, 0, 1, 9, 0, 0, 0, 8]))
+                .is_none()
+        );
         assert!(!r.take_loss());
-        assert!(r
-            .push(&packet(5, 0, 1, &[0, 0, 0, 1, 9, 0, 0, 0, 8]))
-            .is_none());
+        assert!(
+            r.push(&packet(5, 0, 1, &[0, 0, 0, 1, 9, 0, 0, 0, 8]))
+                .is_none()
+        );
         assert!(!r.take_loss());
-        assert!(r
-            .push(&packet(6, 0, 1, &[0, 0, 0, 2, 9, 0, 0, 0, 8]))
-            .is_some());
-        assert!(r
-            .push(&packet(8, 0, 1, &[0, 0, 0, 1, 9, 0, 0, 0, 8]))
-            .is_none());
+        assert!(
+            r.push(&packet(6, 0, 1, &[0, 0, 0, 2, 9, 0, 0, 0, 8]))
+                .is_some()
+        );
+        assert!(
+            r.push(&packet(8, 0, 1, &[0, 0, 0, 1, 9, 0, 0, 0, 8]))
+                .is_none()
+        );
         assert!(r.take_loss());
         assert_eq!(r.loss_events(), 2);
         assert!(r.needs_keyframe());
@@ -341,9 +352,10 @@ mod tests {
         assert!(r.push(&malformed).is_none());
         assert!(r.take_loss());
 
-        assert!(r
-            .push(&packet(2, 0, 1, &[0, 0, 0, 2, 9, 0, 0, 0, 8]))
-            .is_some());
+        assert!(
+            r.push(&packet(2, 0, 1, &[0, 0, 0, 2, 9, 0, 0, 0, 8]))
+                .is_some()
+        );
     }
 
     #[test]
@@ -375,10 +387,11 @@ mod tests {
                 actual = Some(frame);
             }
             let h = rtp::parse_header(packet).unwrap();
-            if h.shard_index != 0 && h.shard_index != 20 {
-                if let Some(frame) = lossy.push(packet) {
-                    recovered = Some(frame);
-                }
+            if h.shard_index != 0
+                && h.shard_index != 20
+                && let Some(frame) = lossy.push(packet)
+            {
+                recovered = Some(frame);
             }
         }
         let expected_frame = expected.as_mut().unwrap();

@@ -3,7 +3,7 @@
 //! proof, so keep the authentication check at our trust boundary.
 use crate::Error;
 use ring::signature;
-use starfire_core::pairing::{crypto, PairingClient};
+use starfire_core::pairing::{PairingClient, crypto};
 
 const MAX_SERVER_CERT_PEM: usize = 64 * 1024;
 
@@ -125,13 +125,15 @@ mod tests {
         let challenge = [0; 16];
         let commitment = [0; 32];
         assert!(verify_proof(&[0xff], &challenge, &commitment, &[0; 16]).is_err());
-        assert!(verify_proof(
-            &vec![0; crate::MAX_SERVER_CERT_DER + 1],
-            &challenge,
-            &commitment,
-            &[0; 17]
-        )
-        .is_err());
+        assert!(
+            verify_proof(
+                &vec![0; crate::MAX_SERVER_CERT_DER + 1],
+                &challenge,
+                &commitment,
+                &[0; 17]
+            )
+            .is_err()
+        );
         assert!(verify_proof(&[0xff], &challenge, &commitment, &vec![0; 1041]).is_err());
     }
 }

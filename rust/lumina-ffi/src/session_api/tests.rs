@@ -10,9 +10,11 @@ async fn host_resolution_accepts_dns_and_literals_but_never_invalid_fallback() {
         .unwrap();
     assert!(dns.iter().all(|address| address.ip().is_loopback()));
     assert!(dns.len() <= super::MAX_ENDPOINT_CANDIDATES);
-    assert!(super::resolve_host_endpoints(Some("not a host:4433"))
-        .await
-        .is_err());
+    assert!(
+        super::resolve_host_endpoints(Some("not a host:4433"))
+            .await
+            .is_err()
+    );
     assert!(super::resolve_host_endpoints(Some("")).await.is_err());
 }
 
@@ -579,9 +581,11 @@ fn completed_guard_releases_ownership_without_reentering_the_held_registry_lock(
     // Publication holds this lock. Completing must only disarm cleanup and
     // release the guard's lease, rather than lock the registry again or leak it.
     guard.complete();
-    assert!(registry
-        .with_session(&session, |state| state.connection.is_connected())
-        .unwrap());
+    assert!(
+        registry
+            .with_session(&session, |state| state.connection.is_connected())
+            .unwrap()
+    );
     assert!(registry.close_session(&session));
     assert!(!session.is_active());
 }

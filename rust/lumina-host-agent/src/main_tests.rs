@@ -113,7 +113,10 @@ async fn direct_grant_change_retires_only_its_admitted_peer(rotate: bool) {
         affected.client_control.recv_message(),
     )
     .await;
-    assert!(retirement.is_ok_and(|result| result.is_err()), "an authenticated peer parked on controls must retire when its admitted credential or scopes change");
+    assert!(
+        retirement.is_ok_and(|result| result.is_err()),
+        "an authenticated peer parked on controls must retire when its admitted credential or scopes change"
+    );
     // The unaffected peer still transfers an actual encrypted record.
     unaffected
         .host_control
@@ -279,7 +282,7 @@ fn private_routing_file_is_bounded_and_rejects_public_or_linked_data() {
     assert!(read_private_credential(&path).is_ok());
     #[cfg(unix)]
     {
-        use std::os::unix::fs::{symlink, PermissionsExt};
+        use std::os::unix::fs::{PermissionsExt, symlink};
         symlink(&path, root.join("link")).unwrap();
         assert!(read_private_credential(&root.join("link")).is_err());
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
@@ -505,7 +508,7 @@ use crate::trust_store::{DeviceTrustStore, TrustedCredential};
 use base64::Engine as _;
 use lumina_capture::{CapturedFrame, FrameDiffer};
 use lumina_encode::video::{PendingOutput, VideoEncoderBackend, VideoEncoderConfig};
-use lumina_encode::{compute_motion_diff, MotionMetrics};
+use lumina_encode::{MotionMetrics, compute_motion_diff};
 use lumina_transport::quic::{QuicConfig, QuicServer};
 use lumina_transport::tls;
 use std::path::PathBuf;
@@ -1021,15 +1024,17 @@ fn cpu_h264_static_skip_forced_keyframe_and_failed_encode_recovery() {
         width: 64,
         height: 64,
     }];
-    assert!(encoder
-        .encode_into(
-            &invalid,
-            false,
-            &MotionMetrics::default(),
-            &dirty,
-            &mut packets
-        )
-        .is_err());
+    assert!(
+        encoder
+            .encode_into(
+                &invalid,
+                false,
+                &MotionMetrics::default(),
+                &dirty,
+                &mut packets
+            )
+            .is_err()
+    );
     retry.note_encode_failure(&mut differ);
     let dirty = differ.diff(&frame).unwrap();
     assert_eq!(

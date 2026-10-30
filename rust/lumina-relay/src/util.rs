@@ -8,14 +8,15 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::http::HeaderMap;
 use base64::Engine;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
-use crate::rate_limit::{canonical_ip, SourceKey};
+use crate::rate_limit::{SourceKey, canonical_ip};
 use crate::state::{
-    AppState, PromotedSession, RelayEphemeralState, SessionCredentials, SessionLogEntry,
-    SessionRole, TransferRequest, MAX_OPEN_SESSIONS, MAX_SESSIONS_PER_DEVICE, ONLINE_TIMEOUT_SEC,
-    PENDING_TRANSFER_TTL_SEC, PROMOTED_PICKUP_TTL_SEC, QUEUED_VIEWER_IDLE_TTL_SEC, RATE_WINDOW,
-    SESSION_UNSIGNALED_EVICTION_SEC, SESSION_UNSIGNALED_TOUCH_GRACE_SEC, WEBRTC_SIGNAL_TTL_SEC,
+    AppState, MAX_OPEN_SESSIONS, MAX_SESSIONS_PER_DEVICE, ONLINE_TIMEOUT_SEC,
+    PENDING_TRANSFER_TTL_SEC, PROMOTED_PICKUP_TTL_SEC, PromotedSession, QUEUED_VIEWER_IDLE_TTL_SEC,
+    RATE_WINDOW, RelayEphemeralState, SESSION_UNSIGNALED_EVICTION_SEC,
+    SESSION_UNSIGNALED_TOUCH_GRACE_SEC, SessionCredentials, SessionLogEntry, SessionRole,
+    TransferRequest, WEBRTC_SIGNAL_TTL_SEC,
 };
 use crate::store::StoreResult;
 
@@ -535,10 +536,10 @@ pub async fn resolve_authed_device(
     }
     if let Some(did) = device_id.map(str::trim).filter(|s| !s.is_empty()) {
         let lookup = did.to_string();
-        if let Some(record) = state.db(move |s| s.store.get_device(&lookup)).await? {
-            if device_token_matches(&record.token, token) {
-                return Ok(Some(did.to_string()));
-            }
+        if let Some(record) = state.db(move |s| s.store.get_device(&lookup)).await?
+            && device_token_matches(&record.token, token)
+        {
+            return Ok(Some(did.to_string()));
         }
     }
     Ok(None)
@@ -829,10 +830,8 @@ pub fn evict_state(state: &AppState) {
             .sessions
             .values()
             .any(|d| d == device_id);
-        if !still_active {
-            if let Err(error) = promote_queued_viewer(state, device_id) {
-                tracing::error!("failed to promote queued viewer for {device_id}: {error}");
-            }
+        if !still_active && let Err(error) = promote_queued_viewer(state, device_id) {
+            tracing::error!("failed to promote queued viewer for {device_id}: {error}");
         }
     }
 
@@ -999,6 +998,12 @@ pub async fn run_eviction_loop(state: AppState) {
 }
 
 #[cfg(test)]
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/support/environment.rs"
+));
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1009,9 +1014,13 @@ mod tests {
 
     #[test]
     fn turn_rest_credentials_are_time_limited_and_hmac() {
+        if isolated_environment(&[
+            ("TURN_SECRET", Some("unit-test-secret")),
+            ("TURN_CREDENTIAL", None),
+        ]) {
+            return;
+        }
         let _guard = TEST_GUARD.lock();
-        std::env::set_var("TURN_SECRET", "unit-test-secret");
-        std::env::remove_var("TURN_CREDENTIAL");
         let (user, cred, expiry) = issue_turn_rest_credentials("device-abc").expect("rest creds");
         assert!(user.contains(':'), "username must be expiry:id, got {user}");
         let (exp_str, id) = user.split_once(':').unwrap();
@@ -1031,18 +1040,21 @@ mod tests {
         );
         let tag = ring::hmac::sign(&key, user.as_bytes());
         assert_eq!(tag.as_ref(), raw.as_slice());
-        std::env::remove_var("TURN_SECRET");
     }
 
     #[test]
     fn ice_servers_for_user_embeds_rest_creds_when_secret_set() {
+        if isolated_environment(&[
+            ("TURN_SECRET", Some("unit-test-secret")),
+            (
+                "TURN_URLS",
+                Some("turn:127.0.0.1:3478?transport=udp,turn:127.0.0.1:3478?transport=tcp"),
+            ),
+            ("STUN_URLS", Some("stun:127.0.0.1:3478")),
+        ]) {
+            return;
+        }
         let _guard = TEST_GUARD.lock();
-        std::env::set_var("TURN_SECRET", "unit-test-secret");
-        std::env::set_var(
-            "TURN_URLS",
-            "turn:127.0.0.1:3478?transport=udp,turn:127.0.0.1:3478?transport=tcp",
-        );
-        std::env::set_var("STUN_URLS", "stun:127.0.0.1:3478");
         let servers = ice_servers_for_user("sess-1");
         assert!(servers.len() >= 2, "stun + turn");
         let turn = servers
@@ -1058,9 +1070,6 @@ mod tests {
         assert!(username.starts_with(|c: char| c.is_ascii_digit()));
         assert!(username.contains("sess-1"));
         assert!(turn.get("credential").and_then(|v| v.as_str()).is_some());
-        std::env::remove_var("TURN_SECRET");
-        std::env::remove_var("TURN_URLS");
-        std::env::remove_var("STUN_URLS");
     }
 }
 

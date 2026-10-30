@@ -17,7 +17,7 @@ use lumina_relay::auth::{base32_decode, base32_encode, totp_code, verify_totp};
 use lumina_relay::routes::{build_router, test_state};
 use lumina_relay::state::AppState;
 use lumina_relay::util::{
-    bearer_token, client_ip, ip_trusted_by, parse_trusted_proxies, TrustedProxy,
+    TrustedProxy, bearer_token, client_ip, ip_trusted_by, parse_trusted_proxies,
 };
 use tower::ServiceExt;
 
@@ -93,7 +93,9 @@ fn shared_state() -> AppState {
 
 static RUNTIME: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
     // Debug-assertion fuzz builds honour this; keeps scrypt at fuzzing speed.
-    std::env::set_var("LUMINA_TEST_SCRYPT_LOG_N", "8");
+    // SAFETY: libFuzzer initializes this target serially, before the current-thread
+    // runtime is created; no other target callback runs concurrently.
+    unsafe { std::env::set_var("LUMINA_TEST_SCRYPT_LOG_N", "8") };
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()

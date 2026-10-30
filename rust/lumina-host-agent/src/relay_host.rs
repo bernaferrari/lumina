@@ -3,19 +3,19 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use lumina_core::protocol::VideoPacket;
-use lumina_crypto::{encrypt_video_packet, Encryptor};
+use lumina_crypto::{Encryptor, encrypt_video_packet};
 use lumina_encode::EncodedAudioFrame;
 use lumina_transport::latest::accept_encoded_frame;
-use lumina_transport::webrtc::{WebRtcConfig, WebRtcConnection, MAX_SCTP_MESSAGE_SIZE};
+use lumina_transport::webrtc::{MAX_SCTP_MESSAGE_SIZE, WebRtcConfig, WebRtcConnection};
 use serde::Deserialize;
 use serde_json::Value;
 use tokio::sync::broadcast;
 use tokio::task::JoinHandle;
 use tracing::{debug, info, warn};
 
-use crate::control::{effective_permissions, HostPermissions};
+use crate::control::{HostPermissions, effective_permissions};
 use crate::session_limits::SessionLimitPolicy;
-use crate::trust_store::{LiveTrustState, TrustedCredential, LEGACY_DEVICE_ID};
+use crate::trust_store::{LEGACY_DEVICE_ID, LiveTrustState, TrustedCredential};
 use crate::viewer_video::ViewerVideoFactory;
 use crate::webrtc_control;
 
@@ -632,7 +632,9 @@ impl PollStatus {
                  stopping relay polling — re-register the device with the relay to restore remote access"
             }
             Self::ServerError => "relay pending poll failing with server errors; backing off",
-            Self::Rejected => "relay pending poll rejected by the relay; check the relay URL and device id",
+            Self::Rejected => {
+                "relay pending poll rejected by the relay; check the relay URL and device id"
+            }
             Self::Unreachable => "relay unreachable; backing off",
         }
     }

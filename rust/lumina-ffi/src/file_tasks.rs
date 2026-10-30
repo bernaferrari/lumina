@@ -14,8 +14,8 @@ use lumina_transport::file_transfers::FileTransferCredit;
 use parking_lot::{Condvar, Mutex};
 use std::collections::VecDeque;
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
     Arc,
+    atomic::{AtomicBool, Ordering},
 };
 use std::time::{Duration, Instant};
 

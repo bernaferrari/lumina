@@ -1,6 +1,6 @@
 //! Opt-in LAN probe. It prints only frame counters/FPS; credentials are read
 //! from environment variables and are never logged or persisted.
-use lumina_sunshine::{pair, Codec, Identity, InputEvent, Session, SessionConfig};
+use lumina_sunshine::{Codec, Identity, InputEvent, Session, SessionConfig, pair};
 use std::time::{Duration, Instant};
 
 fn main() {

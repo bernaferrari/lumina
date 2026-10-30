@@ -142,7 +142,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn bootstrap_wrappers_and_mise_shims_require_an_installed_target() {
-        use std::os::unix::{fs::symlink, fs::PermissionsExt};
+        use std::os::unix::{fs::PermissionsExt, fs::symlink};
         let root = std::env::temp_dir().join(format!(
             "lumina-agent-install-{}-{}",
             std::process::id(),

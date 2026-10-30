@@ -23,11 +23,13 @@ async fn cancelling_actual_join_waiter_returns_pending_worker_for_a_later_join()
         .await
         .unwrap();
     waiter.abort();
-    assert!(tokio::time::timeout(Duration::from_secs(2), &mut waiter)
-        .await
-        .unwrap()
-        .unwrap_err()
-        .is_cancelled());
+    assert!(
+        tokio::time::timeout(Duration::from_secs(2), &mut waiter)
+            .await
+            .unwrap()
+            .unwrap_err()
+            .is_cancelled()
+    );
     assert!(!witness.load(Ordering::Acquire));
     let mut returned = PendingFolderJoin::take(&slot)
         .expect("cancelling a waiter must retain the actual owned worker");

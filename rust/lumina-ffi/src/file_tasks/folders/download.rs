@@ -227,7 +227,7 @@ pub(super) async fn download_child(
                             .map(Failure::from)
                             .unwrap_or(Failure::InvalidResponse),
                     )),
-                )
+                );
             }
             WireState::Cancelled => return (Some(io), Err(JobError::Failed(Failure::Incomplete))),
             _ => {}

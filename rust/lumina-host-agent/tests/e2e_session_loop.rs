@@ -23,8 +23,8 @@ use std::io::{BufRead, BufReader};
 use std::net::UdpSocket;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Mutex;
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
@@ -33,7 +33,7 @@ use lumina_ffi::{
     AudioCallback, ChatCallback, ClipboardCallback, CollabCallback, FileTransferCallback,
     FrameCallback, LuminaFileTransfer, LuminaVideoFrame, NativeViewerSession,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 const HOST_BIN: &str = env!("CARGO_BIN_EXE_lumina-host-agent");
 const WIDTH: u32 = 320;

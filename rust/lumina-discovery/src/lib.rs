@@ -302,10 +302,12 @@ fn host_from_service(info: &ResolvedService) -> Vec<DiscoveredHost> {
         .split(',')
         .take(4)
     {
-        if let Ok(ip) = address.parse::<Ipv4Addr>() {
-            if !ip.is_unspecified() && !ip.is_loopback() && !addresses.contains(&ip) {
-                addresses.push(ip);
-            }
+        if let Ok(ip) = address.parse::<Ipv4Addr>()
+            && !ip.is_unspecified()
+            && !ip.is_loopback()
+            && !addresses.contains(&ip)
+        {
+            addresses.push(ip);
         }
     }
     // Return each usable interface as a hint for the same pinned host. The UI
@@ -416,9 +418,11 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["192.168.0.169", "192.168.18.205"]
         );
-        assert!(routes
-            .iter()
-            .all(|route| route.id == "cert_test" && route.port == 4434));
+        assert!(
+            routes
+                .iter()
+                .all(|route| route.id == "cert_test" && route.port == 4434)
+        );
     }
 
     #[test]

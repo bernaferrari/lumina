@@ -2,8 +2,8 @@
 //! apps do, and print every host pointer update the control pump delivers.
 //! Usage: cursor_probe <host:port> <cert.der> <credential> [seconds]
 use lumina_ffi::*;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 struct Cursor(Arc<AtomicU64>);
 impl CursorCallback for Cursor {

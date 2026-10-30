@@ -277,10 +277,12 @@ mod download_tests {
             result.is_err(),
             "actual share download must not follow its destination symlink"
         );
-        assert!(fs::symlink_metadata(&scratch.destination)
-            .unwrap()
-            .file_type()
-            .is_symlink());
+        assert!(
+            fs::symlink_metadata(&scratch.destination)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
         assert_eq!(fs::read(&unrelated).unwrap(), b"unrelated file");
     }
 

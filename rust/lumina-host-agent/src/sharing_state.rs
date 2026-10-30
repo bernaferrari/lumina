@@ -158,16 +158,16 @@ impl SharingState {
 
     /// Update the video status and republish the state file on change.
     pub(crate) fn set_video(&self, next: VideoServiceStatus) {
-        if next.state == VideoServiceState::Ready {
-            if let Some(parent) = &self.inner.parent {
-                // Serialize with capture failure publication. Readiness from
-                // another encoder must never erase that failure.
-                let mut status = parent.inner.video.lock();
-                if status.state != VideoServiceState::Failed && *status != next {
-                    *status = next.clone();
-                    drop(status);
-                    parent.publish();
-                }
+        if next.state == VideoServiceState::Ready
+            && let Some(parent) = &self.inner.parent
+        {
+            // Serialize with capture failure publication. Readiness from
+            // another encoder must never erase that failure.
+            let mut status = parent.inner.video.lock();
+            if status.state != VideoServiceState::Failed && *status != next {
+                *status = next.clone();
+                drop(status);
+                parent.publish();
             }
         }
         {
@@ -190,10 +190,11 @@ impl SharingState {
             document["serviceRunning"] = serde_json::Value::Bool(true);
             document["controlReady"] = serde_json::Value::Bool(true);
             document["videoState"] = serde_json::Value::String(video.state.as_str().to_owned());
-            document["viewers"] = serde_json::json!(self
-                .inner
-                .viewers
-                .load(std::sync::atomic::Ordering::Acquire));
+            document["viewers"] = serde_json::json!(
+                self.inner
+                    .viewers
+                    .load(std::sync::atomic::Ordering::Acquire)
+            );
             if let Some(reason) = &video.reason {
                 document["videoFailReason"] = serde_json::Value::String(reason.clone());
             }

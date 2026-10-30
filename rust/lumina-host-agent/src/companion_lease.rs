@@ -12,12 +12,12 @@
 //! the same paired device takes the lease over at once (see [`DeviceClaim`]).
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use lumina_core::companion::{
-    CompanionLease, CompanionLeaseCommand, CompanionLeaseError, COMPANION_LEASE_MAX_TTL_MILLIS,
+    COMPANION_LEASE_MAX_TTL_MILLIS, CompanionLease, CompanionLeaseCommand, CompanionLeaseError,
 };
 use parking_lot::{Mutex, MutexGuard};
 use tracing::info;
@@ -589,9 +589,11 @@ mod tests {
         let second = DeviceClaim::for_device("phone").unwrap();
         assert!(second.supersedes(&first));
         assert!(!first.supersedes(&second));
-        assert!(!DeviceClaim::for_device("laptop")
-            .unwrap()
-            .supersedes(&first));
+        assert!(
+            !DeviceClaim::for_device("laptop")
+                .unwrap()
+                .supersedes(&first)
+        );
     }
 
     #[test]

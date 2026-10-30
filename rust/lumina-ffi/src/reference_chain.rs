@@ -157,8 +157,7 @@ impl ChainRecovery {
         }
         let mut state = self.state.lock();
         #[cfg(feature = "software-decode")]
-        let Some(epoch) = state.latest_broken
-        else {
+        let Some(epoch) = state.latest_broken else {
             return;
         };
         #[cfg(not(feature = "software-decode"))]

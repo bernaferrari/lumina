@@ -502,8 +502,10 @@ mod tests {
         ] {
             let malformed =
                 CapturedFrame::from_cpu_pixels(width, height, stride, 0, vec![0; length], format);
-            assert!(rgba_to_yuv420_into(&malformed, ColorMatrix::Bt709, &mut scratch).is_err(),
-                "malformed {format:?} {width}x{height} stride={stride} length={length} was accepted");
+            assert!(
+                rgba_to_yuv420_into(&malformed, ColorMatrix::Bt709, &mut scratch).is_err(),
+                "malformed {format:?} {width}x{height} stride={stride} length={length} was accepted"
+            );
             assert_eq!(
                 (&scratch.y_plane, &scratch.u_plane, &scratch.v_plane),
                 (&previous.0, &previous.1, &previous.2)
@@ -573,20 +575,22 @@ mod tests {
                     nv12.uv_plane.as_ptr()
                 )
             );
-            assert!(nv12
-                .y_plane
-                .iter()
-                .all(|value| *value == rgb_to_y(200, 100, 50, ColorMatrix::Bt709)));
+            assert!(
+                nv12.y_plane
+                    .iter()
+                    .all(|value| *value == rgb_to_y(200, 100, 50, ColorMatrix::Bt709))
+            );
             let uv = [
                 rgb_to_u(200, 100, 50, ColorMatrix::Bt709),
                 rgb_to_v(200, 100, 50, ColorMatrix::Bt709),
             ];
-            assert!(nv12
-                .uv_plane
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .all(|pair| *pair == uv));
+            assert!(
+                nv12.uv_plane
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .all(|pair| *pair == uv)
+            );
             let smaller = paint_frame(4, 2, &[(80, 80, 80)], bgra);
             rgba_to_nv12_with_scratch(&smaller, ColorMatrix::Bt709, &mut yuv, &mut nv12).unwrap();
             assert_eq!(
@@ -701,7 +705,7 @@ mod tests {
         let frame = paint_frame(5, 3, &palette, false);
         let yuv = rgba_to_yuv420_with_matrix(&frame, ColorMatrix::Bt709).unwrap();
         assert_eq!(yuv.u_plane.len(), 3 * 2); // uv_width=3, uv_height=2
-                                              // Luma of the last pixel.
+        // Luma of the last pixel.
         assert_eq!(
             yuv.y_plane[5 * 3 - 1],
             rgb_to_y(palette[2].0, palette[2].1, palette[2].2, ColorMatrix::Bt709)

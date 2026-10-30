@@ -9,14 +9,14 @@ use std::env;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use lumina_core::control::ControlMessage;
 use lumina_core::protocol::VideoPacket;
 use lumina_crypto::{Decryptor, Encryptor, LABEL_VIDEO_S2C};
-use lumina_transport::{client_handshake, server_handshake, QuicClient, QuicConfig, QuicServer};
+use lumina_transport::{QuicClient, QuicConfig, QuicServer, client_handshake, server_handshake};
 
 const CREDENTIAL: &[u8] = b"reconnect-soak";
 const PAYLOAD_BYTES: usize = 64 * 1024;

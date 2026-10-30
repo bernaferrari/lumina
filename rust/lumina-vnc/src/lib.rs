@@ -11,10 +11,10 @@ mod tls_stream;
 mod tunnel;
 mod vencrypt;
 
-pub use client::{CursorState, VncClient, VncDisplay, DEFAULT_PORT};
+pub use client::{CursorState, DEFAULT_PORT, VncClient, VncDisplay};
 pub use extended_clipboard::ExtendedClipboardData;
 pub use protocol::{
-    parse_vnc_endpoint, SshTunnelOptions, VncAuthMode, VncConnectOptions, VncEndpoint,
+    SshTunnelOptions, VncAuthMode, VncConnectOptions, VncEndpoint, parse_vnc_endpoint,
 };
 #[cfg(feature = "sftp")]
 pub use sftp::{SftpClient, SftpEntry};

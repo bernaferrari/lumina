@@ -365,7 +365,7 @@ async fn pre_role_ledger_rows_get_a_distinct_host_token_after_restart() {
 
 #[tokio::test]
 async fn a_device_cannot_accumulate_more_open_sessions_than_the_cap() {
-    use lumina_relay::state::{SessionCredentials, MAX_SESSIONS_PER_DEVICE};
+    use lumina_relay::state::{MAX_SESSIONS_PER_DEVICE, SessionCredentials};
     use lumina_relay::util::{now_epoch, reserve_session};
 
     let state = test_state();
@@ -711,8 +711,8 @@ async fn minting_a_code_revokes_the_oldest_beyond_the_per_device_cap() {
 #[tokio::test]
 async fn eviction_drops_orphans_idle_queue_entries_and_uncollected_promotions() {
     use lumina_relay::state::{
-        PromotedSession, QueuedViewer, SessionCredentials, WebRtcRoom, PROMOTED_PICKUP_TTL_SEC,
-        QUEUED_VIEWER_IDLE_TTL_SEC,
+        PROMOTED_PICKUP_TTL_SEC, PromotedSession, QUEUED_VIEWER_IDLE_TTL_SEC, QueuedViewer,
+        SessionCredentials, WebRtcRoom,
     };
     use lumina_relay::util::{evict_state, now_epoch, reserve_session};
 
@@ -800,8 +800,8 @@ async fn eviction_drops_orphans_idle_queue_entries_and_uncollected_promotions() 
 
 #[test]
 fn the_relay_refuses_sessions_beyond_its_total_capacity() {
-    use lumina_relay::state::{SessionCredentials, MAX_OPEN_SESSIONS};
-    use lumina_relay::util::{reserve_session, SessionRefusal};
+    use lumina_relay::state::{MAX_OPEN_SESSIONS, SessionCredentials};
+    use lumina_relay::util::{SessionRefusal, reserve_session};
 
     let state = test_state();
     let mut e = state.ephemeral.write();
@@ -1041,12 +1041,16 @@ async fn one_side_cannot_push_the_other_sides_candidates_out() {
     assert_eq!(from("host"), 1, "the host's candidate must survive");
     assert_eq!(from("viewer"), MAX_ICE_CANDIDATES);
     // The viewer's own ring dropped its oldest entries, not its newest.
-    assert!(entries.iter().any(|e| e["candidate"]
-        .as_str()
-        .is_some_and(|c| c.starts_with(&format!("candidate:{} ", MAX_ICE_CANDIDATES + 9)))));
-    assert!(!entries.iter().any(|e| e["candidate"]
-        .as_str()
-        .is_some_and(|c| c.starts_with("candidate:0 "))));
+    assert!(entries.iter().any(|e| {
+        e["candidate"]
+            .as_str()
+            .is_some_and(|c| c.starts_with(&format!("candidate:{} ", MAX_ICE_CANDIDATES + 9)))
+    }));
+    assert!(!entries.iter().any(|e| {
+        e["candidate"]
+            .as_str()
+            .is_some_and(|c| c.starts_with("candidate:0 "))
+    }));
 }
 
 #[tokio::test]

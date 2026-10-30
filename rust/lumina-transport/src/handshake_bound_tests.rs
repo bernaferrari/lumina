@@ -238,24 +238,24 @@ async fn a_stripped_or_altered_host_signature_is_refused() {
     let tampers: Vec<Tamper> = vec![
         // Remove the version 3 fields from the host's final message.
         Box::new(|message: &mut ControlMessage| {
-            if let Ok(mut proof) = serde_json::from_slice::<AuthProof>(&message.payload) {
-                if proof.signature.is_some() {
-                    proof.certificate = None;
-                    proof.signature = None;
-                    proof.signature_scheme = None;
-                    message.payload = serde_json::to_vec(&proof).unwrap();
-                }
+            if let Ok(mut proof) = serde_json::from_slice::<AuthProof>(&message.payload)
+                && proof.signature.is_some()
+            {
+                proof.certificate = None;
+                proof.signature = None;
+                proof.signature_scheme = None;
+                message.payload = serde_json::to_vec(&proof).unwrap();
             }
         }),
         // Flip one signature byte.
         Box::new(|message: &mut ControlMessage| {
-            if let Ok(mut proof) = serde_json::from_slice::<AuthProof>(&message.payload) {
-                if let Some(signature) = proof.signature.as_deref() {
-                    let mut raw = lumina_crypto::handshake::b64_decode(signature).unwrap();
-                    raw[10] ^= 1;
-                    proof.signature = Some(lumina_crypto::handshake::b64_encode(&raw));
-                    message.payload = serde_json::to_vec(&proof).unwrap();
-                }
+            if let Ok(mut proof) = serde_json::from_slice::<AuthProof>(&message.payload)
+                && let Some(signature) = proof.signature.as_deref()
+            {
+                let mut raw = lumina_crypto::handshake::b64_decode(signature).unwrap();
+                raw[10] ^= 1;
+                proof.signature = Some(lumina_crypto::handshake::b64_encode(&raw));
+                message.payload = serde_json::to_vec(&proof).unwrap();
             }
         }),
     ];

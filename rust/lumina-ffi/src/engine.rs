@@ -345,10 +345,10 @@ impl EngineState {
 /// stalls disconnect when it runs under the ENGINE lock); shared owners just
 /// drop their reference.
 pub(crate) fn retire_runtime(runtime: Option<Arc<tokio::runtime::Runtime>>) {
-    if let Some(runtime) = runtime {
-        if let Ok(runtime) = Arc::try_unwrap(runtime) {
-            runtime.shutdown_background();
-        }
+    if let Some(runtime) = runtime
+        && let Ok(runtime) = Arc::try_unwrap(runtime)
+    {
+        runtime.shutdown_background();
     }
 }
 
@@ -622,13 +622,13 @@ impl EngineRegistry {
     }
 
     fn active_state_mut(&mut self) -> &mut EngineState {
-        if let Some(generation) = self.active_generation {
-            if self.sessions.contains_key(&generation) {
-                return self
-                    .sessions
-                    .get_mut(&generation)
-                    .expect("session presence checked above");
-            }
+        if let Some(generation) = self.active_generation
+            && self.sessions.contains_key(&generation)
+        {
+            return self
+                .sessions
+                .get_mut(&generation)
+                .expect("session presence checked above");
         }
         &mut self.empty_state
     }

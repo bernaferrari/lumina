@@ -1142,7 +1142,7 @@ impl ControlMessage {
             _ => {
                 return Err(LuminaError::Transport(
                     "file chunk eof flag is not a boolean".into(),
-                ))
+                ));
             }
         };
         let data = self.payload[offset_start + 9..].to_vec();

@@ -196,10 +196,12 @@ fn invitation_rotation_discards_queued_input_from_the_revoked_actual_peer() {
             ))
             .await
             .unwrap();
-        assert!(received
-            .recv_timeout(deadline())
-            .unwrap()
-            .contains("blocked-first"));
+        assert!(
+            received
+                .recv_timeout(deadline())
+                .unwrap()
+                .contains("blocked-first")
+        );
         old_control
             .send_message(&ControlMessage::input(
                 r#"{"type":"key","code":65,"pressed":true,"marker":"revoked-queued"}"#,
@@ -451,10 +453,12 @@ fn switching_direction_suppresses_queued_input_but_preserves_clipboard() {
             ))
             .await
             .unwrap();
-        assert!(received
-            .recv_timeout(deadline())
-            .unwrap()
-            .contains("blocked-first"));
+        assert!(
+            received
+                .recv_timeout(deadline())
+                .unwrap()
+                .contains("blocked-first")
+        );
         control
             .send_message(&ControlMessage::input(
                 r#"{"type":"text","text":"queued-before-switch"}"#,

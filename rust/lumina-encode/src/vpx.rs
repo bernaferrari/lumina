@@ -15,7 +15,7 @@ use vpx_sys::*;
 use crate::fast_av1::tune_from_metrics;
 use crate::motion::MotionMetrics;
 use crate::video::{EncodedVideoFrame, VideoEncoderConfig};
-use crate::yuv::{rgba_to_yuv420_with_matrix, ColorMatrix, Yuv420Frame};
+use crate::yuv::{ColorMatrix, Yuv420Frame, rgba_to_yuv420_with_matrix};
 
 unsafe extern "C" {
     fn lumina_vpx_codec_enc_init(
@@ -30,7 +30,7 @@ unsafe extern "C" {
 }
 
 macro_rules! call_vpx {
-    ($x:expr) => {{
+    ($x:expr_2021) => {{
         let result = unsafe { $x };
         let code = unsafe { std::mem::transmute::<vpx_sys::vpx_codec_err_t, i32>(result) };
         if code != 0 {
@@ -42,7 +42,7 @@ macro_rules! call_vpx {
 }
 
 macro_rules! call_vpx_ptr {
-    ($x:expr) => {{
+    ($x:expr_2021) => {{
         let result = unsafe { $x };
         if result.is_null() {
             Err(LuminaError::Codec("libvpx returned null".into()))

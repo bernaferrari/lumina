@@ -107,13 +107,15 @@ impl ControlPeers {
                     assert_eq!(peer.recv_control().await.unwrap(), probe(b"ready"));
                     peer.send_control(&probe(b"host-ready")).await.unwrap();
                     assert_eq!(viewer.recv_control().await.unwrap(), probe(b"host-ready"));
-                    assert!(viewer
-                        .send_control(&vec![
-                            0;
-                            lumina_transport::webrtc::MAX_SCTP_MESSAGE_SIZE + 1
-                        ])
-                        .await
-                        .is_err());
+                    assert!(
+                        viewer
+                            .send_control(&vec![
+                                0;
+                                lumina_transport::webrtc::MAX_SCTP_MESSAGE_SIZE + 1
+                            ])
+                            .await
+                            .is_err()
+                    );
                     if probe_video {
                         let mut video = viewer.take_video_receiver().unwrap();
                         assert!(viewer.take_video_receiver().is_err());
@@ -847,9 +849,11 @@ fn embedded_owner_grant_authenticates_real_webrtc_controls_media_and_revocation(
             .unwrap();
     });
     peers.request_host_displays(&viewer);
-    assert!(received
-        .recv_timeout(std::time::Duration::from_millis(100))
-        .is_err());
+    assert!(
+        received
+            .recv_timeout(std::time::Duration::from_millis(100))
+            .is_err()
+    );
 
     let credential = host.invitation(&["view", "input", "clipboard"]);
     assert!(peers.runtime.block_on(async {
@@ -869,10 +873,12 @@ fn embedded_owner_grant_authenticates_real_webrtc_controls_media_and_revocation(
             .await
             .unwrap();
     });
-    assert!(received
-        .recv_timeout(std::time::Duration::from_secs(2))
-        .unwrap()
-        .contains("granted-real-input"));
+    assert!(
+        received
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .unwrap()
+            .contains("granted-real-input")
+    );
     // Input JSON cannot smuggle a separately scoped clipboard mutation.
     peers.runtime.block_on(async {
         controlling
@@ -884,19 +890,23 @@ fn embedded_owner_grant_authenticates_real_webrtc_controls_media_and_revocation(
             .unwrap();
     });
     peers.request_host_displays(&controlling);
-    assert!(received
-        .recv_timeout(std::time::Duration::from_millis(100))
-        .is_err());
+    assert!(
+        received
+            .recv_timeout(std::time::Duration::from_millis(100))
+            .is_err()
+    );
     peers.runtime.block_on(async {
         controlling
             .send_control(&ControlMessage::clipboard("typed-granted-clipboard").encode())
             .await
             .unwrap();
     });
-    assert!(received
-        .recv_timeout(std::time::Duration::from_secs(2))
-        .unwrap()
-        .contains("typed-granted-clipboard"));
+    assert!(
+        received
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .unwrap()
+            .contains("typed-granted-clipboard")
+    );
     crate::host::revoke_host_invitation().unwrap();
     assert!(!webrtc_host_is_connected());
     assert!(webrtc_host_send_control(&audio).is_err());
@@ -1044,9 +1054,11 @@ fn owned_control_dispatch_ignores_another_transports_active_facade() {
         .unwrap()
     });
     assert_eq!(received, webrtc_command.encode());
-    assert!(quic_peer
-        .recv_timeout(std::time::Duration::from_millis(100))
-        .is_err());
+    assert!(
+        quic_peer
+            .recv_timeout(std::time::Duration::from_millis(100))
+            .is_err()
+    );
 }
 
 #[test]
@@ -1151,9 +1163,11 @@ fn owned_video_recovery_targets_real_peers_and_rejects_retired_handles() {
         }
         .encode()
     );
-    assert!(received
-        .recv_timeout(std::time::Duration::from_millis(100))
-        .is_err());
+    assert!(
+        received
+            .recv_timeout(std::time::Duration::from_millis(100))
+            .is_err()
+    );
 
     quic.disconnect().unwrap();
     assert!(matches!(
@@ -1167,9 +1181,11 @@ fn owned_video_recovery_targets_real_peers_and_rejects_retired_handles() {
         quic.request_video_recovery(),
         Err(LuminaFfiError::NotInitialized)
     ));
-    assert!(replacement_received
-        .recv_timeout(std::time::Duration::from_millis(100))
-        .is_err());
+    assert!(
+        replacement_received
+            .recv_timeout(std::time::Duration::from_millis(100))
+            .is_err()
+    );
     replacement.request_video_recovery().unwrap();
     assert_eq!(
         replacement_received
@@ -1200,9 +1216,11 @@ fn owned_video_recovery_targets_real_peers_and_rejects_retired_handles() {
         ),
         "an unpublished replacement WebRTC transport must not use an older QUIC writer"
     );
-    assert!(older_quic
-        .recv_timeout(std::time::Duration::from_millis(100))
-        .is_err());
+    assert!(
+        older_quic
+            .recv_timeout(std::time::Duration::from_millis(100))
+            .is_err()
+    );
     peers.assert_no_webrtc_control(&peer);
 }
 
@@ -1232,9 +1250,11 @@ fn owned_video_recovery_cancels_replaced_writer_and_rejects_unpublished_resource
         "replacement lease must not authorize its predecessor's writer"
     );
     drop(held);
-    assert!(old_received
-        .recv_timeout(std::time::Duration::from_millis(100))
-        .is_err());
+    assert!(
+        old_received
+            .recv_timeout(std::time::Duration::from_millis(100))
+            .is_err()
+    );
     let (_, replacement_received) = peers.quic_owner_for(Some("recovery-replaced"));
     std::thread::sleep(crate::video_recovery::RECOVERY_INTERVAL);
     handle.request_video_recovery().unwrap();
@@ -1245,9 +1265,11 @@ fn owned_video_recovery_cancels_replaced_writer_and_rejects_unpublished_resource
             .kind,
         lumina_core::control::MSG_REQUEST_KEYFRAME
     );
-    assert!(old_received
-        .recv_timeout(std::time::Duration::from_millis(100))
-        .is_err());
+    assert!(
+        old_received
+            .recv_timeout(std::time::Duration::from_millis(100))
+            .is_err()
+    );
 }
 
 #[test]
@@ -1751,7 +1773,9 @@ fn native_complete_gap(framing: bool) {
     controls.extend(tested.remaining_controls());
     let mut unrelated_controls = unrelated.controls_through("unrelated-control-barrier");
     unrelated_controls.extend(unrelated.remaining_controls());
-    eprintln!("native WebRTC complete gap framing={framing}: callback_pts={observed:?}; control_kinds={controls:?}; unrelated_kinds={unrelated_controls:?}");
+    eprintln!(
+        "native WebRTC complete gap framing={framing}: callback_pts={observed:?}; control_kinds={controls:?}; unrelated_kinds={unrelated_controls:?}"
+    );
     // K7/P8 are positive ordered decoded barriers, so any earlier callback
     // belongs to a dependent AU actually dispatched by this production pump.
     assert_eq!(
@@ -1956,7 +1980,9 @@ fn native_known_partial_gap(mode: NativePartialGap) {
     controls.extend(tested.remaining_controls());
     let mut unrelated_controls = unrelated.controls_through("unrelated-partial-control-barrier");
     unrelated_controls.extend(unrelated.remaining_controls());
-    eprintln!("native WebRTC application multipart omission mode={mode:?}: callback_pts={observed:?}; tested_kinds={controls:?}; unrelated_kinds={unrelated_controls:?}");
+    eprintln!(
+        "native WebRTC application multipart omission mode={mode:?}: callback_pts={observed:?}; tested_kinds={controls:?}; unrelated_kinds={unrelated_controls:?}"
+    );
     assert_eq!(
         observed,
         vec![7, 8],
@@ -2078,7 +2104,9 @@ fn native_encoded_partial_gap_with_stale_keyframe(stale_keyframe_pts: u64) {
     controls.extend(tested.remaining_controls());
     let mut unrelated_controls = unrelated.controls_through("encoded-unrelated-control-barrier");
     unrelated_controls.extend(unrelated.remaining_controls());
-    eprintln!("native encrypted encoded admission staleKF={stale_keyframe_pts}: callback_pts={observed:?}; tested_kinds={controls:?}; unrelated_kinds={unrelated_controls:?}");
+    eprintln!(
+        "native encrypted encoded admission staleKF={stale_keyframe_pts}: callback_pts={observed:?}; tested_kinds={controls:?}; unrelated_kinds={unrelated_controls:?}"
+    );
     assert_eq!(
         observed,
         vec![103, 104],
@@ -2165,7 +2193,9 @@ fn native_webrtc_mismatching_continuation_total_withholds_dependents_and_recover
     controls.extend(tested.remaining_controls());
     let mut unrelated_controls = unrelated.controls_through("mismatching-total-unrelated-barrier");
     unrelated_controls.extend(unrelated.remaining_controls());
-    eprintln!("native encrypted VP8 conflicting continuation total: callback_pts={observed:?}; tested_kinds={controls:?}; unrelated_kinds={unrelated_controls:?}");
+    eprintln!(
+        "native encrypted VP8 conflicting continuation total: callback_pts={observed:?}; tested_kinds={controls:?}; unrelated_kinds={unrelated_controls:?}"
+    );
     assert_eq!(
         observed,
         vec![7, 8],

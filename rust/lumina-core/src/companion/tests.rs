@@ -452,11 +452,13 @@ fn catalog_hint_is_bounded_optional_and_independent_of_mutation_identity() {
         "generation": 7, "revision": 11
     }))
     .unwrap();
-    assert!(!serde_json::to_value(&original)
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .contains_key("known_catalog_revision"));
+    assert!(
+        !serde_json::to_value(&original)
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .contains_key("known_catalog_revision")
+    );
     let mut acknowledged = original.clone();
     acknowledged.known_catalog_revision = Some("catalog-v1-abc".into());
     assert!(acknowledged.validate_wire().is_ok());
@@ -592,19 +594,21 @@ fn control_lease_commands_have_bounded_wire_parsing() {
         release.control_lease_command().unwrap(),
         Some(CompanionLeaseCommand::Release)
     );
-    assert!(CompanionAction {
-        action_type: COMPANION_LEASE_ACQUIRE_ACTION.into(),
-        action_id: None,
-        target: Some(r#"{"ttl_millis":1}"#.into()),
-        generation: None,
-        revision: None,
-        notification_content: None,
-        expected_target: None,
-        expected_target_generation: None,
-        known_catalog_revision: None,
-    }
-    .control_lease_command()
-    .is_err());
+    assert!(
+        CompanionAction {
+            action_type: COMPANION_LEASE_ACQUIRE_ACTION.into(),
+            action_id: None,
+            target: Some(r#"{"ttl_millis":1}"#.into()),
+            generation: None,
+            revision: None,
+            notification_content: None,
+            expected_target: None,
+            expected_target_generation: None,
+            known_catalog_revision: None,
+        }
+        .control_lease_command()
+        .is_err()
+    );
 }
 
 #[test]

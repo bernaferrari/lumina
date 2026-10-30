@@ -1,8 +1,8 @@
 //! Viewer ownership and mutually exclusive connection phases, independent of native APIs.
 use parking_lot::Mutex;
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
     Arc,
+    atomic::{AtomicBool, Ordering},
 };
 
 #[derive(Clone, Debug)]

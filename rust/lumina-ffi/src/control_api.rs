@@ -7,7 +7,7 @@ use lumina_core::control::{
     StreamConfigPayload, ViewerVideoPayload,
 };
 
-use crate::engine::{dispatch_control_message, send_control_message, ENGINE};
+use crate::engine::{ENGINE, dispatch_control_message, send_control_message};
 use crate::errors::LuminaFfiError;
 use crate::types::{ClipboardCallback, LuminaVideoFrame};
 
@@ -133,13 +133,13 @@ pub(crate) fn dispatch_clipboard_payload(
     callback: &Arc<dyn ClipboardCallback>,
     payload: lumina_core::control::ClipboardPayload,
 ) {
-    if let Some(bytes) = payload.image_bytes() {
-        if !bytes.is_empty() {
-            callback.on_clipboard_image(
-                payload.mime_type.unwrap_or_else(|| "image/png".into()),
-                bytes,
-            );
-        }
+    if let Some(bytes) = payload.image_bytes()
+        && !bytes.is_empty()
+    {
+        callback.on_clipboard_image(
+            payload.mime_type.unwrap_or_else(|| "image/png".into()),
+            bytes,
+        );
     }
     if !payload.text.is_empty() {
         callback.on_clipboard(payload.text);

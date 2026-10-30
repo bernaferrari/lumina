@@ -602,18 +602,17 @@ pub(super) async fn recv_control_message(
             ControlPhase::PreAuthentication.check(recv_buf[4], len)?;
             (9, Some(len))
         };
-        if let Some(record_len) = record_len {
-            if recv_buf.len() >= header_len + record_len {
-                let record: Vec<u8> = recv_buf.drain(..header_len + record_len).collect();
-                if let Some(open) = open {
-                    let plaintext = open.lock().decrypt_packet(&record[header_len..])?;
-                    let message =
-                        crate::control_compression::decode(&plaintext, companion_deflate)?;
-                    ControlPhase::Authenticated.check(message.kind, message.payload.len())?;
-                    return Ok(message);
-                }
-                return ControlMessage::decode_in(&record, ControlPhase::PreAuthentication);
+        if let Some(record_len) = record_len
+            && recv_buf.len() >= header_len + record_len
+        {
+            let record: Vec<u8> = recv_buf.drain(..header_len + record_len).collect();
+            if let Some(open) = open {
+                let plaintext = open.lock().decrypt_packet(&record[header_len..])?;
+                let message = crate::control_compression::decode(&plaintext, companion_deflate)?;
+                ControlPhase::Authenticated.check(message.kind, message.payload.len())?;
+                return Ok(message);
             }
+            return ControlMessage::decode_in(&record, ControlPhase::PreAuthentication);
         }
         let max_buffer = if open.is_some() {
             4 + lumina_core::control::MAX_CONTROL_PAYLOAD_BYTES + MIN_RECORD_LEN

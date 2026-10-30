@@ -374,8 +374,8 @@ impl Session {
     /// control channel. Coordinates are normalized to this stream's viewport.
     pub fn send_input(&mut self, event: InputEvent) -> Result<(), Error> {
         use starfire_core::input::{
-            key, mouse_button, mouse_move_abs, mouse_move_rel, scroll_horizontal, scroll_vertical,
-            MouseButton,
+            MouseButton, key, mouse_button, mouse_move_abs, mouse_move_rel, scroll_horizontal,
+            scroll_vertical,
         };
         if let InputEvent::Text(text) = event {
             if text.is_empty() || text.len() > 16 * 1024 {

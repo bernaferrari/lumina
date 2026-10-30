@@ -33,27 +33,31 @@ fn explicit_cpu_h264_emits_keyframe_even_in_a_hardware_build() {
 
 #[test]
 fn cpu_hevc_does_not_substitute_another_codec() {
-    assert!(VideoEncoderBackend::open_with_preference(
-        VideoEncoderConfig {
-            codec: VideoCodec::H265,
-            ..Default::default()
-        },
-        EncoderPreference::Cpu,
-    )
-    .is_err());
+    assert!(
+        VideoEncoderBackend::open_with_preference(
+            VideoEncoderConfig {
+                codec: VideoCodec::H265,
+                ..Default::default()
+            },
+            EncoderPreference::Cpu,
+        )
+        .is_err()
+    );
 }
 
 #[cfg(feature = "vpx")]
 #[test]
 fn explicit_gpu_rejects_software_vp9() {
-    assert!(VideoEncoderBackend::open_with_preference(
-        VideoEncoderConfig {
-            codec: VideoCodec::Vp9,
-            ..Default::default()
-        },
-        EncoderPreference::Gpu,
-    )
-    .is_err());
+    assert!(
+        VideoEncoderBackend::open_with_preference(
+            VideoEncoderConfig {
+                codec: VideoCodec::Vp9,
+                ..Default::default()
+            },
+            EncoderPreference::Gpu,
+        )
+        .is_err()
+    );
 }
 
 // --- Backend selection (Issue 1: hardware preferred by default) ---------
@@ -179,11 +183,13 @@ fn cpu_h264_selection_emits_h264_without_hardware_or_pending_frames() {
 #[cfg(not(feature = "software-h264"))]
 fn h264_without_hardware_selects_sentinel_and_open_errors() {
     assert_eq!(select_backend(VideoCodec::H264), BackendChoice::Av1Rav1e);
-    assert!(VideoEncoderBackend::open(VideoEncoderConfig {
-        codec: VideoCodec::H264,
-        ..Default::default()
-    })
-    .is_err());
+    assert!(
+        VideoEncoderBackend::open(VideoEncoderConfig {
+            codec: VideoCodec::H264,
+            ..Default::default()
+        })
+        .is_err()
+    );
 }
 
 /// H.265 off-macOS has no HW backend: select returns the sentinel and open
@@ -193,11 +199,13 @@ fn h264_without_hardware_selects_sentinel_and_open_errors() {
 #[test]
 fn h265_without_hardware_selects_sentinel_and_open_errors() {
     assert_eq!(select_backend(VideoCodec::H265), BackendChoice::Av1Rav1e);
-    assert!(VideoEncoderBackend::open(VideoEncoderConfig {
-        codec: VideoCodec::H265,
-        ..Default::default()
-    })
-    .is_err());
+    assert!(
+        VideoEncoderBackend::open(VideoEncoderConfig {
+            codec: VideoCodec::H265,
+            ..Default::default()
+        })
+        .is_err()
+    );
 }
 
 /// With `windows-mf` on Windows, H.264 must PREFER the hardware path.

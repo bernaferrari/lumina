@@ -148,10 +148,12 @@ fn envelope_parse_table() {
     assert!(pending.sessions[0].ice_servers.is_empty());
 
     // `sessions` omitted defaults to empty.
-    assert!(parse_pending_sessions(br#"{}"#)
-        .expect("bare object parses")
-        .sessions
-        .is_empty());
+    assert!(
+        parse_pending_sessions(br#"{}"#)
+            .expect("bare object parses")
+            .sessions
+            .is_empty()
+    );
 
     // Old relay answering a single session object degrades to "no
     // pending" instead of failing the poll loop.
@@ -166,10 +168,12 @@ fn envelope_parse_table() {
     assert!(parse_pending_sessions(b"not json").is_none());
     // A top-level array hits serde's positional-seq path: every field
     // falls back to its default, degrading to "no pending".
-    assert!(parse_pending_sessions(b"[]")
-        .expect("array envelope degrades")
-        .sessions
-        .is_empty());
+    assert!(
+        parse_pending_sessions(b"[]")
+            .expect("array envelope degrades")
+            .sessions
+            .is_empty()
+    );
     // One malformed row fails the whole envelope, exactly like the
     // previous inline `response.json::<PendingSessions>()` path.
     assert!(parse_pending_sessions(br#"{"sessions":[{"sessionId":"s1"}]}"#).is_none());
@@ -223,10 +227,12 @@ fn hostile_pending_envelopes_are_bounded_before_admission() {
             "an invalid {field} must be rejected before its task is spawned"
         );
     }
-    assert!(parse_pending_sessions(
-        &serde_json::to_vec(&serde_json::json!({"sessions": vec![row; 128]})).unwrap()
-    )
-    .is_some());
+    assert!(
+        parse_pending_sessions(
+            &serde_json::to_vec(&serde_json::json!({"sessions": vec![row; 128]})).unwrap()
+        )
+        .is_some()
+    );
 }
 
 #[tokio::test]
@@ -526,13 +532,13 @@ fn serve_relay_connection(
         } else {
             // Trickle-ICE POSTs carry sessionId inside the JSON body.
             let body = &buffer[header_end + 4..];
-            if let Ok(value) = serde_json::from_slice::<serde_json::Value>(body) {
-                if let Some(sid) = value.get("sessionId").and_then(|v| v.as_str()) {
-                    *log.signal_requests
-                        .lock()
-                        .entry(sid.to_owned())
-                        .or_insert(0) += 1;
-                }
+            if let Ok(value) = serde_json::from_slice::<serde_json::Value>(body)
+                && let Some(sid) = value.get("sessionId").and_then(|v| v.as_str())
+            {
+                *log.signal_requests
+                    .lock()
+                    .entry(sid.to_owned())
+                    .or_insert(0) += 1;
             }
         }
         respond(&mut stream, 200, r#"{"sdp":5}"#)
@@ -634,9 +640,11 @@ async fn real_poll_loop_spawns_viewers_and_denylists_failed_handshakes() {
     // device with all=true.
     let paths = log.pending_paths.lock().clone();
     assert!(!paths.is_empty());
-    assert!(paths
-        .iter()
-        .all(|path| { path.contains("deviceId=test-device") && path.contains("all=true") }));
+    assert!(
+        paths
+            .iter()
+            .all(|path| { path.contains("deviceId=test-device") && path.contains("all=true") })
+    );
     let auth = log.pending_auth.lock().clone();
     assert!(auth.iter().all(|value| value == "Bearer test-token"));
     std::fs::remove_file(&trust_path).unwrap();
@@ -693,9 +701,11 @@ fn poll_responses_are_classified() {
     assert_eq!(PollStatus::classify(503), PollStatus::ServerError);
     assert_eq!(PollStatus::classify(429), PollStatus::ServerError);
     assert_eq!(PollStatus::classify(404), PollStatus::Rejected);
-    assert!(PollStatus::AccessRevoked
-        .describe()
-        .contains("relay access revoked"));
+    assert!(
+        PollStatus::AccessRevoked
+            .describe()
+            .contains("relay access revoked")
+    );
 }
 
 #[test]

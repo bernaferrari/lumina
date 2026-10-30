@@ -104,10 +104,12 @@ async fn backpressured_companion_write_fails_all_shared_senders() {
     .expect("a stalled encrypted write must fail every waiting sender");
     assert!(results.0.unwrap().is_err());
     assert!(results.1.is_err());
-    assert!(control
-        .send_message(&ControlMessage::chat("late", true))
-        .await
-        .is_err());
+    assert!(
+        control
+            .send_message(&ControlMessage::chat("late", true))
+            .await
+            .is_err()
+    );
     assert!(
         time::timeout(Duration::from_secs(2), incoming.recv_message())
             .await

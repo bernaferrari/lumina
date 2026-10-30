@@ -338,10 +338,10 @@ async fn dispatch_host_control(
         }
         MSG_SELECT_DISPLAY => return select_host_display(message, transport, grant),
         MSG_STREAM_CONFIG => {
-            if let Ok(config) = message.parse_stream_config() {
-                if crate::host::host_apply_granted_stream_config(grant, &config).is_err() {
-                    return ControlFlow::Break(());
-                }
+            if let Ok(config) = message.parse_stream_config()
+                && crate::host::host_apply_granted_stream_config(grant, &config).is_err()
+            {
+                return ControlFlow::Break(());
             }
         }
         MSG_REQUEST_KEYFRAME if crate::host::host_request_granted_keyframe(grant).is_err() => {

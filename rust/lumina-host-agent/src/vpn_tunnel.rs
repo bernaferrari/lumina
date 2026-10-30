@@ -54,9 +54,9 @@ impl VpnHandle {
 }
 
 #[cfg(feature = "vpn")]
-use std::sync::atomic::{AtomicBool, Ordering};
-#[cfg(feature = "vpn")]
 use std::sync::Arc;
+#[cfg(feature = "vpn")]
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Create the TUN device, open a host-initiated QUIC bi-stream, and spawn the
 /// forwarding loop. Returns `None` (after logging) if the TUN device cannot be

@@ -41,7 +41,7 @@ pub(super) fn run_wtype(text: &str) -> io::Result<()> {
 }
 
 pub(super) struct WaylandClipboard {
-    owner: OwnedChild,
+    owners: Vec<OwnedChild>,
     deadline: Instant,
 }
 
@@ -58,82 +58,101 @@ impl WaylandClipboard {
 
     fn with_commands(text: &str, copy: &Path, paste: &Path, timeout: Duration) -> io::Result<Self> {
         let deadline = Instant::now() + timeout;
-        // wl-copy also advertises standard text MIME aliases. A unique extra
-        // text type lets us observe ownership without reading (and consuming)
-        // a paste-once offer or mistaking the previous selection for readiness.
-        let marker = format!(
-            "text/plain;charset=utf-8;lumina-owner=p{}-n{}",
-            std::process::id(),
-            OWNER_SERIAL.fetch_add(1, Ordering::Relaxed)
-        );
-        let mut owner = OwnedChild(
-            Command::new(copy)
-                .args([
-                    "--foreground",
-                    "--paste-once",
-                    "--primary",
-                    "--type",
-                    &marker,
-                ])
-                .stdin(Stdio::piped())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()?,
-        );
-        let mut stdin =
-            owner.0.stdin.take().ok_or_else(|| {
+        let mut owners = Vec::with_capacity(2);
+        // GTK reads CLIPBOARD for Shift+Insert; some terminals read PRIMARY.
+        // Own both until either recipient consumes its offer. Both must be
+        // ready before the caller emits any native input.
+        for primary in [true, false] {
+            let marker = format!(
+                "text/plain;charset=utf-8;lumina-owner=p{}-n{}",
+                std::process::id(),
+                OWNER_SERIAL.fetch_add(1, Ordering::Relaxed)
+            );
+            let mut command = Command::new(copy);
+            command.args(["--foreground", "--paste-once", "--type", &marker]);
+            if primary {
+                command.arg("--primary");
+            }
+            let mut owner = OwnedChild(
+                command
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()?,
+            );
+            let mut stdin = owner.0.stdin.take().ok_or_else(|| {
                 io::Error::new(ErrorKind::BrokenPipe, "wl-copy stdin unavailable")
             })?;
-        let payload = text.as_bytes().to_vec();
-        let (sent, written) = std::sync::mpsc::sync_channel(1);
-        std::thread::spawn(move || {
-            let result = stdin.write_all(&payload);
-            drop(stdin);
-            let _ = sent.send(result);
-        });
-        written
-            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-            .map_err(|_| {
-                io::Error::new(
-                    ErrorKind::TimedOut,
-                    "wl-copy did not read text before its deadline",
-                )
-            })??;
-        let mut clipboard = Self { owner, deadline };
-        clipboard.wait_ready(paste, &marker)?;
-        Ok(clipboard)
+            let payload = text.as_bytes().to_vec();
+            let (sent, written) = std::sync::mpsc::sync_channel(1);
+            std::thread::spawn(move || {
+                let result = stdin.write_all(&payload);
+                drop(stdin);
+                let _ = sent.send(result);
+            });
+            written
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .map_err(|_| {
+                    io::Error::new(
+                        ErrorKind::TimedOut,
+                        "wl-copy did not read text before its deadline",
+                    )
+                })??;
+            Self::wait_ready(&mut owner.0, paste, &marker, primary, deadline)?;
+            owners.push(owner);
+        }
+        // The first offer could have been cancelled while the second started.
+        for owner in &mut owners {
+            if owner.0.try_wait()?.is_some() {
+                return Err(io::Error::new(
+                    ErrorKind::BrokenPipe,
+                    "wl-copy exited before both clipboard selections were ready",
+                ));
+            }
+        }
+        Ok(Self { owners, deadline })
     }
 
-    fn wait_ready(&mut self, paste: &Path, marker: &str) -> io::Result<()> {
+    fn wait_ready(
+        owner: &mut Child,
+        paste: &Path,
+        marker: &str,
+        primary: bool,
+        deadline: Instant,
+    ) -> io::Result<()> {
         loop {
-            if self.owner.0.try_wait()?.is_some() {
+            if owner.try_wait()?.is_some() {
                 return Err(io::Error::new(
                     ErrorKind::BrokenPipe,
                     "wl-copy exited before clipboard ownership was ready",
                 ));
             }
-            if Instant::now() >= self.deadline {
+            if Instant::now() >= deadline {
                 return Err(io::Error::new(
                     ErrorKind::TimedOut,
                     "Wayland clipboard ownership was not ready",
                 ));
             }
+            let mut command = Command::new(paste);
+            if primary {
+                command.arg("--primary");
+            }
             let mut probe = OwnedChild(
-                Command::new(paste)
-                    .args(["--primary", "--list-types"])
+                command
+                    .arg("--list-types")
                     .stdin(Stdio::null())
                     .stdout(Stdio::piped())
                     .stderr(Stdio::null())
                     .spawn()?,
             );
-            let status = wait_for_exit(&mut probe.0, self.deadline)?;
+            let status = wait_for_exit(&mut probe.0, deadline)?;
             let mut types = String::new();
             if let Some(stdout) = probe.0.stdout.take() {
                 stdout.take(16 * 1024).read_to_string(&mut types)?;
             }
             if status.success() && types.lines().any(|line| line == marker) {
                 // Do not acknowledge an owner that exited while the probe ran.
-                if self.owner.0.try_wait()?.is_none() {
+                if owner.try_wait()?.is_none() {
                     return Ok(());
                 }
             }
@@ -145,7 +164,34 @@ impl WaylandClipboard {
     /// wl-copy exits for either a served paste or selection cancellation; this
     /// acknowledges helper completion, never claims target application delivery.
     pub(super) fn finish_paste(&mut self) -> io::Result<()> {
-        wait_for_child(&mut self.owner.0, self.deadline).map_err(helper_error)
+        let result = (|| {
+            loop {
+                for owner in &mut self.owners {
+                    if let Some(status) = owner.0.try_wait()? {
+                        if !status.success() {
+                            return Err(io::Error::other(format!(
+                                "text input helper exited with {status}"
+                            )));
+                        }
+                        // Only one selection is read by the recipient. Retire
+                        // the unused offer now instead of waiting for it too.
+                        for owner in &mut self.owners {
+                            let _ = owner.0.kill();
+                            let _ = owner.0.wait();
+                        }
+                        return Ok(());
+                    }
+                }
+                if Instant::now() >= self.deadline {
+                    return Err(io::Error::new(
+                        ErrorKind::TimedOut,
+                        "text input helper exceeded its deadline",
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        })();
+        result.map_err(helper_error)
     }
 }
 
@@ -195,18 +241,18 @@ mod tests {
                 r#"#!/bin/sh
 cd "$(dirname "$0")" || exit 1
 foreground=false
-primary=false
+selection=clipboard
 for arg do
   if [ "$previous" = --type ]; then marker=$arg; fi
   [ "$arg" = --foreground ] && foreground=true
-  [ "$arg" = --primary ] && primary=true
+  [ "$arg" = --primary ] && selection=primary
   previous=$arg
 done
-[ "$foreground" = true ] && [ "$primary" = true ] || exit 31
-cat > payload
-printf '%s\n' "$marker" > offered
-printf '%s\n' "$$" > pid
-while [ ! -f finish ]; do :; done
+[ "$foreground" = true ] || exit 31
+cat > payload-$selection
+printf '%s\n' "$marker" > offered-$selection
+printf '%s\n' "$$" > pid-$selection
+while [ ! -f finish-$selection ]; do sleep 0.01; done
 exit 0
 "#,
             )
@@ -216,8 +262,13 @@ exit 0
                 &paste,
                 r#"#!/bin/sh
 cd "$(dirname "$0")" || exit 1
-[ "$1" = --primary ] && [ "$2" = --list-types ] || exit 32
-if [ -f ready ]; then cat offered; else printf 'text/plain\n'; fi
+selection=clipboard
+if [ "$1" = --primary ]; then selection=primary; shift; fi
+[ "$1" = --list-types ] || exit 32
+if [ "$selection" = clipboard ] && [ -f hold-clipboard ]; then
+  [ -f release-clipboard ] || exit 33
+fi
+if [ -f ready ]; then cat offered-$selection; else printf 'text/plain\n'; fi
 "#,
             )
             .unwrap();
@@ -244,7 +295,7 @@ if [ -f ready ]; then cat offered; else printf 'text/plain\n'; fi
         }
     }
     fn wait_file(path: &Path) {
-        let deadline = Instant::now() + Duration::from_secs(1);
+        let deadline = Instant::now() + Duration::from_secs(5);
         while !path.exists() {
             assert!(Instant::now() < deadline, "fixture helper did not start");
             std::thread::sleep(Duration::from_millis(1));
@@ -260,44 +311,122 @@ if [ -f ready ]; then cat offered; else printf 'text/plain\n'; fi
                 "Olá 🌍\n",
                 &directory.join("copy"),
                 &directory.join("paste"),
-                Duration::from_secs(1),
+                Duration::from_secs(5),
             );
             sent.send(clipboard).unwrap();
         });
-        wait_file(&fixture.directory.join("pid"));
+        wait_file(&fixture.directory.join("pid-primary"));
         assert!(
             received.try_recv().is_err(),
             "previous text/plain offer must not count as ownership readiness"
         );
         fixture.allow_ready();
         let mut clipboard = received
-            .recv_timeout(Duration::from_secs(1))
+            .recv_timeout(Duration::from_secs(5))
             .unwrap()
             .unwrap();
         assert!(
-            clipboard.owner.0.try_wait().unwrap().is_none(),
+            clipboard
+                .owners
+                .iter_mut()
+                .all(|owner| owner.0.try_wait().unwrap().is_none()),
             "foreground owner remains alive until offer completion"
         );
         assert_eq!(
-            std::fs::read_to_string(fixture.directory.join("payload")).unwrap(),
+            std::fs::read_to_string(fixture.directory.join("payload-primary")).unwrap(),
             "Olá 🌍\n"
         );
-        std::fs::write(fixture.directory.join("finish"), "").unwrap();
+        std::fs::write(fixture.directory.join("finish-primary"), "").unwrap();
         clipboard.finish_paste().unwrap();
         worker.join().unwrap();
+    }
+    #[test]
+    fn both_gtk_clipboard_and_terminal_primary_recipients_receive_new_text() {
+        for selection in ["clipboard", "primary"] {
+            let fixture = Fixture::new();
+            fixture.allow_ready();
+            let mut clipboard = fixture.start(Duration::from_secs(5)).unwrap();
+            // GTK Shift+Insert reads CLIPBOARD; terminals can use PRIMARY.
+            assert_eq!(
+                std::fs::read_to_string(fixture.directory.join(format!("payload-{selection}")))
+                    .unwrap(),
+                "Olá 🌍\n"
+            );
+            std::fs::write(fixture.directory.join(format!("finish-{selection}")), "").unwrap();
+            clipboard.finish_paste().unwrap();
+            assert!(
+                clipboard
+                    .owners
+                    .iter_mut()
+                    .all(|owner| owner.0.try_wait().unwrap().is_some())
+            );
+            drop(clipboard);
+        }
+    }
+    #[test]
+    fn caller_waits_until_both_selections_are_ready() {
+        let fixture = Fixture::new();
+        fixture.allow_ready();
+        std::fs::write(fixture.directory.join("hold-clipboard"), "").unwrap();
+        let directory = fixture.directory.clone();
+        let (sent, received) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            sent.send(WaylandClipboard::with_commands(
+                "new text",
+                &directory.join("copy"),
+                &directory.join("paste"),
+                Duration::from_secs(5),
+            ))
+            .unwrap();
+        });
+        wait_file(&fixture.directory.join("pid-clipboard"));
+        assert!(
+            received.try_recv().is_err(),
+            "PRIMARY alone must not enable the caller's paste"
+        );
+        std::fs::write(fixture.directory.join("release-clipboard"), "").unwrap();
+        let mut clipboard = received
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .unwrap();
+        std::fs::write(fixture.directory.join("finish-clipboard"), "").unwrap();
+        clipboard.finish_paste().unwrap();
+        worker.join().unwrap();
+    }
+    #[test]
+    fn failure_starting_second_selection_reaps_the_first_owner() {
+        let fixture = Fixture::new();
+        fixture.allow_ready();
+        let path = fixture.directory.join("copy");
+        let script = std::fs::read_to_string(&path).unwrap().replace(
+            "cat > payload-$selection",
+            "[ \"$selection\" = clipboard ] && exit 77\ncat > payload-$selection",
+        );
+        std::fs::write(&path, script).unwrap();
+        assert!(fixture.start(Duration::from_secs(5)).is_err());
+        let pid = std::fs::read_to_string(fixture.directory.join("pid-primary")).unwrap();
+        assert!(
+            !Command::new("sh")
+                .args(["-c", &format!("kill -0 {} 2>/dev/null", pid.trim())])
+                .status()
+                .unwrap()
+                .success()
+        );
     }
     #[test]
     fn dropping_offer_kills_and_reaps_the_actual_foreground_owner() {
         let fixture = Fixture::new();
         fixture.allow_ready();
-        let clipboard = fixture.start(Duration::from_secs(1)).unwrap();
-        let pid = clipboard.owner.0.id();
+        let clipboard = fixture.start(Duration::from_secs(5)).unwrap();
+        let pids: Vec<_> = clipboard.owners.iter().map(|owner| owner.0.id()).collect();
         drop(clipboard);
-        let status = Command::new("sh")
-            .args(["-c", &format!("kill -0 {pid} 2>/dev/null")])
-            .status()
-            .unwrap();
-        assert!(!status.success());
+        for pid in pids {
+            let status = Command::new("sh")
+                .args(["-c", &format!("kill -0 {pid} 2>/dev/null")])
+                .status()
+                .unwrap();
+            assert!(!status.success());
+        }
     }
     #[test]
     fn unconsumed_offer_timeout_is_local_to_text_operation_and_is_cleaned_up() {
@@ -309,19 +438,26 @@ if [ -f ready ]; then cat offered; else printf 'text/plain\n'; fi
             clipboard.finish_paste().unwrap_err().kind(),
             ErrorKind::Unsupported
         );
-        let pid = clipboard.owner.0.id();
+        let pid = clipboard.owners[0].0.id();
         drop(clipboard);
-        assert!(!Command::new("sh")
-            .args(["-c", &format!("kill -0 {pid} 2>/dev/null")])
-            .status()
-            .unwrap()
-            .success());
+        assert!(
+            !Command::new("sh")
+                .args(["-c", &format!("kill -0 {pid} 2>/dev/null")])
+                .status()
+                .unwrap()
+                .success()
+        );
     }
     #[test]
     fn readiness_probe_never_reads_the_one_shot_payload() {
         let fixture = Fixture::new();
         fixture.allow_ready();
-        let mut clipboard = fixture.start(Duration::from_secs(1)).unwrap();
-        assert!(clipboard.owner.0.try_wait().unwrap().is_none());
+        let mut clipboard = fixture.start(Duration::from_secs(5)).unwrap();
+        assert!(
+            clipboard
+                .owners
+                .iter_mut()
+                .all(|owner| owner.0.try_wait().unwrap().is_none())
+        );
     }
 }

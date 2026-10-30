@@ -92,21 +92,21 @@ pub fn parse_vnc_endpoint(raw: &str, default_port: u16) -> Option<VncEndpoint> {
     {
         endpoint = stripped;
     }
-    if let Some((pass, rest)) = endpoint.rsplit_once('@') {
-        if !pass.is_empty() {
-            password = Some(pass.to_string());
-            endpoint = rest;
-        }
+    if let Some((pass, rest)) = endpoint.rsplit_once('@')
+        && !pass.is_empty()
+    {
+        password = Some(pass.to_string());
+        endpoint = rest;
     }
-    if let Some((host, port_str)) = endpoint.rsplit_once(':') {
-        if !host.is_empty() {
-            let port = port_str.parse().ok()?;
-            return Some(VncEndpoint {
-                host: host.to_string(),
-                port,
-                password,
-            });
-        }
+    if let Some((host, port_str)) = endpoint.rsplit_once(':')
+        && !host.is_empty()
+    {
+        let port = port_str.parse().ok()?;
+        return Some(VncEndpoint {
+            host: host.to_string(),
+            port,
+            password,
+        });
     }
     Some(VncEndpoint {
         host: endpoint.to_string(),

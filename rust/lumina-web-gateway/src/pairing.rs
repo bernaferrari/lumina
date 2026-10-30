@@ -1,7 +1,7 @@
 //! A private owner export binds routing, certificate pin and endpoint credential.
 use base64::{
-    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
     Engine as _,
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
 };
 use serde::Deserialize;
 use std::net::SocketAddr;
@@ -85,16 +85,15 @@ fn validate_pairing_address(address: &str) -> anyhow::Result<()> {
         if socket.port() != 0 && !socket.ip().is_unspecified() {
             return Ok(());
         }
-    } else if let Some((host, port)) = address.rsplit_once(':') {
-        if !host.is_empty()
-            && host.len() <= 253
-            && host
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-'))
-            && port.parse::<u16>().is_ok_and(|port| port != 0)
-        {
-            return Ok(());
-        }
+    } else if let Some((host, port)) = address.rsplit_once(':')
+        && !host.is_empty()
+        && host.len() <= 253
+        && host
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-'))
+        && port.parse::<u16>().is_ok_and(|port| port != 0)
+    {
+        return Ok(());
     }
     anyhow::bail!("Pairing profile needs a reachable host address and port.");
 }
@@ -175,7 +174,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn pairing_file_rejects_public_permissions_symlinks_and_oversize() {
-        use std::os::unix::fs::{symlink, PermissionsExt};
+        use std::os::unix::fs::{PermissionsExt, symlink};
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let directory = std::env::temp_dir().join(format!(
             "lumina-gateway-pairing-{}-{}",

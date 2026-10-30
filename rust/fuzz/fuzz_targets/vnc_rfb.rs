@@ -7,7 +7,7 @@
 use std::io::{Cursor, Read, Write};
 
 use libfuzzer_sys::fuzz_target;
-use lumina_vnc::{parse_vnc_endpoint, VncAuthMode, VncClient, VncConnectOptions, VncEndpoint};
+use lumina_vnc::{VncAuthMode, VncClient, VncConnectOptions, VncEndpoint, parse_vnc_endpoint};
 
 /// Server bytes in; client bytes discarded.
 struct Server(Cursor<Vec<u8>>);

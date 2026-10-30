@@ -9,7 +9,7 @@ use crate::{DecodedFrame, DecodedPixelBuffer};
 mod ffi {
     use std::os::raw::c_int;
 
-    extern "C" {
+    unsafe extern "C" {
         pub fn vt_decode_codec_available(codec: i32) -> c_int;
         pub fn vt_decode_create(codec: i32, width: i32, height: i32) -> *mut std::ffi::c_void;
         pub fn vt_decode_destroy(session: *mut std::ffi::c_void);

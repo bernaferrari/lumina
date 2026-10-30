@@ -7,10 +7,10 @@ mod limits;
 #[cfg(unix)]
 pub use catalog::{ReceivedFileCatalog, ReceivedFileCatalogEntry};
 pub use limits::{
-    host_upload_limits, is_capacity_error, set_host_upload_limits, DiskSpace, FreeSpaceProbe,
-    UploadLimits, DEFAULT_MAX_UPLOAD_FILE_BYTES, DEFAULT_MAX_UPLOAD_SESSION_BYTES,
-    FREE_SPACE_RECHECK_BYTES, FREE_SPACE_RESERVE_PERCENT, MAX_FREE_SPACE_RESERVE_BYTES,
-    MIN_FREE_SPACE_RESERVE_BYTES,
+    DEFAULT_MAX_UPLOAD_FILE_BYTES, DEFAULT_MAX_UPLOAD_SESSION_BYTES, DiskSpace,
+    FREE_SPACE_RECHECK_BYTES, FREE_SPACE_RESERVE_PERCENT, FreeSpaceProbe,
+    MAX_FREE_SPACE_RESERVE_BYTES, MIN_FREE_SPACE_RESERVE_BYTES, UploadLimits, host_upload_limits,
+    is_capacity_error, set_host_upload_limits,
 };
 #[cfg(unix)]
 mod private;
@@ -509,11 +509,11 @@ impl IncomingFileTransfers {
             return Ok(None);
         };
         let counts = (transfer.written_bytes, transfer.total_bytes);
-        if let Err(error) = transfer.destination.remove_owned() {
-            if error.kind() != std::io::ErrorKind::NotFound {
-                self.cleanup_paths.push(transfer);
-                return Err(LuminaError::Io(error));
-            }
+        if let Err(error) = transfer.destination.remove_owned()
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            self.cleanup_paths.push(transfer);
+            return Err(LuminaError::Io(error));
         }
         Ok(Some(counts))
     }
@@ -586,7 +586,7 @@ fn create_exclusive_in(directory: &Path, name: &str) -> std::io::Result<File> {
 /// directory descriptor.
 #[cfg(unix)]
 fn create_exclusive_at(directory: &File, name: &str) -> std::io::Result<File> {
-    use rustix::fs::{openat, Mode, OFlags};
+    use rustix::fs::{Mode, OFlags, openat};
     let file = openat(
         directory,
         name,

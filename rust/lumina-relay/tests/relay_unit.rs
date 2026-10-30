@@ -905,7 +905,7 @@ fn trusted_proxy_cidr_matching() {
 
 #[tokio::test]
 async fn eviction_drops_expired_state() {
-    use lumina_relay::state::{WebRtcRoom, ONLINE_TIMEOUT_SEC, SUPPORT_CODE_TTL_SEC};
+    use lumina_relay::state::{ONLINE_TIMEOUT_SEC, SUPPORT_CODE_TTL_SEC, WebRtcRoom};
     use lumina_relay::util::{evict_state, now_epoch};
 
     let state = test_state();
@@ -1048,9 +1048,11 @@ async fn session_history_requires_auth_and_logs_connects() {
     assert!(!ip_hash.is_empty());
     assert!(!ip_hash.contains('.'), "raw IP must not leak into history");
     assert_eq!(sessions[0]["active"].as_bool(), Some(true));
-    assert!(sessions[0]["durationSec"]
-        .as_f64()
-        .is_some_and(|d| d >= 0.0));
+    assert!(
+        sessions[0]["durationSec"]
+            .as_f64()
+            .is_some_and(|d| d >= 0.0)
+    );
 }
 
 #[tokio::test]
@@ -1103,9 +1105,11 @@ async fn rest_api_devices_session_create_and_status() {
     let body = resp.into_body().collect().await.expect("body").to_bytes();
     let json: Value = serde_json::from_slice(&body).expect("json");
     let devices = json["devices"].as_array().expect("devices");
-    assert!(devices
-        .iter()
-        .any(|d| d["id"].as_str() == Some(device_id.as_str())));
+    assert!(
+        devices
+            .iter()
+            .any(|d| d["id"].as_str() == Some(device_id.as_str()))
+    );
 
     // Wrong bearer token -> 401.
     let req = Request::builder()
@@ -1171,7 +1175,7 @@ async fn rest_api_devices_session_create_and_status() {
 
 #[tokio::test]
 async fn eviction_finalizes_session_history() {
-    use lumina_relay::state::{SessionLogEntry, ONLINE_TIMEOUT_SEC};
+    use lumina_relay::state::{ONLINE_TIMEOUT_SEC, SessionLogEntry};
     use lumina_relay::util::{evict_state, now_epoch};
 
     let state = test_state();
@@ -1277,9 +1281,11 @@ fn totp_generation_and_verification_roundtrip() {
         32,
         "20-byte secret encodes to 32 base32 chars"
     );
-    assert!(secret
-        .bytes()
-        .all(|b| b.is_ascii_uppercase() || (b'2'..=b'7').contains(&b)));
+    assert!(
+        secret
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || (b'2'..=b'7').contains(&b))
+    );
 
     let now = now_epoch() as u64;
     let code = totp_code(&secret, now).expect("code");
@@ -1346,9 +1352,11 @@ async fn connect_device_requires_valid_totp_when_2fa_enabled() {
     let json: Value = serde_json::from_slice(&body).expect("json");
     let secret = json["secret"].as_str().expect("secret").to_string();
     assert!(!secret.is_empty());
-    assert!(json["otpauthUrl"]
-        .as_str()
-        .is_some_and(|u| u.starts_with("otpauth://")));
+    assert!(
+        json["otpauthUrl"]
+            .as_str()
+            .is_some_and(|u| u.starts_with("otpauth://"))
+    );
 
     // The secret is persisted on the device record (presence => enforced).
     assert_eq!(
@@ -1426,13 +1434,15 @@ async fn connect_device_requires_valid_totp_when_2fa_enabled() {
         app.clone().oneshot(req).await.expect("oneshot").status(),
         StatusCode::OK
     );
-    assert!(state
-        .store
-        .get_device(&device_id)
-        .unwrap()
-        .unwrap()
-        .totp_secret
-        .is_none());
+    assert!(
+        state
+            .store
+            .get_device(&device_id)
+            .unwrap()
+            .unwrap()
+            .totp_secret
+            .is_none()
+    );
 
     let req = Request::builder()
         .method("POST")
@@ -1483,13 +1493,15 @@ async fn two_fa_endpoints_require_owner_token() {
         app.clone().oneshot(req).await.expect("oneshot").status(),
         StatusCode::UNAUTHORIZED
     );
-    assert!(state
-        .store
-        .get_device(&device_id)
-        .unwrap()
-        .unwrap()
-        .totp_secret
-        .is_none());
+    assert!(
+        state
+            .store
+            .get_device(&device_id)
+            .unwrap()
+            .unwrap()
+            .totp_secret
+            .is_none()
+    );
 
     // Wrong token on disable -> 401.
     let req = Request::builder()
@@ -1886,11 +1898,13 @@ async fn session_transfer_handoff_accept_and_decline() {
 
     // The original session is still alive; the new session is registered.
     assert!(state.ephemeral.read().sessions.contains_key(&session_id));
-    assert!(state
-        .ephemeral
-        .read()
-        .sessions
-        .contains_key(&new_session_id));
+    assert!(
+        state
+            .ephemeral
+            .read()
+            .sessions
+            .contains_key(&new_session_id)
+    );
 
     // Simulate a relay restart/ephemeral-cache loss. The durable handoff row
     // must retain the replacement session credentials.
@@ -1962,11 +1976,13 @@ async fn session_transfer_handoff_accept_and_decline() {
     assert_eq!(status, StatusCode::OK, "decline failed: {json}");
     assert_eq!(json["status"].as_str(), Some("declined"));
     // The phantom session for the declined transfer was torn down.
-    assert!(!state
-        .ephemeral
-        .read()
-        .sessions
-        .contains_key(&decline_session));
+    assert!(
+        !state
+            .ephemeral
+            .read()
+            .sessions
+            .contains_key(&decline_session)
+    );
 
     // 8. Transfer to a non-existent device is 404.
     let (status, _j) = post_json(
@@ -2034,19 +2050,23 @@ async fn session_close_tears_down_and_promotes_queue() {
     assert_eq!(status, StatusCode::OK, "close failed: {json}");
     assert_eq!(json["status"].as_str(), Some("closed"));
     assert!(!state.ephemeral.read().sessions.contains_key(&session_id));
-    assert!(!state
-        .ephemeral
-        .read()
-        .session_tokens
-        .contains_key(&session_id));
+    assert!(
+        !state
+            .ephemeral
+            .read()
+            .session_tokens
+            .contains_key(&session_id)
+    );
     // Durable ledger stamped as ended.
-    assert!(state
-        .store
-        .get_session(&session_id)
-        .unwrap()
-        .unwrap()
-        .ended_at
-        .is_some());
+    assert!(
+        state
+            .store
+            .get_session(&session_id)
+            .unwrap()
+            .unwrap()
+            .ended_at
+            .is_some()
+    );
     // The host's pending poll no longer lists the closed session (it lists
     // the promoted one instead, which the viewer picks up below).
     let (status, json) = get_json(
@@ -2084,11 +2104,13 @@ async fn session_close_tears_down_and_promotes_queue() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "device close failed: {json}");
-    assert!(!state
-        .ephemeral
-        .read()
-        .sessions
-        .contains_key(&promoted_session));
+    assert!(
+        !state
+            .ephemeral
+            .read()
+            .sessions
+            .contains_key(&promoted_session)
+    );
     let (status, _j) = post_json(
         app.clone(),
         &format!("/v1/sessions/{promoted_session}/close"),
@@ -2177,11 +2199,13 @@ async fn pending_poll_stops_refreshing_unsignaled_ghost_sessions() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert!(state
-        .ephemeral
-        .read()
-        .signaled_sessions
-        .contains("ghost_sess"));
+    assert!(
+        state
+            .ephemeral
+            .read()
+            .signaled_sessions
+            .contains("ghost_sess")
+    );
 
     // …and the same poll now refreshes it.
     let (_status, _j) = get_json(
@@ -2252,10 +2276,13 @@ async fn eviction_reaps_unsignaled_ghost_sessions() {
 
 #[tokio::test]
 async fn webrtc_ice_endpoint_requires_auth_and_mints_turn_credentials() {
+    if isolated_environment(&[
+        ("TURN_SECRET", Some("relay-unit-turn-secret")),
+        ("TURN_URLS", Some("turn:turn.example.test:3478")),
+    ]) {
+        return;
+    }
     use lumina_relay::util::now_epoch;
-
-    std::env::set_var("TURN_SECRET", "relay-unit-turn-secret");
-    std::env::set_var("TURN_URLS", "turn:turn.example.test:3478");
     let state = test_state();
     let app = build_router(state.clone(), false);
     let (device_id, password, device_token) = register_online(app.clone(), "ice-host").await;
@@ -2715,9 +2742,11 @@ async fn new_device_registration_has_its_own_rate_budget() {
         ));
         statuses.push(status_of(&app, request).await);
     }
-    assert!(statuses[..RATE_MAX_REGISTER]
-        .iter()
-        .all(|status| *status == StatusCode::OK));
+    assert!(
+        statuses[..RATE_MAX_REGISTER]
+            .iter()
+            .all(|status| *status == StatusCode::OK)
+    );
     assert_eq!(statuses[RATE_MAX_REGISTER], StatusCode::TOO_MANY_REQUESTS);
 }
 
@@ -2834,3 +2863,9 @@ async fn device_owner_credentials_never_consume_the_failed_token_budget() {
     }
     assert_eq!(last, StatusCode::TOO_MANY_REQUESTS);
 }
+
+#[cfg(test)]
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/support/environment.rs"
+));

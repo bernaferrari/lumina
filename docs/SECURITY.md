@@ -390,6 +390,11 @@ another key.
   platform's local data directory (`$XDG_DATA_HOME` on Linux), or
   `LUMINA_TRUST_KEY_DIR`. The host logs this fallback explicitly.
   `LUMINA_TRUST_KEY_STORE=file` selects the file store on purpose.
+  When no primary or recovery store exists, an unavailable OS revision record
+  also selects a fresh file key. A synced key binding in the private key
+  directory keeps that choice authoritative: an old store cannot restore its
+  grants after the OS keyring recovers. Existing OS-backed stores and legacy
+  migrations still require their revision records to be readable.
 - **Migration.** Plaintext stores and v2 stores are re-sealed on first read. A
   v2 store kept its key in a `.key` file beside the store; that file is removed
   after migration. Once a store has been sealed, a plaintext or v2 file put in its

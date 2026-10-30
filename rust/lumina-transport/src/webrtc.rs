@@ -1,5 +1,5 @@
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -9,13 +9,13 @@ use lumina_core::error::{LuminaError, Result};
 use lumina_crypto::{Decryptor, Encryptor};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
-use tokio::sync::{mpsc, watch, Mutex};
+use tokio::sync::{Mutex, mpsc, watch};
 use webrtc::data_channel::{DataChannel, DataChannelEvent, RTCDataChannelState};
 use webrtc::peer_connection::{
-    register_default_interceptors, MediaEngine, PeerConnection, PeerConnectionBuilder,
-    PeerConnectionEventHandler, RTCConfigurationBuilder, RTCIceCandidateInit, RTCIceServer,
-    RTCPeerConnectionIceEvent, RTCPeerConnectionState, RTCSessionDescription, Registry,
-    StatsSelector,
+    MediaEngine, PeerConnection, PeerConnectionBuilder, PeerConnectionEventHandler,
+    RTCConfigurationBuilder, RTCIceCandidateInit, RTCIceServer, RTCPeerConnectionIceEvent,
+    RTCPeerConnectionState, RTCSessionDescription, Registry, StatsSelector,
+    register_default_interceptors,
 };
 
 const VIDEO_LABEL: &str = "lumina-video";
@@ -962,22 +962,22 @@ async fn collect_remote_ice(
     state_rx: &watch::Receiver<RTCPeerConnectionState>,
 ) -> Result<()> {
     for _ in 0..50 {
-        if let Some(body) = poll_signal(client, config, "ice").await? {
-            if let Some(candidates) = body.get("candidates").and_then(|v| v.as_array()) {
-                for entry in candidates {
-                    if let (Some(candidate), mid, index) = (
-                        entry.get("candidate").and_then(|v| v.as_str()),
-                        entry.get("sdpMid").and_then(|v| v.as_str()),
-                        entry.get("sdpMLineIndex").and_then(|v| v.as_u64()),
-                    ) {
-                        let init = RTCIceCandidateInit {
-                            candidate: candidate.to_string(),
-                            sdp_mid: mid.map(str::to_string),
-                            sdp_mline_index: index.map(|v| v as u16),
-                            ..Default::default()
-                        };
-                        let _ = peer.add_ice_candidate(init).await;
-                    }
+        if let Some(body) = poll_signal(client, config, "ice").await?
+            && let Some(candidates) = body.get("candidates").and_then(|v| v.as_array())
+        {
+            for entry in candidates {
+                if let (Some(candidate), mid, index) = (
+                    entry.get("candidate").and_then(|v| v.as_str()),
+                    entry.get("sdpMid").and_then(|v| v.as_str()),
+                    entry.get("sdpMLineIndex").and_then(|v| v.as_u64()),
+                ) {
+                    let init = RTCIceCandidateInit {
+                        candidate: candidate.to_string(),
+                        sdp_mid: mid.map(str::to_string),
+                        sdp_mline_index: index.map(|v| v as u16),
+                        ..Default::default()
+                    };
+                    let _ = peer.add_ice_candidate(init).await;
                 }
             }
         }

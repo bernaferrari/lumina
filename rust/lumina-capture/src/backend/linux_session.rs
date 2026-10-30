@@ -45,7 +45,7 @@ pub(crate) fn is_hyprland_session() -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{session_from_values, LinuxSession};
+    use super::{LinuxSession, session_from_values};
 
     #[test]
     fn any_nonempty_wayland_socket_blocks_x11_fallback() {

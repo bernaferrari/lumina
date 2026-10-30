@@ -6,7 +6,7 @@
 use libfuzzer_sys::fuzz_target;
 use lumina_core::companion::assets::parse_hashes;
 use lumina_core::companion::{
-    CompanionLeaseCommand, CompanionRequest, CompanionResponse, COMPANION_MAX_REQUEST_BYTES,
+    COMPANION_MAX_REQUEST_BYTES, CompanionLeaseCommand, CompanionRequest, CompanionResponse,
 };
 use lumina_core::control::{ControlMessage, MSG_COMPANION_RESPONSE};
 

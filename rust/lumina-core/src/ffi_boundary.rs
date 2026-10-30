@@ -16,7 +16,7 @@
 //! Everything here is free of FFI and platform code so it runs under Miri.
 
 use std::any::Any;
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
 /// Status every guarded export returns when the Rust side panicked.
@@ -176,8 +176,8 @@ fn decode(handle: u64) -> Option<(usize, u32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     /// Mirrors a native view: using it after destruction is the bug under test.
     struct View {

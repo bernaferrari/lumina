@@ -5,8 +5,8 @@ use std::{
     fs::File,
     os::fd::{AsFd, AsRawFd},
     sync::{
-        atomic::{AtomicBool, Ordering},
         Arc,
+        atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -15,9 +15,8 @@ use image::{DynamicImage, RgbaImage};
 use lumina_core::error::{LuminaError, Result};
 use memmap2::MmapMut;
 use wayland_client::{
-    delegate_noop,
+    Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum, delegate_noop,
     protocol::{wl_buffer, wl_callback, wl_output, wl_registry, wl_shm, wl_shm_pool},
-    Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum,
 };
 use wayland_protocols_wlr::screencopy::v1::client::{
     zwlr_screencopy_frame_v1 as frame, zwlr_screencopy_manager_v1 as manager,
@@ -547,14 +546,16 @@ mod tests {
             (u32::MAX, 1, 4),
             (16384, 16384, 65536),
         ] {
-            assert!(Layout {
-                format: wl_shm::Format::Xrgb8888,
-                width,
-                height,
-                stride
-            }
-            .bytes()
-            .is_err());
+            assert!(
+                Layout {
+                    format: wl_shm::Format::Xrgb8888,
+                    width,
+                    height,
+                    stride
+                }
+                .bytes()
+                .is_err()
+            );
         }
     }
     #[test]

@@ -5,12 +5,12 @@
 //! required. Windows virtual-key values are deliberately mapped to Linux
 //! evdev key codes here instead of relying on the current keyboard layout.
 
-use super::hyprland_pointer::{hyprland_socket, HyprlandPointer};
-use super::wayland_clipboard::{run_wtype, WaylandClipboard};
+use super::hyprland_pointer::{HyprlandPointer, hyprland_socket};
+use super::wayland_clipboard::{WaylandClipboard, run_wtype};
 use super::wayland_pointer::WaylandPointer;
 use evdev::{
-    uinput::VirtualDevice, AbsInfo, AbsoluteAxisCode, AttributeSet, InputEvent, KeyCode,
-    RelativeAxisCode, UinputAbsSetup,
+    AbsInfo, AbsoluteAxisCode, AttributeSet, InputEvent, KeyCode, RelativeAxisCode, UinputAbsSetup,
+    uinput::VirtualDevice,
 };
 use serde_json::Value;
 use std::{
@@ -358,7 +358,7 @@ fn hyprland_has_device(socket: &std::path::Path, name: &str) -> io::Result<bool>
             Err(error)
                 if error.kind() == ErrorKind::WouldBlock || error.kind() == ErrorKind::TimedOut =>
             {
-                break
+                break;
             }
             Err(error) => return Err(error),
         }

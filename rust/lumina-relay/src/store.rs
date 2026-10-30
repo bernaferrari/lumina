@@ -25,16 +25,16 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use base64::Engine as _;
 use chacha20poly1305::{
-    aead::{Aead, Generate, KeyInit},
     ChaCha20Poly1305, Key, Nonce,
+    aead::{Aead, Generate, KeyInit},
 };
 use r2d2::{Pool, PooledConnection};
 use r2d2_sqlite::SqliteConnectionManager;
 use rusqlite::{
-    params, types::Type, Connection, ErrorCode, OptionalExtension, Row, TransactionBehavior,
+    Connection, ErrorCode, OptionalExtension, Row, TransactionBehavior, params, types::Type,
 };
 
-use crate::state::{DeviceRecord, SessionLogEntry, MAX_SESSION_HISTORY};
+use crate::state::{DeviceRecord, MAX_SESSION_HISTORY, SessionLogEntry};
 use crate::util::constant_time_eq;
 
 mod devices;

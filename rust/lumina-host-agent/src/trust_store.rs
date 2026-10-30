@@ -22,7 +22,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{Result, anyhow, bail};
 use base64::Engine;
 use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
@@ -152,14 +152,14 @@ impl DeviceTrustStore {
                 }
                 let mut changed = state.host_certificate_b64.is_empty();
                 state.host_certificate_b64 = identity;
-                if state.devices.is_empty() {
-                    if let Some(credential) = legacy_credential.filter(|value| !value.is_empty()) {
-                        state.devices.insert(
-                            LEGACY_DEVICE_ID.to_owned(),
-                            legacy_device(credential.to_owned()),
-                        );
-                        changed = true;
-                    }
+                if state.devices.is_empty()
+                    && let Some(credential) = legacy_credential.filter(|value| !value.is_empty())
+                {
+                    state.devices.insert(
+                        LEGACY_DEVICE_ID.to_owned(),
+                        legacy_device(credential.to_owned()),
+                    );
+                    changed = true;
                 }
                 if changed {
                     state.revision = state.revision.saturating_add(1);
@@ -175,16 +175,17 @@ impl DeviceTrustStore {
                         legacy_device(credential.to_owned()),
                     );
                 }
-                // A store that was moved aside starts above its anchor, so
-                // pairing again works and the old file stays refused.
+                // A fresh key binding retires moved-aside stores, including
+                // ones whose OS revision is temporarily unavailable.
+                let (revision, key) = prepare_fresh_store(&path)?;
                 let state = TrustState {
                     schema: CURRENT_SCHEMA,
-                    revision: next_fresh_revision(&path)?,
+                    revision,
                     host_certificate_b64: identity,
                     devices,
                 };
                 validate_state(&state)?;
-                write_state_atomic(&path, &state)?;
+                write_state_atomic_with_key(&path, &state, key)?;
                 state
             }
         };
@@ -775,20 +776,16 @@ fn read_state_with_recovery_locked(
                 // must remain errors, including unavailable anchor storage.
                 if let StoreFormat::Sealed(source) = format {
                     let anchor = KeyStores::for_store(path).load_anchor(source, path)?;
-                    if anchor.is_some_and(|revision| state.revision < revision) {
-                        if let Some((pending, pending_format)) = read_json(&recovery_path(path))? {
-                            validate_state(&pending)?;
-                            validate_candidate_identity(
-                                &pending,
-                                expected_identity,
-                                allow_unbound,
-                            )?;
-                            if pending_format == format && Some(pending.revision) == anchor {
-                                enforce_revision_anchor(path, &pending, pending_format)?;
-                                fs::rename(recovery_path(path), path)?;
-                                sync_parent(path)?;
-                                return Ok(Some(pending));
-                            }
+                    if anchor.is_some_and(|revision| state.revision < revision)
+                        && let Some((pending, pending_format)) = read_json(&recovery_path(path))?
+                    {
+                        validate_state(&pending)?;
+                        validate_candidate_identity(&pending, expected_identity, allow_unbound)?;
+                        if pending_format == format && Some(pending.revision) == anchor {
+                            enforce_revision_anchor(path, &pending, pending_format)?;
+                            fs::rename(recovery_path(path), path)?;
+                            sync_parent(path)?;
+                            return Ok(Some(pending));
                         }
                     }
                 }
@@ -966,13 +963,12 @@ fn enforce_revision_anchor(path: &Path, state: &TrustState, format: StoreFormat)
     Ok(())
 }
 
-/// The first revision of a newly created store: above any anchor left by a
-/// store that used to live at `path`.
-fn next_fresh_revision(path: &Path) -> Result<u64> {
+/// Prepare a fresh bound key and a revision above all readable prior anchors.
+fn prepare_fresh_store(path: &Path) -> Result<(u64, WrappingKey)> {
     let primary = primary_path(path);
     let seen = revision_anchors().lock().get(&primary).copied();
-    let stored = KeyStores::for_store(&primary).find_anchor(&primary)?;
-    Ok(seen.max(stored).unwrap_or(0).saturating_add(1))
+    let (key, stored) = KeyStores::for_store(&primary).prepare_fresh_store(&primary)?;
+    Ok((seen.max(stored).unwrap_or(0).saturating_add(1), key))
 }
 
 /// Decode only. Migration and recovery writes occur after validating the
@@ -983,35 +979,48 @@ fn read_json(path: &Path) -> Result<Option<(TrustState, StoreFormat)>> {
     }
     let mut bytes = Vec::new();
     File::open(path)?.read_to_end(&mut bytes)?;
-    if let Some(header) = parse_v3(&bytes) {
-        let header = header?;
-        let ciphertext = base64::engine::general_purpose::STANDARD.decode(header.payload)?;
-        let key = KeyStores::for_store(&primary_path(path)).load(header.source, header.id)?;
-        let plaintext = lumina_crypto::vault::open_with_aad(key.bytes(), header.aad, &ciphertext)
-            .map_err(|_| {
-            anyhow!(
-                "device trust store {} could not be decrypted with its key {} from {} \
+    match parse_v3(&bytes) {
+        Some(header) => {
+            let header = header?;
+            let ciphertext = base64::engine::general_purpose::STANDARD.decode(header.payload)?;
+            let stores = KeyStores::for_store(&primary_path(path));
+            stores.check_store_binding(&primary_path(path), Some((header.source, header.id)))?;
+            let key = stores.load(header.source, header.id)?;
+            let plaintext =
+                lumina_crypto::vault::open_with_aad(key.bytes(), header.aad, &ciphertext).map_err(
+                    |_| {
+                        anyhow!(
+                            "device trust store {} could not be decrypted with its key {} from {} \
                      (wrong key or damaged file). Nothing was changed: restore that key, or \
                      move the file aside and pair your devices again.",
-                path.display(),
-                header.id,
-                header.source.describe()
-            )
-        })?;
-        Ok(serde_json::from_slice(&plaintext)
-            .ok()
-            .map(|state| (state, StoreFormat::Sealed(header.source))))
-    } else if let Some(record) = bytes.strip_prefix(b"lumina-trust:v2:") {
-        let ciphertext = base64::engine::general_purpose::STANDARD.decode(record)?;
-        let key = legacy_trust_key(path)?;
-        let plaintext = lumina_crypto::vault::open(&key, &ciphertext)?;
-        Ok(serde_json::from_slice(&plaintext)
-            .ok()
-            .map(|state| (state, StoreFormat::Legacy)))
-    } else {
-        Ok(serde_json::from_slice(&bytes)
-            .ok()
-            .map(|state| (state, StoreFormat::Legacy)))
+                            path.display(),
+                            header.id,
+                            header.source.describe()
+                        )
+                    },
+                )?;
+            Ok(serde_json::from_slice(&plaintext)
+                .ok()
+                .map(|state| (state, StoreFormat::Sealed(header.source))))
+        }
+        _ => {
+            if let Some(record) = bytes.strip_prefix(b"lumina-trust:v2:") {
+                KeyStores::for_store(&primary_path(path))
+                    .check_store_binding(&primary_path(path), None)?;
+                let ciphertext = base64::engine::general_purpose::STANDARD.decode(record)?;
+                let key = legacy_trust_key(path)?;
+                let plaintext = lumina_crypto::vault::open(&key, &ciphertext)?;
+                Ok(serde_json::from_slice(&plaintext)
+                    .ok()
+                    .map(|state| (state, StoreFormat::Legacy)))
+            } else {
+                KeyStores::for_store(&primary_path(path))
+                    .check_store_binding(&primary_path(path), None)?;
+                Ok(serde_json::from_slice(&bytes)
+                    .ok()
+                    .map(|state| (state, StoreFormat::Legacy)))
+            }
+        }
     }
 }
 
@@ -1019,14 +1028,17 @@ fn read_json(path: &Path) -> Result<Option<(TrustState, StoreFormat)>> {
 /// recovered); create one only for a new or migrating store.
 fn store_key(path: &Path) -> Result<WrappingKey> {
     let stores = KeyStores::for_store(path);
+    if let Some(key) = stores.bound_store_key(path)? {
+        return Ok(key);
+    }
     for candidate in [path.to_owned(), recovery_path(path)] {
         let Ok(bytes) = fs::read(&candidate) else {
             continue;
         };
-        if let Some(Ok(header)) = parse_v3(&bytes) {
-            if let Ok(key) = stores.load(header.source, header.id) {
-                return Ok(key);
-            }
+        if let Some(Ok(header)) = parse_v3(&bytes)
+            && let Ok(key) = stores.load(header.source, header.id)
+        {
+            return Ok(key);
         }
     }
     stores.create()
@@ -1041,12 +1053,15 @@ fn primary_path(path: &Path) -> PathBuf {
 }
 
 fn write_state_atomic(path: &Path, state: &TrustState) -> Result<()> {
+    write_state_atomic_with_key(path, state, store_key(path)?)
+}
+
+fn write_state_atomic_with_key(path: &Path, state: &TrustState, key: WrappingKey) -> Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
         set_private_dir(parent)?;
     }
     let recovery = recovery_path(path);
-    let key = store_key(path)?;
     let header = format!("{V3_PREFIX}{}:{}:", key.source.tag(), key.id);
     let sealed = lumina_crypto::vault::seal_with_aad(
         key.bytes(),

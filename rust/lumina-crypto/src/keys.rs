@@ -17,7 +17,7 @@
 //!   so a monotonic per-channel nonce counter can safely restart at 0 with no
 //!   cross-channel nonce collision.
 
-use ring::hkdf::{KeyType, Prk, Salt, HKDF_SHA256};
+use ring::hkdf::{HKDF_SHA256, KeyType, Prk, Salt};
 use ring::rand::{SecureRandom, SystemRandom};
 use x25519_dalek::{PublicKey, StaticSecret};
 use zeroize::Zeroize;

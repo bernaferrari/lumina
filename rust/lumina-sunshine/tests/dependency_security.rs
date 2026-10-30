@@ -27,7 +27,10 @@ fn network_control_response_is_capped_before_parsing() {
     let server = std::thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
         let mut request = [0u8; 512];
-        stream.read(&mut request).unwrap();
+        assert!(
+            stream.read(&mut request).unwrap() > 0,
+            "expected an HTTP request"
+        );
         stream.write_all(b"HTTP/1.1 200 OK\r\n\r\n").unwrap();
         // Ordinary whitespace is enough to exercise the receive boundary.
         let body = vec![b' '; starfire_core::discovery::MAX_HTTP_RESPONSE_BYTES + 1];

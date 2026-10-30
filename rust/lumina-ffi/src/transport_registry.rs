@@ -7,8 +7,8 @@
 
 use parking_lot::Mutex;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::engine::SessionLease;
 
@@ -308,13 +308,17 @@ mod tests {
             })
             .collect();
 
-        assert!(registry
-            .open(session(99), NativeTransportKind::Quic)
-            .is_none());
+        assert!(
+            registry
+                .open(session(99), NativeTransportKind::Quic)
+                .is_none()
+        );
         sessions[0].invalidate();
-        assert!(registry
-            .open(session(99), NativeTransportKind::Quic)
-            .is_some());
+        assert!(
+            registry
+                .open(session(99), NativeTransportKind::Quic)
+                .is_some()
+        );
         assert!(!registry.accepts(&leases[0]));
     }
 }

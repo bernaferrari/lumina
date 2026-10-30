@@ -1,7 +1,7 @@
 //! At-rest AEAD records: random nonce || ciphertext || authentication tag.
 use chacha20poly1305::{
-    aead::{Aead, Generate, KeyInit, Payload},
     ChaCha20Poly1305, Key, Nonce,
+    aead::{Aead, Generate, KeyInit, Payload},
 };
 use lumina_core::error::{LuminaError, Result};
 use ring::rand::{SecureRandom, SystemRandom};

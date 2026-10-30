@@ -4,8 +4,8 @@
 //! shared control dispatcher, which owns one [`SessionLimits`] and its
 //! [`SessionTimeoutSupervisor`]; the transport only supplies how to close
 //! itself. `--max-session` and `--idle-timeout` therefore apply uniformly.
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 /// Transport-specific way to end one session. Must not block.

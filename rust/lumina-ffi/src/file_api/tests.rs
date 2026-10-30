@@ -1,7 +1,7 @@
 //! Public owned upload and control-pump callers over a real pinned loopback QUIC socket.
 //! This fixture does not establish physical remote filesystem or resumable-transfer support.
 
-use crate::engine::{lock_engine_tests, ENGINE};
+use crate::engine::{ENGINE, lock_engine_tests};
 use crate::session_api::NativeViewerSession;
 use crate::transport_registry::NativeTransportKind;
 use crate::types::{
@@ -14,7 +14,7 @@ use lumina_core::file_transfer::{
 use lumina_core::viewer_lifecycle::ConnectionPhase;
 use lumina_transport::quic::{QuicClient, QuicConfig, QuicServer};
 use std::path::PathBuf;
-use std::sync::{mpsc, Arc};
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 const DEADLINE: Duration = Duration::from_secs(2);
@@ -195,9 +195,8 @@ impl UploadPeer {
                         }
                         reply = reply_rx.recv() => {
                             let Some(reply) = reply else { break };
-                            if let Some(send) = send.as_mut() {
-                                if send.send_message(&reply).await.is_err() { break }
-                            }
+                            if let Some(send) = send.as_mut()
+                                && send.send_message(&reply).await.is_err() { break }
                         }
                         request = close_control_rx.recv() => {
                             if request.is_none() { break; }
@@ -1177,7 +1176,7 @@ fn finish_credit_upload(
 
 #[test]
 fn owned_upload_waits_for_receiver_acceptance_before_file_data() {
-    use lumina_core::control::{FileTransferState as State, FILE_CHUNK_SIZE};
+    use lumina_core::control::{FILE_CHUNK_SIZE, FileTransferState as State};
     let _serial = lock_engine_tests();
     let peer = UploadPeer::new();
     let bytes: Vec<u8> = (0..FILE_CHUNK_SIZE * 8 + 13)
@@ -1229,7 +1228,7 @@ fn owned_upload_waits_for_receiver_acceptance_before_file_data() {
 
 #[test]
 fn owned_upload_bounds_unacknowledged_data_and_allows_control_then_cancel() {
-    use lumina_core::control::{FileTransferState as State, FILE_CHUNK_SIZE};
+    use lumina_core::control::{FILE_CHUNK_SIZE, FileTransferState as State};
     let _serial = lock_engine_tests();
     let peer = UploadPeer::new();
     let bytes = vec![0x63; FILE_CHUNK_SIZE * 8 + 13];
@@ -1397,7 +1396,7 @@ fn reject_upload_ack_batch(
 #[test]
 fn owned_upload_rejects_invalid_and_replayed_receiver_credit_then_commits() {
     use lumina_core::control::{
-        FileTransferResponse as Response, FileTransferState as State, FILE_CHUNK_SIZE,
+        FILE_CHUNK_SIZE, FileTransferResponse as Response, FileTransferState as State,
     };
     let _serial = lock_engine_tests();
     let peer = UploadPeer::new();
@@ -1514,7 +1513,7 @@ fn owned_upload_credit_inactivity_times_out_and_releases_two_sources() {
     use crate::types::{
         LuminaFileTransferFailure as Failure, LuminaFileTransferState as NativeState,
     };
-    use lumina_core::control::{FileTransferState as State, FILE_CHUNK_SIZE};
+    use lumina_core::control::{FILE_CHUNK_SIZE, FileTransferState as State};
     let _serial = lock_engine_tests();
     let peer = UploadPeer::new();
     let bytes = vec![0x37; FILE_CHUNK_SIZE * 2 + 1];
@@ -1829,7 +1828,7 @@ fn owned_upload_destination_refusal_publishes_failed_without_payload_or_receipt(
 fn owned_upload_permission_refusal_removes_only_its_partial_and_keeps_other_upload_live() {
     use crate::types::{LuminaFileTransferFailure as Failure, LuminaFileTransferState as State};
     use lumina_core::control::{
-        FileTransferFailure as WireFailure, FileTransferState as WireState, FILE_CHUNK_SIZE,
+        FILE_CHUNK_SIZE, FileTransferFailure as WireFailure, FileTransferState as WireState,
     };
     let _serial = lock_engine_tests();
     with_owned_upload_denial_peer(|peer| {

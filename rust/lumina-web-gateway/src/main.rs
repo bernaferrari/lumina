@@ -1,18 +1,18 @@
 mod access;
 mod pairing;
 use access::{
-    constant_time_eq, resolve_access_token, viewer_launch_url, AuthBackoff, HandshakePolicy,
-    TokenInputs, TokenSource, ACCESS_TOKEN_ENV,
+    ACCESS_TOKEN_ENV, AuthBackoff, HandshakePolicy, TokenInputs, TokenSource, constant_time_eq,
+    resolve_access_token, viewer_launch_url,
 };
 use pairing::read_pairing_profile;
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use base64::{engine::general_purpose::STANDARD, Engine as _};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use clap::Parser;
 use futures_util::{SinkExt, StreamExt};
 use lumina_core::control::{
@@ -20,19 +20,19 @@ use lumina_core::control::{
     MSG_COLLAB_CURSOR, MSG_COLLAB_PARTICIPANT, MSG_DISPLAY_LIST, MSG_FILE_ACK, MSG_FILE_CHUNK,
     MSG_FILE_START,
 };
-use lumina_crypto::{decrypt_video_packet, Decryptor, LABEL_VIDEO_S2C};
-use lumina_encode::{pcm_i16_to_le_bytes, AudioDecoder};
+use lumina_crypto::{Decryptor, LABEL_VIDEO_S2C, decrypt_video_packet};
+use lumina_encode::{AudioDecoder, pcm_i16_to_le_bytes};
 use lumina_transport::latest::accept_encoded_frame;
 use lumina_transport::quic::{QuicClient, QuicConfig};
 use parking_lot::Mutex as ParkingMutex;
 use serde::{Deserialize, Serialize};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{mpsc, Mutex};
+use tokio::sync::{Mutex, mpsc};
 use tokio_tungstenite::accept_hdr_async_with_config;
+use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::protocol::{CloseFrame, WebSocketConfig};
-use tokio_tungstenite::tungstenite::Message;
 use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
 
@@ -648,8 +648,8 @@ async fn send_json<T: Serialize>(
 #[cfg(test)]
 mod tests {
     use super::{
-        browser_websocket_config, file_ack_payload, handshake_decision, upgrade_browser, Args,
-        HandshakePolicy, Request, Response, MAX_BROWSER_MESSAGE_BYTES,
+        Args, HandshakePolicy, MAX_BROWSER_MESSAGE_BYTES, Request, Response,
+        browser_websocket_config, file_ack_payload, handshake_decision, upgrade_browser,
     };
     use clap::Parser;
     use lumina_core::control::{
@@ -730,14 +730,16 @@ mod tests {
             parsed.is_ok(),
             "The packaged gateway must accept the actual private pairing export"
         );
-        assert!(Args::try_parse_from([
-            "lumina-web-gateway",
-            "--pairing-file",
-            "private",
-            "--device-password",
-            "routing-secret"
-        ])
-        .is_err());
+        assert!(
+            Args::try_parse_from([
+                "lumina-web-gateway",
+                "--pairing-file",
+                "private",
+                "--device-password",
+                "routing-secret"
+            ])
+            .is_err()
+        );
         assert!(Args::try_parse_from(["lumina-web-gateway"]).is_err());
     }
 

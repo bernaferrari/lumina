@@ -11,11 +11,11 @@
 use anyhow::anyhow;
 use lumina_core::protocol::VideoPacket;
 use lumina_crypto::{
-    encrypt_video_packet, moq_salt_prefix, random_session_salt, salted_password_video_key,
-    Encryptor,
+    Encryptor, encrypt_video_packet, moq_salt_prefix, random_session_salt,
+    salted_password_video_key,
 };
 use lumina_encode::video::EncodedVideoFrame;
-use lumina_moq::{spawn_moq_publisher, KeyframeRequester, DEFAULT_NAMESPACE, DEFAULT_RELAY_PORT};
+use lumina_moq::{DEFAULT_NAMESPACE, DEFAULT_RELAY_PORT, KeyframeRequester, spawn_moq_publisher};
 use lumina_transport::latest::accept_encoded_frame;
 use std::path::Path;
 use tokio::sync::broadcast;
@@ -134,17 +134,17 @@ pub fn spawn_if_enabled(
                             encrypted: false,
                             payload: encoded.data,
                         };
-                        if let Some(moq) = encryptor.as_mut() {
-                            if let Err(error) = encrypt_video_packet(
+                        if let Some(moq) = encryptor.as_mut()
+                            && let Err(error) = encrypt_video_packet(
                                 &mut moq.encryptor,
                                 &mut packet,
                                 &moq_salt_prefix(&moq.salt),
-                            ) {
-                                tracing::warn!("MOQ video authentication failed: {error}");
-                                needs_keyframe = true;
-                                bridge_keyframe();
-                                continue;
-                            }
+                            )
+                        {
+                            tracing::warn!("MOQ video authentication failed: {error}");
+                            needs_keyframe = true;
+                            bridge_keyframe();
+                            continue;
                         }
                         let _ = video_tx.send(packet);
                     }

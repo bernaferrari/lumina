@@ -1,5 +1,5 @@
 //! One per-user Linux sharing service, controlled identically by desktop and CLI.
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -277,7 +277,12 @@ fn install(base: &Path, config: &Config) -> Result<()> {
     // WorkingDirectory is a path directive, not an ExecStart argument. systemd
     // treats surrounding quotes as part of the path and rejects it as relative.
     let working_directory = base.to_string_lossy().replace('%', "%%");
-    fs::write(unit_dir.join(UNIT), format!("[Unit]\nDescription=Lumina desktop sharing\nAfter=graphical-session.target\nPartOf=graphical-session.target\nStartLimitIntervalSec=0\n\n[Service]\nExecStart={command}\nRestart=on-failure\nRestartSec=5\nWorkingDirectory={working_directory}\n\n[Install]\nWantedBy=graphical-session.target\n"))?;
+    fs::write(
+        unit_dir.join(UNIT),
+        format!(
+            "[Unit]\nDescription=Lumina desktop sharing\nAfter=graphical-session.target\nPartOf=graphical-session.target\nStartLimitIntervalSec=0\n\n[Service]\nExecStart={command}\nRestart=on-failure\nRestartSec=5\nWorkingDirectory={working_directory}\n\n[Install]\nWantedBy=graphical-session.target\n"
+        ),
+    )?;
     systemctl(&["daemon-reload"])
 }
 
@@ -341,7 +346,9 @@ fn validate_host_arguments(arguments: &[String]) -> Result<()> {
         || parsed.sharing_state.is_some()
         || parsed.no_nearby
     {
-        bail!("Use managed sharing credentials and the nearby command; secret, companion, and internal options are not accepted here.");
+        bail!(
+            "Use managed sharing credentials and the nearby command; secret, companion, and internal options are not accepted here."
+        );
     }
     Ok(())
 }
@@ -359,7 +366,9 @@ pub fn dispatch() -> Result<bool> {
         std::iter::once("lumina-host-agent share".to_owned()).chain(arguments.into_iter().skip(2)),
     );
     if !cfg!(target_os = "linux") {
-        bail!("Background sharing services are supported on Linux. Use the desktop app on this platform.");
+        bail!(
+            "Background sharing services are supported on Linux. Use the desktop app on this platform."
+        );
     }
     let base = base()?;
     // Serialize service mutations with updates. Read-only status stays available
@@ -466,7 +475,9 @@ pub fn dispatch() -> Result<bool> {
             systemctl(&["enable", UNIT])?;
             systemctl(&["start", UNIT])?;
             if !active() {
-                bail!("Sharing did not start. Run journalctl --user -u lumina-sharing.service -n 50 --no-pager for details.");
+                bail!(
+                    "Sharing did not start. Run journalctl --user -u lumina-sharing.service -n 50 --no-pager for details."
+                );
             }
         }
         Action::Pair {
@@ -494,7 +505,9 @@ pub fn dispatch() -> Result<bool> {
             .iter()
             .all(|path| base.join(path).is_file())
             {
-                bail!("Start sharing and wait for its identity to be ready before creating a pairing file.");
+                bail!(
+                    "Start sharing and wait for its identity to be ready before creating a pairing file."
+                );
             }
             expire_unscanned_codes(&base);
             let device_id = format!(
@@ -515,7 +528,9 @@ pub fn dispatch() -> Result<bool> {
                 .output()?;
             if !status.status.success() {
                 std::io::Write::write_all(&mut std::io::stderr(), &status.stderr)?;
-                bail!("Couldn't create a pairing link. Is sharing running? Check with: lumina-host-agent share status");
+                bail!(
+                    "Couldn't create a pairing link. Is sharing running? Check with: lumina-host-agent share status"
+                );
             }
             super::device_activity::code_made(&base.join("identity/device-trust.json"), &device_id);
             if printed {
@@ -581,7 +596,9 @@ pub fn dispatch() -> Result<bool> {
                 .args(["--revoke-device", &device])
                 .output()?;
             if !status.status.success() {
-                bail!("No paired device has the id {device}. See them with: lumina-host-agent share devices");
+                bail!(
+                    "No paired device has the id {device}. See them with: lumina-host-agent share devices"
+                );
             }
             println!("Forgot {device}. It can no longer connect.");
         }
@@ -801,7 +818,7 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn private_config_permissions_and_symlinks() {
-        use std::os::unix::fs::{symlink, PermissionsExt};
+        use std::os::unix::fs::{PermissionsExt, symlink};
         let dir = std::env::temp_dir().join(format!("lumina-sharing-test-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("config.json");
@@ -843,15 +860,17 @@ mod tests {
         assert!(validate_arguments(&["--ask-to-connect".into()]).is_ok());
         assert!(validate_arguments(&["--allow-theme".into()]).is_ok());
         assert!(validate_arguments(&["--allow-system".into()]).is_ok());
-        assert!(validate_arguments(&[
-            "--fps".into(),
-            "30".into(),
-            "--audio".into(),
-            "--allow-app-launch".into(),
-            "--allow-theme".into(),
-            "--allow-system".into(),
-        ])
-        .is_ok());
+        assert!(
+            validate_arguments(&[
+                "--fps".into(),
+                "30".into(),
+                "--audio".into(),
+                "--allow-app-launch".into(),
+                "--allow-theme".into(),
+                "--allow-system".into(),
+            ])
+            .is_ok()
+        );
         // Unknown options stay rejected.
         assert!(validate_arguments(&["--watch-only".into()]).is_err());
     }
