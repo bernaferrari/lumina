@@ -1,6 +1,6 @@
 # Lumina · Play listing
 
-Built with [Screenshot Studio](studio/). Read `~/Documents/screenshot-studio/PLAYBOOK.md` first.
+Built with [Screenshot Studio](https://github.com/bernaferrari/screenshot-studio).
 
 | Change | File |
 | --- | --- |
@@ -11,7 +11,7 @@ Built with [Screenshot Studio](studio/). Read `~/Documents/screenshot-studio/PLA
 | Scene tour and host desktop | `capture-emulator.py`, `host/` (build and runs: `studio.json` → `capture`) |
 
 ```sh
-LUMINA_HOST=user@omarchy LUMINA_ADDRESS=100.64.0.7:4435 node store-listing/studio/recapture.cjs   # build, capture, export
-node store-listing/studio/server.cjs 8790        # editor
-node store-listing/studio/export.cjs --locale en-US
+LUMINA_HOST=user@omarchy LUMINA_ADDRESS=100.64.0.7:4435 npx screenshot-studio recapture   # build, capture, export
+npx screenshot-studio studio --open              # editor
+npx screenshot-studio export --locale en-US
 ```

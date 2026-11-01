@@ -4,11 +4,11 @@ Needs adb, Python 3 and SSH access to the Omarchy computer (the one running the 
 Install the capture build first. It is the real app with its own application ID; on first start it
 saves two fictional computers beside the real one:
 
-    LUMINA_HOST=user@omarchy.example LUMINA_ADDRESS=100.64.0.7:4435 node store-listing/studio/recapture.cjs
+    LUMINA_HOST=user@omarchy.example LUMINA_ADDRESS=100.64.0.7:4435 npx screenshot-studio recapture
 
 builds and installs it, runs this tour for every device size and exports. Run alone:
 
-    python3 store-listing/capture-emulator.py --host user@omarchy.example --address 100.64.0.7:4435 --fresh --forget
+    npx screenshot-studio tour --host user@omarchy.example --address 100.64.0.7:4435 --fresh --forget
 
 The script copies store-listing/host/ to ~/lumina-shots on the computer and runs arrange.sh there
 (a fictional Python project, its tests, a local web page and notes on workspaces 1-3), pairs the
@@ -23,13 +23,11 @@ before capturing, and look at every image for personal data before keeping it. T
 import re
 import shlex
 import subprocess
-import sys
 import time
 from pathlib import Path
 
 listing = Path(__file__).resolve().parent
-sys.path.insert(0, str(listing / 'studio'))
-from capture import Device, parser  # noqa: E402
+from capture import Device, parser  # the studio's, on PYTHONPATH when recapture or tour runs this
 
 parser = parser(__doc__)
 parser.add_argument('--host', required=True, help='SSH destination of the Omarchy computer, e.g. user@omarchy.local')

@@ -78,23 +78,22 @@ needs a running relay and is not part of CI. The full test matrix is in
 
 ## Store screenshots and icon
 
-Screenshot Studio lives in `store-listing/studio/`. It is synced from `~/Documents/screenshot-studio`,
-so never edit it here. The listing's files are described in [store-listing/README.md](../store-listing/README.md).
+The store art is made with [Screenshot Studio](https://github.com/bernaferrari/screenshot-studio) (`npx screenshot-studio`).
+The listing's files are described in [store-listing/README.md](../store-listing/README.md).
 
 - The `storeCapture` build type (`app/android/src/storeCapture`, package `com.lumina.app.storecapture`)
   is the real app. On first start it seeds two fictional saved computers. It connects to a real
   Omarchy computer, where `store-listing/host/` lays out a fictional project, notes and web page.
   `theme.sh` switches to a light theme for two shots and always switches back.
-- `LUMINA_HOST=<user@omarchy-host> LUMINA_ADDRESS=<ip:port> node store-listing/studio/recapture.cjs` runs
+- `LUMINA_HOST=<user@omarchy-host> LUMINA_ADDRESS=<ip:port> npx screenshot-studio recapture` runs
   `assembleStoreCapture`, installs the APK and captures every size on the capture emulator. That
   emulator is `CAPTURE_SERIAL` (default `emulator-5578`) and never a personal phone. The script then
   exports. Pass a locale (`en-US`) or `--profile phone`, `--no-build` or `--no-capture` to narrow
   the run. The scene tour is `store-listing/capture-emulator.py`.
-- Export only: `PLAYWRIGHT_MODULE=/path/to/node_modules/playwright node store-listing/studio/export.cjs --locale en-US`.
-  Live editor: `node store-listing/studio/server.cjs`.
+- Export only: `npx screenshot-studio export --locale en-US`. Live editor: `npx screenshot-studio studio --open`.
 - Icon: the layers are in `store-listing/brand/*.svg` and the targets (Android, web, extension,
   website) are in `brand/icon.json`. Regenerate them all with
-  `PLAYWRIGHT_MODULE=… node store-listing/studio/icon.cjs`.
+  `npx screenshot-studio icons`.
 
 Before capturing, dismiss the computer's notifications. Check every image for personal data before you keep it.
 
