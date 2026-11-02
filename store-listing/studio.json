@@ -17,12 +17,7 @@
     ],
     "runs": [
       {
-        "args": [
-          "--host",
-          "${LUMINA_HOST}",
-          "--address",
-          "${LUMINA_ADDRESS}"
-        ]
+        "options": {"host": "${LUMINA_HOST}", "address": "${LUMINA_ADDRESS}"}
       }
     ]
   },

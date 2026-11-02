@@ -89,7 +89,7 @@ The listing's files are described in [store-listing/README.md](../store-listing/
   `assembleStoreCapture`, installs the APK and captures every size on the capture emulator. That
   emulator is `CAPTURE_SERIAL` (default `emulator-5578`) and never a personal phone. The script then
   exports. Pass a locale (`en-US`) or `--profile phone`, `--no-build` or `--no-capture` to narrow
-  the run. The scene tour is `store-listing/capture-emulator.py`.
+  the run. The scene tour is `store-listing/capture.tour.mjs`.
 - Export only: `npx screenshot-studio export --locale en-US`. Live editor: `npx screenshot-studio studio --open`.
 - Icon: the layers are in `store-listing/brand/*.svg` and the targets (Android, web, extension,
   website) are in `brand/icon.json`. Regenerate them all with

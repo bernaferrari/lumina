@@ -81,7 +81,7 @@ android {
                     else -> null
                 }
         }
-        // Store screenshots (store-listing/capture-emulator.py): the real app with sample saved
+        // Store screenshots (store-listing/capture.tour.mjs): the real app with sample saved
         // computers seeded on first start (src/storeCapture). Its own application ID; never released.
         create("storeCapture") {
             initWith(getByName("debug"))
