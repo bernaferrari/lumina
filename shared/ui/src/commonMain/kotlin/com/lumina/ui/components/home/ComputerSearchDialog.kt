@@ -66,6 +66,7 @@ internal fun RemoteHost.computerSearchDetail(platformLabel: String): String {
     val service = when (capabilities.transport) {
         TransportType.VNC -> "VNC"
         TransportType.RDP -> "RDP"
+        TransportType.GLIFF -> "Gliff"
         // Lumina is the default; only other protocols are worth naming.
         else -> null
     }

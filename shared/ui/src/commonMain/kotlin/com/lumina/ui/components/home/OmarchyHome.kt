@@ -9,6 +9,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -177,6 +178,7 @@ internal fun typeToSearchCharacter(event: KeyEvent): String? {
  * One home on every size: a heading with the two things you do here (find, add),
  * then one list of computers. Tapping a computer connects; everything else is in its options.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun OmarchyHome(
     hosts: List<RemoteHost>,
@@ -206,94 +208,98 @@ internal fun OmarchyHome(
     /** Two-pane Home: a row click shows that computer's details instead of connecting. */
     onSelect: ((RemoteHost) -> Unit)? = null,
     selectedHostId: String? = null,
+    onRefresh: () -> Unit = {},
 ) {
     val isEmpty = hosts.isEmpty() && otherComputerCount == 0
     val gutter = if (desktopLayout) 40.dp else 16.dp
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(
-            start = gutter,
-            end = gutter,
-            top = if (desktopLayout) 48.dp else 20.dp,
-            // A floating Add sits over the list's end; leave room so the last row clears it.
-            bottom = when {
-                desktopLayout -> 40.dp
-                addPlacement == HomeAddPlacement.Floating -> 104.dp
-                else -> 32.dp
-            },
-        ),
-        verticalArrangement = if (isEmpty) Arrangement.Center else Arrangement.Top,
-        horizontalAlignment = if (isEmpty) Alignment.CenterHorizontally else Alignment.Start,
-    ) {
-        // Nothing at all while saved computers load (a moment at launch): "No computers yet"
-        // flashing before the list would be false.
-        if (isEmpty && loading) return@LazyColumn
-        if (isEmpty) {
-            // While the first scan runs, say so: "No computers yet" would be wrong a second later.
-            item(key = "empty") {
-                androidx.compose.animation.Crossfade(discovering, label = "empty-home") { looking ->
-                    if (looking) LookingHome(onAdd) else EmptyHome(onAdd = onAdd, onEnterId = onEnterId)
-                }
-            }
-            return@LazyColumn
-        }
-        item(key = "heading") {
-            Row(
-                Modifier.fillMaxWidth().padding(bottom = if (desktopLayout) 20.dp else 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    stringResource(Res.string.ux_computers),
-                    style = MaterialTheme.typography.headlineLarge.copy(
-                        fontSize = if (desktopLayout) 32.sp else 26.sp,
-                        lineHeight = if (desktopLayout) 38.sp else 32.sp,
-                        fontWeight = FontWeight.Medium,
-                        letterSpacing = if (desktopLayout) (-0.9).sp else (-0.6).sp,
-                    ),
-                    color = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier.weight(1f),
-                )
-                if (onSearch != null) {
-                    // 48dp and a 20dp glyph, like the bar's Share and Settings above it.
-                    IconButton(onClick = onSearch, modifier = Modifier.size(48.dp)) {
-                        Icon(
-                            OmarchyHomeIcons.Search,
-                            contentDescription = stringResource(Res.string.home_search_computers),
-                            modifier = Modifier.size(20.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+    PullToRefreshBox(isRefreshing = discovering, onRefresh = onRefresh, modifier = modifier.fillMaxSize()) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = gutter,
+                end = gutter,
+                top = if (desktopLayout) 48.dp else 20.dp,
+                // A floating Add sits over the list's end; leave room so the last row clears it.
+                bottom = when {
+                    desktopLayout -> 40.dp
+                    addPlacement == HomeAddPlacement.Floating -> 104.dp
+                    else -> 32.dp
+                },
+            ),
+            verticalArrangement = if (isEmpty) Arrangement.Center else Arrangement.Top,
+            horizontalAlignment = if (isEmpty) Alignment.CenterHorizontally else Alignment.Start,
+        ) {
+            // Nothing at all while saved computers load (a moment at launch): "No computers yet"
+            // flashing before the list would be false.
+            if (isEmpty && loading) return@LazyColumn
+            if (isEmpty) {
+                // While the first scan runs, say so: "No computers yet" would be wrong a second later.
+                item(key = "empty") {
+                    androidx.compose.animation.Crossfade(discovering, label = "empty-home") { looking ->
+                        if (looking) LookingHome(onAdd) else EmptyHome(onAdd = onAdd, onEnterId = onEnterId)
                     }
-                    Spacer(Modifier.width(6.dp))
                 }
-                if (addPlacement == HomeAddPlacement.Heading) {
-                    AddComputerButton(onAdd, label = stringResource(if (desktopLayout) Res.string.ux_add_computer else Res.string.ux_add))
+                return@LazyColumn
+            }
+            item(key = "heading") {
+                Row(
+                    Modifier.fillMaxWidth().padding(bottom = if (desktopLayout) 20.dp else 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        stringResource(Res.string.ux_computers),
+                        style = MaterialTheme.typography.headlineLarge.copy(
+                            fontSize = if (desktopLayout) 32.sp else 26.sp,
+                            lineHeight = if (desktopLayout) 38.sp else 32.sp,
+                            fontWeight = FontWeight.Medium,
+                            letterSpacing = if (desktopLayout) (-0.9).sp else (-0.6).sp,
+                        ),
+                        color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (onSearch != null) {
+                        // 48dp and a 20dp glyph, like the bar's Share and Settings above it.
+                        IconButton(onClick = onSearch, modifier = Modifier.size(48.dp)) {
+                            Icon(
+                                OmarchyHomeIcons.Search,
+                                contentDescription = stringResource(Res.string.home_search_computers),
+                                modifier = Modifier.size(20.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    if (addPlacement == HomeAddPlacement.Heading) {
+                        AddComputerButton(onAdd, label = stringResource(if (desktopLayout) Res.string.ux_add_computer else Res.string.ux_add))
+                    }
                 }
             }
+            // One computer group; every row is its own keyed item inside it (see
+            // [computerGroupRow]) so data changes reuse rows instead of rebuilding the group.
+            items(count = hosts.size, key = { hosts[it].id }) { index ->
+                val host = hosts[index]
+                LuminaHostRow(
+                    host = host,
+                    status = reachability[host.id],
+                    desktopLayout = desktopLayout,
+                    onConnect = { onSelect?.invoke(host) ?: onConnect(host) },
+                    selected = onSelect != null && host.id == selectedHostId,
+                    onRename = { onRename(host) },
+                    onRemove = { onRemove(host) },
+                    onOpenCompanion = onOpenCompanion?.takeUnless { host.capabilities.transport == com.lumina.domain.model.TransportType.GLIFF }
+                        ?.let { open -> { open(host) } },
+                    transport = transportOverrides[host.id] ?: defaultTransport,
+                    onSetTransport = onSetTransport
+                        ?.takeUnless { isVncHostId(host.id) || isRdpHostId(host.id) || host.capabilities.transport == com.lumina.domain.model.TransportType.GLIFF }
+                        ?.let { set -> { preference: TransportPreference -> set(host, preference) } },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .computerGroupRow(computerGroupRowPosition(index, hosts.size + otherComputerCount)),
+                )
+            }
+            otherComputers(hosts.size, hosts.size + otherComputerCount)
+            footer()
         }
-        // One computer group; every row is its own keyed item inside it (see
-        // [computerGroupRow]) so data changes reuse rows instead of rebuilding the group.
-        items(count = hosts.size, key = { hosts[it].id }) { index ->
-            val host = hosts[index]
-            LuminaHostRow(
-                host = host,
-                status = reachability[host.id],
-                desktopLayout = desktopLayout,
-                onConnect = { onSelect?.invoke(host) ?: onConnect(host) },
-                selected = onSelect != null && host.id == selectedHostId,
-                onRename = { onRename(host) },
-                onRemove = { onRemove(host) },
-                onOpenCompanion = onOpenCompanion?.let { open -> { open(host) } },
-                transport = transportOverrides[host.id] ?: defaultTransport,
-                onSetTransport = onSetTransport
-                    ?.takeUnless { isVncHostId(host.id) || isRdpHostId(host.id) }
-                    ?.let { set -> { preference: TransportPreference -> set(host, preference) } },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .computerGroupRow(computerGroupRowPosition(index, hosts.size + otherComputerCount)),
-            )
-        }
-        otherComputers(hosts.size, hosts.size + otherComputerCount)
-        footer()
     }
 }
 
@@ -328,7 +334,11 @@ private fun LuminaHostRow(
         } else {
             stringResource(Res.string.home_value_pair, friendlyPlatformLabel(host).asString(), where)
         },
-        badge = if (sunshine) l10nSunshine else null,
+        badge = when {
+            sunshine -> l10nSunshine
+            host.capabilities.transport == com.lumina.domain.model.TransportType.GLIFF -> stringResource(Res.string.add_gliff)
+            else -> null
+        },
         tone = if (available) ComputerRowTone.Ready else ComputerRowTone.Quiet,
         desktopLayout = desktopLayout,
         modifier = modifier,

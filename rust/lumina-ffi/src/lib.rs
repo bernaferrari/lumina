@@ -11,6 +11,7 @@ mod errors;
 mod file_api;
 mod file_tasks;
 mod frame_c;
+mod gliff;
 mod host;
 mod host_packets;
 mod moq_transport;

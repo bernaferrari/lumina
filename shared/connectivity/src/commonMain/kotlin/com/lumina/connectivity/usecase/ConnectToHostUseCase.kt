@@ -49,6 +49,27 @@ class ConnectToHostUseCase(
             "Invitation expired. Ask the owner for a new invitation."
         }
         val config = configRepository.getConfig()
+        if (profile.preferredTransport == TransportType.GLIFF) {
+            val gliff = requireNotNull(profile.gliff) { "Missing Gliff connection details" }
+            require(gliff.host.isNotBlank() && gliff.username.isNotBlank() && gliff.port in 1..65535) {
+                "Invalid Gliff connection details"
+            }
+            val password = credentialVault?.sshPassword(profile.id)
+                ?.takeIf { it.isNotBlank() }
+                ?: error("Enter the computer password again")
+            val caps = Capability(
+                transport = TransportType.GLIFF,
+                videoCodec = com.lumina.domain.model.VideoCodec.H264,
+                bidirectionalAudio = false, bidirectionalVideo = false,
+                fileTransfer = false, clipboardFiles = false, collaboration = false,
+                recording = false, printing = false, e2ee = false,
+            )
+            return NegotiatedSession(
+                sessionId = generateSessionId(), role = SessionRole.VIEWER,
+                hostCapabilities = caps, clientCapabilities = caps, agreed = caps,
+                hostAddress = gliff.host, gliff = gliff, gliffPassword = password,
+            )
+        }
         val endpointCredential = deviceTrustRepository?.credentialForHost(profile.hostId)
         val pairingCredential = endpointCredential ?: credentialVault?.password(profile.hostId)
         TrustedHostPolicy.verifyOrThrow(profile.hostId, config.security.trustedHosts)

@@ -456,6 +456,7 @@ fun HomeScreen(
                             OmarchyHome(
                                 onEnterId = { openAddComputer(address = true) },
                                 discovering = state.isDiscovering,
+                                onRefresh = { viewModel.discoverHosts() },
                                 loading = !state.hostsLoaded || !state.machinesLoaded,
                                 // The user's own order (hosts, then saved hosts by last seen):
                                 // availability flaps change a row's status, never its position.
@@ -581,7 +582,8 @@ fun HomeScreen(
                                         .take(4),
                                     transport = state.transportOverrides[selected.id] ?: state.settings.transportPreference,
                                     onConnect = { connectFromHome(selected) },
-                                    onOpenCompanion = { connectFromHome(selected, companionMode = true) },
+                                    onOpenCompanion = if (selected.capabilities.transport == com.lumina.domain.model.TransportType.GLIFF) null
+                                        else ({ connectFromHome(selected, companionMode = true) }),
                                     onSelect = { host -> selectedHostId = host.id },
                                     modifier = Modifier.weight(1f).widthIn(max = 600.dp),
                                 )

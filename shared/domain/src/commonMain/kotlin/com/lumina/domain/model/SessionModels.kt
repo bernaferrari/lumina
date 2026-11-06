@@ -12,6 +12,7 @@ enum class TransportType {
     MOQ,
     VNC,
     RDP,
+    GLIFF,
     RELAY,
 }
 
@@ -102,6 +103,8 @@ data class NegotiatedSession(
     val rdpUsername: String? = null,
     val rdpPassword: String? = null,
     val rdpDomain: String? = null,
+    val gliff: GliffProfile? = null,
+    val gliffPassword: String? = null,
     /** Endpoint-owned pairing credential proven during the Lumina handshake.
      * Relay routing passwords and support codes are never endpoint authority. */
     val e2eeCredential: String? = null,
@@ -140,6 +143,7 @@ data class ConnectionProfile(
     val rdpPort: Int = 3389,
     val rdpUsername: String? = null,
     val rdpDomain: String? = null,
+    val gliff: GliffProfile? = null,
     val wakeMacAddress: String? = null,
 ) {
     val pairingAuthority: PairingAuthorityKind

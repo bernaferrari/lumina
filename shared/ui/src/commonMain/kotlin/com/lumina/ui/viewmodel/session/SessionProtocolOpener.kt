@@ -107,7 +107,7 @@ internal class SessionProtocolOpener(
             val companionSession = runtime.companionSession
             val vncSession = negotiated.agreed.transport == TransportType.VNC
             val rdpSession = negotiated.agreed.transport == TransportType.RDP
-            val protocolBridgeSession = vncSession || rdpSession
+            val protocolBridgeSession = vncSession || rdpSession || negotiated.agreed.transport == TransportType.GLIFF
             reduce {
                 state.copy(
                     connection = state.connection.copy(

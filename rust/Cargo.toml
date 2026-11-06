@@ -11,6 +11,7 @@ members = [
     "lumina-crypto",
     "lumina-discovery",
     "lumina-vnc",
+    "lumina-gliff",
     "lumina-ffi",
     "lumina-host-agent",
     "lumina-web-gateway",

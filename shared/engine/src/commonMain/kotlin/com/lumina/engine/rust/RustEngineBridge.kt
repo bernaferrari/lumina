@@ -317,6 +317,7 @@ private val TransportType.rustWireName: String
         TransportType.MOQ -> "MOQ"
         TransportType.VNC -> "VNC"
         TransportType.RDP -> "RDP"
+        TransportType.GLIFF -> "GLIFF"
         TransportType.RELAY -> "RELAY"
     }
 

@@ -9,6 +9,7 @@ actual val showHostProminentOnHome: Boolean = true
 actual val prefersHostInTray: Boolean = false
 
 actual val supportsMdnsDiscovery: Boolean = true
+actual val supportsGliff: Boolean = true
 
 actual val prefersSettingsDialog: Boolean = false
 

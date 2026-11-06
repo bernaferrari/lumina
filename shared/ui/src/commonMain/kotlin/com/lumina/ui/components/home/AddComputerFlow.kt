@@ -51,6 +51,8 @@ internal class AddComputerFlowState(
         private set
     var rdpOpen by mutableStateOf(rdp)
         private set
+    var gliffOpen by mutableStateOf(false)
+        private set
     var editingVncId by mutableStateOf(editingVncId)
     var editingRdpId by mutableStateOf(editingRdpId)
 
@@ -69,6 +71,7 @@ internal class AddComputerFlowState(
         this.initialName = initialName
         vncOpen = false
         rdpOpen = false
+        gliffOpen = false
         open = true
     }
 
@@ -91,9 +94,15 @@ internal class AddComputerFlowState(
         rdpOpen = true
     }
 
+    fun openGliff() {
+        close()
+        gliffOpen = true
+    }
+
     fun closeServices() {
         vncOpen = false
         rdpOpen = false
+        gliffOpen = false
         editingVncId = null
         editingRdpId = null
     }
@@ -184,6 +193,13 @@ internal fun AddComputerFlow(flow: AddComputerFlowState, viewModel: HomeViewMode
         },
     )
 
+    if (flow.gliffOpen) {
+        GliffSetupSheet(onDismiss = flow::closeServices) { gliff, password ->
+            flow.closeServices()
+            viewModel.saveGliffComputer(gliff, password, connect = !save)
+        }
+    }
+
     // Home also answers invitation links opened from elsewhere (state.pairingPreview without
     // the sheet open); a review Saved computers asked for is its own.
     val unsolicitedPreview = !save && state.pairingPreview != null && !state.pairingSaveOnly
@@ -244,6 +260,10 @@ internal fun AddComputerFlow(flow: AddComputerFlowState, viewModel: HomeViewMode
         onRdp = {
             leave()
             flow.openRdp()
+        },
+        onGliff = {
+            leave()
+            flow.openGliff()
         },
     )
 }

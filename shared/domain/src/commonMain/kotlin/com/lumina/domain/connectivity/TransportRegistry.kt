@@ -10,6 +10,7 @@ object TransportRegistry {
         WEBRTC,
         VNC,
         RDP,
+        GLIFF,
     }
 
     fun relayWireName(transport: TransportType): String = when (transport) {
@@ -25,6 +26,7 @@ object TransportRegistry {
         TransportType.WEBRTC, TransportType.WEBTRANSPORT -> EngineKind.WEBRTC
         TransportType.VNC -> EngineKind.VNC
         TransportType.RDP -> EngineKind.RDP
+        TransportType.GLIFF -> EngineKind.GLIFF
     }
 
     fun luminaNativeTransports(): Set<TransportType> = setOf(

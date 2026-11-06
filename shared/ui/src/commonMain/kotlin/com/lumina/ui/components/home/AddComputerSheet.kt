@@ -41,6 +41,7 @@ import com.lumina.ui.platform.prefersOnScreenKeyboard
 import com.lumina.ui.platform.readClipboardText
 import com.lumina.ui.platform.rememberCodeScanner
 import com.lumina.ui.platform.supportsMdnsDiscovery
+import com.lumina.ui.platform.supportsGliff
 import com.lumina.ui.platform.writeClipboardText
 import com.lumina.ui.res.*
 import com.lumina.ui.text.fill
@@ -77,6 +78,7 @@ internal fun OmarchySetupSheet(
     onDismiss: () -> Unit,
     onVnc: () -> Unit,
     onRdp: () -> Unit,
+    onGliff: () -> Unit = {},
     onDiscover: () -> Unit,
     onAddress: (String) -> Unit,
     onCode: (String, String) -> Unit,
@@ -301,7 +303,14 @@ internal fun OmarchySetupSheet(
                         )
                     }
                     LuminaInlineLink(
-                        stringResource(if (saveOnly) Res.string.add_other_services else Res.string.add_other),
+                        stringResource(
+                            when {
+                                supportsGliff && saveOnly -> Res.string.add_other_services
+                                supportsGliff -> Res.string.add_other
+                                saveOnly -> Res.string.add_other_services_without_gliff
+                                else -> Res.string.add_other_without_gliff
+                            },
+                        ),
                         onClick = { go(AddComputerPage.Other) },
                     )
                 }
@@ -360,6 +369,14 @@ internal fun OmarchySetupSheet(
                 AddComputerPage.Other -> {
                     LuminaDialogText(stringResource(Res.string.ux_existing_service_help))
                     LuminaChoiceGroup {
+                        if (supportsGliff) {
+                            LuminaChoiceRow(
+                                stringResource(Res.string.add_gliff), onGliff,
+                                icon = OmarchyHomeIcons.Monitor,
+                                detail = stringResource(Res.string.add_gliff_detail),
+                            )
+                            LuminaChoiceDivider()
+                        }
                         LuminaChoiceRow(
                             stringResource(Res.string.ux_windows_remote_desktop),
                             onRdp,

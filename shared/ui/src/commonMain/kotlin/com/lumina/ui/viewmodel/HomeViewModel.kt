@@ -655,6 +655,23 @@ class HomeViewModel(
 
     fun saveRdpMachine(machine: RdpMachine, password: String? = null) = machines.saveRdpMachine(machine, password)
 
+    fun saveGliffComputer(gliff: com.lumina.domain.model.GliffProfile, password: String, connect: Boolean) = intent {
+        try {
+            val id = homeConnect.saveGliffComputer(gliff, password)
+            if (connect) {
+                reduce { state.copy(connectionStatus = ConnectionStatus.CONNECTING) }
+                postSideEffect(HomeSideEffect.NavigateToSession(id))
+            } else {
+                discoverHosts(showErrors = false)
+                postSideEffect(HomeSideEffect.ShowMessage(uiText(Res.string.msg_saved, gliff.host)))
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            postSideEffect(HomeSideEffect.ShowMessage(error.message?.let(::verbatim) ?: uiText(Res.string.msg_something_went_wrong_try_again)))
+        }
+    }
+
     fun deleteRdpMachine(machine: RdpMachine) = machines.deleteRdpMachine(machine)
 
     fun wakeVncMachine(machine: VncMachine) = intent {

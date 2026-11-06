@@ -129,6 +129,24 @@ class HomeConnectCoordinator(
         rememberLastHost(machine.hostEndpointId(), machine.name)
     }
 
+    suspend fun saveGliffComputer(gliff: com.lumina.domain.model.GliffProfile, password: String): String {
+        val existing = sessionRepository.getProfiles().firstOrNull {
+            it.preferredTransport == com.lumina.domain.model.TransportType.GLIFF &&
+                it.gliff?.host == gliff.host && it.gliff?.port == gliff.port && it.gliff?.username == gliff.username
+        }
+        val id = existing?.id ?: "gliff_${kotlin.random.Random.nextLong().toULong().toString(36)}"
+        val name = existing?.name ?: gliff.host
+        val caps = com.lumina.domain.model.Capability(transport = com.lumina.domain.model.TransportType.GLIFF)
+        val profile = (existing ?: com.lumina.domain.model.ConnectionProfile(id = id, name = name, hostId = id))
+            .copy(preferredTransport = com.lumina.domain.model.TransportType.GLIFF, gliff = gliff)
+        val host = RemoteHost(id = id, displayName = name, platform = com.lumina.domain.model.Platform.LINUX,
+            capabilities = caps, address = gliff.host, port = gliff.port,
+            path = com.lumina.domain.model.ConnectivityPath.PRECONNECT)
+        machineLifecycleRepository.saveMachineAtomic(profile, host, sshPassword = password)
+        rememberLastHost(id, name)
+        return id
+    }
+
     suspend fun saveVncMachine(machine: VncMachine) {
         vncMachineStore.saveMachine(machine)
         updateSshCredential(machine.id, machine.name, machine.sshTunnel?.password, machine.sshTunnel != null)

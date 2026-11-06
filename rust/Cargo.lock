@@ -2648,6 +2648,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "gliff-proto"
+version = "0.4.2"
+source = "git+https://github.com/omacom/gliff.git?rev=32bb0622cf2feef69515bf8f75a836f657f06083#32bb0622cf2feef69515bf8f75a836f657f06083"
+dependencies = [
+ "minicbor",
+ "rayon",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "gliff-transport"
+version = "0.4.2"
+source = "git+https://github.com/omacom/gliff.git?rev=32bb0622cf2feef69515bf8f75a836f657f06083#32bb0622cf2feef69515bf8f75a836f657f06083"
+dependencies = [
+ "bytes",
+ "gliff-proto",
+ "minicbor",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "glob"
 version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3944,6 +3967,7 @@ dependencies = [
  "lumina-decode",
  "lumina-discovery",
  "lumina-encode",
+ "lumina-gliff",
  "lumina-moq",
  "lumina-rdp",
  "lumina-sunshine",
@@ -3956,6 +3980,17 @@ dependencies = [
  "tokio",
  "tracing",
  "uniffi",
+]
+
+[[package]]
+name = "lumina-gliff"
+version = "0.1.1"
+dependencies = [
+ "gliff-proto",
+ "gliff-transport",
+ "ssh2",
+ "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]
@@ -4306,6 +4341,26 @@ checksum = "f7c44f8e672c00fe5308fa235f821cb4198414e1c77935c1ab6948d3fd78550e"
 dependencies = [
  "mime",
  "unicase",
+]
+
+[[package]]
+name = "minicbor"
+version = "2.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e7244eafd1e09e7c4e33043881997aa6ab6dffff3ed2cee3395a278980481d6e"
+dependencies = [
+ "minicbor-derive",
+]
+
+[[package]]
+name = "minicbor-derive"
+version = "0.19.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "84f5ad8dfe10176465fe33f19ecfcf08783ba66630fdb40b2e4542547c1046f0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]

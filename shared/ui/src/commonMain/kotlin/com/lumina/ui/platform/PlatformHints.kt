@@ -14,6 +14,9 @@ expect val prefersHostInTray: Boolean
 /** Whether LAN device discovery (mDNS/Bonjour) is implemented on this platform. */
 expect val supportsMdnsDiscovery: Boolean
 
+/** Gliff requires a platform H.264 decoder and native transport. */
+expect val supportsGliff: Boolean
+
 /** Settings as a centered dialog (desktop) vs bottom sheet (phone/tablet). */
 expect val prefersSettingsDialog: Boolean
 

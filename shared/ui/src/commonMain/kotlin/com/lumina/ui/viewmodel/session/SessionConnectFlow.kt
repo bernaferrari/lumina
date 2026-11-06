@@ -270,7 +270,10 @@ internal class SessionConnectFlow(
         // A computer may run Sunshine, Lumina, or both. One saved as Sunshine opens straight into
         // it; a typed address is asked first, and a Sunshine answer is remembered by its name.
         val sunshineAddress = sunshineAddressOf(hostId)
-            ?: plainSunshineCandidate(hostId).takeIf { profile == null && launchCredential == null && !vncCandidate && !rdpCandidate }
+            ?: plainSunshineCandidate(hostId).takeIf {
+                profile == null && launchCredential == null && !vncCandidate && !rdpCandidate &&
+                    resolvedProfile.preferredTransport != TransportType.GLIFF
+            }
                 ?.let { address ->
                     sunshine().probeHost(address).getOrNull()?.let { info ->
                         sessionConnect.saveSunshineHost(address, info.name)

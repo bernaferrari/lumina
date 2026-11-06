@@ -36,6 +36,7 @@ class DefaultProtocolEngineFactory(private val rustBridge: com.lumina.engine.rus
             TransportRegistry.EngineKind.WEBRTC -> WebRtcProtocolEngine(rustBridge.newViewerBridge())
             TransportRegistry.EngineKind.VNC -> VncProtocolEngine(scope = engineScope)
             TransportRegistry.EngineKind.RDP -> RdpProtocolEngine(engineScope)
+            TransportRegistry.EngineKind.GLIFF -> com.lumina.engine.gliff.GliffProtocolEngine(engineScope)
         }
 
     override fun supportedTransports(): List<TransportType> = listOf(
@@ -44,6 +45,7 @@ class DefaultProtocolEngineFactory(private val rustBridge: com.lumina.engine.rus
         TransportType.VNC,
         TransportType.WEBRTC,
         TransportType.RDP,
+        TransportType.GLIFF,
         TransportType.MOQ,
     )
 }

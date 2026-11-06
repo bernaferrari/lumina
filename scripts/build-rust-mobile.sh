@@ -42,6 +42,12 @@ if [[ ! "$IOS_DEPLOYMENT_TARGET" =~ ^[0-9]+\.[0-9]+$ ]]; then
 fi
 
 if [[ "$MOBILE_SCOPE" != "ios" ]]; then
+  # libvpx's current bindgen uses a host libclang that cannot parse NDK 30's
+  # headers. Prefer the verified NDK 29 when no NDK was explicitly selected.
+  android_sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
+  if [[ -z "${ANDROID_NDK_HOME:-${NDK_HOME:-}}" && -f "$android_sdk/ndk/29.0.14206865/source.properties" ]]; then
+    export ANDROID_NDK_HOME="$android_sdk/ndk/29.0.14206865"
+  fi
   . "$ROOT/scripts/android-ndk-env.sh"
 fi
 
@@ -80,7 +86,18 @@ for abi in arm64-v8a x86_64; do
   export VPX_INCLUDE_DIR="$ROOT/rust/vendor/libvpx/$VPX_VERSION/$abi/include"
   export VPX_STATIC=1
   export PKG_CONFIG_ALLOW_CROSS=1
-  cargo ndk -t "$abi" -o "$JNI_OUT" "${CARGO_BUILD_ARGS[@]}" "${ANDROID_BASE[@]}"
+  # Newer NDK clang rejects an unversioned Android target during bindgen.
+  # Use the app's minimum API for both compilation and generated C bindings.
+  android_api="${CARGO_NDK_PLATFORM:-$(sed -n 's/^android\.minSdk=//p' "$ROOT/gradle.properties" | head -1)}"
+  if [[ ! "$android_api" =~ ^[0-9]+$ ]]; then
+    echo "error: invalid Android API level: $android_api" >&2
+    exit 2
+  fi
+  clang_args_var="BINDGEN_EXTRA_CLANG_ARGS_${rust_triple//-/_}"
+  if [[ -z "${!clang_args_var:-}" ]]; then
+    export "$clang_args_var=--target=${rust_triple}${android_api}"
+  fi
+  cargo ndk -t "$abi" -P "$android_api" -o "$JNI_OUT" "${CARGO_BUILD_ARGS[@]}" "${ANDROID_BASE[@]}"
 
   # Current Android NDK releases ship these tools as symlinks. Follow them
   # when locating the binary so a successful ABI build is not rejected here.

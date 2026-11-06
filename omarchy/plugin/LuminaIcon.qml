@@ -28,9 +28,11 @@ Item {
     width: root.iconSize
     height: Math.round(root.iconSize * 0.64)
     color: "transparent"
-    border.width: root.stroke
-    border.color: root.color
-    radius: Style.cornerRadius > 0 ? 1 : 0
+    // Explicit edges keep the outline the same thickness at small bar sizes.
+    Rectangle { x: 0; y: 0; width: parent.width; height: root.stroke; color: root.color }
+    Rectangle { x: 0; y: parent.height - root.stroke; width: parent.width; height: root.stroke; color: root.color }
+    Rectangle { x: 0; y: root.stroke; width: root.stroke; height: parent.height - 2 * root.stroke; color: root.color }
+    Rectangle { x: parent.width - root.stroke; y: root.stroke; width: root.stroke; height: parent.height - 2 * root.stroke; color: root.color }
 
     Rectangle {
       visible: root.sharing

@@ -1,0 +1,13 @@
+[package]
+name = "lumina-gliff"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+gliff-proto = { git = "https://github.com/omacom/gliff.git", rev = "32bb0622cf2feef69515bf8f75a836f657f06083" }
+gliff-transport = { git = "https://github.com/omacom/gliff.git", rev = "32bb0622cf2feef69515bf8f75a836f657f06083" }
+tokio.workspace = true
+thiserror.workspace = true
+ssh2 = "0.9"

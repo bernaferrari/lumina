@@ -31,6 +31,7 @@ lumina-moq = { path = "../lumina-moq" }
 lumina-crypto = { path = "../lumina-crypto" }
 lumina-discovery = { path = "../lumina-discovery" }
 lumina-vnc = { path = "../lumina-vnc", default-features = false }
+lumina-gliff = { path = "../lumina-gliff" }
 lumina-rdp = { path = "../lumina-rdp" }
 lumina-encode = { path = "../lumina-encode", default-features = false }
 uniffi = { workspace = true }
