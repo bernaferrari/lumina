@@ -87,6 +87,7 @@ object DesktopHostAgentLauncher : DesktopHostLauncher, KoinComponent {
     /** SHA-256 of the sharing certificate while sharing runs; viewers compare it on first connect. */
     override val fingerprint = _fingerprint.asStateFlow()
     private val _statusMessage = MutableStateFlow<String?>(null)
+    @Volatile private var lastPollError: String? = null
     override val statusMessage = _statusMessage.asStateFlow()
     init {
         // JVM shutdown hook: quit paths tear the agent down synchronously, but
@@ -153,16 +154,23 @@ object DesktopHostAgentLauncher : DesktopHostLauncher, KoinComponent {
                 if (_isRunning.value) _port.value = state?.get("port")?.jsonPrimitive?.intOrNull ?: 4433
                 _fingerprint.value = state?.get("fingerprint")?.jsonPrimitive?.contentOrNull?.takeIf { _isRunning.value }
             }
+        }.onSuccess {
+            if (lastPollError != null && _statusMessage.value == lastPollError) _statusMessage.value = null
+            lastPollError = null
         }.onFailure {
-            // A parse hiccup keeps the last-known state; only a confirmed-dead
-            // child (or an unreachable linux daemon) may clear running.
-            if (hostProcess?.isAlive != true) {
+            // Linux uses a system service rather than a child process. A failed
+            // status command does not establish that sharing has stopped; keep
+            // the last confirmed state and report the read error.
+            // Other platforms can confirm a stopped host from the child process.
+            if (!linux && hostProcess?.isAlive != true) {
                 _isRunning.value = false
                 _nearbyReady.value = false
                 _fingerprint.value = null
                 starting = false
             }
-            _statusMessage.value = it.message
+            val message = it.message ?: "Couldn’t check sharing status."
+            lastPollError = message
+            _statusMessage.value = message
         }
         // 'starting' ends once the agent reports readiness, the child died,
         // or (linux) the daemon answered at all.

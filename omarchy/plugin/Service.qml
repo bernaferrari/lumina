@@ -23,7 +23,9 @@ Item {
   property string lastError: ""
   property string actionStatus: ""
   property var updateState: ({ state: "unchecked", message: "Check for updates", automatic: false })
-  readonly property bool updateBusy: updateProcess.running
+  property bool _updateActionBusy: false
+  property bool _updateRequested: false
+  readonly property bool updateBusy: updateProcess.running && _updateActionBusy
   // The Omarchy installer shares this computer; the Lumina app that connects to
   // others is a separate install, so "Open Lumina" only shows when it is there.
   property bool appInstalled: false
@@ -37,6 +39,7 @@ Item {
   property int _pairRequestGeneration: -1
   property double _pairRequestedAtMs: 0
   property double _pairExpiresAtMs: 0
+  property double _pairValidUntilMs: 0
 
   // The device asking longest right now: {id, name, from, code, expiresMs}, or null.
   // `name` is self-reported by the device and never verified.
@@ -60,7 +63,7 @@ Item {
   // start or stop is still catching up.
   property int _desired: -1
   readonly property bool active: _desired === -1 ? running : (_desired === 1)
-  readonly property bool busy: whichProcess.running || statusProcess.running || actionProcess.running || pairProcess.running
+  readonly property bool busy: whichProcess.running || actionProcess.running
 
   readonly property string agent: String(setting("agent", "lumina-host-agent") || "lumina-host-agent")
   readonly property int refreshIntervalSec: intSetting("refreshIntervalSec", 10, 2, 600)
@@ -108,15 +111,18 @@ Item {
       return
     }
     refreshStatus()
-    if (!addressProcess.running) {
-      _addressOutput = ""
-      addressProcess.command = [pluginBin + "/lumina-addresses"]
-      addressProcess.running = true
-    }
+    // The device query also revokes expired unused pairing credentials, even
+    // while the panel is closed. Addresses and update status are panel-only.
     if (!devicesProcess.running) {
       _devicesOutput = ""
       devicesProcess.command = [agent, "share", "devices", "--json"]
       devicesProcess.running = true
+    }
+    if (!pairingVisible) return
+    if (!addressProcess.running) {
+      _addressOutput = ""
+      addressProcess.command = [pluginBin + "/lumina-addresses"]
+      addressProcess.running = true
     }
     if (!updateProcess.running) runUpdate("status")
   }
@@ -140,11 +146,36 @@ Item {
     if (updateProcess.running) return
     var arguments = ["lumina-update", command]
     if (value) arguments.push(value)
+    _updateActionBusy = command !== "status"
     updateProcess.command = arguments
     updateProcess.running = true
   }
 
+  function finishUpdate(exitCode, output) {
+    try {
+      var state = JSON.parse(String(output || "").trim())
+      if (!state || !state.state) throw new Error("Invalid update status")
+      if (exitCode !== 0 || state.state === "error") {
+        if (_updateActionBusy) lastError = String(state.message || "Couldn’t check updates. Try again.")
+      } else if (JSON.stringify(updateState) !== JSON.stringify(state)) {
+        updateState = state
+      }
+    } catch (e) {
+      // A failed background read must not make an existing update row vanish.
+      if (_updateActionBusy) lastError = "Couldn’t check updates. Try again."
+    }
+    _updateActionBusy = false
+    if (_updateRequested) {
+      _updateRequested = false
+      Qt.callLater(function() { root.update() })
+    }
+  }
+
   function update() {
+    if (updateProcess.running) {
+      if (!_updateActionBusy) _updateRequested = true
+      return
+    }
     var state = String(updateState.state || "")
     runUpdate(state === "available" || state === "downloaded" ? "apply" : state === "waiting" ? "cancel" : "check")
   }
@@ -222,7 +253,8 @@ Item {
       if (status.port) port = Number(status.port)
       fingerprint = String(status.fingerprint || "")
       var question = status.asking && status.asking.id ? status.asking : null
-      asking = question && question.id !== _answeredQuestionId ? question : null
+      var nextQuestion = question && question.id !== _answeredQuestionId ? question : null
+      if (JSON.stringify(asking) !== JSON.stringify(nextQuestion)) asking = nextQuestion
       askingCount = question ? Math.max(1, Number(status.askingCount || 1)) : 0
       lastError = ""
     } catch (e) {
@@ -283,9 +315,9 @@ Item {
     }
   }
 
-  function pair() {
+  function pair(keepCurrent) {
     if (!pairingVisible || !active || !running || asking || answerPending || pairProcess.running) return
-    clearPairing()
+    if (!keepCurrent) clearPairing()
     _pairRequestGeneration = _pairGeneration
     _pairRequestedAtMs = Date.now()
     _pairOutput = ""
@@ -299,12 +331,15 @@ Item {
     if (pairLink === "" && !pairing) pair()
   }
 
-  // Host invitations expire after ten minutes. Renew a minute early, including
-  // process startup time, so an open panel never advertises an expired code.
+  // Renew one minute before the ten-minute host expiry. Keep the old code
+  // visible during renewal, but never past its conservative expiry deadline.
   function expirePairing() {
-    if (_pairExpiresAtMs > 0 && Date.now() >= _pairExpiresAtMs) {
+    var now = Date.now()
+    if (_pairValidUntilMs > 0 && now >= _pairValidUntilMs) {
       clearPairing()
       ensurePairing()
+    } else if (_pairExpiresAtMs > 0 && now >= _pairExpiresAtMs && !pairing && !pairProcess.running) {
+      pair(true)
     }
   }
 
@@ -317,7 +352,11 @@ Item {
     if (exitCode === 0) {
       parsePair(output)
       _pairExpiresAtMs = _pairRequestedAtMs + 9 * 60 * 1000
+      _pairValidUntilMs = _pairRequestedAtMs + 10 * 60 * 1000
       expirePairing()
+    } else if (pairLink !== "" && Date.now() < _pairValidUntilMs) {
+      // A temporary failure does not make the old, still-valid code disappear.
+      _pairExpiresAtMs = Math.min(Date.now() + 15000, _pairValidUntilMs)
     } else {
       clearPairing()
       var message = String(error || "").trim().split("\n").pop()
@@ -341,9 +380,10 @@ Item {
   function clearPairing() {
     _pairGeneration += 1
     pairLink = ""
-    pairRows = []
+    if (pairRows.length > 0) pairRows = []
     pairing = false
     _pairExpiresAtMs = 0
+    _pairValidUntilMs = 0
   }
 
   onRunningChanged: ensurePairing()
@@ -396,14 +436,7 @@ Item {
     running: false
     command: []
     stdout: StdioCollector { id: updateStdout; waitForEnd: true }
-    onExited: function(exitCode) {
-      try {
-        var state = JSON.parse(String(updateStdout.text || "").trim())
-        if (state && state.state) root.updateState = state
-      } catch (e) {
-        root.updateState = { state: "error", message: "Couldn’t check updates. Try again.", automatic: root.updateState.automatic }
-      }
-    }
+    onExited: function(exitCode) { root.finishUpdate(exitCode, updateStdout.text) }
   }
 
   Process {

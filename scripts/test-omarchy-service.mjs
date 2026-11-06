@@ -16,8 +16,11 @@ function service() {
     _answeredQuestionId: "", _answerQuestion: null, actionStatus: "", lastError: "",
     _desired: -1, forgettingId: "", agent: "lumina-host-agent", actionProcess: { running: false },
     running: false, pairingVisible: false, pairLink: "", pairRows: [], pairing: false,
-    _pairGeneration: 0, _pairRequestGeneration: -1, _pairRequestedAtMs: 0, _pairExpiresAtMs: 0,
+    _pairGeneration: 0, _pairRequestGeneration: -1, _pairRequestedAtMs: 0, _pairExpiresAtMs: 0, _pairValidUntilMs: 0,
     _pairOutput: "", _pairError: "", answerPending: false,
+    updateState: { state: "available", message: "Ready" }, updateProcess: { running: false },
+    statusProcess: { running: false }, addressProcess: { running: false }, devicesProcess: { running: false },
+    _updateActionBusy: false, _updateRequested: false,
     pairProcess: { running: false }, pluginBin: "/plugin/bin", clock: { now: Date.now() }, later: [],
     JSON, Number, String, Array, Math,
   });
@@ -25,7 +28,7 @@ function service() {
   c.Date = { now: () => c.clock.now };
   c.Qt = { callLater: fn => c.later.push(fn) };
   Object.defineProperty(c, "active", { get: () => c._desired === -1 ? c.running : c._desired === 1 });
-  for (const name of ["parseDevices", "answer", "forget", "lastUsedLabel", "parseStatus", "runAction",
+  for (const name of ["refresh", "refreshStatus", "parseDevices", "answer", "forget", "lastUsedLabel", "parseStatus", "runAction", "runUpdate", "update", "finishUpdate",
     "start", "stop", "toggleSharing", "pair", "ensurePairing", "expirePairing", "finishPairing", "parsePair", "clearPairing"] ) {
     const match = source.match(new RegExp(`  function ${name}\\(([^)]*)\\) \\{\\n([\\s\\S]*?)\\n  \\}`));
     assert.ok(match, name);
@@ -167,10 +170,89 @@ test("an invitation renews before the host expires it while the panel stays open
   c.clock.now += 8 * 60 * 1000; c.expirePairing();
   assert.equal(c.pairLink, 'first-credential'); assert.equal(c.pairProcess.running, false);
   c.clock.now += 60 * 1000; c.expirePairing();
-  assert.equal(c.pairLink, ''); assert.equal(c.pairProcess.running, true);
+  assert.equal(c.pairLink, 'first-credential', 'keep the still-valid QR visible while renewal is running');
+  assert.equal(c.pairProcess.running, true);
   c.pairProcess.running = false; c.finishPairing(0, 'link\tnew-credential\n1010', '');
   assert.equal(c.pairLink, 'new-credential');
   assert.match(source, /running:\s*root\.pairingVisible && root\._pairExpiresAtMs > 0/);
+});
+test("renewal failure keeps the existing QR until it actually expires", () => {
+  const c = service(); c.running = true; c.pairingVisible = true; c.pair();
+  c.pairProcess.running = false; c.finishPairing(0, 'link\tfirst-credential\n0101', '');
+  c.clock.now += 9 * 60 * 1000; c.expirePairing();
+  c.pairProcess.running = false; c.finishPairing(1, '', 'temporary failure');
+  assert.equal(c.pairLink, 'first-credential');
+  assert.equal(c.lastError, '', 'a retry should not flash an error while the code still works');
+  c.clock.now += 60 * 1000; c.expirePairing();
+  assert.equal(c.pairLink, '', 'expired credentials must never remain visible');
+});
+test("a failed QR renewal retries after a delay without blanking the old code", () => {
+  const c = service(); c.running = true; c.pairingVisible = true; c.pair();
+  c.pairProcess.running = false; c.finishPairing(0, 'link\told\n0101', '');
+  c.clock.now += 9 * 60 * 1000; c.expirePairing();
+  c.pairProcess.running = false; c.finishPairing(1, '', 'temporary failure');
+  c.clock.now += 14999; c.expirePairing(); assert.equal(c.pairProcess.running, false);
+  c.clock.now += 1; c.expirePairing(); assert.equal(c.pairProcess.running, true);
+  assert.equal(c.pairLink, 'old');
+});
+test("closed panel keeps expired-pairing cleanup without panel-only refreshes", () => {
+  const c = service(); c.pairingVisible = false; c.refresh();
+  assert.equal(c.statusProcess.running, true);
+  assert.equal(c.addressProcess.running, false);
+  assert.equal(c.devicesProcess.running, true, "the host prunes expired invitations during this query");
+  assert.equal(c.updateProcess.running, false);
+  c.pairingVisible = true; c.refresh();
+  assert.equal(c.addressProcess.running, true);
+  assert.equal(c.devicesProcess.running, true);
+  assert.equal(c.updateProcess.running, true);
+});
+test("background polls do not mark the sharing switch or update action busy", () => {
+  const busy = source.match(/readonly property bool busy: ([^\n]+)/)?.[1];
+  const updateBusy = source.match(/readonly property bool updateBusy: ([^\n]+)/)?.[1];
+  assert.ok(busy); assert.ok(updateBusy);
+  const c = vm.createContext({ whichProcess: { running: false }, statusProcess: { running: true },
+    actionProcess: { running: false }, pairProcess: { running: false },
+    updateProcess: { running: true }, _updateActionBusy: false });
+  assert.equal(vm.runInContext(busy, c), false);
+  assert.equal(vm.runInContext(updateBusy, c), false);
+});
+test("unchanged or failed passive update checks keep their current state", () => {
+  const c = service(); const initial = c.updateState;
+  c.finishUpdate(0, JSON.stringify(initial)); assert.equal(c.updateState, initial);
+  c.finishUpdate(1, ""); assert.equal(c.updateState, initial); assert.equal(c.lastError, "");
+});
+test("an explicit update error remains visible without discarding the update", () => {
+  const c = service(); const initial = c.updateState;
+  c._updateActionBusy = true;
+  c.finishUpdate(1, JSON.stringify({ state: "error", message: "Download failed" }));
+  assert.equal(c.lastError, "Download failed"); assert.equal(c.updateState, initial);
+});
+test("clicking update during a passive poll runs it as soon as the poll finishes", () => {
+  const c = service(); c.updateProcess.running = true;
+  c.update(); assert.equal(c._updateRequested, true);
+  c.updateProcess.running = false; c.finishUpdate(0, JSON.stringify(c.updateState));
+  c.later.splice(0).forEach(fn => fn());
+  assert.equal(c.updateProcess.command.join(" "), "lumina-update apply");
+  assert.equal(c._updateActionBusy, true);
+});
+test("repeated clearing of an empty pairing does not replace the QR model", () => {
+  const c = service(); const rows = c.pairRows;
+  c.clearPairing(); c.clearPairing(); assert.equal(c.pairRows, rows);
+});
+test("a renewal still running at expiry cannot keep or restore the old code", () => {
+  const c = service(); c.running = true; c.pairingVisible = true; c.pair();
+  c.pairProcess.running = false; c.finishPairing(0, 'link\told\n0101', '');
+  c.clock.now += 9 * 60 * 1000; c.expirePairing();
+  c.clock.now += 60 * 1000; c.expirePairing(); assert.equal(c.pairLink, '');
+  c.pairProcess.running = false; c.finishPairing(0, 'link\tlate\n1010', '');
+  c.later.splice(0).forEach(fn => fn());
+  assert.equal(c.pairLink, ''); assert.equal(c.pairProcess.running, true);
+});
+test("unchanged pending requests keep their identity across status polls", () => {
+  const c = service();
+  const status = JSON.stringify({ running: true, asking: { id: "one", name: "Phone", code: "123" } });
+  c.parseStatus(status); const first = c.asking;
+  c.parseStatus(status); assert.equal(c.asking, first);
 });
 test("stopping sharing invalidates an in-flight invitation even before the host exits", () => {
   const c = service(); c.running = true; c.pairingVisible = true; c.pair();
