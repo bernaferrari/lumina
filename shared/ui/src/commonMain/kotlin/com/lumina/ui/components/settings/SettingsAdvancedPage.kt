@@ -85,10 +85,10 @@ internal fun SettingsAdvancedPage(
                     updateSetting { it.copy(connectivity = it.connectivity.copy(turnUsername = value.trim().ifBlank { null })) }
                 },
             )
-            SettingsTextField(
+            SettingsInputRow(
+                password = true,
                 value = settings.turnCredential,
                 label = stringResource(Res.string.settings_turn_pass),
-                shape = settingsGroupShape(index = 2, count = 3),
                 onValueChange = { value ->
                     updateSetting { it.copy(connectivity = it.connectivity.copy(turnCredential = value.trim().ifBlank { null })) }
                 },

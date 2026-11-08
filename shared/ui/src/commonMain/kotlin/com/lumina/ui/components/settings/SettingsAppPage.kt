@@ -83,6 +83,13 @@ internal fun SettingsAppPage(
         )
     }
 
+    SettingsToggle(
+        title = stringResource(Res.string.review_reduce_motion),
+        description = stringResource(Res.string.review_reduce_motion_help),
+        checked = settings.reduceMotion,
+        onCheckedChange = { enabled -> updateSetting { it.copy(app = it.app.copy(reduceMotion = enabled)) } },
+    )
+
     if (supportsMenuBarIconSetting) {
         SettingsSectionHeader(
             title = stringResource(Res.string.settings_background),

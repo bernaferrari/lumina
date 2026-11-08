@@ -120,7 +120,11 @@ class HomeNativeSessionRoutingTest {
             assertEquals(HomeSideEffect.NavigateToSession("123456789"), harness.awaitRoute())
             assertEquals(1L, harness.vm.container.stateFlow.value.supportCodeLaunchRevision)
             assertFalse(harness.vm.container.stateFlow.value.supportCodeBusy)
-            assertEquals("123456789", harness.config.getConfig().viewer.lastConnectedHostId)
+            assertEquals(
+                originalHost,
+                harness.config.getConfig().viewer.lastConnectedHostId,
+                "An accepted code is not yet an authenticated session",
+            )
             assertTrue(harness.hasNoRoute(), "An accepted code requests exactly one session launch")
         } finally {
             harness.close()

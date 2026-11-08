@@ -393,7 +393,7 @@
     <string name="ux_setup_beta_body">[Þûƀļîç îñšţåļļéŕš åŕé ñöţ åṽåîļåƀļé ýéţ. Ţĥîš ƀûîļđ ñééđš å ɱåţçĥîñĝ ĥöšţ ƀîñåŕý öŕ å šöûŕçé ƀûîļđ. Åšķ ţĥé þéŕšöñ ɱåñåĝîñĝ ţĥé çöɱþûţéŕ ţö çöɱþļéţé šéţûþ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ šéṽéñ éîĝĥţ ñîñé ţéñ öñé]</string>
     <string name="ux_host_guide">[Öþéñ ĥöšţ šéţûþ ĝûîđé öñé ţŵö]</string>
     <string name="ux_setup_omarchy">[Öñ åñ Öɱåŕçĥý çöɱþûţéŕ öñé ţŵö]</string>
-    <string name="ux_setup_omarchy_body">[Ŕûñ ţĥéšé öñ ţĥé çöɱþûţéŕ ýöû ŵåñţ ţö šĥåŕé: öñé ţŵö ţĥŕéé]</string>
+    <string name="ux_setup_omarchy_body">[Åƒţéŕ îñšţåļļîñĝ ţĥé Öɱåŕçĥý ĥöšţ ƒŕöɱ ţĥé šéţûþ ĝûîđé, ŕûñ ţĥéšé öñ ţĥé çöɱþûţéŕ ýöû ŵåñţ ţö šĥåŕé: öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ šéṽéñ]</string>
     <string name="ux_setup_command">[ļûɱîñå-ĥöšţ-åĝéñţ đöçţöŕ
 ļûɱîñå-ĥöšţ-åĝéñţ šĥåŕé šţåŕţ
 ļûɱîñå-ĥöšţ-åĝéñţ šĥåŕé þåîŕ öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ]</string>
@@ -795,4 +795,19 @@
     <string name="power_lock_description">[Ţĥé ŕéɱöţé šçŕééñ ŵîļļ ƀé ļöçķéđ. öñé ţŵö ţĥŕéé]</string>
     <string name="power_logoff_description">[Ţĥé ŕéɱöţé ûšéŕ ŵîļļ ƀé ļöĝĝéđ öƒƒ åñđ ţĥîš šéššîöñ ŵîļļ éñđ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé]</string>
     <string name="keyboard_live_hint">[Ţýþé ĥéŕé · šéñţ îɱɱéđîåţéļý öñé ţŵö ţĥŕéé]</string>
+    <string name="desktop_layout">[Ŵöŕķšþåçé ļåýöûţ öñé ţŵö]</string>
+    <string name="desktop_tiling">[Ţîļîñĝ öñé]</string>
+    <string name="desktop_scrolling">[Šçŕöļļîñĝ öñé]</string>
+    <string name="desktop_floating">[Ƒļöåţîñĝ öñé]</string>
+    <string name="desktop_minimize">[Ṁîñîɱîžé ţö đöçķ öñé ţŵö]</string>
+    <string name="desktop_restore">[Ŕéšţöŕé ŵîñđöŵ öñé ţŵö]</string>
+    <string name="desktop_move_left">[Ṁöṽé ļéƒţ öñé]</string>
+    <string name="desktop_move_right">[Ṁöṽé ŕîĝĥţ öñé]</string>
+    <string name="desktop_move_up">[Ṁöṽé ûþ öñé]</string>
+    <string name="desktop_move_down">[Ṁöṽé đöŵñ öñé]</string>
+    <string name="desktop_position">[Þöšîţîöñ ŵîñđöŵ öñé ţŵö]</string>
+    <string name="desktop_position_x">[Ĥöŕîžöñţåļ þöšîţîöñ öñé ţŵö]</string>
+    <string name="desktop_position_y">[Ṽéŕţîçåļ þöšîţîöñ öñé ţŵö]</string>
+    <string name="desktop_position_apply">[Ṁöṽé ŵîñđöŵ öñé]</string>
+    <string name="desktop_minimized_windows">[Ṁîñîɱîžéđ ŵîñđöŵš öñé ţŵö]</string>
 </resources>

@@ -37,6 +37,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.orbitmvi.orbit.OrbitContainerHost
 import kotlin.concurrent.Volatile
@@ -59,8 +60,10 @@ internal class SunshineSessionOrchestrator(
     /** Resolves the session's StreamQualityProfile so stream starts carry the configured quality. */
     private val streamQualityProvider: suspend () -> StreamQualityProfile,
     private val startBackend: SunshineStartBackend = ControllerSunshineStartBackend(streamController),
+    private val onStreamAuthenticated: suspend (String, String) -> Unit = { _, _ -> },
 ) {
     private var pairingJob: Job? = null
+    private var historyJob: Job? = null
     private var pairingSequence = 0L
 
     /** Prevents a failed automatic start from being retried by recomposition. */
@@ -88,6 +91,7 @@ internal class SunshineSessionOrchestrator(
      * inside the VM's disconnect cleanup intent.
      */
     fun stopForDisconnect() {
+        historyJob?.cancel()
         pairingJob?.cancel()
         pairingJob = null
         autoStartSession = null
@@ -100,6 +104,7 @@ internal class SunshineSessionOrchestrator(
 
     /** Composition teardown: cancels pairing and releases the stream controller. */
     fun close() {
+        historyJob?.cancel()
         pairingJob?.cancel()
         startGeneration++
         wasLiveOnBackground = false
@@ -305,6 +310,7 @@ internal class SunshineSessionOrchestrator(
      * video-off must never be booked as a disconnect.
      */
     fun setSunshineVideoEnabled(enabled: Boolean) {
+        historyJob?.cancel()
         startGeneration++
         host.intent {
             reduce {
@@ -443,6 +449,7 @@ internal class SunshineSessionOrchestrator(
         // Manual recovery replaces the stale native session even when its phase
         // still says STREAMING. Automatic composition starts remain idempotent.
         if (!autoStart) startBackend.stop()
+        val previousStreamGeneration = streamController.state.value.sessionGeneration
         startBackend.start(
             buildSunshineStreamRequest(
                 profile = quality,
@@ -451,10 +458,35 @@ internal class SunshineSessionOrchestrator(
                 codec = codec,
             ),
         )
+        historyJob?.cancel()
+        if (state.connection.sunshineOnly) {
+            val displayName = state.connection.hostDisplayName
+            historyJob = scope.launch {
+                val started = streamController.state.first {
+                    it.sessionGeneration != previousStreamGeneration &&
+                        (it.phase == SunshineStreamPhase.STREAMING || it.phase == SunshineStreamPhase.FAILED)
+                }
+                val current = host.container.stateFlow.value.connection
+                if (started.phase == SunshineStreamPhase.STREAMING &&
+                    startGeneration == generation &&
+                    current.hostId == hostId &&
+                    current.resolvedEndpoint == endpoint
+                ) {
+                    try {
+                        onStreamAuthenticated(hostId, displayName)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        // History failure does not interrupt an authenticated live stream.
+                    }
+                }
+            }
+        }
     }
 
     /** Lifecycle pause is resumable; an explicit user stop is not. */
     fun stopSunshineStream(resumeOnForeground: Boolean = true) {
+        historyJob?.cancel()
         if (resumeOnForeground && backgrounded) return
         val snapshot = host.container.stateFlow.value
         backgrounded = resumeOnForeground

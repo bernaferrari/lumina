@@ -118,11 +118,10 @@ internal class HomeSettingsActions(
         }
     }
 
-    fun trustLastConnectedHost() = host.intent {
-        val hostId =
-            state.settings.lastConnectedHostId
-                ?.trim()
-                .orEmpty()
+    fun trustHost(candidateId: String) = host.intent {
+        val hostId = candidateId.trim()
+        // The picker admits saved computers, never an arbitrary discovery result.
+        if (state.addressBook.none { it.hostId == hostId } && state.savedHosts.none { it.id == hostId }) return@intent
         if (hostId.isBlank()) return@intent
         persistSetting { config ->
             val hosts = config.security.trustedHosts

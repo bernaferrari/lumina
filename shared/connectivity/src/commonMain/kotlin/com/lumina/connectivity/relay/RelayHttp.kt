@@ -1,5 +1,6 @@
 package com.lumina.connectivity.relay
 
+import com.lumina.domain.connectivity.ConnectionRetryHint
 import io.ktor.client.HttpClient
 import io.ktor.client.HttpClientConfig
 import io.ktor.client.engine.HttpClientEngine
@@ -17,19 +18,31 @@ import kotlinx.serialization.json.Json
  * The relay rejected our credentials (401/403-level responses): the stored
  * device password/token is wrong or revoked, and retrying needs fresh ones.
  */
-class RelayAuthException(message: String, cause: Throwable? = null) : IllegalStateException(message, cause)
+class RelayAuthException(message: String, cause: Throwable? = null) :
+    IllegalStateException(message, cause),
+    ConnectionRetryHint {
+    override val retryable: Boolean = false
+}
 
 /**
  * The relay itself failed the request (5xx, or another 4xx it refuses to serve);
  * the failure is relay-side, so retrying with different credentials cannot help.
  */
-class RelayServerException(message: String, cause: Throwable? = null) : IllegalStateException(message, cause)
+class RelayServerException(message: String, cause: Throwable? = null, val statusCode: Int? = null) :
+    IllegalStateException(message, cause),
+    ConnectionRetryHint {
+    override val retryable: Boolean = statusCode == 408 || statusCode == 429 || statusCode in 500..599
+}
 
 /**
  * The relay could not be reached at all (transport, DNS, or timeout): the
  * network path to it is broken.
  */
-class RelayConnectivityException(message: String, cause: Throwable? = null) : IllegalStateException(message, cause)
+class RelayConnectivityException(message: String, cause: Throwable? = null) :
+    IllegalStateException(message, cause),
+    ConnectionRetryHint {
+    override val retryable: Boolean = true
+}
 
 /**
  * Shared HTTP client for relay REST calls.
@@ -92,9 +105,9 @@ internal suspend fun <T> relayServiceCall(operation: String, block: suspend () -
 internal fun Throwable.toRelayServiceException(operation: String): Exception = when (this) {
     is ClientRequestException -> when (response.status.value) {
         401, 403 -> RelayAuthException("Relay rejected the credentials for $operation (HTTP ${response.status.value}).", this)
-        else -> RelayServerException("Relay refused $operation (HTTP ${response.status.value}).", this)
+        else -> RelayServerException("Relay refused $operation (HTTP ${response.status.value}).", this, response.status.value)
     }
-    is ResponseException -> RelayServerException("Relay failed $operation (HTTP ${response.status.value}).", this)
+    is ResponseException -> RelayServerException("Relay failed $operation (HTTP ${response.status.value}).", this, response.status.value)
     is HttpRequestTimeoutException -> RelayConnectivityException("Relay timed out during $operation.", this)
     is IOException -> RelayConnectivityException("Relay unreachable during $operation.", this)
     else -> this as? Exception ?: IllegalStateException("Relay $operation failed.", this)

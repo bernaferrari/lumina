@@ -40,7 +40,8 @@ class NativeSoakAcceptanceTest {
     fun movingVideoAndMetadataStayLiveWithBoundedResources() = runBlocking {
         val duration = System.getenv("LUMINA_ACCEPTANCE_SOAK_SECONDS")?.toLong()
         assumeTrue("Requires a bounded moving fixture and verified host runtime", duration != null)
-        assumeTrue("Resource sampler requires a Mac viewer", System.getProperty("os.name").contains("Mac"))
+        val linux = System.getProperty("os.name").contains("Linux")
+        require(linux || System.getProperty("os.name").contains("Mac")) { "Resource sampler requires Linux or macOS" }
         val seconds = requireNotNull(duration).also { require(it in 30..86400) }
         val address = requireNotNull(System.getenv("LUMINA_ACCEPTANCE_HOST"))
         val identity = Path.of(requireNotNull(System.getenv("LUMINA_ACCEPTANCE_IDENTITY_DIR")))
@@ -119,7 +120,11 @@ class NativeSoakAcceptanceTest {
                     val (rss, threads) = withContext(Dispatchers.IO) {
                         val pid = ProcessHandle.current().pid().toString()
                         val sampledRss = ps("-p", pid, "-o", "rss=").trim().toLong() * 1024
-                        val sampledThreads = ps("-M", "-p", pid, "-o", "pid=").lineSequence().count { it.isNotBlank() }
+                        val sampledThreads = if (linux) {
+                            ps("-p", pid, "-o", "nlwp=").trim().toInt()
+                        } else {
+                            ps("-M", "-p", pid, "-o", "pid=").lineSequence().count { it.isNotBlank() }
+                        }
                         sampledRss to sampledThreads
                     }
                     if (elapsed <= warmup || baselineRss == 0L) {

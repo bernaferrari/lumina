@@ -213,6 +213,12 @@ pub struct CompanionWorkspace {
     pub name: String,
     pub active: bool,
     pub windows: u32,
+    #[serde(default)]
+    pub monitor: Option<String>,
+    #[serde(default)]
+    pub layout: Option<String>,
+    #[serde(default)]
+    pub visible: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -232,6 +238,10 @@ pub struct CompanionWindow {
     pub height: Option<i32>,
     #[serde(default)]
     pub floating: bool,
+    #[serde(default)]
+    pub minimized: bool,
+    #[serde(default)]
+    pub restore_workspace: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<CompanionAsset>,
 }

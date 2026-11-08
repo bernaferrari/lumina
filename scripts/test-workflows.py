@@ -30,6 +30,7 @@ CHECKS = {
     "test-support-bundle.py": (), "test-previous-appcast.py": (), "test-release-installer.py": (),
     "test-check-release-version.py": (), "test-omarchy-install.py": (), "test-omarchy-remove.py": (),
     "test-omarchy-service.mjs": (),
+    "test-quality-evidence.mjs": (), "test-native-session-soak.py": (),
     "check-docs.sh": ("git",),
     "test-release-metadata.sh": (),
     "test-artifact-identity.sh": ("git", "cargo"),

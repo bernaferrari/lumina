@@ -20,14 +20,15 @@ import com.lumina.ui.components.modalAction
 import com.lumina.ui.res.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
-internal fun GliffSetupSheet(onDismiss: () -> Unit, onSave: (GliffProfile, String) -> Unit) {
-    var host by remember { mutableStateOf("") }
-    var username by remember { mutableStateOf("") }
+internal fun GliffSetupSheet(onDismiss: () -> Unit, saveOnly: Boolean = false, onSave: (GliffProfile, String) -> Unit) {
+    var host by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    var username by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var key by remember { mutableStateOf<GliffHostKey?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -35,7 +36,9 @@ internal fun GliffSetupSheet(onDismiss: () -> Unit, onSave: (GliffProfile, Strin
     val scope = rememberCoroutineScope()
     val address = remember(host) { parseProtocolComputerAddress(host, "gliff", 22) }
     LuminaConnectionDialog(
-        title = stringResource(Res.string.add_gliff), onDismiss = onDismiss, busy = busy,
+        title = stringResource(Res.string.add_gliff),
+        onDismiss = onDismiss,
+        busy = busy,
         footer = {
             OmarchyButton(
                 onClick = {
@@ -47,23 +50,61 @@ internal fun GliffSetupSheet(onDismiss: () -> Unit, onSave: (GliffProfile, Strin
                         busy = true
                         error = false
                         scope.launch {
-                            try { key = withContext(Dispatchers.IO) { GliffPlatform.probe(target.host, target.port) } }
-                            catch (cancelled: CancellationException) { throw cancelled }
-                            catch (_: Exception) { error = true }
-                            finally { busy = false }
+                            try {
+                                key = withContext(Dispatchers.IO) { GliffPlatform.probe(target.host, target.port) }
+                            } catch (
+                                cancelled: CancellationException,
+                            ) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                error = true
+                            } finally {
+                                busy = false
+                            }
                         }
                     }
                 },
                 enabled = !busy && address != null && username.isNotBlank() && password.isNotEmpty(),
                 modifier = Modifier.modalAction(),
-            ) { Text(stringResource(if (busy) Res.string.gliff_checking else if (key == null) Res.string.gliff_review else Res.string.connect)) }
+            ) {
+                Text(
+                    stringResource(
+                        if (busy) {
+                            Res.string.gliff_checking
+                        } else if (key ==
+                            null
+                        ) {
+                            Res.string.gliff_review
+                        } else if (saveOnly) {
+                            Res.string.app_save
+                        } else {
+                            Res.string.connect
+                        },
+                    ),
+                )
+            }
         },
     ) {
         LuminaDialogText(stringResource(Res.string.gliff_host_help))
-        ConnectionFormField(host, { host = it; key = null; error = false }, stringResource(Res.string.gliff_host), Modifier.fillMaxWidth(), enabled = !busy)
-        ConnectionFormField(username, { username = it }, stringResource(Res.string.gliff_username), Modifier.fillMaxWidth(), enabled = !busy)
-        ConnectionFormField(password, { password = it }, stringResource(Res.string.gliff_password), Modifier.fillMaxWidth(), enabled = !busy,
-            visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+        ConnectionFormField(host, {
+            host = it
+            key = null
+            error = false
+        }, stringResource(Res.string.gliff_host), Modifier.fillMaxWidth(), enabled = !busy)
+        ConnectionFormField(username, {
+            username = it
+        }, stringResource(Res.string.gliff_username), Modifier.fillMaxWidth(), enabled = !busy)
+        ConnectionFormField(
+            password,
+            {
+                password = it
+            },
+            stringResource(Res.string.gliff_password),
+            Modifier.fillMaxWidth(),
+            enabled = !busy,
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        )
         if (error) Text(stringResource(Res.string.gliff_unavailable), color = MaterialTheme.colorScheme.error)
         key?.let {
             LuminaDialogText(stringResource(Res.string.gliff_fingerprint_help))

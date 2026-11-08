@@ -83,7 +83,6 @@ class HomeConnectCoordinator(
 
     suspend fun connectWithSupportCode(relayUrl: String, code: String): SupportCodeConnectResult {
         val conn = relayDeviceRegistry.connectWithSupportCode(relayUrl, code)
-        rememberLastHost(conn.deviceId, conn.deviceId)
         return SupportCodeConnectResult(deviceId = conn.deviceId)
     }
 
@@ -93,8 +92,6 @@ class HomeConnectCoordinator(
             config.copy(
                 viewer =
                 config.viewer.copy(
-                    lastConnectedHostId = deviceId,
-                    lastConnectedHostName = displayName,
                     relayConnectPassword = password,
                 ),
             )
@@ -112,38 +109,32 @@ class HomeConnectCoordinator(
         }
     }
 
-    suspend fun prepareHostConnect(hostId: String, displayName: String, host: RemoteHost?) {
-        host?.let { hostRepository.upsertHost(it.copy(online = true)) }
-        rememberLastHost(hostId, displayName)
-    }
-
-    suspend fun prepareAddressConnect(address: String) {
-        rememberLastHost(address, address)
-    }
-
-    suspend fun prepareVncConnect(machine: VncMachine) {
-        rememberLastHost(machine.hostEndpointId(), machine.name)
-    }
-
-    suspend fun prepareRdpConnect(machine: RdpMachine) {
-        rememberLastHost(machine.hostEndpointId(), machine.name)
+    suspend fun prepareHostConnect(host: RemoteHost?) {
+        host?.let { hostRepository.upsertHost(it) }
     }
 
     suspend fun saveGliffComputer(gliff: com.lumina.domain.model.GliffProfile, password: String): String {
         val existing = sessionRepository.getProfiles().firstOrNull {
             it.preferredTransport == com.lumina.domain.model.TransportType.GLIFF &&
-                it.gliff?.host == gliff.host && it.gliff?.port == gliff.port && it.gliff?.username == gliff.username
+                it.gliff?.host == gliff.host &&
+                it.gliff?.port == gliff.port &&
+                it.gliff?.username == gliff.username
         }
         val id = existing?.id ?: "gliff_${kotlin.random.Random.nextLong().toULong().toString(36)}"
         val name = existing?.name ?: gliff.host
         val caps = com.lumina.domain.model.Capability(transport = com.lumina.domain.model.TransportType.GLIFF)
         val profile = (existing ?: com.lumina.domain.model.ConnectionProfile(id = id, name = name, hostId = id))
             .copy(preferredTransport = com.lumina.domain.model.TransportType.GLIFF, gliff = gliff)
-        val host = RemoteHost(id = id, displayName = name, platform = com.lumina.domain.model.Platform.LINUX,
-            capabilities = caps, address = gliff.host, port = gliff.port,
-            path = com.lumina.domain.model.ConnectivityPath.PRECONNECT)
+        val host = RemoteHost(
+            id = id,
+            displayName = name,
+            platform = com.lumina.domain.model.Platform.LINUX,
+            capabilities = caps,
+            address = gliff.host,
+            port = gliff.port,
+            path = com.lumina.domain.model.ConnectivityPath.PRECONNECT,
+        )
         machineLifecycleRepository.saveMachineAtomic(profile, host, sshPassword = password)
-        rememberLastHost(id, name)
         return id
     }
 
@@ -306,18 +297,6 @@ class HomeConnectCoordinator(
     )
 
     fun relayOnboardingHint(config: LuminaConfig): RelayOnboardingStatus = HomeConnectValidation.relayOnboardingHint(config)
-
-    private suspend fun rememberLastHost(hostId: String, displayName: String) {
-        configRepository.updateConfig { config ->
-            config.copy(
-                viewer =
-                config.viewer.copy(
-                    lastConnectedHostId = hostId,
-                    lastConnectedHostName = displayName,
-                ),
-            )
-        }
-    }
 
     data class SupportCodeConnectResult(val deviceId: String)
 

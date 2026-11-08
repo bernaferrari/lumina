@@ -144,6 +144,7 @@ class SessionNotificationContentConsentTest {
                 configRepository = configRepository,
                 credentialVault = vault,
                 hostRepository = NoOpHostRepository(),
+                savedHostRepository = com.lumina.ui.testing.MemorySavedHostRepository(),
             )
         val eventBus = DefaultPluginEventBus()
         val logDir = Files.createTempDirectory("lumina-consent-test")

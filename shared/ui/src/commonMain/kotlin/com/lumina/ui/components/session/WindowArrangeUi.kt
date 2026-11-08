@@ -286,7 +286,7 @@ internal fun WorkspaceMiniMap(
     onFocus: (String) -> Unit,
     dragSource: @Composable Modifier.(String) -> Modifier,
 ) {
-    val tiles = companionWindowLayout(windows.filter { !it.floating })
+    val tiles = companionWindowLayout(windows.filter { !it.minimized }.sortedBy { it.focused })
     if (tiles.isEmpty()) return
     val colors = MaterialTheme.colorScheme
     val extentX = tiles.maxOf { it.left + it.width }

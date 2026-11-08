@@ -519,6 +519,7 @@ class SessionScreenFileTransferIntegrationTest {
                 configRepository = config,
                 credentialVault = vault,
                 hostRepository = NoOpHostRepository(),
+                savedHostRepository = com.lumina.ui.testing.MemorySavedHostRepository(),
             )
             vm = SessionViewModel(
                 sessionConnect = coordinator,

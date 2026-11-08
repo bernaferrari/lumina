@@ -46,8 +46,13 @@ assert.throws(() => buildConnectUrl("", "office.local"), /viewer URL/);
 assert.throws(() => buildConnectUrl("javascript:alert(1)", "office.local"), /http/);
 assert.throws(() => buildConnectUrl("https://user:pass@example.com", "office.local"), /without/);
 assert.throws(() => buildConnectUrl("https://example.com", " "), /computer address/);
-const url = new URL(buildConnectUrl("https://viewer.example/app?region=local", "123456789"));
-assert.equal(url.searchParams.get("host"), "123456789");
+const url = new URL(buildConnectUrl("https://viewer.example/app?region=local", "office.local"));
+assert.equal(url.searchParams.get("host"), "office.local");
 assert.equal(url.searchParams.get("region"), "local");
 assert.equal(url.searchParams.get("connect"), "1");
 console.log("connect-form.test.mjs ok");
+
+assert.throws(() => buildConnectUrl("https://viewer.example", "123456789"), /complete pairing invitation/);
+const invitationTarget = new URL(buildConnectUrl("https://viewer.example?host=old", "lumina://host?data=example"));
+assert.equal(invitationTarget.searchParams.has("host"), false);
+assert.equal(new URLSearchParams(invitationTarget.hash.slice(1)).get("pairing"), "lumina://host?data=example");

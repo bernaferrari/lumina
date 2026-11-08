@@ -1,11 +1,24 @@
 package com.lumina.engine.rust
 
+import com.lumina.domain.connectivity.ConnectionRetryHint
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class RustBridgeErrorMappingTest {
+    private class NetworkFailure(message: String, override val retryable: Boolean) :
+        Exception(message),
+        ConnectionRetryHint
+
+    @Test
+    fun networkBoundaryRetryPolicyOutranksRelayAndCredentialWords() {
+        assertTrue(RustBridgeErrorMapping.isReconnectableFailure(NetworkFailure("Relay timed out refreshing credentials", true)))
+        assertFalse(
+            RustBridgeErrorMapping.isReconnectableFailure(NetworkFailure("Connection reset while credentials were rejected", false)),
+        )
+    }
+
     @Test
     fun tailnetSignInAndWrongNetworkGuidanceNeverArmsAutomaticNetworkRetries() {
         val terminalGuidance = listOf(

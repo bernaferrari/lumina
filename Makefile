@@ -1,4 +1,4 @@
-.PHONY: rust rust-release rust-prune rust-prune-light desktop android relay moq-relay moq-smoke docs-check smoke test ship demo-relay latency-bakeoff reconnect-soak codec-readiness support-bundle quality-9 wan-soak package-desktop
+.PHONY: rust rust-release rust-prune rust-prune-light desktop android relay moq-relay moq-smoke docs-check smoke test ship demo-relay latency-bakeoff reconnect-soak codec-readiness support-bundle quality-9 wan-soak package-desktop relay-health-smoke native-session-soak
 
 rust:
 	./scripts/build-rust.sh
@@ -92,6 +92,12 @@ quality-9:
 
 wan-soak:
 	./scripts/wan-soak.sh
+
+relay-health-smoke:
+	./scripts/relay-health-smoke.sh
+
+native-session-soak:
+	./scripts/native-session-soak.sh
 
 package-desktop:
 	./scripts/package-desktop.sh

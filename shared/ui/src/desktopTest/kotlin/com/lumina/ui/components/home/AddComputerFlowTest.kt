@@ -13,10 +13,12 @@ import com.lumina.connectivity.pairing.PairingPreview
 import com.lumina.domain.model.PairingAuthorityKind
 import com.lumina.domain.model.Platform
 import com.lumina.domain.model.RemoteHost
+import com.lumina.ui.platform.supportsGliff
 import com.lumina.ui.res.Res
 import com.lumina.ui.res.add_address_or_invite
 import com.lumina.ui.res.add_other
 import com.lumina.ui.res.add_other_title
+import com.lumina.ui.res.add_other_without_gliff
 import com.lumina.ui.res.add_scan
 import com.lumina.ui.res.add_setup
 import com.lumina.ui.res.add_setup_guide
@@ -156,7 +158,7 @@ class AddComputerFlowTest {
     }
 
     @Test fun supportCodeKeepsItsValueAndInlineFailureUntilTheUserRetries() = Sheet(makeBusyOnRequest = true).use { sheet ->
-        sheet.click(l10n(Res.string.add_other))
+        sheet.click(l10n(if (supportsGliff) Res.string.add_other else Res.string.add_other_without_gliff))
         sheet.click(l10n(Res.string.ux_support_code_title))
         sheet.input("12 34 56")
         sheet.pointerClick(l10n(Res.string.connect))
@@ -280,7 +282,7 @@ class AddComputerFlowTest {
         sheet.click(l10n(Res.string.ux_nearby))
         assertEquals(listOf("discover"), sheet.calls)
         sheet.back()
-        sheet.click(l10n(Res.string.add_other))
+        sheet.click(l10n(if (supportsGliff) Res.string.add_other else Res.string.add_other_without_gliff))
         sheet.click(l10n(Res.string.ux_windows_remote_desktop))
         sheet.click(l10n(Res.string.ux_vnc))
         assertEquals(listOf("discover", "rdp", "vnc"), sheet.calls)
@@ -296,7 +298,7 @@ class AddComputerFlowTest {
     }
 
     @Test fun missingRelayShowsRecoveryWithoutPretendingToConnect() = Sheet(relayEnabled = false).use { sheet ->
-        sheet.click(l10n(Res.string.add_other))
+        sheet.click(l10n(if (supportsGliff) Res.string.add_other else Res.string.add_other_without_gliff))
         assertFalse(sheet.hasText(l10n(Res.string.ux_support_code_title)))
         assertTrue(sheet.calls.isEmpty())
     }

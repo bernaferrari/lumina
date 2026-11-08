@@ -255,6 +255,7 @@ internal fun Modifier.windowLift(
     pointerInput(state) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            if (down.type != androidx.compose.ui.input.pointer.PointerType.Touch) return@awaitEachGesture
             val rects = liveWindowRects(snapshot(), frame())
             val hit = rects.firstOrNull { it.second.contains(down.position) } ?: return@awaitEachGesture
             // Claim the hold a little before the remote-input layers would turn it into a mouse press.

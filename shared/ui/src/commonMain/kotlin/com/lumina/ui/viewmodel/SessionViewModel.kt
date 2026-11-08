@@ -216,6 +216,7 @@ class SessionViewModel(
             streamController = sunshineStreamController,
             companionSessionProvider = { runtime.companionSession },
             streamQualityProvider = { StreamQualityProfiles.resolve(configRepository.getConfig().streaming) },
+            onStreamAuthenticated = sessionConnect::recordSuccessfulConnection,
         )
     private val deckPreferences = SessionDeckPreferences(this, configRepository)
     private val textController = SessionTextController(this, { runtime.engine }, companion.requests) { events ->
@@ -231,6 +232,7 @@ class SessionViewModel(
             engineFactory = engineFactory,
             pluginCoordinator = pluginCoordinator,
             configRepository = configRepository,
+            sessionConnect = sessionConnect,
             interactionLogger = interactionLogger,
             credentialVault = credentialVault,
             engineObserver = { engineObserver },

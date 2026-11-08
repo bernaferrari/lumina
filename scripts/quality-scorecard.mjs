@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { execFileSync } from 'node:child_process';
+import { validateDeviceEvidence } from './quality-evidence.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const qualityDir = path.join(root, 'build', 'quality');
@@ -96,14 +97,13 @@ for (const [id, label, filename] of [
   ['mobile_device', 'Mobile device experience', 'device/mobile.json'],
   ['desktop_device', 'Desktop device experience', 'device/desktop.json'],
   ['accessibility', 'Touch, keyboard, and screen-reader accessibility', 'device/accessibility.json'],
-  ['competitor', 'RustDesk/AnyDesk controlled bakeoff', 'device/competitor.json'],
+  ['competitor', 'RustDesk/Chrome Remote Desktop controlled bakeoff', 'device/competitor.json'],
 ]) {
   const evidence = readJson(filename);
-  const validScore = Number.isFinite(evidence?.score) && evidence.score >= 0 && evidence.score <= 10;
-  const verified = evidence?.passed === true && validScore;
+  const verified = validateDeviceEvidence(evidence, { id, root, commit: currentCommit });
   areas.push(verified
     ? area(id, label, boundedScore(evidence.score), evidence.score >= 8.5 ? 'verified' : 'failed', filename, evidence.summary || 'Physical-device evidence supplied.')
-    : area(id, label, null, 'unverified', null, 'Requires real-device evidence; it is never inferred from a successful compile.'));
+    : area(id, label, null, 'unverified', null, 'Requires current schema-2 device evidence, matching artifact and raw-result hashes, and all required scenarios.'));
 }
 
 const verified = areas.filter((entry) => entry.status === 'verified' && Number.isFinite(entry.score));

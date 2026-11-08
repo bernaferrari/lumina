@@ -65,9 +65,14 @@ class ConnectToHostUseCase(
                 recording = false, printing = false, e2ee = false,
             )
             return NegotiatedSession(
-                sessionId = generateSessionId(), role = SessionRole.VIEWER,
-                hostCapabilities = caps, clientCapabilities = caps, agreed = caps,
-                hostAddress = gliff.host, gliff = gliff, gliffPassword = password,
+                sessionId = generateSessionId(),
+                role = SessionRole.VIEWER,
+                hostCapabilities = caps,
+                clientCapabilities = caps,
+                agreed = caps,
+                hostAddress = gliff.host,
+                gliff = gliff,
+                gliffPassword = password,
             )
         }
         val endpointCredential = deviceTrustRepository?.credentialForHost(profile.hostId)

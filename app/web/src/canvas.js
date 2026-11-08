@@ -8,6 +8,9 @@ export class StreamCanvas {
     this.bitmap = null;
     this.pendingFrame = null;
     this.rafId = 0;
+    this.zoom = 1;
+    this.panX = 0;
+    this.panY = 0;
   }
 
   setSmoothScaling(enabled) {
@@ -63,6 +66,7 @@ export class StreamCanvas {
     this.redraw();
   }
   dispose() {
+    this.zoom = 1; this.panX = this.panY = 0;
     this.frameWidth = 0;
     this.frameHeight = 0;
     if (this.rafId) {
@@ -98,14 +102,44 @@ export class StreamCanvas {
     }
   }
 
+  resetViewport() {
+    this.zoom = 1; this.panX = this.panY = 0;
+    this.redraw();
+  }
+
+  zoomAt(clientX, clientY, factor, dx = 0, dy = 0) {
+    if (!Number.isFinite(factor) || factor <= 0) return;
+    const rect = this.canvas.getBoundingClientRect();
+    const previous = this.zoom;
+    this.zoom = Math.min(4, Math.max(1, this.zoom * factor));
+    const ratio = this.zoom / previous;
+    const x = clientX - rect.left - rect.width / 2;
+    const y = clientY - rect.top - rect.height / 2;
+    this.panX = x - (x - this.panX) * ratio + dx;
+    this.panY = y - (y - this.panY) * ratio + dy;
+    this.layout(rect.width, rect.height);
+    this.redraw();
+  }
+
+  layout(width, height) {
+    const rect = this.canvas.getBoundingClientRect();
+    const scale = Math.min(rect.width / this.frameWidth, rect.height / this.frameHeight) * this.zoom;
+    const drawW = this.frameWidth * scale, drawH = this.frameHeight * scale;
+    const maxX = Math.max(0, (drawW - rect.width) / 2), maxY = Math.max(0, (drawH - rect.height) / 2);
+    this.panX = Math.min(maxX, Math.max(-maxX, this.panX));
+    this.panY = Math.min(maxY, Math.max(-maxY, this.panY));
+    return {
+      drawW: drawW * width / rect.width,
+      drawH: drawH * height / rect.height,
+      offsetX: ((rect.width - drawW) / 2 + this.panX) * width / rect.width,
+      offsetY: ((rect.height - drawH) / 2 + this.panY) * height / rect.height,
+    };
+  }
+
   redraw() {
     if (!this.bitmap || !this.frameWidth || !this.frameHeight) return;
     const { width, height } = this.canvas;
-    const scale = Math.min(width / this.frameWidth, height / this.frameHeight);
-    const drawW = this.frameWidth * scale;
-    const drawH = this.frameHeight * scale;
-    const offsetX = (width - drawW) / 2;
-    const offsetY = (height - drawH) / 2;
+    const { drawW, drawH, offsetX, offsetY } = this.layout(width, height);
 
     this.ctx.fillStyle = "#05070a";
     this.ctx.fillRect(0, 0, width, height);
@@ -130,11 +164,7 @@ export class StreamCanvas {
       || rect.width <= 0 || rect.height <= 0) return null;
     const x = clientX - rect.left;
     const y = clientY - rect.top;
-    const scale = Math.min(rect.width / this.frameWidth, rect.height / this.frameHeight);
-    const drawW = this.frameWidth * scale;
-    const drawH = this.frameHeight * scale;
-    const offsetX = (rect.width - drawW) / 2;
-    const offsetY = (rect.height - drawH) / 2;
+    const { drawW, drawH, offsetX, offsetY } = this.layout(rect.width, rect.height);
     const nx = (x - offsetX) / drawW;
     const ny = (y - offsetY) / drawH;
     if (nx < 0 || ny < 0 || nx > 1 || ny > 1) return null;

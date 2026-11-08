@@ -11,6 +11,18 @@ const NAMED_CODES = {
   ArrowRight: 39,
   ArrowDown: 40,
   Delete: 46,
+  Insert: 45,
+  CapsLock: 20,
+  NumLock: 144,
+  ScrollLock: 145,
+  Pause: 19,
+  PrintScreen: 44,
+  NumpadEnter: 13,
+  NumpadMultiply: 106,
+  NumpadAdd: 107,
+  NumpadSubtract: 109,
+  NumpadDecimal: 110,
+  NumpadDivide: 111,
   ControlLeft: 17,
   ControlRight: 17,
   ShiftLeft: 16,
@@ -53,6 +65,7 @@ const NAMED_CODES = {
 
 export function hostKeyCode(event) {
   if (NAMED_CODES[event.code] != null) return NAMED_CODES[event.code];
+  if (/^Numpad[0-9]$/.test(event.code)) return 96 + Number(event.code.slice(-1));
   if (event.code.startsWith("Key") && event.code.length === 4) {
     return event.code.charCodeAt(3);
   }

@@ -46,6 +46,7 @@ internal class SessionProtocolOpener(
     private val engineFactory: ProtocolEngineFactory,
     private val pluginCoordinator: SessionPluginCoordinator,
     private val configRepository: ConfigRepository,
+    private val sessionConnect: SessionConnectCoordinator,
     private val interactionLogger: InteractionLogger,
     private val credentialVault: CredentialVault,
     private val engineObserver: () -> SessionEngineObserver,
@@ -71,7 +72,7 @@ internal class SessionProtocolOpener(
         qualityProfile: StreamQualityProfile,
         automaticOwner: SessionConnectionAttempts.AutomaticReconnectOwner? = null,
         attemptOwner: SessionConnectionAttempts.ConnectionAttemptOwner = attempts.owner,
-    ) = attempts.trackConnectJob(
+    ): Job = attempts.trackConnectJob(
         host.intent {
             if (!attempts.owns(attemptOwner, automaticOwner)) return@intent
             adaptiveQuality.stop()
@@ -190,17 +191,8 @@ internal class SessionProtocolOpener(
                     // failure must not strand an authenticated engine before its
                     // connected state and frame observer have been published.
                     try {
-                        configRepository.updateConfig { config ->
-                            config.copy(
-                                viewer =
-                                config.viewer.copy(
-                                    lastConnectedHostId = hostId,
-                                    lastConnectedHostName = config.viewer.lastConnectedHostName ?: hostId,
-                                    lastConnectedAt = config.viewer.lastConnectedAt +
-                                        (hostId to kotlin.time.Clock.System.now().toEpochMilliseconds()),
-                                ),
-                            )
-                        }
+                        if (!ownsConnectionAttempt()) return@onSuccess
+                        sessionConnect.recordSuccessfulConnection(hostId, state.connection.hostDisplayName)
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (_: Exception) {
@@ -322,8 +314,60 @@ internal class SessionProtocolOpener(
                         pendingVncNegotiated = negotiated
                         return@intent
                     }
-                    val message = classifyConnectionError(error, negotiated.agreed.transport)
-                    val retryReason = SessionLifecyclePolicy.reconnectReason(error, message)
+                    var failure = error
+                    if (connectResult.isFailure) {
+                        val config = configRepository.getConfig()
+                        currentCoroutineContext().ensureActive()
+                        if (!ownsConnectionAttempt()) return@intent
+                        val relayProfile = relayFallbackProfile(profile, config, negotiated, error, state.video.nativeVideoEnabled)
+                        if (relayProfile != null) {
+                            // No parallel owner: retire the failed QUIC engine before
+                            // asking the relay for a separately authenticated session.
+                            runtime.teardownScope.launch { runCatching { runtime.disposeProtocolEngine(protocolEngine) } }.join()
+                            currentCoroutineContext().ensureActive()
+                            if (!ownsConnectionAttempt()) return@intent
+                            runtime.lastProfile = relayProfile
+                            runtime.companionSession = false
+                            val relay = try {
+                                Result.success(
+                                    sessionConnect.negotiateConnect(relayProfile, config).also { candidate ->
+                                        require(
+                                            candidate.agreed.transport == TransportType.WEBRTC &&
+                                                candidate.hostCertB64 == negotiated.hostCertB64 &&
+                                                candidate.e2eeCredential == negotiated.e2eeCredential,
+                                        ) { "The computer's pairing changed. Reconnect to verify it." }
+                                    },
+                                )
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (relayError: Exception) {
+                                Result.failure(relayError)
+                            }
+                            currentCoroutineContext().ensureActive()
+                            if (!ownsConnectionAttempt()) return@intent
+                            val relaySession = relay.getOrNull()
+                            if (relaySession != null) {
+                                // WebRTC provides the desktop stream; companion-only
+                                // controls require QUIC. Never enable video when the
+                                // person explicitly turned it off (policy above).
+                                reduce {
+                                    state.copy(
+                                        connection = state.connection.copy(
+                                            companionMode = false,
+                                            connectionPath = relaySession.connectionPath,
+                                            resolvedEndpoint = relaySession.relayEndpoint,
+                                        ),
+                                    )
+                                }
+                                pendingNegotiated = null
+                                open(hostId, relayProfile, relaySession, streaming, qualityProfile, automaticOwner, attemptOwner)
+                                return@intent
+                            }
+                            failure = requireNotNull(relay.exceptionOrNull())
+                        }
+                    }
+                    val message = classifyConnectionError(failure, negotiated.agreed.transport)
+                    val retryReason = SessionLifecyclePolicy.reconnectReason(failure, message)
                     if (retryReason == null) {
                         if (!attempts.retainTerminalOutcome(attemptOwner, hostId, protocolEngine, message)) return@intent
                         attempts.clearAutomaticChain()

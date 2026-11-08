@@ -171,7 +171,7 @@ class SettingsPagesLayoutTest {
 
             SettingsPage.TrustedDevices -> SettingsTrustedDevicesPage(
                 settings = settings,
-                onTrustLastConnectedHost = {},
+                onTrustHost = {},
                 onRemoveTrustedHost = {},
             )
 

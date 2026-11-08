@@ -823,4 +823,19 @@ lumina-host-agent share pair</string>
     <string name="power_lock_description">The remote screen will be locked.</string>
     <string name="power_logoff_description">The remote user will be logged off and this session will end.</string>
     <string name="keyboard_live_hint">Type here · sent immediately</string>
+    <string name="desktop_layout">Workspace layout</string>
+    <string name="desktop_tiling">Tiling</string>
+    <string name="desktop_scrolling">Scrolling</string>
+    <string name="desktop_floating">Floating</string>
+    <string name="desktop_minimize">Minimize to dock</string>
+    <string name="desktop_restore">Restore window</string>
+    <string name="desktop_move_left">Move left</string>
+    <string name="desktop_move_right">Move right</string>
+    <string name="desktop_move_up">Move up</string>
+    <string name="desktop_move_down">Move down</string>
+    <string name="desktop_position">Position window</string>
+    <string name="desktop_position_x">Horizontal position</string>
+    <string name="desktop_position_y">Vertical position</string>
+    <string name="desktop_position_apply">Move window</string>
+    <string name="desktop_minimized_windows">Minimized windows</string>
 </resources>

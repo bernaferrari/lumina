@@ -124,8 +124,11 @@ fun LuminaApp(
         LaunchedEffect(accent, darkTheme) { onAppearance(accent, darkTheme) }
     }
 
+    val systemReduceMotion = com.lumina.ui.platform.systemReducedMotionRequested()
     CompositionLocalProvider(
+        com.lumina.ui.platform.LocalSystemReduceMotion provides systemReduceMotion,
         LocalSessionWindowHost provides sessionWindowHost,
+        com.lumina.ui.platform.LocalReduceMotion provides config.app.reduceMotion,
         com.lumina.ui.navigation.LocalNativeNavigation provides nativeNavigation,
     ) {
         LuminaTheme(darkTheme = darkTheme, colorSchemeOverride = dynamicScheme) {

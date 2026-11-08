@@ -9,6 +9,23 @@ import kotlin.test.assertTrue
 
 class EndpointCandidateSelectionTest {
     @Test
+    fun productionKeepsAllEligibleRoutesForAuthenticatedQuicAttempts() = runBlocking {
+        val candidates = listOf(
+            EndpointCandidate.parse("192.0.2.10:4433", 4433, EndpointCandidateRoute.LAN)!!,
+            EndpointCandidate.parse("100.64.0.2:4433", 4433, EndpointCandidateRoute.TAILNET)!!,
+        )
+        val identity = PinnedEndpointIdentity("computer", "pinned-der")
+        val selector = EndpointCandidateSelector(SessionEndpointCandidateConnector())
+        val outcome = assertIs<EndpointSelectionOutcome.Deferred>(selector.select(candidates, identity, EndpointConnectionBudget(3)))
+        assertEquals(candidates.map { it.hostAddress }, outcome.asResolvedEndpoint().hostAddressCandidates)
+        assertEquals("pinned-der", outcome.asResolvedEndpoint().hostCertB64)
+        val tailnet = assertIs<EndpointSelectionOutcome.Deferred>(
+            selector.select(candidates, identity, EndpointConnectionBudget(3), setOf(EndpointCandidateRoute.TAILNET)),
+        )
+        assertEquals(listOf("100.64.0.2:4433"), tailnet.asResolvedEndpoint().hostAddressCandidates)
+    }
+
+    @Test
     fun firstAddressFailureFallsBackToNextEligibleRoute() = runBlocking {
         val candidates = listOf(
             EndpointCandidate.parse("192.168.1.20:4433", 4433, EndpointCandidateRoute.LAN)!!,

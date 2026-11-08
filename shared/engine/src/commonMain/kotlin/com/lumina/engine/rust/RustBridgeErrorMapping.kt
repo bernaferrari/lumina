@@ -1,5 +1,7 @@
 package com.lumina.engine.rust
 
+import com.lumina.domain.connectivity.ConnectionRetryHint
+
 /**
  * The single classification of a connection/engine failure.
  *
@@ -114,7 +116,7 @@ object RustBridgeErrorMapping {
     fun isReconnectableFailure(message: String?): Boolean = isReconnectable(classify(message))
 
     /** Preserve typed error semantics before user-facing copy is substituted. */
-    fun isReconnectableFailure(error: Throwable): Boolean = isReconnectable(classify(error))
+    fun isReconnectableFailure(error: Throwable): Boolean = (error as? ConnectionRetryHint)?.retryable ?: isReconnectable(classify(error))
 
     private fun isReconnectable(failure: ConnectionFailureKind): Boolean = when (failure) {
         ConnectionFailureKind.Timeout,

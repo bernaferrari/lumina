@@ -12,7 +12,8 @@ internal fun DesktopCompanionAction.withWorkspaceTarget(snapshot: DesktopCompani
     }
     val workspaces = snapshot?.workspaces.orEmpty()
     val active = workspaces.firstOrNull { it.active }?.id ?: return this
-    val ids = workspaces.map { it.id }.filter { it > 0 }.distinct().sorted()
+    val monitor = workspaces.firstOrNull { it.id == active }?.monitor
+    val ids = workspaces.filter { it.id > 0 && (monitor == null || it.monitor == monitor) }.map { it.id }.distinct().sorted()
     val index = ids.indexOf(active)
     if (index < 0 || ids.isEmpty()) return this
     val destination = ids[(index + direction + ids.size) % ids.size]

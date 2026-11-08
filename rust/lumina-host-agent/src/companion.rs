@@ -219,6 +219,12 @@ fn handle_sync_with_runtime(
         CompanionActionKind::FocusedPreview => focused_preview(request.action.target.as_deref()),
         CompanionActionKind::Video => Err("video is negotiated by the session layer".to_owned()),
         CompanionActionKind::Workspace => dispatch_workspace(request.action.target.as_deref()),
+        CompanionActionKind::WorkspaceLayout
+        | CompanionActionKind::MinimizeWindow
+        | CompanionActionKind::RestoreWindow
+        | CompanionActionKind::MoveFloatingWindow => {
+            dispatch_desktop_mode(kind, request.action.target.as_deref())
+        }
         CompanionActionKind::FocusWindow => dispatch_focus_window(request.action.target.as_deref()),
         CompanionActionKind::MoveWindowToWorkspace => {
             dispatch_move_window(request.action.target.as_deref())

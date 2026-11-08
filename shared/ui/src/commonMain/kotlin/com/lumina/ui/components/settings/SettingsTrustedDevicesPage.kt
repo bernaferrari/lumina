@@ -31,7 +31,8 @@ import org.jetbrains.compose.resources.stringResource
 internal fun SettingsTrustedDevicesPage(
     settings: HomeSettingsState,
     hostNames: Map<String, String> = emptyMap(),
-    onTrustLastConnectedHost: () -> Unit,
+    onTrustHost: (String) -> Unit,
+    savedComputers: Map<String, String> = hostNames,
     onRemoveTrustedHost: (String) -> Unit,
 ) {
     val l10nRemove = stringResource(Res.string.settings_remove_2)
@@ -39,13 +40,8 @@ internal fun SettingsTrustedDevicesPage(
     val l10nAnyComputer = stringResource(Res.string.settings_any_computer)
     val l10nLuminaRefusesToConnect = stringResource(Res.string.settings_lumina_refuses_to_connect_to_computers)
     val l10nLuminaConnectsToAny = stringResource(Res.string.settings_lumina_connects_to_any_computer_you)
-    val l10nAllow = stringResource(Res.string.settings_allow)
-    val l10nTheComputerYouConnected = stringResource(Res.string.settings_the_computer_you_connected_to_last)
-    val l10nTheComputerYouConnected2 = stringResource(Res.string.settings_the_computer_you_connected_to_last_2)
-    val l10nAllow2 = stringResource(Res.string.settings_allow_2)
     var pendingRemoval by remember { mutableStateOf<String?>(null) }
     val lastHost = settings.lastConnectedHostId?.trim()?.takeIf { it.isNotEmpty() }
-    val lastHostIsTrusted = lastHost != null && settings.trustedHosts.any { it.equals(lastHost, ignoreCase = true) }
     fun nameOf(hostId: String) = hostNames[hostId]
         ?: settings.lastConnectedHostName?.takeIf { hostId.equals(lastHost, ignoreCase = true) }
         ?: hostId
@@ -115,25 +111,28 @@ internal fun SettingsTrustedDevicesPage(
         }
     }
 
-    if (lastHost != null && !lastHostIsTrusted) {
-        SettingsActionRow(
-            title = l10nAllow.fill(nameOf(lastHost)),
-            description = if (restricted) {
-                l10nTheComputerYouConnected
+    var choosingComputer by remember { mutableStateOf(false) }
+    val candidates = savedComputers.filterKeys { id -> settings.trustedHosts.none { it.equals(id, ignoreCase = true) } }
+    SettingsActionRow(
+        title = stringResource(Res.string.review_allow_saved_computer),
+        description = stringResource(Res.string.review_allow_saved_computer_help),
+        onClick = { choosingComputer = true },
+    )
+    if (choosingComputer) {
+        com.lumina.ui.components.LuminaConnectionDialog(
+            title = stringResource(Res.string.review_allow_saved_computer),
+            onDismiss = { choosingComputer = false },
+        ) {
+            if (candidates.isEmpty()) {
+                Text(stringResource(Res.string.review_no_saved_computers_to_allow))
             } else {
-                l10nTheComputerYouConnected2
-            },
-            onClick = onTrustLastConnectedHost,
-            shape = settingsGroupShape(index = 0, count = 1),
-            actionLabel = l10nAllow2,
-        )
-    } else if (lastHost == null && !restricted) {
-        SettingsGroupItem {
-            SettingsRowText(
-                title = stringResource(Res.string.ui_nothing_to_allow_yet_b4ec74),
-                description = stringResource(Res.string.ui_connect_to_a_computer_once_then_come_bac_37eb34),
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-            )
+                candidates.entries.sortedBy { it.value.lowercase() }.forEach { (id, name) ->
+                    SettingsActionRow(title = name, description = id, onClick = {
+                        onTrustHost(id)
+                        choosingComputer = false
+                    })
+                }
+            }
         }
     }
 }

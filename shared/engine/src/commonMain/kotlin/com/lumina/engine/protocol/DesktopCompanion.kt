@@ -88,6 +88,10 @@ enum class DesktopCompanionActionKind(val wireName: String, val permission: Desk
     ENCODER_MODE("encoder_mode", DesktopCompanionPermission.INPUT),
     PERFORMANCE_ACTIVITY("performance_activity", DesktopCompanionPermission.INPUT),
     WORKSPACE("workspace", DesktopCompanionPermission.INPUT),
+    WORKSPACE_LAYOUT("workspace_layout", DesktopCompanionPermission.INPUT),
+    MINIMIZE_WINDOW("minimize_window", DesktopCompanionPermission.INPUT),
+    RESTORE_WINDOW("restore_window", DesktopCompanionPermission.INPUT),
+    MOVE_FLOATING_WINDOW("move_floating_window", DesktopCompanionPermission.INPUT),
     FOCUS_WINDOW("focus_window", DesktopCompanionPermission.INPUT),
     MOVE_WINDOW_TO_WORKSPACE("move_window_to_workspace", DesktopCompanionPermission.INPUT),
     REORDER_WINDOW("reorder_window", DesktopCompanionPermission.INPUT),
@@ -399,7 +403,10 @@ data class DesktopCompanionAsset(
 data class DesktopCompanionTheme(val name: String, val background: String, val foreground: String, val accent: String)
 
 @Serializable
-data class DesktopCompanionWorkspace(val id: Int, val name: String, val active: Boolean, val windows: Int)
+data class DesktopCompanionWorkspace(
+    val id: Int, val name: String, val active: Boolean, val windows: Int,
+    val monitor: String? = null, val layout: String? = null, val visible: Boolean = false,
+)
 
 @Serializable
 data class DesktopCompanionWindow(
@@ -413,6 +420,8 @@ data class DesktopCompanionWindow(
     val width: Int? = null,
     val height: Int? = null,
     val floating: Boolean = false,
+    val minimized: Boolean = false,
+    @SerialName("restore_workspace") val restoreWorkspace: Int? = null,
     val icon: DesktopCompanionAsset? = null,
 )
 

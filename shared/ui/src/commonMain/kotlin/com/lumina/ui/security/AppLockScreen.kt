@@ -31,10 +31,9 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.lumina.ui.components.OmarchyAlertDialog
@@ -63,7 +62,6 @@ fun AppLockScreen(
     val scope = rememberCoroutineScope()
     val incorrectPin = stringResource(Res.string.app_lock_incorrect_pin)
     val biometricCanceled = stringResource(Res.string.app_lock_biometric_canceled)
-    val pinDescription = stringResource(Res.string.app_lock_digits_entered, pin.length)
     val focusRequester = remember { FocusRequester() }
 
     fun submitPin() {
@@ -111,8 +109,8 @@ fun AppLockScreen(
                 .fillMaxSize()
                 .focusRequester(focusRequester)
                 .focusable()
-                .onPreviewKeyEvent { event ->
-                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                .onKeyEvent { event ->
+                    if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
                     val digit = event.key.pinDigit()
                     when {
                         digit != null -> {
@@ -153,11 +151,20 @@ fun AppLockScreen(
                 textAlign = TextAlign.Center,
             )
             Spacer(modifier = Modifier.height(24.dp))
-            Text(
-                text = "•".repeat(pin.length).ifEmpty { "— — — —" },
-                modifier = Modifier.semantics { contentDescription = pinDescription },
-                style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.onSurface,
+            com.lumina.ui.components.ConnectionFormField(
+                value = pin,
+                // Preserve legacy non-ASCII PINs for entry/paste; new PINs are normalized at creation.
+                onValueChange = {
+                    pin = it.filter(Char::isDigit).take(12)
+                    error = null
+                },
+                label = stringResource(Res.string.ui_pin_3adadd),
+                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword,
+                    imeAction = androidx.compose.ui.text.input.ImeAction.Done,
+                ),
+                onSubmit = ::submitPin,
             )
             error?.let {
                 Spacer(modifier = Modifier.height(8.dp))

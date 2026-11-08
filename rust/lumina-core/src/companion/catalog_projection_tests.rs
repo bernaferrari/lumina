@@ -25,6 +25,9 @@ fn acknowledged_catalog_omits_static_sections_but_keeps_fresh_desktop_tokens() {
         name: "Work".into(),
         active: true,
         windows: 3,
+        monitor: None,
+        layout: None,
+        visible: false,
     });
     next.project_catalog(Some(&revision)).unwrap();
     assert!(next.catalog_unchanged);

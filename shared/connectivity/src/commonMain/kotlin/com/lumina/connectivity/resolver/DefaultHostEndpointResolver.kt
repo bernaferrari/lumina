@@ -239,10 +239,9 @@ class DefaultHostEndpointResolver(
             }
         }
 
-        // A tailnet peer listing is presence, not an endpoint: without a verified
-        // candidate (connector probe or authenticated reachability) a tailnet
-        // address never becomes "Lumina at the default port" — that fabricated
-        // endpoint used to hand out dead sessions for peers without Lumina.
+        // Tailnet listings are route hints, not proof that Lumina is listening.
+        // Production carries all eligible hints to the authenticated session
+        // handshake. Discovery must not mark any deferred route as online.
         candidateConnector?.let { connector ->
             when (
                 val selection = selectDirectCandidate(
@@ -256,10 +255,16 @@ class DefaultHostEndpointResolver(
                     manualAddress = config.viewer.hostAddress,
                     connector = connector,
                     tailnetOnly = tailscaleRouteRequired,
+                    transport = when {
+                        isVncTransport(profile) || isVncHostId(hostId) -> TransportType.VNC
+                        isRdpSession(profile, hostId) -> TransportType.RDP
+                        else -> TransportType.QUIC
+                    },
                 )
             ) {
                 null -> Unit
                 is EndpointSelectionOutcome.Selected -> return selection.asResolvedEndpoint()
+                is EndpointSelectionOutcome.Deferred -> return selection.asResolvedEndpoint()
                 is EndpointSelectionOutcome.Rejected -> {
                     if (selection.failure.kind == EndpointSelectionFailureKind.IDENTITY_MISMATCH ||
                         selection.failure.kind == EndpointSelectionFailureKind.IDENTITY_NOT_VERIFIED
@@ -420,6 +425,7 @@ class DefaultHostEndpointResolver(
         manualAddress: String?,
         connector: EndpointCandidateConnector,
         tailnetOnly: Boolean,
+        transport: TransportType,
     ): EndpointSelectionOutcome? {
         val candidates = buildList {
             registered
@@ -483,13 +489,13 @@ class DefaultHostEndpointResolver(
                 path = ConnectivityPath.DIRECT_P2P,
             )?.let(::add)
         }
-        // An explicit tailnet route only dials tailnet candidates: a LAN address
+        // An explicit tailnet route only admits tailnet candidates: a LAN address
         // must not silently satisfy a route the caller asked to keep on the tailnet.
         val eligible = if (tailnetOnly) candidates.filter { it.route == EndpointCandidateRoute.TAILNET } else candidates
         if (eligible.isEmpty()) return null
 
         return EndpointCandidateSelector(connector).select(
-            candidates = eligible,
+            candidates = eligible.map { it.copy(transport = transport) },
             pinnedIdentity = pairingCertificate?.let {
                 PinnedEndpointIdentity(hostId = hostId, certificateB64 = it)
             },

@@ -1,5 +1,7 @@
 package com.lumina.ui.components.session
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
@@ -19,6 +21,31 @@ import kotlin.test.*
 @OptIn(ExperimentalComposeUiApi::class)
 class SessionChatSheetTest {
     private fun descendants(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::descendants)
+
+    @Test fun opensAtLatestMessageAndFollowsNewMessagesAtBottom() {
+        var messages by androidx.compose.runtime.mutableStateOf(List(50) { ChatMessage("Message $it", true, it.toLong()) })
+        val scene = ImageComposeScene(390, 640, Density(1f)) {
+            LuminaTheme { SessionChatSheet(true, messages, onSend = { true }, onDismiss = {}) }
+        }
+        fun draw() = repeat(5) {
+            Snapshot.sendApplyNotifications()
+            scene.render(System.nanoTime())
+        }
+        fun visible(text: String) = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }.any {
+            it.config.getOrNull(SemanticsProperties.Text)?.any { value -> value.text == text } == true &&
+                it.boundsInRoot.top >= 0f &&
+                it.boundsInRoot.bottom <= 640f
+        }
+        try {
+            draw()
+            assertTrue(visible("Message 49"))
+            messages = messages + ChatMessage("Latest reply", true, 50)
+            draw()
+            assertTrue(visible("Latest reply"))
+        } finally {
+            scene.close()
+        }
+    }
 
     @Test fun failedSendKeepsTheDraftForRetry() {
         val scene = ImageComposeScene(390, 640, Density(1f)) {

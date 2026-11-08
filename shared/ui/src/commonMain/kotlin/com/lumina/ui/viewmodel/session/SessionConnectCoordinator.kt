@@ -22,7 +22,25 @@ class SessionConnectCoordinator(
     private val configRepository: ConfigRepository,
     private val credentialVault: CredentialVault,
     private val hostRepository: com.lumina.domain.repository.HostRepository,
+    private val savedHostRepository: com.lumina.domain.repository.SavedHostRepository,
 ) {
+    /** Called only after authentication succeeds; attempts must never replace this history. */
+    suspend fun recordSuccessfulConnection(hostId: String, displayName: String) {
+        val now = kotlin.time.Clock.System.now()
+        configRepository.updateConfig { config ->
+            config.copy(
+                viewer = config.viewer.copy(
+                    lastConnectedHostId = hostId,
+                    lastConnectedHostName = displayName,
+                    lastConnectedAt = config.viewer.lastConnectedAt + (hostId to now.toEpochMilliseconds()),
+                ),
+            )
+        }
+        savedHostRepository.getByHostId(hostId)?.let {
+            savedHostRepository.upsert(it.copy(lastConnected = now.toString()))
+        }
+    }
+
     /** Remember a computer found by its Sunshine server, under the name Sunshine reports. */
     suspend fun saveSunshineHost(address: String, name: String) {
         hostRepository.upsertHost(
@@ -63,7 +81,8 @@ class SessionConnectCoordinator(
         val displayName =
             config.viewer.lastConnectedHostName?.takeIf {
                 config.viewer.lastConnectedHostId == hostId
-            } ?: saved?.name ?: hostId
+            } ?: savedHostRepository.getByHostId(hostId)?.displayName
+                ?: saved?.name ?: hostRepository.getHost(hostId)?.displayName ?: hostId
         return withVaultSshCredential(connectionProfileForHost(hostId, displayName, saved))
     }
 

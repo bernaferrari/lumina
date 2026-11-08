@@ -31,6 +31,7 @@ export function createSessionCollab({
     const els = getEls();
     const stream = getStream();
     const rect = els.canvas.getBoundingClientRect();
+    if (stream.frameWidth && typeof stream.layout === "function") return stream.layout(rect.width, rect.height);
     const frameWidth = stream.frameWidth || rect.width;
     const frameHeight = stream.frameHeight || rect.height;
     const scale = Math.min(rect.width / frameWidth, rect.height / frameHeight);

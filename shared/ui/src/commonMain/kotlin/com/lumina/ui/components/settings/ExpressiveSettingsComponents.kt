@@ -310,13 +310,14 @@ internal fun LuminaSwitchRow(
 @Composable
 internal fun LuminaSwitch(checked: Boolean, enabled: Boolean = true, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
+    val duration = if (com.lumina.ui.platform.reducedMotionRequested()) 0 else 160
     val track by animateColorAsState(
         when {
             !enabled -> colors.onSurface.copy(alpha = 0.08f)
             checked -> colors.primary
             else -> colors.onSurface.copy(alpha = 0.10f)
         },
-        tween(160),
+        tween(duration),
     )
     val knob by animateColorAsState(
         when {
@@ -324,9 +325,9 @@ internal fun LuminaSwitch(checked: Boolean, enabled: Boolean = true, modifier: M
             checked -> colors.onPrimary
             else -> colors.onSurfaceVariant
         },
-        tween(160),
+        tween(duration),
     )
-    val knobOffset by animateDpAsState(if (checked) 18.dp else 0.dp, tween(160))
+    val knobOffset by animateDpAsState(if (checked) 18.dp else 0.dp, tween(duration))
     Box(
         modifier
             .size(width = 38.dp, height = 20.dp)
@@ -412,9 +413,10 @@ internal fun SettingsChoice(
     content: @Composable RowScope.() -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val duration = if (com.lumina.ui.platform.reducedMotionRequested()) 0 else 140
     val background by animateColorAsState(
         if (selected) colors.primary.copy(alpha = if (enabled) 0.18f else 0.08f) else unselectedContainerColor,
-        tween(140),
+        tween(duration),
     )
     val contentColor by animateColorAsState(
         when {
@@ -422,7 +424,7 @@ internal fun SettingsChoice(
             selected -> colors.primary
             else -> colors.onSurfaceVariant
         },
-        tween(140),
+        tween(duration),
     )
     androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides contentColor) {
         Row(
@@ -482,7 +484,8 @@ internal fun <T> SettingsSegmentedRow(
 internal fun SettingsDisclosure(label: String, expanded: Boolean, onToggle: () -> Unit) {
     val l10nExpanded = stringResource(Res.string.settings_expanded)
     val l10nCollapsed = stringResource(Res.string.settings_collapsed)
-    val rotation by androidx.compose.animation.core.animateFloatAsState(if (expanded) 180f else 0f, tween(160))
+    val duration = if (com.lumina.ui.platform.reducedMotionRequested()) 0 else 140
+    val rotation by androidx.compose.animation.core.animateFloatAsState(if (expanded) 180f else 0f, tween(duration))
     Row(
         Modifier.clip(SettingsShape).clickable(role = Role.Button, onClick = onToggle)
             .semantics { stateDescription = if (expanded) l10nExpanded else l10nCollapsed }

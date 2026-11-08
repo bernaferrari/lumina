@@ -25,7 +25,7 @@
 
 Most remote desktops send a picture and a mouse. Lumina also speaks Hyprland, so the phone knows your workspaces, windows, keybinds, menu and theme.
 
-- **Workspaces and windows.** Tap a workspace, tap a window, swipe to the next one. Hold a window in the picture to move, swap, resize or close it.
+- **Workspaces and windows.** Tap a workspace, tap a window, swipe to the next one. Open Windows, then Arrange to move, swap, resize or close a window.
 - **Keyboard and pointer.** Type with your phone keyboard, send Super shortcuts and desktop keys, or switch to a trackpad.
 - **Apps and commands.** Open the host's Omarchy menu and pin the actions you use most. The controls keep working with the video off.
 - **Your theme.** Lumina wears the computer's Omarchy theme while you're connected, or pick Tokyo Night, Catppuccin, Gruvbox or any other Omarchy theme yourself.

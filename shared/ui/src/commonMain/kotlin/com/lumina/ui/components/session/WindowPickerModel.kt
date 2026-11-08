@@ -44,7 +44,17 @@ internal fun windowFocusAction(snapshot: DesktopCompanionSnapshot, address: Stri
     if (!enabled || !snapshot.supported || snapshot.windows.none { it.address == address }) {
         null
     } else {
-        DesktopCompanionAction("focus_window", address).scopedTo(snapshot)
+        DesktopCompanionAction(
+            if (snapshot.windows.first {
+                    it.address == address
+                }.minimized
+            ) {
+                "restore_window"
+            } else {
+                "focus_window"
+            },
+            address,
+        ).scopedTo(snapshot)
     }
 
 /** The work strip moves through windows in this workspace, never through compositor directions. */

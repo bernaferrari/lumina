@@ -45,8 +45,9 @@ class SessionConnectCoordinatorTest {
         vault: CredentialVault,
         profiles: MutableList<ConnectionProfile>,
         config: LuminaConfig = LuminaConfig(),
+        configRepository: ConfigRepository = FakeConfigRepository(config),
+        savedHosts: com.lumina.ui.testing.MemorySavedHostRepository = com.lumina.ui.testing.MemorySavedHostRepository(),
     ): SessionConnectCoordinator {
-        val configRepository = FakeConfigRepository(config)
         val sessionRepository = FakeSessionRepository(profiles)
         return SessionConnectCoordinator(
             connectToHost =
@@ -60,7 +61,24 @@ class SessionConnectCoordinatorTest {
             configRepository = configRepository,
             credentialVault = vault,
             hostRepository = NoOpHostRepository(),
+            savedHostRepository = savedHosts,
         )
+    }
+
+    @Test
+    fun authenticatedConnectionUpdatesHistoryAndPreservesSavedMetadata() = runBlocking {
+        val config = FakeConfigRepository(LuminaConfig())
+        val saved = com.lumina.ui.testing.MemorySavedHostRepository()
+        saved.upsert(com.lumina.domain.model.SavedHost("box", "box", "My computer", notes = "Keep these notes"))
+        val coordinator = newCoordinator(newVault(), mutableListOf(), configRepository = config, savedHosts = saved)
+        assertEquals("My computer", coordinator.resolveProfile("box").name)
+        assertNull(config.getConfig().viewer.lastConnectedHostId)
+        coordinator.recordSuccessfulConnection("box", "My computer")
+        assertEquals("box", config.getConfig().viewer.lastConnectedHostId)
+        assertEquals("My computer", config.getConfig().viewer.lastConnectedHostName)
+        kotlin.test.assertNotNull(config.getConfig().viewer.lastConnectedAt["box"])
+        kotlin.test.assertNotNull(saved.getByHostId("box")?.lastConnected)
+        assertEquals("Keep these notes", saved.getByHostId("box")?.notes)
     }
 
     @Test

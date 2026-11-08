@@ -122,8 +122,10 @@ export const VIDEO_CODEC_STRINGS = {
  * @param {number} y Pointer Y coordinate (host space).
  * @returns {string} JSON string for `encodeControlInput`.
  */
-export function mouseMove(x, y) {
-  return JSON.stringify({ type: "mouse_move", x, y });
+export function mouseMove(x, y, refWidth, refHeight) {
+  const reference = Number.isSafeInteger(refWidth) && refWidth > 0 && Number.isSafeInteger(refHeight) && refHeight > 0
+    ? { ref_width: refWidth, ref_height: refHeight } : {};
+  return JSON.stringify({ type: "mouse_move", x, y, ...reference });
 }
 
 /**

@@ -71,6 +71,8 @@ internal fun WorkspaceHeader(
                 .ifBlank { l10nEmpty }
         else -> groupName
     }
+    val minimizedGroup = group.windows.isNotEmpty() && group.windows.all { it.minimized }
+    val displayName = if (minimizedGroup) stringResource(Res.string.desktop_minimized_windows) else name
     val windowCount = group.windows.size
     val headerDescription = pluralStringResource(
         if (active) Res.plurals.sui_workspace_header_current else Res.plurals.sui_workspace_header,
@@ -82,9 +84,9 @@ internal fun WorkspaceHeader(
     Column(modifier.fillMaxWidth().padding(top = if (first) 0.dp else 12.dp).background(fill).border(1.dp, border)) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                .clickable(enabled = enabled && workspace != null, role = Role.Button, onClick = onSwitch)
+                .clickable(enabled = enabled && workspace != null && !minimizedGroup, role = Role.Button, onClick = onSwitch)
                 .semantics {
-                    contentDescription = headerDescription
+                    contentDescription = if (minimizedGroup) displayName else headerDescription
                 }
                 .padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -100,13 +102,13 @@ internal fun WorkspaceHeader(
                     .padding(horizontal = 4.dp, vertical = 1.dp),
             ) {
                 Text(
-                    group.workspaceId.toString(),
+                    if (minimizedGroup) "" else group.workspaceId.toString(),
                     style = MaterialTheme.typography.labelSmall,
                     color = if (active) colors.onPrimary else colors.primary,
                 )
             }
             Text(
-                name,
+                displayName,
                 Modifier.weight(1f),
                 style = MaterialTheme.typography.labelSmall,
                 color = colors.onSurfaceVariant,
@@ -186,6 +188,13 @@ internal fun PickerWindowRow(
         color = colors.onSurfaceVariant,
     )
 
+    var positionOpen by remember(window.address, snapshot.generation) { mutableStateOf(false) }
+    if (positionOpen) {
+        FloatingWindowPositionEditor(window, { positionOpen = false }) { target ->
+            invoke(DesktopCompanionAction("move_floating_window", target).scopedTo(snapshot))
+            positionOpen = false
+        }
+    }
     var options by remember(window.address, snapshot.generation) { mutableStateOf(false) }
     val title = window.title.ifBlank { windowAppName(window.app).ifBlank { l10nUntitledWindow } }
     val lifted = controller.lifted(window.address)
@@ -354,6 +363,40 @@ internal fun PickerWindowRow(
                     options = false
                     onSelect()
                 })
+                if ("minimize_window" in snapshot.capabilities && window.workspaceId == activeWorkspace && !window.minimized) {
+                    OmarchyDropdownMenuItem(text = { Text(stringResource(Res.string.desktop_minimize)) }, onClick = {
+                        options = false
+                        invoke(DesktopCompanionAction("minimize_window", window.address).scopedTo(snapshot))
+                    })
+                }
+                if ("restore_window" in snapshot.capabilities && window.minimized) {
+                    OmarchyDropdownMenuItem(text = { Text(stringResource(Res.string.desktop_restore)) }, onClick = {
+                        options = false
+                        invoke(DesktopCompanionAction("restore_window", window.address).scopedTo(snapshot))
+                    })
+                }
+                if ("move_floating_window" in snapshot.capabilities && window.floating && window.workspaceId == activeWorkspace) {
+                    OmarchyDropdownMenuItem(text = { Text(stringResource(Res.string.desktop_position)) }, onClick = {
+                        options = false
+                        positionOpen = true
+                    })
+                    listOf(
+                        Res.string.desktop_move_left to (-40 to 0),
+                        Res.string.desktop_move_right to (40 to 0),
+                        Res.string.desktop_move_up to (0 to -40),
+                        Res.string.desktop_move_down to (0 to 40),
+                    ).forEach { (label, delta) ->
+                        OmarchyDropdownMenuItem(text = { Text(stringResource(label)) }, onClick = {
+                            options = false
+                            invoke(
+                                DesktopCompanionAction(
+                                    "move_floating_window",
+                                    "${window.address}@${(window.x ?: 0) + delta.first},${(window.y ?: 0) + delta.second}",
+                                ).scopedTo(snapshot),
+                            )
+                        })
+                    }
+                }
                 val displayTarget = LocalClientDisplayTarget.current
                 // The client-sized output is experimental (features.virtualDisplayLab, default off).
                 if (enabled && snapshot.supported && LocalVirtualDisplayLab.current) {
@@ -377,6 +420,12 @@ internal fun PickerWindowRow(
                             },
                         )
                     }
+                }
+                if ("close_window" in snapshot.capabilities && window.workspaceId == activeWorkspace && !window.minimized) {
+                    OmarchyDropdownMenuItem(text = { Text(stringResource(Res.string.session_close)) }, onClick = {
+                        options = false
+                        onWindowState("close_window")
+                    })
                 }
                 if (abilities.windowState && window.workspaceId == activeWorkspace) {
                     OmarchyDropdownMenuItem(

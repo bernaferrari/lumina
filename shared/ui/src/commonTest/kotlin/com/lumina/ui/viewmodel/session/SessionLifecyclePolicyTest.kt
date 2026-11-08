@@ -1,5 +1,8 @@
 package com.lumina.ui.viewmodel.session
 
+import com.lumina.connectivity.relay.RelayAuthException
+import com.lumina.connectivity.relay.RelayConnectivityException
+import com.lumina.connectivity.relay.RelayServerException
 import com.lumina.domain.model.AppSettings
 import com.lumina.domain.model.ConnectionStatus
 import com.lumina.domain.model.LuminaConfig
@@ -18,6 +21,7 @@ import com.lumina.ui.viewmodel.classifyConnectionError
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -30,6 +34,28 @@ import kotlin.test.assertTrue
  * coordinator delegation surfaces here instead of passing silently.
  */
 class SessionLifecyclePolicyTest {
+    @Test
+    fun typedRelayOutageKeepsReconnectChainAliveWhileDenialStopsIt() {
+        assertNotNull(
+            SessionLifecyclePolicy.reconnectReason(
+                RelayConnectivityException("Relay timed out during connect"),
+                "Connection server unavailable",
+            ),
+        )
+        assertNotNull(
+            SessionLifecyclePolicy.reconnectReason(
+                RelayServerException("Relay unavailable", statusCode = 503),
+                "Connection server unavailable",
+            ),
+        )
+        assertNull(
+            SessionLifecyclePolicy.reconnectReason(
+                RelayAuthException("Relay rejected credentials"),
+                "Connection failed",
+            ),
+        )
+    }
+
     @Test
     fun runtimeMismatchPreservesTheLocalRepairActionWithoutNetworkRetries() {
         val error = kotlin.test.assertFailsWith<com.lumina.engine.runtime.RuntimeIdentityGateException> {

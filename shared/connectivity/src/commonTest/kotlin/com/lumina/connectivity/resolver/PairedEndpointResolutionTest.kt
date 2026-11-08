@@ -107,25 +107,37 @@ class PairedEndpointResolutionTest {
     @Test
     fun explicitTailnetChoiceDoesNotReturnSavedLanPairing() = runBlocking {
         val initial = LuminaConfig()
-        val repository = PairingConfig(initial.copy(
-            security = initial.security.copy(pairingCertificates = mapOf("cert_test" to "pinned-der")),
-            connectivity = initial.connectivity.copy(
-                tailscaleEnabled = false,
-                relayFallback = false,
-                preconnectHosts = listOf("cert_test@192.168.1.20:4433"),
+        val repository = PairingConfig(
+            initial.copy(
+                security = initial.security.copy(pairingCertificates = mapOf("cert_test" to "pinned-der")),
+                connectivity = initial.connectivity.copy(
+                    tailscaleEnabled = false,
+                    relayFallback = false,
+                    preconnectHosts = listOf("cert_test@192.168.1.20:4433"),
+                ),
             ),
-        ))
+        )
         val attemptedHosts = mutableListOf<String>()
         val resolver = DefaultHostEndpointResolver(
-            repository, HostRegistry(), KtorRelayDeviceRegistry(repository), TailscaleProbe(), WireGuardProbe(),
+            repository,
+            HostRegistry(),
+            KtorRelayDeviceRegistry(repository),
+            TailscaleProbe(),
+            WireGuardProbe(),
             EndpointCandidateConnector { candidate, _ ->
                 attemptedHosts += candidate.host
                 EndpointAttemptResult.Connected(identityVerified = true)
             },
         )
-        val result = resolver.resolve("cert_test", ConnectionProfile(
-            id = "test", name = "Test", hostId = "cert_test", tailscaleEnabled = true,
-        ))
+        val result = resolver.resolve(
+            "cert_test",
+            ConnectionProfile(
+                id = "test",
+                name = "Test",
+                hostId = "cert_test",
+                tailscaleEnabled = true,
+            ),
+        )
         assertTrue(result.isFailure)
         assertEquals(emptyList(), attemptedHosts)
     }

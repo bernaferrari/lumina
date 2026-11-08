@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
+import { createTouchInput } from "../src/touch-input.js";
 import { createHeldInput } from "../src/held-input.js";
 import { createSessionControl } from "../src/session-control.js";
 import { parseControlEnvelope } from "../src/control.js";
@@ -32,8 +33,8 @@ test("production canvas and window blur release held keys", () => {
     const canvas = surface(), window = surface(), document = surface();
     const source = readFileSync(new URL("../src/app.js", import.meta.url), "utf8");
     const body = source.slice(source.indexOf("function bindInput()"), source.indexOf("\nfunction bindChrome()"));
-    const context = { createHeldInput, sessionControl: f.control, keyEvent, mouseButton, hostKeyCode, shouldCaptureKey,
-      els: { canvas, canvasWrap: surface() }, window, document, state: f.state, sessionCollab: {},
+    const context = { createTouchInput, createHeldInput, sessionControl: f.control, keyEvent, mouseButton, hostKeyCode, shouldCaptureKey,
+      els: { canvas, canvasWrap: surface(), inputMode: surface(), btnDrag: surface(), btnFit: surface() }, window, document, state: f.state, sessionCollab: {},
       releaseHeldInput: null };
     vm.runInNewContext(`${body}\nbindInput();`, context);
     canvas.emit("keydown", { type: "keydown", code: "ControlLeft", preventDefault() {} });

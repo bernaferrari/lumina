@@ -168,7 +168,7 @@
         </section>
 
         <div class="canvas-wrap" id="canvas-wrap" hidden>
-          <canvas id="stream-canvas" tabindex="0" aria-label="Remote desktop — click here, then type to control the remote keyboard"></canvas>
+          <canvas id="stream-canvas" tabindex="0" aria-label="Remote desktop. Click here, then type. Press Control Alt Escape to return to viewer controls."></canvas>
           <div class="collab-cursors" id="collab-cursors" aria-hidden="true"></div>
           <div class="canvas-overlay" id="canvas-overlay" hidden>
             <div class="overlay-content">
@@ -181,7 +181,14 @@
       </main>
 
       <footer class="bottom-bar" id="bottom-bar" hidden>
+        <select id="input-mode" class="tool-btn" aria-label="Touch input mode" title="Tap to click, hold or two-finger tap to right-click; two fingers scroll; pinch to zoom and pan">
+          <option value="direct">Direct touch</option>
+          <option value="trackpad">Trackpad</option>
+        </select>
+        <button type="button" class="tool-btn" id="btn-drag" aria-pressed="false" title="Hold the mouse button while moving one finger">Drag</button>
+        <button type="button" class="tool-btn" id="btn-fit" title="Reset zoom and show the whole desktop">Fit screen</button>
         <button type="button" class="tool-btn" id="btn-paste" title="Paste clipboard to remote">Paste</button>
+        <button type="button" class="tool-btn" id="btn-remote-clipboard" hidden>Copy from remote</button>
         <button type="button" class="tool-btn" id="btn-keyboard" title="Send text to remote">Keyboard</button>
         <button type="button" class="tool-btn" id="btn-audio" title="Play or mute sound from the remote computer" aria-pressed="false">Audio</button>
         <button type="button" class="tool-btn" id="btn-mic" title="Send your microphone to the remote computer" aria-label="Send your microphone to the remote computer" aria-pressed="false" hidden>Mic</button>
@@ -189,6 +196,8 @@
         <button type="button" class="tool-btn" id="btn-files" title="Send a file to the remote computer">Files</button>
         <button type="button" class="tool-btn" id="btn-collab" title="Share your cursor with collaborators" aria-pressed="false">Shared cursor</button>
         <button type="button" class="tool-btn" id="btn-watch" title="Watch only — no input sent">Watch only</button>
+        <button type="button" class="tool-btn" id="btn-save-download" hidden title="Choose a destination before the host sends a large file; write directly to disk">Save next download…</button>
+        <button type="button" class="tool-btn" id="btn-cancel-downloads" hidden>Cancel downloads</button>
         <input type="file" id="file-input" hidden />
         <span class="spacer"></span>
         <span class="file-status" id="file-status" hidden></span>
@@ -210,12 +219,25 @@
       <form method="dialog" id="text-form">
         <h2>Send to remote</h2>
         <label for="text-input" class="dialog-field-label">Text to send</label>
-        <textarea id="text-input" rows="6" placeholder="Type or paste text…"></textarea>
+        <textarea id="text-input" rows="6" placeholder="Type or paste text…" aria-describedby="text-feedback"></textarea>
+        <p id="text-feedback" role="status"></p>
+        <p id="text-target"></p>
+        <button type="button" class="btn ghost" id="text-rebind" hidden>Use this connection</button>
         <div class="dialog-actions">
           <button type="button" class="btn ghost" id="text-cancel">Cancel</button>
           <button type="submit" class="btn primary">Send</button>
         </div>
       </form>
+    </dialog>
+    <dialog id="clipboard-dialog" class="dialog" aria-labelledby="clipboard-title">
+      <h2 id="clipboard-title">Clipboard from remote</h2>
+      <label for="clipboard-preview">Received content</label>
+      <textarea id="clipboard-preview" rows="6" readonly></textarea>
+      <p id="clipboard-status" role="status"></p>
+      <div class="dialog-actions">
+        <button type="button" class="btn ghost" id="clipboard-close">Close</button>
+        <button type="button" class="btn primary" id="clipboard-copy">Copy to this device</button>
+      </div>
     </dialog>
     <dialog id="share-dialog" class="dialog">
       <form method="dialog" id="share-form">
@@ -239,7 +261,9 @@
 
     <dialog id="help-dialog" class="dialog help-dialog">
       <form method="dialog">
-        <h2>Keyboard shortcuts</h2>
+        <h2>Keyboard shortcuts and touch</h2>
+        <p>Direct touch: tap to click, slide to drag. Trackpad: slide to move the pointer, tap to click; turn on Drag to drag. In either mode, hold or tap with two fingers to right-click, slide two fingers to scroll, and pinch to zoom and pan. Fit screen resets zoom.</p>
+        <p>While the remote desktop is focused, keys and shortcuts go to the computer. Press Ctrl+Alt+Escape to return to Lumina controls. The shortcuts below apply when the remote desktop is not focused.</p>
         <ul class="shortcut-list">
           <li><span class="shortcut-keys"><kbd>Ctrl</kbd>+<kbd>V</kbd></span><span class="shortcut-desc">Paste clipboard to remote</span></li>
           <li><span class="shortcut-keys"><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd></span><span class="shortcut-desc">Capture a screenshot</span></li>

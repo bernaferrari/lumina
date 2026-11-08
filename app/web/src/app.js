@@ -63,6 +63,9 @@ import {
 } from "./session-state.js";
 import { createSessionControl } from "./session-control.js";
 import { createHeldInput } from "./held-input.js";
+import { createTouchInput } from "./touch-input.js";
+import { createTextDraft } from "./text-draft.js";
+import { createRemoteClipboard } from "./remote-clipboard.js";
 import { createSessionCollab } from "./session-collab.js";
 import { createSessionFiles, setupDragDrop } from "./session-files.js";
 import { createSessionDisplays } from "./session-displays.js";
@@ -153,8 +156,13 @@ const els = {
   btnFiles: $("btn-files"),
   btnCollab: $("btn-collab"),
   btnWatch: $("btn-watch"),
+  inputMode: $("input-mode"),
+  btnDrag: $("btn-drag"),
+  btnFit: $("btn-fit"),
   fileInput: $("file-input"),
   fileStatus: $("file-status"),
+  btnSaveDownload: $("btn-save-download"),
+  btnCancelDownloads: $("btn-cancel-downloads"),
   displayDialog: $("display-dialog"),
   displayForm: $("display-form"),
   displayList: $("display-list"),
@@ -166,6 +174,15 @@ const els = {
   textForm: $("text-form"),
   textInput: $("text-input"),
   textCancel: $("text-cancel"),
+  textFeedback: $("text-feedback"),
+  textRebind: $("text-rebind"),
+  textTarget: $("text-target"),
+  btnRemoteClipboard: $("btn-remote-clipboard"),
+  clipboardDialog: $("clipboard-dialog"),
+  clipboardPreview: $("clipboard-preview"),
+  clipboardStatus: $("clipboard-status"),
+  clipboardCopy: $("clipboard-copy"),
+  clipboardClose: $("clipboard-close"),
   btnShare: $("btn-share"),
   shareDialog: $("share-dialog"),
   shareQr: $("share-qrcode"),
@@ -190,6 +207,28 @@ const latestVideoSlot = new LatestVideoSlot();
 
 const sessionControl = createSessionControl({ getState: () => state });
 const { sendInput, sendControlFrame } = sessionControl;
+const textDraft = createTextDraft({
+  captureTransport: sessionControl.captureTransport,
+  canSend: () => !state.watchOnly,
+  encode: textInput,
+});
+const remoteClipboard = createRemoteClipboard({
+  async write(content) {
+    if (content.image_b64 && content.mime_type) {
+      const bytes = Uint8Array.from(atob(content.image_b64), char => char.charCodeAt(0));
+      const item = new ClipboardItem({ [content.mime_type]: new Blob([bytes], { type: content.mime_type }) });
+      await navigator.clipboard.write([item]);
+    } else {
+      await navigator.clipboard.writeText(content.text);
+    }
+  },
+  changed(content, message) {
+    els.btnRemoteClipboard.hidden = !content;
+    els.btnRemoteClipboard.textContent = message.startsWith("Copied") ? "Remote clipboard · copied" : "Copy from remote";
+    els.clipboardPreview.value = content?.text ?? (content ? "Image from remote clipboard" : "");
+    els.clipboardStatus.textContent = message;
+  },
+});
 const sessionCollab = createSessionCollab({
   getEls: () => els,
   getState: () => state,
@@ -302,6 +341,7 @@ function showOverlay(message, visible = true, { showReconnect = false } = {}) {
 }
 
 function resetSessionUi() {
+  remoteClipboard.clear();
   sessionUi.displays = [];
   sessionUi.collabCursors.clear();
   sessionFiles.clearFileTransfers();
@@ -324,18 +364,8 @@ function updateRelayPasswordVisibility() {
 function handleSessionEvent(event) {
   switch (event.type) {
     case "clipboard":
-      if (event.text) {
-        navigator.clipboard?.writeText(event.text).catch(() => {});
-      }
-      if (event.image_b64 && event.mime_type) {
-        const binary = atob(event.image_b64);
-        const bytes = new Uint8Array(binary.length);
-        for (let i = 0; i < binary.length; i += 1) {
-          bytes[i] = binary.charCodeAt(i);
-        }
-        const blob = new Blob([bytes], { type: event.mime_type });
-        const item = new ClipboardItem({ [event.mime_type]: blob });
-        navigator.clipboard?.write([item]).catch(() => {});
+      if (typeof event.text === "string" || (event.image_b64 && event.mime_type)) {
+        void remoteClipboard.receive(event);
       }
       break;
     case "audio_pcm":
@@ -983,10 +1013,36 @@ function hostMouseButton(eventButton) {
 
 function bindInput() {
   const held = createHeldInput({ captureTransport: sessionControl.captureTransport, keyEvent, mouseButton });
-  releaseHeldInput = held.releaseAll;
-  els.canvas.addEventListener("blur", held.releaseAll);
-  window.addEventListener("blur", held.releaseAll);
-  document.addEventListener("visibilitychange", () => { if (document.hidden) held.releaseAll(); });
+  let remotePoint = null;
+  const moveRemote = (x, y) => {
+    remotePoint = { x: Math.max(0, Math.min(stream.frameWidth - 1, x)), y: Math.max(0, Math.min(stream.frameHeight - 1, y)) };
+    sendInput(mouseMove(Math.round(remotePoint.x), Math.round(remotePoint.y), stream.frameWidth, stream.frameHeight));
+  };
+  const touch = createTouchInput({
+    moveTo(x, y) { const point = stream.mapEvent(x, y); if (point) moveRemote(point.x, point.y); },
+    moveBy(dx, dy) {
+      const rect = els.canvas.getBoundingClientRect();
+      const scale = Math.min(rect.width / stream.frameWidth, rect.height / stream.frameHeight) * stream.zoom;
+      const point = remotePoint || { x: stream.frameWidth / 2, y: stream.frameHeight / 2 };
+      moveRemote(point.x + dx / scale, point.y + dy / scale);
+    },
+    press(button) { held.pressButton("touch", button); },
+    release() { held.releaseButton("touch"); },
+    scroll(dx, dy) { sendInput(mouseScroll(dx, dy)); },
+    zoom(x, y, factor, dx, dy) { stream.zoomAt(x, y, factor, dx, dy); renderCollabCursors(); },
+  });
+  releaseHeldInput = () => { touch.cancel(); held.releaseAll(); remotePoint = null; };
+  els.canvas.addEventListener("blur", releaseHeldInput);
+  window.addEventListener("blur", releaseHeldInput);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) releaseHeldInput(); });
+  els.inputMode.addEventListener("change", () => touch.setMode(els.inputMode.value));
+  els.btnDrag.addEventListener("click", () => {
+    const enabled = els.btnDrag.getAttribute("aria-pressed") !== "true";
+    touch.setDrag(enabled);
+    els.btnDrag.setAttribute("aria-pressed", String(enabled));
+    els.btnDrag.textContent = enabled ? "Drag · on" : "Drag";
+  });
+  els.btnFit.addEventListener("click", () => { touch.cancel(); stream.resetViewport(); renderCollabCursors(); });
   // A key may be released over a toolbar after leaving the video surface.
   window.addEventListener("keyup", event => held.releaseKey(event.code));
 
@@ -1006,27 +1062,37 @@ function bindInput() {
   };
 
   els.canvas.addEventListener("pointerdown", (event) => {
-    if (state.watchOnly) return;
+    if (state.watchOnly || !state.connected) return;
     event.preventDefault();
     els.canvas.focus();
     els.canvas.setPointerCapture(event.pointerId);
+    if (event.pointerType === "touch") {
+      if (stream.mapEvent(event.clientX, event.clientY)) touch.down(event.pointerId, event.clientX, event.clientY);
+      return;
+    }
     const mapped = pointer(event);
     if (!mapped) return;
     const button = hostMouseButton(event.button);
-    sendInput(mouseMove(mapped.x, mapped.y));
+    sendInput(mouseMove(mapped.x, mapped.y, stream.frameWidth, stream.frameHeight));
     held.pressButton(event.pointerId, button);
     if (sessionCollab.collabEnabled) reportCollabCursor(event.clientX, event.clientY, true);
   });
 
   els.canvas.addEventListener("pointermove", (event) => {
-    if (state.watchOnly) return;
+    if (state.watchOnly || !state.connected) return;
+    if (event.pointerType === "touch") { touch.move(event.pointerId, event.clientX, event.clientY); return; }
     const mapped = pointer(event);
     if (!mapped) return;
-    sendInput(mouseMove(mapped.x, mapped.y));
+    sendInput(mouseMove(mapped.x, mapped.y, stream.frameWidth, stream.frameHeight));
     if (sessionCollab.collabEnabled) reportCollabCursor(event.clientX, event.clientY, true);
   });
 
   const releasePointer = (event) => {
+    if (event.pointerType === "touch") {
+      if (event.type === "pointerup") touch.up(event.pointerId);
+      else touch.cancel();
+      return;
+    }
     held.releaseButton(event.pointerId);
     if (sessionCollab.collabEnabled) reportCollabCursor(event.clientX, event.clientY, false);
   };
@@ -1194,6 +1260,9 @@ function bindChrome() {
 
   els.displayCancel.addEventListener("click", () => els.displayDialog.close());
 
+  els.btnSaveDownload.hidden = typeof window.showSaveFilePicker !== "function";
+  els.btnSaveDownload.addEventListener("click", () => void sessionFiles.prepareDownloadDestination());
+  els.btnCancelDownloads.addEventListener("click", () => sessionFiles.cancelDownloads());
   els.btnFiles.addEventListener("click", () => {
     els.fileInput?.click();
   });
@@ -1224,18 +1293,37 @@ function bindChrome() {
 
   els.btnKeyboard.addEventListener("click", () => {
     if (state.watchOnly) return;
+    textDraft.open(els.textInput.value);
+    els.textFeedback.textContent = "";
+    els.textRebind.hidden = true;
+    els.textTarget.textContent = `Current computer: ${state.lastHostLabel || "not connected"}`;
     els.textDialog.showModal();
     els.textInput.focus();
   });
 
   els.textCancel.addEventListener("click", () => els.textDialog.close());
+  els.textRebind.addEventListener("click", () => {
+    textDraft.useCurrentConnection();
+    els.textFeedback.textContent = "Draft assigned to this connection. Review your text, then choose Send.";
+    els.textRebind.hidden = true;
+    els.textTarget.textContent = `Current computer: ${state.lastHostLabel || "not connected"}`;
+  });
   els.textForm.addEventListener("submit", (event) => {
     event.preventDefault();
     const value = els.textInput.value;
-    if (value) sendInput(textInput(value));
-    els.textInput.value = "";
-    els.textDialog.close();
+    const result = textDraft.send(value);
+    els.textFeedback.textContent = result.message;
+    els.textRebind.hidden = !result.stale;
+    els.textTarget.textContent = `Current computer: ${state.lastHostLabel || "not connected"}`;
+    if (result.sent) {
+      els.textInput.value = "";
+      els.textDialog.close();
+    }
   });
+
+  els.btnRemoteClipboard.addEventListener("click", () => els.clipboardDialog.showModal());
+  els.clipboardCopy.addEventListener("click", () => void remoteClipboard.copy());
+  els.clipboardClose.addEventListener("click", () => els.clipboardDialog.close());
 
   els.btnShare?.addEventListener("click", openShareDialog);
   els.btnShareCopy?.addEventListener("click", copyShareLink);
@@ -1276,8 +1364,13 @@ async function startScreenShare() {
   } catch (error) {
     if (webHost !== host) return;
     console.warn("screen share failed", error);
-    setHostStatus(error.message || "Screen share failed", true);
     stopScreenShare();
+    const message = error.name === "NotAllowedError"
+      ? "Screen sharing was not allowed. Choose Share screen again and allow the screen you want to share."
+      : error.name === "NotSupportedError" || !navigator.mediaDevices?.getDisplayMedia
+        ? "This browser cannot share a screen. Use a supported desktop browser or the Lumina host app."
+        : `Could not start screen sharing. ${error.message || "Check your connection server and try again."}`;
+    setStatus(message, "error");
   }
 }
 
@@ -1665,6 +1758,16 @@ function handleGlobalKeydown(event) {
   // Don't hijack shortcuts while typing in form fields.
   if (isTypingTarget(event.target)) return;
 
+  // Release remote ownership without sending the escape chord to the host.
+  if (event.ctrlKey && event.altKey && event.key === "Escape") {
+    event.preventDefault();
+    releaseHeldInput();
+    els.btnDisconnect.focus();
+    return;
+  }
+  // The focused remote desktop owns punctuation, shortcuts and function keys.
+  if (canvasHasFocus) return;
+
   const mod = event.ctrlKey || event.metaKey;
 
   // Ctrl/Cmd+Shift+S → screenshot.
@@ -1760,7 +1863,8 @@ function bootstrap() {
     writeSessionCredential(GATEWAY_TOKEN_KEY, gatewayLink.token);
     writeSessionCredential(GATEWAY_TOKEN_URL_KEY, gatewayLink.wsUrl);
   }
-  let host = params.get("device") || defaultHost();
+  const pairingFragment = new URLSearchParams(location.hash.slice(1)).get("pairing");
+  let host = pairingFragment || params.get("device") || defaultHost();
   if (gatewayLink?.wsUrl) {
     try { if (parseHostInput(gatewayLink.wsUrl)) host = gatewayLink.wsUrl; } catch { /* keep default host */ }
   }
@@ -1777,7 +1881,7 @@ function bootstrap() {
   const invitation = parseEndpointShare(location.hash);
   const wormholeCode = parseShareCode(location.hash);
   if (invitation) state.lastEndpointPairing = invitation;
-  if (invitation || wormholeCode || gatewayLink) history.replaceState(null, "", location.pathname + location.search);
+  if (pairingFragment || invitation || wormholeCode || gatewayLink) history.replaceState(null, "", location.pathname + location.search);
   try {
     const relay = invitation?.relayUrl || localStorage.getItem("lumina.relayBaseUrl") || "";
     setRelayBaseUrl(relay);
@@ -1801,6 +1905,11 @@ function bootstrap() {
     return;
   }
 
+  if (pairingFragment) {
+    // The form validates and keeps credentials out of query strings and storage.
+    els.connectForm.requestSubmit();
+    return;
+  }
   if (shouldAutoConnect()) {
     let parsed;
     try {

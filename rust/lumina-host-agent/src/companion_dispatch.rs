@@ -340,12 +340,27 @@ pub(super) fn dispatch_semantic(action: &str) -> Result<DesktopCompanionSnapshot
                 .get("id")
                 .and_then(as_i32)
                 .ok_or_else(|| "active workspace unavailable".to_owned())?;
-            let mut ids = workspaces
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|w| w.get("id").and_then(as_i32))
-                .collect::<Vec<_>>();
+            let monitor = current.get("monitor").and_then(Value::as_str);
+            let mut ids = companion_workspaces::merge_declared_slots(
+                Vec::new(),
+                &companion_workspaces::declared_ids(),
+                Some(active_id),
+            )
+            .into_iter()
+            .map(|w| w.id)
+            .filter(|id| (*id - 1) / 10 == (active_id - 1) / 10)
+            .collect::<Vec<_>>();
+            ids.extend(
+                workspaces
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|w| {
+                        monitor.is_none() || w.get("monitor").and_then(Value::as_str) == monitor
+                    })
+                    .filter_map(|w| w.get("id").and_then(as_i32))
+                    .filter(|id| *id > 0),
+            );
             ids.sort_unstable();
             ids.dedup();
             let index = ids
@@ -375,7 +390,9 @@ pub(super) fn dispatch_semantic(action: &str) -> Result<DesktopCompanionSnapshot
             }
         }
         "menu" => run_omarchy_action(&[])?,
-        "theme_menu" => run_omarchy_action(&["menu", "summon", "style.theme"])?,
+        "theme_menu" => {
+            run_omarchy_action(&["menu", "summon", companion_menu::theme_menu_route()])?
+        }
         "system_menu" => run_omarchy_action(&["menu", "toggle", "system"])?,
         "scratchpad" => dispatch_scratchpad()?,
         _ => return Err("unsupported semantic action".to_owned()),
@@ -818,4 +835,163 @@ pub(super) fn dispatch_virtual_display_off() -> Result<DesktopCompanionSnapshot,
 #[cfg(not(target_os = "linux"))]
 pub(super) fn dispatch_app_mode(_target: Option<&str>) -> Result<DesktopCompanionSnapshot, String> {
     Err("Hyprland companion is only supported on Linux".to_owned())
+}
+
+/// Fixed Omarchy helpers retain persistence, dock refresh and titlebar semantics.
+#[cfg(target_os = "linux")]
+fn run_desktop_helper(program: &str, args: &[&str]) -> Result<(), String> {
+    use std::process::{Command, Stdio};
+    let mut child = Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                return if status.success() {
+                    Ok(())
+                } else {
+                    Err("desktop helper failed".into())
+                };
+            }
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("desktop helper timed out".into());
+            }
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(super) fn dispatch_desktop_mode(
+    _kind: CompanionActionKind,
+    _raw: Option<&str>,
+) -> Result<DesktopCompanionSnapshot, String> {
+    Err("Omarchy desktop controls require Linux".into())
+}
+#[cfg(target_os = "linux")]
+pub(super) fn dispatch_desktop_mode(
+    kind: CompanionActionKind,
+    raw: Option<&str>,
+) -> Result<DesktopCompanionSnapshot, String> {
+    let raw = raw.ok_or("desktop target is required")?;
+    if kind == CompanionActionKind::WorkspaceLayout {
+        let (id, mode) = companion_workspaces::parse_layout_target(raw)?;
+        let current = ipc_json("activeworkspace")?;
+        if current.get("id").and_then(as_i32) != Some(id) {
+            return Err("layout workspace is no longer focused".into());
+        }
+        if companion_workspaces::layout(id, &current).as_deref() == Some(mode) {
+            return snapshot();
+        }
+        // Target the stable ID atomically in the compositor. The upstream toggle
+        // helper targets whichever workspace is focused when its process runs.
+        let expression = format!(r#"o.workspace_mode({{ workspace = "{id}", mode = "{mode}" }})"#);
+        run_desktop_helper("hyprctl", &["eval", &expression])?;
+        companion_workspaces::save_layout(id, mode)?;
+        run_desktop_helper("omarchy-shell", &["-q", "omarchy.workspaces", "refresh"])?;
+        run_desktop_helper("omarchy-shell", &["-q", "omarchy.dock", "refresh"])?;
+        let titlebars_loaded = ipc_json("plugin list")
+            .ok()
+            .and_then(|v| v.as_array().cloned())
+            .is_some_and(|plugins| {
+                plugins
+                    .iter()
+                    .any(|p| p.get("name").and_then(Value::as_str) == Some("hyprbars"))
+            });
+        if mode == "floating" && !titlebars_loaded {
+            // The plugin is loaded by config evaluation. The saved targeted mode
+            // is present before reload, including the first floating workspace.
+            run_desktop_helper("omarchy-restart-hyprctl", &[])?;
+        }
+        return snapshot();
+    }
+    let clients = ipc_json("clients")?;
+    let (address, position) = raw
+        .split_once('@')
+        .map_or((raw, None), |(a, p)| (a, Some(p)));
+    let address = validate_target(Some(address))?;
+    let window = clients
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|w| w.get("address").and_then(Value::as_str) == Some(address.as_str()))
+        .ok_or("window no longer exists")?;
+    match kind {
+        CompanionActionKind::MinimizeWindow => {
+            if window
+                .get("workspace")
+                .and_then(|w| w.get("name"))
+                .and_then(Value::as_str)
+                == Some("special:minimized")
+            {
+                return snapshot();
+            }
+            let active = ipc_json("activeworkspace")?;
+            let id = active
+                .get("id")
+                .and_then(as_i32)
+                .ok_or("workspace unavailable")?;
+            if companion_workspaces::layout(id, &active).as_deref() != Some("floating") {
+                return Err("minimize requires a floating workspace".into());
+            }
+            companion_overview::validate_current_window(
+                Some(&address),
+                &clients,
+                &ipc_json("activeworkspace")?,
+            )?;
+            run_desktop_helper("/usr/bin/omarchy-hyprland-window-minimize", &[&address])?;
+        }
+        CompanionActionKind::RestoreWindow => {
+            if window
+                .get("workspace")
+                .and_then(|w| w.get("name"))
+                .and_then(Value::as_str)
+                != Some("special:minimized")
+            {
+                return snapshot();
+            }
+            let destination = companion_workspaces::restore_workspace(window)
+                .ok_or("original workspace unavailable")?;
+            dispatch_legacy_or_lua(
+                &format!("dispatch movetoworkspacesilent {destination},address:{address}"),
+                &format!(
+                    r#"dispatch hl.dsp.window.move({{ window = "address:{address}", workspace = "{destination}", follow = false }})"#
+                ),
+            )?;
+            dispatch_focus_window_command(&address)?;
+        }
+        CompanionActionKind::MoveFloatingWindow => {
+            companion_overview::validate_current_window(
+                Some(&address),
+                &clients,
+                &ipc_json("activeworkspace")?,
+            )?;
+            if window.get("floating").and_then(Value::as_bool) != Some(true) {
+                return Err("only floating windows can be positioned".into());
+            }
+            let (x, y) = position
+                .and_then(|p| p.split_once(','))
+                .ok_or("position must be x,y")?;
+            let x = x.parse::<i32>().map_err(|_| "invalid x")?;
+            let y = y.parse::<i32>().map_err(|_| "invalid y")?;
+            if x.abs_diff(0) > 32768 || y.abs_diff(0) > 32768 {
+                return Err("position outside desktop bounds".into());
+            }
+            dispatch_legacy_or_lua(
+                &format!("dispatch movewindowpixel exact {x} {y},address:{address}"),
+                &format!(
+                    r#"dispatch hl.dsp.window.move({{ window = "address:{address}", x = {x}, y = {y}, relative = false }})"#
+                ),
+            )?;
+        }
+        _ => return Err("unsupported desktop action".into()),
+    }
+    snapshot()
 }

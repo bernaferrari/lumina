@@ -32,7 +32,7 @@ form.addEventListener("submit", async (event) => {
   button.disabled = true;
   button.textContent = "Opening…";
   try {
-    await chrome.storage.sync.set({ host: hostInput.value.trim(), viewerUrl: viewerInput.value.trim() });
+    await chrome.storage.sync.set({ host: hostInput.value.trim().startsWith("lumina://") ? "" : hostInput.value.trim(), viewerUrl: viewerInput.value.trim() });
     await chrome.tabs.create({ url: target });
     window.close();
   } catch {

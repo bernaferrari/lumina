@@ -3,6 +3,8 @@ package com.lumina.connectivity.relay
 import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /**
  * Relay `agreedTransport` on connect/pending is covered end-to-end in
@@ -11,6 +13,18 @@ import kotlin.test.assertEquals
  * deserializes the relay JSON contract here.
  */
 class RelayTransportTest {
+    @Test
+    fun relayRetryPolicySeparatesNetworkAndServerOutagesFromPermanentDenials() {
+        assertTrue(RelayConnectivityException("Relay timed out").retryable)
+        for (status in listOf(408, 429, 500, 502, 503, 504)) {
+            assertTrue(RelayServerException("Relay failure", statusCode = status).retryable)
+        }
+        for (status in listOf(400, 401, 403, 404, 409)) {
+            assertFalse(RelayServerException("Relay failure", statusCode = status).retryable)
+        }
+        assertFalse(RelayAuthException("Connection timed out while credentials were rejected").retryable)
+    }
+
     private val json = Json { ignoreUnknownKeys = true }
 
     @Test

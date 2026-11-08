@@ -195,7 +195,7 @@ test("no viewer module keeps a credential in localStorage", async () => {
   const bootstrap = app.slice(app.indexOf("function bootstrap()"));
   assert.match(bootstrap, /^function bootstrap\(\) \{\s*(?:\/\/[^\n]*\n\s*)*purgeLegacyCredentials\(\);/);
   assert.match(bootstrap, /parseGatewayFragment\(location\.hash\)/);
-  assert.match(bootstrap, /if \(invitation \|\| wormholeCode \|\| gatewayLink\) history\.replaceState\(null, "", location\.pathname \+ location\.search\);/);
+  assert.match(bootstrap, /if \(pairingFragment \|\| invitation \|\| wormholeCode \|\| gatewayLink\) history\.replaceState\(null, "", location\.pathname \+ location\.search\);/);
 });
 
 

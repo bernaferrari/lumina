@@ -48,6 +48,16 @@ fn application_close_error(error: &quinn::ConnectionError) -> Option<LuminaError
 }
 
 fn connection_error(error: quinn::ConnectionError) -> LuminaError {
+    let transport_code = match &error {
+        quinn::ConnectionError::TransportError(transport) => Some(transport.code),
+        quinn::ConnectionError::ConnectionClosed(close) => Some(close.error_code),
+        _ => None,
+    };
+    if transport_code.is_some_and(|code| (0x100..=0x1ff).contains(&u64::from(code))) {
+        // QUIC CRYPTO_ERROR carries a TLS alert, including certificate/pin
+        // rejection. Never disguise it as a retryable route failure.
+        return LuminaError::Auth("TLS authentication failed".into());
+    }
     application_close_error(&error).unwrap_or_else(|| LuminaError::Transport(error.to_string()))
 }
 
@@ -57,9 +67,8 @@ fn control_read_error(error: std::io::Error) -> LuminaError {
     if let Some(quinn::ReadError::ConnectionLost(connection)) = error
         .get_ref()
         .and_then(|error| error.downcast_ref::<quinn::ReadError>())
-        && let Some(error) = application_close_error(connection)
     {
-        return error;
+        return connection_error(connection.clone());
     }
     LuminaError::Transport(error.to_string())
 }

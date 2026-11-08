@@ -194,7 +194,7 @@ class HomeConnectCoordinatorTest {
     }
 
     @Test
-    fun prepareRelayDeviceConnectPersistsRelayPasswordAndLastHost() = runBlocking {
+    fun prepareRelayDeviceConnectPersistsCredentialWithoutInventingSuccessfulHistory() = runBlocking {
         val vault = newVault()
         val configRepository = FakeConfigRepository(LuminaConfig())
         val coordinator = newCoordinator(vault, configRepository)
@@ -203,8 +203,8 @@ class HomeConnectCoordinatorTest {
 
         assertEquals("relay-pass", vault.password("123456789"))
         val viewer = configRepository.getConfig().viewer
-        assertEquals("123456789", viewer.lastConnectedHostId)
-        assertEquals("Bernardos Mac", viewer.lastConnectedHostName)
+        assertNull(viewer.lastConnectedHostId)
+        assertNull(viewer.lastConnectedHostName)
         assertEquals("relay-pass", viewer.relayConnectPassword)
     }
 

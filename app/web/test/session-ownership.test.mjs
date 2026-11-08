@@ -357,7 +357,7 @@ function appLifecycle(f, mic) {
     sessionDisplays: { selectedDisplayIndex: 0 }, sessionCollab: { collabEnabled: false },
     renderCollabCursors() {}, renderDisplayPicker() {}, updateDisplayButton() {},
     latestVideoSlot: { clear() {} }, decoder: { close() {} }, stream: { dispose() {} },
-    remoteAudio: { stop() {} },
+    remoteAudio: { stop() {} }, remoteClipboard: { clear() {} },
   });
   for (const name of ["resetSessionUi", "teardownTransports"]) {
     const source = appSource.match(new RegExp(`^function ${name}\\([^)]*\\) \\{[\\s\\S]*?^\\}`, "m"));

@@ -38,7 +38,8 @@ internal fun companionWindowStateAction(
     address: String,
 ): DesktopCompanionAction? {
     if (!enabled || !snapshot.supported || COMPANION_WINDOW_STATE_CAPABILITY !in snapshot.capabilities) return null
-    if (type != "fullscreen_window" && type != "floating_window") return null
+    if (type != "fullscreen_window" && type != "floating_window" && type != "close_window") return null
+    if (type == "close_window" && "close_window" !in snapshot.capabilities) return null
     val activeWorkspace = snapshot.workspaces.firstOrNull { it.active }?.id ?: return null
     val window = snapshot.windows.firstOrNull { it.address == address } ?: return null
     if (window.workspaceId != activeWorkspace || !isCompanionWindowAddress(address)) return null

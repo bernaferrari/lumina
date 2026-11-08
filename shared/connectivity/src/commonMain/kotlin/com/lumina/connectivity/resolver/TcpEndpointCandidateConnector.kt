@@ -7,35 +7,9 @@ import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.get
 import io.ktor.client.statement.HttpResponse
 import kotlinx.coroutines.CancellationException
-import org.koin.core.annotation.Singleton
 
-/**
- * Production [EndpointCandidateConnector]: a conservative, bounded TCP liveness probe.
- *
- * Each attempt opens an HTTP request to the candidate purely for its connection phase —
- * [HttpTimeout] caps the TCP connect and the whole exchange — LAN/DNS candidates at
- * [CONNECT_TIMEOUT_MS]/[PROBE_TIMEOUT_MS], tailnet candidates at a more patient
- * budget — so a dead address can never stall candidate selection.
- *
- * The probe is deliberately conservative about what counts as a failure:
- *
- * - A connect timeout or an unresolvable host demotes the candidate. These are the two
- *   signals that reliably identify a stale address (a machine that left the network, a
- *   cached LAN IP from another subnet, a bogus hostname).
- * - Everything else — a completed HTTP exchange, a connection reset after establish, a
- *   non-HTTP listener that accepts the socket and drops the request — counts as live.
- *   Lumina's native endpoints speak QUIC over UDP, so an RST on the TCP port is expected
- *   for reachable hosts and must not demote them; connection-refused still proves the
- *   host's IP is up and answering.
- *
- * Pinned identity: like the pairing path, the pinned certificate is verified at the
- * session layer (the QUIC handshake feeds [com.lumina.ui.viewmodel.SessionViewModel]'s
- * `certTrustDecision`, which hard-fails on mismatch). A TCP probe cannot read a QUIC
- * certificate, so [EndpointAttemptResult.Connected.identityVerified] here asserts only
- * reachability; the identity itself stays enforced where the TLS transcript exists.
- */
-@Singleton(binds = [EndpointCandidateConnector::class])
-class ProbingEndpointCandidateConnector : EndpointCandidateConnector {
+/** Legacy bounded liveness hints for TCP-only VNC/RDP routes. Never used for native QUIC. */
+internal class TcpEndpointCandidateConnector : EndpointCandidateConnector {
 
     /**
      * LAN/DNS addresses keep the fail-fast budget (a dead local address must
@@ -75,7 +49,8 @@ class ProbingEndpointCandidateConnector : EndpointCandidateConnector {
     /** Opens the connection; the response body is irrelevant and never read. */
     private suspend fun probe(candidate: EndpointCandidate): HttpResponse = clientFor(candidate).get("http://${candidate.hostAddress}/")
 
-    private fun connected(): EndpointAttemptResult = EndpointAttemptResult.Connected(identityVerified = true)
+    // Liveness is not identity. Only the protocol session may authenticate the peer.
+    private fun connected(): EndpointAttemptResult = EndpointAttemptResult.Connected(identityVerified = false)
 
     private fun classify(error: Throwable): EndpointAttemptResult = when {
         error.hasConnectTimeout() -> unreachableCandidate(EndpointAttemptFailureKind.CONNECTION_TIMEOUT, error)

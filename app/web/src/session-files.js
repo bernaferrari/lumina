@@ -35,6 +35,13 @@ import {
  *   uploadSelectedFiles: (files: Iterable<File>) => Promise<void>,
  * }}
  */
+export const DOWNLOAD_LIMITS = Object.freeze({
+  fileBytes: 64 * 1024 * 1024,
+  aggregateBytes: 128 * 1024 * 1024,
+  active: 4,
+  queuedWriteBytes: 16 * 1024 * 1024,
+});
+
 export function createSessionFiles({
   getEls,
   getSessionUi,
@@ -44,6 +51,41 @@ export function createSessionFiles({
   let nextTransferId = 1;
   let generation = 0;
   let statusRevision = 0;
+  let preparedDestination = null;
+  const retainedUrls = new Map();
+
+  function abortWriter(writer) { void writer?.abort().catch(() => {}); }
+  function cancelIncoming(transferId, message) {
+    const incoming = getSessionUi().incomingFiles.get(transferId);
+    getSessionUi().incomingFiles.delete(transferId);
+    abortWriter(incoming?.writer);
+    (incoming?.owner || captureTransport?.())?.send?.(encodeControlFileCancel(transferId));
+    if (message) updateFileStatus(message);
+  }
+  function cancelDownloads() {
+    for (const id of [...getSessionUi().incomingFiles.keys()]) cancelIncoming(id);
+    abortWriter(preparedDestination?.writer);
+    preparedDestination = null;
+    updateFileStatus("Downloads cancelled.");
+  }
+  async function prepareDownloadDestination(pickFile = window.showSaveFilePicker?.bind(window)) {
+    if (!pickFile) return false;
+    const owner = captureTransport();
+    const startedGeneration = generation;
+    if (!owner.isCurrent()) { setStatus("Connect before choosing a download destination", "error"); return false; }
+    try {
+      const handle = await pickFile({ suggestedName: "remote-download" });
+      const writer = await handle.createWritable();
+      if (generation !== startedGeneration || !owner.isCurrent()) { abortWriter(writer); return false; }
+      abortWriter(preparedDestination?.writer);
+      preparedDestination = { writer, owner };
+      updateFileStatus("Destination ready for the next download. Files will be written directly to disk.");
+      return true;
+    } catch (error) {
+      if (error.name !== "AbortError" && generation === startedGeneration) updateFileStatus("Couldn’t open the download destination. Choose another location.");
+      return false;
+    }
+  }
 
   /**
    * Show or clear the file-status line (hidden when `text` is empty).
@@ -57,6 +99,7 @@ export function createSessionFiles({
     if (!els.fileStatus) return;
     els.fileStatus.hidden = !text;
     els.fileStatus.textContent = text;
+    if (els.btnCancelDownloads) els.btnCancelDownloads.hidden = !getSessionUi().incomingFiles.size && !preparedDestination;
   }
 
   /**
@@ -69,7 +112,12 @@ export function createSessionFiles({
     generation += 1;
     const sessionUi = getSessionUi();
     sessionUi.fileTransfers.clear();
+    for (const incoming of sessionUi.incomingFiles.values()) abortWriter(incoming.writer);
     sessionUi.incomingFiles.clear();
+    abortWriter(preparedDestination?.writer);
+    preparedDestination = null;
+    for (const url of retainedUrls.keys()) URL.revokeObjectURL(url);
+    retainedUrls.clear();
     updateFileStatus("");
   }
 
@@ -95,11 +143,30 @@ export function createSessionFiles({
     if (String(start.direction).toUpperCase() === "DOWNLOAD") {
       const totalBytes = Number(start.total_bytes ?? 0);
       if (!Number.isSafeInteger(totalBytes) || totalBytes < 0) {
-        sessionUi.incomingFiles.delete(transferId);
-        updateFileStatus("Couldn’t receive file. Its size is invalid.");
+        cancelIncoming(transferId, "Couldn’t receive file. Its size is invalid.");
         return;
       }
+      if (sessionUi.incomingFiles.has(transferId)) {
+        cancelIncoming(transferId, "Couldn’t receive file. The transfer identifier is already active.");
+        return;
+      }
+      const reserved = preparedDestination;
+      const destination = reserved?.owner.isCurrent() ? reserved : null;
+      const bufferedTotal = [...sessionUi.incomingFiles.values()].reduce((sum, incoming) => sum + (incoming.writer ? 0 : incoming.totalBytes), 0)
+        + [...retainedUrls.values()].reduce((sum, bytes) => sum + bytes, 0);
+      if (sessionUi.incomingFiles.size >= DOWNLOAD_LIMITS.active
+        || (!destination && (totalBytes > DOWNLOAD_LIMITS.fileBytes || bufferedTotal + totalBytes > DOWNLOAD_LIMITS.aggregateBytes))) {
+        cancelIncoming(transferId, "Download exceeds this browser’s memory limit (64 MiB per file, 128 MiB total, 4 active). Choose Save next download to write directly to disk, or use the native app.");
+        return;
+      }
+      if (reserved && !destination) abortWriter(reserved.writer);
+      preparedDestination = null;
       sessionUi.incomingFiles.set(transferId, {
+        owner: destination?.owner || captureTransport?.(),
+        writer: destination?.writer,
+        writeQueue: Promise.resolve(),
+        queuedBytes: 0,
+        ending: false,
         fileName: start.file_name || "download.bin",
         totalBytes,
         chunks: new Map(),
@@ -133,9 +200,10 @@ export function createSessionFiles({
     anchor.href = url;
     anchor.download = incoming.fileName;
     anchor.click();
-    URL.revokeObjectURL(url);
+    retainedUrls.set(url, blob.size);
+    window.setTimeout(() => { URL.revokeObjectURL(url); retainedUrls.delete(url); }, 60_000);
     sessionUi.incomingFiles.delete(transferId);
-    updateFileStatus(`Saved ${incoming.fileName}`);
+    updateFileStatus(`Download started: ${incoming.fileName}. Check your browser downloads.`);
     clearStatusLater();
   }
 
@@ -154,8 +222,7 @@ export function createSessionFiles({
     const incoming = sessionUi.incomingFiles.get(transferId);
     if (!incoming) return;
     const fail = () => {
-      sessionUi.incomingFiles.delete(transferId);
-      updateFileStatus(`Couldn’t receive ${incoming.fileName}. Try sending it again.`);
+      cancelIncoming(transferId, `Couldn’t receive ${incoming.fileName}. Try sending it again.`);
     };
 
     let data = chunk.data;
@@ -172,20 +239,43 @@ export function createSessionFiles({
     const offset = Number(chunk.offset ?? 0);
     // Both control transports are ordered. Never concatenate a gap, overlap,
     // or truncated EOF into a seemingly successful but corrupt download.
-    if (!(data instanceof Uint8Array) || !Number.isSafeInteger(offset)
+    if (incoming.ending || !(data instanceof Uint8Array) || !Number.isSafeInteger(offset)
       || offset !== incoming.received
       || data.length > incoming.totalBytes - incoming.received
       || (chunk.eof && offset + data.length !== incoming.totalBytes)) {
       fail();
       return;
     }
-    if (data.length > 0) incoming.chunks.set(offset, data);
+    if (incoming.writer) {
+      if (incoming.queuedBytes + data.length > DOWNLOAD_LIMITS.queuedWriteBytes) {
+        cancelIncoming(transferId, `Couldn’t receive ${incoming.fileName}: the disk could not keep up. Try again or use the native app.`);
+        return;
+      }
+      incoming.queuedBytes += data.length;
+      incoming.ending = Boolean(chunk.eof);
+      const isCurrent = () => getSessionUi().incomingFiles.get(transferId) === incoming && incoming.owner.isCurrent();
+      incoming.writeQueue = incoming.writeQueue.then(async () => {
+        if (!isCurrent()) return;
+        if (data.length) await incoming.writer.write(data);
+        incoming.queuedBytes -= data.length;
+        if (!isCurrent()) return;
+        if (chunk.eof) {
+          await incoming.writer.close();
+          if (!isCurrent()) return;
+          getSessionUi().incomingFiles.delete(transferId);
+          updateFileStatus(`Saved ${incoming.fileName} to your chosen destination.`);
+          clearStatusLater();
+        }
+      }).catch(() => {
+        if (isCurrent()) cancelIncoming(transferId, `Couldn’t save ${incoming.fileName}. Check the destination and available disk space.`);
+      });
+    } else if (data.length > 0) incoming.chunks.set(offset, data);
     incoming.received += data.length;
     const pct = incoming.totalBytes
       ? Math.round((incoming.received / incoming.totalBytes) * 100)
       : 0;
     updateFileStatus(`Receiving ${incoming.fileName} · ${pct}%`);
-    if (chunk.eof) finishIncomingDownload(transferId, incoming);
+    if (chunk.eof && !incoming.writer) finishIncomingDownload(transferId, incoming);
   }
 
   /**
@@ -200,6 +290,7 @@ export function createSessionFiles({
     const incoming = sessionUi.incomingFiles.get(ack.transfer_id);
     if (incoming && (ack.state === "failed" || ack.state === "cancelled")) {
       sessionUi.incomingFiles.delete(ack.transfer_id);
+      abortWriter(incoming.writer);
       updateFileStatus(ack.state === "cancelled" ? `Cancelled ${incoming.fileName}` : `Couldn’t receive ${incoming.fileName}`);
       return;
     }
@@ -341,6 +432,8 @@ export function createSessionFiles({
   }
 
   return {
+    prepareDownloadDestination,
+    cancelDownloads,
     updateFileStatus,
     clearFileTransfers,
     handleFileStart,

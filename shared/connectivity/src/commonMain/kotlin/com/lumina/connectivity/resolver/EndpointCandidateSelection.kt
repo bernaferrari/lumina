@@ -5,6 +5,7 @@ import com.lumina.connectivity.util.isIpv6Literal
 import com.lumina.connectivity.util.parseHostPort
 import com.lumina.domain.model.ConnectivityPath
 import com.lumina.domain.model.ResolvedEndpoint
+import com.lumina.domain.model.TransportType
 
 /** The route a candidate is eligible to use. */
 enum class EndpointCandidateRoute {
@@ -37,6 +38,7 @@ data class EndpointCandidate(
     val route: EndpointCandidateRoute,
     val family: EndpointAddressFamily,
     val path: ConnectivityPath,
+    val transport: TransportType = TransportType.QUIC,
 ) {
     init {
         require(host.isNotBlank()) { "host must not be blank" }
@@ -111,6 +113,9 @@ fun interface EndpointCandidateConnector {
 }
 
 sealed interface EndpointAttemptResult {
+    /** No reachability or identity claim. The actual session must authenticate this route. */
+    data object Deferred : EndpointAttemptResult
+
     /** [identityVerified] must be true when a pinned identity was supplied. */
     data class Connected(val identityVerified: Boolean = true) : EndpointAttemptResult
 
@@ -143,6 +148,20 @@ data class EndpointSelectionFailure(
 )
 
 sealed interface EndpointSelectionOutcome {
+    /** Ordered route hints, never an authenticated or online claim. */
+    data class Deferred(val candidates: List<EndpointCandidate>, val pinnedIdentity: PinnedEndpointIdentity?) : EndpointSelectionOutcome {
+        init {
+            require(candidates.isNotEmpty()) { "At least one session route is required" }
+        }
+
+        fun asResolvedEndpoint(): ResolvedEndpoint = ResolvedEndpoint(
+            hostAddress = candidates.first().hostAddress,
+            hostCertB64 = pinnedIdentity?.certificateB64,
+            path = candidates.first().path,
+            hostAddressCandidates = candidates.map { it.hostAddress },
+        )
+    }
+
     data class Selected(
         val candidate: EndpointCandidate,
         val pinnedIdentity: PinnedEndpointIdentity?,
@@ -160,9 +179,9 @@ sealed interface EndpointSelectionOutcome {
 }
 
 /**
- * Deterministic, bounded candidate selection. A failed LAN address can fall back to a tailnet
- * address, but a pinned-identity failure is terminal: no address is accepted by downgrading to
- * an unverified connection.
+ * Deterministic, bounded candidate admission. Production defers all eligible routes
+ * to the authenticated session connector. A connector that verifies identity can
+ * select immediately; a pinned-identity failure is always terminal.
  */
 class EndpointCandidateSelector(private val connector: EndpointCandidateConnector) {
     suspend fun select(
@@ -190,6 +209,7 @@ class EndpointCandidateSelector(private val connector: EndpointCandidateConnecto
                 add(EndpointAttempt(candidate, result))
 
                 when (result) {
+                    EndpointAttemptResult.Deferred -> Unit
                     is EndpointAttemptResult.Connected -> {
                         if (pinnedIdentity != null && !result.identityVerified) {
                             return EndpointSelectionOutcome.Rejected(
@@ -218,6 +238,9 @@ class EndpointCandidateSelector(private val connector: EndpointCandidateConnecto
                 }
             }
         }
+
+        val deferred = attempts.filter { it.result == EndpointAttemptResult.Deferred }.map { it.candidate }
+        if (deferred.isNotEmpty()) return EndpointSelectionOutcome.Deferred(deferred, pinnedIdentity)
 
         val budgetExhausted = eligible.size > attempts.size
         return EndpointSelectionOutcome.Rejected(

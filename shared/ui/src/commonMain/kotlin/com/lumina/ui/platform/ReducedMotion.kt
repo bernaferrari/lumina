@@ -1,11 +1,15 @@
 package com.lumina.ui.platform
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.staticCompositionLocalOf
 
-/**
- * True when the user asked the system to minimize motion — Android's animator
- * duration scale at zero, iOS and macOS Reduce Motion. Platforms without such a signal
- * report false; motion-sensitive surfaces then animate as usual.
- */
+/** Explicit app preference supplements system accessibility settings on every platform. */
+internal val LocalReduceMotion = staticCompositionLocalOf { false }
+internal val LocalSystemReduceMotion = staticCompositionLocalOf<Boolean?> { null }
+
 @Composable
-internal expect fun reducedMotionRequested(): Boolean
+internal fun reducedMotionRequested(): Boolean =
+    LocalReduceMotion.current || (LocalSystemReduceMotion.current ?: systemReducedMotionRequested())
+
+@Composable
+internal expect fun systemReducedMotionRequested(): Boolean

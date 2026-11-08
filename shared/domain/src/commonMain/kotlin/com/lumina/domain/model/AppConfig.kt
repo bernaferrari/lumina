@@ -21,6 +21,8 @@ data class AppSettings(
     val accent: String = "omarchy",
     /** During a session with an Omarchy computer, take on that computer's theme. */
     val matchHostTheme: Boolean = true,
+    /** Reduce interface motion even when the platform has no accessible system preference. */
+    val reduceMotion: Boolean = false,
     val toolbarLayout: String = "default",
     val savedLayouts: Map<String, String> = emptyMap(),
     /** Android: promoted ongoing / live-update style host notification. */

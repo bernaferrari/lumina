@@ -81,7 +81,6 @@ import org.orbitmvi.orbit.OrbitContainer
 import org.orbitmvi.orbit.OrbitContainerHost
 import org.orbitmvi.orbit.orbitContainer
 import org.orbitmvi.orbit.syntax.Syntax
-import kotlin.time.Clock
 
 @Factory
 class HomeViewModel(
@@ -479,7 +478,6 @@ class HomeViewModel(
         val trimmedName = displayName.trim().ifEmpty { trimmedId }
         if (trimmedId.isEmpty()) return@intent
         interactionLogger.action("screen.address_book", "address_book.add", mapOf("host_id" to trimmedId))
-        val now = Clock.System.now().toString()
         val existing = state.addressBook.find { it.hostId == trimmedId }
         savedHostRepository.upsert(
             SavedHost(
@@ -487,7 +485,7 @@ class HomeViewModel(
                 hostId = trimmedId,
                 displayName = trimmedName,
                 platform = platform,
-                lastConnected = existing?.lastConnected ?: now,
+                lastConnected = existing?.lastConnected,
                 notes = notes.trim(),
                 colorHex = colorHex,
                 iconEmoji = existing?.iconEmoji,
@@ -544,7 +542,7 @@ class HomeViewModel(
                 hostId = hostId,
                 displayName = name,
                 platform = platform ?: existing?.platform ?: Platform.WEB,
-                lastConnected = existing?.lastConnected ?: Clock.System.now().toString(),
+                lastConnected = existing?.lastConnected,
                 notes = existing?.notes.orEmpty(),
                 colorHex = existing?.colorHex,
                 iconEmoji = existing?.iconEmoji,
@@ -618,7 +616,6 @@ class HomeViewModel(
             return@intent
         }
         interactionLogger.action("screen.home", "host.connect_manual", mapOf("address" to trimmed))
-        homeConnect.prepareAddressConnect(trimmed)
         val freshSettings = configRepository.getConfig().toHomeSettingsState()
         reduce {
             state.copy(
@@ -642,7 +639,6 @@ class HomeViewModel(
             "vnc.connect",
             mapOf("host_id" to machine.hostEndpointId(), "name" to machine.name),
         )
-        homeConnect.prepareVncConnect(machine)
         val freshSettings = configRepository.getConfig().toHomeSettingsState()
         reduce {
             state.copy(
@@ -668,7 +664,11 @@ class HomeViewModel(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            postSideEffect(HomeSideEffect.ShowMessage(error.message?.let(::verbatim) ?: uiText(Res.string.msg_something_went_wrong_try_again)))
+            postSideEffect(
+                HomeSideEffect.ShowMessage(
+                    error.message?.let(::verbatim) ?: uiText(Res.string.msg_something_went_wrong_try_again),
+                ),
+            )
         }
     }
 
@@ -696,7 +696,6 @@ class HomeViewModel(
             "rdp.connect",
             mapOf("host_id" to machine.hostEndpointId(), "name" to machine.name),
         )
-        homeConnect.prepareRdpConnect(machine)
         val freshSettings = configRepository.getConfig().toHomeSettingsState()
         reduce {
             state.copy(
@@ -712,9 +711,9 @@ class HomeViewModel(
         val displayName = displayNameOverride?.takeIf { it.isNotBlank() } ?: host?.displayName ?: hostId
         interactionLogger.setSessionContext(hostId = hostId)
         interactionLogger.action("screen.home", "host.connect", mapOf("host_id" to hostId, "host_name" to displayName))
-        homeConnect.prepareHostConnect(hostId, displayName, host)
+        homeConnect.prepareHostConnect(host)
         // Auto-save: every connect adds/refreshes the host in the address book, preserving any
-        // user-edited notes / color / icon while refreshing display name, platform, lastConnected.
+        // user-edited notes / color / icon. Successful connection records history separately.
         val existingEntry = state.addressBook.find { it.hostId == hostId }
         savedHostRepository.upsert(
             SavedHost(
@@ -722,7 +721,7 @@ class HomeViewModel(
                 hostId = hostId,
                 displayName = displayName,
                 platform = host?.platform ?: existingEntry?.platform ?: Platform.WEB,
-                lastConnected = Clock.System.now().toString(),
+                lastConnected = existingEntry?.lastConnected,
                 notes = existingEntry?.notes.orEmpty(),
                 colorHex = existingEntry?.colorHex,
                 iconEmoji = existingEntry?.iconEmoji,
@@ -791,7 +790,7 @@ class HomeViewModel(
 
     fun removeTrustedHost(hostId: String) = settingsActions.removeTrustedHost(hostId)
 
-    fun trustLastConnectedHost() = settingsActions.trustLastConnectedHost()
+    fun trustHost(hostId: String) = settingsActions.trustHost(hostId)
 
     fun showCopiedMessage(message: UiText) = settingsActions.showCopiedMessage(message)
 

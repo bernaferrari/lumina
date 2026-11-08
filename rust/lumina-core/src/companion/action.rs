@@ -15,6 +15,10 @@ pub enum CompanionActionKind {
     EncoderMode,
     PerformanceActivity,
     Workspace,
+    WorkspaceLayout,
+    MinimizeWindow,
+    RestoreWindow,
+    MoveFloatingWindow,
     FocusWindow,
     MoveWindowToWorkspace,
     ReorderWindow,
@@ -191,6 +195,10 @@ impl CompanionActionKind {
             "focused_preview" => Self::FocusedPreview,
             "video" | "video_intent" => Self::Video,
             "workspace" => Self::Workspace,
+            "workspace_layout" => Self::WorkspaceLayout,
+            "minimize_window" => Self::MinimizeWindow,
+            "restore_window" => Self::RestoreWindow,
+            "move_floating_window" => Self::MoveFloatingWindow,
             "focus_window" => Self::FocusWindow,
             "move_window_to_workspace" => Self::MoveWindowToWorkspace,
             "reorder_window" => Self::ReorderWindow,
@@ -241,10 +249,12 @@ impl CompanionActionKind {
                 capability: CompanionCapability::StreamPerformance,
                 permission: CompanionPermission::Input,
             },
-            Workspace | WorkspaceNext | WorkspacePrevious => CompanionActionPolicy {
-                capability: CompanionCapability::WorkspaceControl,
-                permission: CompanionPermission::Input,
-            },
+            Workspace | WorkspaceLayout | WorkspaceNext | WorkspacePrevious => {
+                CompanionActionPolicy {
+                    capability: CompanionCapability::WorkspaceControl,
+                    permission: CompanionPermission::Input,
+                }
+            }
             FocusWindow => CompanionActionPolicy {
                 capability: CompanionCapability::WindowFocus,
                 permission: CompanionPermission::Input,
@@ -257,7 +267,8 @@ impl CompanionActionKind {
                 capability: CompanionCapability::WindowArrangement,
                 permission: CompanionPermission::Input,
             },
-            FullscreenWindow | FloatingWindow | CloseWindow => CompanionActionPolicy {
+            FullscreenWindow | FloatingWindow | CloseWindow | MinimizeWindow | RestoreWindow
+            | MoveFloatingWindow => CompanionActionPolicy {
                 capability: CompanionCapability::WindowState,
                 permission: CompanionPermission::Input,
             },

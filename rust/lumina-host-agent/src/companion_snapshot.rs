@@ -185,6 +185,19 @@ pub(super) fn snapshot_authoritative() -> Result<DesktopCompanionSnapshot, Strin
             capabilities.push("window_state".to_owned());
             capabilities.push("close_window".to_owned());
         }
+        if Path::new("/usr/bin/omarchy-hyprland-workspace-layout-toggle").is_file()
+            && Path::new("/usr/bin/omarchy-hyprland-window-minimize").is_file()
+        {
+            capabilities.extend(
+                [
+                    "workspace_layout",
+                    "minimize_window",
+                    "restore_window",
+                    "move_floating_window",
+                ]
+                .map(str::to_owned),
+            );
+        }
         let mut asset_budget = MAX_ASSET_RESPONSE_BYTES;
         let windows = clients
             .as_array()
@@ -224,6 +237,12 @@ pub(super) fn snapshot_authoritative() -> Result<DesktopCompanionSnapshot, Strin
                         .get("floating")
                         .and_then(Value::as_bool)
                         .unwrap_or(false),
+                    minimized: window
+                        .get("workspace")
+                        .and_then(|w| w.get("name"))
+                        .and_then(Value::as_str)
+                        == Some("special:minimized"),
+                    restore_workspace: companion_workspaces::restore_workspace(window),
                     icon,
                 }
             })
@@ -240,6 +259,19 @@ pub(super) fn snapshot_authoritative() -> Result<DesktopCompanionSnapshot, Strin
                     id,
                     name: bounded_value_string(workspace, "name"),
                     active: active_id == Some(id),
+                    monitor: workspace.get("monitor").and_then(as_string),
+                    layout: companion_workspaces::layout(id, workspace),
+                    visible: monitors
+                        .as_ref()
+                        .and_then(Value::as_array)
+                        .is_some_and(|ms| {
+                            ms.iter().any(|m| {
+                                m.get("activeWorkspace")
+                                    .and_then(|w| w.get("id"))
+                                    .and_then(as_i32)
+                                    == Some(id)
+                            })
+                        }),
                     windows: workspace
                         .get("windows")
                         .and_then(|v| v.as_u64())
@@ -247,11 +279,16 @@ pub(super) fn snapshot_authoritative() -> Result<DesktopCompanionSnapshot, Strin
                 }
             })
             .collect::<Vec<_>>();
-        let workspaces = companion_workspaces::merge_declared_slots(
+        let mut workspaces = companion_workspaces::merge_declared_slots(
             workspaces,
             &companion_workspaces::declared_ids(),
             active_id,
         );
+        for workspace in &mut workspaces {
+            if workspace.monitor.is_none() {
+                workspace.monitor = companion_workspaces::monitor_for(workspace.id);
+            }
+        }
         // An unreadable notification daemon is reported as provider-unavailable,
         // never as a silently quiet desktop (RVW-W).
         let (notifications, notifications_available) = match read_notifications() {

@@ -78,7 +78,7 @@ fun SetPinDialog(visible: Boolean, onDismiss: () -> Unit, onConfirm: (String) ->
             ConnectionFormField(
                 autoFocus = true,
                 value = pin,
-                onValueChange = { pin = it.filter(Char::isDigit).take(12) },
+                onValueChange = { pin = normalizePinEntry(it) },
                 label = stringResource(Res.string.ui_pin_3adadd),
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Next),
@@ -86,7 +86,7 @@ fun SetPinDialog(visible: Boolean, onDismiss: () -> Unit, onConfirm: (String) ->
             )
             ConnectionFormField(
                 value = confirm,
-                onValueChange = { confirm = it.filter(Char::isDigit).take(12) },
+                onValueChange = { confirm = normalizePinEntry(it) },
                 label = stringResource(Res.string.ui_confirm_pin_96b309),
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
@@ -98,3 +98,7 @@ fun SetPinDialog(visible: Boolean, onDismiss: () -> Unit, onConfirm: (String) ->
         }
     }
 }
+
+/** Decimal keyboards and pasted digits use the same ASCII representation as the keypad. */
+internal fun normalizePinEntry(value: String): String =
+    value.mapNotNull { it.digitToIntOrNull()?.let { digit -> '0' + digit } }.take(12).joinToString("")

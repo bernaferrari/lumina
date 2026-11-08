@@ -27,6 +27,17 @@ class CompanionWorkspaceNavigationTest {
         }
     }
 
+    @Test fun navigationStaysOnActiveMonitor() {
+        val snapshot = desktop(3).copy(
+            workspaces = listOf(
+                DesktopCompanionWorkspace(1, "1", false, 0, monitor = "DP-1"),
+                DesktopCompanionWorkspace(3, "3", true, 1, monitor = "DP-1"),
+                DesktopCompanionWorkspace(11, "11", false, 1, monitor = "eDP-1"),
+            ),
+        )
+        assertEquals("1", DesktopCompanionAction("workspace_next").withWorkspaceTarget(snapshot).target)
+    }
+
     @Test fun unrelatedActionsAndMissingWorkspaceStateAreNotInvented() {
         val focus = DesktopCompanionAction("focus_window", "window-1")
         assertEquals(focus, focus.withWorkspaceTarget(desktop(1)))

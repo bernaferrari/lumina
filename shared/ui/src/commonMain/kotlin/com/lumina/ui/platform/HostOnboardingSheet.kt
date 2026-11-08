@@ -276,7 +276,7 @@ fun HostOnboardingSheet(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Box(modifier = Modifier.height(20.dp)) {
+                Box(modifier = Modifier.heightIn(min = 20.dp)) {
                     startError?.let { message ->
                         Text(
                             text = message,

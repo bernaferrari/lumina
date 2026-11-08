@@ -42,6 +42,7 @@ class RelayClientErrorMappingTest {
             KtorRelayClient(config, registry).connect("123456789", "http://relay.test")
         }
         assertEquals(401, (failure.cause as ClientRequestException).response.status.value)
+        assertTrue(!failure.retryable)
     }
 
     @Test
@@ -52,6 +53,7 @@ class RelayClientErrorMappingTest {
             KtorRelayClient(config, registry).connect("123456789", "http://relay.test")
         }
         assertEquals(403, (failure.cause as ClientRequestException).response.status.value)
+        assertTrue(!failure.retryable)
     }
 
     @Test
@@ -62,6 +64,7 @@ class RelayClientErrorMappingTest {
             KtorRelayClient(config, registry).connect("123456789", "http://relay.test")
         }
         assertEquals(500, (failure.cause as io.ktor.client.plugins.ServerResponseException).response.status.value)
+        assertTrue(failure.retryable)
     }
 
     @Test
@@ -74,6 +77,7 @@ class RelayClientErrorMappingTest {
             KtorRelayClient(config, registry).connect("123456789", "http://relay.test")
         }
         assertEquals(429, (failure.cause as ClientRequestException).response.status.value)
+        assertTrue(failure.retryable)
     }
 
     @Test
@@ -82,6 +86,7 @@ class RelayClientErrorMappingTest {
             HttpRequestTimeoutException("http://relay.test/v1/devices/connect", 20_000L, null)
                 .toRelayServiceException("device connect")
         assertTrue(mapped is RelayConnectivityException, "expected a connectivity failure, got: $mapped")
+        assertTrue(mapped.retryable)
     }
 
     @Test
@@ -106,6 +111,7 @@ class RelayClientErrorMappingTest {
             val registry = KtorRelayDeviceRegistry(config)
             val failure = assertFailsWith<RelayAuthException> { KtorRelayClient(config, registry).connect("123456789", url) }
             assertEquals(401, (failure.cause as ClientRequestException).response.status.value)
+            assertTrue(!failure.retryable)
         } finally {
             server.stop(0)
         }
@@ -121,6 +127,7 @@ class RelayClientErrorMappingTest {
             KtorRelayClient(config, registry).connect("123456789", url)
         }
         assertTrue(failure.cause is IOException, "the transport failure is preserved as the cause")
+        assertTrue(failure.retryable)
     }
 
     /** Serves the real relay's error-body shape (`{"error": ...}`) with the given status. */

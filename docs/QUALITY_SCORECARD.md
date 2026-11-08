@@ -20,8 +20,22 @@ Run the final claim gate after placing physical evidence in
 REQUIRE_DEVICE_EVIDENCE=1 make quality-9
 ```
 
-The final gate requires these files. Each uses
-`{"schema":1,"passed":true,"score":8.5,"summary":"…"}` as its base schema:
+The final gate requires these files. Each uses schema 2. A score alone is rejected. Required fields are:
+
+- `schema: 2`, `passed: true`, `score` between 0 and 10, and `summary`.
+- `source_revision` equal to the current full Git revision and `captured_at` in
+  UTC, no more than 30 days old and not in the future.
+- `artifacts`, at least two `{role, path, sha256}` records for the tested host and
+  viewer binaries, with `role` set to `host` and `viewer`. Paths are relative to this checkout; the gate hashes the
+  existing files and rejects changed or missing binaries.
+- `raw_results`, a `{path, sha256}` record for the measurements or observation
+  log. Keep the original results in the checkout's ignored build directory.
+- `scenarios`, `{id, passed: true}` records for every required scenario listed
+  in `scripts/quality-evidence.mjs` for that area.
+- For competitor evidence, `products` records with `name` and `version` for
+  Lumina, RustDesk and Chrome Remote Desktop.
+
+The required files are:
 
 - `mobile.json`: Android and iOS connect, permission, session, keyboard,
   rotation, background/foreground, reconnect, and thermal tests.
@@ -30,7 +44,7 @@ The final gate requires these files. Each uses
 - `accessibility.json`: touch target, Dynamic Type/font scaling, keyboard-only,
   focus order, screen-reader labels, contrast, and reduced-motion results.
 - `competitor.json`: the same devices, network profile, resolution, codec,
-  workload, and measurement method for Lumina, RustDesk, and AnyDesk.
+  workload, and measurement method for Lumina, RustDesk, and Chrome Remote Desktop.
 
 The scorecard refuses to infer device quality from compile-only CI. Until all
 required evidence exists and every score is at least 8.5, its top-level

@@ -249,7 +249,11 @@ internal fun SettingsBody(
                             (state.hosts + state.savedHosts).associate { it.id to it.displayName }
                         )
                 },
-                onTrustLastConnectedHost = viewModel::trustLastConnectedHost,
+                savedComputers = remember(state.savedHosts, state.addressBook) {
+                    state.savedHosts.associate { it.id to it.displayName } +
+                        state.addressBook.associate { it.hostId to it.displayName }
+                },
+                onTrustHost = viewModel::trustHost,
                 onRemoveTrustedHost = viewModel::removeTrustedHost,
             )
 

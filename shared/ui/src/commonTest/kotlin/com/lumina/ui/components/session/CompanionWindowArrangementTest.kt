@@ -141,6 +141,11 @@ class CompanionWindowArrangementTest {
         )
         assertEquals(null, companionWindowStateAction(snapshot(capabilities = listOf("window_state")), true, "fullscreen_window", "0x30"))
         assertEquals(null, companionWindowStateAction(snapshot(capabilities = listOf("window_state")), true, "menu", "0x10"))
+        assertEquals(null, companionWindowStateAction(snapshot(capabilities = listOf("window_state")), true, "close_window", "0x10"))
+        assertEquals(
+            com.lumina.engine.protocol.DesktopCompanionAction("close_window", "0x10"),
+            companionWindowStateAction(snapshot(capabilities = listOf("window_state", "close_window")), true, "close_window", "0x10"),
+        )
     }
 
     @Test

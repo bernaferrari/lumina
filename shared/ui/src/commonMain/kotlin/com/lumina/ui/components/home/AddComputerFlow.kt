@@ -32,6 +32,7 @@ internal class AddComputerFlowState(
     initialName: String = "",
     vnc: Boolean = false,
     rdp: Boolean = false,
+    gliff: Boolean = false,
     editingVncId: String? = null,
     editingRdpId: String? = null,
 ) {
@@ -51,7 +52,7 @@ internal class AddComputerFlowState(
         private set
     var rdpOpen by mutableStateOf(rdp)
         private set
-    var gliffOpen by mutableStateOf(false)
+    var gliffOpen by mutableStateOf(gliff)
         private set
     var editingVncId by mutableStateOf(editingVncId)
     var editingRdpId by mutableStateOf(editingRdpId)
@@ -112,13 +113,14 @@ internal class AddComputerFlowState(
             save = {
                 listOf(
                     it.open, it.startWithNearby, it.startWithServices, it.startWithAddress, it.initialAddress,
-                    it.initialName, it.vncOpen, it.rdpOpen, it.editingVncId, it.editingRdpId,
+                    it.initialName, it.vncOpen, it.rdpOpen, it.editingVncId, it.editingRdpId, it.gliffOpen,
                 )
             },
             restore = {
                 AddComputerFlowState(
                     it[0] as Boolean, it[1] as Boolean, it[2] as Boolean, it[3] as Boolean, it[4] as String,
-                    it[5] as String, it[6] as Boolean, it[7] as Boolean, it[8] as String?, it[9] as String?,
+                    it[5] as String, it[6] as Boolean, it[7] as Boolean, it.getOrNull(10) as? Boolean ?: false,
+                    it[8] as String?, it[9] as String?,
                 )
             },
         )
@@ -194,7 +196,7 @@ internal fun AddComputerFlow(flow: AddComputerFlowState, viewModel: HomeViewMode
     )
 
     if (flow.gliffOpen) {
-        GliffSetupSheet(onDismiss = flow::closeServices) { gliff, password ->
+        GliffSetupSheet(onDismiss = flow::closeServices, saveOnly = save) { gliff, password ->
             flow.closeServices()
             viewModel.saveGliffComputer(gliff, password, connect = !save)
         }

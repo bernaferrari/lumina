@@ -9,12 +9,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,6 +44,23 @@ internal fun SessionChatSheet(visible: Boolean, messages: List<ChatMessage>, onS
     var draft by remember { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val history = rememberLazyListState()
+    var previousCount by remember { mutableStateOf(0) }
+    var unread by remember { mutableStateOf(false) }
+    LaunchedEffect(messages.size) {
+        val wasAtEnd = previousCount == 0 ||
+            (history.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1) >= previousCount - 1
+        if (messages.isNotEmpty() && wasAtEnd) {
+            history.scrollToItem(messages.lastIndex)
+            unread = false
+        } else if (messages.size > previousCount) {
+            unread = true
+        }
+        previousCount = messages.size
+    }
+    LaunchedEffect(history.canScrollForward) {
+        if (!history.canScrollForward) unread = false
+    }
     fun send() {
         if (draft.isBlank() || sending) return
         val submitted = draft
@@ -80,7 +99,16 @@ internal fun SessionChatSheet(visible: Boolean, messages: List<ChatMessage>, onS
             }
         },
     ) {
+        if (unread) {
+            com.lumina.ui.components.OmarchyTextButton(onClick = {
+                scope.launch {
+                    history.scrollToItem(messages.lastIndex)
+                    unread = false
+                }
+            }) { Text(stringResource(Res.string.review_new_messages)) }
+        }
         LazyColumn(
+            state = history,
             modifier = Modifier.fillMaxWidth().heightIn(max = 300.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {

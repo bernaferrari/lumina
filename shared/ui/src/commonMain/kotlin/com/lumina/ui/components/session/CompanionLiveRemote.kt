@@ -26,13 +26,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.TransformOrigin
@@ -40,7 +38,6 @@ import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
@@ -281,44 +278,11 @@ internal fun CompanionLiveRemote(
         val floatingControls = !prefersOnScreenKeyboard
         // A live picture is letterboxed in the page color so it sits flush with
         // the header; placeholders keep the raised surface.
-        // Windows you can pick up: rest a finger on one in the picture (CompanionWindowLift.kt).
-        val liftState = remember { WindowLiftState() }
-        val (onLiftHaptic, onTargetHaptic) = rememberLiftHaptics()
-        val density = LocalDensity.current
-        // The native picture's pinch camera is a side-channel: read it when a lift
-        // asks, so pinching never recomposes this deck.
-        val nativeTransform = nativeVideo?.viewportTransform
-        val liveLiftFrame = {
-            LiveWindowFrame(
-                viewport,
-                videoSize,
-                nativeTransform?.value?.let { SunshineViewportTransform(it.zoom, Offset(it.panX, it.panY)) } ?: transform,
-            )
-        }
-        val liftFrame = liveLiftFrame()
-        val liftZones = with(density) { LiftZones.of(viewport, 40.dp.toPx(), 168.dp.toPx(), 48.dp.toPx(), 28.dp.toPx()) }
-        val latestLift by rememberUpdatedState(Triple(snapshot, liveLiftFrame, liftZones))
-        val latestEnabled by rememberUpdatedState(enabled)
-        val liftAvailable = !pictureOnly &&
-            prefersOnScreenKeyboard &&
-            inputEnabled &&
-            enabled &&
-            !modalToolsOpen &&
-            !interactionsBlocked &&
-            snapshot.workspaceViewport != null
+        // Ordinary holds belong to remote right-click/drag. Window arrangement is an
+        // explicit action in the Windows panel, never an interception over the video.
         val video: @Composable (Modifier) -> Unit = { videoModifier ->
             Box(
-                videoModifier.windowLift(
-                    state = liftState,
-                    active = liftAvailable,
-                    snapshot = { latestLift.first },
-                    enabled = { latestEnabled },
-                    frame = { latestLift.second() },
-                    zones = { latestLift.third },
-                    onLift = onLiftHaptic,
-                    onTargetChange = onTargetHaptic,
-                    onCommit = { invoke(it) },
-                ).pointerInput(keyboard, keyboardPanelState.composing) {
+                videoModifier.pointerInput(keyboard, keyboardPanelState.composing) {
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                         if (keyboard && keyboardPanelState.composing) keyboardPanelState.closeComposer()
@@ -392,14 +356,12 @@ internal fun CompanionLiveRemote(
                 }
                 videoSurface?.invoke()
                 nativeVideo?.surface?.invoke(::hideKeyboardForPhysicalTyping)
-                WindowLiftOverlay(liftState, snapshot, liftFrame, liftZones)
-                LiftHint(visible = liftAvailable && phoneBar, lifting = liftState.lifting)
                 // Trackpad and keyboard float in the thumb's corner rather than taking a bar of their own.
                 // In step with the docked panel: they shrink away into the corner as it starts to
                 // rise, and grow back out of it once it has slid away.
                 val dockDuration = motionDuration * 3 / 2
                 AnimatedVisibility(
-                    visible = phoneBar && !keyboard && !trackpad && !modalToolsOpen && !liftState.lifting && !pictureOnly,
+                    visible = phoneBar && !keyboard && !trackpad && !modalToolsOpen && !pictureOnly,
                     modifier = Modifier.align(Alignment.BottomEnd),
                     enter = scaleIn(
                         tween(motionDuration, delayMillis = dockDuration * 2 / 3, easing = FastOutSlowInEasing),

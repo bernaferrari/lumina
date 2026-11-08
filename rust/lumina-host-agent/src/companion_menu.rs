@@ -757,6 +757,15 @@ fn valid_theme_slug(theme: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
+/// Prefer the installed catalog's route; older Omarchy releases called this Style.
+pub(crate) fn theme_menu_route() -> &'static str {
+    if load_metadata().is_some_and(|m| m.contains_key("appearance.theme")) {
+        "appearance.theme"
+    } else {
+        "style.theme"
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

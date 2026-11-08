@@ -74,15 +74,33 @@ internal fun CompanionWorkspaceStrip(
             // Waybar keeps a little air between the menu and the workspaces.
             Box(Modifier.size(if (touch) 4.dp else 2.dp))
         }
-        workspaces.forEach { workspace ->
+        workspaces.forEachIndexed { index, workspace ->
+            val slot = if (workspace.monitor != null) (workspace.id - 1) % 10 + 1 else workspace.id
+            val monitor = workspace.monitor
+            if (monitor != null && (index == 0 || workspaces[index - 1].monitor != monitor)) {
+                Text(monitor, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 4.dp))
+            }
             val name = workspace.name.takeIf { it.isNotBlank() && it != workspace.id.toString() }
             val label = if (name == null) {
-                stringResource(Res.string.session_workspace, workspace.id)
+                stringResource(Res.string.session_workspace, slot)
             } else {
-                stringResource(Res.string.sui_workspace_named, workspace.id, name)
+                stringResource(Res.string.sui_workspace_named, slot, name)
             }
             LuminaTooltip(stringResource(Res.string.sui_workspace_shortcut_tooltip, label, workspace.id.takeIf { it <= 9 } ?: "←/→")) {
-                WorkspaceCell(workspace.id, workspace.active, workspace.windows > 0, enabled, label, touch) { onSelect(workspace.id) }
+                WorkspaceCell(
+                    if (workspace.monitor !=
+                        null
+                    ) {
+                        (workspace.id - 1) % 10 + 1
+                    } else {
+                        workspace.id
+                    },
+                    workspace.active,
+                    workspace.windows > 0,
+                    enabled,
+                    label,
+                    touch,
+                ) { onSelect(workspace.id) }
             }
         }
     }
@@ -160,7 +178,10 @@ private fun MenuCell(enabled: Boolean, touch: Boolean, onClick: () -> Unit) {
 
 /** The workspace [delta] steps from the active one, wrapping around, or null without workspaces. */
 internal fun adjacentWorkspace(snapshot: DesktopCompanionSnapshot?, delta: Int): Int? {
-    val ids = snapshot?.workspaces.orEmpty().map { it.id }.filter { it > 0 }.distinct().sorted()
+    val monitor = snapshot?.workspaces?.firstOrNull { it.active }?.monitor
+    val ids = snapshot?.workspaces.orEmpty().filter {
+        it.id > 0 && (monitor == null || it.monitor == monitor)
+    }.map { it.id }.distinct().sorted()
     if (ids.isEmpty()) return null
     val current = snapshot?.workspaces?.firstOrNull { it.active }?.id
     val index = ids.indexOf(current).takeIf { it >= 0 } ?: return ids.first()

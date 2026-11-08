@@ -82,3 +82,34 @@ fn network_timeout_and_stream_reset_remain_transient() {
         LuminaError::Transport(_)
     ));
 }
+
+#[test]
+fn tls_alerts_are_terminal_but_ordinary_transport_errors_are_retryable() {
+    for alert in [42, 48, 80] {
+        let code = quinn::TransportErrorCode::crypto(alert);
+        let local = quinn::ConnectionError::TransportError(code.into());
+        let remote = quinn::ConnectionError::ConnectionClosed(quinn::ConnectionClose {
+            error_code: code,
+            frame_type: None,
+            reason: Vec::new().into(),
+        });
+        for error in [local, remote] {
+            assert!(matches!(
+                connection_error(error.clone()),
+                LuminaError::Auth(_)
+            ));
+            assert!(matches!(
+                control_read_error(quinn::ReadError::ConnectionLost(error.clone()).into()),
+                LuminaError::Auth(_)
+            ));
+            assert!(matches!(
+                control_write_error(quinn::WriteError::ConnectionLost(error)),
+                LuminaError::Auth(_)
+            ));
+        }
+    }
+    let error = quinn::ConnectionError::TransportError(
+        quinn::TransportErrorCode::PROTOCOL_VIOLATION.into(),
+    );
+    assert!(matches!(connection_error(error), LuminaError::Transport(_)));
+}

@@ -1,18 +1,24 @@
 package com.lumina.ui.platform
 
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.delay
 
-/** The system's animator duration scale at zero (e.g. "Remove animations") means render static. */
+/** Refresh the accessibility preference while the app is visible, including after Settings returns. */
 @Composable
-internal actual fun reducedMotionRequested(): Boolean {
+internal actual fun systemReducedMotionRequested(): Boolean {
     val context = LocalContext.current
-    return remember(context) {
-        android.provider.Settings.Global.getFloat(
-            context.contentResolver,
-            android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
-            1f,
-        ) == 0f
+    val reduced by produceState(initialValue = true, context) {
+        while (true) {
+            value = android.provider.Settings.Global.getFloat(
+                context.contentResolver,
+                android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f,
+            ) == 0f
+            delay(1_000)
+        }
     }
+    return reduced
 }
