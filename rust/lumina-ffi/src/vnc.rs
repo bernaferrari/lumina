@@ -97,7 +97,7 @@ pub fn vnc_connect_config(config: LuminaVncConnectConfig) -> Result<(), LuminaFf
     // credentials again; everything else is still a connection failure.
     let client = VncClient::connect_options(&options).map_err(|error| {
         tracing::debug!("VNC connect failed: {error}");
-        LuminaFfiError::from(error)
+        vnc_connection_error(error)
     })?;
     let state = VncSessionState {
         width: client.width(),
@@ -109,6 +109,13 @@ pub fn vnc_connect_config(config: LuminaVncConnectConfig) -> Result<(), LuminaFf
     *VNC.lock().map_err(|_| LuminaFfiError::Transport)? =
         Some(VncSessionSlot { generation, state });
     Ok(())
+}
+
+pub(crate) fn vnc_connection_error(error: lumina_core::error::LuminaError) -> LuminaFfiError {
+    match error {
+        lumina_core::error::LuminaError::Config(message) => LuminaFfiError::InvalidInput(message),
+        error => LuminaFfiError::from(error),
+    }
 }
 
 /// Return the generation of the current legacy VNC session.
@@ -337,7 +344,7 @@ pub fn ssh_tunnel_open(
         remote_host: target_host,
         remote_port: target_port,
     };
-    let forward = SshPortForward::open(&tunnel_config, local_port).map_err(LuminaFfiError::from)?;
+    let forward = SshPortForward::open(&tunnel_config, local_port).map_err(vnc_connection_error)?;
     let id = SSH_TUNNEL_NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut tunnels = SSH_TUNNELS.lock().map_err(|_| LuminaFfiError::Transport)?;
     tunnels.insert(id, forward);

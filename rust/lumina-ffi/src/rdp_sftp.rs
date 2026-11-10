@@ -19,7 +19,7 @@ pub fn rdp_sftp_open(config: crate::vnc::LuminaVncSshConfig) -> Result<(), Lumin
         remote_host: config.remote_host,
         remote_port: config.remote_port,
     };
-    let client = SftpClient::connect(&options).map_err(|_| LuminaFfiError::ConnectionFailed)?;
+    let client = SftpClient::connect(&options).map_err(crate::vnc::vnc_connection_error)?;
     *SFTP.lock().map_err(|_| LuminaFfiError::Transport)? = Some(client);
     Ok(())
 }

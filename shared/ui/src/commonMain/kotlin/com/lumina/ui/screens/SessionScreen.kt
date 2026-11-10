@@ -65,6 +65,7 @@ import com.lumina.ui.config.collectConfigAsState
 import com.lumina.ui.platform.CompanionSystemBars
 import com.lumina.ui.platform.FILE_PICKER_UNAVAILABLE
 import com.lumina.ui.platform.FILE_STAGING_FAILED
+import com.lumina.ui.platform.KeepSessionScreenAwake
 import com.lumina.ui.platform.ObserveSessionPictureInPicture
 import com.lumina.ui.platform.TrackInteractionSurface
 import com.lumina.ui.platform.canExportReceivedFolder
@@ -222,6 +223,8 @@ fun SessionScreen(
                 path.isNotBlank() -> viewModel.uploadFile(path)
             }
         }
+
+    KeepSessionScreenAwake(connection.connectionStatus == ConnectionStatus.CONNECTED)
 
     ObserveSessionPictureInPicture(
         active = connection.connectionStatus == ConnectionStatus.CONNECTED,

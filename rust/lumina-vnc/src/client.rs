@@ -9,8 +9,8 @@ use crate::auth_ard::{SECURITY_ARD, authenticate_ard};
 use crate::encodings::{
     CLIENT_ENCODINGS, ENCODING_COPY_RECT, ENCODING_HEXTILE, ENCODING_RAW, ENCODING_RRE,
     ENCODING_TIGHT, ENCODING_ZRLE, Framebuffer, PSEUDO_CURSOR, PSEUDO_DESKTOP_SIZE,
-    PSEUDO_EXTENDED_DESKTOP_SIZE, decode_hextile, decode_rre, decode_tight, decode_zrle,
-    read_pixel,
+    PSEUDO_EXTENDED_DESKTOP_SIZE, PSEUDO_LAST_RECT, decode_hextile, decode_rre, decode_tight,
+    decode_zrle, read_pixel,
 };
 use crate::extended_clipboard::{
     self, ExtendedClipboardData, encode_image_provide, encode_text_provide,
@@ -558,7 +558,13 @@ impl VncClient {
         }
         let mut types = vec![0u8; count];
         self.read_fully(&mut types)?;
-        let selected = pick_security_type(&types, auth_mode, username, password, use_tls)?;
+        let selected = pick_security_type(
+            &types,
+            auth_mode,
+            username,
+            password,
+            use_tls || pinned_fingerprint.is_some(),
+        )?;
         self.stream
             .write_all(&[selected])
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
@@ -699,6 +705,9 @@ impl VncClient {
             let w = crate::protocol::read_u16_be(&rect, 4);
             let h = crate::protocol::read_u16_be(&rect, 6);
             let encoding = crate::protocol::read_u32_be(&rect, 8) as i32;
+            if encoding == PSEUDO_LAST_RECT {
+                break;
+            }
             if self.logged_rects < 40 {
                 self.logged_rects += 1;
                 tracing::debug!("VNC rect {x},{y} {w}x{h} encoding {encoding}");
@@ -1029,7 +1038,7 @@ impl VncClient {
         let mut rgba = vec![0u8; w as usize * h as usize * 4];
         for row in 0..h as usize {
             for col in 0..w as usize {
-                let mask_bit = (mask[row * mask_stride + col / 8] >> (col % 8)) & 1;
+                let mask_bit = (mask[row * mask_stride + col / 8] >> (7 - col % 8)) & 1;
                 let offset = row * w as usize * bpp + col * bpp;
                 let rgb = read_pixel(&pixels, offset, format);
                 let out = (row * w as usize + col) * 4;
@@ -1067,8 +1076,14 @@ fn pick_security_type(
     let has_ard = types.contains(&SECURITY_ARD);
     let has_vnc = types.contains(&SECURITY_VNC_AUTH);
     let has_none = types.contains(&SECURITY_NONE);
-    if use_tls && has_vencrypt {
-        return Ok(SECURITY_VENCRYPT);
+    if use_tls {
+        return if has_vencrypt {
+            Ok(SECURITY_VENCRYPT)
+        } else {
+            Err(LuminaError::Config(
+                "This VNC server does not offer the required TLS security type".into(),
+            ))
+        };
     }
     match auth_mode {
         VncAuthMode::None if has_none => Ok(SECURITY_NONE),
@@ -1223,6 +1238,37 @@ mod tests {
     fn send(server_end: &mut TcpStream, bytes: &[u8]) {
         server_end.write_all(bytes).unwrap();
         server_end.flush().unwrap();
+    }
+
+    #[test]
+    fn last_rect_leaves_the_next_server_message_unread() {
+        let (mut client, mut server_end) = loopback_client(1, 1);
+        client.update_requested_at = Some(Instant::now());
+        let mut messages = vec![0, 0, 0xff, 0xff];
+        messages.extend_from_slice(&[0; 8]);
+        messages.extend_from_slice(&PSEUDO_LAST_RECT.to_be_bytes());
+        messages.push(2); // Bell
+        send(&mut server_end, &messages);
+        drop(server_end);
+
+        let mut unexpected_frame = |_: &[u8], _, _| panic!("unexpected framebuffer");
+        client
+            .read_server_message(&mut unexpected_frame, &mut |_| {})
+            .unwrap();
+        assert!(client.update_requested_at.is_none());
+        client
+            .read_server_message(&mut unexpected_frame, &mut |_| {})
+            .unwrap();
+    }
+
+    #[test]
+    fn required_tls_only_selects_vencrypt() {
+        let choose = |types: &[u8]| pick_security_type(types, VncAuthMode::Auto, None, None, true);
+        assert_eq!(
+            choose(&[SECURITY_NONE, SECURITY_VENCRYPT]).unwrap(),
+            SECURITY_VENCRYPT
+        );
+        assert!(choose(&[SECURITY_NONE, SECURITY_VNC_AUTH]).is_err());
     }
 
     #[test]

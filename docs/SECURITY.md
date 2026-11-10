@@ -364,6 +364,22 @@ Decision: on Omarchy/Hyprland, remote keyboard and mouse use a user-writable
   is future work, and until then the group grant above is the accepted
   trade-off.
 
+## SSH server verification
+
+Lumina verifies the server's SSH host key before sending credentials for a
+tunnel or opening SFTP. The viewer reads `~/.ssh/known_hosts` by default.
+Set `LUMINA_SSH_KNOWN_HOSTS` in the viewer's environment to use a different
+OpenSSH-format file.
+Use a file with direct host-key entries. Files containing OpenSSH markers such
+as `@cert-authority` or `@revoked` are rejected.
+
+Get the server's host key or its fingerprint from an administrator or another
+trusted source. Add the verified key under the hostname or IP address used in
+the connection profile. For ports other than 22, use `[host]:port`. Lumina
+rejects connections when the file is unreadable or has no matching key.
+Provision this file before using an existing SSH profile with this version.
+The Android and iOS apps have no in-app way to import SSH host keys.
+
 ## Credential storage
 
 **Viewer apps.**

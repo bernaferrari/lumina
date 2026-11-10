@@ -1,10 +1,11 @@
-use std::io::{ErrorKind, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::fs::File;
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
+use std::net::{TcpListener, TcpStream, ToSocketAddrs};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use lumina_core::error::{LuminaError, Result};
 
@@ -19,54 +20,137 @@ pub struct SshTunnelConfig {
     pub remote_port: u16,
 }
 
-/// Authenticate and return a ready-to-use SSH session connected to `config.host`.
-///
-/// Extracted so both the single-shot [`SshTunnel`] (one forwarded stream) and
-/// the long-lived [`SshPortForward`] (a listening `ssh -L`) can share it.
-fn connect_session(config: &SshTunnelConfig) -> Result<ssh2::Session> {
-    let addr = format!("{}:{}", config.host, config.port);
-    let tcp = TcpStream::connect_timeout(
-        &addr
-            .parse()
-            .map_err(|error: std::net::AddrParseError| LuminaError::Transport(error.to_string()))?,
-        Duration::from_secs(15),
-    )
-    .map_err(|error| LuminaError::Transport(format!("SSH connect failed: {error}")))?;
+impl SshTunnelConfig {
+    fn connect_session(&self) -> Result<ssh2::Session> {
+        connect_session(
+            &self.host,
+            self.port,
+            &self.username,
+            self.password.as_deref(),
+            self.private_key_path.as_deref(),
+        )
+    }
+}
 
+/// Verify the server's host key before authenticating the client.
+pub(crate) fn connect_session(
+    host: &str,
+    port: u16,
+    username: &str,
+    password: Option<&str>,
+    private_key_path: Option<&str>,
+) -> Result<ssh2::Session> {
+    let host = host
+        .strip_prefix('[')
+        .and_then(|host| host.strip_suffix(']'))
+        .unwrap_or(host);
+    let tcp = connect_tcp(host, port)?;
     let mut session = ssh2::Session::new()
         .map_err(|error| LuminaError::Transport(format!("SSH session init failed: {error}")))?;
     session.set_tcp_stream(tcp);
+    session.set_timeout(15_000);
     session
         .handshake()
         .map_err(|error| LuminaError::Transport(format!("SSH handshake failed: {error}")))?;
 
-    authenticate(&session, config)?;
+    verify_host_key(&session, host, port)?;
+    authenticate(&session, username, password, private_key_path)?;
 
     if !session.authenticated() {
         return Err(LuminaError::Other("SSH authentication failed".into()));
     }
+    session.set_timeout(0);
     Ok(session)
 }
 
-fn authenticate(session: &ssh2::Session, config: &SshTunnelConfig) -> Result<()> {
-    if let Some(path) = config.private_key_path.as_deref() {
+fn connect_tcp(host: &str, port: u16) -> Result<TcpStream> {
+    let transport = |error| LuminaError::Transport(format!("SSH connect failed: {error}"));
+    let addresses = (host, port).to_socket_addrs().map_err(transport)?;
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut failure = LuminaError::Transport("SSH host did not resolve to an address".into());
+    for address in addresses {
+        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+            break;
+        };
+        match TcpStream::connect_timeout(&address, remaining) {
+            Ok(tcp) => return Ok(tcp),
+            Err(error) => failure = transport(error),
+        }
+    }
+    Err(failure)
+}
+
+fn verify_host_key(session: &ssh2::Session, host: &str, port: u16) -> Result<()> {
+    let path = std::env::var_os("LUMINA_SSH_KNOWN_HOSTS")
+        .filter(|path| !path.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::home_dir().map(|home| home.join(".ssh/known_hosts")))
+        .ok_or_else(|| LuminaError::Config("No SSH known_hosts file is configured".into()))?;
+    let (key, _) = session
+        .host_key()
+        .ok_or_else(|| LuminaError::Config("The SSH server did not provide a host key".into()))?;
+    let name = if port == 22 {
+        host.to_owned()
+    } else {
+        format!("[{host}]:{port}")
+    };
+    let file_error = |error: &dyn std::fmt::Display| {
+        LuminaError::Config(format!(
+            "Could not read SSH known_hosts at {}: {error}",
+            path.display()
+        ))
+    };
+    let file = File::open(&path).map_err(|error| file_error(&error))?;
+    let mut hosts = session.known_hosts().map_err(|error| {
+        LuminaError::Config(format!(
+            "Could not initialize SSH host verification: {error}"
+        ))
+    })?;
+    for line in BufReader::new(file).lines() {
+        let line = line.map_err(|error| file_error(&error))?;
+        // libssh2 only parses direct host entries and can silently ignore markers.
+        if line.trim_start().starts_with('@') {
+            return Err(file_error(&"use a file containing direct host-key entries"));
+        }
+        hosts
+            .read_str(&line, ssh2::KnownHostFileKind::OpenSSH)
+            .map_err(|error| file_error(&error))?;
+    }
+    match hosts.check(&name, key) {
+        ssh2::CheckResult::Match => Ok(()),
+        ssh2::CheckResult::NotFound => Err(LuminaError::Config(format!(
+            "SSH host key for {host}:{port} is unknown. Verify it and add it to {}.",
+            path.display()
+        ))),
+        ssh2::CheckResult::Mismatch => Err(LuminaError::Config(format!(
+            "SSH host key for {host}:{port} does not match {}.",
+            path.display()
+        ))),
+        ssh2::CheckResult::Failure => Err(LuminaError::Config(
+            "Could not verify the SSH host key".into(),
+        )),
+    }
+}
+
+fn authenticate(
+    session: &ssh2::Session,
+    username: &str,
+    password: Option<&str>,
+    private_key_path: Option<&str>,
+) -> Result<()> {
+    if let Some(path) = private_key_path {
         session
-            .userauth_pubkey_file(
-                &config.username,
-                None,
-                Path::new(path),
-                config.password.as_deref(),
-            )
+            .userauth_pubkey_file(username, None, Path::new(path), password)
             .map_err(|error| LuminaError::Transport(format!("SSH key auth failed: {error}")))?;
-    } else if let Some(password) = config.password.as_deref() {
+    } else if let Some(password) = password {
         session
-            .userauth_password(&config.username, password)
+            .userauth_password(username, password)
             .map_err(|error| {
                 LuminaError::Transport(format!("SSH password auth failed: {error}"))
             })?;
     } else {
         return Err(LuminaError::Other(
-            "SSH tunnel requires password or private key".into(),
+            "SSH requires a password or private key".into(),
         ));
     }
     Ok(())
@@ -80,7 +164,7 @@ pub struct SshTunnel {
 
 impl SshTunnel {
     pub fn connect(config: &SshTunnelConfig) -> Result<Self> {
-        let session = connect_session(config)?;
+        let session = config.connect_session()?;
         let channel = session
             .channel_direct_tcpip(&config.remote_host, config.remote_port, None)
             .map_err(|error| LuminaError::Transport(format!("SSH forward failed: {error}")))?;
@@ -157,7 +241,7 @@ impl SshPortForward {
             LuminaError::Transport(format!("SSH forward: non-blocking: {error}"))
         })?;
 
-        let session = connect_session(config)?;
+        let session = config.connect_session()?;
         // Non-blocking so neither pump direction can monopolize the session mutex.
         session.set_blocking(false);
         let session = Arc::new(session);

@@ -113,3 +113,21 @@ Fill this section with actual results from this implementation run and later Lin
 - [ ] Forced-relay/TURN sustained acceptance completed.
 - [ ] Corrected eight-hour loaded acceptance passed.
 - [ ] Physical input-to-photon and competitor trials completed.
+
+## Follow-up review acceptance
+
+- [ ] Force WebRTC relay on a paired Linux host and confirm high-motion video
+  continues through a keyframe larger than 64 KiB. Verify the first picture,
+  display switching and keyframe recovery after a network interruption.
+- [ ] In an active Android session, attach and detach a Bluetooth keyboard and
+  mouse, switch dark mode, and change the system font size. Verify the session
+  stays connected and picks up the new UI configuration.
+- [ ] Set a short display timeout on Android and iOS. Leave a remote session
+  idle past that timeout, then disconnect and check that normal sleep resumes.
+- [ ] Open VNC through an SSH tunnel and open SFTP with a provisioned server key.
+  Confirm the session and file listing work. Repeat with the key entry removed
+  and with a verified key for a different test server. Both should stop before
+  sign-in and identify the trust issue. See [SSH setup](../docs/SECURITY.md#ssh-server-verification).
+- [ ] Connect to a VNC server using ZRLE and another using Tight. Verify moving
+  video across multiple updates, cursor shape and reconnect. Confirm a profile
+  that requires TLS stops when the server offers only plaintext.

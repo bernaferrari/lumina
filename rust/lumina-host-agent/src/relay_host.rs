@@ -6,7 +6,7 @@ use lumina_core::protocol::VideoPacket;
 use lumina_crypto::{Encryptor, encrypt_video_packet};
 use lumina_encode::EncodedAudioFrame;
 use lumina_transport::latest::accept_encoded_frame;
-use lumina_transport::webrtc::{MAX_SCTP_MESSAGE_SIZE, WebRtcConfig, WebRtcConnection};
+use lumina_transport::webrtc::{WebRtcConfig, WebRtcConnection};
 use serde::Deserialize;
 use serde_json::Value;
 use tokio::sync::broadcast;
@@ -1023,20 +1023,6 @@ async fn forward_relay_video(
                     }
                 }
                 let encoded_packet = packet.encode();
-                if encoded_packet.len() > MAX_SCTP_MESSAGE_SIZE {
-                    // An oversized frame (typically a large keyframe at high
-                    // bitrate) cannot traverse the data channel's SCTP max
-                    // message size. Dropping it degrades until the next
-                    // keyframe; treating it as a disconnect would kill input,
-                    // clipboard and file transfer for the whole session.
-                    warn!(
-                        "relay viewer session {session_id}: dropping {} byte video frame over SCTP max",
-                        encoded_packet.len()
-                    );
-                    needs_keyframe = true;
-                    stream_config.request_keyframe();
-                    continue;
-                }
                 // Bounded and raced against control: a viewer that stops
                 // reading cannot keep this session (and its slot) alive.
                 match crate::session_media::unless_control_ended(

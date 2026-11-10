@@ -1,6 +1,7 @@
 use std::io::Read;
 
 use flate2::read::ZlibDecoder;
+use flate2::{Decompress, FlushDecompress, Status};
 use lumina_core::error::{LuminaError, Result};
 
 use crate::protocol::{PixelFormat, read_u16_be, read_u32_be};
@@ -38,6 +39,8 @@ pub struct Framebuffer {
     pub height: u16,
     pub pixel_format: PixelFormat,
     pub data: Vec<u8>,
+    zrle: Decompress,
+    tight: [Decompress; 4],
 }
 
 impl Framebuffer {
@@ -48,6 +51,8 @@ impl Framebuffer {
             height,
             pixel_format,
             data,
+            zrle: Decompress::new(true),
+            tight: std::array::from_fn(|_| Decompress::new(true)),
         })
     }
 
@@ -307,179 +312,216 @@ pub fn decode_zrle(
         return Err(LuminaError::Other("ZRLE payload truncated".into()));
     }
     let compressed = &data[4..4 + length];
-    let cap = crate::extended_clipboard::MAX_CLIPBOARD_BYTES
-        .max(framebuffer.data.len() + 16 * 1024 * 1024);
-    let inflated = capped_inflate(compressed, cap, "ZRLE")?;
-
-    let bpp = framebuffer.bpp();
-    let mut offset = 0usize;
-    const TILE: u16 = 64;
-    let mut ty = y;
-    while ty < y + h {
-        let th = TILE.min(y + h - ty);
-        let mut tx = x;
-        while tx < x + w {
-            let tw = TILE.min(x + w - tx);
-            if offset >= inflated.len() {
-                return Err(LuminaError::Other("ZRLE tile truncated".into()));
-            }
-            let subencoding = inflated[offset];
-            offset += 1;
-            offset = decode_zrle_tile(
-                framebuffer,
-                tx,
-                ty,
-                tw,
-                th,
-                bpp,
-                subencoding,
-                &inflated,
-                offset,
-            )?;
-            tx += tw;
+    // A plain RLE tile can take one extra length byte per pixel plus
+    // a mode byte per tile. Keep the bound local to the validated rectangle.
+    let pixel = ZrlePixel::from_format(&framebuffer.pixel_format);
+    let tile_count = usize::from(w).div_ceil(64) * usize::from(h).div_ceil(64);
+    let cap = usize::from(w) * usize::from(h) * (pixel.size + 1) + tile_count;
+    // Palette RLE can also carry unused palette entries, even in an edge tile.
+    let cap = cap + tile_count * 127 * pixel.size;
+    let inflated = inflate_rectangle(&mut framebuffer.zrle, compressed, cap, "ZRLE")?;
+    let mut remaining = inflated.as_slice();
+    for dy in (0..h).step_by(64) {
+        for dx in (0..w).step_by(64) {
+            let width = (w - dx).min(64);
+            let height = (h - dy).min(64);
+            let tile = decode_zrle_tile(&mut remaining, width, height, pixel)?;
+            framebuffer.blit_raw(x + dx, y + dy, width, height, &tile);
         }
-        ty += th;
+    }
+    if !remaining.is_empty() {
+        return Err(LuminaError::Other("Trailing ZRLE tile data".into()));
     }
     Ok(())
 }
 
-// Eight positional fields mirror the ZRLE tile layout; a builder/struct would not aid clarity here.
-#[allow(clippy::too_many_arguments)]
-fn decode_zrle_tile(
-    framebuffer: &mut Framebuffer,
-    x: u16,
-    y: u16,
-    w: u16,
-    h: u16,
+#[derive(Clone, Copy)]
+struct ZrlePixel {
+    size: usize,
     bpp: usize,
-    subencoding: u8,
-    data: &[u8],
-    mut offset: usize,
-) -> Result<usize> {
-    match subencoding {
-        0 => {
-            let bytes = w as usize * h as usize * bpp;
-            if data.len() < offset + bytes {
-                return Err(LuminaError::Other("ZRLE raw tile truncated".into()));
+    offset: usize,
+}
+
+impl ZrlePixel {
+    fn from_format(format: &PixelFormat) -> Self {
+        let bpp = usize::from(format.bits_per_pixel / 8);
+        let mut pixel = Self {
+            size: bpp,
+            bpp,
+            offset: 0,
+        };
+        if bpp == 4 && format.true_color && format.depth <= 24 {
+            let mask = (u64::from(format.red_max) << (format.red_shift & 31))
+                | (u64::from(format.green_max) << (format.green_shift & 31))
+                | (u64::from(format.blue_max) << (format.blue_shift & 31));
+            if mask <= 0x00ff_ffff {
+                pixel.size = 3;
+                pixel.offset = usize::from(format.big_endian);
+            } else if mask & 0xff == 0 {
+                pixel.size = 3;
+                pixel.offset = usize::from(!format.big_endian);
             }
-            framebuffer.blit_raw(x, y, w, h, &data[offset..offset + bytes]);
-            Ok(offset + bytes)
+        }
+        pixel
+    }
+
+    fn read(self, input: &mut &[u8]) -> Result<[u8; 4]> {
+        let mut pixel = [0; 4];
+        pixel[self.offset..self.offset + self.size].copy_from_slice(take_zrle(input, self.size)?);
+        Ok(pixel)
+    }
+}
+
+fn take_zrle<'a>(input: &mut &'a [u8], size: usize) -> Result<&'a [u8]> {
+    let (bytes, rest) = input
+        .split_at_checked(size)
+        .ok_or_else(|| LuminaError::Other("Truncated ZRLE tile".into()))?;
+    *input = rest;
+    Ok(bytes)
+}
+
+fn zrle_run_length(input: &mut &[u8], remaining: usize) -> Result<usize> {
+    let mut count = 1;
+    loop {
+        let part = take_zrle(input, 1)?[0];
+        count += usize::from(part);
+        if count > remaining {
+            return Err(LuminaError::Other("ZRLE run exceeds tile bounds".into()));
+        }
+        if part != 255 {
+            return Ok(count);
+        }
+    }
+}
+
+fn decode_zrle_tile(
+    input: &mut &[u8],
+    width: u16,
+    height: u16,
+    pixel: ZrlePixel,
+) -> Result<Vec<u8>> {
+    let mode = take_zrle(input, 1)?[0];
+    let count = usize::from(width) * usize::from(height);
+    let mut tile = Vec::with_capacity(count * pixel.bpp);
+    let palette_size = match mode {
+        0 | 128 => 0,
+        1..=16 => usize::from(mode),
+        130..=255 => usize::from(mode - 128),
+        _ => {
+            return Err(LuminaError::Other(format!(
+                "Unsupported ZRLE tile mode {mode}"
+            )));
+        }
+    };
+    let palette = (0..palette_size)
+        .map(|_| pixel.read(input))
+        .collect::<Result<Vec<_>>>()?;
+    let palette_pixel = |index: usize| {
+        palette
+            .get(index)
+            .map(|color| &color[..pixel.bpp])
+            .ok_or_else(|| LuminaError::Other("ZRLE palette index is out of range".into()))
+    };
+    match mode {
+        0 => {
+            for _ in 0..count {
+                tile.extend_from_slice(&pixel.read(input)?[..pixel.bpp]);
+            }
         }
         1 => {
-            if data.len() < offset + bpp {
-                return Err(LuminaError::Other("ZRLE solid tile truncated".into()));
+            let color = palette_pixel(0)?;
+            for _ in 0..count {
+                tile.extend_from_slice(color);
             }
-            let pixel = &data[offset..offset + bpp];
-            offset += bpp;
-            framebuffer.blit_raw(x, y, w, h, &expand_pixel(pixel, w, h, bpp));
-            Ok(offset)
         }
         2..=16 => {
-            let palette_size = subencoding as usize;
-            if data.len() < offset + palette_size * bpp {
-                return Err(LuminaError::Other("ZRLE palette truncated".into()));
-            }
-            let palette: Vec<Vec<u8>> = (0..palette_size)
-                .map(|index| data[offset + index * bpp..offset + (index + 1) * bpp].to_vec())
-                .collect();
-            offset += palette_size * bpp;
-            let bits_per_pixel = match palette_size {
+            let bits = match palette_size {
                 2 => 1,
                 3 | 4 => 2,
-                // palette_size is bounded to 2..=16 by the outer `2..=16` match arm.
                 _ => 4,
             };
-            let row_bytes = (w as usize * bits_per_pixel).div_ceil(8) * h as usize;
-            if data.len() < offset + row_bytes {
-                return Err(LuminaError::Other("ZRLE packed tile truncated".into()));
-            }
-            let packed = &data[offset..offset + row_bytes];
-            offset += row_bytes;
-            let mut tile = vec![0u8; w as usize * h as usize * bpp];
-            let mut bit_offset = 0usize;
-            for row in 0..h as usize {
-                for col in 0..w as usize {
-                    let palette_index = read_packed_bits(packed, bit_offset, bits_per_pixel);
-                    bit_offset += bits_per_pixel;
-                    let pixel = &palette[palette_index];
-                    let out = (row * w as usize + col) * bpp;
-                    tile[out..out + bpp].copy_from_slice(pixel);
+            let row_bytes = (usize::from(width) * bits).div_ceil(8);
+            for _ in 0..height {
+                let row = take_zrle(input, row_bytes)?;
+                for column in 0..usize::from(width) {
+                    tile.extend_from_slice(palette_pixel(read_packed_bits(
+                        row,
+                        column * bits,
+                        bits,
+                    ))?);
                 }
             }
-            framebuffer.blit_raw(x, y, w, h, &tile);
-            Ok(offset)
         }
-        128 => {
-            if data.len() < offset + bpp {
-                return Err(LuminaError::Other("ZRLE RLE color truncated".into()));
-            }
-            let pixel = data[offset..offset + bpp].to_vec();
-            offset += bpp;
-            let mut tile = vec![0u8; w as usize * h as usize * bpp];
-            let mut index = 0usize;
-            while index < (w as usize * h as usize) && offset < data.len() {
-                let run_length = data[offset] as usize + 1;
-                offset += 1;
-                for _ in 0..run_length {
-                    if index >= w as usize * h as usize {
-                        break;
-                    }
-                    let out = index * bpp;
-                    tile[out..out + bpp].copy_from_slice(&pixel);
-                    index += 1;
+        _ => {
+            let mut remaining = count;
+            while remaining > 0 {
+                let raw_color;
+                let (color, run) = if mode == 128 {
+                    raw_color = pixel.read(input)?;
+                    (&raw_color[..pixel.bpp], zrle_run_length(input, remaining)?)
+                } else {
+                    let index = take_zrle(input, 1)?[0];
+                    let color = palette_pixel(usize::from(index & 0x7f))?;
+                    let run = if index & 0x80 == 0 {
+                        1
+                    } else {
+                        zrle_run_length(input, remaining)?
+                    };
+                    (color, run)
+                };
+                for _ in 0..run {
+                    tile.extend_from_slice(color);
                 }
+                remaining -= run;
             }
-            framebuffer.blit_raw(x, y, w, h, &tile);
-            Ok(offset)
         }
-        130 => {
-            if data.len() < offset + bpp {
-                return Err(LuminaError::Other("ZRLE palette RLE truncated".into()));
-            }
-            let palette_len = data[offset] as usize + 1;
-            offset += 1;
-            if data.len() < offset + palette_len * bpp {
-                return Err(LuminaError::Other(
-                    "ZRLE palette RLE colors truncated".into(),
-                ));
-            }
-            let palette: Vec<Vec<u8>> = (0..palette_len)
-                .map(|index| data[offset + index * bpp..offset + (index + 1) * bpp].to_vec())
-                .collect();
-            offset += palette_len * bpp;
-            let bits_per_pixel = if palette_len <= 2 {
-                1
-            } else if palette_len <= 4 {
-                2
-            } else {
-                4
-            };
-            let mut tile = vec![0u8; w as usize * h as usize * bpp];
-            let mut index = 0usize;
-            while index < w as usize * h as usize && offset < data.len() {
-                let run_length = data[offset] as usize + 1;
-                offset += 1;
-                if offset >= data.len() {
-                    break;
-                }
-                let palette_index = read_packed_bits(&data[offset..], 0, bits_per_pixel);
-                offset += 1;
-                let pixel = &palette[palette_index.min(palette.len().saturating_sub(1))];
-                for _ in 0..run_length {
-                    if index >= w as usize * h as usize {
-                        break;
-                    }
-                    let out = index * bpp;
-                    tile[out..out + bpp].copy_from_slice(pixel);
-                    index += 1;
-                }
-            }
-            framebuffer.blit_raw(x, y, w, h, &tile);
-            Ok(offset)
+    }
+    Ok(tile)
+}
+
+/// Rectangles end at a flush boundary, so preserve the zlib dictionary between
+/// calls. Bound the output even when a peer supplies a malformed rectangle.
+fn inflate_rectangle(
+    decoder: &mut Decompress,
+    mut input: &[u8],
+    cap: usize,
+    what: &str,
+) -> Result<Vec<u8>> {
+    let mut output = Vec::new();
+    let mut buffer = [0u8; 8192];
+    loop {
+        let before_in = decoder.total_in();
+        let before_out = decoder.total_out();
+        let available = buffer.len().min(cap - output.len() + 1);
+        let status = decoder
+            .decompress(input, &mut buffer[..available], FlushDecompress::Sync)
+            .map_err(|error| LuminaError::Other(format!("{what} inflate failed: {error}")))?;
+        let consumed = (decoder.total_in() - before_in) as usize;
+        let produced = (decoder.total_out() - before_out) as usize;
+        input = &input[consumed..];
+        if produced > cap - output.len() {
+            return Err(LuminaError::Other(format!(
+                "{what} inflate exceeded {cap} bytes"
+            )));
         }
-        other => Err(LuminaError::Other(format!(
-            "unsupported ZRLE subencoding {other}"
-        ))),
+        output.extend_from_slice(&buffer[..produced]);
+        if status == Status::StreamEnd {
+            if !input.is_empty() {
+                return Err(LuminaError::Other(format!(
+                    "Trailing {what} compressed data"
+                )));
+            }
+            decoder.reset(true);
+            return Ok(output);
+        }
+        if input.is_empty() && produced < available {
+            return Ok(output);
+        }
+        if consumed == 0 && produced == 0 {
+            return Err(LuminaError::Other(format!(
+                "Incomplete {what} compressed data"
+            )));
+        }
     }
 }
 
@@ -494,8 +536,7 @@ fn read_packed_bits(data: &[u8], mut bit_offset: usize, bits: usize) -> usize {
     value
 }
 
-/// Inflates zlib data with a hard output cap, erroring when the decompressed
-/// size exceeds `cap` (zlib-bomb guard shared by ZRLE, Tight and clipboard).
+/// Inflates an independent zlib payload with a hard output cap.
 pub(crate) fn capped_inflate(compressed: &[u8], cap: usize, what: &str) -> Result<Vec<u8>> {
     let mut decoder = ZlibDecoder::new(compressed).take(cap as u64 + 1);
     let mut inflated = Vec::new();
@@ -526,6 +567,11 @@ pub fn decode_tight(
     stream: &mut impl Read,
 ) -> Result<()> {
     let control = read_tight_u8(stream)?;
+    for (index, decoder) in framebuffer.tight.iter_mut().enumerate() {
+        if control & (1 << index) != 0 {
+            decoder.reset(true);
+        }
+    }
     match control >> 4 {
         0x0..=0x7 => decode_tight_basic_compression(framebuffer, x, y, w, h, control, stream),
         0x8 => {
@@ -568,9 +614,7 @@ fn decode_tight_basic_compression(
     control: u8,
     stream: &mut impl Read,
 ) -> Result<()> {
-    // Bits 0-3 request zlib stream resets; each rect uses a fresh inflater,
-    // so there is nothing to reset. Bits 5-4 select the stream id, likewise
-    // irrelevant without persistent streams.
+    let decoder = usize::from((control >> 4) & 3);
     let filter = if control & 0x40 != 0 {
         read_tight_u8(stream)?
     } else {
@@ -581,7 +625,12 @@ fn decode_tight_basic_compression(
         0 => {
             // CopyFilter: one TPIXEL per pixel.
             let expected = w as usize * h as usize * tpixel;
-            let data = read_tight_filtered_data(stream, expected, "Tight copy")?;
+            let data = read_tight_filtered_data(
+                stream,
+                &mut framebuffer.tight[decoder],
+                expected,
+                "Tight copy",
+            )?;
             blit_tpixes(framebuffer, x, y, w, h, &data, tpixel);
             Ok(())
         }
@@ -595,7 +644,12 @@ fn decode_tight_basic_compression(
             let bits = if color_count <= 2 { 1usize } else { 8 };
             let row_bytes = (w as usize * bits).div_ceil(8);
             let expected = row_bytes * h as usize;
-            let indices = read_tight_filtered_data(stream, expected, "Tight palette")?;
+            let indices = read_tight_filtered_data(
+                stream,
+                &mut framebuffer.tight[decoder],
+                expected,
+                "Tight palette",
+            )?;
             let mut raw = Vec::with_capacity(w as usize * h as usize * framebuffer.bpp());
             for row in 0..h as usize {
                 for col in 0..w as usize {
@@ -603,8 +657,12 @@ fn decode_tight_basic_compression(
                         ((indices[row * row_bytes + col / 8] >> (7 - col % 8)) & 1) as usize
                     } else {
                         indices[row * row_bytes + col] as usize
+                    };
+                    if index >= color_count {
+                        return Err(LuminaError::Other(
+                            "Tight palette index is out of range".into(),
+                        ));
                     }
-                    .min(color_count - 1);
                     let color = &palette[index * tpixel..(index + 1) * tpixel];
                     push_tpixel_pixel(&mut raw, color, &framebuffer.pixel_format);
                 }
@@ -615,7 +673,12 @@ fn decode_tight_basic_compression(
         2 => {
             // GradientFilter: undo the per-component delta prediction.
             let expected = w as usize * h as usize * tpixel;
-            let mut data = read_tight_filtered_data(stream, expected, "Tight gradient")?;
+            let mut data = read_tight_filtered_data(
+                stream,
+                &mut framebuffer.tight[decoder],
+                expected,
+                "Tight gradient",
+            )?;
             ungradient(&mut data, w as usize, h as usize, tpixel);
             blit_tpixes(framebuffer, x, y, w, h, &data, tpixel);
             Ok(())
@@ -629,6 +692,7 @@ fn decode_tight_basic_compression(
 /// by that many zlib bytes inflated against the expected size.
 fn read_tight_filtered_data(
     stream: &mut impl Read,
+    decoder: &mut Decompress,
     expected: usize,
     what: &str,
 ) -> Result<Vec<u8>> {
@@ -647,7 +711,7 @@ fn read_tight_filtered_data(
     stream
         .read_exact(&mut compressed)
         .map_err(|error| LuminaError::Transport(error.to_string()))?;
-    let inflated = capped_inflate(&compressed, expected, what)?;
+    let inflated = inflate_rectangle(decoder, &compressed, expected, what)?;
     if inflated.len() != expected {
         return Err(LuminaError::Other(format!("{what} data size mismatch")));
     }
@@ -896,8 +960,8 @@ fn decode_tight_jpeg(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use flate2::Compression;
     use flate2::write::ZlibEncoder;
+    use flate2::{Compress, Compression, FlushCompress};
     use std::io::Write;
 
     fn rgba16() -> PixelFormat {
@@ -919,6 +983,16 @@ mod tests {
         let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
         encoder.write_all(data).unwrap();
         encoder.finish().unwrap()
+    }
+
+    fn sync_compress(encoder: &mut Compress, data: &[u8]) -> Vec<u8> {
+        let before = encoder.total_in();
+        let mut compressed = Vec::with_capacity(data.len() * 2 + 32);
+        encoder
+            .compress_vec(data, &mut compressed, FlushCompress::Sync)
+            .unwrap();
+        assert_eq!(encoder.total_in() - before, data.len() as u64);
+        compressed
     }
 
     fn push_compact_length(out: &mut Vec<u8>, length: usize) {
@@ -965,6 +1039,44 @@ mod tests {
         assert!(error.to_string().contains("exceeded"));
         let honest = zlib_compress(b"payload");
         assert_eq!(capped_inflate(&honest, 1024, "test").unwrap(), b"payload");
+    }
+
+    #[test]
+    fn zrle_keeps_the_stream_and_expands_compact_pixels() {
+        let mut framebuffer = Framebuffer::new(2, 1, PixelFormat::RGBA_32).unwrap();
+        let mut encoder = Compress::new(Compression::default(), true);
+        for (x, color) in [[0x10, 0x20, 0x30], [0x11, 0x21, 0x31]]
+            .into_iter()
+            .enumerate()
+        {
+            let compressed = sync_compress(&mut encoder, &[1, color[0], color[1], color[2]]);
+            let mut payload = (compressed.len() as u32).to_be_bytes().to_vec();
+            payload.extend_from_slice(&compressed);
+            decode_zrle(&mut framebuffer, x as u16, 0, 1, 1, &payload).unwrap();
+            assert_eq!(
+                &framebuffer.data[x * 4..x * 4 + 4],
+                &[color[0], color[1], color[2], 0]
+            );
+        }
+    }
+
+    #[test]
+    fn tight_reuses_and_resets_the_selected_stream() {
+        let mut framebuffer = Framebuffer::new(4, 1, PixelFormat::RGBA_32).unwrap();
+        let mut encoders: [Compress; 3] =
+            std::array::from_fn(|_| Compress::new(Compression::default(), true));
+        for (control, encoder) in [(0x20, 0), (0x10, 1), (0x24, 2), (0x10, 1)] {
+            let encoder = &mut encoders[encoder];
+            let compressed = sync_compress(encoder, &[control; 12]);
+            let mut payload = vec![control];
+            push_compact_length(&mut payload, compressed.len());
+            payload.extend_from_slice(&compressed);
+            decode_tight(&mut framebuffer, 0, 0, 4, 1, &mut payload.as_slice()).unwrap();
+            assert_eq!(
+                framebuffer.data,
+                [control, control, control, 0xff].repeat(4)
+            );
+        }
     }
 
     #[test]
