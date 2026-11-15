@@ -613,6 +613,7 @@ import Security
         username: String,
         password: String?,
         privateKeyPath: String?,
+        hostKeyFingerprint: String?,
         remoteHost: String?,
         remotePort: UInt32,
         error: NSErrorPointer
@@ -624,13 +625,14 @@ import Security
                 username: username,
                 password: password,
                 privateKeyPath: privateKeyPath,
+                hostKeyFingerprint: hostKeyFingerprint,
                 remoteHost: remoteHost,
                 remotePort: remotePort > 0 ? UInt16(remotePort) : nil
             )
             try LuminaFfi.vncSftpOpen(config: config)
             return true
         } catch let failure as LuminaFfiError {
-            error?.pointee = failure as NSError
+            error?.pointee = protocolConfigurationError(failure)
             return false
         } catch let failure {
             error?.pointee = failure as NSError
@@ -807,6 +809,7 @@ import Security
         sshUsername: String?,
         sshPassword: String?,
         sshPrivateKeyPath: String?,
+        sshHostKeyFingerprint: String?,
         sshRemoteHost: String?,
         sshRemotePort: UInt32,
         useTls: Bool,
@@ -822,6 +825,7 @@ import Security
                     username: sshUsername,
                     password: sshPassword,
                     privateKeyPath: sshPrivateKeyPath,
+                    hostKeyFingerprint: sshHostKeyFingerprint,
                     remoteHost: sshRemoteHost,
                     remotePort: sshRemotePort > 0 ? UInt16(sshRemotePort) : nil
                 )
@@ -838,7 +842,7 @@ import Security
             try LuminaFfi.vncConnectConfig(config: config)
             return true
         } catch let failure as LuminaFfiError {
-            error?.pointee = failure as NSError
+            error?.pointee = protocolConfigurationError(failure)
             return false
         } catch let failure {
             error?.pointee = failure as NSError
@@ -1447,6 +1451,7 @@ import Security
         username: String,
         password: String?,
         privateKeyPath: String?,
+        hostKeyFingerprint: String?,
         remoteHost: String?,
         remotePort: UInt32,
         error: NSErrorPointer
@@ -1458,13 +1463,14 @@ import Security
                 username: username,
                 password: password,
                 privateKeyPath: privateKeyPath,
+                hostKeyFingerprint: hostKeyFingerprint,
                 remoteHost: remoteHost,
                 remotePort: remotePort > 0 ? UInt16(remotePort) : nil
             )
             try LuminaFfi.rdpSftpOpen(config: config)
             return true
         } catch let failure as LuminaFfiError {
-            error?.pointee = failure as NSError
+            error?.pointee = protocolConfigurationError(failure)
             return false
         } catch let failure {
             error?.pointee = failure as NSError
@@ -2145,4 +2151,12 @@ private func computerAccessError(_ failure: Error) -> NSError {
         }
     }
     return NSError(domain: "LuminaComputerAccess", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
+}
+
+
+private func protocolConfigurationError(_ failure: LuminaFfiError) -> NSError {
+    if case .InvalidInput(let message) = failure {
+        return NSError(domain: "InvalidInput", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
+    }
+    return failure as NSError
 }

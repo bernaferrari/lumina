@@ -9,6 +9,7 @@ license.workspace = true
 lumina-core = { path = "../lumina-core" }
 image = { workspace = true }
 aes = "0.9"
+base64 = { version = "0.23", optional = true }
 crypto-bigint = { version = "0.7.6", default-features = false, features = ["alloc"] }
 des = "0.9"
 flate2 = "1.1"
@@ -21,9 +22,12 @@ jpeg-decoder = "0.3"
 thiserror = { workspace = true }
 tracing = { workspace = true }
 
+[dev-dependencies]
+rcgen = { workspace = true }
+
 [features]
 default = ["ssh-tunnel", "sftp"]
-ssh-tunnel = ["dep:ssh2"]
+ssh-tunnel = ["dep:base64", "dep:ssh2"]
 sftp = ["ssh-tunnel"]
 vendored-openssl = ["ssh2/vendored-openssl"]
 ## Test-only seam for rust/fuzz: drives the RFB client over an in-memory

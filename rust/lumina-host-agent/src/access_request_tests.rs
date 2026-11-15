@@ -27,7 +27,7 @@ fn each_choice_grants_exactly_its_scopes_and_never_companion_access() {
     assert!(Grant::Decline.scopes().is_empty());
     assert_eq!(Grant::View.scopes(), vec!["view"]);
     assert_eq!(
-        Grant::Control.scopes(),
+        Grant::ControlWithFiles.scopes(),
         vec!["view", "input", "clipboard", "file_transfer"]
     );
     // Even a host that would allow everything only hands out what was chosen.
@@ -43,7 +43,12 @@ fn each_choice_grants_exactly_its_scopes_and_never_companion_access() {
     ]
     .map(String::from)
     .to_vec();
-    for grant in [Grant::Decline, Grant::View, Grant::Control] {
+    for grant in [
+        Grant::Decline,
+        Grant::View,
+        Grant::Control,
+        Grant::ControlWithFiles,
+    ] {
         let scopes = granted_scopes(&ceiling, grant);
         assert_eq!(scopes, grant.scopes());
         for companion in ["app_launch", "theme", "system", "tunnel"] {
@@ -53,7 +58,7 @@ fn each_choice_grants_exactly_its_scopes_and_never_companion_access() {
     // A host ceiling without files can't be widened by the owner's choice.
     let no_files: Vec<String> = ["view", "input", "clipboard"].map(String::from).to_vec();
     assert_eq!(
-        granted_scopes(&no_files, Grant::Control),
+        granted_scopes(&no_files, Grant::ControlWithFiles),
         vec!["view", "input", "clipboard"]
     );
 }
@@ -64,7 +69,7 @@ fn only_known_words_answer() {
     assert_eq!(Grant::parse("view"), Some(Grant::View));
     assert_eq!(Grant::parse("control"), Some(Grant::Control));
     assert_eq!(Grant::parse("allow"), Some(Grant::Control));
-    assert_eq!(Grant::parse("files"), Some(Grant::Control));
+    assert_eq!(Grant::parse("files"), Some(Grant::ControlWithFiles));
     for word in ["", "yes", "Allow", "ok", "all"] {
         assert_eq!(Grant::parse(word), None, "{word}");
     }

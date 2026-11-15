@@ -1,6 +1,5 @@
 package com.lumina.connectivity.resolver
 
-import com.lumina.domain.model.TransportType
 import org.koin.core.annotation.Singleton
 
 /**
@@ -10,11 +9,6 @@ import org.koin.core.annotation.Singleton
  */
 @Singleton(binds = [EndpointCandidateConnector::class])
 class SessionEndpointCandidateConnector : EndpointCandidateConnector {
-    private val tcp by lazy { TcpEndpointCandidateConnector() }
-
     override suspend fun attempt(candidate: EndpointCandidate, pinnedIdentity: PinnedEndpointIdentity?): EndpointAttemptResult =
-        when (candidate.transport) {
-            TransportType.VNC, TransportType.RDP -> tcp.attempt(candidate, pinnedIdentity)
-            else -> EndpointAttemptResult.Deferred
-        }
+        EndpointAttemptResult.Deferred
 }

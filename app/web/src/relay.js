@@ -49,11 +49,12 @@ export function setRelayBaseUrl(raw) {
  * @returns {Promise<Array<unknown>>} Resolves to the `devices` array (empty if absent).
  * @throws {ConnectionError} If the request fails or the server returns a non-OK status.
  */
-export async function listRelayDevices(baseUrl = relayBaseUrl()) {
-  const url = `${baseUrl}/v1/devices`;
+export async function listRelayDevices(baseUrl = relayBaseUrl(), { deviceId, token } = {}) {
+  if (!deviceId || !token) return [];
+  const url = `${baseUrl}/v1/devices?deviceId=${encodeURIComponent(deviceId)}`;
   let response;
   try {
-    response = await fetch(url);
+    response = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, redirect: "error" });
   } catch (e) {
     throw new ConnectionError(`Device list failed: cannot reach ${url}`, { url, cause: e });
   }
@@ -97,6 +98,8 @@ export async function connectToRelayDevice(deviceId, password, baseUrl = relayBa
   try {
     response = await fetch(url, {
       method: "POST",
+      signal: opts.signal,
+      redirect: "error",
       headers: {
         "Content-Type": "application/json",
         ...(oidcToken ? { Authorization: `Bearer ${oidcToken}` } : {}),

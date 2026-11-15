@@ -7,6 +7,7 @@ import com.lumina.domain.model.RemoteHost
 import com.lumina.domain.model.StreamMetrics
 import com.lumina.domain.platform.luminaDbDispatcher
 import com.lumina.domain.security.CredentialVault
+import com.lumina.domain.security.ImportedSshKeys
 import com.lumina.domain.security.SecretCipher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,13 +39,38 @@ class SqlDelightSessionRepository(private val database: LuminaDatabase) :
 
     override suspend fun saveProfile(profile: ConnectionProfile) {
         withContext(luminaDbDispatcher) {
-            saveProfileRow(profile)
+            database.transaction {
+                val retiredKey = saveProfileAndRetireOldSshCredential(profile)
+                afterCommit { removeUnreferencedKey(retiredKey) }
+            }
         }
     }
 
+    override suspend fun resolveSshProfile(profile: ConnectionProfile, vault: CredentialVault): ConnectionProfile =
+        withContext(luminaDbDispatcher) {
+            database.transactionWithResult {
+                val ssh = profile.sshTunnel ?: return@transactionWithResult profile
+                val stored = decodeProfileRow(database.connectionProfilesQueries.selectProfileById(profile.id).executeAsOneOrNull())
+                val currentSsh = stored?.sshTunnel
+                if (currentSsh == null || currentSsh.endpointIdentity() != ssh.endpointIdentity()) {
+                    return@transactionWithResult profile.copy(sshTunnel = ssh.copy(password = null))
+                }
+                currentSsh.password?.takeIf(String::isNotBlank)?.let { password ->
+                    vault.storeSshPassword(stored.id, stored.name, password)
+                    saveProfileRow(stored.copy(sshTunnel = currentSsh.copy(password = null)))
+                }
+                profile.copy(sshTunnel = ssh.copy(password = vault.readSshPassword(profile.id)))
+            }
+        }
+
     override suspend fun deleteProfile(id: String) {
         withContext(luminaDbDispatcher) {
-            database.connectionProfilesQueries.deleteProfileById(id)
+            database.transaction {
+                val row = database.connectionProfilesQueries.selectProfileById(id).executeAsOneOrNull()
+                database.connectionProfilesQueries.deleteProfileById(id)
+                vault.removeSshPassword(id)
+                afterCommit { removeUnreferencedKey(decodeProfileRow(row)?.sshTunnel?.privateKeyPath) }
+            }
         }
     }
 
@@ -55,25 +81,34 @@ class SqlDelightSessionRepository(private val database: LuminaDatabase) :
         sshPassword: String?,
     ): Unit = withContext(luminaDbDispatcher) {
         database.transactionWithResult {
-            saveProfileRow(profile)
+            val retiredKey = saveProfileAndRetireOldSshCredential(profile)
+            afterCommit { removeUnreferencedKey(retiredKey) }
+            afterRollback { removeUnreferencedKey(profile.sshTunnel?.privateKeyPath) }
             host?.let(::upsertHostRow)
             if (vncPassword != null) {
                 vault.storeVncPassword(profile.hostId, profile.name, vncPassword)
             }
             if (sshPassword != null) {
-                vault.storeSshPassword(profile.hostId, profile.name, sshPassword)
+                vault.storeSshPassword(profile.id, profile.name, sshPassword)
             }
         }
     }
 
     override suspend fun deleteMachineCascade(hostId: String): Unit = withContext(luminaDbDispatcher) {
         database.transactionWithResult {
-            database.connectionProfilesQueries.selectProfileByHostId(hostId).executeAsList().forEach { row ->
+            val queries = database.connectionProfilesQueries
+            val profiles = queries.selectProfileByHostId(hostId).executeAsList()
+            val retiredKeys = (profiles + listOfNotNull(queries.selectProfileById(hostId).executeAsOneOrNull()))
+                .mapNotNull { decodeProfileRow(it)?.sshTunnel?.privateKeyPath }
+                .distinct()
+            profiles.forEach { row ->
                 database.connectionProfilesQueries.deleteProfileById(row.id)
+                vault.removeSshPassword(row.id)
             }
             database.connectionProfilesQueries.deleteProfileById(hostId)
             database.hostsQueries.deleteById(hostId)
             vault.removeForHost(hostId)
+            afterCommit { retiredKeys.forEach(::removeUnreferencedKey) }
         }
     }
 
@@ -90,6 +125,27 @@ class SqlDelightSessionRepository(private val database: LuminaDatabase) :
 
     fun updateMetrics(value: StreamMetrics) {
         metrics.value = value
+    }
+
+    private fun saveProfileAndRetireOldSshCredential(profile: ConnectionProfile): String? {
+        val previous = decodeProfileRow(database.connectionProfilesQueries.selectProfileById(profile.id).executeAsOneOrNull())
+        if (previous != null &&
+            (previous.sshTunnel?.endpointIdentity() != profile.sshTunnel?.endpointIdentity() || previous.gliff != profile.gliff)
+        ) {
+            vault.removeSshPassword(profile.id)
+        }
+        saveProfileRow(profile)
+        return previous?.sshTunnel?.privateKeyPath?.takeIf { it != profile.sshTunnel?.privateKeyPath }
+    }
+
+    private fun removeUnreferencedKey(reference: String?) {
+        if (!ImportedSshKeys.isImported(reference)) return
+        if (database.connectionProfilesQueries.selectAllProfiles().executeAsList().none { row ->
+                decodeProfileRow(row)?.sshTunnel?.privateKeyPath == reference
+            }
+        ) {
+            ImportedSshKeys.remove(reference)
+        }
     }
 
     private fun saveProfileRow(profile: ConnectionProfile) {
@@ -136,3 +192,7 @@ class SqlDelightSessionRepository(private val database: LuminaDatabase) :
             }.getOrNull()
     }
 }
+
+
+private fun com.lumina.domain.model.SshTunnelConfig.endpointIdentity(): Triple<String, Int, String> =
+    Triple(host.trim().removePrefix("[").removeSuffix("]").lowercase(), port, username.trim())

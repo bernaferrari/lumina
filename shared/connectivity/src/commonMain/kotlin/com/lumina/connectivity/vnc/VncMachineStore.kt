@@ -26,6 +26,7 @@ class VncMachineStore(
         machineLifecycleRepository.saveMachineAtomic(
             profile = machine.toConnectionProfile().withoutInlineSshPassword(),
             host = machine.toRemoteHost(),
+            sshPassword = machine.sshTunnel?.password?.takeIf { it.isNotBlank() },
         )
     }
 
@@ -53,6 +54,7 @@ fun ConnectionProfile.toVncMachine(): VncMachine? {
         authMode = vncAuthMode,
         username = vncUsername,
         useTls = useTls,
+        vncTlsFingerprint = vncTlsFingerprint,
         sshTunnel = sshTunnel?.copy(password = null),
         wakeMacAddress = wakeMacAddress,
     )

@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use base64::{Engine as _, engine::general_purpose::STANDARD_NO_PAD};
 use lumina_core::error::{LuminaError, Result};
 
 #[derive(Debug, Clone)]
@@ -16,6 +17,7 @@ pub struct SshTunnelConfig {
     pub username: String,
     pub password: Option<String>,
     pub private_key_path: Option<String>,
+    pub host_key_fingerprint: Option<String>,
     pub remote_host: String,
     pub remote_port: u16,
 }
@@ -28,6 +30,7 @@ impl SshTunnelConfig {
             &self.username,
             self.password.as_deref(),
             self.private_key_path.as_deref(),
+            self.host_key_fingerprint.as_deref(),
         )
     }
 }
@@ -39,6 +42,7 @@ pub(crate) fn connect_session(
     username: &str,
     password: Option<&str>,
     private_key_path: Option<&str>,
+    host_key_fingerprint: Option<&str>,
 ) -> Result<ssh2::Session> {
     let host = host
         .strip_prefix('[')
@@ -53,7 +57,7 @@ pub(crate) fn connect_session(
         .handshake()
         .map_err(|error| LuminaError::Transport(format!("SSH handshake failed: {error}")))?;
 
-    verify_host_key(&session, host, port)?;
+    verify_host_key(&session, host, port, host_key_fingerprint)?;
     authenticate(&session, username, password, private_key_path)?;
 
     if !session.authenticated() {
@@ -80,56 +84,141 @@ fn connect_tcp(host: &str, port: u16) -> Result<TcpStream> {
     Err(failure)
 }
 
-fn verify_host_key(session: &ssh2::Session, host: &str, port: u16) -> Result<()> {
-    let path = std::env::var_os("LUMINA_SSH_KNOWN_HOSTS")
-        .filter(|path| !path.is_empty())
-        .map(std::path::PathBuf::from)
-        .or_else(|| std::env::home_dir().map(|home| home.join(".ssh/known_hosts")))
-        .ok_or_else(|| LuminaError::Config("No SSH known_hosts file is configured".into()))?;
+fn verify_host_key(
+    session: &ssh2::Session,
+    host: &str,
+    port: u16,
+    pinned: Option<&str>,
+) -> Result<()> {
     let (key, _) = session
         .host_key()
         .ok_or_else(|| LuminaError::Config("The SSH server did not provide a host key".into()))?;
+    let path = std::env::var_os("LUMINA_SSH_KNOWN_HOSTS")
+        .filter(|path| !path.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            if cfg!(any(target_os = "android", target_os = "ios")) {
+                None
+            } else {
+                std::env::home_dir().map(|home| home.join(".ssh/known_hosts"))
+            }
+        });
+    verify_presented_host_key(session, host, port, key, pinned, path.as_deref())
+}
+
+fn verify_presented_host_key(
+    session: &ssh2::Session,
+    host: &str,
+    port: u16,
+    key: &[u8],
+    pinned: Option<&str>,
+    path: Option<&Path>,
+) -> Result<()> {
+    let fingerprint = host_key_fingerprint(key);
+    let pinned = pinned.map(str::trim).filter(|pin| !pin.is_empty());
+    if let Some(pin) = pinned
+        && pin != fingerprint
+    {
+        return Err(LuminaError::Config(format!(
+            "SSH host key changed. The server reports {fingerprint}. Verify the new fingerprint before updating this computer's SSH settings."
+        )));
+    }
+    let untrusted = || {
+        LuminaError::Config(format!(
+            "SSH host key needs verification. The server reports {fingerprint}. Verify it with the server administrator and save it in this computer's SSH settings."
+        ))
+    };
+    let Some(path) = path else {
+        return if pinned.is_some() {
+            Ok(())
+        } else {
+            Err(untrusted())
+        };
+    };
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            return if pinned.is_some() {
+                Ok(())
+            } else {
+                Err(untrusted())
+            };
+        }
+        Err(error) => {
+            return Err(LuminaError::Config(format!(
+                "Could not read SSH known_hosts at {}: {error}",
+                path.display()
+            )));
+        }
+    };
     let name = if port == 22 {
         host.to_owned()
     } else {
         format!("[{host}]:{port}")
     };
-    let file_error = |error: &dyn std::fmt::Display| {
-        LuminaError::Config(format!(
-            "Could not read SSH known_hosts at {}: {error}",
-            path.display()
-        ))
-    };
-    let file = File::open(&path).map_err(|error| file_error(&error))?;
-    let mut hosts = session.known_hosts().map_err(|error| {
-        LuminaError::Config(format!(
-            "Could not initialize SSH host verification: {error}"
-        ))
-    })?;
-    for line in BufReader::new(file).lines() {
-        let line = line.map_err(|error| file_error(&error))?;
-        // libssh2 only parses direct host entries and can silently ignore markers.
-        if line.trim_start().starts_with('@') {
-            return Err(file_error(&"use a file containing direct host-key entries"));
-        }
-        hosts
-            .read_str(&line, ssh2::KnownHostFileKind::OpenSSH)
-            .map_err(|error| file_error(&error))?;
-    }
-    match hosts.check(&name, key) {
+    let result = check_known_hosts(session, BufReader::new(file), &name, key, pinned.is_some())?;
+    match result {
         ssh2::CheckResult::Match => Ok(()),
-        ssh2::CheckResult::NotFound => Err(LuminaError::Config(format!(
-            "SSH host key for {host}:{port} is unknown. Verify it and add it to {}.",
-            path.display()
-        ))),
+        ssh2::CheckResult::NotFound => Err(untrusted()),
         ssh2::CheckResult::Mismatch => Err(LuminaError::Config(format!(
-            "SSH host key for {host}:{port} does not match {}.",
+            "SSH host key for {name} does not match {}. The server reports {fingerprint}. Verify the new key before updating the trusted entry.",
             path.display()
         ))),
         ssh2::CheckResult::Failure => Err(LuminaError::Config(
             "Could not verify the SSH host key".into(),
         )),
     }
+}
+
+fn host_key_fingerprint(key: &[u8]) -> String {
+    let digest = ring::digest::digest(&ring::digest::SHA256, key);
+    format!("SHA256:{}", STANDARD_NO_PAD.encode(digest))
+}
+
+fn check_known_hosts(
+    session: &ssh2::Session,
+    file: impl BufRead,
+    name: &str,
+    key: &[u8],
+    pin_matches: bool,
+) -> Result<ssh2::CheckResult> {
+    let file_error = |error: &dyn std::fmt::Display| {
+        LuminaError::Config(format!("Could not read SSH known_hosts: {error}"))
+    };
+    let mut hosts = session.known_hosts().map_err(|error| {
+        LuminaError::Config(format!(
+            "Could not initialize SSH host verification: {error}"
+        ))
+    })?;
+    let encoded_key = STANDARD_NO_PAD.encode(key);
+    for line in file.lines() {
+        let line = line.map_err(|error| file_error(&error))?;
+        let mut fields = line.split_ascii_whitespace();
+        match fields.next() {
+            Some("@revoked") => {
+                // Never accept a key listed as revoked, even when the profile pins it.
+                if fields
+                    .nth(2)
+                    .is_some_and(|key| key.trim_end_matches('=') == encoded_key)
+                {
+                    return Err(LuminaError::Config(
+                        "The SSH server's host key is revoked.".into(),
+                    ));
+                }
+            }
+            // libssh2 verifies direct keys. CA entries cannot establish trust here.
+            Some(marker) if marker.starts_with('@') => {}
+            Some(_) if !pin_matches => hosts
+                .read_str(&line, ssh2::KnownHostFileKind::OpenSSH)
+                .map_err(|error| file_error(&error))?,
+            _ => {}
+        }
+    }
+    Ok(if pin_matches {
+        ssh2::CheckResult::Match
+    } else {
+        hosts.check(name, key)
+    })
 }
 
 fn authenticate(
@@ -436,4 +525,70 @@ fn pipe(
     }
 
     let _ = writer.flush();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    // An SSH Ed25519 public-key blob in wire format.
+    fn test_key() -> Vec<u8> {
+        let mut key = b"\0\0\0\x0bssh-ed25519\0\0\0\x20".to_vec();
+        key.extend_from_slice(&[7; 32]);
+        key
+    }
+
+    #[test]
+    fn mobile_profile_requires_an_exact_pin_without_a_trust_file() {
+        let session = ssh2::Session::new().unwrap();
+        let key = test_key();
+        let fingerprint = host_key_fingerprint(&key);
+        assert_eq!(
+            fingerprint,
+            "SHA256:gNSIRW+2Iyiuvsdp/bgjy38bvWHw6wQm3tuoXrl3WjQ"
+        );
+        let verify =
+            |pin| verify_presented_host_key(&session, "desktop.local", 22, &key, pin, None);
+        assert!(verify(None).unwrap_err().to_string().contains(&fingerprint));
+        assert!(verify(Some(&fingerprint)).is_ok());
+        assert!(
+            verify(Some("SHA256:other"))
+                .unwrap_err()
+                .to_string()
+                .contains("host key changed")
+        );
+    }
+
+    #[test]
+    fn marked_desktop_entries_preserve_direct_trust_and_revocation() {
+        let session = ssh2::Session::new().unwrap();
+        let key = test_key();
+        let encoded = STANDARD_NO_PAD.encode(&key);
+        let direct = format!(
+            "@cert-authority *.local ssh-ed25519 {encoded}\n[desktop.local]:2222 ssh-ed25519 {encoded}\n"
+        );
+        let verify = |entries: &str, pin_matches| {
+            check_known_hosts(
+                &session,
+                Cursor::new(entries),
+                "[desktop.local]:2222",
+                &key,
+                pin_matches,
+            )
+        };
+        assert!(matches!(
+            verify(&direct, false).unwrap(),
+            ssh2::CheckResult::Match
+        ));
+        let revoked = format!("{direct}@revoked * ssh-ed25519 {encoded}\n");
+        for pin_matches in [false, true] {
+            assert!(
+                verify(&revoked, pin_matches)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("revoked")
+            );
+        }
+    }
 }

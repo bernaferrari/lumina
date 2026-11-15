@@ -388,6 +388,7 @@ pub struct LiveTrustState {
     /// trusted only while this stays within `freshness_grace` of `now`.
     last_successful_read: Mutex<Option<Instant>>,
     freshness_grace: Duration,
+    periodic_refresh: std::sync::Arc<tokio::sync::Mutex<Option<Instant>>>,
 }
 
 #[derive(Clone)]
@@ -435,7 +436,27 @@ impl LiveTrustState {
             }),
             last_successful_read: Mutex::new(Some(Instant::now())),
             freshness_grace: grace,
+            periodic_refresh: Default::default(),
         }
+    }
+
+    /// Share one periodic read across all sessions. The blocking worker owns
+    /// the guard, so cancellation cannot allow another read to pile up.
+    pub fn schedule_refresh(
+        self: &std::sync::Arc<Self>,
+        interval: Duration,
+    ) -> Option<tokio::task::JoinHandle<()>> {
+        let mut gate = self.periodic_refresh.clone().try_lock_owned().ok()?;
+        if gate.is_some_and(|last| last.elapsed() < interval / 2) {
+            return None;
+        }
+        let state = self.clone();
+        Some(tokio::task::spawn_blocking(move || {
+            if let Err(error) = state.refresh() {
+                tracing::debug!("cannot refresh device trust: {error}");
+            }
+            *gate = Some(Instant::now());
+        }))
     }
 
     /// Re-read the store file if it changed.

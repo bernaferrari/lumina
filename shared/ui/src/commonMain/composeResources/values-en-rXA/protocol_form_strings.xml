@@ -14,13 +14,19 @@
     <string name="protocol_auth_none">[Ñöñé öñé]</string>
     <string name="protocol_username_optional">[Ûšéŕñåɱé (öþţîöñåļ) öñé ţŵö]</string>
     <string name="protocol_tls">[Ûšé ŢĻŠ (ṼéÑÇŕýþţ) öñé ţŵö]</string>
-    <string name="protocol_tls_hint">[Éñçŕýþţ ţĥé ṼÑÇ çöññéçţîöñ ŵĥéñ šûþþöŕţéđ. öñé ţŵö ţĥŕéé]</string>
+    <string name="protocol_tls_hint">[Ŕéǫûîŕé åñ éñçŕýþţéđ ṼÑÇ çöññéçţîöñ åñđ ṽéŕîƒý ţĥé šéŕṽéŕ çéŕţîƒîçåţé. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé]</string>
+    <string name="protocol_tls_fingerprint">[ṼÑÇ çéŕţîƒîçåţé ƒîñĝéŕþŕîñţ öñé ţŵö ţĥŕéé]</string>
+    <string name="protocol_tls_fingerprint_hint">[Éñţéŕ ţĥé ṽéŕîƒîéđ ŠĤÅ-256 ƒîñĝéŕþŕîñţ îñ ĥéẋåđéçîɱåļ. öñé ţŵö ţĥŕéé ƒöûŕ]</string>
+    <string name="protocol_ssh_destination">[ṼÑÇ åđđŕéšš ƒŕöɱ ţĥé ŠŠĤ çöɱþûţéŕ öñé ţŵö ţĥŕéé]</string>
     <string name="protocol_ssh">[ŠŠĤ ţûññéļ öñé]</string>
     <string name="protocol_ssh_hint">[Ŕéåçĥ ṼÑÇ ţĥŕöûĝĥ ŠŠĤ åñđ éñåƀļé ŠƑŢÞ ƒîļé ţŕåñšƒéŕ. öñé ţŵö ţĥŕéé ƒöûŕ]</string>
     <string name="protocol_ssh_host">[ŠŠĤ ĥöšţ öñé]</string>
     <string name="protocol_ssh_port">[ŠŠĤ þöŕţ öñé]</string>
     <string name="protocol_ssh_username">[ŠŠĤ ûšéŕñåɱé öñé]</string>
     <string name="protocol_ssh_password">[ŠŠĤ þåššŵöŕđ öñé]</string>
+    <string name="protocol_ssh_fingerprint">[ŠŠĤ ĥöšţ ķéý ƒîñĝéŕþŕîñţ öñé ţŵö]</string>
+    <string name="protocol_ssh_fingerprint_hint">[Þåšţé ţĥé ŠĤÅ256 ƒîñĝéŕþŕîñţ ƒŕöɱ ýöûŕ šéŕṽéŕ åđɱîñîšţŕåţöŕ. Đéšķţöþ çåñ åļšö ûšé ķñöŵñ_ĥöšţš. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ šéṽéñ]</string>
+    <string name="protocol_ssh_fingerprint_invalid">[Þåšţé ţĥé ƒûļļ ƒîñĝéŕþŕîñţ, šţåŕţîñĝ ŵîţĥ ŠĤÅ256: öñé ţŵö ţĥŕéé ƒöûŕ]</string>
     <string name="protocol_key_path">[Þŕîṽåţé ķéý þåţĥ (öþţîöñåļ) öñé ţŵö ţĥŕéé]</string>
     <string name="protocol_files_only">[ŠŠĤ ƒöŕ ƒîļéš öñļý öñé ţŵö]</string>
     <string name="protocol_files_only_hint">[Çöññéçţ ṼÑÇ đîŕéçţ; ûšé ŠŠĤ öñļý ƒöŕ ŠƑŢÞ åñđ îɱåĝé çļîþƀöåŕđ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé]</string>
@@ -36,4 +42,8 @@
     <string name="protocol_discard_body">[Ýöûŕ çöññéçţîöñ đéţåîļš ĥåṽé ñöţ ƀééñ šåṽéđ. öñé ţŵö ţĥŕéé ƒöûŕ]</string>
     <string name="protocol_computer_address">[Çöɱþûţéŕ åđđŕéšš öñé ţŵö]</string>
     <string name="protocol_invalid_address">[Éñţéŕ å çöɱþûţéŕ ñåɱé öŕ ÎÞ åđđŕéšš, öþţîöñåļļý ƒöļļöŵéđ ƀý å þöŕţ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé]</string>
+    <string name="protocol_ssh_import_key">[Import SSH private key]</string>
+    <string name="protocol_ssh_remove_key">[Remove key]</string>
+    <string name="protocol_ssh_key_imported">[Private key selected]</string>
+    <string name="protocol_ssh_key_import_error">[Couldn’t import that key. Choose an OpenSSH or PEM private-key file.]</string>
 </resources>

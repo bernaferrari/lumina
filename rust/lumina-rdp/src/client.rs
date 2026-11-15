@@ -57,6 +57,7 @@ pub struct RdpClient {
     framed: Framed<TlsStream>,
     active_stage: ActiveStage,
     image: DecodedImage,
+    frame_pending: bool,
     desktop_name: String,
     clipboard: Arc<Mutex<RdpClipboardState>>,
     audio: Arc<Mutex<RdpAudioState>>,
@@ -70,10 +71,10 @@ pub struct RdpClient {
 
 /// Maximum time a blocking drain keeps consuming a continuously busy stream
 /// before returning.
-const DRAIN_DEADLINE: Duration = Duration::from_secs(10);
+const DRAIN_DEADLINE: Duration = Duration::from_millis(16);
 /// Session read pacing: short `SO_RCVTIMEO` so update drains return promptly
 /// when the server is quiet (connect-phase reads use a long blocking timeout).
-const SESSION_READ_PACING: Duration = Duration::from_millis(50);
+const SESSION_READ_PACING: Duration = Duration::from_millis(8);
 
 impl RdpClient {
     pub fn connect(options: &RdpConnectOptions) -> Result<Self> {
@@ -114,6 +115,7 @@ impl RdpClient {
             framed,
             active_stage,
             image,
+            frame_pending: false,
             desktop_name,
             clipboard,
             audio,
@@ -123,8 +125,6 @@ impl RdpClient {
             peer_fingerprint: Some(peer_fingerprint),
         };
         client.use_poll_paced_reads()?;
-        client.drain_updates()?;
-
         client.query_displays()?;
         Ok(client)
     }
@@ -199,6 +199,13 @@ impl RdpClient {
     }
 
     pub fn poll_updates(&mut self) -> Result<bool> {
+        if !self.frame_pending {
+            self.drain_updates()?;
+        }
+        Ok(std::mem::take(&mut self.frame_pending))
+    }
+
+    pub fn refresh_updates(&mut self) -> Result<()> {
         self.drain_updates()
     }
 
@@ -268,43 +275,28 @@ impl RdpClient {
     }
 
     pub fn request_remote_clipboard(&mut self) -> Result<()> {
-        let (text_format, image_format) = {
-            let guard = self
+        let format = {
+            let mut clipboard = self
                 .clipboard
                 .lock()
                 .map_err(|_| LuminaError::Other("clipboard lock poisoned".into()))?;
-            (
-                guard
-                    .remote_text_format
-                    .or_else(|| Some(unicode_text_format().id)),
-                guard.remote_image_format,
-            )
+            if !std::mem::take(&mut clipboard.remote_formats_changed) {
+                return Ok(());
+            }
+            clipboard
+                .remote_image_format
+                .or(clipboard.remote_text_format)
         };
-        let mut pending = Vec::new();
-        {
-            let Some(cliprdr) = self.active_stage.get_svc_processor_mut::<CliprdrClient>() else {
-                return Err(LuminaError::Other(
-                    "RDP clipboard channel unavailable".into(),
-                ));
-            };
-            if let Some(format) = text_format {
-                pending.push(
-                    cliprdr
-                        .initiate_paste(format)
-                        .map_err(|error| LuminaError::Other(error.to_string()))?,
-                );
-            }
-            if let Some(format) = image_format {
-                pending.push(
-                    cliprdr
-                        .initiate_paste(format)
-                        .map_err(|error| LuminaError::Other(error.to_string()))?,
-                );
-            }
-        }
-        for messages in pending {
-            self.write_svc_messages(messages)?;
-        }
+        let Some(format) = format else {
+            return Ok(());
+        };
+        let Some(cliprdr) = self.active_stage.get_svc_processor_mut::<CliprdrClient>() else {
+            return Ok(());
+        };
+        let messages = cliprdr
+            .initiate_paste(format)
+            .map_err(|error| LuminaError::Other(error.to_string()))?;
+        self.write_svc_messages(messages)?;
         Ok(())
     }
 
@@ -374,8 +366,7 @@ impl RdpClient {
             .map_err(|error| LuminaError::Transport(error.to_string()))
     }
 
-    fn drain_updates(&mut self) -> Result<bool> {
-        let mut updated = false;
+    fn drain_updates(&mut self) -> Result<()> {
         let deadline = Instant::now() + DRAIN_DEADLINE;
         loop {
             let (action, payload) = match self.framed.read_pdu() {
@@ -396,9 +387,9 @@ impl RdpClient {
                 .process(&mut self.image, action, &payload)
                 .map_err(|error| LuminaError::Other(error.to_string()))?;
 
-            updated = true;
             for output in outputs {
                 match output {
+                    ActiveStageOutput::GraphicsUpdate(_) => self.frame_pending = true,
                     ActiveStageOutput::ResponseFrame(frame) => {
                         self.framed
                             .write_all(&frame)
@@ -418,7 +409,7 @@ impl RdpClient {
         }
         self.flush_clipboard_responses()?;
         self.flush_scard_responses()?;
-        Ok(updated)
+        Ok(())
     }
 
     fn flush_scard_responses(&mut self) -> Result<()> {
@@ -498,6 +489,9 @@ impl RdpClient {
             .process_fastpath_input(&mut self.image, events)
             .map_err(|error| LuminaError::Other(error.to_string()))?;
         for output in outputs {
+            if matches!(output, ActiveStageOutput::GraphicsUpdate(_)) {
+                self.frame_pending = true;
+            }
             if let ActiveStageOutput::ResponseFrame(frame) = output {
                 self.framed
                     .write_all(&frame)

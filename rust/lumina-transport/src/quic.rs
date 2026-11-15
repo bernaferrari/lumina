@@ -15,7 +15,7 @@ use lumina_crypto::{Decryptor, Encryptor, MIN_RECORD_LEN};
 use parking_lot::Mutex;
 use quinn::rustls::pki_types::CertificateDer;
 use quinn::{Connection, Endpoint, RecvStream, SendStream};
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::time;
 
@@ -636,21 +636,22 @@ async fn dial_tunnel_target(
     })
 }
 
-/// Bridge the dialed target to the QUIC stream until either side closes or
-/// errors.
+/// Forward EOF independently in each direction, and stop both on error.
 async fn bridge_tunnel(
     mut target: tokio::net::TcpStream,
     mut send: SendStream,
     mut recv: RecvStream,
 ) {
     let (mut rd, mut wr) = target.split();
-    let upstream = tokio::io::copy(&mut rd, &mut send);
-    let downstream = tokio::io::copy(&mut recv, &mut wr);
-    tokio::pin!(upstream, downstream);
-    tokio::select! {
-        _ = &mut upstream => {}
-        _ = &mut downstream => {}
-    }
+    let upstream = async {
+        tokio::io::copy(&mut rd, &mut send).await?;
+        send.shutdown().await
+    };
+    let downstream = async {
+        tokio::io::copy(&mut recv, &mut wr).await?;
+        wr.shutdown().await
+    };
+    let _ = tokio::try_join!(upstream, downstream);
 }
 
 #[cfg(test)]

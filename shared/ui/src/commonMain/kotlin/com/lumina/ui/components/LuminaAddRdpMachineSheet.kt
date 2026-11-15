@@ -138,6 +138,7 @@ fun LuminaAddRdpMachineSheet(
                         username = draft.sshUsername.trim(),
                         password = draft.sshPassword.takeIf { it.isNotBlank() },
                         privateKeyPath = draft.sshKeyPath.takeIf { it.isNotBlank() },
+                        hostKeyFingerprint = draft.sshHostKeyFingerprint.takeIf { it.isNotEmpty() },
                         remoteHost = sshTarget,
                         remotePort = 22,
                         sidecarOnly = true,

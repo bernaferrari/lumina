@@ -119,6 +119,10 @@ pub const MSG_ACCESS_ASK: u8 = 58;
 pub const MSG_ACCESS_HOST_NONCE: u8 = 59;
 /// Viewer → host: the nonce committed to in [`MSG_ACCESS_ASK`]. Payload: [`AccessRevealPayload`].
 pub const MSG_ACCESS_REVEAL: u8 = 60;
+/// Host acceptance of a viewer display selection request.
+pub const MSG_DISPLAY_SELECTION: u8 = 61;
+/// One ordered part of a directory result over a size-limited control channel.
+pub const MSG_DIR_LIST_PART: u8 = 62;
 /// Largest serialized ask, nonce or reveal payload a peer accepts.
 pub const ACCESS_EXCHANGE_MAX_BYTES: usize = 1024;
 /// Largest plaintext payload either side reads before the inner handshake has
@@ -466,6 +470,15 @@ pub struct FileAckPayload {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SelectDisplayPayload {
     pub index: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DisplaySelectionPayload {
+    pub index: usize,
+    pub request_id: u32,
+    pub accepted: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -786,11 +799,28 @@ impl ControlMessage {
     }
 
     pub fn select_display(index: usize) -> Self {
-        let payload = serde_json::to_vec(&SelectDisplayPayload { index }).unwrap_or_default();
+        let payload = serde_json::to_vec(&SelectDisplayPayload {
+            index,
+            request_id: None,
+        })
+        .unwrap_or_default();
         Self {
             kind: MSG_SELECT_DISPLAY,
             payload,
         }
+    }
+
+    pub fn display_selection(request: &SelectDisplayPayload, accepted: bool) -> Option<Self> {
+        let request_id = request.request_id?;
+        Some(Self {
+            kind: MSG_DISPLAY_SELECTION,
+            payload: serde_json::to_vec(&DisplaySelectionPayload {
+                index: request.index,
+                request_id,
+                accepted,
+            })
+            .unwrap_or_default(),
+        })
     }
 
     pub fn list_dir(path: impl Into<String>) -> Self {
@@ -1031,8 +1061,15 @@ impl ControlMessage {
     }
 
     pub fn parse_select_display_index(&self) -> Result<usize> {
-        let payload: SelectDisplayPayload = parse_json(&self.payload)?;
-        Ok(payload.index)
+        Ok(self.parse_select_display()?.index)
+    }
+
+    pub fn parse_select_display(&self) -> Result<SelectDisplayPayload> {
+        parse_json(&self.payload)
+    }
+
+    pub fn parse_display_selection(&self) -> Result<DisplaySelectionPayload> {
+        parse_json(&self.payload)
     }
 
     pub fn parse_file_start(&self) -> Result<FileStartPayload> {
@@ -1093,7 +1130,9 @@ impl ControlMessage {
     }
 
     pub fn parse_dir_list(&self) -> Result<crate::file_browser::DirListPayload> {
-        parse_json(&self.payload)
+        json::validate_json_sequences(&self.payload, crate::file_browser::MAX_DIR_ENTRIES)?;
+        serde_json::from_slice(&self.payload)
+            .map_err(|error| LuminaError::Transport(error.to_string()))
     }
 
     pub fn parse_file_download_request(

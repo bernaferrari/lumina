@@ -12,13 +12,19 @@
     <string name="protocol_auth_none">None</string>
     <string name="protocol_username_optional">Username (optional)</string>
     <string name="protocol_tls">Use TLS (VeNCrypt)</string>
-    <string name="protocol_tls_hint">Encrypt the VNC connection when supported.</string>
+    <string name="protocol_tls_hint">Require an encrypted VNC connection and verify the server certificate.</string>
+    <string name="protocol_tls_fingerprint">VNC certificate fingerprint</string>
+    <string name="protocol_tls_fingerprint_hint">Enter the verified SHA-256 fingerprint in hexadecimal.</string>
+    <string name="protocol_ssh_destination">VNC address from the SSH computer</string>
     <string name="protocol_ssh">SSH tunnel</string>
     <string name="protocol_ssh_hint">Reach VNC through SSH and enable SFTP file transfer.</string>
     <string name="protocol_ssh_host">SSH host</string>
     <string name="protocol_ssh_port">SSH port</string>
     <string name="protocol_ssh_username">SSH username</string>
     <string name="protocol_ssh_password">SSH password</string>
+    <string name="protocol_ssh_fingerprint">SSH host key fingerprint</string>
+    <string name="protocol_ssh_fingerprint_hint">Paste the SHA256 fingerprint from your server administrator. Desktop can also use known_hosts.</string>
+    <string name="protocol_ssh_fingerprint_invalid">Paste the full fingerprint, starting with SHA256:</string>
     <string name="protocol_key_path">Private key path (optional)</string>
     <string name="protocol_files_only">SSH for files only</string>
     <string name="protocol_files_only_hint">Connect VNC direct; use SSH only for SFTP and image clipboard.</string>
@@ -34,4 +40,8 @@
     <string name="protocol_discard_body">Your connection details have not been saved.</string>
     <string name="protocol_computer_address">Computer address</string>
     <string name="protocol_invalid_address">Enter a computer name or IP address, optionally followed by a port.</string>
+    <string name="protocol_ssh_import_key">Import SSH private key</string>
+    <string name="protocol_ssh_remove_key">Remove key</string>
+    <string name="protocol_ssh_key_imported">Private key selected</string>
+    <string name="protocol_ssh_key_import_error">Couldn’t import that key. Choose an OpenSSH or PEM private-key file.</string>
 </resources>

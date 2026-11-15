@@ -15,6 +15,7 @@ pub struct SessionRecord {
     pub transport: String,
     pub started_at: f64,
     pub ended_at: Option<f64>,
+    pub signaled: bool,
 }
 
 /// Append one session-history row and trim the log to the newest
@@ -83,6 +84,7 @@ pub(super) fn row_to_session(
         started_at: row.get(4)?,
         ended_at: row.get(5)?,
         host_token: decode_secret(row, 6, secrets)?,
+        signaled: row.get(7)?,
     })
 }
 
@@ -170,7 +172,7 @@ impl RelayStore {
         let conn = self.conn.lock()?;
         Ok(conn
             .query_row(
-                "SELECT session_id, device_id, token, transport, started_at, ended_at, host_token
+                "SELECT session_id, device_id, token, transport, started_at, ended_at, host_token, signaled
                  FROM sessions WHERE session_id = ?1",
                 params![session_id],
                 |row| row_to_session(row, &self.secrets),
@@ -183,11 +185,19 @@ impl RelayStore {
     pub fn list_open_sessions(&self) -> StoreResult<Vec<SessionRecord>> {
         let conn = self.conn.lock()?;
         let mut stmt = conn.prepare(
-            "SELECT session_id, device_id, token, transport, started_at, ended_at, host_token
+            "SELECT session_id, device_id, token, transport, started_at, ended_at, host_token, signaled
              FROM sessions WHERE ended_at IS NULL",
         )?;
         let rows = stmt.query_map([], |row| row_to_session(row, &self.secrets))?;
         collect_decodable(rows, "session")
+    }
+
+    pub fn mark_session_signaled(&self, session_id: &str) -> StoreResult<()> {
+        self.conn.lock()?.execute(
+            "UPDATE sessions SET signaled = 1 WHERE session_id = ?1 AND ended_at IS NULL AND signaled = 0",
+            params![session_id],
+        )?;
+        Ok(())
     }
 
     /// Give a pre-role session row a host-role token. Writes `candidate` only

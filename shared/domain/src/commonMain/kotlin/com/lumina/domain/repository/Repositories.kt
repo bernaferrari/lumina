@@ -75,6 +75,18 @@ interface SessionRepository {
 
     suspend fun saveProfile(profile: ConnectionProfile)
 
+    suspend fun resolveSshProfile(
+        profile: ConnectionProfile,
+        vault: com.lumina.domain.security.CredentialVault,
+    ): ConnectionProfile {
+        val ssh = profile.sshTunnel ?: return profile
+        ssh.password?.takeIf(String::isNotBlank)?.let { password ->
+            vault.saveSshPassword(profile.id, profile.name, password)
+            saveProfile(profile.copy(sshTunnel = ssh.copy(password = null)))
+        }
+        return profile.copy(sshTunnel = ssh.copy(password = vault.sshPassword(profile.id)))
+    }
+
     suspend fun deleteProfile(id: String)
 }
 

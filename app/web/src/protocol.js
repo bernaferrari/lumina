@@ -227,8 +227,8 @@ export function encodeControlListDisplays() {
  * @param {number} index Zero-based display index.
  * @returns {ArrayBuffer} The framed control message.
  */
-export function encodeControlSelectDisplay(index) {
-  const payload = new TextEncoder().encode(JSON.stringify({ index }));
+export function encodeControlSelectDisplay(index, request_id) {
+  const payload = new TextEncoder().encode(JSON.stringify({ index, request_id }));
   return encodeControlMessage(MSG_SELECT_DISPLAY, payload);
 }
 

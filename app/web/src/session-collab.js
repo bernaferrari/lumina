@@ -26,6 +26,7 @@ export function createSessionCollab({
   participantName = "Web viewer",
 }) {
   let collabEnabled = false;
+  const markers = new Map();
 
   function frameLayout() {
     const els = getEls();
@@ -48,28 +49,35 @@ export function createSessionCollab({
   function renderCollabCursors() {
     const els = getEls();
     if (!els.collabCursors) return;
-    els.collabCursors.innerHTML = "";
+    const cursors = getSessionUi().collabCursors;
+    for (const [id, { marker }] of markers) {
+      if (!cursors.get(id)?.active) {
+        marker.remove();
+        markers.delete(id);
+      }
+    }
+    if (!cursors.size) return;
     const layout = frameLayout();
-    const sessionUi = getSessionUi();
-    for (const cursor of sessionUi.collabCursors.values()) {
+    for (const [id, cursor] of cursors) {
       if (!cursor.active) continue;
-      const marker = document.createElement("div");
-      marker.className = "collab-cursor";
-      marker.style.left = `${layout.offsetX + cursor.x * layout.drawW}px`;
-      marker.style.top = `${layout.offsetY + cursor.y * layout.drawH}px`;
-
-      const dot = document.createElement("span");
-      dot.className = "collab-cursor-dot";
-      marker.appendChild(dot);
-
-      if (cursor.name) {
+      let entry = markers.get(id);
+      if (!entry) {
+        const marker = document.createElement("div");
+        marker.className = "collab-cursor";
+        const dot = document.createElement("span");
+        dot.className = "collab-cursor-dot";
+        marker.appendChild(dot);
         const label = document.createElement("span");
         label.className = "collab-cursor-label";
-        label.textContent = cursor.name;
         marker.appendChild(label);
+        entry = { marker, label };
+        markers.set(id, entry);
+        els.collabCursors.appendChild(marker);
       }
-
-      els.collabCursors.appendChild(marker);
+      const { marker, label } = entry;
+      marker.style.left = `${layout.offsetX + cursor.x * layout.drawW}px`;
+      marker.style.top = `${layout.offsetY + cursor.y * layout.drawH}px`;
+      if (label.textContent !== cursor.name) label.textContent = cursor.name;
     }
   }
 

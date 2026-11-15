@@ -74,7 +74,10 @@ pub(in crate::routes) async fn register_device(
     // particular, a bad/unsupported OIDC credential must never leave behind a
     // newly-created device or modify an existing one.
     let verified_claims = match (&body.oidc_token, &state.oidc) {
-        (Some(token), Some(provider)) => match provider.verify_token(token.clone()).await {
+        (Some(token), Some(provider)) => match match provider.resolve_relay_token(token) {
+            Some(claims) => Ok(claims),
+            None => provider.verify_token(token.clone()).await,
+        } {
             Ok(claims) => Some(claims),
             Err(error) => {
                 return (

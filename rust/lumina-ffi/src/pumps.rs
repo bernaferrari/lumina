@@ -675,7 +675,8 @@ pub(crate) fn start_control_pump_for(
                         }
                     }
                     MSG_DIR_LIST => {
-                        if let Ok(listing) = message.parse_dir_list() {
+                        {
+                            let listing = message.parse_dir_list().unwrap_or_else(|_| lumina_core::file_browser::DirListPayload::unreadable_response());
                             #[cfg(unix)]
                             file_tasks.observe_folder_capability(&transport, listing.folder_transfer.clone());
                             let _ = ENGINE.lock().with_session_mut(&pump_session, |state| {

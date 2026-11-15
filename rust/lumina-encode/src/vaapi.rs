@@ -10,9 +10,10 @@ use std::ptr::NonNull;
 
 use lumina_core::capabilities::VideoCodec;
 use lumina_core::error::{LuminaError, Result};
+use lumina_core::frame_layout::FrameLayout;
 
 use crate::yuv::{ColorMatrix, Nv12Frame, Yuv420Frame, rgba_to_nv12_with_scratch};
-use lumina_capture::CapturedFrame;
+use lumina_capture::{CapturedFrame, PixelFormat};
 
 const RENDER_NODES: &[&str] = &[
     "/dev/dri/renderD128",
@@ -166,6 +167,24 @@ impl VaapiEncoder {
         frame: &CapturedFrame,
         force_keyframe: bool,
     ) -> Result<Vec<VaapiPacket>> {
+        if matches!(frame.format, PixelFormat::Nv12) {
+            self.color_matrix.require_supported()?;
+            if self.color_matrix == ColorMatrix::Bt601 {
+                return Err(LuminaError::Codec(
+                    "BT.601 conversion requires RGB capture pixels".into(),
+                ));
+            }
+            let stride = frame.stride as usize;
+            let layout = FrameLayout::nv12(frame.width, frame.height, stride, frame.data.len())?;
+            let (y, uv) = frame.data[..layout.total_bytes()].split_at(layout.luma_bytes());
+            return self.encode_planes(
+                (frame.width, frame.height),
+                (y, stride),
+                (uv, stride),
+                force_keyframe,
+                frame.timestamp_us,
+            );
+        }
         let mut nv12 = std::mem::take(&mut self.nv12_scratch);
         let result =
             rgba_to_nv12_with_scratch(frame, self.color_matrix, &mut self.yuv_scratch, &mut nv12)
@@ -180,35 +199,40 @@ impl VaapiEncoder {
         force_keyframe: bool,
         timestamp_us: u64,
     ) -> Result<Vec<VaapiPacket>> {
-        let dimensions_changed = frame.width != self.width || frame.height != self.height;
+        self.encode_planes(
+            (frame.width, frame.height),
+            (&frame.y_plane, frame.y_stride),
+            (&frame.uv_plane, frame.uv_stride),
+            force_keyframe,
+            timestamp_us,
+        )
+    }
+
+    fn encode_planes(
+        &mut self,
+        (width, height): (u32, u32),
+        (y, y_stride): (&[u8], usize),
+        (uv, uv_stride): (&[u8], usize),
+        force_keyframe: bool,
+        timestamp_us: u64,
+    ) -> Result<Vec<VaapiPacket>> {
+        FrameLayout::nv12_planes(width, height, y_stride, y.len(), uv_stride, uv.len())?;
+        let dimensions_changed = width != self.width || height != self.height;
         if dimensions_changed {
-            // A smaller display or a resolution change can alter the actual
-            // capture dimensions independently of the requested maximum.
-            // Reopen on the new size and make its first packet an IDR.
+            // Size changes require a new encoder and an independent first packet.
             *self = Self::new(
-                frame.width,
-                frame.height,
+                width,
+                height,
                 self.codec,
                 self.bitrate_kbps,
                 self.fps,
                 self.color_matrix,
             )?;
         }
-        let y_stride = i32::try_from(frame.y_stride)
+        let y_stride = i32::try_from(y_stride)
             .map_err(|_| LuminaError::Codec("VAAPI Y stride exceeds i32".into()))?;
-        let uv_stride = i32::try_from(frame.uv_stride)
+        let uv_stride = i32::try_from(uv_stride)
             .map_err(|_| LuminaError::Codec("VAAPI UV stride exceeds i32".into()))?;
-        let y_len = frame
-            .y_stride
-            .checked_mul(self.height as usize)
-            .ok_or_else(|| LuminaError::Codec("VAAPI Y plane size overflow".into()))?;
-        let uv_len = frame
-            .uv_stride
-            .checked_mul(self.height as usize / 2)
-            .ok_or_else(|| LuminaError::Codec("VAAPI UV plane size overflow".into()))?;
-        if frame.y_plane.len() < y_len || frame.uv_plane.len() < uv_len {
-            return Err(LuminaError::Codec("VAAPI NV12 frame is truncated".into()));
-        }
         let pts = i64::try_from(timestamp_us)
             .map_err(|_| LuminaError::Codec("VAAPI timestamp exceeds i64".into()))?;
         let mut packets = Vec::new();
@@ -216,9 +240,9 @@ impl VaapiEncoder {
         let status = unsafe {
             lumina_vaapi_encode(
                 self.handle.as_ptr(),
-                frame.y_plane.as_ptr(),
+                y.as_ptr(),
                 y_stride,
-                frame.uv_plane.as_ptr(),
+                uv.as_ptr(),
                 uv_stride,
                 i32::from(force_keyframe || dimensions_changed),
                 pts,

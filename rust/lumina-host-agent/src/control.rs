@@ -930,7 +930,9 @@ impl SessionLoop {
                 apply_viewer_clipboard(&message, self.clipboard.as_ref(), session_id)
             }
             MSG_SELECT_DISPLAY if permissions.view => {
-                select_display(&message, context, &mut self.input)
+                if let Some(reply) = select_display(&message, context, &mut self.input) {
+                    self.companion_outbound.enqueue_message(reply)?;
+                }
             }
             MSG_REQUEST_KEYFRAME if permissions.view && message.payload.is_empty() => {
                 context.stream_config.request_keyframe();
@@ -1046,19 +1048,25 @@ fn select_display(
     message: &ControlMessage,
     context: &DispatchContext<'_>,
     input: &mut input_injection::InputInjector,
-) {
-    match message.parse_select_display_index() {
-        Ok(index) => {
+) -> Option<ControlMessage> {
+    match message.parse_select_display() {
+        Ok(request) => {
+            let index = request.index;
             let catalog = crate::output_metadata::snapshot();
-            if context.display_index.select_from_catalog(index, &catalog) {
+            let accepted = context.display_index.select_from_catalog(index, &catalog);
+            if accepted {
                 input.release_owner();
                 context.stream_config.request_keyframe();
                 info!("viewer selected display {index}");
             } else {
                 warn!("rejecting unavailable display selection {index}");
             }
+            ControlMessage::display_selection(&request, accepted)
         }
-        Err(error) => warn!("invalid display selection: {error}"),
+        Err(error) => {
+            warn!("invalid display selection: {error}");
+            None
+        }
     }
 }
 

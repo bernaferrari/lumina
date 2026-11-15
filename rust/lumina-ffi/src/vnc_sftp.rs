@@ -30,6 +30,7 @@ pub fn vnc_sftp_open(config: crate::vnc::LuminaVncSshConfig) -> Result<(), Lumin
         username: config.username,
         password: config.password,
         private_key_path: config.private_key_path,
+        host_key_fingerprint: config.host_key_fingerprint,
         remote_host: config.remote_host,
         remote_port: config.remote_port,
     };

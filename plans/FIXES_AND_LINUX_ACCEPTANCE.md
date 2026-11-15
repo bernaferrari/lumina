@@ -120,14 +120,114 @@ Fill this section with actual results from this implementation run and later Lin
   continues through a keyframe larger than 64 KiB. Verify the first picture,
   display switching and keyframe recovery after a network interruption.
 - [ ] In an active Android session, attach and detach a Bluetooth keyboard and
-  mouse, switch dark mode, and change the system font size. Verify the session
-  stays connected and picks up the new UI configuration.
+  mouse, switch dark mode, and change the system font size, display size and
+  language. Verify the session stays connected and picks up the new UI configuration.
 - [ ] Set a short display timeout on Android and iOS. Leave a remote session
   idle past that timeout, then disconnect and check that normal sleep resumes.
-- [ ] Open VNC through an SSH tunnel and open SFTP with a provisioned server key.
-  Confirm the session and file listing work. Repeat with the key entry removed
-  and with a verified key for a different test server. Both should stop before
-  sign-in and identify the trust issue. See [SSH setup](../docs/SECURITY.md#ssh-server-verification).
+- [ ] On Android and iOS, save a verified SSH fingerprint on a VNC profile
+  and an RDP profile. Confirm tunneled VNC and SFTP on both profiles, including
+  after an app restart. Repeat with the pin empty and with a different pin.
+  Both should stop before SSH sign-in and show the reported fingerprint.
+- [ ] On desktop, open VNC over SSH using a direct `known_hosts` entry from
+  a file that also has a certificate-authority entry. Mark the server key
+  revoked and confirm the connection stops even with a matching profile pin.
+  See [SSH setup](../docs/SECURITY.md#ssh-server-verification).
 - [ ] Connect to a VNC server using ZRLE and another using Tight. Verify moving
   video across multiple updates, cursor shape and reconnect. Confirm a profile
   that requires TLS stops when the server offers only plaintext.
+
+## November 14 follow-up on Linux
+
+Use the same host and viewer revisions for each run. Record the protocol,
+transport and codec with the result.
+
+- [ ] Start an RDP session against a desktop that sends one picture and then
+  sits idle. Confirm the first picture appears and clipboard-only traffic
+  does not trigger another video update. Repeat with sustained screen motion
+  and record p95 input-to-photon at 1080p and 4K.
+- [ ] Connect to VNC by hostname, including a name whose first address is
+  unreachable. Confirm the viewer opens a single protocol connection on a
+  healthy route. In a static session move the cursor, change its shape, and
+  resize the remote desktop. Repeat with sustained video at 1080p and 4K.
+  Record viewer CPU, allocations, video frame age and p95 input-to-photon.
+- [ ] Add slow, offline and untrusted SSH sidecars to working RDP and VNC
+  profiles. Confirm the first picture is unaffected, the Files panel reports
+  the SSH error, and reconnecting retires the prior clipboard worker. Use a
+  VNC server on another address reachable only through the SSH jump host.
+- [ ] Verify a VeNCrypt server certificate independently, save its SHA-256
+  fingerprint, restart the viewer, and connect. Repeat with the pin empty
+  and after rotating the server certificate. VNC sign-in must wait for a
+  verified match.
+- [ ] Cause a recoverable encoder failure while a viewer is active. Confirm
+  the next encoder begins with a fresh keyframe and video resumes within the
+  same authenticated session. Repeat across resize and source changes.
+- [ ] Run software AV1 on the same 1080p and 4K streams with the previous and
+  current decoder. Compare first presented frame, sustained throughput and
+  p95 frame age. Retain a frame through succeeding updates and verify its
+  pixels stay unchanged while reusable buffers circulate.
+- [ ] Measure Linux VAAPI RGB conversion, the FFmpeg plane copy and GPU
+  upload on the same capture. Repeat with native NV12 capture if available.
+  Validate geometry changes, color and frame pacing before considering GPU
+  surface import.
+- [ ] After a cold Omarchy login, switch a workspace with windows to Floating
+  and verify placement, focus-on-click, the dock and draggable title bars
+  with a physical mouse. Return to Tiling and Scrolling. Repeat on an empty
+  workspace and a secondary display, then restart and verify persistence.
+  If the plugin or shell refresh fails, record the partial-success message
+  and inspect the actual workspace before retrying.
+- [ ] Switch monitors from both browser relay and gateway sessions. Confirm
+  a successful request changes the picker only after the host accepts it.
+  For a display removed during selection, confirm the picker keeps the last
+  confirmed display and shows an error. Verify the next frame and pointer
+  mapping match the new monitor.
+- [ ] List a folder with 4,097 entries, then one near the 10,000-entry or
+  byte limit, over direct QUIC and WebRTC. Verify the bounded result loads
+  and a failed listing reports an error immediately.
+- [ ] Restart a relay with an active signaled viewer and an abandoned
+  unsignaled attempt. Confirm the active session can still authenticate and
+  the unsignaled attempt is evicted. On a relay with open registration
+  disabled, enroll a browser with SSO and with an administrator token.
+  Confirm screen capture begins only after enrollment succeeds.
+- [ ] For a local service that responds after receiving EOF, close the
+  viewer's tunnel write side and read the complete reply. Under several
+  active sessions, revoke one device in the trust store and measure the
+  time to end its session while checking the other streams for stalls.
+- [ ] Exercise View only, Full control and Full control + files through the
+  native and Omarchy approval prompts. Verify their resulting access, then
+  close and reopen the host-sharing UI several times and check that hidden
+  screens are no longer collecting host state.
+
+## November 14 device and browser checks
+
+- [ ] Import a private key using the Android and iOS document pickers. Test
+  password-encrypted and unencrypted keys, canceling the picker, canceling
+  the editor, restarting the app, replacing the key and removing the
+  profile. Test SSH sidecars on both protocols and VNC through a jump host.
+  Confirm the imported copy is private, excluded from backups and removed
+  after the last profile reference is gone.
+- [ ] Rename a saved SSH profile and confirm its credentials remain
+  available. Change the server, port or username with the password left
+  blank. Confirm the old password is retired and the UI allows re-entry.
+- [ ] On Android Chrome and iPad Safari, test a horizontal two-finger scroll,
+  a pinch, trackpad after toolbar focus, and touch cancellation. In a
+  browser session with multiple collaborators verify cursor marker reuse and
+  compare frame pacing with an empty overlay.
+- [ ] Open a gateway link from a cold viewer and the extension. Confirm
+  the destination first, and verify recents update only after the gateway
+  connects. Open an invitation with the extension and verify its credentials
+  stay in the fragment. Disconnect and retry during a stalled relay request.
+- [ ] Run the packaged iOS viewer through the physical SSH and VNC checks.
+  The device and simulator slices and their generated bindings passed the
+  local artifact check.
+- [ ] Run the packaged Android viewer through the physical SSH and VNC checks.
+  The arm64 and x86_64 JNI slices passed the local native identity check and
+  the app manifest built against those slices.
+
+## Competitive baseline
+
+On the same host, viewer and network, compare Lumina, Chrome Remote Desktop
+and RustDesk at the same delivered resolution and comparable image quality.
+Record time to the first presented frame, p50 and p95 physical input-to-photon,
+recovery after a brief network interruption, and CPU and battery on an idle
+desktop. Keep decoded-frame timings alongside the presentation recordings so
+codec delays can be distinguished from renderer delays.

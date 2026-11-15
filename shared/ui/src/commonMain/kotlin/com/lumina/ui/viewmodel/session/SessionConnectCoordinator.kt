@@ -86,22 +86,8 @@ class SessionConnectCoordinator(
         return withVaultSshCredential(connectionProfileForHost(hostId, displayName, saved))
     }
 
-    private suspend fun withVaultSshCredential(profile: ConnectionProfile): ConnectionProfile {
-        val sshTunnel = profile.sshTunnel ?: return profile
-        val inlinePassword = sshTunnel.password
-        val sanitized =
-            if (!inlinePassword.isNullOrBlank()) {
-                // One-time compatibility migration for profiles written before SSH secrets moved to the vault.
-                credentialVault.saveSshPassword(profile.id, profile.name, inlinePassword)
-                profile.copy(sshTunnel = sshTunnel.copy(password = null)).also { sanitizedProfile ->
-                    sessionRepository.saveProfile(sanitizedProfile)
-                }
-            } else {
-                profile
-            }
-        val password = credentialVault.sshPassword(profile.id)
-        return sanitized.copy(sshTunnel = sanitized.sshTunnel?.copy(password = password))
-    }
+    private suspend fun withVaultSshCredential(profile: ConnectionProfile): ConnectionProfile =
+        sessionRepository.resolveSshProfile(profile, credentialVault)
 
     fun buildClientCaps(config: LuminaConfig, profile: ConnectionProfile): Capability {
         val streaming = config.streaming

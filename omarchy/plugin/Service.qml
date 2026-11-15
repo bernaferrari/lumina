@@ -211,11 +211,11 @@ Item {
     }
   }
 
-  // Answers the device asking right now: "decline", "view" or "control".
+  // Answers the current device request.
   // Anything but decline pairs it for good, with only the chosen permissions.
   function answer(grant) {
     if (!installed || !asking || actionProcess.running) return
-    if (["decline", "view", "control"].indexOf(grant) < 0) return
+    if (["decline", "view", "control", "control_with_files"].indexOf(grant) < 0) return
     var question = asking
     if (!runAction([agent, "share", "answer", grant, "--request-id", question.id], grant !== "decline" ? "Letting " + question.name + " in…" : "")) return
     _answerQuestion = question

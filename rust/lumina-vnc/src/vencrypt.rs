@@ -2,59 +2,56 @@ use std::io::{Read, Write};
 
 use lumina_core::error::{LuminaError, Result};
 
-use crate::protocol::{read_u8, read_u32_be};
-
 pub const SECURITY_VENCRYPT: u8 = 19;
 
-const VENCRYPT_TLS: u32 = 2;
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum CertificateAuth {
+    None = 260,
+    VncPassword = 261,
+    UsernamePassword = 262,
+}
 
-/// VeNCrypt 0.2 — negotiate TLS subtype then upgrade the stream in-place.
-pub fn negotiate_vencrypt(stream: &mut (impl Read + Write)) -> Result<()> {
+/// VeNCrypt 0.2 negotiates one certificate-backed TLS/authentication pair.
+pub fn negotiate_vencrypt(
+    stream: &mut (impl Read + Write),
+    preferred: &[CertificateAuth],
+) -> Result<CertificateAuth> {
     let mut version = [0u8; 2];
-    stream
-        .read_exact(&mut version)
-        .map_err(|error| LuminaError::Transport(error.to_string()))?;
-    if version[0] != 0 || version[1] != 2 {
-        return Err(LuminaError::Other(format!(
-            "unsupported VeNCrypt version {}.{}",
+    stream.read_exact(&mut version)?;
+    if version < [0, 2] {
+        return Err(LuminaError::Config(format!(
+            "Unsupported VeNCrypt version {}.{}",
             version[0], version[1]
         )));
     }
-    stream
-        .write_all(&version)
-        .map_err(|error| LuminaError::Transport(error.to_string()))?;
+    stream.write_all(&[0, 2])?;
+    stream.flush()?;
 
-    let mut count_buf = [0u8; 1];
-    stream
-        .read_exact(&mut count_buf)
-        .map_err(|error| LuminaError::Transport(error.to_string()))?;
-    let count = count_buf[0] as usize;
-    if count == 0 {
-        return Err(LuminaError::Other("VeNCrypt offered no subtypes".into()));
-    }
-    let mut subtypes = vec![0u8; count * 4];
-    stream
-        .read_exact(&mut subtypes)
-        .map_err(|error| LuminaError::Transport(error.to_string()))?;
-
-    if !subtypes
-        .chunks(4)
-        .any(|chunk| read_u32_be(chunk, 0) == VENCRYPT_TLS)
-    {
-        return Err(LuminaError::Other(
-            "server offered no supported VeNCrypt subtype".into(),
+    let mut agreed = [0u8; 2];
+    stream.read_exact(&mut agreed[..1])?;
+    if agreed[0] != 0 {
+        return Err(LuminaError::Config(
+            "VNC server rejected VeNCrypt 0.2".into(),
         ));
     }
-    stream
-        .write_all(&VENCRYPT_TLS.to_be_bytes())
-        .map_err(|error| LuminaError::Transport(error.to_string()))?;
+    stream.read_exact(&mut agreed[1..])?;
+    let mut types = vec![0; usize::from(agreed[1]) * 4];
+    stream.read_exact(&mut types)?;
+    let chosen = preferred.iter().copied().find(|subtype| {
+        let wire = (*subtype as u32).to_be_bytes();
+        types.chunks_exact(4).any(|offered| offered == wire)
+    }).ok_or_else(|| LuminaError::Config(
+        "The VNC server does not offer a certificate-backed TLS subtype for this sign-in method".into(),
+    ))?;
+    stream.write_all(&(chosen as u32).to_be_bytes())?;
+    stream.flush()?;
 
     let mut ack = [0u8; 1];
-    stream
-        .read_exact(&mut ack)
-        .map_err(|error| LuminaError::Transport(error.to_string()))?;
-    if read_u8(&ack, 0) != 1 {
-        return Err(LuminaError::Other("VeNCrypt subtype rejected".into()));
+    stream.read_exact(&mut ack)?;
+    if ack[0] != 1 {
+        return Err(LuminaError::Config(
+            "VNC server refused the VeNCrypt subtype".into(),
+        ));
     }
-    Ok(())
+    Ok(chosen)
 }

@@ -697,7 +697,8 @@ impl ControlReceiver<'_> {
                     self.file_tasks.response(self.transport, response);
                 }
             }
-            MSG_DIR_LIST => self.complete_directory_listing(&message),
+            MSG_DIR_LIST => self.complete_directory_listing(message.parse_dir_list()),
+            lumina_core::control::MSG_DIR_LIST_PART => self.accept_directory_part(&message.payload),
             _ => {}
         }
         ControlFlow::Continue(())
@@ -780,18 +781,41 @@ impl ControlReceiver<'_> {
         ControlFlow::Continue(())
     }
 
-    fn complete_directory_listing(&self, message: &ControlMessage) {
-        if let Ok(listing) = message.parse_dir_list() {
-            #[cfg(unix)]
-            self.file_tasks
-                .observe_folder_capability(self.transport, listing.folder_transfer.clone());
-            if let Some(sender) = WEBRTC
-                .lock()
+    fn accept_directory_part(&self, payload: &[u8]) {
+        let result = {
+            let mut registry = WEBRTC.lock();
+            let Some((_, parts)) = registry
                 .state_for_transport_mut(self.transport)
-                .and_then(|state| state.pending_directory_response.take())
-            {
-                let _ = sender.send(listing);
-            }
+                .and_then(|state| state.pending_directory_response.as_mut())
+            else {
+                return;
+            };
+            parts.receive(payload)
+        };
+        match result {
+            Ok(None) => {}
+            Ok(Some(payload)) => self.complete_directory_listing(
+                ControlMessage {
+                    kind: MSG_DIR_LIST,
+                    payload,
+                }
+                .parse_dir_list(),
+            ),
+            Err(error) => self.complete_directory_listing(Err(error)),
+        }
+    }
+
+    fn complete_directory_listing(&self, result: lumina_core::error::Result<DirListPayload>) {
+        let listing = result.unwrap_or_else(|_| DirListPayload::unreadable_response());
+        #[cfg(unix)]
+        self.file_tasks
+            .observe_folder_capability(self.transport, listing.folder_transfer.clone());
+        if let Some((sender, _)) = WEBRTC
+            .lock()
+            .state_for_transport_mut(self.transport)
+            .and_then(|state| state.pending_directory_response.take())
+        {
+            let _ = sender.send(listing);
         }
     }
 }

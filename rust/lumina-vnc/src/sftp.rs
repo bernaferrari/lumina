@@ -17,7 +17,9 @@ impl SftpClient {
             &config.username,
             config.password.as_deref(),
             config.private_key_path.as_deref(),
+            config.host_key_fingerprint.as_deref(),
         )?;
+        session.set_timeout(15_000);
         Ok(Self { session })
     }
 

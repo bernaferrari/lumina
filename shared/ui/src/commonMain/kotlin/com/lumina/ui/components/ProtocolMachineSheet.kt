@@ -9,6 +9,8 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -24,6 +26,19 @@ import androidx.compose.ui.unit.dp
 import com.lumina.connectivity.util.ProtocolComputerAddress
 import com.lumina.connectivity.util.parseProtocolComputerAddress
 import com.lumina.domain.model.SshTunnelConfig
+import com.lumina.domain.security.ImportedSshKeys
+import com.lumina.ui.platform.luminaFilePickerType
+import com.lumina.ui.platform.readSshKeyFile
+import com.lumina.ui.res.protocol_ssh_import_key
+import com.lumina.ui.res.protocol_ssh_key_import_error
+import com.lumina.ui.res.protocol_ssh_key_imported
+import com.lumina.ui.res.protocol_ssh_remove_key
+import io.github.vinceglb.filekit.dialogs.compose.rememberFilePickerLauncher
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.lumina.ui.res.Res
 import com.lumina.ui.res.protocol_computer_address
 import com.lumina.ui.res.protocol_discard
@@ -33,6 +48,9 @@ import com.lumina.ui.res.protocol_hide_options
 import com.lumina.ui.res.protocol_invalid_address
 import com.lumina.ui.res.protocol_invalid_port
 import com.lumina.ui.res.protocol_options
+import com.lumina.ui.res.protocol_ssh_fingerprint
+import com.lumina.ui.res.protocol_ssh_fingerprint_hint
+import com.lumina.ui.res.protocol_ssh_fingerprint_invalid
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -61,6 +79,7 @@ internal data class ProtocolMachineDraft(
     val sshUsername: String,
     val sshPassword: String,
     val sshKeyPath: String,
+    val sshHostKeyFingerprint: String,
     val sshSidecarOnly: Boolean,
     val address: ProtocolComputerAddress?,
 )
@@ -113,6 +132,7 @@ internal fun ProtocolMachineSheet(
     model: ProtocolMachineSheetModel,
     primaryFields: (@Composable ProtocolMachineSlot.() -> Unit)? = null,
     advancedFields: (@Composable ProtocolMachineSlot.() -> Unit)? = null,
+    sshFields: (@Composable ProtocolMachineSlot.() -> Unit)? = null,
     isProtocolDirty: () -> Boolean = { false },
     onDismiss: () -> Unit,
     onSave: (ProtocolMachineDraft) -> Unit,
@@ -128,6 +148,37 @@ internal fun ProtocolMachineSheet(
     var sshUsername by rememberSaveable(existing?.id) { mutableStateOf(existing?.sshTunnel?.username.orEmpty()) }
     var sshPassword by remember(existing?.id) { mutableStateOf(existing?.sshTunnel?.password.orEmpty()) }
     var sshKeyPath by rememberSaveable(existing?.id) { mutableStateOf(existing?.sshTunnel?.privateKeyPath.orEmpty()) }
+    val scope = rememberCoroutineScope()
+    var keyBytes by remember(existing?.id) { mutableStateOf<ByteArray?>(null) }
+    var keyBusy by remember { mutableStateOf(false) }
+    var keyError by remember { mutableStateOf(false) }
+    DisposableEffect(existing?.id) {
+        onDispose { keyBytes?.fill(0) }
+    }
+    val keyPicker = if (ImportedSshKeys.canImport) {
+        rememberFilePickerLauncher(type = luminaFilePickerType()) { file ->
+            if (file != null) {
+                keyBusy = true
+                scope.launch {
+                    try {
+                        val selected = readSshKeyFile(file)
+                        keyBytes?.fill(0)
+                        keyBytes = selected
+                        keyError = false
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (_: Exception) {
+                        keyError = true
+                    } finally {
+                        keyBusy = false
+                    }
+                }
+            }
+        }
+    } else {
+        null
+    }
+    var sshHostKeyFingerprint by rememberSaveable(existing?.id) { mutableStateOf(existing?.sshTunnel?.hostKeyFingerprint.orEmpty()) }
     var sshSidecarOnly by rememberSaveable(existing?.id) { mutableStateOf(existing?.sshTunnel?.sidecarOnly ?: false) }
     var advanced by remember(existing?.id) { mutableStateOf(existing != null) }
     var confirmDiscard by rememberSaveable(existing?.id) { mutableStateOf(false) }
@@ -144,6 +195,8 @@ internal fun ProtocolMachineSheet(
             sshUsername != existing?.sshTunnel?.username.orEmpty() ||
             sshPassword != existing?.sshTunnel?.password.orEmpty() ||
             sshKeyPath != existing?.sshTunnel?.privateKeyPath.orEmpty() ||
+            keyBytes != null ||
+            sshHostKeyFingerprint != existing?.sshTunnel?.hostKeyFingerprint.orEmpty() ||
             sshSidecarOnly != (existing?.sshTunnel?.sidecarOnly ?: false) ||
             isProtocolDirty()
     fun requestDismiss(goBack: Boolean = false) {
@@ -177,15 +230,44 @@ internal fun ProtocolMachineSheet(
             sshUsername = sshUsername,
             sshPassword = sshPassword,
             sshKeyPath = sshKeyPath,
+            sshHostKeyFingerprint = sshHostKeyFingerprint.trim(),
             sshSidecarOnly = sshSidecarOnly,
             address = address,
         )
-    val canSave by rememberUpdatedState(model.canSave(draft))
+    val invalidFingerprint =
+        sshEnabled &&
+            draft.sshHostKeyFingerprint.isNotEmpty() &&
+            !sshHostKeyFingerprintFormat.matches(draft.sshHostKeyFingerprint)
+    val canSave by rememberUpdatedState(model.canSave(draft) && !invalidFingerprint && !keyBusy)
 
     fun save() {
         addressBlurred = true
-        if (!canSave) return
-        onSave(draft)
+        if (!canSave || keyBusy) return
+        val selected = keyBytes
+        if (!draft.sshEnabled || selected == null) {
+            onSave(draft)
+            return
+        }
+        keyBusy = true
+        val keyToSave = selected.copyOf()
+        scope.launch {
+            var pendingReference: String? = null
+            try {
+                val reference = withContext(Dispatchers.IO) {
+                    ImportedSshKeys.importKey(keyToSave).also { pendingReference = it }
+                }
+                onSave(draft.copy(sshKeyPath = reference))
+                pendingReference = null
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                keyError = true
+            } finally {
+                keyToSave.fill(0)
+                ImportedSshKeys.remove(pendingReference)
+                keyBusy = false
+            }
+        }
     }
     LuminaConnectionDialog(
         title = title,
@@ -307,13 +389,55 @@ internal fun ProtocolMachineSheet(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (keyPicker != null) {
+                    val hasKey = keyBytes != null || sshKeyPath.isNotBlank()
+                    if (hasKey) {
+                        FormFieldHint(stringResource(Res.string.protocol_ssh_key_imported))
+                    }
+                    OmarchyButton(onClick = { keyPicker.launch() }, enabled = !keyBusy) {
+                        Text(stringResource(Res.string.protocol_ssh_import_key))
+                    }
+                    if (hasKey) {
+                        androidx.compose.material3.TextButton(
+                            enabled = !keyBusy,
+                            onClick = {
+                                keyBytes?.fill(0)
+                                keyBytes = null
+                                sshKeyPath = ""
+                                keyError = false
+                            },
+                        ) { Text(stringResource(Res.string.protocol_ssh_remove_key)) }
+                    }
+                    if (keyError) {
+                        FormFieldHint(stringResource(Res.string.protocol_ssh_key_import_error), isError = true)
+                    }
+                } else {
+                    ConnectionFormField(
+                        value = sshKeyPath,
+                        onValueChange = { sshKeyPath = it },
+                        label = model.sshKeyPathLabel,
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
                 ConnectionFormField(
-                    value = sshKeyPath,
-                    onValueChange = { sshKeyPath = it },
-                    label = model.sshKeyPathLabel,
+                    value = sshHostKeyFingerprint,
+                    onValueChange = { sshHostKeyFingerprint = it },
+                    label = stringResource(Res.string.protocol_ssh_fingerprint),
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
+                    isError = invalidFingerprint,
+                    supportingText = {
+                        val hint = if (invalidFingerprint) {
+                            Res.string.protocol_ssh_fingerprint_invalid
+                        } else {
+                            Res.string.protocol_ssh_fingerprint_hint
+                        }
+                        FormFieldHint(stringResource(hint), isError = invalidFingerprint)
+                    },
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (!sshSidecarOnly) sshFields?.invoke(ProtocolMachineSlot(::save))
                 if (model.filesOnlyTitle != null && model.filesOnlyHint != null) {
                     com.lumina.ui.components.settings.LuminaSwitchRow(
                         title = model.filesOnlyTitle,
@@ -347,3 +471,5 @@ internal fun ProtocolMachineSheet(
         Text(stringResource(Res.string.protocol_discard_body))
     }
 }
+
+private val sshHostKeyFingerprintFormat = Regex("SHA256:[A-Za-z0-9+/]{43}")

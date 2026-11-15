@@ -24,6 +24,25 @@ function fixture(t, fetchImpl) {
   return { host, states, statuses, warnings };
 }
 
+test("approved browser enrollment sends the credential only to the chosen relay", async t => {
+  const requests = [];
+  const { host } = fixture(t, async (url, options) => {
+    requests.push({ url, options });
+    return reply({ deviceId: "987654321", token: "device-owner" });
+  });
+  host.capturing = false;
+  await host.registerDevice({ enrollmentToken: "fixture-enrollment-token" });
+  await host.registerDevice({ ssoToken: "fixture-sso-token" });
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0].url, "https://relay.example.test/v1/devices/register");
+  assert.equal(requests[0].options.redirect, "error");
+  assert.equal(requests[0].options.headers.Authorization, "Bearer fixture-enrollment-token");
+  assert.equal(JSON.parse(requests[0].options.body).oidcToken, undefined);
+  assert.equal(requests[1].options.headers.Authorization, undefined);
+  assert.equal(JSON.parse(requests[1].options.body).oidcToken, "fixture-sso-token");
+  assert.equal(host.capturing, false);
+});
+
 test("two retired relay rooms cannot mask a fresh pending viewer", async t => {
   const requests = [];
   const { host } = fixture(t, async (url, options) => {
@@ -274,7 +293,7 @@ async function appJourney(t, fetchImpl) {
   console.warn = () => {};
   const statuses = []; const states = []; const cards = [];
   const context = {
-    WebHost, console, relayBaseUrl: () => "https://relay.example.test",
+    WebHost, console, navigator, setStatus() {}, relayBaseUrl: () => "https://relay.example.test",
     setHostStatus: (...args) => statuses.push(args), updateHostUI: state => states.push(state),
     showHostQuality() {}, showHostCard: id => cards.push(id),
     els: { hostCard: { hidden: true }, connectCard: { hidden: false }, btnScreenShare: { disabled: false } },
@@ -300,6 +319,8 @@ test("production app sharing remains owned when the first invitation starts and 
     if (path.endsWith("/pending")) { polls++; return reply({ sessions: [room(`viewer-${polls}`)] }); }
     return reply();
   });
+  await actions.startScreenShare();
+  assert.equal(actions.getHost().capturing, false);
   const started = actions.startScreenShare();
   await settle();
   const host = actions.getHost();
@@ -338,6 +359,7 @@ test("late cancelled app start cannot stop or overwrite a newer sharing owner", 
   const oldStart = actions.startScreenShare(); await settle();
   const oldHost = actions.getHost();
   actions.stopScreenShare();
+  await actions.startScreenShare();
   const newStart = actions.startScreenShare(); await settle();
   const newHost = actions.getHost();
   assert.notEqual(newHost, oldHost);
@@ -349,4 +371,39 @@ test("late cancelled app start cannot stop or overwrite a newer sharing owner", 
   assert.deepEqual(cards, ["987654321"]);
   assert.equal(statuses.some(([, error]) => error), false);
   actions.stopScreenShare(); await newStart;
+});
+
+test("browser discovery keeps the device owner token bound to its original relay", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const { runInNewContext } = await import("node:vm");
+  const source = await readFile(new URL("../src/app.js", import.meta.url), "utf8");
+  const listing = source.match(/^async function loadRelayDeviceList\(\) \{[\s\S]*?^\}/m);
+  assert.ok(listing);
+  const relay = "https://relay.example.test";
+  const owner = { relayBaseUrl: relay, deviceId: "123456789", token: "fixture-owner-token" };
+  const requests = [];
+  let rendered = 0;
+  const response = deferred();
+  const context = {
+    webHost: owner,
+    relay: "https://other.example.test",
+    relayBaseUrl: () => context.relay,
+    discoveredRelayDevices: [],
+    listRelayDevices: (destination, credentials) => {
+      requests.push([destination, credentials.token]);
+      return response.promise;
+    },
+    renderRelayDevices: () => { rendered += 1; },
+  };
+  runInNewContext(listing[0], context);
+  await context.loadRelayDeviceList();
+  assert.deepEqual(requests, []);
+
+  context.relay = relay;
+  const pending = context.loadRelayDeviceList();
+  assert.deepEqual(requests, [[relay, owner.token]]);
+  context.relay = "https://other.example.test";
+  response.resolve([{ id: "987654321", online: true }]);
+  await pending;
+  assert.equal(rendered, 0);
 });

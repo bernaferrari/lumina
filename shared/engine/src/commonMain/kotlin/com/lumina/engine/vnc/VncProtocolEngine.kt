@@ -8,6 +8,7 @@ import com.lumina.domain.model.StreamMetrics
 import com.lumina.domain.model.TransportType
 import com.lumina.domain.model.VncAuthMode
 import com.lumina.engine.platform.PlatformRust
+import com.lumina.engine.platform.RustVncCursor
 import com.lumina.engine.platform.RustVncDisplay
 import com.lumina.engine.platform.VncConnectOptions
 import com.lumina.engine.platform.resolveIncomingDirectory
@@ -22,6 +23,8 @@ import com.lumina.engine.protocol.FileTransferRequest
 import com.lumina.engine.protocol.FileTransferSnapshots
 import com.lumina.engine.protocol.InputEvent
 import com.lumina.engine.protocol.ProtocolEngine
+import com.lumina.engine.protocol.RemoteCursor
+import com.lumina.engine.protocol.RemoteCursorShape
 import com.lumina.engine.protocol.RemoteDesktopSessionBackend
 import com.lumina.engine.protocol.RemoteDirectoryListing
 import com.lumina.engine.protocol.RemoteFileEntry
@@ -45,10 +48,13 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlin.concurrent.Volatile
 import kotlin.math.min
@@ -85,7 +91,7 @@ class VncProtocolEngine(
     @Volatile
     private var nativeSessionOpen = false
 
-    private val _videoFrames = MutableSharedFlow<VideoFrame>(extraBufferCapacity = 2)
+    private val _videoFrames = MutableStateFlow<VideoFrame?>(null)
     private val _clipboard = MutableSharedFlow<ClipboardPayload>(extraBufferCapacity = 4)
     private val _metrics = MutableStateFlow(StreamMetrics())
     private val _displays = MutableStateFlow<List<RemoteDisplay>>(emptyList())
@@ -111,13 +117,18 @@ class VncProtocolEngine(
     // the scope's CoroutineExceptionHandler (a println) and freezing the UI.
     private var connectionEventsChannel = Channel<ConnectionEvent>(capacity = Channel.UNLIMITED)
     private var lastRemoteClipImageSize = 0
-    private var clipImagePolls = 0
+    private var clipboardJob: Job? = null
+    private val sftpOpenMutex = Mutex()
+    private val remoteCursor = MutableStateFlow<RemoteCursor?>(null)
+    private var cursorImage: RustVncCursor? = null
+
+    override fun observeRemoteCursor(): Flow<RemoteCursor?> = remoteCursor.asStateFlow()
 
     override fun setAppForeground(foreground: Boolean) {
         appForeground.value = foreground
     }
 
-    override fun observeVideoFrames(): Flow<VideoFrame> = _videoFrames.asSharedFlow()
+    override fun observeVideoFrames(): Flow<VideoFrame> = _videoFrames.filterNotNull()
 
     private val fileTransfers = FileTransferSnapshots("vnc")
 
@@ -180,23 +191,33 @@ class VncProtocolEngine(
                 authMode = session.vncAuthMode.toRust(),
                 sshTunnel = tunnelForVnc?.toRust(),
                 useTls = session.useTls,
+                pinnedFingerprint = session.vncTlsFingerprint.takeIf { session.useTls },
             ),
         )
         nativeSessionOpen = true
         currentCoroutineContext().ensureActive()
         refreshDisplays()
-        session.sshTunnel?.let { tunnel ->
-            runCatching { openSftp(tunnel) }
-                .onFailure { println("WARN [VncProtocolEngine] SFTP open failed: ${it.message}") }
-        }
-        // Connected only once the native session, displays, and file transport
-        // are fully open, so the pump never observes a half-open session.
         currentCoroutineContext().ensureActive()
         isConnected = true
         if (recoveryOwner != null) connectionEventsChannel.trySend(ConnectionEvent.Reconnected)
         // A previous pump from an earlier attempt must never race this session.
         sessionJob?.cancel()
         sessionJob = scope.launch { pumpFrames() }
+        if (sshTunnel != null) {
+            clipboardJob = scope.launch(Dispatchers.IO) {
+                while (isActive && isConnected) {
+                    delay(1_000)
+                    try {
+                        pollRemoteClipboardImage()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        // The file browser or an explicit clipboard operation can retry and show the failure.
+                        break
+                    }
+                }
+            }
+        }
     }
 
     override suspend fun disconnect(): Result<Unit> = runSuspendCatching {
@@ -211,6 +232,9 @@ class VncProtocolEngine(
         // Observable/session state is cleared FIRST so racing pumps observe a
         // disconnected engine while the native teardown below runs.
         isConnected = false
+        _videoFrames.value = null
+        remoteCursor.value = null
+        cursorImage = null
         pointerX = 0
         pointerY = 0
         buttonMask = 0
@@ -236,6 +260,11 @@ class VncProtocolEngine(
      * native failures are logged and never abort the remaining teardown steps.
      */
     private suspend fun teardownNativeSession() = withContext(NonCancellable + Dispatchers.IO) {
+        val retiringClipboard = clipboardJob
+        clipboardJob = null
+        retiringClipboard?.cancel()
+        retiringClipboard?.join()
+        lastRemoteClipImageSize = 0
         nativeSessionBackend?.let { backend ->
             runCatching { backend.close() }
                 .onFailure { println("WARN [VncProtocolEngine] native close failed: ${it.message}") }
@@ -328,6 +357,7 @@ class VncProtocolEngine(
                 PlatformRust.vncSendPointer(pointerX, pointerY, buttonMask)
             }
         }
+        updateCursorPosition()
     }
 
     override suspend fun sendClipboard(data: ClipboardPayload): Result<Unit> = runSuspendCatching {
@@ -445,9 +475,8 @@ class VncProtocolEngine(
         PlatformRust.vncSftpOpen(tunnel.toRust())
     }
 
-    private fun openSftpIfConfigured() {
-        if (PlatformRust.vncSftpIsOpen()) return
-        sshTunnel?.let { openSftp(it) }
+    private suspend fun openSftpIfConfigured() = sftpOpenMutex.withLock {
+        if (!PlatformRust.vncSftpIsOpen()) sshTunnel?.let { openSftp(it) }
     }
 
     private fun closeSftp() {
@@ -456,18 +485,14 @@ class VncProtocolEngine(
         }
     }
 
-    private fun ensureSftpOpen() {
-        if (!PlatformRust.vncSftpIsOpen()) {
-            val tunnel = sshTunnel
-                ?: throw UnsupportedProtocolOperation("VNC SFTP operations require an SSH tunnel")
-            openSftp(tunnel)
-        }
+    private suspend fun ensureSftpOpen() {
+        openSftpIfConfigured()
         check(PlatformRust.vncSftpIsOpen()) {
             throw FailedProtocolOperation("VNC SFTP session could not be opened")
         }
     }
 
-    private fun pollRemoteClipboardImage() {
+    private suspend fun pollRemoteClipboardImage() {
         openSftpIfConfigured()
         if (!PlatformRust.vncSftpIsOpen()) return
         val exportScript =
@@ -493,6 +518,7 @@ class VncProtocolEngine(
         if (size <= 0 || size == lastRemoteClipImageSize) return
         val bytes = PlatformRust.vncSftpReadBytes(remotePath, maxBytes) ?: return
         if (bytes.isEmpty()) return
+        currentCoroutineContext().ensureActive()
         lastRemoteClipImageSize = size
         _clipboard.tryEmit(ClipboardPayload(imageBytes = bytes, imageMimeType = "image/png"))
     }
@@ -563,8 +589,7 @@ class VncProtocolEngine(
                 val frame = if (backend == null) pollNativeFrame() else backend.poll()
                 if (frame != null) {
                     val timestampUs = Clock.System.now().toEpochMilliseconds() * 1_000
-                    val composited = blendVncCursor(frame, pointerX, pointerY)
-                    _videoFrames.tryEmit(composited.copy(timestampUs = timestampUs))
+                    _videoFrames.value = frame.copy(timestampUs = timestampUs)
                     frames++
                     val now = Clock.System.now().toEpochMilliseconds()
                     if (now - windowStart >= 1_000) {
@@ -577,10 +602,8 @@ class VncProtocolEngine(
                         windowStart = now
                     }
                 }
-                if (nativeSessionBackend == null && ++clipImagePolls % 30 == 0) {
-                    pollRemoteClipboardImage()
-                }
-                delay(16)
+                if (backend == null) updateCursorImage()
+                if (backend != null) delay(16) else kotlinx.coroutines.yield()
             }
         } catch (_: CancellationException) {
             // expected on disconnect
@@ -589,6 +612,28 @@ class VncProtocolEngine(
             _metrics.value = _metrics.value.copy(fps = 0.0)
             attemptReconnect(error)
         }
+    }
+
+    private fun updateCursorImage() {
+        val next = PlatformRust.vncCursorRgba()
+        if (next == cursorImage) return
+        cursorImage = next
+        if (next == null || next.width <= 0 || next.height <= 0 || next.rgba.isEmpty()) {
+            remoteCursor.value = null
+        } else {
+            val shape = RemoteCursorShape(next.width, next.height, next.hotspotX, next.hotspotY, next.rgba)
+            remoteCursor.value = RemoteCursor(0, true, 0f, 0f, shape)
+            updateCursorPosition()
+        }
+    }
+
+    private fun updateCursorPosition() {
+        val cursor = remoteCursor.value ?: return
+        val frame = _videoFrames.value ?: return
+        remoteCursor.value = cursor.copy(
+            x = pointerX.toFloat() / frame.width.coerceAtLeast(1),
+            y = pointerY.toFloat() / frame.height.coerceAtLeast(1),
+        )
     }
 
     /**
@@ -650,52 +695,13 @@ private fun VncAuthMode.toRust(): String = when (this) {
     VncAuthMode.NONE -> "NONE"
 }
 
-private fun blendChannel(source: Byte, destination: Byte, alpha: Int, inverseAlpha: Int): Byte {
-    val blended = ((source.toInt() and 0xFF) * alpha + (destination.toInt() and 0xFF) * inverseAlpha) / 255
-    return blended.toByte()
-}
-
-private fun blendVncCursor(frame: VideoFrame, pointerX: Int, pointerY: Int): VideoFrame {
-    val cursor = PlatformRust.vncCursorRgba() ?: return frame
-    if (cursor.width <= 0 || cursor.height <= 0 || cursor.rgba.isEmpty()) return frame
-    val destX = pointerX - cursor.hotspotX
-    val destY = pointerY - cursor.hotspotY
-    val pixels = frame.data.copyOf()
-    val frameStride = frame.width * 4
-    val cursorStride = cursor.width * 4
-    for (cy in 0 until cursor.height) {
-        val fy = destY + cy
-        if (fy !in 0 until frame.height) continue
-        for (cx in 0 until cursor.width) {
-            val fx = destX + cx
-            if (fx !in 0 until frame.width) continue
-            val src = cy * cursorStride + cx * 4
-            val alpha = cursor.rgba[src + 3].toInt() and 0xFF
-            if (alpha == 0) continue
-            val dst = fy * frameStride + fx * 4
-            if (alpha == 255) {
-                pixels[dst] = cursor.rgba[src]
-                pixels[dst + 1] = cursor.rgba[src + 1]
-                pixels[dst + 2] = cursor.rgba[src + 2]
-                pixels[dst + 3] = 255.toByte()
-            } else {
-                val inv = 255 - alpha
-                pixels[dst] = blendChannel(cursor.rgba[src], pixels[dst], alpha, inv)
-                pixels[dst + 1] = blendChannel(cursor.rgba[src + 1], pixels[dst + 1], alpha, inv)
-                pixels[dst + 2] = blendChannel(cursor.rgba[src + 2], pixels[dst + 2], alpha, inv)
-                pixels[dst + 3] = 255.toByte()
-            }
-        }
-    }
-    return frame.copy(data = pixels)
-}
-
 private fun SshTunnelConfig.toRust() = com.lumina.engine.platform.VncSshConfig(
     host = host,
     port = port,
     username = username,
     password = password,
-    privateKeyPath = privateKeyPath,
+    privateKeyPath = com.lumina.domain.security.ImportedSshKeys.resolve(privateKeyPath),
+    hostKeyFingerprint = hostKeyFingerprint,
     remoteHost = remoteHost,
     remotePort = remotePort,
 )

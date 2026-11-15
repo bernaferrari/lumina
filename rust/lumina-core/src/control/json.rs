@@ -3,10 +3,10 @@
 
 use super::*;
 
-#[derive(Default)]
 pub(super) struct JsonBudget {
     pub(super) depth: usize,
     pub(super) nodes: usize,
+    sequence_limit: usize,
 }
 
 impl JsonBudget {
@@ -162,7 +162,7 @@ impl<'de> Visitor<'de> for JsonShapeVisitor<'_> {
             items = items
                 .checked_add(1)
                 .ok_or_else(|| A::Error::custom("JSON collection item budget overflow"))?;
-            if items > MAX_JSON_COLLECTION_ITEMS {
+            if items > self.budget.sequence_limit {
                 return Err(A::Error::custom("JSON collection item budget exceeded"));
             }
         }
@@ -194,12 +194,20 @@ impl<'de> Visitor<'de> for JsonShapeVisitor<'_> {
 }
 
 pub(super) fn validate_json_shape(payload: &[u8]) -> Result<()> {
+    validate_json_sequences(payload, MAX_JSON_COLLECTION_ITEMS)
+}
+
+pub(super) fn validate_json_sequences(payload: &[u8], sequence_limit: usize) -> Result<()> {
     if payload.len() > MAX_CONTROL_PAYLOAD_BYTES {
         return Err(LuminaError::Transport(
             "JSON payload exceeds configured limit".into(),
         ));
     }
-    let mut budget = JsonBudget::default();
+    let mut budget = JsonBudget {
+        depth: 0,
+        nodes: 0,
+        sequence_limit,
+    };
     let mut deserializer = serde_json::Deserializer::from_slice(payload);
     deserializer
         .deserialize_any(JsonShapeVisitor {

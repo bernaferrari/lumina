@@ -4169,6 +4169,7 @@ name = "lumina-vnc"
 version = "0.1.1"
 dependencies = [
  "aes 0.9.3",
+ "base64 0.23.1",
  "crypto-bigint",
  "des",
  "flate2",
@@ -4177,6 +4178,7 @@ dependencies = [
  "jpeg-decoder",
  "lumina-core",
  "md5",
+ "rcgen 0.14.10",
  "ring",
  "rustls",
  "ssh2",

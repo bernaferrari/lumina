@@ -99,7 +99,7 @@ That adds:
   - one address to type instead (Tailscale if you have it), with a Copy button
   - with `--ask-to-connect`, a device that asks: the name it gave (marked unverified),
     its address, a six-digit code to match on the device, and Decline, View only
-    or Full control (keyboard, mouse, clipboard and files). The cursor starts on Decline.
+    Full control (keyboard, mouse and clipboard), or Full control + files. The cursor starts on Decline.
   - Keys: `j`/`k` move, Enter acts, `t` toggles sharing, `p` makes a new code, `c`
     copies the address, `l` copies the pairing link, `n` toggles nearby, `r`
     refreshes, Esc closes.

@@ -225,6 +225,7 @@ mod tests {
                 "windows":[{
                     "address":"0xabc","title":"Terminal","app":"terminal",
                     "workspace_id":2,"focused":false,"floating":true,
+                    "minimized":true,"restore_workspace":2,
                     "x":-1920,"y":24,"width":1000,"height":800
                 }]
             }

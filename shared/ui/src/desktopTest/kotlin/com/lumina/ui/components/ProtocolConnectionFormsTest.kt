@@ -19,6 +19,7 @@ import com.lumina.ui.res.protocol_discard
 import com.lumina.ui.res.protocol_discard_title
 import com.lumina.ui.res.protocol_invalid_address
 import com.lumina.ui.res.protocol_options
+import com.lumina.ui.res.protocol_ssh_fingerprint
 import com.lumina.ui.res.protocol_ssh_username
 import com.lumina.ui.res.rdp_save
 import com.lumina.ui.res.rdp_sftp_title
@@ -242,6 +243,10 @@ class ProtocolConnectionFormsTest {
             scene.input(l10n(Res.string.field_port), "3390")
             scene.toggle(l10n(Res.string.rdp_sftp_title))
             scene.input(l10n(Res.string.protocol_ssh_username), "files")
+            val fingerprint = "SHA256:${"A".repeat(43)}"
+            scene.input(l10n(Res.string.protocol_ssh_fingerprint), "SHA256:short")
+            assertTrue(scene.button(l10n(Res.string.rdp_save)).config.contains(SemanticsProperties.Disabled))
+            scene.input(l10n(Res.string.protocol_ssh_fingerprint), fingerprint)
             scene.capture("rdp-advanced")
             scene.click(l10n(Res.string.rdp_save))
             val machine = assertNotNull(saved)
@@ -249,6 +254,7 @@ class ProtocolConnectionFormsTest {
             assertEquals(3390, machine.port)
             assertEquals("pc.local", tunnel.host, "Blank SSH host uses the advertised same-computer default")
             assertEquals("files", tunnel.username)
+            assertEquals(fingerprint, tunnel.hostKeyFingerprint)
             assertTrue(tunnel.sidecarOnly)
         } finally {
             scene.close()
@@ -259,7 +265,10 @@ class ProtocolConnectionFormsTest {
         val original = VncMachine(
             id = "existing", name = "Studio", host = "studio.local", port = 5901, authMode = VncAuthMode.MACOS_LOGIN,
             username = "alice", useTls = true, wakeMacAddress = "aa:bb:cc:dd:ee:ff",
-            sshTunnel = SshTunnelConfig("gateway.local", 2222, "files", "secret", "/key", "studio.local", 5901, true),
+            sshTunnel = SshTunnelConfig(
+                "gateway.local", 2222, "files", "secret", "/key", "studio.local", 5901, true,
+                hostKeyFingerprint = "SHA256:${"A".repeat(43)}",
+            ),
         )
         var saved: VncMachine? = null
         var dismissals = 0

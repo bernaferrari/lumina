@@ -50,6 +50,42 @@ async fn tunnel_echoes(viewer: &QuicConnection, target: SocketAddr) -> bool {
 }
 
 #[tokio::test]
+async fn tunnel_returns_the_response_after_viewer_finishes_writing() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let target = listener.local_addr().unwrap();
+    let endpoint = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut request = Vec::new();
+        socket.read_to_end(&mut request).await.unwrap();
+        assert_eq!(request, b"request");
+        socket.write_all(b"complete response").await.unwrap();
+        socket.shutdown().await.unwrap();
+    });
+    let (_server, host, viewer) = pair().await;
+    tokio::spawn(run_tunnel_acceptor(
+        host,
+        || true,
+        |_| true,
+        TunnelLimits::default(),
+    ));
+    let (mut send, mut recv) = viewer.open_bi_stream().await.unwrap();
+    send.write_all(&lumina_core::tunnel::encode_tunnel_header(
+        "127.0.0.1",
+        target.port(),
+    ))
+    .await
+    .unwrap();
+    send.write_all(b"request").await.unwrap();
+    send.finish().unwrap();
+    let reply = time::timeout(Duration::from_secs(2), recv.read_to_end(1024))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(reply, b"complete response");
+    endpoint.await.unwrap();
+}
+
+#[tokio::test]
 async fn every_tunnel_open_is_checked_against_the_live_grant() {
     let echo = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let target = echo.local_addr().unwrap();

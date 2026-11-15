@@ -46,6 +46,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.isActive
@@ -97,7 +98,7 @@ class RdpProtocolEngine(
 
     private var connectionEventsChannel = Channel<ConnectionEvent>(capacity = Channel.UNLIMITED)
 
-    private val _videoFrames = MutableSharedFlow<VideoFrame>(extraBufferCapacity = 2)
+    private val _videoFrames = MutableStateFlow<VideoFrame?>(null)
     private val _clipboard = MutableSharedFlow<ClipboardPayload>(extraBufferCapacity = 4)
     private val _metrics = MutableStateFlow(StreamMetrics())
     private val _displays = MutableStateFlow<List<RemoteDisplay>>(emptyList())
@@ -115,7 +116,7 @@ class RdpProtocolEngine(
         appForeground.value = foreground
     }
 
-    override fun observeVideoFrames(): Flow<VideoFrame> = _videoFrames.asSharedFlow()
+    override fun observeVideoFrames(): Flow<VideoFrame> = _videoFrames.filterNotNull()
 
     private val fileTransfers = FileTransferSnapshots("rdp")
 
@@ -175,12 +176,6 @@ class RdpProtocolEngine(
         nativeSessionOpen = true
         currentCoroutineContext().ensureActive()
         refreshDisplays()
-        session.sshTunnel?.let { tunnel ->
-            runCatching { openSftp(tunnel) }
-                .onFailure { println("WARN [RdpProtocolEngine] SFTP open failed: ${it.message}") }
-        }
-        // Connected only once the native session, displays, and SFTP transport
-        // are fully open, so the pump never observes a half-open session.
         currentCoroutineContext().ensureActive()
         isConnected = true
         if (recoveryOwner != null) connectionEventsChannel.trySend(ConnectionEvent.Reconnected)
@@ -201,6 +196,7 @@ class RdpProtocolEngine(
         // Observable/session state is cleared FIRST so racing pumps observe a
         // disconnected engine while the native teardown below runs.
         isConnected = false
+        _videoFrames.value = null
         pointerX = 0
         pointerY = 0
         buttonMask = 0
@@ -569,7 +565,7 @@ class RdpProtocolEngine(
     }
 
     private fun pollNativeFrame(): VideoFrame? {
-        PlatformRust.rdpRequestFrame()
+        val frame = PlatformRust.rdpPoll()
         PlatformRust.rdpRequestRemoteClipboard()
         PlatformRust.rdpPollClipboardText()?.let { text ->
             if (text.isNotBlank()) {
@@ -598,7 +594,7 @@ class RdpProtocolEngine(
                 }
             }
         }
-        return PlatformRust.rdpPoll()
+        return frame
     }
 
     private suspend fun pumpFrames() {
@@ -610,7 +606,7 @@ class RdpProtocolEngine(
                 val frame = if (backend == null) pollNativeFrame() else backend.poll()
                 if (frame != null) {
                     val timestampUs = Clock.System.now().toEpochMilliseconds() * 1_000
-                    _videoFrames.tryEmit(frame.copy(timestampUs = timestampUs))
+                    _videoFrames.value = frame.copy(timestampUs = timestampUs)
                     frames++
                     val now = Clock.System.now().toEpochMilliseconds()
                     if (now - windowStart >= 1_000) {
@@ -623,7 +619,7 @@ class RdpProtocolEngine(
                         windowStart = now
                     }
                 }
-                delay(16)
+                if (backend != null) delay(16) else kotlinx.coroutines.yield()
             }
         } catch (_: CancellationException) {
             // expected on disconnect
@@ -691,7 +687,8 @@ private fun SshTunnelConfig.toRust() = com.lumina.engine.platform.VncSshConfig(
     port = port,
     username = username,
     password = password,
-    privateKeyPath = privateKeyPath,
+    privateKeyPath = com.lumina.domain.security.ImportedSshKeys.resolve(privateKeyPath),
+    hostKeyFingerprint = hostKeyFingerprint,
     remoteHost = remoteHost,
     remotePort = remotePort,
 )

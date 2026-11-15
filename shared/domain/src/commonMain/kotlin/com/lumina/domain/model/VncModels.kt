@@ -32,6 +32,7 @@ data class SshTunnelConfig(
      * When false, VNC is tunneled through SSH (Screens-style jump host).
      */
     val sidecarOnly: Boolean = false,
+    val hostKeyFingerprint: String? = null,
 )
 
 /** Saved VNC machine (Screens-style connection card). */
@@ -46,6 +47,7 @@ data class VncMachine(
     val useTls: Boolean = false,
     val sshTunnel: SshTunnelConfig? = null,
     val wakeMacAddress: String? = null,
+    val vncTlsFingerprint: String? = null,
 ) {
     fun toConnectionProfile(): ConnectionProfile = ConnectionProfile(
         id = id,
@@ -57,6 +59,7 @@ data class VncMachine(
         vncUsername = username,
         sshTunnel = sshTunnel,
         useTls = useTls,
+        vncTlsFingerprint = vncTlsFingerprint,
         wakeMacAddress = wakeMacAddress,
     )
 

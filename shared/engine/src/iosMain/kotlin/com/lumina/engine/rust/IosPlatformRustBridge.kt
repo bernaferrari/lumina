@@ -60,7 +60,8 @@ internal object IosPlatformRustBridge {
             bridge.vncConnectWithConfigWithEndpoint(
                 options.endpoint, options.password, options.username, options.authMode,
                 options.sshTunnel?.host, options.sshTunnel?.port?.toUInt() ?: 0u, options.sshTunnel?.username,
-                options.sshTunnel?.password, options.sshTunnel?.privateKeyPath, options.sshTunnel?.remoteHost,
+                options.sshTunnel?.password, options.sshTunnel?.privateKeyPath,
+                options.sshTunnel?.hostKeyFingerprint, options.sshTunnel?.remoteHost,
                 options.sshTunnel?.remotePort?.toUInt() ?: 0u, options.useTls, options.pinnedFingerprint, errorPtr,
             )
         }
@@ -165,6 +166,7 @@ internal object IosPlatformRustBridge {
                 username = config.username,
                 password = config.password,
                 privateKeyPath = config.privateKeyPath,
+                hostKeyFingerprint = config.hostKeyFingerprint,
                 remoteHost = config.remoteHost,
                 remotePort = config.remotePort.toUInt().takeIf { config.remotePort > 0 } ?: 0u,
                 errorPtr,
@@ -348,6 +350,7 @@ internal object IosPlatformRustBridge {
                 username = config.username,
                 password = config.password,
                 privateKeyPath = config.privateKeyPath,
+                hostKeyFingerprint = config.hostKeyFingerprint,
                 remoteHost = config.remoteHost,
                 remotePort = config.remotePort.toUInt(),
                 error = errorPtr,

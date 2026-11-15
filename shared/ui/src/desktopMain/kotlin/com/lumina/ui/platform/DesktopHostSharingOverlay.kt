@@ -35,12 +35,14 @@ fun DesktopHostSharingOverlay() {
     val l10nCouldnTChangeNearby = stringResource(Res.string.platform_couldn_t_change_nearby_visibility)
     val l10nLuminaIdCode = stringResource(Res.string.pio_lumina_id_code)
     val l10nLuminaIdPasswordCode = stringResource(Res.string.common_lumina_id_npassword)
+    val visible by DesktopHostSharingUi.showOnboarding.collectAsState()
+    if (!visible) return
     val configRepository: ConfigRepository = koinInject()
     val homeViewModel: HomeViewModel = koinInject()
+    androidx.compose.runtime.DisposableEffect(homeViewModel) { onDispose { homeViewModel.close() } }
     val tailscaleProbe: TailscaleProbe = koinInject()
     val homeState by homeViewModel.container.stateFlow.collectAsState()
     val appConfig by configRepository.collectConfigAsState()
-    val visible by DesktopHostSharingUi.showOnboarding.collectAsState()
     val sharingPort by DesktopHostLauncher.current.port.collectAsState()
     val running by DesktopHostLauncher.current.isRunning.collectAsState()
     val nearbyReady by DesktopHostLauncher.current.nearbyReady.collectAsState()
@@ -49,7 +51,6 @@ fun DesktopHostSharingOverlay() {
     val fingerprint by DesktopHostLauncher.current.fingerprint.collectAsState()
     val scope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
-    if (!visible) return
 
     var showPairing by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }

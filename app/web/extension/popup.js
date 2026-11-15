@@ -1,4 +1,4 @@
-import { buildConnectUrl } from "./connection.js";
+import { buildConnectUrl, rememberableHost, rememberableViewerUrl } from "./connection.js";
 const hostInput = document.getElementById("host");
 const viewerInput = document.getElementById("viewer-url");
 const form = document.getElementById("connect-form");
@@ -9,9 +9,12 @@ const button = document.getElementById("connect");
 async function loadSettings() {
   try {
     const stored = await chrome.storage.sync.get({ viewerUrl: "", host: "" });
-    hostInput.value = stored.host;
-    viewerInput.value = stored.viewerUrl;
-    settings.open = !stored.viewerUrl;
+    hostInput.value = rememberableHost(stored.host);
+    viewerInput.value = rememberableViewerUrl(stored.viewerUrl);
+    if (hostInput.value !== stored.host || viewerInput.value !== stored.viewerUrl) {
+      await chrome.storage.sync.set({ host: hostInput.value, viewerUrl: viewerInput.value });
+    }
+    settings.open = !viewerInput.value;
   } catch {
     settings.open = true;
     status.textContent = "Couldn’t load saved settings. Enter your viewer URL to continue.";
@@ -32,7 +35,7 @@ form.addEventListener("submit", async (event) => {
   button.disabled = true;
   button.textContent = "Opening…";
   try {
-    await chrome.storage.sync.set({ host: hostInput.value.trim().startsWith("lumina://") ? "" : hostInput.value.trim(), viewerUrl: viewerInput.value.trim() });
+    await chrome.storage.sync.set({ host: rememberableHost(hostInput.value), viewerUrl: rememberableViewerUrl(viewerInput.value) });
     await chrome.tabs.create({ url: target });
     window.close();
   } catch {

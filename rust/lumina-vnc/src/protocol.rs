@@ -19,6 +19,7 @@ pub struct SshTunnelOptions {
     pub username: String,
     pub password: Option<String>,
     pub private_key_path: Option<String>,
+    pub host_key_fingerprint: Option<String>,
     pub remote_host: Option<String>,
     pub remote_port: Option<u16>,
 }
@@ -43,7 +44,7 @@ pub struct VncEndpoint {
     pub password: Option<String>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PixelFormat {
     pub bits_per_pixel: u8,
     pub depth: u8,

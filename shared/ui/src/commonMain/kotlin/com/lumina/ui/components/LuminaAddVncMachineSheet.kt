@@ -14,6 +14,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.lumina.connectivity.vnc.newVncMachineId
+import com.lumina.connectivity.util.parseProtocolComputerAddress
 import com.lumina.domain.model.SshTunnelConfig
 import com.lumina.domain.model.VncAuthMode
 import com.lumina.domain.model.VncMachine
@@ -37,6 +38,9 @@ import com.lumina.ui.res.protocol_ssh_port
 import com.lumina.ui.res.protocol_ssh_username
 import com.lumina.ui.res.protocol_tls
 import com.lumina.ui.res.protocol_tls_hint
+import com.lumina.ui.res.protocol_tls_fingerprint
+import com.lumina.ui.res.protocol_tls_fingerprint_hint
+import com.lumina.ui.res.protocol_ssh_destination
 import com.lumina.ui.res.protocol_username_optional
 import com.lumina.ui.res.protocol_vnc_add
 import com.lumina.ui.res.protocol_vnc_description
@@ -65,6 +69,21 @@ fun LuminaAddVncMachineSheet(
     var username by rememberSaveable(existing?.id, visible) { mutableStateOf(existing?.username.orEmpty()) }
     var useTls by rememberSaveable(existing?.id, visible) { mutableStateOf(existing?.useTls ?: false) }
 
+    var tlsFingerprint by rememberSaveable(existing?.id, visible) { mutableStateOf(existing?.vncTlsFingerprint.orEmpty()) }
+    val savedDestination = existing?.sshTunnel?.let { tunnel ->
+        when {
+            tunnel.remotePort != existing.port ->
+                "${if (':' in tunnel.remoteHost) "[${tunnel.remoteHost.removeSurrounding("[", "]")}]" else tunnel.remoteHost}:${tunnel.remotePort}"
+            tunnel.remoteHost != "127.0.0.1" -> tunnel.remoteHost
+            else -> ""
+        }
+    }.orEmpty()
+    var sshDestination by rememberSaveable(existing?.id, visible) { mutableStateOf(savedDestination) }
+    val destinationText = sshDestination.ifBlank { "127.0.0.1" }
+    val validDestination = parseProtocolComputerAddress(destinationText, "vnc", 5900) != null
+    val normalizedFingerprint = tlsFingerprint.trim().replace(":", "").lowercase()
+    val badFingerprint = normalizedFingerprint.isNotEmpty() && !vncTlsFingerprintFormat.matches(normalizedFingerprint)
+
     ProtocolMachineSheet(
         existing = existing?.let {
             ProtocolMachineSnapshot(it.id, it.name, it.host, it.port, it.wakeMacAddress.orEmpty(), it.sshTunnel)
@@ -91,7 +110,9 @@ fun LuminaAddVncMachineSheet(
             filesOnlyTitle = filesLabel,
             filesOnlyHint = stringResource(Res.string.protocol_files_only_hint),
             canSave = { draft ->
-                MachineEditorValidation.canSaveVnc(
+                (!useTls || !badFingerprint) &&
+                    (!draft.sshEnabled || draft.sshSidecarOnly || validDestination) &&
+                    MachineEditorValidation.canSaveVnc(
                     host = draft.host,
                     portText = draft.portText,
                     sshEnabled = draft.sshEnabled,
@@ -136,11 +157,35 @@ fun LuminaAddVncMachineSheet(
                 checked = useTls,
                 onCheckedChange = { useTls = it },
             )
+            if (useTls) {
+                ConnectionFormField(
+                    value = tlsFingerprint,
+                    onValueChange = { tlsFingerprint = it },
+                    label = stringResource(Res.string.protocol_tls_fingerprint),
+                    singleLine = true,
+                    isError = badFingerprint,
+                    supportingText = { FormFieldHint(stringResource(Res.string.protocol_tls_fingerprint_hint)) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        sshFields = {
+            ConnectionFormField(
+                value = sshDestination,
+                onValueChange = { sshDestination = it },
+                label = stringResource(Res.string.protocol_ssh_destination),
+                placeholder = { Text("127.0.0.1") },
+                isError = !validDestination,
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
         },
         isProtocolDirty = {
             authMode != (existing?.authMode ?: VncAuthMode.AUTO) ||
                 username != existing?.username.orEmpty() ||
-                useTls != (existing?.useTls ?: false)
+                useTls != (existing?.useTls ?: false) ||
+                tlsFingerprint != existing?.vncTlsFingerprint.orEmpty() ||
+                sshDestination != savedDestination
         },
         onDismiss = onDismiss,
         onBack = onBack,
@@ -148,14 +193,17 @@ fun LuminaAddVncMachineSheet(
             val normalized = checkNotNull(draft.address)
             val sshTunnel =
                 if (draft.sshEnabled) {
+                    val destination = if (draft.sshSidecarOnly) normalized
+                    else checkNotNull(parseProtocolComputerAddress(destinationText, "vnc", normalized.port))
                     SshTunnelConfig(
                         host = draft.sshHost.trim(),
                         port = checkNotNull(draft.sshPort),
                         username = draft.sshUsername.trim(),
                         password = draft.sshPassword.takeIf { it.isNotBlank() },
                         privateKeyPath = draft.sshKeyPath.takeIf { it.isNotBlank() },
-                        remoteHost = if (draft.sshSidecarOnly) normalized.host else "127.0.0.1",
-                        remotePort = normalized.port,
+                        hostKeyFingerprint = draft.sshHostKeyFingerprint.takeIf { it.isNotEmpty() },
+                        remoteHost = destination.host,
+                        remotePort = destination.port,
                         sidecarOnly = draft.sshSidecarOnly,
                     )
                 } else {
@@ -170,6 +218,7 @@ fun LuminaAddVncMachineSheet(
                     authMode = authMode,
                     username = username.takeIf { it.isNotBlank() },
                     useTls = useTls,
+                    vncTlsFingerprint = normalizedFingerprint.takeIf { useTls && it.isNotEmpty() },
                     sshTunnel = sshTunnel,
                     wakeMacAddress = draft.wakeMacAddress.takeIf { it.isNotBlank() },
                 ),
@@ -177,3 +226,5 @@ fun LuminaAddVncMachineSheet(
         },
     )
 }
+
+private val vncTlsFingerprintFormat = Regex("[0-9a-f]{64}")

@@ -353,8 +353,8 @@ function appLifecycle(f, mic) {
   const context = vm.createContext({
     state: f.state, sessionUi: f.ui, sessionFiles: f.files, connectionAttempt: 0, attempt: 0,
     resetAudioState: () => mic?.audio.resetAudioState(),
-    releaseHeldInput() {},
-    sessionDisplays: { selectedDisplayIndex: 0 }, sessionCollab: { collabEnabled: false },
+    releaseHeldInput() {}, resetTrackpadPosition() {}, relayConnectAbort: null, cursorFrameSize: "",
+    sessionDisplays: { resetDisplays() {} }, sessionCollab: { collabEnabled: false },
     renderCollabCursors() {}, renderDisplayPicker() {}, updateDisplayButton() {},
     latestVideoSlot: { clear() {} }, decoder: { close() {} }, stream: { dispose() {} },
     remoteAudio: { stop() {} }, remoteClipboard: { clear() {} },

@@ -215,8 +215,15 @@ export class WebHost {
    * @throws {ConnectionError} If the base URL is invalid, the request fails, or the response is non-OK.
    * @throws {AuthenticationError} If the relay rejects the registration (HTTP 401/403).
    */
-  async registerDevice() {
+  async registerDevice({ ssoToken = null, enrollmentToken = null } = {}) {
     const base = this.assertValidRelayBaseUrl();
+    if (enrollmentToken || ssoToken) {
+      const relay = new URL(base);
+      const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(relay.hostname);
+      if (relay.username || relay.password || (relay.protocol !== "https:" && !loopback)) {
+        throw new AuthenticationError("Use an HTTPS relay to enroll this browser.");
+      }
+    }
     const generation = ++this.registrationGeneration;
     if (this.registrationDeadline) clearTimeout(this.registrationDeadline);
     this.registrationAbort?.abort();
@@ -238,9 +245,14 @@ export class WebHost {
       try {
         response = await fetch(url, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            ...(enrollmentToken ? { Authorization: `Bearer ${enrollmentToken}` } : {}),
+          },
           signal: controller.signal,
+          redirect: "error",
           body: JSON.stringify({
+            ...(ssoToken && !enrollmentToken ? { oidcToken: ssoToken } : {}),
             name,
             platform: "web",
             capabilities: ["screen-share"],
@@ -252,7 +264,12 @@ export class WebHost {
       }
       if (generation !== this.registrationGeneration) throw new Error("Screen sharing stopped or registration replaced");
       if (response.status === 401 || response.status === 403) {
-        throw new AuthenticationError(`Registration denied (${response.status})`, { status: response.status });
+        const refusal = await response.json().catch(() => ({}));
+        const error = new AuthenticationError(refusal.code === "enrollment_required"
+          ? "Sign in with SSO or enter an enrollment token supplied by the relay administrator."
+          : (refusal.error || `Registration denied (${response.status})`), { status: response.status });
+        error.code = refusal.code;
+        throw error;
       }
       if (!response.ok) {
         throw new ConnectionError(`Device registration failed (${response.status})`, { url, status: response.status });

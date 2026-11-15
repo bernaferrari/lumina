@@ -54,8 +54,23 @@ test("stale or invalid monitor indices are never sent", t => {
 test("accepted monitor selection updates the controls and closes the dialog", t => {
   const f = fixture(t);
   f.els.displayList.children[1].children[0].handlers.click();
+  assert.equal(f.controller.selectedDisplayIndex, 0);
+  assert.equal(f.els.btnDisplay.textContent, "Display · Laptop");
+  const request = JSON.parse(new TextDecoder().decode(f.sent[0].slice(9)));
+  f.controller.applyDisplaySelection({ ...request, request_id: 42, accepted: true });
+  assert.equal(f.controller.selectedDisplayIndex, 0);
+  f.controller.applyDisplaySelection({ ...request, accepted: true });
   assert.equal(f.controller.selectedDisplayIndex, 1);
   assert.equal(f.els.btnDisplay.textContent, "Display · Monitor");
   assert.equal(f.closed, true);
   assert.equal(f.sent.length, 1);
+});
+
+test("host rejection leaves the last confirmed monitor selected", t => {
+  const f = fixture(t);
+  f.controller.selectDisplay(1);
+  const request = JSON.parse(new TextDecoder().decode(f.sent[0].slice(9)));
+  f.controller.applyDisplaySelection({ ...request, accepted: false });
+  assert.equal(f.controller.selectedDisplayIndex, 0);
+  assert.equal(f.statuses.at(-1)[1], "error");
 });

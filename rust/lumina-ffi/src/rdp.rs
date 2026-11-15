@@ -135,7 +135,7 @@ pub fn rdp_request_frame() -> Result<(), LuminaFfiError> {
     with_rdp_mut(|state| {
         state
             .client
-            .poll_updates()
+            .refresh_updates()
             .map_err(|_| LuminaFfiError::Transport)?;
         state.width = state.client.width();
         state.height = state.client.height();

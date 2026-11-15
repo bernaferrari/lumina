@@ -367,18 +367,34 @@ Decision: on Omarchy/Hyprland, remote keyboard and mouse use a user-writable
 ## SSH server verification
 
 Lumina verifies the server's SSH host key before sending credentials for a
-tunnel or opening SFTP. The viewer reads `~/.ssh/known_hosts` by default.
-Set `LUMINA_SSH_KNOWN_HOSTS` in the viewer's environment to use a different
-OpenSSH-format file.
-Use a file with direct host-key entries. Files containing OpenSSH markers such
-as `@cert-authority` or `@revoked` are rejected.
+tunnel or opening SFTP. On Android, iOS, and desktop, edit the saved computer
+and paste the server's `SHA256:…` fingerprint into **SSH host key fingerprint**.
+Get it from the server administrator or another trusted source. An
+administrator can run `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the
+server to obtain the fingerprint for its Ed25519 host key. Lumina shows the
+fingerprint it sees when verification fails, so you can compare the two.
+If the server rotates its key, verify the replacement before editing the pin.
 
-Get the server's host key or its fingerprint from an administrator or another
-trusted source. Add the verified key under the hostname or IP address used in
-the connection profile. For ports other than 22, use `[host]:port`. Lumina
-rejects connections when the file is unreadable or has no matching key.
-Provision this file before using an existing SSH profile with this version.
-The Android and iOS apps have no in-app way to import SSH host keys.
+Desktop can also verify direct OpenSSH entries in `~/.ssh/known_hosts` when
+the profile has no pin. Set `LUMINA_SSH_KNOWN_HOSTS` to select a different
+file. For ports other than 22, use `[host]:port` in the file. Lumina skips
+certificate-authority entries and refuses keys listed as revoked in the
+selected file, including keys that match a profile pin.
+
+Android and iOS can import OpenSSH or PEM private keys from the computer editor.
+Lumina stores the imported copy in app-private storage excluded from backups.
+For a passphrase-protected key, enter its passphrase in the SSH password field.
+Removing or replacing the key in the saved profile removes the imported copy
+once no profile refers to it.
+
+## VNC TLS server verification
+
+When **Require TLS** is enabled, Lumina uses a certificate-backed VeNCrypt
+subtype. Save a SHA-256 fingerprint from the server administrator in the VNC
+profile. Lumina checks the certificate before sending the VNC sign-in response.
+On a first connection without a fingerprint, the error shows the fingerprint
+to compare with the one obtained independently. Verify certificate changes
+before updating a saved fingerprint.
 
 ## Credential storage
 

@@ -321,8 +321,17 @@ pub(crate) fn process_video_packet(
             data: Vec::new(),
             stride: frame.stride,
         };
-        if !crate::ENGINE.lock().publish_frame(&state.session, frame) {
-            return None;
+        let data_len = frame.data.len();
+        let previous = crate::ENGINE
+            .lock()
+            .with_session_mut(&state.session, |owner| {
+                owner.last_frame.replace(Arc::new(frame))
+            })?;
+        if let Some(previous) = previous
+            && let Ok(previous) = Arc::try_unwrap(previous)
+            && previous.data.len() == data_len
+        {
+            decoder.recycle_rgba(previous.data);
         }
         metadata
     } else {

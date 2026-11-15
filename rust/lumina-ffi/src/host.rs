@@ -633,18 +633,24 @@ async fn run_host_control_loop_inner(
                         );
                     }
             }
-            MSG_SELECT_DISPLAY => match message.parse_select_display_index() {
-                Ok(index) => {
+            MSG_SELECT_DISPLAY => match message.parse_select_display() {
+                Ok(request) => {
+                    let index = request.index;
+                    let mut accepted = false;
                     if display_selection_is_valid(index, displays.len()) {
                         let state = HOST.lock();
                         if state.owns_grant(grant) && state.session_generation.load(Ordering::SeqCst) == session_generation {
                             state.selected_display.store(index, Ordering::SeqCst);
+                            accepted = true;
                         }
                     } else {
                         tracing::warn!(
                             "rejecting out-of-range display selection {index} (have {})",
                             displays.len()
                         );
+                    }
+                    if let Some(reply) = ControlMessage::display_selection(&request, accepted) {
+                        stream.send_message(&reply).await?;
                     }
                 }
                 Err(error) => {

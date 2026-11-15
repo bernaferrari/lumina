@@ -876,6 +876,74 @@ pub(super) fn dispatch_desktop_mode(
     Err("Omarchy desktop controls require Linux".into())
 }
 #[cfg(target_os = "linux")]
+fn omarchy_titlebars_loaded() -> bool {
+    ipc_json("plugin list")
+        .ok()
+        .and_then(|value| value.as_array().cloned())
+        .is_some_and(|plugins| {
+            plugins
+                .iter()
+                .any(|plugin| plugin.get("name").and_then(Value::as_str) == Some("hyprbars"))
+        })
+}
+
+#[cfg(target_os = "linux")]
+fn workspace_mode_observed(id: i32, mode: &str) -> bool {
+    let Ok(clients) = ipc_json("clients") else {
+        return false;
+    };
+    let Some(clients) = clients.as_array() else {
+        return false;
+    };
+    let windows_match = clients
+        .iter()
+        .filter(|window| {
+            window
+                .get("workspace")
+                .and_then(|workspace| workspace.get("id"))
+                .and_then(as_i32)
+                == Some(id)
+                && window.get("mapped").and_then(Value::as_bool) != Some(false)
+                && window
+                    .get("fullscreen")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0)
+                    == 0
+        })
+        .all(|window| {
+            let tagged = window
+                .get("tags")
+                .and_then(Value::as_array)
+                .is_some_and(|tags| {
+                    tags.iter().any(|tag| {
+                        matches!(
+                            tag.as_str(),
+                            Some("omarchy-floating-workspace" | "omarchy-floating-workspace*")
+                        )
+                    })
+                });
+            if mode == "floating" {
+                tagged && window.get("floating").and_then(Value::as_bool) == Some(true)
+            } else {
+                !tagged
+            }
+        });
+    if mode == "floating" {
+        // Empty workspaces have no windows to inspect. Configuration and the
+        // titlebar plugin are still checked by the caller.
+        return windows_match;
+    }
+    windows_match
+        && ipc_json("workspaces").ok().and_then(|value| {
+            value
+                .as_array()?
+                .iter()
+                .find(|workspace| workspace.get("id").and_then(as_i32) == Some(id))
+                .map(|workspace| workspace.get("tiledLayout").and_then(Value::as_str) == Some(mode))
+        }) == Some(true)
+}
+
+#[cfg(target_os = "linux")]
 pub(super) fn dispatch_desktop_mode(
     kind: CompanionActionKind,
     raw: Option<&str>,
@@ -887,28 +955,41 @@ pub(super) fn dispatch_desktop_mode(
         if current.get("id").and_then(as_i32) != Some(id) {
             return Err("layout workspace is no longer focused".into());
         }
-        if companion_workspaces::layout(id, &current).as_deref() == Some(mode) {
-            return snapshot();
-        }
-        // Target the stable ID atomically in the compositor. The upstream toggle
-        // helper targets whichever workspace is focused when its process runs.
+        // Target the stable workspace ID even if focus changes during the request.
         let expression = format!(r#"o.workspace_mode({{ workspace = "{id}", mode = "{mode}" }})"#);
         run_desktop_helper("hyprctl", &["eval", &expression])?;
-        companion_workspaces::save_layout(id, mode)?;
-        run_desktop_helper("omarchy-shell", &["-q", "omarchy.workspaces", "refresh"])?;
-        run_desktop_helper("omarchy-shell", &["-q", "omarchy.dock", "refresh"])?;
-        let titlebars_loaded = ipc_json("plugin list")
-            .ok()
-            .and_then(|v| v.as_array().cloned())
-            .is_some_and(|plugins| {
-                plugins
-                    .iter()
-                    .any(|p| p.get("name").and_then(Value::as_str) == Some("hyprbars"))
-            });
-        if mode == "floating" && !titlebars_loaded {
-            // The plugin is loaded by config evaluation. The saved targeted mode
-            // is present before reload, including the first floating workspace.
-            run_desktop_helper("omarchy-restart-hyprctl", &[])?;
+
+        let mut issues = Vec::new();
+        if companion_workspaces::save_layout(id, mode).is_err() {
+            issues.push("the workspace mode could not be saved");
+        }
+        if mode == "floating" && !omarchy_titlebars_loaded() {
+            if run_desktop_helper("hyprctl", &["reload"]).is_err() {
+                issues.push("Hyprland could not reload its configuration");
+            }
+            let deadline = Instant::now() + Duration::from_millis(750);
+            while !omarchy_titlebars_loaded() {
+                if Instant::now() >= deadline {
+                    issues.push("floating title bars did not load");
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+        if run_desktop_helper("omarchy-shell", &["-q", "omarchy.workspaces", "refresh"]).is_err() {
+            issues.push("the workspace indicator did not refresh");
+        }
+        if run_desktop_helper("omarchy-shell", &["-q", "omarchy.dock", "refresh"]).is_err() {
+            issues.push("the dock did not refresh");
+        }
+        if !workspace_mode_observed(id, mode) {
+            issues.push("Hyprland did not confirm the requested layout");
+        }
+        if !issues.is_empty() {
+            return Err(format!(
+                "Workspace layout request finished with issues: {}",
+                issues.join(", ")
+            ));
         }
         return snapshot();
     }

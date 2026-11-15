@@ -173,7 +173,7 @@ export async function createSupportCode(baseUrl, deviceId, token) {
  * @throws {AuthenticationError} If the code is invalid or expired (HTTP 401/403/410).
  * @throws {ConnectionError} If the request fails transport or returns another non-OK status.
  */
-export async function connectSupportCode(baseUrl, code) {
+export async function connectSupportCode(baseUrl, code, { signal } = {}) {
   const origin = (baseUrl || relayBaseUrl()).replace(/\/+$/, "");
   const clean = (code || "").trim();
   if (!isSupportCode(clean)) {
@@ -184,6 +184,8 @@ export async function connectSupportCode(baseUrl, code) {
   try {
     response = await fetch(url, {
       method: "POST",
+      signal,
+      redirect: "error",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ code: clean }),
     });

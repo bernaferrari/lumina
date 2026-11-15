@@ -336,7 +336,9 @@ async fn dispatch_host_control(
                 crate::host::host_forward_granted_transport_input(json, grant, transport.clone());
             }
         }
-        MSG_SELECT_DISPLAY => return select_host_display(message, transport, grant),
+        MSG_SELECT_DISPLAY => {
+            return select_host_display(message, connection, transport, grant).await;
+        }
         MSG_STREAM_CONFIG => {
             if let Ok(config) = message.parse_stream_config()
                 && crate::host::host_apply_granted_stream_config(grant, &config).is_err()
@@ -381,13 +383,15 @@ async fn send_host_display_list(
     std::ops::ControlFlow::Continue(())
 }
 
-fn select_host_display(
+async fn select_host_display(
     message: &ControlMessage,
+    connection: &WebRtcConnection,
     transport: &TransportLease,
     grant: &crate::host::HostGrantSnapshot,
 ) -> std::ops::ControlFlow<()> {
-    match message.parse_select_display_index() {
-        Ok(index) => {
+    match message.parse_select_display() {
+        Ok(request) => {
+            let index = request.index;
             // Same shared app-host capture state as the QUIC host
             // path: the app-side capture loop polls
             // host_selected_display() and retargets its screen.
@@ -399,7 +403,8 @@ fn select_host_display(
                 .state_for_transport(transport)
                 .map(|state| state.displays.len())
                 .unwrap_or(0);
-            if crate::host::display_selection_is_valid(index, display_count) {
+            let accepted = crate::host::display_selection_is_valid(index, display_count);
+            if accepted {
                 if crate::host::host_apply_granted_selected_display(grant, index).is_err() {
                     return std::ops::ControlFlow::Break(());
                 }
@@ -407,6 +412,11 @@ fn select_host_display(
                 tracing::warn!(
                     "rejecting out-of-range display selection {index} (have {display_count})"
                 );
+            }
+            if let Some(reply) = ControlMessage::display_selection(&request, accepted)
+                && connection.send_control(&reply.encode()).await.is_err()
+            {
+                return std::ops::ControlFlow::Break(());
             }
         }
         Err(_) => tracing::warn!("invalid display selection on webrtc host"),

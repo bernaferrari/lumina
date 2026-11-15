@@ -34,6 +34,7 @@ pub struct RdpClipboardState {
     pub remote_image_png: Option<Vec<u8>>,
     pub pending_submit: Option<OwnedFormatDataResponse>,
     pub pending_paste_format: Option<ClipboardFormatId>,
+    pub remote_formats_changed: bool,
     pub remote_text_format: Option<ClipboardFormatId>,
     pub remote_image_format: Option<ClipboardFormatId>,
 }
@@ -85,6 +86,7 @@ impl CliprdrBackend for LuminaCliprdrBackend {
 
     fn on_remote_copy(&mut self, available_formats: &[ClipboardFormat]) {
         if let Ok(mut guard) = self.state.lock() {
+            guard.remote_formats_changed = true;
             guard.remote_text_format = available_formats
                 .iter()
                 .find(|fmt| fmt.id.0 == CF_UNICODETEXT)

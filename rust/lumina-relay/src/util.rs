@@ -731,10 +731,14 @@ pub fn hydrate_open_sessions(state: &AppState) -> StoreResult<usize> {
             .insert(row.session_id.clone(), row.token.clone());
         e.session_transports
             .insert(row.session_id.clone(), row.transport.clone());
-        // Prefer started_at so eviction still eventually prunes ancient rows
-        // if neither side heartbeats after restart.
-        e.session_activity
-            .insert(row.session_id, row.started_at.max(0.0).min(now));
+        let activity = if row.signaled {
+            e.signaled_sessions.insert(row.session_id.clone());
+            // Give surviving viewers one normal liveness window to reconnect to signaling.
+            now
+        } else {
+            row.started_at.max(0.0).min(now)
+        };
+        e.session_activity.insert(row.session_id, activity);
         n += 1;
     }
     Ok(n)
@@ -1011,6 +1015,34 @@ mod tests {
     // mutate them so parallel `cargo test` threads don't race set/remove
     // against each other's reads (mirrors file_transfer.rs TEST_GUARD).
     static TEST_GUARD: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+
+    #[test]
+    fn restart_keeps_signaled_sessions_and_expires_abandoned_sessions() {
+        let state = crate::routes::test_state();
+        let started_at = now_epoch() - ONLINE_TIMEOUT_SEC - SESSION_UNSIGNALED_EVICTION_SEC - 1.0;
+        for id in ["active", "abandoned"] {
+            state
+                .store
+                .insert_session(id, "host", id, "WEBRTC", started_at)
+                .unwrap();
+        }
+        state.store.mark_session_signaled("active").unwrap();
+
+        assert_eq!(hydrate_open_sessions(&state).unwrap(), 2);
+        evict_state(&state);
+        let remaining = state.store.list_open_sessions().unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].session_id, "active");
+        assert_eq!(
+            state
+                .ephemeral
+                .read()
+                .session_tokens
+                .get("active")
+                .map(String::as_str),
+            Some("active")
+        );
+    }
 
     #[test]
     fn turn_rest_credentials_are_time_limited_and_hmac() {

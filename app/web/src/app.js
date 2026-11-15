@@ -192,6 +192,10 @@ const els = {
   shareStatus: $("share-status"),
   shareDone: $("share-done"),
   btnScreenShare: $("btn-screen-share"),
+  hostEnrollment: $("host-enrollment"),
+  hostEnrollmentDestination: $("host-enrollment-destination"),
+  hostEnrollmentToken: $("host-enrollment-token"),
+  btnHostEnroll: $("btn-host-enroll"),
   hostCard: $("host-card"),
   hostDeviceId: $("host-device-id"),
   hostStatus: $("host-status"),
@@ -279,6 +283,7 @@ sessionAudio = createSessionAudio({
   getState: () => state,
 });
 
+let cursorFrameSize = "";
 async function ingestVideoPacket(packet, isCurrent = () => true) {
   const attempt = connectionAttempt;
   const current = () => attempt === connectionAttempt && isCurrent();
@@ -288,12 +293,34 @@ async function ingestVideoPacket(packet, isCurrent = () => true) {
     if (!decoded || !current()) return;
     if (await decoder.decode(decoded) && current()) {
       showOverlay("", false);
-      renderCollabCursors();
+      const size = `${decoded.width}x${decoded.height}`;
+      if (size !== cursorFrameSize) {
+        cursorFrameSize = size;
+        renderCollabCursors();
+      }
     }
   });
 }
 
 let deferredInstallPrompt = null;
+let relayConnectAbort = null;
+let resetTrackpadPosition = () => {};
+
+async function fetchRelaySession(request) {
+  const controller = new AbortController();
+  relayConnectAbort?.abort();
+  relayConnectAbort = controller;
+  const deadline = setTimeout(() => controller.abort(new Error("The relay did not respond. Try again.")), 10_000);
+  try {
+    return await request(controller.signal);
+  } catch (error) {
+    if (controller.signal.aborted) throw controller.signal.reason;
+    throw error;
+  } finally {
+    clearTimeout(deadline);
+    if (relayConnectAbort === controller) relayConnectAbort = null;
+  }
+}
 
 function resolveWsUrl() {
   const advancedOpen = els.advanced.open;
@@ -342,13 +369,10 @@ function showOverlay(message, visible = true, { showReconnect = false } = {}) {
 
 function resetSessionUi() {
   remoteClipboard.clear();
-  sessionUi.displays = [];
   sessionUi.collabCursors.clear();
   sessionFiles.clearFileTransfers();
-  sessionDisplays.selectedDisplayIndex = 0;
+  sessionDisplays.resetDisplays();
   renderCollabCursors();
-  renderDisplayPicker();
-  updateDisplayButton();
 }
 
 function setPathChip(label) {
@@ -385,6 +409,9 @@ function handleSessionEvent(event) {
       }
       break;
     }
+    case "display_selection":
+      sessionDisplays.applyDisplaySelection(event);
+      break;
     case "collab_cursor":
       applyCollabCursorEvent(event);
       break;
@@ -426,6 +453,7 @@ function handleJsonMessage(data, isCurrent = () => true) {
         return;
       }
       state.connected = true;
+      if (state.transport === "gateway" && state.lastHostLabel) rememberHost(state.lastHostLabel);
       stopAutoReconnect();
       enableAudioSupport();
       applyGatewayE2eeEvent(data, state, {
@@ -446,6 +474,7 @@ function handleJsonMessage(data, isCurrent = () => true) {
       break;
     case "clipboard":
     case "audio_pcm":
+    case "display_selection":
       handleSessionEvent(data);
       break;
     case "displays": {
@@ -544,6 +573,10 @@ async function connectRelaySession(session, pairing = state.lastEndpointPairing,
       if (viewer !== state.webrtc || viewer.closed || attempt !== connectionAttempt) return;
       handleSessionEvent({ type: "displays", displays });
     },
+    onDisplaySelection: (event) => {
+      if (viewer !== state.webrtc || viewer.closed || attempt !== connectionAttempt) return;
+      handleSessionEvent(event);
+    },
     onCollabCursor: (cursor) => {
       if (viewer !== state.webrtc || viewer.closed || attempt !== connectionAttempt) return;
       handleSessionEvent({ type: "collab_cursor", ...cursor });
@@ -563,6 +596,7 @@ async function connectRelaySession(session, pairing = state.lastEndpointPairing,
         state.e2eeReady = true;
         state.ecdheActive = true;
         state.connected = true;
+        if (state.connectMode === "relay") rememberRelayDevice(pairing.deviceId);
         stopAutoReconnect();
         enableAudioSupport();
         setStatus("Connected via relay · native FS E2EE", "ok");
@@ -662,7 +696,6 @@ async function connectRelay(deviceId, password, pairing = state.lastEndpointPair
     setRelayBaseUrl(pairing.relayUrl);
     if (els.relayUrl) els.relayUrl.value = pairing.relayUrl;
   }
-  rememberRelayDevice(deviceId);
   state.lastRelayPassword = password;
   state.lastEndpointPairing = pairing;
   beginRelayConnect({
@@ -676,9 +709,9 @@ async function connectRelay(deviceId, password, pairing = state.lastEndpointPair
     // FIX: the previous code built the WebRTC viewer from an undefined
     // `session`. Actually obtain one from the relay connect endpoint first,
     // then sign in through the shared path used by both flows below.
-    const session = await connectToRelayDevice(deviceId, password, relayBaseUrl(), {
-      oidcToken: getRelayToken(),
-    });
+    const session = await fetchRelaySession(signal => connectToRelayDevice(deviceId, password, relayBaseUrl(), {
+      oidcToken: getRelayToken(), signal,
+    }));
     if (attempt !== connectionAttempt) return;
     await connectRelaySession(session, pairing, attempt);
   } catch (error) {
@@ -710,7 +743,7 @@ async function connectWormhole(code) {
   });
 
   try {
-    const session = await connectSupportCode(relayBaseUrl(), code);
+    const session = await fetchRelaySession(signal => connectSupportCode(relayBaseUrl(), code, { signal }));
     if (attempt !== connectionAttempt) return;
     if (session?.deviceId !== pairing.deviceId) throw new Error("This invitation is for another computer. Use its pairing link.");
     await connectRelaySession(session, pairing, attempt);
@@ -770,7 +803,10 @@ function setShareStatus(text, isError = false) {
 }
 
 function teardownTransports() {
+  relayConnectAbort?.abort();
   releaseHeldInput();
+  resetTrackpadPosition();
+  cursorFrameSize = "";
   state.connected = false;
   resetAudioState();
   if (sessionCollab.collabEnabled) {
@@ -808,8 +844,6 @@ async function connect(wsUrl, hostLabel) {
     setStatus("This browser cannot display the remote screen. Try an up-to-date browser or the native Lumina app.", "error");
     return;
   }
-
-  if (hostLabel) rememberHost(hostLabel);
 
   state.transport = "gateway";
   state.connectMode = null;
@@ -932,49 +966,34 @@ function disconnect() {
 }
 
 async function loadRelayDeviceList() {
-  const devices = await listRelayDevices();
-  const online = devices.filter((device) => device.online);
-  els.relayDevices.innerHTML = "";
-  if (!online.length) {
-    els.relayDevices.hidden = true;
-    return;
-  }
-  els.relayDevices.hidden = false;
-  for (const device of online) {
-    const item = document.createElement("li");
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "recent-chip";
-    button.textContent = `${device.name} · ${device.id}`;
-    button.addEventListener("click", () => {
-      els.hostInput.value = device.id;
-      updateRelayPasswordVisibility();
-      els.relayPassword.focus();
-    });
-    item.appendChild(button);
-    els.relayDevices.appendChild(item);
-  }
+  const owner = webHost;
+  if (!owner?.deviceId || !owner.token || owner.relayBaseUrl !== relayBaseUrl()) return;
+  const devices = await listRelayDevices(owner.relayBaseUrl, owner);
+  if (webHost !== owner || owner.relayBaseUrl !== relayBaseUrl()) return;
+  discoveredRelayDevices = devices.filter(device => device.online && device.id !== owner.deviceId);
+  renderRelayDevices();
 }
 
 function renderRelayDevices() {
-  const recents = getRecentRelayDevices();
-  if (els.relayDevices.childElementCount > 0) return;
-  els.relayDevices.innerHTML = "";
-  if (!recents.length) {
-    els.relayDevices.hidden = true;
-    return;
+  const devices = new Map();
+  if (webHost?.relayBaseUrl === relayBaseUrl()) {
+    for (const device of discoveredRelayDevices) devices.set(device.id, device.name);
   }
-  els.relayDevices.hidden = false;
-  for (const entry of recents) {
+  for (const entry of getRecentRelayDevices()) {
+    if (!devices.has(entry.deviceId)) devices.set(entry.deviceId, null);
+  }
+
+  els.relayDevices.innerHTML = "";
+  els.relayDevices.hidden = !devices.size;
+  for (const [id, name] of devices) {
     const item = document.createElement("li");
     const button = document.createElement("button");
     button.type = "button";
     button.className = "recent-chip";
-    button.textContent = entry.deviceId;
+    button.textContent = name ? `${name} · ${id}` : id;
     button.addEventListener("click", () => {
-      els.hostInput.value = entry.deviceId;
-      updateRelayPasswordVisibility();
-      els.relayPassword.focus();
+      setStatus(`Paste the invitation for ${id} to connect.`);
+      els.hostInput.focus();
     });
     item.appendChild(button);
     els.relayDevices.appendChild(item);
@@ -1031,7 +1050,8 @@ function bindInput() {
     scroll(dx, dy) { sendInput(mouseScroll(dx, dy)); },
     zoom(x, y, factor, dx, dy) { stream.zoomAt(x, y, factor, dx, dy); renderCollabCursors(); },
   });
-  releaseHeldInput = () => { touch.cancel(); held.releaseAll(); remotePoint = null; };
+  resetTrackpadPosition = () => { remotePoint = null; };
+  releaseHeldInput = () => { touch.cancel(); held.releaseAll(); };
   els.canvas.addEventListener("blur", releaseHeldInput);
   window.addEventListener("blur", releaseHeldInput);
   document.addEventListener("visibilitychange", () => { if (document.hidden) releaseHeldInput(); });
@@ -1332,8 +1352,25 @@ function bindChrome() {
 // === Web Host Mode — share your screen from the browser ===
 
 let webHost = null;
+let discoveredRelayDevices = [];
 
-async function startScreenShare() {
+async function startScreenShare(ssoToken = null, enrollmentToken = null) {
+  if (els.btnScreenShare.disabled) return;
+  if (els.hostEnrollment) els.hostEnrollment.hidden = true;
+  els.btnScreenShare.disabled = true;
+  if (webHost?.deviceId && !webHost.capturing) {
+    const host = webHost;
+    try {
+      await host.startCapture({ width: 1920, height: 1080, fps: 30, bitrate: 4_000_000 });
+      if (webHost === host) showHostCard(host.getDeviceId());
+    } catch (error) {
+      if (webHost !== host) return;
+      els.btnScreenShare.disabled = false;
+      setStatus(error.name === "NotAllowedError" ? "Screen sharing was not allowed. Choose a screen to try again." :
+        (error.message || "Could not start screen sharing."), "error");
+    }
+    return;
+  }
   if (webHost) return;
 
   const host = new WebHost({
@@ -1354,17 +1391,21 @@ async function startScreenShare() {
   webHost = host;
 
   try {
-    await host.registerDevice();
+    await host.registerDevice({ ssoToken, enrollmentToken });
     if (webHost !== host) return;
-    await host.startCapture({ width: 1920, height: 1080, fps: 30, bitrate: 4_000_000 });
-    if (webHost !== host) return;
-    showHostCard(host.getDeviceId());
-    // Creating an owner invitation starts the host's owned viewer polling.
-    // Capture itself does not authorize a viewer or retain a startup waiter.
+    els.btnScreenShare.textContent = "Choose screen";
+    els.btnScreenShare.disabled = false;
+    if (els.relayDevices) void loadRelayDeviceList().catch(() => {});
+    setStatus("Relay ready. Choose the screen you want to share.");
   } catch (error) {
     if (webHost !== host) return;
     console.warn("screen share failed", error);
     stopScreenShare();
+    if (error.code === "enrollment_required" && els.hostEnrollment) {
+      els.hostEnrollmentDestination.textContent = `Enroll with ${relayBaseUrl()}`;
+      els.hostEnrollment.dataset.relay = relayBaseUrl();
+      els.hostEnrollment.hidden = false;
+    }
     const message = error.name === "NotAllowedError"
       ? "Screen sharing was not allowed. Choose Share screen again and allow the screen you want to share."
       : error.name === "NotSupportedError" || !navigator.mediaDevices?.getDisplayMedia
@@ -1378,9 +1419,16 @@ function stopScreenShare() {
   const host = webHost;
   webHost = null;
   host?.stop();
+  if (els.relayDevices) {
+    discoveredRelayDevices = [];
+    renderRelayDevices();
+  }
   els.hostCard.hidden = true;
   els.connectCard.hidden = false;
   els.btnScreenShare.disabled = false;
+  els.btnScreenShare.textContent = "Share screen (view only)";
+  if (els.hostEnrollment) els.hostEnrollment.hidden = true;
+  if (els.hostEnrollmentToken) els.hostEnrollmentToken.value = "";
 }
 
 function showHostCard(deviceId) {
@@ -1416,7 +1464,7 @@ function showHostQuality(visible) {
 function updateHostUI(state) {
   switch (state) {
     case "capturing":
-      setHostStatus("Screen captured — registering with relay…");
+      setHostStatus("Screen captured. Ready to invite a viewer.");
       break;
     case "waiting":
       setHostStatus("Waiting for a viewer to connect…");
@@ -1432,7 +1480,21 @@ function updateHostUI(state) {
   }
 }
 
-els.btnScreenShare?.addEventListener("click", startScreenShare);
+els.btnScreenShare?.addEventListener("click", () => startScreenShare(getRelayToken()));
+els.btnHostEnroll?.addEventListener("click", () => {
+  const token = els.hostEnrollmentToken.value.trim();
+  els.hostEnrollmentToken.value = "";
+  if (els.hostEnrollment.hidden || els.hostEnrollment.dataset.relay !== relayBaseUrl()) {
+    els.hostEnrollment.hidden = true;
+    setStatus("The relay changed. Start screen sharing again to enroll with this relay.", "error");
+    return;
+  }
+  if (!token) {
+    els.hostEnrollmentToken.focus();
+    return;
+  }
+  void startScreenShare(null, token);
+});
 els.btnStopShare?.addEventListener("click", stopScreenShare);
 els.btnCopyDeviceId?.addEventListener("click", openShareDialog);
 document.querySelectorAll("[data-quality]").forEach((btn) => {
@@ -1924,7 +1986,8 @@ function bootstrap() {
       if (password) connectRelay(parsed.deviceId, password);
       return;
     }
-    connect(resolveWsUrl() || parsed.wsUrl, parsed.host);
+    setStatus(`Review the destination ${parsed.host}, then choose Connect.`);
+    els.hostInput.focus();
   }
 }
 

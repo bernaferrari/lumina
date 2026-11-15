@@ -26,6 +26,7 @@ class RdpMachineStore(
         machineLifecycleRepository.saveMachineAtomic(
             profile = machine.toConnectionProfile().withoutInlineSshPassword(),
             host = machine.toRemoteHost(),
+            sshPassword = machine.sshTunnel?.password?.takeIf { it.isNotBlank() },
         )
     }
 

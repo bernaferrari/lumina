@@ -228,17 +228,24 @@ where
         let attempt = connect(address, resource);
         pending.spawn(async move { attempt.await.map(|connected| (address, connected)) });
     }
-    connection_step(deadline, &mut cancelled, async {
+    let mut authentication_rejected = false;
+    let result = connection_step(deadline, &mut cancelled, async {
         while let Some(attempt) = pending.join_next().await {
             match attempt {
                 Ok(Ok(connected)) => return Ok(connected),
-                Ok(Err(LuminaFfiError::AuthFailed)) => return Err(LuminaFfiError::AuthFailed),
+                Ok(Err(LuminaFfiError::AuthFailed)) => authentication_rejected = true,
                 _ => {}
             }
         }
         Err(LuminaFfiError::ConnectionFailed)
     })
-    .await
+    .await;
+    // Every candidate verifies the same pinned identity. A rejection by an
+    // outdated route cannot cancel a concurrent route that proves that pin.
+    if result.is_err() && authentication_rejected && !cancelled() {
+        return Err(LuminaFfiError::AuthFailed);
+    }
+    result
 }
 
 pub(super) fn create_viewer_client(

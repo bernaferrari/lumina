@@ -255,6 +255,7 @@ class ConnectToHostUseCase(
             vncPassword = vncPassword,
             sshTunnel = profile.sshTunnel,
             useTls = profile.useTls,
+            vncTlsFingerprint = profile.vncTlsFingerprint,
             rdpUsername = profile.rdpUsername,
             rdpPassword = rdpPassword,
             rdpDomain = profile.rdpDomain,

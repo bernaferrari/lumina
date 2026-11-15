@@ -10,7 +10,7 @@ use lumina_core::protocol::VideoPacket;
 use lumina_core::remote_cursor::RemoteCursorUpdate;
 use lumina_crypto::{Encryptor, LABEL_VIDEO_S2C, encrypt_video_packet};
 use lumina_encode::video::EncodedVideoFrame;
-use tracing::{debug, info, warn};
+use tracing::{info, warn};
 
 use crate::stream_runtime::StreamRuntimeConfig;
 use crate::trust_store::{self, TrustedCredential};
@@ -87,8 +87,8 @@ pub(crate) async fn run_trust_supervisor<F>(
     ticker.tick().await;
     loop {
         ticker.tick().await;
-        if let Err(error) = live_trust.refresh() {
-            debug!("cannot refresh device trust for {session_id}: {error}");
+        if let Some(refresh) = live_trust.schedule_refresh(interval) {
+            let _ = tokio::time::timeout(interval, refresh).await;
         }
         if !live_trust.grant_current(&admitted_grant) {
             let credential_id = &admitted_grant.device_id;

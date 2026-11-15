@@ -744,7 +744,9 @@ async fn run_viewer_session(pending: PendingSession, viewer: RelayViewer) -> Vie
             tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             loop {
                 tick.tick().await;
-                let _ = live_trust.refresh();
+                if let Some(refresh) = live_trust.schedule_refresh(Duration::from_millis(250)) {
+                    let _ = tokio::time::timeout(Duration::from_millis(250), refresh).await;
+                }
                 if !relay_grant_current(&live_trust, &grant) {
                     connection.close().await;
                     break;

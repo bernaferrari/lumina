@@ -55,6 +55,7 @@ actual fun HostModeButton(modifier: Modifier) {
     val lifecycleOwner = LocalLifecycleOwner.current
     val configRepository: ConfigRepository = koinInject()
     val homeViewModel: HomeViewModel = koinInject()
+    androidx.compose.runtime.DisposableEffect(homeViewModel) { onDispose { homeViewModel.close() } }
     val homeState by homeViewModel.container.stateFlow.collectAsState()
     val appConfig by configRepository.collectConfigAsState()
     var relayUrlDraft by remember(appConfig.connectivity.relayUrl) {

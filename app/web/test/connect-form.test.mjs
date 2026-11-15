@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { connectionRequest, showFieldError, clearFieldError } from "../src/connect-form.js";
-import { buildConnectUrl } from "../extension/connection.js";
+import { buildConnectUrl, rememberableHost, rememberableViewerUrl } from "../extension/connection.js";
 
 globalThis.location = { protocol: "https:" };
 assert.equal(connectionRequest({ host: "" }).field, "host-input");
@@ -56,3 +56,11 @@ assert.throws(() => buildConnectUrl("https://viewer.example", "123456789"), /com
 const invitationTarget = new URL(buildConnectUrl("https://viewer.example?host=old", "lumina://host?data=example"));
 assert.equal(invitationTarget.searchParams.has("host"), false);
 assert.equal(new URLSearchParams(invitationTarget.hash.slice(1)).get("pairing"), "lumina://host?data=example");
+
+const sharedLink = "https://source.example/#device=123456789&code=example&key=private";
+const sharedTarget = new URL(buildConnectUrl("https://viewer.example", sharedLink));
+assert.equal(sharedTarget.searchParams.has("host"), false);
+assert.equal(new URLSearchParams(sharedTarget.hash.slice(1)).get("key"), "private");
+assert.equal(rememberableHost(sharedLink), "");
+assert.equal(rememberableViewerUrl("https://viewer.example/?token=private"), "");
+assert.equal(rememberableViewerUrl("https://viewer.example/#key=private"), "https://viewer.example/");

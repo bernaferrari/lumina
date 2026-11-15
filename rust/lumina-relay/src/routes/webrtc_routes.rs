@@ -189,11 +189,31 @@ pub(in crate::routes) async fn webrtc_signal_post(
         return signal_role_forbidden(&body.role, role);
     }
     let session_id = body.session_id.clone();
+    let has_signal = match body.role.as_str() {
+        "offer" | "answer" => body.sdp.is_some(),
+        "ice" => body.candidate.is_some(),
+        _ => false,
+    };
+    // Persist the first authenticated signal before acknowledging it. No database
+    // work happens while holding the shared signaling lock.
+    if has_signal
+        && !state
+            .ephemeral
+            .read()
+            .signaled_sessions
+            .contains(&session_id)
+    {
+        let durable_id = session_id.clone();
+        super::db!(state, |s| s.store.mark_session_signaled(&durable_id));
+    }
     let mut e = state.ephemeral.write();
+    if !e.sessions.contains_key(&session_id) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
     let room = e.webrtc_signals.entry(session_id.clone()).or_default();
     let now = now_epoch();
     match body.role.as_str() {
-        "offer" | "answer" => {
+        "offer" | "answer" if has_signal => {
             let payload = json!({
                 "sessionId": body.session_id,
                 "role": body.role,

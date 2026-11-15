@@ -35,6 +35,7 @@ actual object PlatformRust {
                         username = ssh.username,
                         password = ssh.password,
                         privateKeyPath = ssh.privateKeyPath,
+                        hostKeyFingerprint = ssh.hostKeyFingerprint,
                         remoteHost = ssh.remoteHost,
                         remotePort = ssh.remotePort.toUShort().takeIf { ssh.remotePort > 0 },
                     )

@@ -10,6 +10,7 @@ data class VncSshConfig(
     val privateKeyPath: String? = null,
     val remoteHost: String = "127.0.0.1",
     val remotePort: Int = 5900,
+    val hostKeyFingerprint: String? = null,
 )
 
 data class VncConnectOptions(

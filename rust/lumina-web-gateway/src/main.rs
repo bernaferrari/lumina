@@ -17,8 +17,8 @@ use clap::Parser;
 use futures_util::{SinkExt, StreamExt};
 use lumina_core::control::{
     ClipboardPayload, ControlMessage, MAX_CONTROL_PAYLOAD_BYTES, MSG_AUDIO_FRAME, MSG_CLIPBOARD,
-    MSG_COLLAB_CURSOR, MSG_COLLAB_PARTICIPANT, MSG_DISPLAY_LIST, MSG_FILE_ACK, MSG_FILE_CHUNK,
-    MSG_FILE_START,
+    MSG_COLLAB_CURSOR, MSG_COLLAB_PARTICIPANT, MSG_DISPLAY_LIST, MSG_DISPLAY_SELECTION,
+    MSG_FILE_ACK, MSG_FILE_CHUNK, MSG_FILE_START,
 };
 use lumina_crypto::{Decryptor, LABEL_VIDEO_S2C, decrypt_video_packet};
 use lumina_encode::{AudioDecoder, pcm_i16_to_le_bytes};
@@ -449,6 +449,12 @@ async fn handle_client(
                     (
                         "displays",
                         serde_json::to_value(displays).unwrap_or_default(),
+                    )
+                }),
+                MSG_DISPLAY_SELECTION => message.parse_display_selection().ok().map(|selection| {
+                    (
+                        "display_selection",
+                        serde_json::to_value(selection).unwrap_or_default(),
                     )
                 }),
                 MSG_COLLAB_CURSOR => message.parse_collab_cursor().ok().map(|cursor| {

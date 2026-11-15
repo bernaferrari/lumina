@@ -81,18 +81,18 @@ pub fn configure(
 pub enum Grant {
     Decline,
     View,
-    /// Keyboard, mouse, clipboard and files: what someone at the computer could do.
     Control,
+    ControlWithFiles,
 }
 
 impl Grant {
-    /// The words `share answer` and the prompts use. `allow` and `files` are older names of
-    /// control, from before full control included files.
+    /// The words `share answer` and the prompts use.
     pub fn parse(word: &str) -> Option<Self> {
         match word.trim() {
             "decline" => Some(Self::Decline),
             "view" => Some(Self::View),
-            "control" | "allow" | "files" => Some(Self::Control),
+            "control" | "allow" => Some(Self::Control),
+            "control_with_files" | "files" => Some(Self::ControlWithFiles),
             _ => None,
         }
     }
@@ -102,7 +102,8 @@ impl Grant {
         let scopes: &[&str] = match self {
             Self::Decline => &[],
             Self::View => &["view"],
-            Self::Control => &["view", "input", "clipboard", "file_transfer"],
+            Self::Control => &["view", "input", "clipboard"],
+            Self::ControlWithFiles => &["view", "input", "clipboard", "file_transfer"],
         };
         scopes.iter().map(|scope| (*scope).to_owned()).collect()
     }
@@ -695,10 +696,11 @@ fn prompt_body(question: &PendingQuestion) -> String {
 }
 
 /// The choices in every system prompt, Decline first. (key, label)
-const CHOICES: [(&str, &str); 3] = [
+const CHOICES: [(&str, &str); 4] = [
     ("decline", "Decline"),
     ("view", "View only"),
     ("control", "Full control"),
+    ("control_with_files", "Full control + files"),
 ];
 
 #[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]

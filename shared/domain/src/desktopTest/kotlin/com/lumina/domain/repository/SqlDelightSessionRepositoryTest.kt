@@ -148,6 +148,30 @@ class SqlDelightSessionRepositoryTest {
     }
 
     @Test
+    fun sshPasswordStaysWithItsSavedEndpoint() = runBlocking {
+        val db = newDatabase()
+        val repository = SqlDelightSessionRepository(db)
+        val vault = CredentialVault(db)
+        val route = com.lumina.domain.model.SshTunnelConfig(
+            host = "gateway.example", username = "first", port = 22,
+        )
+        val original = profile(id = "machine-1", hostId = "computer-1").copy(sshTunnel = route)
+        repository.saveMachineAtomic(original, host = null, sshPassword = "first-secret")
+
+        val renamed = original.copy(name = "Renamed")
+        repository.saveMachineAtomic(renamed, host = null)
+        assertEquals("first-secret", repository.resolveSshProfile(renamed, vault).sshTunnel?.password)
+
+        val updated = renamed.copy(sshTunnel = route.copy(username = "second"))
+        repository.saveMachineAtomic(updated, host = null)
+        assertNull(repository.resolveSshProfile(updated, vault).sshTunnel?.password)
+
+        repository.saveMachineAtomic(updated, host = null, sshPassword = "second-secret")
+        assertNull(repository.resolveSshProfile(original, vault).sshTunnel?.password)
+        assertEquals("second-secret", repository.resolveSshProfile(updated, vault).sshTunnel?.password)
+    }
+
+    @Test
     fun deleteMachineCascadeRemovesProfilesHostAndAllCredentialRows() = runBlocking {
         val db = newDatabase()
         val repository = SqlDelightSessionRepository(db)

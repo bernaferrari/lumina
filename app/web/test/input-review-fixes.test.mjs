@@ -114,6 +114,17 @@ test("two-finger scrolling and pinch do not click or drag the host", () => {
   assert.ok(f.events.every(e => e[0] !== "press"));
 });
 
+test("parallel horizontal finger movement scrolls instead of pinching", () => {
+  const f = touchFixture();
+  f.touch.down(1, 10, 10);
+  f.touch.down(2, 60, 10);
+  f.touch.move(1, 20, 10);
+  f.touch.move(2, 70, 10);
+  f.touch.up(1);
+  f.touch.up(2);
+  assert.deepEqual(f.events, [["scroll", -10, 0]]);
+});
+
 test("numpad digits, operators, Enter and Insert all have host codes", () => {
   for (let digit = 0; digit <= 9; digit++) assert.equal(hostKeyCode({ code: `Numpad${digit}` }), 96 + digit);
   for (const [code, expected] of Object.entries({ NumpadEnter: 13, NumpadAdd: 107, NumpadSubtract: 109, NumpadMultiply: 106, NumpadDivide: 111, NumpadDecimal: 110, Insert: 45 })) {

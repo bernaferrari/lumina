@@ -1,5 +1,5 @@
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 #[cfg(feature = "vnc-sftp")]
@@ -53,6 +53,7 @@ pub struct LuminaVncSshConfig {
     pub username: String,
     pub password: Option<String>,
     pub private_key_path: Option<String>,
+    pub host_key_fingerprint: Option<String>,
     pub remote_host: Option<String>,
     pub remote_port: Option<u16>,
 }
@@ -106,8 +107,7 @@ pub fn vnc_connect_config(config: LuminaVncConnectConfig) -> Result<(), LuminaFf
         client,
     };
     let generation = next_vnc_generation();
-    *VNC.lock().map_err(|_| LuminaFfiError::Transport)? =
-        Some(VncSessionSlot { generation, state });
+    *lock_vnc() = Some(VncSessionSlot { generation, state });
     Ok(())
 }
 
@@ -125,7 +125,7 @@ pub(crate) fn vnc_connection_error(error: lumina_core::error::LuminaError) -> Lu
 /// is rejected after replacement or disconnect.
 #[uniffi::export]
 pub fn vnc_session_token() -> Result<LuminaVncSessionToken, LuminaFfiError> {
-    let guard = VNC.lock().map_err(|_| LuminaFfiError::Transport)?;
+    let guard = lock_vnc();
     let slot = guard.as_ref().ok_or(LuminaFfiError::NotInitialized)?;
     Ok(LuminaVncSessionToken {
         generation: slot.generation,
@@ -134,9 +134,7 @@ pub fn vnc_session_token() -> Result<LuminaVncSessionToken, LuminaFfiError> {
 
 #[uniffi::export]
 pub fn vnc_disconnect() {
-    if let Ok(mut guard) = VNC.lock() {
-        *guard = None;
-    }
+    *lock_vnc() = None;
 }
 
 /// Disconnect only the VNC session identified by `token`.
@@ -146,7 +144,7 @@ pub fn vnc_disconnect() {
 /// without changing every legacy VNC operation to accept an owned handle.
 #[uniffi::export]
 pub fn vnc_disconnect_for_session(token: LuminaVncSessionToken) -> Result<(), LuminaFfiError> {
-    let mut guard = VNC.lock().map_err(|_| LuminaFfiError::Transport)?;
+    let mut guard = lock_vnc();
     take_if_generation(&mut guard, token.generation)
         .map(|_| ())
         .ok_or(LuminaFfiError::NotInitialized)
@@ -240,42 +238,58 @@ const VNC_POLL_WAIT: Duration = Duration::from_millis(20);
 pub fn vnc_poll(
     clipboard_callback: Box<dyn LuminaVncClipboardCallback>,
 ) -> Result<Option<LuminaVideoFrame>, LuminaFfiError> {
-    let mut guard = VNC.lock().map_err(|_| LuminaFfiError::Transport)?;
+    let mut guard = lock_vnc();
     let slot = guard.as_mut().ok_or(LuminaFfiError::NotInitialized)?;
-    let mut frame_size: Option<(u16, u16)> = None;
-    slot.state
-        .client
-        .poll_server_message(
-            VNC_POLL_WAIT,
-            &mut |_, width, height| {
-                frame_size = Some((width, height));
-            },
-            &mut |data| {
-                if let Some(text) = data.text {
-                    let trimmed = text.trim();
-                    if !trimmed.is_empty() {
-                        clipboard_callback.on_clipboard(trimmed.to_string());
-                    }
+    let mut clipboard = None;
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(
+        || -> Result<_, LuminaFfiError> {
+            let mut frame_size: Option<(u16, u16)> = None;
+            slot.state
+                .client
+                .poll_server_message(
+                    VNC_POLL_WAIT,
+                    &mut |_, width, height| {
+                        frame_size = Some((width, height));
+                    },
+                    &mut |data| clipboard = Some(data),
+                )
+                .map_err(|error| {
+                    tracing::debug!("VNC session ended: {error}");
+                    LuminaFfiError::Transport
+                })?;
+            Ok(frame_size.map(|(width, height)| {
+                let rgba = slot.state.client.copy_framebuffer_rgba();
+                LuminaVideoFrame {
+                    width: width as u32,
+                    height: height as u32,
+                    timestamp_us: 0,
+                    data: rgba,
+                    stride: (width as u32) * 4,
                 }
-                if let Some(image) = data.image_png {
-                    clipboard_callback.on_clipboard_image("image/png".into(), image);
-                }
-            },
-        )
-        .map_err(|error| {
-            tracing::debug!("VNC session ended: {error}");
-            LuminaFfiError::Transport
-        })?;
-    Ok(frame_size.map(|(width, height)| {
-        let rgba = slot.state.client.copy_framebuffer_rgba();
-        LuminaVideoFrame {
-            width: width as u32,
-            height: height as u32,
-            timestamp_us: 0,
-            data: rgba,
-            stride: (width as u32) * 4,
+            }))
+        },
+    ));
+    let frame = match result {
+        Ok(frame) => frame?,
+        Err(_) => {
+            *guard = None;
+            tracing::error!("VNC poll panicked; discarded the affected session");
+            return Err(LuminaFfiError::Transport);
         }
-    }))
+    };
+    drop(guard);
+    if let Some(data) = clipboard {
+        if let Some(text) = data.text {
+            let trimmed = text.trim();
+            if !trimmed.is_empty() {
+                clipboard_callback.on_clipboard(trimmed.to_string());
+            }
+        }
+        if let Some(image) = data.image_png {
+            clipboard_callback.on_clipboard_image("image/png".into(), image);
+        }
+    }
+    Ok(frame)
 }
 
 #[uniffi::export]
@@ -341,6 +355,7 @@ pub fn ssh_tunnel_open(
         username: config.username,
         password: config.password,
         private_key_path: config.private_key_path,
+        host_key_fingerprint: config.host_key_fingerprint,
         remote_host: target_host,
         remote_port: target_port,
     };
@@ -392,6 +407,7 @@ fn build_connect_options(
             username: ssh.username.clone(),
             password: ssh.password.clone(),
             private_key_path: ssh.private_key_path.clone(),
+            host_key_fingerprint: ssh.host_key_fingerprint.clone(),
             remote_host: ssh.remote_host.clone(),
             remote_port: ssh.remote_port,
         }),
@@ -419,10 +435,20 @@ fn to_lumina_display(index: usize, display: &VncDisplay) -> crate::LuminaDisplay
     }
 }
 
+fn lock_vnc() -> MutexGuard<'static, Option<VncSessionSlot>> {
+    VNC.lock().unwrap_or_else(|poisoned| {
+        let mut guard = poisoned.into_inner();
+        *guard = None;
+        VNC.clear_poison();
+        tracing::error!("Discarded an inconsistent VNC session");
+        guard
+    })
+}
+
 fn with_vnc<T>(
     operation: impl FnOnce(&VncSessionState) -> Result<T, LuminaFfiError>,
 ) -> Result<T, LuminaFfiError> {
-    let guard = VNC.lock().map_err(|_| LuminaFfiError::Transport)?;
+    let guard = lock_vnc();
     let slot = guard.as_ref().ok_or(LuminaFfiError::NotInitialized)?;
     operation(&slot.state)
 }
@@ -430,7 +456,7 @@ fn with_vnc<T>(
 fn with_vnc_mut<T>(
     operation: impl FnOnce(&mut VncSessionState) -> Result<T, LuminaFfiError>,
 ) -> Result<T, LuminaFfiError> {
-    let mut guard = VNC.lock().map_err(|_| LuminaFfiError::Transport)?;
+    let mut guard = lock_vnc();
     let slot = guard.as_mut().ok_or(LuminaFfiError::NotInitialized)?;
     operation(&mut slot.state)
 }

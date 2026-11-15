@@ -146,6 +146,14 @@
             Share screen (view only)
           </button>
           </form>
+          <div id="host-enrollment" hidden>
+            <p id="host-enrollment-destination" class="hint"></p>
+            <label>
+              <span>Relay enrollment token</span>
+              <input id="host-enrollment-token" type="password" autocomplete="off" spellcheck="false" />
+            </label>
+            <button type="button" class="btn ghost" id="btn-host-enroll">Enroll this browser</button>
+          </div>
         </section>
 
         <section class="host-card" id="host-card" hidden>

@@ -120,6 +120,7 @@ export class LuminaWebRtcViewer {
    * @param {(text: string) => void} [options.onClipboard]
    * @param {(event: { pcm: Int16Array, sample_rate: number, channels: number }) => void} [options.onAudioPcm]
    * @param {(displays: object[]) => void} [options.onDisplays]
+   * @param {(event: object) => void} [options.onDisplaySelection]
    * @param {(cursor: object) => void} [options.onCollabCursor]
    * @param {(event: object) => void} [options.onFileEvent]
    * @param {(state: string) => void} [options.onConnectionState]
@@ -135,6 +136,7 @@ export class LuminaWebRtcViewer {
     onClipboard,
     onAudioPcm,
     onDisplays,
+    onDisplaySelection,
     onCollabCursor,
     onFileEvent,
     onConnectionState,
@@ -150,6 +152,7 @@ export class LuminaWebRtcViewer {
     this.onClipboard = onClipboard;
     this.onAudioPcm = onAudioPcm;
     this.onDisplays = onDisplays;
+    this.onDisplaySelection = onDisplaySelection;
     this.onCollabCursor = onCollabCursor;
     this.onFileEvent = onFileEvent;
     this.onConnectionState = onConnectionState;
@@ -460,6 +463,9 @@ export class LuminaWebRtcViewer {
             break;
           case "displays":
             if (Array.isArray(event.displays)) this.onDisplays?.(event.displays);
+            break;
+          case "display_selection":
+            this.onDisplaySelection?.(event);
             break;
           case "collab_cursor":
             this.onCollabCursor?.(event);

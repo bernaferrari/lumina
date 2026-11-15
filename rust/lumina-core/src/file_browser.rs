@@ -52,6 +52,60 @@ pub const MAX_DIR_SCAN: usize = 100_000;
 /// control payload limit.
 pub const MAX_DIR_LIST_BYTES: usize = 3 * 1024 * 1024;
 
+/// A single bounded directory response can span multiple ordered SCTP messages.
+pub const DIR_LIST_PART_BYTES: usize = 48 * 1024;
+const DIR_LIST_PART_HEADER_BYTES: usize = 8;
+
+pub fn directory_parts(payload: &[u8]) -> impl Iterator<Item = crate::control::ControlMessage> {
+    payload
+        .chunks(DIR_LIST_PART_BYTES)
+        .enumerate()
+        .map(move |(index, bytes)| {
+            let mut part = Vec::with_capacity(DIR_LIST_PART_HEADER_BYTES + bytes.len());
+            part.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+            part.extend_from_slice(&((index * DIR_LIST_PART_BYTES) as u32).to_le_bytes());
+            part.extend_from_slice(bytes);
+            crate::control::ControlMessage {
+                kind: crate::control::MSG_DIR_LIST_PART,
+                payload: part,
+            }
+        })
+}
+
+#[derive(Default)]
+pub struct DirectoryParts {
+    expected: usize,
+    received: Vec<u8>,
+}
+
+impl DirectoryParts {
+    /// Parts are authenticated and delivered in order. Reject gaps, a changed
+    /// total, and payloads outside the regular directory message budget.
+    pub fn receive(&mut self, part: &[u8]) -> crate::error::Result<Option<Vec<u8>>> {
+        use crate::error::LuminaError;
+        let invalid = || LuminaError::Transport("invalid directory listing part".into());
+        let Some((header, bytes)) = part.split_at_checked(DIR_LIST_PART_HEADER_BYTES) else {
+            return Err(invalid());
+        };
+        let total = u32::from_le_bytes(header[..4].try_into().unwrap()) as usize;
+        let offset = u32::from_le_bytes(header[4..].try_into().unwrap()) as usize;
+        if offset == 0 {
+            self.received.clear();
+            self.expected = total;
+        }
+        if total != self.expected
+            || total > crate::control::MAX_CONTROL_PAYLOAD_BYTES
+            || offset != self.received.len()
+            || offset >= total
+            || bytes.len() != DIR_LIST_PART_BYTES.min(total - offset)
+        {
+            return Err(invalid());
+        }
+        self.received.extend_from_slice(bytes);
+        Ok((self.received.len() == total).then(|| std::mem::take(&mut self.received)))
+    }
+}
+
 /// The one answer for a path that is missing, denied, protected or outside
 /// home, so a listing never reveals whether some other path exists.
 pub const LISTING_NOT_AVAILABLE: &str = "Not found or not available";
@@ -189,6 +243,20 @@ struct ListingCaps {
     scan: usize,
     bytes: usize,
 }
+impl DirListPayload {
+    pub fn unreadable_response() -> Self {
+        Self {
+            folder_transfer: None,
+            current_path: String::new(),
+            parent_path: None,
+            entries: Vec::new(),
+            shortcuts: Vec::new(),
+            error: Some("The host returned an unreadable directory listing".into()),
+            truncated: false,
+        }
+    }
+}
+
 impl ListingCaps {
     const DEFAULT: Self = Self {
         entries: MAX_DIR_ENTRIES,
@@ -1108,6 +1176,42 @@ mod tests {
         let parsed: DirListPayload = serde_json::from_value(old).unwrap();
         assert!(!parsed.truncated);
         assert_eq!(MAX_DIR_ENTRIES, 10_000);
+    }
+
+    #[test]
+    fn directory_control_accepts_the_full_listing_limit() {
+        let entry = DirEntry {
+            name: "sample".into(),
+            path: "/Users/example/sample".into(),
+            is_dir: false,
+            size_bytes: 42,
+        };
+        let mut listing = DirListPayload {
+            folder_transfer: None,
+            current_path: "/Users/example".into(),
+            parent_path: None,
+            entries: vec![entry.clone(); MAX_DIR_ENTRIES],
+            shortcuts: Vec::new(),
+            error: None,
+            truncated: false,
+        };
+        let encode = crate::control::ControlMessage::dir_list;
+        let message = encode(&listing);
+        assert_eq!(message.parse_dir_list().unwrap(), listing);
+        let mut parts = directory_parts(&message.payload);
+        let first = parts.next().unwrap();
+        let second = parts.next().unwrap();
+        let mut receiver = DirectoryParts::default();
+        assert!(receiver.receive(&second.payload).is_err());
+        assert!(receiver.receive(&first.payload).unwrap().is_none());
+        assert!(receiver.receive(&second.payload).unwrap().is_none());
+        let mut assembled = None;
+        for part in parts {
+            assembled = receiver.receive(&part.payload).unwrap();
+        }
+        assert_eq!(assembled.unwrap(), message.payload);
+        listing.entries.push(entry);
+        assert!(encode(&listing).parse_dir_list().is_err());
     }
 
     #[test]

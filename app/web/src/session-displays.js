@@ -19,6 +19,13 @@ export function createSessionDisplays({
   setStatus,
 }) {
   let selectedDisplayIndex = 0;
+  let nextRequestId = 0;
+  let pending = null;
+
+  function clearPending() {
+    if (pending) clearTimeout(pending.timeout);
+    pending = null;
+  }
 
   function updateDisplayButton() {
     const els = getEls();
@@ -87,19 +94,46 @@ export function createSessionDisplays({
       setStatus("That display is no longer available", "error");
       return false;
     }
-    if (!sendControlFrame(encodeControlSelectDisplay(index))) {
+    if (pending) {
+      renderDisplayDropdown();
+      return false;
+    }
+    if (index === selectedDisplayIndex) return true;
+    nextRequestId = (nextRequestId + 1) >>> 0;
+    const requestId = nextRequestId;
+    if (!sendControlFrame(encodeControlSelectDisplay(index, requestId))) {
       // Native selects update themselves before their change callback runs.
       // Restore that control too, so it agrees with the unchanged stream.
       renderDisplayDropdown();
       setStatus("Couldn’t switch displays. Try again when connected.", "error");
       return false;
     }
+    pending = {
+      index,
+      requestId,
+      timeout: setTimeout(() => {
+        clearPending();
+        setStatus("The host hasn’t confirmed the display switch.", "error");
+      }, 5000),
+    };
+    renderDisplayDropdown();
+    setStatus(`Switching to ${current.name || `display ${index + 1}`}…`);
+    return true;
+  }
+
+  function applyDisplaySelection({ request_id, index, accepted }) {
+    if (!pending || pending.requestId !== request_id || pending.index !== index || typeof accepted !== "boolean") return;
+    clearPending();
+    const display = getSessionUi().displays.find(item => item.index === index);
+    if (!accepted || !display) {
+      setStatus("The host could not select that display.", "error");
+      return;
+    }
     selectedDisplayIndex = index;
     updateDisplayButton();
     renderDisplayPicker();
     renderDisplayDropdown();
-    setStatus(`Requested ${current.name || `display ${index + 1}`}`, "ok");
-    return true;
+    setStatus(`Selected ${display.name || `display ${index + 1}`}`, "ok");
   }
 
   function applyDisplaysEvent(displays) {
@@ -115,6 +149,7 @@ export function createSessionDisplays({
   }
 
   function clearDisplays() {
+    clearPending();
     getSessionUi().displays = [];
     selectedDisplayIndex = 0;
     updateDisplayButton();
@@ -132,6 +167,7 @@ export function createSessionDisplays({
     renderDisplayDropdown,
     selectDisplay,
     applyDisplaysEvent,
+    applyDisplaySelection,
     clearDisplays,
     resetDisplays,
     get selectedDisplayIndex() {

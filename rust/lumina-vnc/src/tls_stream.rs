@@ -16,27 +16,46 @@ trait ReadWriteStream: Read + Write + Send {}
 impl<T: Read + Write + Send> ReadWriteStream for T {}
 
 impl TlsVncStream {
-    /// Connect using trust-on-first-use certificate fingerprint pinning.
-    ///
-    /// See [`tofu_verify`] for the decision rules. TLS handshake signatures are
-    /// verified against the process crypto provider; a forged signature is
-    /// rejected rather than accepted unconditionally. After the handshake
-    /// completes, [`TlsVncStream::peer_fingerprint`] returns the presented
-    /// certificate fingerprint so the caller can persist it for next time.
+    /// Complete TLS and check the explicitly trusted key before RFB sign-in.
     pub fn connect_with_fingerprint<S: Read + Write + Send + 'static>(
         host: &str,
-        stream: S,
+        mut stream: S,
         pinned: Option<&str>,
     ) -> Result<Self> {
-        let verifier = Arc::new(TofuCertVerifier::new(pinned.map(str::to_string)));
+        let verifier = Arc::new(TofuCertVerifier::new(None));
         let config = ClientConfig::builder()
             .dangerous()
             .with_custom_certificate_verifier(verifier)
             .with_no_client_auth();
         let server_name = ServerName::try_from(host.to_string())
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
-        let connection = ClientConnection::new(Arc::new(config), server_name)
+        let mut connection = ClientConnection::new(Arc::new(config), server_name)
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
+        while connection.is_handshaking() {
+            connection
+                .complete_io(&mut stream)
+                .map_err(|error| LuminaError::Transport(error.to_string()))?;
+        }
+        let cert = connection
+            .peer_certificates()
+            .and_then(|certs| certs.first())
+            .ok_or_else(|| {
+                LuminaError::Config("The VNC server did not provide a TLS certificate".into())
+            })?;
+        let actual = cert_fingerprint_hex(cert.as_ref());
+        match pinned {
+            Some(expected) if expected.eq_ignore_ascii_case(&actual) => {}
+            Some(_) => {
+                return Err(LuminaError::Config(format!(
+                    "The VNC TLS certificate changed. Verify the new SHA-256 fingerprint before editing this computer: {actual}"
+                )));
+            }
+            None => {
+                return Err(LuminaError::Config(format!(
+                    "Verify this VNC TLS certificate SHA-256 fingerprint and save it in the computer settings: {actual}"
+                )));
+            }
+        }
         Ok(Self {
             inner: StreamOwned::new(connection, Box::new(stream)),
         })

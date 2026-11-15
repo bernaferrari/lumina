@@ -9,6 +9,7 @@ export const MSG_COLLAB_CURSOR = 8;
 export const MSG_COLLAB_PARTICIPANT = 9;
 export const MSG_AUDIO_FRAME = 10;
 export const MSG_INPUT = 13;
+export const MSG_DISPLAY_SELECTION = 61;
 
 const CONTROL_MAGIC = "LMNC";
 /**
@@ -250,6 +251,14 @@ export async function decodeControlMessage(buffer) {
         const displays = JSON.parse(text());
         if (!Array.isArray(displays)) return null;
         return { type: "displays", displays };
+      } catch {
+        return null;
+      }
+    }
+    case MSG_DISPLAY_SELECTION: {
+      try {
+        const { index, request_id, accepted } = JSON.parse(text());
+        return { type: "display_selection", index, request_id, accepted };
       } catch {
         return null;
       }

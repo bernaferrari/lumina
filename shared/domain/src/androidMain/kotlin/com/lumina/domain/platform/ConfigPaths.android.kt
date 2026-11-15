@@ -22,3 +22,5 @@ actual fun resolveConfigFilePath(): String {
     val context = appContext ?: return ".lumina/config.json"
     return File(context.filesDir, "lumina_config.json").absolutePath
 }
+
+internal fun noBackupStorageDirectory(): File? = appContext?.noBackupFilesDir

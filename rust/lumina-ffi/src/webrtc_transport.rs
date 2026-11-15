@@ -98,7 +98,10 @@ struct WebRtcEngineState {
     disconnect_epoch: u64,
     /// Viewer-side request/reply slot: the control pump completes it when the
     /// MSG_DIR_LIST reply to a fetch_remote_directory() request arrives.
-    pending_directory_response: Option<std::sync::mpsc::Sender<DirListPayload>>,
+    pending_directory_response: Option<(
+        std::sync::mpsc::Sender<DirListPayload>,
+        lumina_core::file_browser::DirectoryParts,
+    )>,
     clipboard_callback: Option<Arc<dyn ClipboardCallback>>,
     file_callback: Option<Arc<dyn FileTransferCallback>>,
     collab_callback: Option<Arc<dyn CollabCallback>>,
@@ -567,8 +570,11 @@ pub(crate) fn fetch_remote_directory_for(
         if state.connection.is_none() {
             return Err(LuminaFfiError::NotInitialized);
         }
+        if state.pending_directory_response.is_some() {
+            return Err(LuminaFfiError::Transport);
+        }
         let (sender, response) = std::sync::mpsc::channel();
-        state.pending_directory_response = Some(sender);
+        state.pending_directory_response = Some((sender, Default::default()));
         response
     };
     if let Err(error) = send_control_for(session, ControlMessage::list_dir(path)) {

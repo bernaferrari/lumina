@@ -56,7 +56,9 @@ class CredentialVault(private val database: LuminaDatabase) {
         )
     }
 
-    suspend fun password(hostId: String): String? {
+    suspend fun password(hostId: String): String? = readPassword(hostId)
+
+    private fun readPassword(hostId: String): String? {
         val row = database.credentialsQueries.selectByHostId(hostId).executeAsOneOrNull() ?: return null
         return row.password_encrypted?.let { SecretCipher.decrypt(it) }
     }
@@ -66,7 +68,9 @@ class CredentialVault(private val database: LuminaDatabase) {
         return row.vnc_password?.let { SecretCipher.decrypt(it) }
     }
 
-    suspend fun sshPassword(hostId: String): String? = password(sshCredentialId(hostId))
+    suspend fun sshPassword(hostId: String): String? = readSshPassword(hostId)
+
+    internal fun readSshPassword(hostId: String): String? = readPassword(sshCredentialId(hostId))
 
     suspend fun sunshineIdentity(hostId: String): String? = password(sunshineCredentialId(hostId))
 
@@ -86,8 +90,8 @@ class CredentialVault(private val database: LuminaDatabase) {
         database.credentialsQueries.deleteByHostId(sunshineCredentialId(hostId))
     }
 
-    suspend fun removeSshPassword(hostId: String) {
-        remove(sshCredentialId(hostId))
+    fun removeSshPassword(hostId: String) {
+        database.credentialsQueries.deleteByHostId(sshCredentialId(hostId))
     }
 
     suspend fun removeSunshineIdentity(hostId: String) {

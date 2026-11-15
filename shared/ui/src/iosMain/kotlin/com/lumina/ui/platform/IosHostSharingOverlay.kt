@@ -22,14 +22,16 @@ import org.koin.compose.koinInject
 fun IosHostSharingOverlay() {
     val l10nCouldnTStartScreen = stringResource(Res.string.platform_couldn_t_start_screen_sharing)
     val l10nIosCanShareYour = stringResource(Res.string.platform_ios_can_share_your_screen_controlling)
+    val showOnboarding by IosHostSharingUi.showOnboarding.collectAsState()
+    if (!showOnboarding) return
     val configRepository: ConfigRepository = koinInject()
     val homeViewModel: HomeViewModel = koinInject()
+    androidx.compose.runtime.DisposableEffect(homeViewModel) { onDispose { homeViewModel.close() } }
     val homeState by homeViewModel.container.stateFlow.collectAsState()
     val appConfig by configRepository.collectConfigAsState()
     var relayUrlDraft by remember(appConfig.connectivity.relayUrl) {
         mutableStateOf(appConfig.connectivity.relayUrl.orEmpty())
     }
-    val showOnboarding by IosHostSharingUi.showOnboarding.collectAsState()
     val scope = rememberCoroutineScope()
 
     HostOnboardingSheet(

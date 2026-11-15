@@ -12,21 +12,17 @@ import com.lumina.connectivity.relay.RelaySupportCode
 import com.lumina.connectivity.relay.RelaySupportConnection
 import com.lumina.connectivity.vnc.VncMachineStore
 import com.lumina.domain.db.LuminaDatabase
-import com.lumina.domain.model.ConnectionProfile
 import com.lumina.domain.model.LuminaConfig
-import com.lumina.domain.model.NegotiatedSession
 import com.lumina.domain.model.RdpMachine
 import com.lumina.domain.model.RemoteHost
 import com.lumina.domain.model.SavedHost
 import com.lumina.domain.model.SessionInvitation
 import com.lumina.domain.model.SshTunnelConfig
-import com.lumina.domain.model.StreamMetrics
 import com.lumina.domain.model.VncMachine
 import com.lumina.domain.repository.ConfigRepository
 import com.lumina.domain.repository.HostRepository
-import com.lumina.domain.repository.MachineLifecycleRepository
 import com.lumina.domain.repository.SavedHostRepository
-import com.lumina.domain.repository.SessionRepository
+import com.lumina.domain.repository.SqlDelightSessionRepository
 import com.lumina.domain.security.CredentialVault
 import com.lumina.ui.viewmodel.session.FakeConfigRepository
 import kotlinx.coroutines.CancellationException
@@ -38,35 +34,25 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 
-/**
- * Home connect coordinator credential side effects (tests#1):
- *  - updateSshCredential's blank-password-preserves-existing-vault contract;
- *  - disabled tunnel removes the vault entry;
- *  - saveRdpMachine writes the RDP password to the vault;
- *  - deleteVncMachine / deleteRdpMachine clear both credential rows;
- *  - prepareRelayDeviceConnect persists relay password + last-host bookkeeping.
- *
- * Uses the REAL [CredentialVault] over an in-memory SQLite database plus
- * in-memory repository fakes (same pattern as SessionConnectCoordinatorTest).
- */
 class HomeConnectCoordinatorTest {
-    private fun newVault(): CredentialVault {
+    private fun newDatabase(): LuminaDatabase {
         val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
         LuminaDatabase.Schema.create(driver)
-        return CredentialVault(LuminaDatabase(driver))
+        return LuminaDatabase(driver)
     }
 
-    private fun newCoordinator(vault: CredentialVault): HomeConnectCoordinator = newCoordinator(vault, FakeConfigRepository(LuminaConfig()))
-
-    private fun newCoordinator(vault: CredentialVault, configRepository: ConfigRepository): HomeConnectCoordinator {
-        val sessionRepository = FakeSessionRepository()
+    private fun newCoordinator(
+        database: LuminaDatabase,
+        configRepository: ConfigRepository = FakeConfigRepository(LuminaConfig()),
+    ): HomeConnectCoordinator {
+        val sessionRepository = SqlDelightSessionRepository(database)
         return HomeConnectCoordinator(
             configRepository = configRepository,
             hostRepository = RecordingHostRepository(),
             sessionRepository = sessionRepository,
             machineLifecycleRepository = sessionRepository,
             savedHostsRepository = NoOpSavedHostRepository(),
-            credentialVault = vault,
+            credentialVault = CredentialVault(database),
             relayDeviceRegistry = ThrowingRelayRegistry,
             relayBootstrapClient = RelayBootstrapClient(configRepository),
             vncMachineStore = VncMachineStore(sessionRepository, sessionRepository),
@@ -77,7 +63,7 @@ class HomeConnectCoordinatorTest {
     @Test
     fun invitationPreviewDoesNotChangeRelayOrPersistAccessCode() = runBlocking {
         val config = FakeConfigRepository(LuminaConfig())
-        val coordinator = newCoordinator(newVault(), config)
+        val coordinator = newCoordinator(newDatabase(), config)
         val preview = coordinator.parseInvitationDeepLink("lumina://connect?deviceId=123456789&relay=https%3A%2F%2Fexample.com&code=ABC123")
         assertEquals("123456789", preview?.deviceId)
         assertNull(config.getConfig().connectivity.relayUrl)
@@ -91,7 +77,7 @@ class HomeConnectCoordinatorTest {
                 it.copy(connectivity = it.connectivity.copy(relayUrl = "https://trusted.example"))
             },
         )
-        val coordinator = newCoordinator(newVault(), config)
+        val coordinator = newCoordinator(newDatabase(), config)
         assertFailsWith<IllegalArgumentException> {
             coordinator.applyInvitation(SessionInvitation("123456789", relayUrl = "file:///tmp/relay"))
         }
@@ -106,7 +92,7 @@ class HomeConnectCoordinatorTest {
                 throw CancellationException("cancelled confirmation")
         }
         assertFailsWith<CancellationException> {
-            newCoordinator(newVault(), cancelled).applyInvitation(
+            newCoordinator(newDatabase(), cancelled).applyInvitation(
                 SessionInvitation("123456789", relayUrl = "https://relay.example"),
             )
         }
@@ -115,8 +101,9 @@ class HomeConnectCoordinatorTest {
 
     @Test
     fun saveVncMachineStoresSshPasswordAndBlankEditPreservesVaultValue() = runBlocking {
-        val vault = newVault()
-        val coordinator = newCoordinator(vault)
+        val database = newDatabase()
+        val vault = CredentialVault(database)
+        val coordinator = newCoordinator(database)
 
         coordinator.saveVncMachine(
             machine("m-1", "vnc://box.local:5900").copy(
@@ -141,8 +128,9 @@ class HomeConnectCoordinatorTest {
 
     @Test
     fun disabledSshTunnelRemovesVaultEntry() = runBlocking {
-        val vault = newVault()
-        val coordinator = newCoordinator(vault)
+        val database = newDatabase()
+        val vault = CredentialVault(database)
+        val coordinator = newCoordinator(database)
 
         coordinator.saveVncMachine(
             machine("m-1", "vnc://box.local:5900").copy(
@@ -163,8 +151,9 @@ class HomeConnectCoordinatorTest {
 
     @Test
     fun saveRdpMachineWritesPasswordToVault() = runBlocking {
-        val vault = newVault()
-        val coordinator = newCoordinator(vault)
+        val database = newDatabase()
+        val vault = CredentialVault(database)
+        val coordinator = newCoordinator(database)
         val machine =
             RdpMachine(id = "rdp-1", name = "Windows Box", host = "10.0.0.9", username = "admin")
 
@@ -175,8 +164,9 @@ class HomeConnectCoordinatorTest {
 
     @Test
     fun deleteMachinesClearBothProtocolAndPasswordRows() = runBlocking {
-        val vault = newVault()
-        val coordinator = newCoordinator(vault)
+        val database = newDatabase()
+        val vault = CredentialVault(database)
+        val coordinator = newCoordinator(database)
         val vnc = machine("m-1", "vnc://box.local:5900")
         val rdp =
             RdpMachine(id = "rdp-1", name = "Windows Box", host = "10.0.0.9", username = "admin")
@@ -195,9 +185,10 @@ class HomeConnectCoordinatorTest {
 
     @Test
     fun prepareRelayDeviceConnectPersistsCredentialWithoutInventingSuccessfulHistory() = runBlocking {
-        val vault = newVault()
+        val database = newDatabase()
+        val vault = CredentialVault(database)
         val configRepository = FakeConfigRepository(LuminaConfig())
-        val coordinator = newCoordinator(vault, configRepository)
+        val coordinator = newCoordinator(database, configRepository)
 
         coordinator.prepareRelayDeviceConnect("123456789", "relay-pass", "Bernardos Mac")
 
@@ -248,42 +239,6 @@ private object ThrowingRelayRegistry : RelayDeviceRegistry {
     override suspend fun heartbeat(relayUrl: String, deviceId: String, token: String): Boolean = false
 
     override suspend fun fetchPendingSession(relayUrl: String, deviceId: String, token: String): RelayPendingSession? = null
-}
-
-/** Minimal in-memory [SessionRepository] + [MachineLifecycleRepository]; machine stores go through both. */
-private class FakeSessionRepository :
-    SessionRepository,
-    MachineLifecycleRepository {
-    private val profiles = mutableListOf<ConnectionProfile>()
-
-    override fun observeActiveSession(): Flow<NegotiatedSession?> = MutableStateFlow(null)
-
-    override fun observeMetrics(): Flow<StreamMetrics> = MutableStateFlow(StreamMetrics())
-
-    override suspend fun getProfiles(): List<ConnectionProfile> = profiles.toList()
-
-    override suspend fun saveProfile(profile: ConnectionProfile) {
-        profiles.removeAll { it.id == profile.id }
-        profiles.add(profile)
-    }
-
-    override suspend fun deleteProfile(id: String) {
-        profiles.removeAll { it.id == id }
-    }
-
-    override suspend fun saveMachineAtomic(
-        profile: ConnectionProfile,
-        host: RemoteHost?,
-        vncPassword: String?,
-        sshPassword: String?,
-    ): Unit = saveProfile(profile)
-
-    override suspend fun deleteMachineCascade(hostId: String) {
-        profiles.removeAll { it.hostId == hostId || it.id == hostId }
-    }
-
-    override suspend fun profileForHostId(hostId: String): ConnectionProfile? =
-        profiles.find { it.hostId == hostId } ?: profiles.find { it.id == hostId }
 }
 
 /** In-memory [HostRepository] recording upserts; assertions stay on vault/config state. */

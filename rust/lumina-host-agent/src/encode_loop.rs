@@ -202,8 +202,9 @@ pub(crate) fn run_encode_loop(encode: EncodeLoop) -> Result<(), String> {
     };
 
     while !stop.load(Ordering::Acquire) {
+        state.recover_pipeline(&context);
         if context.packet_tx.receiver_count() == 0 {
-            state.idle(&context);
+            state.idle();
             thread::sleep(Duration::from_millis(100));
             continue;
         }
@@ -232,22 +233,20 @@ pub(crate) fn run_encode_loop(encode: EncodeLoop) -> Result<(), String> {
 }
 
 impl EncodeState {
-    /// No viewer is subscribed: stop capturing, and while video is failed,
-    /// probe a full reopen on the bounded recovery cadence.
-    fn idle(&mut self, ctx: &EncodeContext) {
+    /// No viewer is subscribed: stop capturing.
+    fn idle(&mut self) {
         self.refinement = StaticRefinement::default();
         self.capture.pause();
         // A broadcast channel without viewers is idle, not disconnected.
         // Keep the worker alive for a later connection, without capturing.
         self.retry.force_keyframe = true;
         self.next_frame = Instant::now();
+    }
+
+    fn recover_pipeline(&mut self, ctx: &EncodeContext) {
         if recovery_probe_due(self.video_failed, self.last_recovery_probe.elapsed()) {
             self.last_recovery_probe = Instant::now();
-            // Bounded recovery probe: a failed pipeline with no viewers
-            // must still heal itself (reattached display, freed encoder
-            // resources) instead of sleeping until the next viewer trips
-            // over the corpse. One full open attempt per interval, none
-            // once recovered.
+            // Retry a failed pipeline on the same cadence with or without viewers.
             let (max_width, max_height, bitrate_kbps, fps, color_matrix) =
                 ctx.stream_config.snapshot();
             let requested_display = ctx.display_index.index();
@@ -270,6 +269,7 @@ impl EncodeState {
                     self.capture = ctx.shared_capture.subscribe();
                     self.encoder = new_encoder;
                     self.encoded_generation = None;
+                    self.encoder_generation_changed = true;
                     self.active = requested;
                     self.frame_interval = Duration::from_micros(1_000_000 / u64::from(fps.max(1)));
                     self.next_frame = Instant::now();
@@ -279,9 +279,7 @@ impl EncodeState {
                     self.refinement = StaticRefinement::default();
                     self.frame_failures = 0;
                     self.video_failed = false;
-                    // Not `ready`: with no subscriber nothing has been
-                    // encoded yet. The first viewer's first frame will
-                    // prove the reopened pipeline end to end.
+                    // A published frame confirms that the reopened pipeline works.
                     ctx.sharing_state
                         .set_video(VideoServiceStatus::initializing());
                     info!(

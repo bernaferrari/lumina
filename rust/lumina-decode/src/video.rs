@@ -161,6 +161,16 @@ impl VideoDecoder {
         })
     }
 
+    /// Reuse a viewer-owned buffer after the last reader releases it.
+    pub fn recycle_rgba(&mut self, buffer: Vec<u8>) {
+        #[cfg(any(feature = "dav1d", feature = "vpx"))]
+        if self.rgba_buffer.is_empty() {
+            self.rgba_buffer = buffer;
+        }
+        #[cfg(not(any(feature = "dav1d", feature = "vpx")))]
+        drop(buffer);
+    }
+
     pub fn reference_identity(&self) -> Option<DecoderReferenceIdentity> {
         let identity = self.reference_identity;
         #[cfg(all(feature = "videotoolbox", any(target_os = "macos", target_os = "ios")))]
@@ -484,6 +494,7 @@ impl VideoDecoder {
                 .unwrap_or(4)
                 .clamp(2, 8);
             settings.set_n_threads(threads);
+            settings.set_max_frame_delay(1);
             let decoder = dav1d::Decoder::with_settings(&settings).map_err(|error| {
                 LuminaError::Codec(format!("dav1d decoder init failed: {error}"))
             })?;
