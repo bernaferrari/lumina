@@ -2516,7 +2516,7 @@ class SessionViewModelCharacterizationTest {
         override suspend fun deleteProfile(id: String) {
             profiles.removeAll { it.id == id }
         }
-        override suspend fun saveMachineAtomic(profile: ConnectionProfile, host: RemoteHost?, vncPassword: String?, sshPassword: String?) {
+        override suspend fun saveMachineAtomic(profile: ConnectionProfile, host: RemoteHost?, vncPassword: String?, sshPassword: String?, rdpPassword: String?) {
             saveProfile(profile)
         }
 

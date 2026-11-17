@@ -209,7 +209,7 @@ const stream = new StreamCanvas(els.canvas, { smoothScaling: true });
 const decoder = new StreamDecoder((frame) => stream.present(frame));
 const latestVideoSlot = new LatestVideoSlot();
 
-const sessionControl = createSessionControl({ getState: () => state });
+const sessionControl = createSessionControl({ getState: () => state, presentedFrame: () => stream.presentedFrameUs });
 const { sendInput, sendControlFrame } = sessionControl;
 const textDraft = createTextDraft({
   captureTransport: sessionControl.captureTransport,
@@ -267,6 +267,7 @@ const sessionDisplays = createSessionDisplays({
   getSessionUi: () => sessionUi,
   sendControlFrame,
   setStatus,
+  releaseInput: () => releaseHeldInput(),
 });
 const {
   updateDisplayButton,
@@ -544,6 +545,21 @@ async function ensureCodecs(isCurrent = () => true) {
 // one-time wormhole (support-code) flow. Both end with a relay session
 // ({ sessionId, token, relayEndpoint, iceServers }) that the viewer signs in
 // with; the difference is only how that session was obtained.
+let shareWatchState = null;
+
+function setBrowserShareMode(enabled) {
+  if (enabled && shareWatchState === null) {
+    shareWatchState = state.watchOnly;
+    state.watchOnly = true;
+  } else if (!enabled && shareWatchState !== null) {
+    state.watchOnly = shareWatchState;
+    shareWatchState = null;
+  }
+  for (const element of [els.btnPaste, els.btnKeyboard, els.btnRemoteClipboard, els.btnFiles, els.btnWatch, els.inputMode, els.btnDrag]) {
+    if (element) element.disabled = enabled;
+  }
+}
+
 async function connectRelaySession(session, pairing = state.lastEndpointPairing, attempt = connectionAttempt) {
   if (attempt !== connectionAttempt) return;
   const password = pairing?.credential;
@@ -591,6 +607,8 @@ async function connectRelaySession(session, pairing = state.lastEndpointPairing,
       if (viewer !== state.webrtc || viewer.closed || attempt !== connectionAttempt) return;
       state.e2eeMode = mode;
       if (mode === "webrtc-native-fs" && videoKey) {
+        const browserScreen = Boolean(pairing.code && !pairing.certificate);
+        setBrowserShareMode(browserScreen);
         decoder.setCodec(videoCodec);
         state.sessionCryptoKey = videoKey;
         state.e2eeReady = true;
@@ -598,8 +616,8 @@ async function connectRelaySession(session, pairing = state.lastEndpointPairing,
         state.connected = true;
         if (state.connectMode === "relay") rememberRelayDevice(pairing.deviceId);
         stopAutoReconnect();
-        enableAudioSupport();
-        setStatus("Connected via relay · native FS E2EE", "ok");
+        if (!browserScreen) enableAudioSupport();
+        setStatus(browserScreen ? "Connected · View only" : "Connected via relay · native FS E2EE", "ok");
         setPathChip("Relay · FS");
         showOverlay("Waiting for video…", true);
         sendControlFrame(encodeControlListDisplays());
@@ -612,6 +630,15 @@ async function connectRelaySession(session, pairing = state.lastEndpointPairing,
       if (viewer !== state.webrtc || attempt !== connectionAttempt) return;
       if (connectionState === "connected") {
         setStatus("Verifying computer…", "connecting");
+      }
+      if (connectionState === "recovering") {
+        releaseHeldInput();
+        state.connected = false;
+        setStatus("Restoring network connection…", "connecting");
+      }
+      if (connectionState === "connected" && state.e2eeReady) {
+        state.connected = true;
+        setStatus("Connected", "ok");
       }
       if (connectionState === "failed" || connectionState === "disconnected" || connectionState === "closed") {
         state.connected = false;
@@ -635,7 +662,7 @@ async function connectRelaySession(session, pairing = state.lastEndpointPairing,
       ?? earliestTurnExpiryFromSession(session.iceServers);
     if (expiry && state.connectMode !== "wormhole") {
       viewer.scheduleIceRefresh(expiry, async () => {
-        const refreshed = await fetchIceServers(session.relayEndpoint, session.token);
+        const refreshed = await fetchIceServers(session.relayEndpoint, session.token, viewer.signaling.signal);
         return refreshed ?? null;
       });
     }
@@ -671,6 +698,7 @@ function beginRelayConnect({ hostLabel, pathChip, overlay, mode = "relay" }) {
   state.e2eeReady = false;
 
   showSession(true);
+  startHealthLoop();
   setupDragDrop(els.canvas, sessionFiles);
   showOverlay(overlay, true);
   setStatus(`Connecting to ${hostLabel}…`);
@@ -803,6 +831,8 @@ function setShareStatus(text, isError = false) {
 }
 
 function teardownTransports() {
+  stopHealthLoop();
+  setBrowserShareMode(false);
   relayConnectAbort?.abort();
   releaseHeldInput();
   resetTrackpadPosition();
@@ -858,6 +888,7 @@ async function connect(wsUrl, hostLabel) {
   state.handshakeResolve = null;
 
   showSession(true);
+  startHealthLoop();
   setupDragDrop(els.canvas, sessionFiles);
   showOverlay("Connecting…", true);
   setStatus(`Connecting to ${hostLabel || wsUrl}…`);
@@ -1661,14 +1692,46 @@ function drawSparkline() {
   }
 }
 
+function stopHealthLoop() {
+  clearInterval(healthTimer);
+  healthTimer = null;
+  rttHistory = [];
+  Object.assign(latestMetrics, { fps: null, bitrateMbps: null, latencyMs: null });
+}
+
 function startHealthLoop() {
   if (healthTimer != null) return;
-  healthTimer = setInterval(() => {
-    renderHealthDashboard();
-    const rtt = latestMetrics.latencyMs;
-    rttHistory.push(rtt != null && Number.isFinite(rtt) ? rtt : null);
-    if (rttHistory.length > RTT_HISTORY_MAX) rttHistory.shift();
-    if (!els.healthPanel?.hidden) drawSparkline();
+  let lastTick = performance.now();
+  let lastFrames = stream.framesPresented;
+  let lastBytes = null;
+  let sampling = false;
+  healthTimer = setInterval(async () => {
+    const now = performance.now();
+    const intervalMs = now - lastTick;
+    const viewer = state.webrtc;
+    const timer = healthTimer;
+    if (sampling) return;
+    sampling = true;
+    try {
+      const path = await viewer?.selectedRouteMetrics();
+      if (timer !== healthTimer || state.webrtc !== viewer) return;
+      latestMetrics.fps = (stream.framesPresented - lastFrames) * 1000 / intervalMs;
+      lastFrames = stream.framesPresented;
+      lastTick = now;
+      if (path) {
+        latestMetrics.latencyMs = path.latencyMs;
+        latestMetrics.bitrateMbps = lastBytes == null ? null : Math.max(0, path.bytesReceived - lastBytes) * 8 / (intervalMs * 1000);
+        lastBytes = path.bytesReceived;
+        setPathChip(path.relayed ? "TURN · FS" : "Peer to peer · FS");
+      }
+      renderHealthDashboard();
+      const rtt = latestMetrics.latencyMs;
+      rttHistory.push(rtt != null && Number.isFinite(rtt) ? rtt : null);
+      if (rttHistory.length > RTT_HISTORY_MAX) rttHistory.shift();
+      if (!els.healthPanel?.hidden) drawSparkline();
+    } finally {
+      sampling = false;
+    }
   }, 1000);
 }
 

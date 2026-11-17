@@ -569,6 +569,32 @@ void uniffi_lumina_ffi_fn_free_nativehostinputadmission(uint64_t handle, RustCal
 int8_t uniffi_lumina_ffi_fn_method_nativehostinputadmission_is_current(uint64_t ptr, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_CLONE_RDPCONNECTATTEMPT
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_CLONE_RDPCONNECTATTEMPT
+uint64_t uniffi_lumina_ffi_fn_clone_rdpconnectattempt(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FREE_RDPCONNECTATTEMPT
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FREE_RDPCONNECTATTEMPT
+void uniffi_lumina_ffi_fn_free_rdpconnectattempt(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_CONSTRUCTOR_RDPCONNECTATTEMPT_NEW
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_CONSTRUCTOR_RDPCONNECTATTEMPT_NEW
+uint64_t uniffi_lumina_ffi_fn_constructor_rdpconnectattempt_new(RustCallStatus *_Nonnull out_status
+
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_METHOD_RDPCONNECTATTEMPT_CANCEL
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_METHOD_RDPCONNECTATTEMPT_CANCEL
+void uniffi_lumina_ffi_fn_method_rdpconnectattempt_cancel(uint64_t ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_METHOD_RDPCONNECTATTEMPT_CONNECT
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_METHOD_RDPCONNECTATTEMPT_CONNECT
+uint64_t uniffi_lumina_ffi_fn_method_rdpconnectattempt_connect(uint64_t ptr, RustBuffer config, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_CLONE_LOCALRECEIVEDCATALOG
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_CLONE_LOCALRECEIVEDCATALOG
 uint64_t uniffi_lumina_ffi_fn_clone_localreceivedcatalog(uint64_t handle, RustCallStatus *_Nonnull out_status
@@ -1568,6 +1594,11 @@ void uniffi_lumina_ffi_fn_func_rdp_send_key(uint32_t key_code, int8_t pressed, R
 void uniffi_lumina_ffi_fn_func_rdp_send_pointer(uint16_t x, uint16_t y, uint8_t button_mask, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_SEND_TEXT
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_SEND_TEXT
+void uniffi_lumina_ffi_fn_func_rdp_send_text(RustBuffer text, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_SEND_WHEEL
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_SEND_WHEEL
 void uniffi_lumina_ffi_fn_func_rdp_send_wheel(uint16_t x, uint16_t y, int32_t delta_x, int32_t delta_y, RustCallStatus *_Nonnull out_status
@@ -1621,10 +1652,20 @@ void uniffi_lumina_ffi_fn_func_rdp_sftp_close(RustCallStatus *_Nonnull out_statu
 uint64_t uniffi_lumina_ffi_fn_func_rdp_sftp_download(RustBuffer remote_path, RustBuffer local_path, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_SFTP_DOWNLOAD_OWNED
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_SFTP_DOWNLOAD_OWNED
+uint64_t uniffi_lumina_ffi_fn_func_rdp_sftp_download_owned(uint64_t generation, RustBuffer remote_path, RustBuffer local_path, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_SFTP_IS_OPEN
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_SFTP_IS_OPEN
 int8_t uniffi_lumina_ffi_fn_func_rdp_sftp_is_open(RustCallStatus *_Nonnull out_status
 
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_SFTP_IS_OPEN_OWNED
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_SFTP_IS_OPEN_OWNED
+int8_t uniffi_lumina_ffi_fn_func_rdp_sftp_is_open_owned(uint64_t generation, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_SFTP_LIST
@@ -1632,9 +1673,19 @@ int8_t uniffi_lumina_ffi_fn_func_rdp_sftp_is_open(RustCallStatus *_Nonnull out_s
 RustBuffer uniffi_lumina_ffi_fn_func_rdp_sftp_list(RustBuffer path, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_SFTP_LIST_OWNED
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_SFTP_LIST_OWNED
+RustBuffer uniffi_lumina_ffi_fn_func_rdp_sftp_list_owned(uint64_t generation, RustBuffer path, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_SFTP_OPEN
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_SFTP_OPEN
 void uniffi_lumina_ffi_fn_func_rdp_sftp_open(RustBuffer config, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_SFTP_OPEN_OWNED
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_SFTP_OPEN_OWNED
+void uniffi_lumina_ffi_fn_func_rdp_sftp_open_owned(uint64_t generation, RustBuffer config, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_SFTP_READ_BYTES
@@ -1650,6 +1701,11 @@ uint64_t uniffi_lumina_ffi_fn_func_rdp_sftp_upload(RustBuffer local_path, RustBu
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_SFTP_UPLOAD_BYTES
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_SFTP_UPLOAD_BYTES
 uint64_t uniffi_lumina_ffi_fn_func_rdp_sftp_upload_bytes(RustBuffer data, RustBuffer remote_path, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_SFTP_UPLOAD_OWNED
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_SFTP_UPLOAD_OWNED
+uint64_t uniffi_lumina_ffi_fn_func_rdp_sftp_upload_owned(uint64_t generation, RustBuffer local_path, RustBuffer remote_path, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_SSH_EXEC
@@ -1935,6 +1991,12 @@ void uniffi_lumina_ffi_fn_func_vnc_send_pointer(uint16_t x, uint16_t y, uint8_t 
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_SESSION_TOKEN
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_SESSION_TOKEN
 RustBuffer uniffi_lumina_ffi_fn_func_vnc_session_token(RustCallStatus *_Nonnull out_status
+
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_TAKE_CURSOR_CHANGE
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_TAKE_CURSOR_CHANGE
+RustBuffer uniffi_lumina_ffi_fn_func_vnc_take_cursor_change(RustCallStatus *_Nonnull out_status
 
 );
 #endif
@@ -2634,6 +2696,12 @@ uint16_t uniffi_lumina_ffi_checksum_func_rdp_send_pointer(void
 
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_SEND_TEXT
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_SEND_TEXT
+uint16_t uniffi_lumina_ffi_checksum_func_rdp_send_text(void
+
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_SEND_WHEEL
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_SEND_WHEEL
 uint16_t uniffi_lumina_ffi_checksum_func_rdp_send_wheel(void
@@ -2694,9 +2762,21 @@ uint16_t uniffi_lumina_ffi_checksum_func_rdp_sftp_download(void
 
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_SFTP_DOWNLOAD_OWNED
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_SFTP_DOWNLOAD_OWNED
+uint16_t uniffi_lumina_ffi_checksum_func_rdp_sftp_download_owned(void
+
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_SFTP_IS_OPEN
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_SFTP_IS_OPEN
 uint16_t uniffi_lumina_ffi_checksum_func_rdp_sftp_is_open(void
+
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_SFTP_IS_OPEN_OWNED
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_SFTP_IS_OPEN_OWNED
+uint16_t uniffi_lumina_ffi_checksum_func_rdp_sftp_is_open_owned(void
 
 );
 #endif
@@ -2706,9 +2786,21 @@ uint16_t uniffi_lumina_ffi_checksum_func_rdp_sftp_list(void
 
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_SFTP_LIST_OWNED
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_SFTP_LIST_OWNED
+uint16_t uniffi_lumina_ffi_checksum_func_rdp_sftp_list_owned(void
+
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_SFTP_OPEN
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_SFTP_OPEN
 uint16_t uniffi_lumina_ffi_checksum_func_rdp_sftp_open(void
+
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_SFTP_OPEN_OWNED
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_SFTP_OPEN_OWNED
+uint16_t uniffi_lumina_ffi_checksum_func_rdp_sftp_open_owned(void
 
 );
 #endif
@@ -2727,6 +2819,12 @@ uint16_t uniffi_lumina_ffi_checksum_func_rdp_sftp_upload(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_SFTP_UPLOAD_BYTES
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_SFTP_UPLOAD_BYTES
 uint16_t uniffi_lumina_ffi_checksum_func_rdp_sftp_upload_bytes(void
+
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_SFTP_UPLOAD_OWNED
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_SFTP_UPLOAD_OWNED
+uint16_t uniffi_lumina_ffi_checksum_func_rdp_sftp_upload_owned(void
 
 );
 #endif
@@ -3048,6 +3146,12 @@ uint16_t uniffi_lumina_ffi_checksum_func_vnc_session_token(void
 
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_TAKE_CURSOR_CHANGE
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_TAKE_CURSOR_CHANGE
+uint16_t uniffi_lumina_ffi_checksum_func_vnc_take_cursor_change(void
+
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_WIDTH
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_WIDTH
 uint16_t uniffi_lumina_ffi_checksum_func_vnc_width(void
@@ -3201,6 +3305,18 @@ uint16_t uniffi_lumina_ffi_checksum_method_nativegliffsession_scroll(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_METHOD_NATIVEHOSTINPUTADMISSION_IS_CURRENT
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_METHOD_NATIVEHOSTINPUTADMISSION_IS_CURRENT
 uint16_t uniffi_lumina_ffi_checksum_method_nativehostinputadmission_is_current(void
+
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_METHOD_RDPCONNECTATTEMPT_CANCEL
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_METHOD_RDPCONNECTATTEMPT_CANCEL
+uint16_t uniffi_lumina_ffi_checksum_method_rdpconnectattempt_cancel(void
+
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_METHOD_RDPCONNECTATTEMPT_CONNECT
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_METHOD_RDPCONNECTATTEMPT_CONNECT
+uint16_t uniffi_lumina_ffi_checksum_method_rdpconnectattempt_connect(void
 
 );
 #endif
@@ -3831,6 +3947,12 @@ uint16_t uniffi_lumina_ffi_checksum_constructor_computeraccessrequest_ask(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_CONSTRUCTOR_NATIVEGLIFFSESSION_OPEN
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_CONSTRUCTOR_NATIVEGLIFFSESSION_OPEN
 uint16_t uniffi_lumina_ffi_checksum_constructor_nativegliffsession_open(void
+
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_CONSTRUCTOR_RDPCONNECTATTEMPT_NEW
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_CONSTRUCTOR_RDPCONNECTATTEMPT_NEW
+uint16_t uniffi_lumina_ffi_checksum_constructor_rdpconnectattempt_new(void
 
 );
 #endif

@@ -192,6 +192,9 @@ impl UInputBackend {
     }
 
     pub fn button(&mut self, button: u32, pressed: bool) -> io::Result<()> {
+        if pressed && let Some(pointer) = self.wayland_pointer.as_mut() {
+            pointer.confirm_placement()?;
+        }
         let code = match button {
             0 => KeyCode::BTN_LEFT,
             1 => KeyCode::BTN_RIGHT,
@@ -208,6 +211,9 @@ impl UInputBackend {
     }
 
     pub fn scroll(&mut self, dx: i32, dy: i32) -> io::Result<()> {
+        if let Some(pointer) = self.wayland_pointer.as_mut() {
+            pointer.confirm_placement()?;
+        }
         let mut events = Vec::with_capacity(2);
         if dx != 0 {
             events.push(InputEvent::new(

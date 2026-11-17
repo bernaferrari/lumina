@@ -3,8 +3,20 @@ package com.lumina.ui.platform
 import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
-actual fun readClipboardContent(): ClipboardContent? {
+private const val MAX_CLIPBOARD_IMAGE_BYTES = 8 * 1024 * 1024
+
+actual fun readClipboardContent(): ClipboardContent? = try {
+    readAndroidClipboardContent()
+} catch (_: ClipboardImageTooLargeException) {
+    null
+}
+
+private fun readAndroidClipboardContent(): ClipboardContent? {
     val context = clipboardContext ?: return null
     val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
     val clip = manager?.primaryClip ?: return null
@@ -12,8 +24,8 @@ actual fun readClipboardContent(): ClipboardContent? {
 
     val item = clip.getItemAt(0)
     val uri: Uri? = item.uri
-    if (uri != null) {
-        readImageFromUri(context, uri)?.let { return it }
+    if (uri != null && clip.description.hasMimeType("image/*")) {
+        return readImageFromUri(context, uri)
     }
 
     val text = item.coerceToText(context)?.toString()
@@ -24,10 +36,27 @@ actual fun readClipboardContent(): ClipboardContent? {
 }
 
 private fun readImageFromUri(context: Context, uri: Uri): ClipboardContent.Image? {
-    val mime = context.contentResolver.getType(uri) ?: return null
-    if (!mime.startsWith("image/")) return null
-
-    val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
+    val mime: String
+    val bytes: ByteArray
+    try {
+        mime = context.contentResolver.getType(uri) ?: return null
+        if (!mime.startsWith("image/")) return null
+        bytes = context.contentResolver.openInputStream(uri)?.use { input ->
+            val buffer = ByteArray(32 * 1024)
+            val output = ByteArrayOutputStream()
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                if (count > MAX_CLIPBOARD_IMAGE_BYTES - output.size()) throw ClipboardImageTooLargeException()
+                output.write(buffer, 0, count)
+            }
+            output.toByteArray()
+        } ?: return null
+    } catch (_: IOException) {
+        return null
+    } catch (_: SecurityException) {
+        return null
+    }
     val extension =
         when {
             mime.contains("png") -> "png"
@@ -41,3 +70,7 @@ private fun readImageFromUri(context: Context, uri: Uri): ClipboardContent.Image
         mimeType = mime,
     )
 }
+
+
+internal actual suspend fun readClipboardContentForTransfer(): ClipboardContent? =
+    withContext(Dispatchers.IO) { readAndroidClipboardContent() }

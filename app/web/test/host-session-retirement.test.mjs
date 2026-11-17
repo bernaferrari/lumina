@@ -146,6 +146,7 @@ test("old close rejection cannot mutate fresh session or expose routing credenti
   assert.ok(oldClose, "retirement must release the actual old relay room");
   assert.deepEqual(JSON.parse(oldClose.options.body), { token: "old-exact-session-token" });
   assert.equal(new URL(oldClose.url).search, "");
+  assert.equal(oldClose.options.redirect, "error");
   assert.equal(oldClose.options.body.includes(credential), false);
   assert.equal(oldClose.options.body.includes("registration-owner-token"), false);
   assert.ok(warnings.length > 0, "rejected cleanup is a truthful generic diagnostic");
@@ -406,4 +407,68 @@ test("browser discovery keeps the device owner token bound to its original relay
   response.resolve([{ id: "987654321", online: true }]);
   await pending;
   assert.equal(rendered, 0);
+});
+
+test("a relay answer is retried with the original SDP after a transient failure", async t => {
+  const published = [];
+  let offers = 0;
+  let created = 0;
+  const { host } = fixture(t, async (url, options) => {
+    if (String(url).endsWith("/close")) return reply();
+    if (options.method === "POST") {
+      published.push(JSON.parse(options.body));
+      return reply({}, published.length === 1 ? 503 : 200);
+    }
+    offers++;
+    return reply({ sdp: "viewer-offer" });
+  });
+  await host.acceptSession(room("retry"));
+  const peer = host.pc;
+  peer.setRemoteDescription = async description => { peer.remoteDescription = description; };
+  peer.createAnswer = async () => ({ type: "answer", sdp: "host-answer-" + ++created });
+  peer.setLocalDescription = async description => { peer.localDescription = description; };
+
+  t.mock.timers.tick(200); await settle();
+  assert.equal(published.length, 1);
+  t.mock.timers.tick(200); await settle();
+  assert.equal(published.length, 2);
+  assert.deepEqual(published[1], published[0]);
+  assert.equal(offers, 1);
+  assert.equal(created, 1);
+});
+
+test("retiring browser sharing aborts active offer lookup", async t => {
+  let signal;
+  const { host } = fixture(t, async (url, options) => {
+    if (String(url).endsWith("/close")) return reply();
+    signal = options.signal;
+    return new Promise((resolve, reject) => {
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    });
+  });
+  await host.acceptSession(room("abort"));
+  t.mock.timers.tick(200); await settle();
+  assert.equal(signal?.aborted, false);
+  host.retireViewerTransport(); await settle();
+  assert.equal(signal?.aborted, true);
+  assert.equal(host.pc, null);
+});
+
+
+test("rejected room authorization stops retrying and resumes viewer admission", async t => {
+  let requests = 0;
+  let resumed = false;
+  const { host, statuses } = fixture(t, async url => {
+    if (String(url).endsWith("/close")) return reply();
+    requests++;
+    return reply({}, 401);
+  });
+  host.resumeViewerPolling = () => { resumed = true; };
+  await host.acceptSession(room("expired"));
+  t.mock.timers.tick(200); await settle();
+  t.mock.timers.tick(1000); await settle();
+  assert.equal(requests, 1);
+  assert.equal(host.pc, null);
+  assert.equal(resumed, true);
+  assert.ok(statuses.some(([message, error]) => error && /expired/.test(message)));
 });

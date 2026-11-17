@@ -77,6 +77,7 @@ internal fun LuminaDialogFrame(
     scrollContent: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    if (com.lumina.ui.security.LocalAppPrivacyLocked.current) return
     DialogHostConstraints { maxWidth, maxHeight ->
         if (presentsAsSheet(maxWidth)) {
             LuminaSheetFrame(

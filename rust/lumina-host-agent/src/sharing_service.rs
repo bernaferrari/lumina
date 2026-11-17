@@ -429,7 +429,7 @@ pub fn dispatch() -> Result<bool> {
         Action::Stop => {
             systemctl(&["stop", UNIT])?;
             // Off means off: it doesn't come back at the next login either.
-            let _ = systemctl(&["disable", UNIT]);
+            systemctl(&["disable", UNIT])?;
         }
         Action::Nearby { value } => {
             if active() {

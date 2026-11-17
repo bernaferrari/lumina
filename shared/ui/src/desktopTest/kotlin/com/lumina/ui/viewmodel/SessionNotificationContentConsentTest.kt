@@ -284,6 +284,7 @@ class SessionNotificationContentConsentTest {
             host: com.lumina.domain.model.RemoteHost?,
             vncPassword: String?,
             sshPassword: String?,
+        rdpPassword: String?,
         ) = Unit
         override suspend fun deleteMachineCascade(hostId: String) = Unit
         override suspend fun profileForHostId(hostId: String): ConnectionProfile? = null

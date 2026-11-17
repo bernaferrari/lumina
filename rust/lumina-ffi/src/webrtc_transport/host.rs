@@ -315,7 +315,9 @@ async fn dispatch_host_control(
     };
     use std::ops::ControlFlow;
     match message.kind {
-        MSG_LIST_DISPLAYS => return send_host_display_list(connection, transport).await,
+        MSG_LIST_DISPLAYS => {
+            return send_host_display_list(message, connection, transport, grant).await;
+        }
         MSG_CLIPBOARD => {
             if let Ok(payload) = message.parse_clipboard() {
                 // The capture owner queues clipboard work with its separate scope.
@@ -355,8 +357,10 @@ async fn dispatch_host_control(
 }
 
 async fn send_host_display_list(
+    message: &ControlMessage,
     connection: &WebRtcConnection,
     transport: &TransportLease,
+    grant: &crate::host::HostGrantSnapshot,
 ) -> std::ops::ControlFlow<()> {
     let displays = WEBRTC
         .lock()
@@ -377,6 +381,16 @@ async fn send_host_display_list(
         .send_control(&ControlMessage::display_list(&converted).encode())
         .await
         .is_err()
+    {
+        return std::ops::ControlFlow::Break(());
+    }
+    if message.requests_display_selection()
+        && let Some(active) = crate::host::host_granted_selected_display(grant)
+        && converted.iter().any(|display| display.index == active)
+        && connection
+            .send_control(&ControlMessage::observed_display(active).encode())
+            .await
+            .is_err()
     {
         return std::ops::ControlFlow::Break(());
     }

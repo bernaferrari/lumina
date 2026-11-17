@@ -3,6 +3,7 @@ mod auth_ard;
 mod client;
 mod encodings;
 mod extended_clipboard;
+mod input;
 mod protocol;
 #[cfg(feature = "sftp")]
 mod sftp;
@@ -13,6 +14,7 @@ mod vencrypt;
 
 pub use client::{CursorState, DEFAULT_PORT, VncClient, VncDisplay};
 pub use extended_clipboard::ExtendedClipboardData;
+pub use input::VncInputQueue;
 pub use protocol::{
     SshTunnelOptions, VncAuthMode, VncConnectOptions, VncEndpoint, parse_vnc_endpoint,
 };

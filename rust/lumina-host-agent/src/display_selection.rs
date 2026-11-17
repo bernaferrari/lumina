@@ -1,5 +1,5 @@
 //! A selected compositor output is an identity, never a reusable catalog slot.
-use std::sync::RwLock;
+use std::sync::{Mutex, RwLock};
 
 use lumina_core::control::DisplayInfo;
 
@@ -13,13 +13,23 @@ pub(crate) struct DisplayRequest {
 
 pub(crate) struct DisplaySelection {
     selected: RwLock<DisplayRequest>,
+    frames: Mutex<PublishedFrames>,
 }
+#[derive(Default)]
+struct PublishedFrames {
+    previous_max: u64,
+    first: Option<u64>,
+    latest: u64,
+    pointer_positioned: bool,
+}
+
 impl DisplaySelection {
     pub fn new(index: usize) -> Self {
         Self::unresolved(index)
     }
     fn unresolved(index: usize) -> Self {
         Self {
+            frames: Mutex::default(),
             selected: RwLock::new(DisplayRequest {
                 index,
                 name: None,
@@ -28,6 +38,65 @@ impl DisplaySelection {
             }),
         }
     }
+    pub fn fork(&self) -> Self {
+        let mut selected = self.request();
+        selected.generation = 0;
+        Self {
+            selected: RwLock::new(selected),
+            frames: Mutex::default(),
+        }
+    }
+
+    pub fn fixed_output(request: &DisplayRequest) -> Self {
+        Self {
+            selected: RwLock::new(DisplayRequest {
+                generation: 0,
+                available: true,
+                ..request.clone()
+            }),
+            frames: Mutex::default(),
+        }
+    }
+
+    // Called under with_current, so publishing cannot cross a selection change.
+    pub fn record_frame(&self, timestamp: u64, keyframe: bool) {
+        let mut frames = self.frames.lock().unwrap_or_else(|e| e.into_inner());
+        if timestamp <= frames.previous_max {
+            return;
+        }
+        if frames.first.is_none() && keyframe {
+            frames.first = Some(timestamp);
+        }
+        frames.latest = frames.latest.max(timestamp);
+    }
+
+    pub fn permits_input(&self, presented: Option<u64>) -> bool {
+        let selected = self.selected.read().unwrap_or_else(|e| e.into_inner());
+        if selected.generation == 0 && presented.is_none() {
+            return true;
+        }
+        let frames = self.frames.lock().unwrap_or_else(|e| e.into_inner());
+        matches!((frames.first, presented), (Some(first), Some(timestamp)) if timestamp >= first && timestamp <= frames.latest)
+    }
+
+    pub fn note_pointer_move(&self, accepted: bool) {
+        self.frames
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pointer_positioned = accepted;
+    }
+
+    pub fn permits_pointer_action(&self) -> bool {
+        let selected = self.selected.read().unwrap_or_else(|e| e.into_inner());
+        if selected.generation == 0 {
+            return true;
+        }
+        self.frames
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pointer_positioned
+    }
+
     pub fn request(&self) -> DisplayRequest {
         let _ = self.current_output();
         self.selected
@@ -99,6 +168,11 @@ impl DisplaySelection {
         let mut selected = self.selected.write().unwrap_or_else(|e| e.into_inner());
         if selected.name.as_deref() != Some(output.name.as_str()) || !selected.available {
             selected.generation = selected.generation.wrapping_add(1);
+            let mut frames = self.frames.lock().unwrap_or_else(|e| e.into_inner());
+            frames.previous_max = frames.previous_max.max(frames.latest);
+            frames.first = None;
+            frames.latest = 0;
+            frames.pointer_positioned = false;
         }
         selected.name = Some(output.name.clone());
         selected.available = true;
@@ -186,6 +260,34 @@ mod tests {
             primary: index == 0,
         }
     }
+    #[test]
+    fn selection_and_presented_frames_are_owned_by_each_viewer() {
+        let catalog = [output(0, "DP-1"), output(1, "HDMI-A-1")];
+        let default = DisplaySelection::unresolved(0);
+        default.resolve(&catalog).unwrap();
+        let viewer = default.fork();
+        let other = default.fork();
+        viewer.record_frame(100, true);
+        other.record_frame(105, true);
+        assert!(viewer.permits_input(Some(100)));
+        assert!(viewer.select(1, &catalog));
+        assert_eq!(other.resolve(&catalog).unwrap().name, "DP-1");
+        assert!(other.permits_input(Some(105)));
+        viewer.record_frame(110, false);
+        assert!(!viewer.permits_input(Some(110)));
+        viewer.record_frame(120, true);
+        assert!(!viewer.permits_input(None));
+        assert!(!viewer.permits_input(Some(100)));
+        assert!(!viewer.permits_input(Some(121)));
+        assert!(viewer.permits_input(Some(120)));
+        assert!(!viewer.permits_pointer_action());
+        viewer.note_pointer_move(true);
+        assert!(viewer.permits_pointer_action());
+        assert!(viewer.select(0, &catalog));
+        assert!(!viewer.permits_input(Some(120)));
+        assert!(!viewer.permits_pointer_action());
+    }
+
     #[test]
     fn unplug_never_retargets_another_monitor_that_reuses_its_index() {
         let selection = DisplaySelection::unresolved(0);

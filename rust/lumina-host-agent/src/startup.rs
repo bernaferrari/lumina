@@ -101,7 +101,7 @@ pub(crate) fn start_host_audio(
     capture: &CaptureFanout,
 ) -> Option<Arc<std::sync::atomic::AtomicBool>> {
     let audio_enabled = if args.audio {
-        let enabled = audio_capture::spawn_audio_capture(audio_tx.clone(), capture.demand());
+        let enabled = audio_capture::spawn_audio_capture(audio_tx.clone(), capture.audio_viewers());
         info!("host audio capture enabled");
         Some(enabled)
     } else {
@@ -194,7 +194,7 @@ pub(crate) fn load_or_create_identity(identity_dir: &Path) -> anyhow::Result<tls
 pub(crate) fn host_permissions(args: &Args) -> control::HostPermissions {
     control::HostPermissions {
         view: true,
-        input: !args.watch_only,
+        input: !args.watch_only && !lumina_capture::portal_view_only(),
         clipboard: !args.disable_clipboard,
         files: !args.disable_file_transfer,
         // Companion capabilities are host-operator opt-in; the device-scope
@@ -418,6 +418,7 @@ pub(crate) fn start_shared_video(
                             capture_cursor,
                             capture_state.clone(),
                             capture.clone(),
+                            &|| true,
                         )
                     },
                     |outcome| {
@@ -446,6 +447,7 @@ pub(crate) fn start_shared_video(
                     packet_tx.clone(),
                     runtime,
                     sharing_state.viewer(),
+                    display_index.clone(),
                 )
                 .map_err(anyhow::Error::msg)?,
         )

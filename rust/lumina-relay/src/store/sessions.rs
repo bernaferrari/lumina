@@ -227,14 +227,22 @@ impl RelayStore {
             .transpose()
     }
 
-    /// Stamp `ended_at` on a still-open session row (idempotent).
+    /// Close the ledger and all matching history rows atomically and idempotently.
     pub fn end_session(&self, session_id: &str, ended_at: f64) -> StoreResult<()> {
-        let conn = self.conn.lock()?;
-        conn.execute(
+        let mut conn = self.conn.lock()?;
+        let tx = conn.transaction()?;
+        tx.execute(
             "UPDATE sessions SET ended_at = ?2
              WHERE session_id = ?1 AND ended_at IS NULL",
             params![session_id, ended_at],
         )?;
+        tx.execute(
+            "UPDATE session_history SET ended_at = COALESCE(
+                 (SELECT ended_at FROM sessions WHERE session_id = ?1), ?2
+             ) WHERE session_id = ?1 AND ended_at IS NULL",
+            params![session_id, ended_at],
+        )?;
+        tx.commit()?;
         Ok(())
     }
 

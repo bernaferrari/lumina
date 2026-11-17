@@ -675,15 +675,14 @@ pub(crate) fn start_control_pump_for(
                         }
                     }
                     MSG_DIR_LIST => {
-                        {
-                            let listing = message.parse_dir_list().unwrap_or_else(|_| lumina_core::file_browser::DirListPayload::unreadable_response());
+                        let listing = message.parse_dir_list().unwrap_or_else(|_| lumina_core::file_browser::DirListPayload::unreadable_response());
+                        let response = ENGINE.lock().with_session_mut(&pump_session, |state| {
+                            state.directory_replies.take_response(listing.request_id)
+                        }).flatten();
+                        if let Some(response) = response {
                             #[cfg(unix)]
                             file_tasks.observe_folder_capability(&transport, listing.folder_transfer.clone());
-                            let _ = ENGINE.lock().with_session_mut(&pump_session, |state| {
-                                if let Some(response) = state.pending_directory_response.take() {
-                                    let _ = response.send(listing);
-                                }
-                            });
+                            let _ = response.send(listing);
                         }
                     }
                     MSG_FILE_CHUNK => {

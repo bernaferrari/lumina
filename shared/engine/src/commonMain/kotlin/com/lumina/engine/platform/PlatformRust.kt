@@ -18,6 +18,8 @@ expect object PlatformRust {
 
     fun vncConnectConfig(options: VncConnectOptions)
 
+    fun vncSessionToken(): ULong
+    fun vncDisconnectForSession(generation: ULong)
     fun vncDisconnect()
 
     fun vncWidth(): Int
@@ -62,9 +64,10 @@ expect object PlatformRust {
 
     fun vncSshExec(command: String): RustSshExecResult
 
-    fun rdpConnectConfig(options: RdpConnectOptions)
+    suspend fun rdpConnectConfig(options: RdpConnectOptions): ULong
 
-    fun rdpDisconnect()
+    fun rdpSessionToken(): ULong
+    fun rdpDisconnectForSession(generation: ULong)
 
     fun rdpWidth(): Int
 
@@ -81,6 +84,8 @@ expect object PlatformRust {
     fun rdpSendWheel(x: Int, y: Int, deltaX: Int, deltaY: Int)
 
     fun rdpSendKey(keyCode: Int, pressed: Boolean)
+
+    fun rdpSendText(text: String)
 
     fun rdpListDisplays(): List<RustRdpDisplay>
 
@@ -108,15 +113,15 @@ expect object PlatformRust {
 
     fun rdpShareDownload(remotePath: String, localPath: String): Long
 
-    fun rdpSftpOpen(config: VncSshConfig)
+    fun rdpSftpOpenOwned(generation: ULong, config: VncSshConfig)
 
     fun rdpSftpClose()
 
-    fun rdpSftpIsOpen(): Boolean
+    fun rdpSftpIsOpenOwned(generation: ULong): Boolean
 
-    fun rdpSftpList(path: String): RustSftpListing
+    fun rdpSftpListOwned(generation: ULong, path: String): RustSftpListing
 
-    fun rdpSftpDownload(remotePath: String, localPath: String): Long
+    fun rdpSftpDownloadOwned(generation: ULong, remotePath: String, localPath: String): Long
 
-    fun rdpSftpUpload(localPath: String, remotePath: String): Long
+    fun rdpSftpUploadOwned(generation: ULong, localPath: String, remotePath: String): Long
 }

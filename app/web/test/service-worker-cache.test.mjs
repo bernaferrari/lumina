@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash, webcrypto } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
@@ -13,7 +14,7 @@ const json = (body, status = 200, headers = {}) => new Response(JSON.stringify(b
   status, headers: { "Content-Type": "application/json", ...headers },
 });
 
-function workerFixture(network, { waitUntilFailure } = {}) {
+function workerFixture(network, { waitUntilFailure, source = workerSource } = {}) {
   const listeners = new Map();
   const stores = new Map();
   const requests = [];
@@ -64,7 +65,7 @@ function workerFixture(network, { waitUntilFailure } = {}) {
     async skipWaiting() {},
     clients: { async claim() {} },
   };
-  runInNewContext(workerSource, { self, caches, fetch, URL, Request, Response, console, setTimeout, clearTimeout });
+  runInNewContext(source, { self, caches, fetch, URL, Request, Response, console, setTimeout, clearTimeout, crypto: webcrypto });
   return {
     caches, stores, requests, writes,
     request(path, authorization) {
@@ -278,7 +279,7 @@ test("install does not persist successful shell responses marked private or no-s
   const worker = workerFixture(() => new Response("controlled-private-shell", {
     headers: { "Cache-Control": "private, no-store" },
   }));
-  await worker.lifecycle("install");
+  await assert.rejects(worker.lifecycle("install"), /Could not cache public asset/);
   assert.equal(worker.writes.length, 0);
 });
 
@@ -307,4 +308,27 @@ test("a successful fresh public response survives a retired fetch-event lifetime
     waitUntilFailure: new DOMException("Controlled retired fetch-event lifetime", "InvalidStateError"),
   });
   assert.equal(await (await worker.dispatch(worker.request("/"))).text(), "fresh-public-shell");
+});
+
+
+test("production caches one verified startup graph and serves it without network requests", async () => {
+  const paths = [...workerSource.matchAll(/^  '(\/[^']*)',$/gm)].map(match => match[1]);
+  const fileBody = name => name === "/" ? "/index.html" : name;
+  const files = Object.fromEntries(paths.map(path => [path, createHash("sha256").update(fileBody(path)).digest("hex")]));
+  const source = workerSource.replace("const ASSET_HASHES = null;", `const ASSET_HASHES = ${JSON.stringify({ version: "release-1", files })};`);
+  let mixedDeployment = true;
+  const worker = workerFixture(request => {
+    const path = new URL(request.url).pathname;
+    return new Response(mixedDeployment && path === "/src/app.js" ? "new release" : fileBody(path));
+  }, { source });
+  await assert.rejects(worker.lifecycle("install"), /Release asset changed/);
+  mixedDeployment = false;
+  await worker.lifecycle("install");
+  const installedRequests = worker.requests.length;
+  for (const path of ["/?source=pwa", "/src/app.js", "/styles/main.css?v=4"]) {
+    const response = await worker.dispatch(worker.request(path));
+    const normalizedPath = new URL(path, origin).pathname;
+    assert.equal(await response.text(), fileBody(normalizedPath));
+  }
+  assert.equal(worker.requests.length, installedRequests);
 });

@@ -31,13 +31,14 @@ pub(crate) struct RelayControl {
     pub limits: SessionLimits,
     /// This viewer's video subscription (companion `video` actions toggle it).
     pub media: tokio::sync::watch::Sender<bool>,
+    pub video_available: bool,
     pub desktop_idle_signal: Arc<AtomicU64>,
 }
 
 /// The dispatcher configuration a relay viewer runs with. Relay viewers get
 /// no power actions or VPN (those need operator opt-in on a direct link).
 pub(crate) fn relay_control_session(relay: RelayControl) -> control::ControlSession {
-    let video_available = relay.permissions.view;
+    let video_available = relay.video_available;
     control::ControlSession {
         display_index: relay.display_index,
         stream_config: relay.stream_config,
@@ -105,6 +106,7 @@ mod tests {
             host_policy: permissions(true),
             limits,
             media,
+            video_available: true,
             desktop_idle_signal: Arc::new(AtomicU64::new(0)),
         });
         // The configured limits reach the shared dispatcher unchanged: a

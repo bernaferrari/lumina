@@ -277,7 +277,6 @@ class HomeViewModel(
                 runCatching { syncRelayBootstrap(url, relayBootstrapClient, configRepository) }
             }
             val hosts = connectivity.discoverHosts(forceLocalDiscovery = showErrors || localOnly, localOnly = localOnly)
-            hostPreviewStore.warmCache(hosts.map { it.id })
             val message =
                 when {
                     hosts.isEmpty() -> uiText(Res.string.msg_nothing_found_yet_open_lumina_on)
@@ -629,7 +628,9 @@ class HomeViewModel(
     /** Relay readiness copy for host/onboarding surfaces (Settings, share sheet). */
     suspend fun relayOnboardingStatus() = homeConnect.relayOnboardingHint(configRepository.getConfig())
 
-    fun saveVncMachine(machine: VncMachine) = machines.saveVncMachine(machine)
+    fun reloadSavedMachines() = scope.launch { machines.loadAllMachines() }
+
+    suspend fun saveVncMachine(machine: VncMachine) = machines.saveVncMachine(machine)
 
     fun deleteVncMachine(machine: VncMachine) = machines.deleteVncMachine(machine)
 
@@ -646,10 +647,10 @@ class HomeViewModel(
                 settings = freshSettings,
             )
         }
-        postSideEffect(HomeSideEffect.NavigateToSession(machine.hostEndpointId()))
+        postSideEffect(HomeSideEffect.NavigateToSession(machine.id))
     }
 
-    fun saveRdpMachine(machine: RdpMachine, password: String? = null) = machines.saveRdpMachine(machine, password)
+    suspend fun saveRdpMachine(machine: RdpMachine, password: String? = null) = machines.saveRdpMachine(machine, password)
 
     fun saveGliffComputer(gliff: com.lumina.domain.model.GliffProfile, password: String, connect: Boolean) = intent {
         try {
@@ -703,7 +704,7 @@ class HomeViewModel(
                 settings = freshSettings,
             )
         }
-        postSideEffect(HomeSideEffect.NavigateToSession(machine.hostEndpointId()))
+        postSideEffect(HomeSideEffect.NavigateToSession(machine.id))
     }
 
     fun connectToHost(hostId: String, companionMode: Boolean = false, displayNameOverride: String? = null) = intent {

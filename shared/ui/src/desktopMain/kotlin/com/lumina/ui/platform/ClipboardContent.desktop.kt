@@ -62,3 +62,5 @@ internal fun readDesktopClipboardContent(transferable: Transferable): ClipboardC
         mimeType = "image/png",
     )
 }
+
+internal actual suspend fun readClipboardContentForTransfer(): ClipboardContent? = readClipboardContent()

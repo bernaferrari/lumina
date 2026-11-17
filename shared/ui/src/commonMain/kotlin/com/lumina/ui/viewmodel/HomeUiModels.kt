@@ -114,6 +114,8 @@ data class HomeState(
     val hostsLoaded: Boolean = false,
     /** Saved VNC and RDP computers have been read, as for [hostsLoaded]. */
     val machinesLoaded: Boolean = false,
+    val vncReadFailed: Boolean = false,
+    val rdpReadFailed: Boolean = false,
     val discoveryError: UiText? = null,
     val connectionStatus: ConnectionStatus = ConnectionStatus.DISCONNECTED,
     val connectionMode: ConnectionMode = ConnectionMode.IDLE,

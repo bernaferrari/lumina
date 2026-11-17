@@ -104,7 +104,15 @@ interface ProtocolEngine {
     suspend fun sendCollaboratorCursor(participantId: String, name: String, x: Float, y: Float, active: Boolean): Result<Unit> =
         unsupportedProtocolOperation("Collaborator cursors are unavailable for this transport")
 
+    /** Updates only when the viewer has drawn the corresponding picture. */
+    fun noteFramePresented(timestampUs: Long?) = Unit
+
+    val presentedFrameTimestampUs: Long? get() = null
+
     suspend fun sendInputEvent(event: InputEvent): Result<Unit>
+
+    suspend fun sendInputEventForFrame(event: InputEvent, timestampUs: Long?): Result<Unit> =
+        sendInputEvent(event)
 
     suspend fun fetchDesktopCompanion(): Result<DesktopCompanionSnapshot> =
         unsupportedProtocolOperation("Desktop companion is unavailable for this transport")
@@ -437,3 +445,8 @@ data class FileTransferRequest(val path: String, val direction: TransferDirectio
 enum class TransferDirection { UPLOAD, DOWNLOAD }
 
 data class FileTransferHandle(val id: String, val totalBytes: Long)
+
+
+internal fun attachPresentedFrame(serialized: String, timestampUs: Long?): String =
+    if (timestampUs == null || !serialized.endsWith('}')) serialized
+    else serialized.dropLast(1) + ",\"presented_frame_us\":$timestampUs}"

@@ -1,9 +1,66 @@
 package com.lumina.domain.security
 
 import com.lumina.domain.db.LuminaDatabase
+import com.lumina.domain.model.ConnectionProfile
 import kotlin.time.Clock
+import kotlinx.serialization.json.Json
 
 class CredentialVault(private val database: LuminaDatabase) {
+    private fun nativeCredentialId(profileId: String): String = "$profileId#native-desktop"
+
+    fun saveNativePassword(profile: ConnectionProfile, password: String, vnc: Boolean) {
+        database.transaction {
+            if (matchesNativeAccount(profile, vnc)) {
+                savePassword(nativeCredentialId(profile.id), profile.name, if (vnc) "VNC" else "RDP", password, vnc)
+            }
+        }
+    }
+
+    private fun matchesNativeAccount(profile: ConnectionProfile, vnc: Boolean): Boolean {
+        val row = database.connectionProfilesQueries.selectProfileById(profile.id).executeAsOneOrNull()
+            ?: return profile.id == profile.hostId &&
+                (if (vnc) profile.vncUsername.isNullOrBlank() else profile.rdpUsername.isNullOrBlank())
+        val saved = runCatching { profileJson.decodeFromString<ConnectionProfile>(row.profile_json) }.getOrNull()
+            ?: return false
+        return saved.hostId == profile.hostId && if (vnc) {
+            saved.vncAuthMode == profile.vncAuthMode && saved.vncUsername.orEmpty() == profile.vncUsername.orEmpty()
+        } else {
+            saved.rdpUsername.orEmpty() == profile.rdpUsername.orEmpty() && saved.rdpDomain.orEmpty() == profile.rdpDomain.orEmpty()
+        }
+    }
+
+    fun nativePassword(profile: ConnectionProfile, vnc: Boolean): String? = database.transactionWithResult {
+        if (!matchesNativeAccount(profile, vnc)) return@transactionWithResult null
+        migrateNativePassword(profile.hostId)
+        val row = database.credentialsQueries.selectByHostId(nativeCredentialId(profile.id)).executeAsOneOrNull()
+        val expected = if (vnc) "VNC" else "RDP"
+        row?.takeIf { it.protocol == expected }?.password_encrypted?.let { SecretCipher.decrypt(it) }
+            ?: database.credentialsQueries.selectByHostId(profile.hostId).executeAsOneOrNull()
+                ?.takeIf { it.protocol == expected && profile.id == profile.hostId &&
+                    database.connectionProfilesQueries.selectProfileByHostId(profile.hostId).executeAsList().isEmpty() }
+                ?.password_encrypted?.let { SecretCipher.decrypt(it) }
+    }
+
+    internal fun migrateNativePassword(endpoint: String) {
+        val queries = database.credentialsQueries
+        val legacy = queries.selectByHostId(endpoint).executeAsOneOrNull() ?: return
+        if (legacy.protocol != "RDP" && legacy.protocol != "VNC") return
+        val profiles = database.connectionProfilesQueries.selectProfileByHostId(endpoint).executeAsList()
+        if (profiles.isEmpty()) return
+        // A legacy endpoint password cannot identify an account when there are siblings.
+        profiles.singleOrNull()?.let { only ->
+            val newId = nativeCredentialId(only.id)
+            if (queries.selectByHostId(newId).executeAsOneOrNull() == null) {
+                queries.upsert(newId, legacy.display_name, legacy.protocol, legacy.password_encrypted, legacy.vnc_password, legacy.updated_at)
+            }
+        }
+        queries.deleteByHostId(endpoint)
+    }
+
+    internal fun removeNativePassword(profileId: String) {
+        database.credentialsQueries.deleteByHostId(nativeCredentialId(profileId))
+    }
+
     private fun sshCredentialId(hostId: String): String = hostId + SSH_CREDENTIAL_SUFFIX
     private fun sunshineCredentialId(hostId: String): String = hostId + SUNSHINE_CREDENTIAL_SUFFIX
 
@@ -26,14 +83,6 @@ class CredentialVault(private val database: LuminaDatabase) {
 
     suspend fun saveSshPassword(hostId: String, displayName: String, password: String) {
         savePassword(sshCredentialId(hostId), displayName, "SSH", password, vnc = false)
-    }
-
-    /**
-     * Transaction-body variant of [saveVncPassword]: non-suspending so it can run inside a
-     * `database.transactionWithResult { }` block. The caller owns the transaction.
-     */
-    internal fun storeVncPassword(hostId: String, displayName: String, password: String) {
-        savePassword(hostId, displayName, "VNC", password, vnc = true)
     }
 
     /**
@@ -88,6 +137,7 @@ class CredentialVault(private val database: LuminaDatabase) {
         database.credentialsQueries.deleteByHostId(hostId)
         database.credentialsQueries.deleteByHostId(sshCredentialId(hostId))
         database.credentialsQueries.deleteByHostId(sunshineCredentialId(hostId))
+        removeNativePassword(hostId)
     }
 
     fun removeSshPassword(hostId: String) {
@@ -99,6 +149,7 @@ class CredentialVault(private val database: LuminaDatabase) {
     }
 
     companion object {
+        private val profileJson = Json { ignoreUnknownKeys = true }
         /** Credential row suffix namespacing the per-host SSH password (see [saveSshPassword]). */
         const val SSH_CREDENTIAL_SUFFIX = "#ssh"
 

@@ -151,13 +151,19 @@ fun LuminaRemoteFinderSheet(
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                listing?.entries.isNullOrEmpty() -> {
+                listing?.entries.isNullOrEmpty() && listing?.truncated != true -> {
                     LuminaDialogText(
                         stringResource(Res.string.ui_this_folder_is_empty_upload_a_file_or_open_anoth_6a24ca),
                         Modifier.padding(vertical = 12.dp),
                     )
                 }
                 else -> {
+                    if (listing.truncated) {
+                        LuminaDialogText(
+                            stringResource(Res.string.protocol_finder_truncated),
+                            Modifier.padding(vertical = 8.dp),
+                        )
+                    }
                     LuminaChoiceGroup {
                         LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
                             itemsIndexed(listing.entries, key = { _, entry -> entry.path }) { index, entry ->

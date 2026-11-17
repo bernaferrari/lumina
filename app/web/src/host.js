@@ -12,7 +12,7 @@ import { parseVideoPacket, VIDEO_CODEC_STRINGS, MAX_VIDEO_PAYLOAD_BYTES, authent
 import { fragmentVideoFrame } from "./video-fragment.js";
 import { decodeControlMessage } from "./control.js";
 import { ConnectionError, AuthenticationError, CodecError } from "./errors.js";
-import { isApplicableIceEntry, normalizeIceServers } from "./webrtc.js";
+import { gatherRestartDescription, isApplicableIceEntry, normalizeIceServers, sdpFingerprints, fetchIceServers } from "./webrtc.js";
 import { ControlRecords, EncryptedRecordSender } from "./control-records.js";
 import { bytesToBase64, parseControlEnvelope, MSG_HANDSHAKE, performNativeServerHandshake } from "./native-handshake.js";
 import { acceptVideoSession, createSessionInbox } from "./session-intent.js";
@@ -138,6 +138,7 @@ export class WebHost {
     this.controlChannel = null;
     this.sessionPollTimer = null;
     this.signalPollTimer = null;
+    this.signaling = null;
     this.frameLoopActive = false;
     this.frameReader = null;
     this.videoNeedsKeyframe = true;
@@ -665,22 +666,37 @@ export class WebHost {
     pc.onconnectionstatechange = () => {
       if (this.pc !== pc) return;
       const st = pc.connectionState;
-      if (st === "connected") {
-        startWhenReady();
-      }
-      if (st === "disconnected" || st === "failed" || st === "closed") {
+      clearTimeout(this.viewerConnectionGrace);
+      this.viewerConnectionGrace = null;
+      const retire = () => {
         this.onViewer(false);
         this.onStatus("Viewer disconnected");
         this.retireViewerTransport();
         this.resumeViewerPolling();
+      };
+      if (st === "connected") {
+        startWhenReady();
+      } else if (st === "disconnected" || (st === "failed" && this.signaling?.offerFingerprint)) {
+        this.viewerConnectionGrace = setTimeout(() => {
+          if (this.pc === pc && ["disconnected", "failed"].includes(pc.connectionState)) retire();
+        }, this.signaling?.offerFingerprint ? 27_000 : 8_000);
+      } else if (st === "failed" || st === "closed") {
+        retire();
       }
     };
 
+    const signaling = {
+      controller: new AbortController(),
+      answerPublished: false,
+      generation: 0,
+      url: `${this.currentSessionRelayBaseUrl || this.relayBaseUrl}/v1/webrtc/signal`,
+    };
+    this.signaling = signaling;
     // ICE candidate exchange via relay signaling.
     pc.onicecandidate = (event) => {
       if (this.pc !== pc) return;
-      if (!event.candidate) return;
-      fetch(`${this.relayBaseUrl}/v1/webrtc/signal`, {
+      if (!event.candidate || signaling.generation > 0) return;
+      this.signalRequest(signaling, signaling.url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -691,67 +707,127 @@ export class WebHost {
           sdpMid: event.candidate.sdpMid,
           sdpMLineIndex: event.candidate.sdpMLineIndex,
         }),
-      }).catch((e) => console.warn(`ICE candidate post to ${this.relayBaseUrl}/v1/webrtc/signal failed:`, e));
+      }).catch(error => {
+        if (!signaling.controller.signal.aborted) console.warn("ICE candidate publication failed:", error);
+      });
     };
 
-    // The viewer creates the offer. We poll for it, then answer.
-    this.signalPollTimer = setInterval(() => this.pollViewerOffer(sessionId, pc), SIGNAL_POLL_MS);
+    const poll = async () => {
+      if (this.signaling !== signaling || this.pc !== pc) return;
+      await this.pollViewerOffer(sessionId, pc, signaling);
+      if (this.signaling === signaling && this.pc === pc) {
+        this.signalPollTimer = setTimeout(poll, pc.connectionState === "connected" ? 4_000 : SIGNAL_POLL_MS);
+      }
+    };
+    this.signalPollTimer = setTimeout(poll, SIGNAL_POLL_MS);
   }
 
-  /**
-   * Poll the relay once for the viewer's SDP offer. Once received, sets it as
-   * the remote description, creates and stores the local answer, and posts it
-   * back. Falls through to {@link pollRemoteIce} when an offer is already set.
-   *
-   * Failures are logged and swallowed — the next poll retries.
-   *
-   * @param {string} sessionId Active relay session ID.
-   * @returns {Promise<void>}
-   */
-  async pollViewerOffer(sessionId, pc = this.pc) {
-    if (!pc || this.pc !== pc) return;
+  signalRequest(signaling, url, options) {
+    return fetch(url, {
+      ...options,
+      signal: AbortSignal.any([signaling.controller.signal, AbortSignal.timeout(OWNER_REQUEST_TIMEOUT_MS)]),
+      redirect: "error",
+    });
+  }
+
+  async pollViewerOffer(sessionId, pc = this.pc, signaling = this.signaling) {
+    if (!pc || this.pc !== pc || !signaling || this.signaling !== signaling) return;
     const sessionToken = this.currentSessionToken;
-    if (pc.remoteDescription != null) {
-      // Already have the offer — poll for ICE instead.
-      await this.pollRemoteIce(sessionId, pc);
+    if (signaling.answerPublished) {
+      if (signaling.offerFingerprint) await this.pollRestartOffer(sessionId, sessionToken, pc, signaling);
+      if (signaling.generation === 0) await this.pollRemoteIce(sessionId, pc, signaling);
       return;
     }
     try {
-      const url = new URL(`${this.relayBaseUrl}/v1/webrtc/signal`);
+      if (!pc.remoteDescription) {
+        const url = new URL(signaling.url);
+        url.searchParams.set("sessionId", sessionId);
+        url.searchParams.set("role", "offer");
+        const response = await this.signalRequest(signaling, url, {
+          headers: { Authorization: `Bearer ${sessionToken}` },
+        });
+        if (this.rejectUnusableSignaling(signaling, response)) return;
+        if (response.status === 204 || response.status === 404) return;
+        if (!response.ok) throw new Error(`Offer lookup returned ${response.status}`);
+        const data = await response.json();
+        if (this.signaling !== signaling || !data.sdp) return;
+        if ((data.generation ?? 0) !== 0) return;
+        await pc.setRemoteDescription({ type: "offer", sdp: data.sdp });
+        signaling.offerFingerprint = sdpFingerprints(data.sdp);
+      }
+      if (this.signaling !== signaling) return;
+      // Retain the first SDP. The relay accepts identical publication retries.
+      if (!signaling.answer) {
+        const answer = await pc.createAnswer();
+        if (this.signaling !== signaling) return;
+        await pc.setLocalDescription(answer);
+        if (this.signaling !== signaling) return;
+        signaling.answer = answer.sdp;
+      }
+      const response = await this.signalRequest(signaling, signaling.url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sessionId, token: sessionToken, role: "answer", sdp: signaling.answer,
+          restartSupported: Boolean(signaling.offerFingerprint),
+        }),
+      });
+      if (this.signaling !== signaling) return;
+      if (this.rejectUnusableSignaling(signaling, response)) return;
+      if (!response.ok) throw new Error(`Answer publication returned ${response.status}`);
+      signaling.answerPublished = true;
+    } catch (error) {
+      if (this.signaling === signaling) console.warn("Viewer signaling failed:", error);
+    }
+  }
+
+  async pollRestartOffer(sessionId, sessionToken, pc, signaling) {
+    try {
+      const url = new URL(signaling.url);
       url.searchParams.set("sessionId", sessionId);
       url.searchParams.set("role", "offer");
-      const response = await fetch(url, {
-        headers: { Authorization: `Bearer ${sessionToken}` },
+      const response = await this.signalRequest(signaling, url, { headers: { Authorization: `Bearer ${sessionToken}` } });
+      if (this.rejectUnusableSignaling(signaling, response) || !response.ok) return;
+      const { generation, sdp } = await response.json();
+      if (this.signaling !== signaling || !sdp) return;
+      if (generation === signaling.generation + 1) {
+        // A newer offer proves the relay accepted any prior answer whose
+        // original HTTP response was lost.
+        signaling.restartAnswer = null;
+        if (sdpFingerprints(sdp) !== signaling.offerFingerprint) {
+          this.retireViewerTransport();
+          this.resumeViewerPolling();
+          return;
+        }
+        const owner = AbortSignal.any([signaling.controller.signal, AbortSignal.timeout(12_000)]);
+        const servers = await fetchIceServers(this.currentSessionRelayBaseUrl || this.relayBaseUrl, sessionToken, owner).catch(() => null);
+        if (servers?.length) pc.setConfiguration({ ...pc.getConfiguration(), iceServers: normalizeIceServers(servers) });
+        signaling.generation = generation;
+        await pc.setRemoteDescription({ type: "offer", sdp });
+        const answer = await gatherRestartDescription(pc, await pc.createAnswer(), owner);
+        if (sdpFingerprints(answer) !== sdpFingerprints(signaling.answer)) throw new Error("ICE restart changed the host fingerprint");
+        signaling.restartAnswer = answer;
+      }
+      if (this.signaling !== signaling || generation !== signaling.generation || !signaling.restartAnswer) return;
+      const published = await this.signalRequest(signaling, signaling.url, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionId, token: sessionToken, role: "answer",
+          sdp: signaling.restartAnswer, generation: signaling.generation }),
       });
-      if (this.pc !== pc) return;
-      if (response.status === 204 || response.status === 404) return;
-      if (!response.ok) {
-        console.warn(`offer poll: ${url} returned ${response.status}`);
-        return;
-      }
-      const data = await response.json();
-      if (this.pc !== pc) return;
-      if (data.sdp) {
-        await pc.setRemoteDescription({ type: "offer", sdp: data.sdp });
-        if (this.pc !== pc) return;
-        const answer = await pc.createAnswer();
-        if (this.pc !== pc) return;
-        await pc.setLocalDescription(answer);
-        if (this.pc !== pc) return;
-        await fetch(`${this.relayBaseUrl}/v1/webrtc/signal`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            sessionId,
-            token: sessionToken,
-            role: "answer",
-            sdp: answer.sdp,
-          }),
-        });
-      }
-    } catch (e) {
-      console.warn(`offer poll failed for ${this.relayBaseUrl}/v1/webrtc/signal:`, e);
+      if (this.rejectUnusableSignaling(signaling, published)) return;
+      if (published.ok) signaling.restartAnswer = null;
+    } catch (error) {
+      if (this.signaling === signaling) console.warn("ICE restart signaling failed", error);
     }
+  }
+
+  rejectUnusableSignaling(signaling, response) {
+    if (this.signaling !== signaling) return true;
+    if (response.status !== 401 && response.status !== 403) return false;
+    this.retireViewerTransport();
+    this.onStatus("This viewer connection expired. Waiting for another viewer.", true);
+    this.resumeViewerPolling();
+    return true;
   }
 
   /**
@@ -761,18 +837,18 @@ export class WebHost {
    * @param {string} sessionId Active relay session ID.
    * @returns {Promise<void>}
    */
-  async pollRemoteIce(sessionId, pc = this.pc) {
-    if (!pc || this.pc !== pc) return;
+  async pollRemoteIce(sessionId, pc = this.pc, signaling = this.signaling) {
+    if (!pc || this.pc !== pc || !signaling || this.signaling !== signaling) return;
     let url;
     try {
-      url = new URL(`${this.relayBaseUrl}/v1/webrtc/signal`);
+      url = new URL(signaling.url);
       url.searchParams.set("sessionId", sessionId);
       url.searchParams.set("role", "ice");
       if (this.iceCursor > 0) url.searchParams.set("since", String(this.iceCursor));
-      const response = await fetch(url, {
+      const response = await this.signalRequest(signaling, url, {
         headers: { Authorization: `Bearer ${this.currentSessionToken}` },
       });
-      if (this.pc !== pc) return;
+      if (this.rejectUnusableSignaling(signaling, response)) return;
       if (response.status === 204 || response.status === 404) return;
       if (!response.ok) {
         console.warn(`ice poll: ${url} returned ${response.status}`);
@@ -801,7 +877,7 @@ export class WebHost {
         }
       }
     } catch (e) {
-      console.warn(`ice poll failed for ${url || this.relayBaseUrl}:`, e);
+      if (this.signaling === signaling) console.warn("ICE poll failed:", e);
     }
   }
 
@@ -944,7 +1020,22 @@ export class WebHost {
         return;
       }
       const keyframe = metadata?.type === "key" || chunk.type === "key";
-      if (this.videoNeedsKeyframe && !keyframe) { this.requestKeyframe(); return; }
+      // Permit a large frame on an empty channel so recovery keyframes can
+      // progress. Keep normal backlog to a small fraction of a large frame.
+      const queuedBytes = channel.bufferedAmount ?? 0;
+      const lowWatermark = 64 * 1024;
+      if (this.videoNeedsKeyframe && !keyframe) {
+        if (queuedBytes <= lowWatermark) this.requestKeyframe();
+        return;
+      }
+      const queueBudget = 256 * 1024;
+      if (queuedBytes > 0 && (
+        queuedBytes + chunk.byteLength + 128 > queueBudget ||
+        (this.videoNeedsKeyframe && queuedBytes > lowWatermark)
+      )) {
+        this.videoNeedsKeyframe = true;
+        return;
+      }
       const data = new Uint8Array(chunk.byteLength);
       chunk.copyTo(data);
 
@@ -1064,6 +1155,8 @@ export class WebHost {
 
   /** Retire one viewer's resources while retaining the captured screen. */
   retireViewerTransport() {
+    clearTimeout(this.viewerConnectionGrace);
+    this.viewerConnectionGrace = null;
     this.cancelViewerWait?.();
     const pending = this.pendingViewerSession;
     this.pendingViewerSession = null;
@@ -1084,10 +1177,10 @@ export class WebHost {
     this.sessionInbox = null;
     this.negotiatedProfile = null;
     this.encodedSize = null;
-    if (this.signalPollTimer) {
-      clearInterval(this.signalPollTimer);
-      this.signalPollTimer = null;
-    }
+    this.signaling?.controller.abort();
+    this.signaling = null;
+    clearTimeout(this.signalPollTimer);
+    this.signalPollTimer = null;
     // Invalidate callbacks before closing resources, which can emit events.
     const pc = this.pc;
     this.pc = null;
@@ -1128,6 +1221,7 @@ export class WebHost {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ token: room.sessionToken }),
       signal: request.controller.signal,
+      redirect: "error",
       keepalive: true,
     }).then(response => {
       if (!response.ok) console.warn("Retired viewer cleanup was rejected", response.status);

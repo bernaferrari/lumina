@@ -46,7 +46,22 @@ function invitationFragment(input, wrapped = false) {
     if (nested) return nested;
     throw new Error("Use the complete invitation link from the computer.");
   }
-  if (["key", "gatewayToken", "token"].some(name => fragment.has(name))) {
+  if (fragment.has("gateway") || fragment.has("gatewayToken")) {
+    const gateways = fragment.getAll("gateway");
+    const tokens = fragment.getAll("gatewayToken");
+    const gateway = gateways[0]?.trim();
+    const token = tokens[0];
+    let endpoint;
+    try { endpoint = new URL(gateway); } catch { /* invalid invitation */ }
+    if (gateways.length === 1 && tokens.length === 1 && endpoint
+        && ["ws:", "wss:"].includes(endpoint.protocol) && endpoint.hostname
+        && !endpoint.username && !endpoint.password && !endpoint.hash
+        && token.length <= 4096 && token.trim() && !/[\u0000-\u001f\u007f]/.test(token)) {
+      return new URLSearchParams({ gateway, gatewayToken: token }).toString();
+    }
+    throw new Error("Use the complete gateway invitation link.");
+  }
+  if (["key", "token"].some(name => fragment.has(name))) {
     if (fragment.has("key") && fragment.has("code") && fragment.has("device")) {
       return fragment.toString();
     }

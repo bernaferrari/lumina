@@ -582,6 +582,8 @@ class SessionViewModel(
 
     fun reportCursor(x: Float, y: Float, active: Boolean) = input.reportCursor(x, y, active)
 
+    internal fun noteFramePresented(timestampUs: Long?) { runtime.engine?.noteFramePresented(timestampUs) }
+
     fun sendRemoteInput(event: InputEvent) = input.sendRemoteInput(event)
 
     fun sendLiteralInput(events: List<SunshineInputEvent>) = input.sendLiteralInput(events)
@@ -723,6 +725,11 @@ class SessionViewModel(
     }
 
     fun uploadFile(path: String): Job = transfers.uploadFile(path)
+
+    internal fun beginToolbarUpload() = transfers.currentUploadOwner()
+
+    internal fun uploadToolbarFile(owner: com.lumina.ui.viewmodel.session.SessionTransferController.UploadOwner, path: String): Job =
+        transfers.uploadFile(path, owner)
 
     fun cancelFileTransfer(id: String) = transfers.cancelFileTransfer(id)
 

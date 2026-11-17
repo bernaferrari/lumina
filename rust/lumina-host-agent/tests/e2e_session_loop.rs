@@ -154,11 +154,15 @@ struct Invitation {
 
 /// Pair exactly as `lumina-host-agent share pair` does, through the CLI.
 fn export_pairing(workspace: &Workspace, address: &str) -> Invitation {
+    export_pairing_as(workspace, address, DEVICE_ID)
+}
+
+fn export_pairing_as(workspace: &Workspace, address: &str, device_id: &str) -> Invitation {
     let invitation_path = workspace.path("invitation.txt");
     let output = host_command(workspace)
         .args(identity_args(workspace))
         .args(["--export-pairing", &invitation_path.display().to_string()])
-        .args(["--pairing-device-id", DEVICE_ID])
+        .args(["--pairing-device-id", device_id])
         .args(["--pairing-device-name", "End-to-end viewer"])
         .args(["--advertise-address", address])
         .output()
@@ -190,20 +194,30 @@ fn export_pairing(workspace: &Workspace, address: &str) -> Invitation {
     }
 }
 
-fn start_host(workspace: &Workspace, port: u16) -> Host {
+fn start_host(workspace: &Workspace, port: u16, desktop: bool) -> Host {
     let log = workspace.path("host.log");
     let stdout = fs::File::create(&log).unwrap();
     let stderr = stdout.try_clone().unwrap();
-    let child = host_command(workspace)
+    let mut command = host_command(workspace);
+    if desktop {
+        for name in [
+            "WAYLAND_DISPLAY",
+            "HYPRLAND_INSTANCE_SIGNATURE",
+            "XDG_SESSION_TYPE",
+        ] {
+            command.env(name, std::env::var_os(name).expect(name));
+        }
+    }
+    let child = command
         .args(identity_args(workspace))
         .args(["--bind", &format!("127.0.0.1:{port}")])
         .args(["--no-nearby", "--require-pairing", "--disable-clipboard"])
-        .args(["--max-viewers", "1"])
+        .args(["--max-viewers", if desktop { "2" } else { "1" }])
         .args([
             "--sharing-state",
             &workspace.path("state.json").display().to_string(),
         ])
-        .args(["--source", "test-pattern"])
+        .args(["--source", if desktop { "screen" } else { "test-pattern" }])
         .args([
             "--test-input-log",
             &workspace.path("input.jsonl").display().to_string(),
@@ -527,7 +541,7 @@ fn paired_viewer_streams_decodes_injects_and_tears_down_cleanly() {
         "the invitation must pin the host's real certificate"
     );
 
-    let mut host = start_host(&workspace, port);
+    let mut host = start_host(&workspace, port, false);
     for pass in 0..2 {
         run_session(&workspace, &host, port, pass, &invitation);
     }
@@ -556,4 +570,175 @@ fn paired_viewer_streams_decodes_injects_and_tears_down_cleanly() {
     let state = sharing_state(&workspace).unwrap();
     assert_eq!(state["viewers"], json!(0));
     assert_eq!(state["serviceRunning"], json!(true));
+}
+
+/// Requires a second, differently shaped Hyprland output. Captures real
+/// screens while recording native input commands instead of clicking them.
+#[test]
+#[ignore = "requires a Hyprland desktop and a temporary second output"]
+fn hyprland_viewers_choose_displays_independently() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let workspace = Workspace::new();
+    let port = free_udp_port();
+    let address = format!("127.0.0.1:{port}");
+    let invitation = export_pairing(&workspace, &address);
+    let viewing_invitation = export_pairing_as(&workspace, &address, "e2e-observer");
+    let host = start_host(&workspace, port, true);
+    let cert = workspace.path("identity/host-cert.der");
+    let connect = |id: &str, invitation: &Invitation| {
+        let session =
+            NativeViewerSession::open(id.into(), None, capabilities(port, &cert)).unwrap();
+        session
+            .set_credential(Some(invitation.credential.clone()))
+            .unwrap();
+        session
+            .connect()
+            .unwrap_or_else(|error| panic!("{error:?}\n{}", host.log()));
+        session
+            .start_control_pump(
+                Box::new(IgnoredControl),
+                Box::new(IgnoredControl),
+                Box::new(IgnoredControl),
+                Box::new(IgnoredControl),
+                Box::new(IgnoredControl),
+            )
+            .unwrap();
+        let (tx, rx) = mpsc::channel();
+        session
+            .start_frame_pump(Box::new(Frames(Mutex::new(tx))))
+            .unwrap();
+        (session, rx)
+    };
+    let (controller, controlling_frames) = connect("controller", &invitation);
+    let (observer, observing_frames) = connect("observer", &viewing_invitation);
+    let displays = wait_for(STEP_TIMEOUT, "two real outputs", || {
+        controller
+            .displays()
+            .ok()
+            .filter(|outputs| outputs.len() == 2)
+    });
+    let primary = &displays[0];
+    let secondary = &displays[1];
+    assert_ne!(
+        primary.width * secondary.height,
+        secondary.width * primary.height
+    );
+    let receive = |rx: &Receiver<LuminaVideoFrame>| rx.recv_timeout(STEP_TIMEOUT).unwrap();
+    let shape = |frame: &LuminaVideoFrame| (frame.width, frame.height);
+    let old_frame = receive(&controlling_frames);
+    let old_observer = receive(&observing_frames);
+    assert_eq!(shape(&old_frame), shape(&old_observer));
+    observer.select_display(secondary.index).unwrap();
+    let await_other = |rx: &Receiver<LuminaVideoFrame>| {
+        let deadline = Instant::now() + STEP_TIMEOUT;
+        loop {
+            let frame = rx
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .unwrap_or_else(|error| panic!("{error:?}\n{}", host.log()));
+            if shape(&frame) != shape(&old_frame) {
+                break frame;
+            }
+        }
+    };
+    let second_frame = await_other(&observing_frames);
+    controller.request_video_recovery().unwrap();
+    let deadline = Instant::now() + STEP_TIMEOUT;
+    loop {
+        let frame = controlling_frames
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .unwrap();
+        assert_eq!(shape(&frame), shape(&old_frame));
+        if frame.timestamp_us >= second_frame.timestamp_us {
+            break;
+        }
+    }
+    let action = json!({"type": "control_lease_acquire", "target": "{\"ttl_millis\":30000}"});
+    let response: Value =
+        serde_json::from_str(&controller.desktop_companion_request(action.to_string())).unwrap();
+    assert_lease_applied("control_lease_acquire", &response);
+    controller.select_display(secondary.index).unwrap();
+    let newer = await_other(&controlling_frames);
+    assert_eq!(shape(&newer), shape(&second_frame));
+    for (x, timestamp) in [(21, old_frame.timestamp_us), (45, newer.timestamp_us)] {
+        for event in [
+            json!({"type": "mouse_move", "x": x, "y": 30,
+                   "ref_width": newer.width, "ref_height": newer.height,
+                   "presented_frame_us": timestamp}),
+            json!({"type": "mouse_button", "button": 0, "pressed": true, "presented_frame_us": timestamp}),
+            json!({"type": "mouse_button", "button": 0, "pressed": false, "presented_frame_us": timestamp}),
+        ] {
+            controller.send_input(event.to_string()).unwrap();
+        }
+    }
+    let recorded = wait_for(STEP_TIMEOUT, "input mapped to the second output", || {
+        let all = recorded_input(&workspace);
+        (all.len() >= 3).then_some(all)
+    });
+    assert_eq!(recorded.len(), 3, "{recorded:?}");
+    assert_eq!(
+        recorded[0]["output"],
+        format!("name:{}", secondary.name),
+        "{recorded:?}"
+    );
+    assert_eq!(recorded[0]["width"], secondary.width);
+    assert_eq!(recorded[0]["height"], secondary.height);
+    assert_eq!(recorded[1]["pressed"], true, "{recorded:?}");
+    assert_eq!(recorded[2]["pressed"], false, "{recorded:?}");
+
+    let set_video = |viewer: &NativeViewerSession, enabled: bool| {
+        let action = json!({"type": "video_intent", "target": enabled.to_string()});
+        let response: Value =
+            serde_json::from_str(&viewer.desktop_companion_request(action.to_string())).unwrap();
+        assert_eq!(response["outcome"], "applied", "{response}");
+    };
+    set_video(&observer, false);
+    set_video(&controller, false);
+    std::thread::sleep(Duration::from_millis(2500));
+
+    let encoder_switches = || -> Vec<u64> {
+        let tasks = format!("/proc/{}/task", host.child.id());
+        let mut threads = fs::read_dir(tasks)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect::<Vec<_>>();
+        threads.sort_unstable();
+        threads
+            .into_iter()
+            .filter_map(|thread| {
+                let status = fs::read_to_string(thread.join("status")).ok()?;
+                if status.lines().next()?.split_whitespace().nth(1)? != "lumina-viewer-e" {
+                    return None;
+                }
+                Some(
+                    status
+                        .lines()
+                        .filter_map(|line| {
+                            let (key, value) = line.split_once(':')?;
+                            key.ends_with("voluntary_ctxt_switches")
+                                .then(|| value.trim().parse::<u64>().unwrap())
+                        })
+                        .sum(),
+                )
+            })
+            .collect()
+    };
+    let before = encoder_switches();
+    std::thread::sleep(Duration::from_millis(500));
+    let after = encoder_switches();
+    // Codec helper threads can inherit the encoder's OS thread name.
+    assert!(before.len() >= 2, "{before:?}");
+    assert_eq!(after.len(), before.len(), "{before:?} -> {after:?}");
+    assert!(
+        after
+            .iter()
+            .zip(&before)
+            .all(|(after, before)| after.saturating_sub(*before) <= 2),
+        "paused encoder threads still polling: {before:?} -> {after:?}"
+    );
+    eprintln!("paused encoder context switches over 500 ms: {before:?} -> {after:?}");
+    while controlling_frames.try_recv().is_ok() {}
+    set_video(&controller, true);
+    let resumed = receive(&controlling_frames);
+    assert_eq!(shape(&resumed), shape(&second_frame));
+    assert!(resumed.timestamp_us > newer.timestamp_us);
 }

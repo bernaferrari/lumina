@@ -33,3 +33,17 @@ pub mod cursor;
 mod cursor_image;
 #[cfg(any(target_os = "linux", test))]
 mod cursor_theme;
+
+/// Generic Wayland ScreenCast captures the user's portal selection but does
+/// not supply verified geometry for remote input or enumerated output choice.
+pub fn portal_view_only() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        backend::linux_session::session_from_env() == backend::linux_session::LinuxSession::Wayland
+            && !backend::linux_session::is_hyprland_session()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}

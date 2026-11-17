@@ -259,6 +259,7 @@ class ConnectToHostUseCase(
             rdpUsername = profile.rdpUsername,
             rdpPassword = rdpPassword,
             rdpDomain = profile.rdpDomain,
+            rdpTlsFingerprint = profile.rdpTlsFingerprint,
             // Relay fields authorize routing only. They never replace a locally
             // paired endpoint credential, including in a support session.
             e2eeCredential =

@@ -32,6 +32,10 @@ impl FileTransferSender {
         match self {
             Self::Quic(writer) => writer.send_message(&message).await,
             #[cfg(feature = "webrtc")]
+            Self::WebRtc(connection) if message.kind == lumina_core::control::MSG_DIR_LIST => {
+                connection.send_directory(&message).await
+            }
+            #[cfg(feature = "webrtc")]
             Self::WebRtc(connection) => tokio::time::timeout(
                 Duration::from_secs(3),
                 connection.send_control(&message.encode()),
@@ -373,7 +377,8 @@ impl FileTransferSession {
             }
             if permitted {
                 let request = message.parse_list_dir()?;
-                let listing = lumina_core::file_browser::list_directory(&request.path);
+                let mut listing = lumina_core::file_browser::list_directory(&request.path);
+                listing.request_id = request.request_id;
                 self.sender.send(ControlMessage::dir_list(&listing)).await?;
             }
             return Ok(true);

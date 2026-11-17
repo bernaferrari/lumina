@@ -111,7 +111,6 @@ fun HomeScreen(
     val l10nCouldnTOpenReceived = stringResource(Res.string.screens_couldn_t_open_received_files_check)
     val l10nRemove = stringResource(Res.string.screens_remove)
     val l10nRemove2 = stringResource(Res.string.screens_remove_2)
-    val l10nConnectTo = stringResource(Res.string.screens_connect_to)
     val l10nConnect = stringResource(Res.string.screens_connect)
     val l10nCopied = stringResource(Res.string.screens_copied)
     val l10nInvitationLinkCopied = stringResource(Res.string.screens_invitation_link_copied)
@@ -294,19 +293,7 @@ fun HomeScreen(
         }
     }
 
-    state.pendingInvitation?.let { invitation ->
-        LuminaExpressiveDialog(
-            visible = true,
-            title = l10nConnectTo.fill(invitation.deviceId),
-            confirmLabel = l10nConnect,
-            onConfirm = { viewModel.acceptPendingInvitation() },
-            onDismiss = { viewModel.clearPendingInvitation() },
-        ) {
-            val connectionServer = invitation.relayUrl ?: state.relayUrl ?: stringResource(Res.string.aui_connection_server_none)
-            Text(stringResource(Res.string.aui_connection_server, connectionServer))
-            Text(stringResource(Res.string.ui_only_connect_if_you_recognize_this_invitation_668bae))
-        }
-    }
+    PendingRelayInvitation(state, viewModel)
 
     LuminaInvitationSheet(
         visible = state.invitationDialogVisible,
@@ -615,5 +602,25 @@ fun HomeScreen(
             },
             onDismiss = { showRecordings = false },
         )
+    }
+}
+
+
+@Composable
+internal fun PendingRelayInvitation(state: com.lumina.ui.viewmodel.HomeState, viewModel: HomeViewModel) {
+    val l10nConnectTo = stringResource(Res.string.screens_connect_to)
+    val l10nConnect = stringResource(Res.string.screens_connect)
+    state.pendingInvitation?.let { invitation ->
+        LuminaExpressiveDialog(
+            visible = true,
+            title = l10nConnectTo.fill(invitation.deviceId),
+            confirmLabel = l10nConnect,
+            onConfirm = { viewModel.acceptPendingInvitation() },
+            onDismiss = { viewModel.clearPendingInvitation() },
+        ) {
+            val connectionServer = invitation.relayUrl ?: state.relayUrl ?: stringResource(Res.string.aui_connection_server_none)
+            Text(stringResource(Res.string.aui_connection_server, connectionServer))
+            Text(stringResource(Res.string.ui_only_connect_if_you_recognize_this_invitation_668bae))
+        }
     }
 }

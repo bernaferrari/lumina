@@ -149,6 +149,8 @@
     <string name="session_connect_help">Check that the other computer is awake, sharing, and on your network or connection server.</string>
     <string name="session_go_back">Go back</string>
     <string name="session_try_again">Try again</string>
+    <string name="session_display_switch_requested">Requested %1$s. Input resumes when its picture arrives.</string>
+    <string name="session_display_switch_presentation_unavailable">This viewer can’t safely switch displays during hardware playback. Use the browser or desktop viewer to switch displays.</string>
     <string name="session_display_switch_failed">Couldn’t switch displays. Try again.</string>
     <string name="session_controls_hint">Controls float over the video once connected.</string>
     <string name="session_diagnostic_title">Connection diagnostics</string>
@@ -838,4 +840,9 @@ lumina-host-agent share pair</string>
     <string name="desktop_position_y">Vertical position</string>
     <string name="desktop_position_apply">Move window</string>
     <string name="desktop_minimized_windows">Minimized windows</string>
+    <string name="saved_computer_read_error">Couldn’t load saved %1$s computers.</string>
+    <string name="auth_rdp_rejected">The computer rejected these sign-in details. Check the username, password and domain.</string>
+    <string name="session_choose_another_file">Choose another file</string>
+    <string name="clipboard_image_too_large">This clipboard image exceeds 8 MB. Send it as a file.</string>
+    <string name="file_drop_read_failed">Couldn’t read one or more dropped files.</string>
 </resources>

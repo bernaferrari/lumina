@@ -5,7 +5,6 @@ use std::sync::Arc;
 
 use lumina_core::capabilities::CapabilitySet;
 use lumina_core::control::{ControlMessage, DisplayInfo};
-use lumina_core::file_browser::DirListPayload;
 use lumina_core::session::{SessionManager, SessionState};
 use lumina_crypto::Decryptor;
 use lumina_transport::quic::{ControlRecvHalf, ControlSendHalf, VideoStream};
@@ -61,7 +60,7 @@ pub(crate) struct EngineState {
     /// clear requests belonging to a replacement session.
     pub(crate) control_generation: u64,
     pub(crate) pending_display_response: Option<std::sync::mpsc::Sender<Vec<DisplayInfo>>>,
-    pub(crate) pending_directory_response: Option<std::sync::mpsc::Sender<DirListPayload>>,
+    pub(crate) directory_replies: crate::file_api::DirectoryReplies,
     pub(crate) pending_companion: HashMap<String, std::sync::mpsc::Sender<String>>,
     pub(crate) quic_connection: Option<lumina_transport::quic::QuicConnection>,
     pub(crate) displays: Vec<LuminaDisplay>,
@@ -129,7 +128,7 @@ impl Default for EngineState {
             test_upload_worker_joins: None,
             control_generation: 0,
             pending_display_response: None,
-            pending_directory_response: None,
+            directory_replies: Default::default(),
             pending_companion: HashMap::new(),
             quic_connection: None,
             displays: Vec::new(),
@@ -281,7 +280,7 @@ impl EngineState {
         self.control_transport = None;
         self.control_receiver = None;
         self.pending_display_response = None;
-        self.pending_directory_response = None;
+        self.directory_replies = Default::default();
         self.pending_companion.clear();
         if let Some(connection) = self.quic_connection.take() {
             connection.close(0, b"viewer session replaced");
@@ -675,7 +674,7 @@ pub(crate) fn retire_closed_control_for(
             state.control_stream = None;
             state.control_transport = None;
             state.pending_display_response = None;
-            state.pending_directory_response = None;
+            state.directory_replies = Default::default();
             state.pending_companion.clear();
             Some((state.quic_connection.take(), state.file_tasks.clone()))
         })

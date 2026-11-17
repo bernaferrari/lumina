@@ -44,4 +44,7 @@
     <string name="protocol_ssh_remove_key">Remove key</string>
     <string name="protocol_ssh_key_imported">Private key selected</string>
     <string name="protocol_ssh_key_import_error">Couldn’t import that key. Choose an OpenSSH or PEM private-key file.</string>
+    <string name="protocol_save_error">Couldn’t save this computer. Try again.</string>
+    <string name="protocol_finder_truncated">This folder is too large to show in full.</string>
+    <string name="rdp_tls_fingerprint_hint">For a self-signed server, enter the SHA-256 fingerprint verified with its administrator.</string>
 </resources>

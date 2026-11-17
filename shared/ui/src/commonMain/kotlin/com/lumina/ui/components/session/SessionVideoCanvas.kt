@@ -117,6 +117,7 @@ internal fun RemoteDesktopCanvas(
     /** Observes physical typing on the focused surface, separately from local keycap dispatch. */
     onPhysicalKeyDown: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    onFramePresented: (Long?) -> Unit = {},
 ) {
     val l10nControlsFloatOverThe = stringResource(Res.string.session_controls_float_over_the_video_once)
     val localizedRemoteDesktopVideo = stringResource(Res.string.ui_remote_desktop_video_3d41ec)
@@ -301,6 +302,7 @@ internal fun RemoteDesktopCanvas(
                     SessionVideoLayer(
                         frameState = frameState,
                         frameCache = frameCache,
+                        onFramePresented = onFramePresented,
                         gpuSurface = gpuSurfaceActive.value,
                         nativeSessionGeneration = nativeSessionGeneration.value,
                         frameWidth = frameWidth,
@@ -336,6 +338,7 @@ internal fun RemoteDesktopCanvas(
                 SessionVideoLayer(
                     frameState = frameState,
                     frameCache = frameCache,
+                    onFramePresented = onFramePresented,
                     gpuSurface = gpuSurfaceActive.value,
                     nativeSessionGeneration = nativeSessionGeneration.value,
                     frameWidth = frameWidth,
@@ -415,6 +418,7 @@ internal fun sessionVideoStateDescription(
 private fun SessionVideoLayer(
     frameState: State<VideoFrame?>,
     frameCache: DrawPhaseFrameCache,
+    onFramePresented: (Long?) -> Unit,
     gpuSurface: Boolean,
     nativeSessionGeneration: Long,
     frameWidth: Int,
@@ -456,6 +460,7 @@ private fun SessionVideoLayer(
                     viewportPanX = viewportPanX,
                     viewportPanY = viewportPanY,
                     nativeSessionGeneration = nativeSessionGeneration,
+                    onFramePresented = onFramePresented,
                 )
             }
         }
@@ -464,6 +469,7 @@ private fun SessionVideoLayer(
         VideoFrameCanvas(
             frameState = frameState,
             frameCache = frameCache,
+            onFramePresented = onFramePresented,
             frameWidth = frameWidth,
             frameHeight = frameHeight,
             smoothScaling = smoothScaling,
@@ -514,6 +520,7 @@ internal fun SessionVideoRegion(viewModel: SessionViewModel, modifier: Modifier 
             (!connection.nativeVideoSession || video.nativeVideoEnabled)
     RemoteDesktopCanvas(
         frameFlow = viewModel.frameFlow,
+        onFramePresented = viewModel::noteFramePresented,
         viewportPreset = display.viewportPreset,
         smoothScaling = display.smoothScaling,
         viewportTransform = viewModel.viewportTransformFlow,

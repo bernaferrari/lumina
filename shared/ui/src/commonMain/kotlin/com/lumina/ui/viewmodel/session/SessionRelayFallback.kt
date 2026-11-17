@@ -6,6 +6,7 @@ import com.lumina.domain.model.ConnectionProfile
 import com.lumina.domain.model.LuminaConfig
 import com.lumina.domain.model.NegotiatedSession
 import com.lumina.domain.model.TransportType
+import com.lumina.domain.model.relayRoutingPasswordFor
 
 /** One route change after a real direct connection failure, never after a trust rejection. */
 internal fun relayFallbackProfile(
@@ -26,11 +27,14 @@ internal fun relayFallbackProfile(
         return null
     }
     if (profile.tailscaleEnabled || (config.connectivity.tailscaleEnabled && config.connectivity.preferTailscaleOverLan)) return null
-    val routingPassword = profile.relayRoutingPassword ?: config.viewer.relayConnectPassword
-        ?: config.connectivity.relayDevicePassword?.takeIf { profile.relayDeviceId == config.connectivity.relayDeviceId }
+    val relayUrl = profile.relayUrl ?: config.connectivity.relayUrl
+    val routingId = profile.relayDeviceId
+    val routingPassword = profile.relayRoutingPassword?.takeIf { profile.relayUrl != null } ?: if (relayUrl != null && routingId != null) {
+        config.relayRoutingPasswordFor(routingId, relayUrl)
+    } else null
     if (routingPassword.isNullOrBlank() ||
         profile.relayDeviceId?.let(::isRelayDeviceId) != true ||
-        (profile.relayUrl ?: config.connectivity.relayUrl).isNullOrBlank() ||
+        relayUrl.isNullOrBlank() ||
         config.security.pairingCertificates[profile.hostId] != negotiated.hostCertB64 ||
         SessionTransportPolicy.relayTransportType(config, profile) != TransportType.WEBRTC ||
         SessionLifecyclePolicy.reconnectReason(failure, "") == null

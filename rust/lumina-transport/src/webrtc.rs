@@ -14,7 +14,7 @@ use webrtc::data_channel::{DataChannel, DataChannelEvent, RTCDataChannelState};
 use webrtc::peer_connection::{
     MediaEngine, PeerConnection, PeerConnectionBuilder, PeerConnectionEventHandler,
     RTCConfigurationBuilder, RTCIceCandidateInit, RTCIceServer, RTCPeerConnectionIceEvent,
-    RTCPeerConnectionState, RTCSessionDescription, Registry, StatsSelector,
+    RTCPeerConnectionState, RTCSessionDescription, Registry, SettingEngineBuilder, StatsSelector,
     register_default_interceptors,
 };
 
@@ -101,6 +101,10 @@ fn default_ice_servers() -> Vec<IceServer> {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SignalEnvelope {
+    #[serde(default, skip_serializing_if = "is_initial_generation")]
+    generation: u32,
+    #[serde(default)]
+    restart_supported: bool,
     session_id: String,
     role: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -113,6 +117,10 @@ struct SignalEnvelope {
     sdp_mid: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     sdp_mline_index: Option<u16>,
+}
+
+fn is_initial_generation(generation: &u32) -> bool {
+    *generation == 0
 }
 
 pub struct WebRtcConnection {
@@ -145,22 +153,23 @@ pub struct WebRtcConnection {
 /// the actual DTLS endpoints. A relay that rewrites either fingerprint to sit
 /// in the middle gives the two sides different values, and the inner
 /// handshake fails.
-pub fn dtls_channel_binding(offer_sdp: &str, answer_sdp: &str) -> Result<[u8; 32]> {
-    fn fingerprints(sdp: &str) -> Result<String> {
-        let mut lines: Vec<String> = sdp
-            .lines()
-            .filter_map(|line| line.trim().strip_prefix("a=fingerprint:"))
-            .map(|value| value.trim().to_ascii_lowercase())
-            .collect();
-        lines.sort();
-        lines.dedup();
-        if lines.is_empty() {
-            return Err(LuminaError::Auth(
-                "the session description has no DTLS fingerprint".into(),
-            ));
-        }
-        Ok(lines.join("\n"))
+fn fingerprints(sdp: &str) -> Result<String> {
+    let mut lines: Vec<String> = sdp
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("a=fingerprint:"))
+        .map(|value| value.trim().to_ascii_lowercase())
+        .collect();
+    lines.sort();
+    lines.dedup();
+    if lines.is_empty() {
+        return Err(LuminaError::Auth(
+            "the session description has no DTLS fingerprint".into(),
+        ));
     }
+    Ok(lines.join("\n"))
+}
+
+pub fn dtls_channel_binding(offer_sdp: &str, answer_sdp: &str) -> Result<[u8; 32]> {
     let mut context = ring::digest::Context::new(&ring::digest::SHA256);
     for part in [
         "Lumina DTLS binding v1".to_owned(),
@@ -337,6 +346,30 @@ impl WebRtcConnection {
         self._lifetime.tasks.is_cancelled()
     }
 
+    pub async fn send_directory(
+        &self,
+        message: &lumina_core::control::ControlMessage,
+    ) -> Result<()> {
+        if message.payload.len() <= MAX_SCTP_MESSAGE_SIZE - 28 - 9 {
+            return self.send_control(&message.encode()).await;
+        }
+        #[derive(serde::Deserialize)]
+        struct RequestIdentity {
+            request_id: Option<u64>,
+        }
+        let request_id = serde_json::from_slice::<RequestIdentity>(&message.payload)
+            .ok()
+            .and_then(|identity| identity.request_id);
+        for mut part in lumina_core::file_browser::directory_parts(&message.payload) {
+            if let Some(id) = request_id {
+                part.kind = lumina_core::control::MSG_DIR_LIST_REQUEST_PART;
+                part.payload.splice(..0, id.to_le_bytes());
+            }
+            self.send_control(&part.encode()).await?;
+        }
+        Ok(())
+    }
+
     pub async fn send_control(&self, payload: &[u8]) -> Result<()> {
         self.require_open()?;
         let guard = self.control_tx.lock().await;
@@ -409,11 +442,16 @@ struct ConnectionEvents {
     incoming_tx: Option<mpsc::Sender<Arc<dyn DataChannel>>>,
     state_tx: watch::Sender<RTCPeerConnectionState>,
     tasks: Arc<ChannelTasks>,
+    host: bool,
+    restart_in_use: AtomicBool,
 }
 
 #[async_trait]
 impl PeerConnectionEventHandler for ConnectionEvents {
     async fn on_ice_candidate(&self, event: RTCPeerConnectionIceEvent) {
+        if self.restart_in_use.load(Ordering::Acquire) {
+            return;
+        }
         let Ok(init) = event.candidate.to_json() else {
             return;
         };
@@ -421,6 +459,8 @@ impl PeerConnectionEventHandler for ConnectionEvents {
             &self.client,
             &self.config,
             SignalEnvelope {
+                generation: 0,
+                restart_supported: false,
                 session_id: self.config.session_id.clone(),
                 role: "ice".into(),
                 token: signal_token(&self.config),
@@ -440,10 +480,9 @@ impl PeerConnectionEventHandler for ConnectionEvents {
     }
 
     async fn on_connection_state_change(&self, state: RTCPeerConnectionState) {
-        if matches!(
-            state,
-            RTCPeerConnectionState::Failed | RTCPeerConnectionState::Closed
-        ) {
+        if state == RTCPeerConnectionState::Closed
+            || (state == RTCPeerConnectionState::Failed && !self.host)
+        {
             self.tasks.cancel();
         }
         let _ = self.state_tx.send(state);
@@ -455,6 +494,7 @@ async fn connect(config: WebRtcConfig, role: &str) -> Result<WebRtcConnection> {
     let client = Client::builder()
         .timeout(Duration::from_secs(15))
         .connect_timeout(Duration::from_secs(5))
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|error| LuminaError::Transport(error.to_string()))?;
     let (video_tx, video_rx) = mpsc::channel(8);
@@ -471,12 +511,23 @@ async fn connect(config: WebRtcConfig, role: &str) -> Result<WebRtcConnection> {
         incoming_tx: (role == "host").then_some(incoming_tx),
         state_tx,
         tasks: tasks.clone(),
+        host: role == "host",
+        restart_in_use: AtomicBool::new(false),
     });
-    let peer =
-        build_peer_connection(&parse_ice_servers(config.stun_url.as_deref()), events).await?;
+    let peer = build_peer_connection(
+        &parse_ice_servers(config.stun_url.as_deref()),
+        events.clone(),
+    )
+    .await?;
     // The same owner survives successful connect and cancels failed/aborted
     // negotiation, including channel pumps created before mutual authentication.
-    let lifetime = PeerLifetime::new(Arc::clone(&peer), tasks);
+    let mut lifetime = PeerLifetime::new(Arc::clone(&peer), tasks);
+    lifetime.room = config.session_token.as_ref().map(|token| RelayRoom {
+        client: client.clone(),
+        base: config.signaling_url.trim_end_matches('/').to_owned(),
+        id: config.session_id.clone(),
+        token: token.clone(),
+    });
     if role == "host" {
         lifetime.tasks.track(spawn_incoming_channels(
             incoming_rx,
@@ -520,6 +571,7 @@ async fn connect(config: WebRtcConfig, role: &str) -> Result<WebRtcConnection> {
         ));
     }
 
+    let mut original_offer_fingerprint = None;
     let handshake_binding = if role == "viewer" {
         let offer = peer.create_offer(None).await.map_err(transport_err)?;
         peer.set_local_description(offer.clone())
@@ -529,6 +581,8 @@ async fn connect(config: WebRtcConfig, role: &str) -> Result<WebRtcConnection> {
             &client,
             &config,
             SignalEnvelope {
+                generation: 0,
+                restart_supported: false,
                 session_id: config.session_id.clone(),
                 role: "offer".into(),
                 token: signal_token(&config),
@@ -549,6 +603,7 @@ async fn connect(config: WebRtcConfig, role: &str) -> Result<WebRtcConnection> {
         binding
     } else {
         let offer = wait_for_sdp(&client, &config, "offer", RTCSessionDescription::offer).await?;
+        original_offer_fingerprint = Some(fingerprints(&offer.sdp)?);
         peer.set_remote_description(offer.clone())
             .await
             .map_err(transport_err)?;
@@ -560,6 +615,8 @@ async fn connect(config: WebRtcConfig, role: &str) -> Result<WebRtcConnection> {
             &client,
             &config,
             SignalEnvelope {
+                generation: 0,
+                restart_supported: true,
                 session_id: config.session_id.clone(),
                 role: "answer".into(),
                 token: signal_token(&config),
@@ -577,6 +634,19 @@ async fn connect(config: WebRtcConfig, role: &str) -> Result<WebRtcConnection> {
     wait_until_connected(&state_rx).await?;
     wait_until_channels_open(&control_out, (role == "host").then_some(&host_video_out)).await?;
 
+    if let Some(fingerprint) = original_offer_fingerprint {
+        lifetime.tasks.track(tokio::spawn(maintain_host_ice(
+            peer.clone(),
+            events,
+            state_rx.clone(),
+            fingerprint,
+            handshake_binding,
+        )));
+    } else if let Some(room) = lifetime.room.clone() {
+        lifetime
+            .tasks
+            .track(tokio::spawn(room.keep_alive(state_rx.clone())));
+    }
     let rtt_ms = Arc::new(AtomicU64::new(0));
     let rtt_sampler = spawn_rtt_sampler(Arc::clone(&peer), state_rx.clone(), Arc::clone(&rtt_ms));
 
@@ -618,10 +688,73 @@ impl ChannelTasks {
     }
 }
 
+#[derive(Clone)]
+struct RelayRoom {
+    client: Client,
+    base: String,
+    id: String,
+    token: String,
+}
+
+impl RelayRoom {
+    async fn keep_alive(self, state: watch::Receiver<RTCPeerConnectionState>) {
+        loop {
+            tokio::time::sleep(Duration::from_secs(20)).await;
+            if *state.borrow() != RTCPeerConnectionState::Connected {
+                continue;
+            }
+            let Ok(mut url) = reqwest::Url::parse(&format!("{}/v1/webrtc/signal", self.base))
+            else {
+                return;
+            };
+            url.query_pairs_mut()
+                .append_pair("sessionId", &self.id)
+                .append_pair("role", "ice");
+            let _ = self
+                .client
+                .get(url)
+                .bearer_auth(&self.token)
+                .timeout(Duration::from_secs(4))
+                .send()
+                .await;
+        }
+    }
+
+    async fn close(self) {
+        let Ok(mut url) = reqwest::Url::parse(&format!("{}/v1/sessions/", self.base)) else {
+            return;
+        };
+        let Ok(mut segments) = url.path_segments_mut() else {
+            return;
+        };
+        segments.pop_if_empty().push(&self.id).push("close");
+        drop(segments);
+        for attempt in 0..2 {
+            if self
+                .client
+                .post(url.clone())
+                .json(&serde_json::json!({ "token": self.token }))
+                .timeout(Duration::from_secs(4))
+                .send()
+                .await
+                .is_ok_and(|response| {
+                    response.status().is_success() || response.status().is_client_error()
+                })
+            {
+                break;
+            }
+            if attempt == 0 {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
+        }
+    }
+}
+
 struct PeerLifetime {
     peer: Arc<dyn PeerConnection>,
     runtime: tokio::runtime::Handle,
     tasks: Arc<ChannelTasks>,
+    room: Option<RelayRoom>,
 }
 impl PeerLifetime {
     fn new(peer: Arc<dyn PeerConnection>, tasks: Arc<ChannelTasks>) -> Self {
@@ -629,6 +762,7 @@ impl PeerLifetime {
             peer,
             runtime: tokio::runtime::Handle::current(),
             tasks,
+            room: None,
         }
     }
 }
@@ -636,8 +770,12 @@ impl Drop for PeerLifetime {
     fn drop(&mut self) {
         self.tasks.cancel();
         let peer = Arc::clone(&self.peer);
+        let room = self.room.take();
         self.runtime.spawn(async move {
-            let _ = peer.close().await;
+            let _ = tokio::time::timeout(Duration::from_secs(1), peer.close()).await;
+            if let Some(room) = room {
+                room.close().await;
+            }
         });
     }
 }
@@ -734,6 +872,11 @@ async fn build_peer_connection(
         PeerConnectionBuilder::new()
             .with_data_channel_send_buffer_limit(DATA_CHANNEL_SEND_BUFFER_BYTES)
             .with_configuration(config)
+            .with_setting_engine(
+                SettingEngineBuilder::new()
+                    .with_discard_local_candidates_during_ice_restart(true)
+                    .build(),
+            )
             .with_media_engine(media_engine)
             .with_interceptor_registry(registry)
             .with_handler(events)
@@ -881,6 +1024,171 @@ async fn wait_until_connected(state_rx: &watch::Receiver<RTCPeerConnectionState>
     ))
 }
 
+/// Maintain the authenticated connection only. An ICE restart cannot change
+/// either DTLS identity or replace the original control channels.
+async fn maintain_host_ice(
+    peer: Arc<dyn PeerConnection>,
+    events: Arc<ConnectionEvents>,
+    mut state: watch::Receiver<RTCPeerConnectionState>,
+    original_fingerprint: String,
+    binding: [u8; 32],
+) {
+    let mut generation: u32 = 0;
+    let mut pending_answer: Option<SignalEnvelope> = None;
+    let mut disconnected_since = None;
+    loop {
+        let phase = *state.borrow_and_update();
+        if phase == RTCPeerConnectionState::Closed {
+            return;
+        }
+        let pause = if phase == RTCPeerConnectionState::Connected {
+            disconnected_since = None;
+            Duration::from_secs(4)
+        } else {
+            if disconnected_since
+                .get_or_insert_with(tokio::time::Instant::now)
+                .elapsed()
+                > Duration::from_secs(26)
+            {
+                let _ = peer.close().await;
+                return;
+            }
+            Duration::from_millis(550)
+        };
+        tokio::select! {
+            result = state.changed() => if result.is_err() { return } else { continue },
+            _ = tokio::time::sleep(pause) => {}
+        }
+        if let Some(answer) = pending_answer.as_ref()
+            && post_signal(&events.client, &events.config, answer.clone())
+                .await
+                .is_ok()
+        {
+            pending_answer = None;
+            continue;
+        }
+        let Ok(Some(body)) = poll_signal(&events.client, &events.config, "offer").await else {
+            continue;
+        };
+        let Ok(offer) = serde_json::from_value::<SignalEnvelope>(body) else {
+            continue;
+        };
+        if generation.checked_add(1) != Some(offer.generation) {
+            continue;
+        }
+        let Some(sdp) = offer.sdp else { continue };
+        if fingerprints(&sdp).ok().as_ref() != Some(&original_fingerprint) {
+            let _ = peer.close().await;
+            return;
+        }
+
+        let result = tokio::time::timeout(Duration::from_secs(9), async {
+            let _ = refresh_host_ice(&peer, &events).await;
+            events.restart_in_use.store(true, Ordering::Release);
+            peer.set_remote_description(
+                RTCSessionDescription::offer(sdp.clone()).map_err(transport_err)?,
+            )
+            .await
+            .map_err(transport_err)?;
+            let answer = peer.create_answer(None).await.map_err(transport_err)?;
+            if dtls_channel_binding(&sdp, &answer.sdp)? != binding {
+                return Err(LuminaError::Auth(
+                    "ICE restart changed DTLS identity".into(),
+                ));
+            }
+            peer.set_local_description(answer)
+                .await
+                .map_err(transport_err)?;
+            let gather_until = tokio::time::Instant::now() + Duration::from_secs(4);
+            loop {
+                if let Some(local) = peer.local_description().await
+                    && local.sdp.contains("a=candidate:")
+                    && (local.sdp.contains("a=end-of-candidates")
+                        || tokio::time::Instant::now() >= gather_until)
+                {
+                    break Ok::<_, LuminaError>(local.sdp);
+                }
+                tokio::time::sleep(Duration::from_millis(70)).await;
+            }
+        })
+        .await;
+        let answer = match result {
+            Ok(Ok(answer)) => answer,
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "native host ICE restart could not apply the new description");
+                let _ = peer.close().await;
+                return;
+            }
+            Err(_) => {
+                tracing::warn!(
+                    "native host ICE restart did not gather any candidates within its deadline"
+                );
+                let _ = peer.close().await;
+                return;
+            }
+        };
+        generation = offer.generation;
+        pending_answer = Some(SignalEnvelope {
+            generation,
+            restart_supported: true,
+            session_id: events.config.session_id.clone(),
+            token: signal_token(&events.config),
+            role: "answer".into(),
+            sdp: Some(answer),
+            candidate: None,
+            sdp_mid: None,
+            sdp_mline_index: None,
+        });
+    }
+}
+
+async fn refresh_host_ice(peer: &Arc<dyn PeerConnection>, events: &ConnectionEvents) -> Result<()> {
+    let endpoint = format!(
+        "{}/v1/webrtc/ice",
+        events.config.signaling_url.trim_end_matches('/')
+    );
+    let Some(token) = signal_token(&events.config) else {
+        return Ok(());
+    };
+    let response = events
+        .client
+        .get(endpoint)
+        .bearer_auth(token)
+        .timeout(Duration::from_secs(4))
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(|error| LuminaError::Transport(error.to_string()))?;
+    let value: serde_json::Value = response
+        .json()
+        .await
+        .map_err(|error| LuminaError::Transport(error.to_string()))?;
+    if let Some(servers) = value.get("iceServers").filter(|servers| {
+        servers
+            .as_array()
+            .is_some_and(|servers| !servers.is_empty())
+    }) {
+        let config = peer.get_configuration().await;
+        let servers = parse_ice_servers(Some(&servers.to_string()))
+            .into_iter()
+            .map(|server| RTCIceServer {
+                urls: server.urls,
+                username: server.username.unwrap_or_default(),
+                credential: server.credential.unwrap_or_default(),
+            })
+            .collect();
+        peer.set_configuration(
+            RTCConfigurationBuilder::new()
+                .with_ice_transport_policy(config.ice_transport_policy())
+                .with_ice_servers(servers)
+                .build(),
+        )
+        .await
+        .map_err(transport_err)?;
+    }
+    Ok(())
+}
+
 async fn post_signal(
     client: &Client,
     config: &WebRtcConfig,
@@ -892,6 +1200,7 @@ async fn post_signal(
     );
     let response = client
         .post(endpoint)
+        .timeout(Duration::from_secs(5))
         .json(&envelope)
         .send()
         .await
@@ -916,7 +1225,7 @@ async fn poll_signal(
         config.session_id,
         role
     );
-    let mut request = client.get(&endpoint);
+    let mut request = client.get(&endpoint).timeout(Duration::from_secs(5));
     // Send the session token in an Authorization header, never the query string,
     // so it does not leak into proxy/relay access logs.
     if let Some(token) = signal_token(config) {
@@ -946,7 +1255,9 @@ async fn wait_for_sdp(
         if let Some(body) = poll_signal(client, config, role).await? {
             let envelope: SignalEnvelope = serde_json::from_value(body)
                 .map_err(|error| LuminaError::Transport(error.to_string()))?;
-            if let Some(sdp) = envelope.sdp {
+            if envelope.generation == 0
+                && let Some(sdp) = envelope.sdp
+            {
                 return parse(sdp).map_err(transport_err);
             }
         }
@@ -1048,6 +1359,8 @@ mod tests {
                 incoming_tx: Some(incoming_tx.clone()),
                 state_tx,
                 tasks: tasks.clone(),
+                host: false,
+                restart_in_use: AtomicBool::new(false),
             };
             events.on_connection_state_change(terminal).await;
             assert_eq!(*state_rx.borrow(), terminal);

@@ -14,4 +14,5 @@ actual fun GpuVideoSurface(
     viewportPanX: Float,
     viewportPanY: Float,
     nativeSessionGeneration: Long,
+    onFramePresented: (Long?) -> Unit,
 ) = Unit

@@ -840,7 +840,15 @@ pub(super) fn dispatch_app_mode(_target: Option<&str>) -> Result<DesktopCompanio
 /// Fixed Omarchy helpers retain persistence, dock refresh and titlebar semantics.
 #[cfg(target_os = "linux")]
 fn run_desktop_helper(program: &str, args: &[&str]) -> Result<(), String> {
+    run_desktop_helper_until(program, args, Instant::now() + Duration::from_secs(5))
+}
+
+#[cfg(target_os = "linux")]
+fn run_desktop_helper_until(program: &str, args: &[&str], deadline: Instant) -> Result<(), String> {
     use std::process::{Command, Stdio};
+    if Instant::now() >= deadline {
+        return Err("desktop helper deadline exceeded".into());
+    }
     let mut child = Command::new(program)
         .args(args)
         .stdin(Stdio::null())
@@ -848,7 +856,6 @@ fn run_desktop_helper(program: &str, args: &[&str]) -> Result<(), String> {
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| e.to_string())?;
-    let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
@@ -858,7 +865,11 @@ fn run_desktop_helper(program: &str, args: &[&str]) -> Result<(), String> {
                     Err("desktop helper failed".into())
                 };
             }
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(
+                deadline
+                    .saturating_duration_since(Instant::now())
+                    .min(Duration::from_millis(10)),
+            ),
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -876,8 +887,8 @@ pub(super) fn dispatch_desktop_mode(
     Err("Omarchy desktop controls require Linux".into())
 }
 #[cfg(target_os = "linux")]
-fn omarchy_titlebars_loaded() -> bool {
-    ipc_json("plugin list")
+fn omarchy_titlebars_loaded(deadline: Instant) -> bool {
+    ipc_json_until("plugin list", deadline)
         .ok()
         .and_then(|value| value.as_array().cloned())
         .is_some_and(|plugins| {
@@ -888,8 +899,8 @@ fn omarchy_titlebars_loaded() -> bool {
 }
 
 #[cfg(target_os = "linux")]
-fn workspace_mode_observed(id: i32, mode: &str) -> bool {
-    let Ok(clients) = ipc_json("clients") else {
+fn workspace_mode_observed(id: i32, mode: &str, deadline: Instant) -> bool {
+    let Ok(clients) = ipc_json_until("clients", deadline) else {
         return false;
     };
     let Some(clients) = clients.as_array() else {
@@ -934,13 +945,18 @@ fn workspace_mode_observed(id: i32, mode: &str) -> bool {
         return windows_match;
     }
     windows_match
-        && ipc_json("workspaces").ok().and_then(|value| {
-            value
-                .as_array()?
-                .iter()
-                .find(|workspace| workspace.get("id").and_then(as_i32) == Some(id))
-                .map(|workspace| workspace.get("tiledLayout").and_then(Value::as_str) == Some(mode))
-        }) == Some(true)
+        && ipc_json_until("workspaces", deadline)
+            .ok()
+            .and_then(|value| {
+                value
+                    .as_array()?
+                    .iter()
+                    .find(|workspace| workspace.get("id").and_then(as_i32) == Some(id))
+                    .map(|workspace| {
+                        workspace.get("tiledLayout").and_then(Value::as_str) == Some(mode)
+                    })
+            })
+            == Some(true)
 }
 
 #[cfg(target_os = "linux")]
@@ -950,39 +966,59 @@ pub(super) fn dispatch_desktop_mode(
 ) -> Result<DesktopCompanionSnapshot, String> {
     let raw = raw.ok_or("desktop target is required")?;
     if kind == CompanionActionKind::WorkspaceLayout {
+        // Leave time for the snapshot and the reply within the viewer's five-second wait.
+        let deadline = Instant::now() + Duration::from_secs(4);
+        let action_deadline = deadline - Duration::from_millis(900);
         let (id, mode) = companion_workspaces::parse_layout_target(raw)?;
-        let current = ipc_json("activeworkspace")?;
+        let current = ipc_json_until("activeworkspace", action_deadline)?;
         if current.get("id").and_then(as_i32) != Some(id) {
             return Err("layout workspace is no longer focused".into());
         }
         // Target the stable workspace ID even if focus changes during the request.
         let expression = format!(r#"o.workspace_mode({{ workspace = "{id}", mode = "{mode}" }})"#);
-        run_desktop_helper("hyprctl", &["eval", &expression])?;
+        run_desktop_helper_until("hyprctl", &["eval", &expression], action_deadline)?;
 
         let mut issues = Vec::new();
         if companion_workspaces::save_layout(id, mode).is_err() {
             issues.push("the workspace mode could not be saved");
         }
-        if mode == "floating" && !omarchy_titlebars_loaded() {
-            if run_desktop_helper("hyprctl", &["reload"]).is_err() {
+        if mode == "floating" && !omarchy_titlebars_loaded(action_deadline) {
+            if run_desktop_helper_until("hyprctl", &["reload"], action_deadline).is_err() {
                 issues.push("Hyprland could not reload its configuration");
             }
-            let deadline = Instant::now() + Duration::from_millis(750);
-            while !omarchy_titlebars_loaded() {
-                if Instant::now() >= deadline {
+            let titlebar_deadline =
+                action_deadline.min(Instant::now() + Duration::from_millis(750));
+            while !omarchy_titlebars_loaded(titlebar_deadline) {
+                if Instant::now() >= titlebar_deadline {
                     issues.push("floating title bars did not load");
                     break;
                 }
-                std::thread::sleep(Duration::from_millis(50));
+                std::thread::sleep(
+                    titlebar_deadline
+                        .saturating_duration_since(Instant::now())
+                        .min(Duration::from_millis(50)),
+                );
             }
         }
-        if run_desktop_helper("omarchy-shell", &["-q", "omarchy.workspaces", "refresh"]).is_err() {
+        if run_desktop_helper_until(
+            "omarchy-shell",
+            &["-q", "omarchy.workspaces", "refresh"],
+            action_deadline,
+        )
+        .is_err()
+        {
             issues.push("the workspace indicator did not refresh");
         }
-        if run_desktop_helper("omarchy-shell", &["-q", "omarchy.dock", "refresh"]).is_err() {
+        if run_desktop_helper_until(
+            "omarchy-shell",
+            &["-q", "omarchy.dock", "refresh"],
+            action_deadline,
+        )
+        .is_err()
+        {
             issues.push("the dock did not refresh");
         }
-        if !workspace_mode_observed(id, mode) {
+        if !workspace_mode_observed(id, mode, action_deadline) {
             issues.push("Hyprland did not confirm the requested layout");
         }
         if !issues.is_empty() {
@@ -991,7 +1027,7 @@ pub(super) fn dispatch_desktop_mode(
                 issues.join(", ")
             ));
         }
-        return snapshot();
+        return snapshot_until(Some(deadline));
     }
     let clients = ipc_json("clients")?;
     let (address, position) = raw

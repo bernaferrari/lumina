@@ -101,7 +101,7 @@ print(f"Wrote {path}")
 PY
 
 echo "==> Start production relay stack"
-"${COMPOSE[@]}" up -d --build
+"${COMPOSE[@]}" up -d --build --wait --wait-timeout 120
 
 RELAY_URL="${RELAY_PUBLIC_SCHEME}://${DOMAIN}:${RELAY_PUBLIC_PORT}"
 if [[ "$RELAY_PUBLIC_SCHEME" == "https" && "$RELAY_PUBLIC_PORT" == "443" ]]; then
@@ -111,7 +111,9 @@ elif [[ "$RELAY_PUBLIC_SCHEME" == "http" && "$RELAY_PUBLIC_PORT" == "80" ]]; the
 fi
 
 echo ""
-echo "Relay production stack is up."
+curl --fail --silent --show-error --connect-timeout 5 --max-time 15 "${RELAY_URL}/health" >/dev/null
+echo "Relay HTTPS is ready."
+echo "Verify TURN media from an off-site client with scripts/turn-media-probe.mjs."
 echo "  Relay URL:   ${RELAY_URL}"
 echo "  Web viewer:  ${RELAY_URL}/"
 echo "  STUN:        stun:${DOMAIN}:3478"

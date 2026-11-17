@@ -208,7 +208,15 @@ async fn main() -> anyhow::Result<()> {
         _ => EncoderPreference::Auto,
     };
     let video_factory = Arc::new(viewer_video::ViewerVideoFactory {
+        configured: !args.companion_only,
         capture: capture.clone(),
+        secondary: Some(Arc::new(capture_fanout::SecondaryCaptures::new(
+            args.fps,
+            args.source,
+            args.cursor_mode,
+            sharing_state.clone(),
+            capture.audio_viewers(),
+        ))),
         display: display_index.clone(),
         defaults: (args.max_width, args.max_height, args.bitrate_kbps, args.fps),
         codec: VideoCodec::from(args.codec),
@@ -262,7 +270,6 @@ async fn main() -> anyhow::Result<()> {
         live_trust,
         video_factory,
         audio_tx,
-        sharing_state,
         session_limit_policy,
         host_permissions,
     })

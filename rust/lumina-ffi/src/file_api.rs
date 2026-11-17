@@ -20,6 +20,65 @@ use std::sync::Arc;
 #[cfg(test)]
 mod tests;
 
+#[derive(Default)]
+pub(crate) struct DirectoryReplies {
+    pending: Option<(
+        u64,
+        std::sync::mpsc::Sender<lumina_core::file_browser::DirListPayload>,
+    )>,
+    legacy_ambiguous: bool,
+    pub(crate) parts: lumina_core::file_browser::DirectoryParts,
+}
+
+impl DirectoryReplies {
+    pub(crate) fn start(
+        &mut self,
+    ) -> Result<
+        (
+            u64,
+            std::sync::mpsc::Receiver<lumina_core::file_browser::DirListPayload>,
+        ),
+        LuminaFfiError,
+    > {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
+        if self.pending.is_some() {
+            return Err(LuminaFfiError::Transport);
+        }
+        let id = NEXT_REQUEST.fetch_add(1, Ordering::Relaxed);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        self.pending = Some((id, sender));
+        self.parts = Default::default();
+        Ok((id, receiver))
+    }
+
+    pub(crate) fn accepts(&self, id: Option<u64>) -> bool {
+        self.pending.as_ref().is_some_and(|(pending, _)| match id {
+            Some(id) => id == *pending,
+            None => !self.legacy_ambiguous,
+        })
+    }
+
+    pub(crate) fn cancel(&mut self, id: u64) {
+        if self.accepts(Some(id)) {
+            self.pending = None;
+            self.legacy_ambiguous = true;
+            self.parts = Default::default();
+        }
+    }
+
+    pub(crate) fn take_response(
+        &mut self,
+        id: Option<u64>,
+    ) -> Option<std::sync::mpsc::Sender<lumina_core::file_browser::DirListPayload>> {
+        if !self.accepts(id) {
+            return None;
+        }
+        self.parts = Default::default();
+        self.pending.take().map(|(_, sender)| sender)
+    }
+}
+
 /// Fetch a directory through one captured direct-QUIC session. The pending
 /// response is stored on that session rather than on the active compatibility
 /// facade, so another viewer cannot consume or clear it.
@@ -32,7 +91,7 @@ pub(crate) fn fetch_remote_directory_for(
         return crate::webrtc_transport::fetch_remote_directory_for(session, path)
             .map(to_remote_listing);
     }
-    let (runtime, control, response) = {
+    let (runtime, control, id, response) = {
         let mut registry = ENGINE.lock();
         registry
             .with_session_mut(session, |state| {
@@ -44,16 +103,19 @@ pub(crate) fn fetch_remote_directory_for(
                     .control_stream
                     .clone()
                     .ok_or(LuminaFfiError::NotInitialized)?;
-                let (sender, response) = std::sync::mpsc::channel();
-                state.pending_directory_response = Some(sender);
-                Ok::<_, LuminaFfiError>((runtime, control, response))
+                let (id, response) = state.directory_replies.start()?;
+                Ok::<_, LuminaFfiError>((runtime, control, id, response))
             })
             .ok_or(LuminaFfiError::NotInitialized)??
     };
 
-    if let Err(error) = send_control_message(&runtime, &control, ControlMessage::list_dir(path)) {
+    if let Err(error) = send_control_message(
+        &runtime,
+        &control,
+        ControlMessage::list_dir_request(path, Some(id)),
+    ) {
         let _ = ENGINE.lock().with_session_mut(session, |state| {
-            state.pending_directory_response = None;
+            state.directory_replies.cancel(id);
         });
         return Err(error);
     }
@@ -61,7 +123,7 @@ pub(crate) fn fetch_remote_directory_for(
         .recv_timeout(std::time::Duration::from_secs(3))
         .map_err(|_| {
             let _ = ENGINE.lock().with_session_mut(session, |state| {
-                state.pending_directory_response = None;
+                state.directory_replies.cancel(id);
             });
             LuminaFfiError::Transport
         })?;
@@ -548,5 +610,26 @@ fn send_upload_reader(
 pub fn set_incoming_directory(path: String) {
     if let Err(error) = configure_incoming_directory(PathBuf::from(path)) {
         tracing::warn!("failed to set incoming directory: {error}");
+    }
+}
+
+#[cfg(test)]
+mod directory_reply_tests {
+    use super::*;
+
+    #[test]
+    fn late_or_uncorrelated_reply_cannot_complete_the_next_request() {
+        let mut replies = DirectoryReplies::default();
+        let (old, _) = replies.start().unwrap();
+        replies.cancel(old);
+        let (current, listing) = replies.start().unwrap();
+        assert!(replies.take_response(Some(old)).is_none());
+        assert!(replies.take_response(None).is_none());
+        replies
+            .take_response(Some(current))
+            .unwrap()
+            .send(lumina_core::file_browser::DirListPayload::unreadable_response())
+            .unwrap();
+        assert!(listing.try_recv().is_ok());
     }
 }

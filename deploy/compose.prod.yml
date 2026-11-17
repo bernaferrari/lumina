@@ -56,7 +56,7 @@ services:
     # Relay serves HTTPS internally once RELAY_TLS_* is set, so the liveness
     # probe uses https (-k ignores the cert being issued for ${DOMAIN}).
     healthcheck:
-      test: ["CMD-SHELL", "curl -sk https://localhost:8080/health >/dev/null || exit 1"]
+      test: ["CMD-SHELL", "curl -fsk https://localhost:8080/health >/dev/null || exit 1"]
       interval: 30s
       timeout: 5s
       retries: 3

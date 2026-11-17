@@ -231,3 +231,204 @@ Record time to the first presented frame, p50 and p95 physical input-to-photon,
 recovery after a brief network interruption, and CPU and battery on an idle
 desktop. Keep decoded-frame timings alongside the presentation recordings so
 codec delays can be distinguished from renderer delays.
+
+## Latest review acceptance
+
+- [ ] On Windows RDP, click and release each mouse button, drag across the
+  viewer edge, and hold two buttons while releasing one. Type accented text,
+  CJK text and an emoji through the viewer, then verify physical shortcuts
+  and clipboard paste still work. Use the explicit Paste action on multiline
+  text with leading and trailing whitespace, including over a slow link.
+- [ ] On RDP, copy text, an image and content offering both formats. Verify
+  each clipboard response is decoded using the requested format. Repeat
+  while switching the remote clipboard contents quickly.
+- [ ] While RDP or VNC Finder is connecting to a slow SSH server, disconnect
+  and immediately connect to another computer. Verify the replacement has
+  its own files, and closing the old session leaves the new one usable.
+- [ ] From an Android and an iOS viewer, import an SSH private key, then
+  cancel, force a profile save failure, and retry successfully. Check that
+  saved RDP and VNC profiles can connect after restart and that abandoned
+  copies are removed. A failed RDP save should preserve the existing password.
+- [ ] Browse a Linux directory with more than 4,096 entries over direct QUIC
+  and forced WebRTC. Check a directory exceeding the host listing limit for
+  the partial-results message. Delay a listing until after timeout and open
+  a different directory. The late reply must never replace the new listing.
+  Repeat with an older host and confirm a reconnect restores legacy listing.
+- [ ] Interrupt the browser host's relay connection while publishing its
+  answer, then restore it. Verify that one answer completes the connection
+  and stopping or replacing the room cancels its outstanding requests. Expire
+  the room at the relay and confirm the host can admit another viewer.
+- [ ] Connect the browser viewer to a multi-display Linux host while it is
+  streaming the second display. Verify the observed selection and switch to
+  the first display directly. Repeat with a host that does not report its
+  initial display and confirm both display choices remain available.
+- [ ] Pause the transport midway through a VNC rectangle while moving the
+  pointer and clicking. Measure input receipt independently of video
+  completion. Repeat on direct VNC, VeNCrypt and VNC over SSH. Confirm
+  stationary cursor shapes are reused and cursor hide/show still works. Test
+  horizontal-only and diagonal trackpad scrolling, then type accented text,
+  CJK text and emoji.
+- [ ] Switch a busy Omarchy workspace to Floating with titlebars initially
+  unloaded. Verify the action returns within the viewer's five-second wait.
+  Slow a refresh helper and confirm the viewer reports the partial failure
+  and refreshes to show the layout Hyprland actually applied.
+- [ ] On a staging relay, check that new activity keeps a session alive when
+  it races with eviction. After a transient database write failure, confirm
+  the next sweep closes the stale session in the ledger and history before
+  the queued viewer is promoted. Restart and verify the stale room is closed.
+- [ ] On Linux with PipeWire or PulseAudio, switch the default output from
+  speakers to headphones or HDMI while the old output remains available.
+  Verify the remote audio follows within a few seconds. Unplug the active
+  output and repeat after pausing and resuming video. Capture must stay on
+  speaker monitor sources.
+- [ ] Paste a gateway invitation into the browser extension. Confirm the
+  viewer shows the gateway destination before connecting and reopening the
+  extension does not restore the invitation or token.
+
+### Local verification for this pass
+
+- [x] Browser suite passed 249 tests, including answer retry, room cancellation,
+  expired authorization and gateway invitation forwarding.
+- [x] Rust core, FFI, transport, host, relay, RDP and VNC suites passed on macOS.
+  The final protocol rerun covered 13 RDP, 62 VNC, 62 relay and 458 host tests.
+  It exercised delayed VNC pixels, atomic eviction retry, and multi-batch
+  migration of an existing relay database. All 63 relay HTTP tests passed.
+- [x] Desktop domain, connectivity, engine and UI suites passed. The latest
+  VNC rerun covered Unicode input. iOS device and simulator bindings were
+  regenerated and the shared iOS simulator UI compiled.
+- [x] Android ARM64 and x86-64 JNI builds passed identity and export checks.
+  The shared Android UI compiled against the newly generated bindings.
+- [x] Documentation and extension permission contract checks passed.
+- [ ] Linux-only Omarchy changes compiled and exercised on the host.
+
+## High-priority follow-up acceptance
+
+- [ ] Save two RDP profiles and two VNC profiles that share their respective
+  endpoints. Use different accounts and SSH routes. Open each, reconnect,
+  then remove one and verify the sibling retains its credentials and key.
+- [ ] Upload into RDP share, RDP SFTP and VNC SFTP with a pre-existing file of
+  the same name. Check that the existing file is unchanged. Interrupt a new
+  transfer and verify that the final name remains absent. Repeat with a
+  server that refuses the staging rename. Inspect temporary-file cleanup
+  after normal failures and after a transport outage.
+- [ ] Connect RDP using a trusted certificate, then a self-signed certificate
+  with a verified fingerprint in the profile. Replace the certificate and
+  confirm the viewer refuses to send sign-in credentials until trust is
+  restored. Android uses public roots and explicit private pins. Check the
+  app's explanation on Android, iOS and desktop.
+- [ ] Keep the host online while repeatedly starting and closing relay rooms.
+  Verify normal closes release capacity and abandoned rooms expire without
+  the host going offline. Keep a healthy room open beyond the 90-second
+  lease and confirm it still works and a second viewer can join. Update
+  native WebRTC peers and relay together so older peers do not rely on
+  pending enumeration to keep rooms active.
+- [ ] Connect through the browser gateway and send input while host control
+  traffic is idle. Then stop the upstream host while the browser is idle and
+  verify bridge closure, reconnect feedback and capacity release.
+- [ ] Stall a browser viewer offer or answer request. Verify cancellation
+  closes its room, a fresh attempt can connect, and connected viewers
+  sharing a network do not exhaust the relay's polling budget.
+- [ ] Test RDP Enter, Escape, arrows, Delete, function keys, modifier
+  shortcuts and keypad keys from the toolbar and a physical keyboard.
+  Verify continued Unicode typing and clipboard paste.
+- [ ] Stall a VNC frame and a separate SSH clipboard request, then close or
+  switch computers. Verify close finishes promptly and the old read cannot
+  retire the replacement.
+- [ ] On a Hyprland host where output-bound pointer placement is unavailable,
+  confirm a click is suppressed and the viewer reports input unavailable.
+  Restore pointer support and verify input and held-button cleanup.
+- [ ] Run a slow Omarchy workspace layout change while releasing a held key
+  or button. Release the control lease during the action and verify the
+  viewer stays responsive and input cleanup is immediate.
+- [ ] Open a view-authorized WebRTC relay session with control-only intent.
+  Verify no video/audio is sent before enable, and pause releases capture
+  demand. Resume and verify the first frame is a usable keyframe.
+
+### Local verification for the high-priority follow-up
+
+- [x] All 250 browser tests passed, including viewer-offer cancellation and
+  single room closure on repeated disconnect.
+- [x] Host, transport, relay, gateway, RDP and VNC Rust suites passed on
+  macOS. All 63 relay HTTP tests passed.
+- [x] Desktop domain, engine and focused UI checks passed, including the
+  profile separation and RDP scan-code regressions.
+- [x] Android ARM64 and x86-64 JNI identity and export checks passed.
+  The shared Android UI compiled against the current bindings.
+- [x] iOS device and simulator artifacts passed the binding check.
+  The shared iOS simulator UI compiled against the rebuilt artifact.
+
+## November 15 follow-up
+
+The [implementation status](PROJECT_GAPS_2026-11-15.md#implementation-status) records which findings have patches and which still need implementation. The [Linux checks](PROJECT_GAPS_2026-11-15.md#linux-checks-for-this-pass) cover PipeWire, GNOME and KDE portal behavior, X11 text, Omarchy pointer latency, mixed viewers, and host installer and sharing lifecycle.
+
+
+## November 15 Omarchy run
+
+The isolated host used Hyprland 0.56.2 on Omarchy with the physical HDMI-A-2
+output and a temporary 800×600 headless output. The existing sharing service
+stayed active. The temporary output and test TURN server were stopped after
+the checks.
+
+- [x] Connect two authenticated QUIC viewers. Switch one viewer without
+  obtaining a control lease, and verify the other keeps receiving the
+  original output.
+- [x] Switch the controlling viewer. Send the same gesture with a timestamp
+  from each output. The input recorder received one move, press and release
+  for the newly selected output, with coordinates mapped to 800×600.
+- [x] Pause both viewers for more than two seconds. Encoder threads and
+  codec helpers logged zero context switches over a 500 ms sample. Resuming
+  produced a fresh decodable frame on the selected output.
+- [x] Kill an installer during activation in an isolated home. The next
+  invocation restored the previous binary and release link.
+- [x] Verify that stalled CredSSP authentication obeys the handshake
+  deadline. The RDP and VNC suites passed on Omarchy.
+- [x] Verify decoded video across forced TURN/UDP and TURN/TCP in Chromium
+  on Omarchy using an isolated coturn. The Mac’s attempt against the LAN
+  fixture timed out while gathering the first UDP offer.
+- [ ] Run the monitor-switch check with two physical displays, different
+  scale factors and a disposable test window. Verify real click targets,
+  held-button release, hotplug and rapid switching in browser and desktop
+  viewers. The input recorder proves host routing up to the OS boundary.
+- [ ] Verify switching with delayed presentation on physical Android
+  and iOS devices. Android uses the MediaCodec rendered-frame timestamp.
+  iOS uses the Metal drawable’s presentation callback, which the
+  simulator SDK does not expose. Run against a host with frame-timestamp
+  input gating and check mixed versions during upgrade.
+- [ ] Verify Android and iOS RDP file operations against a real Windows
+  OpenSSH server during reconnect. On Windows RDP, cancel during TLS or
+  domain authentication, then reconnect and verify the previous attempt
+  cannot close the new session.
+- [ ] From an off-site client, set `RELAY_URL`, `TURN_PROBE_DEVICE_ID`
+  and `TURN_PROBE_DEVICE_TOKEN` for an enrolled test device. Run
+  `node scripts/turn-media-probe.mjs`. Set `CHROMIUM` if Chromium uses a
+  different executable name. Test every advertised TURN URL including TLS.
+- [ ] During authenticated browser viewing, switch Wi-Fi networks or
+  move between Wi-Fi and cellular. Confirm the same relay room and
+  control channels recover with both browser and native hosts. Repeat
+  with forced TURN and expired TURN credentials.
+- [ ] Compare CPU, first-frame delay and input-to-photon latency against the
+  previous Lumina build, Chrome Remote Desktop and RustDesk under the same
+  resolution, frame rate and network conditions.
+
+
+## November 15 recovery follow-up
+
+- [x] On Omarchy, cancel an RDP connection after the server receives the
+  initial negotiation bytes. The client returned within one second and
+  the server observed socket closure.
+- [x] On Omarchy, cancel CredSSP while its HTTP proxy is silent. The
+  client returned within one second.
+- [x] Cancel the desktop Kotlin connection through UniFFI while a
+  loopback server stalls. The coroutine and the native socket both closed.
+- [x] Verify the relay rejects a skipped generation, an offer from the
+  host role and an answer from an earlier generation. An identical
+  request remains safe to retry.
+- [x] Verify the browser viewer waits for the matching answer and keeps
+  its original control-record state during a restart.
+- [x] On Omarchy, exchange encrypted control records across two
+  consecutive restarts using the real relay, native host and an RTC
+  viewer. Each restart selected a new ICE pair. The DTLS fingerprints,
+  SCTP data channel and control-record encryption state stayed the same.
+- [x] Type-check the iOS Metal presentation callback against the device
+  SDK. Release validation still requires an iPhone or iPad and two
+  displays, along with a check of GPU use during steady playback.

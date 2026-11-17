@@ -31,6 +31,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY --from=builder /app/rust/target/release/lumina-host-agent /usr/local/bin/
 COPY --from=builder /app/rust/target/release/lumina-relay /usr/local/bin/
 COPY app/web /srv/web
+# Build the release manifest from the same allow-list used by the worker.
+RUN cd /srv/web \
+    && sed -n "s/^  '\(\/[^']*\)',$/\1/p" sw.js | sort > /tmp/lumina-web-paths \
+    && (while IFS= read -r path; do \
+          [ "$path" = "/" ] || sha256sum ".${path}" || exit 1; \
+        done < /tmp/lumina-web-paths) > /tmp/lumina-web-hashes \
+    && version="$(cat sw.js /tmp/lumina-web-hashes | sha256sum | cut -d ' ' -f 1)" \
+    && files="$(awk '{ printf "%s\"%s\":\"%s\"", sep, substr($2, 2), $1; sep="," }' /tmp/lumina-web-hashes)" \
+    && sed -i "s|const ASSET_HASHES = null;|const ASSET_HASHES = {\"version\":\"${version}\",\"files\":{${files}}};|" sw.js \
+    && rm /tmp/lumina-web-paths /tmp/lumina-web-hashes
 
 # Persistent state: SQLite registry, its owner-only development key sidecar,
 # and the legacy JSON device file all live under /data. Production deployments

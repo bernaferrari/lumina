@@ -175,6 +175,22 @@ test("host emits native-compatible chunks instead of an oversized SCTP video mes
       assert.ok(message.byteLength <= 64 * 1024);
       assert.deepEqual(new Uint8Array(message), new Uint8Array(expected[index]));
     });
+
+    const backlog = host.videoChannel.sent.length;
+    host.videoChannel.bufferedAmount = 256 * 1024;
+    host.sendEncodedChunk({
+      byteLength: 256, timestamp: 124, type: "delta",
+      copyTo: () => assert.fail("congested video reached the encryption path"),
+    });
+    assert.equal(host.videoChannel.sent.length, backlog);
+    host.videoChannel.bufferedAmount = 0;
+    host.sendEncodedChunk({
+      byteLength: 256, timestamp: 125, type: "delta",
+      copyTo: () => assert.fail("a delta frame followed a skipped reference frame"),
+    });
+    assert.equal(host.videoChannel.sent.length, backlog);
+    host.sendEncodedChunk({ byteLength: 256, timestamp: 126, type: "key", copyTo: bytes => bytes.fill(1) });
+    assert.equal(host.videoChannel.sent.length, backlog + 1);
   } finally {
     host.stop();
     fixture.restore();
@@ -495,6 +511,38 @@ test("answerer binds incoming video and control without duplicate creation", asy
     assert.equal(host.controlChannel, null);
   } finally {
     host.stop();
+    fixture.restore();
+  }
+});
+
+test("disconnect aborts an outstanding viewer offer and closes its room once", async () => {
+  const fixture = browserFixture();
+  const viewer = new LuminaWebRtcViewer({ relayEndpoint: "https://relay.example.com", sessionId: "fixture", token: "room-token" });
+  let beginOffer;
+  const offerStarted = new Promise(resolve => { beginOffer = resolve; });
+  let closes = 0;
+  globalThis.fetch = (url, options) => {
+    if (url.endsWith("/close")) {
+      closes++;
+      return Promise.resolve({ ok: true, status: 200 });
+    }
+    beginOffer(options.signal);
+    return new Promise((_, reject) => {
+      options.signal.addEventListener("abort", () => reject(options.signal.reason), { once: true });
+    });
+  };
+  try {
+    const connecting = viewer.connect();
+    const outcome = assert.rejects(connecting);
+    const signal = await offerStarted;
+    viewer.disconnect();
+    viewer.disconnect();
+    await outcome;
+    assert.equal(signal.aborted, true);
+    assert.equal(closes, 1);
+    assert.equal(viewer.pc, null);
+  } finally {
+    viewer.disconnect();
     fixture.restore();
   }
 });

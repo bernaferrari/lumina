@@ -24,6 +24,10 @@ actual object PlatformRust {
         IosPlatformRustBridge.vncConnectConfig(options)
     }
 
+    actual fun vncSessionToken(): ULong = IosPlatformRustBridge.vncSessionToken()
+
+    actual fun vncDisconnectForSession(generation: ULong) = IosPlatformRustBridge.vncDisconnectForSession(generation)
+
     actual fun vncDisconnect() {
         IosPlatformRustBridge.vncDisconnect()
     }
@@ -88,13 +92,12 @@ actual object PlatformRust {
 
     actual fun vncSshExec(command: String): RustSshExecResult = IosPlatformRustBridge.vncSshExec(command)
 
-    actual fun rdpConnectConfig(options: RdpConnectOptions) {
+    actual suspend fun rdpConnectConfig(options: RdpConnectOptions): ULong =
         IosPlatformRustBridge.rdpConnectConfig(options)
-    }
 
-    actual fun rdpDisconnect() {
-        IosPlatformRustBridge.rdpDisconnect()
-    }
+    actual fun rdpSessionToken(): ULong = IosPlatformRustBridge.rdpSessionToken()
+
+    actual fun rdpDisconnectForSession(generation: ULong) = IosPlatformRustBridge.rdpDisconnectForSession(generation)
 
     actual fun rdpWidth(): Int = IosPlatformRustBridge.rdpWidth()
 
@@ -119,6 +122,8 @@ actual object PlatformRust {
     actual fun rdpSendKey(keyCode: Int, pressed: Boolean) {
         IosPlatformRustBridge.rdpSendKey(keyCode, pressed)
     }
+
+    actual fun rdpSendText(text: String) = IosPlatformRustBridge.rdpSendText(text)
 
     actual fun rdpListDisplays(): List<RustRdpDisplay> = IosPlatformRustBridge.rdpListDisplays()
 
@@ -156,19 +161,19 @@ actual object PlatformRust {
 
     actual fun rdpShareDownload(remotePath: String, localPath: String): Long = IosPlatformRustBridge.rdpShareDownload(remotePath, localPath)
 
-    actual fun rdpSftpOpen(config: VncSshConfig) {
-        IosPlatformRustBridge.rdpSftpOpen(config)
+    actual fun rdpSftpOpenOwned(generation: ULong, config: VncSshConfig) {
+        IosPlatformRustBridge.rdpSftpOpenOwned(generation, config)
     }
 
     actual fun rdpSftpClose() {
         IosPlatformRustBridge.rdpSftpClose()
     }
 
-    actual fun rdpSftpIsOpen(): Boolean = IosPlatformRustBridge.rdpSftpIsOpen()
+    actual fun rdpSftpIsOpenOwned(generation: ULong): Boolean = IosPlatformRustBridge.rdpSftpIsOpenOwned(generation)
 
-    actual fun rdpSftpList(path: String): RustSftpListing = IosPlatformRustBridge.rdpSftpList(path)
+    actual fun rdpSftpListOwned(generation: ULong, path: String): RustSftpListing = IosPlatformRustBridge.rdpSftpListOwned(generation, path)
 
-    actual fun rdpSftpDownload(remotePath: String, localPath: String): Long = IosPlatformRustBridge.rdpSftpDownload(remotePath, localPath)
+    actual fun rdpSftpDownloadOwned(generation: ULong, remotePath: String, localPath: String): Long = IosPlatformRustBridge.rdpSftpDownloadOwned(generation, remotePath, localPath)
 
-    actual fun rdpSftpUpload(localPath: String, remotePath: String): Long = IosPlatformRustBridge.rdpSftpUpload(localPath, remotePath)
+    actual fun rdpSftpUploadOwned(generation: ULong, localPath: String, remotePath: String): Long = IosPlatformRustBridge.rdpSftpUploadOwned(generation, localPath, remotePath)
 }

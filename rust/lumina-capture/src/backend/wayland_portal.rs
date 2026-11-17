@@ -15,9 +15,9 @@ use std::{
     io::Cursor,
     os::fd::OwnedFd,
     sync::{
-        Arc,
+        Arc, Condvar, Mutex,
         atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver, RecvTimeoutError, SyncSender},
+        mpsc::{self, RecvTimeoutError, SyncSender},
     },
     thread,
     time::Duration,
@@ -304,7 +304,69 @@ impl Drop for PortalSession {
 struct PortalFrame {
     width: u32,
     height: u32,
+    timestamp_us: u64,
     data: Vec<u8>,
+}
+
+#[derive(Default)]
+struct PortalFrameState {
+    latest: Option<PortalFrame>,
+    active: bool,
+    closed: bool,
+}
+
+type PortalFrames = Arc<(Mutex<PortalFrameState>, Condvar)>;
+
+fn unpack_portal_frame(
+    data: &[u8],
+    offset: usize,
+    length: usize,
+    stride: i32,
+    width: u32,
+    height: u32,
+    format: VideoFormat,
+) -> Option<Vec<u8>> {
+    let pixel_bytes = match format {
+        VideoFormat::RGB => 3,
+        VideoFormat::RGBA | VideoFormat::RGBx | VideoFormat::BGRx => 4,
+        _ => return None,
+    };
+    let row_bytes = (width as usize).checked_mul(pixel_bytes)?;
+    let step = if stride == 0 {
+        row_bytes
+    } else {
+        stride.unsigned_abs() as usize
+    };
+    if step < row_bytes || length == 0 {
+        return None;
+    }
+    let valid = data.get(offset..offset.checked_add(length)?)?;
+    let rows = height as usize;
+    if rows == 0 || (rows - 1).checked_mul(step)?.checked_add(row_bytes)? > valid.len() {
+        return None;
+    }
+    let mut packed = Vec::with_capacity((width as usize).checked_mul(rows)?.checked_mul(4)?);
+    for y in 0..rows {
+        let row = if stride < 0 { rows - 1 - y } else { y } * step;
+        let pixels = &valid[row..row + row_bytes];
+        if format == VideoFormat::RGBA {
+            packed.extend_from_slice(pixels);
+        } else if format == VideoFormat::RGB {
+            for &[r, g, b] in pixels.as_chunks::<3>().0 {
+                packed.extend_from_slice(&[r, g, b, 255]);
+            }
+        } else {
+            for &[r, g, b, _] in pixels.as_chunks::<4>().0 {
+                let rgba = if format == VideoFormat::BGRx {
+                    [b, g, r, 255]
+                } else {
+                    [r, g, b, 255]
+                };
+                packed.extend_from_slice(&rgba);
+            }
+        }
+    }
+    Some(packed)
 }
 
 enum PipewireCommand {
@@ -318,13 +380,20 @@ struct PipewireRecorder {
 }
 
 impl PipewireRecorder {
-    fn new(session: PortalSession, stream_id: u32) -> Result<(Self, Receiver<PortalFrame>)> {
+    fn new(session: PortalSession, stream_id: u32) -> Result<(Self, PortalFrames)> {
         let remote_fd = session.open_pipewire_remote()?;
-        let (sender, receiver) = mpsc::sync_channel(2);
+        let frames = PortalFrames::default();
+        let producer = frames.clone();
         let (control, control_receiver) = channel::channel();
         thread::spawn(move || {
-            if let Err(error) = run_pipewire(remote_fd, stream_id, sender, control_receiver) {
+            if let Err(error) =
+                run_pipewire(remote_fd, stream_id, producer.clone(), control_receiver)
+            {
                 tracing::debug!("portal PipeWire recorder stopped: {error}");
+            }
+            if let Ok(mut state) = producer.0.lock() {
+                state.closed = true;
+                producer.1.notify_all();
             }
         });
         Ok((
@@ -332,7 +401,7 @@ impl PipewireRecorder {
                 control,
                 _session: session,
             },
-            receiver,
+            frames,
         ))
     }
 
@@ -355,7 +424,7 @@ struct ListenerUserData {
 fn run_pipewire(
     remote_fd: OwnedFd,
     stream_id: u32,
-    sender: SyncSender<PortalFrame>,
+    frames: PortalFrames,
     control_receiver: channel::Receiver<PipewireCommand>,
 ) -> Result<(), String> {
     pipewire::init();
@@ -404,8 +473,12 @@ fn run_pipewire(
             let Some(mut buffer) = stream.dequeue_buffer() else {
                 return;
             };
-            let datas = buffer.datas_mut();
-            let Some(data) = datas.first_mut().and_then(|data| data.data()) else {
+            let Some(plane) = buffer.datas_mut().first_mut() else {
+                return;
+            };
+            let chunk = plane.chunk();
+            let (offset, length, stride) = (chunk.offset(), chunk.size(), chunk.stride());
+            let Some(data) = plane.data() else {
                 return;
             };
             let size = user_data.format.size();
@@ -413,34 +486,31 @@ fn run_pipewire(
             if width == 0 || height == 0 || width > 4096 || height > 4096 {
                 return;
             }
-            let frame_data = match user_data.format.format() {
-                VideoFormat::RGB => {
-                    let mut rgba = Vec::with_capacity(
-                        (width as usize)
-                            .saturating_mul(height as usize)
-                            .saturating_mul(4),
-                    );
-                    for src in data.as_chunks::<3>().0 {
-                        rgba.extend_from_slice(&[src[0], src[1], src[2], 255]);
-                    }
-                    rgba
-                }
-                VideoFormat::RGBA | VideoFormat::RGBx | VideoFormat::BGRx => {
-                    let mut rgba = data.to_vec();
-                    if matches!(user_data.format.format(), VideoFormat::BGRx) {
-                        for pixel in rgba.as_chunks_mut::<4>().0 {
-                            pixel.swap(0, 2);
-                        }
-                    }
-                    rgba
-                }
-                _ => return,
+            let Ok(timestamp_us) = now_micros() else {
+                return;
             };
-            let _ = sender.try_send(PortalFrame {
+            let Some(data) = unpack_portal_frame(
+                data,
+                offset as usize,
+                length as usize,
+                stride,
                 width,
                 height,
-                data: frame_data,
-            });
+                user_data.format.format(),
+            ) else {
+                return;
+            };
+            if let Ok(mut state) = frames.0.lock() {
+                if state.active {
+                    state.latest = Some(PortalFrame {
+                        width,
+                        height,
+                        timestamp_us,
+                        data,
+                    });
+                    frames.1.notify_one();
+                }
+            }
         })
         .register()
         .map_err(|error| error.to_string())?;
@@ -500,15 +570,22 @@ fn run_pipewire(
         .connect(
             Direction::Input,
             Some(stream_id),
-            StreamFlags::AUTOCONNECT | StreamFlags::MAP_BUFFERS,
+            StreamFlags::AUTOCONNECT | StreamFlags::MAP_BUFFERS | StreamFlags::INACTIVE,
             &mut params,
         )
         .map_err(|error| error.to_string())?;
 
     let loop_for_control = main_loop.clone();
     let running_for_control = running.clone();
+    let control_stream = stream.clone();
     let _control = control_receiver.attach(main_loop.loop_(), move |command| match command {
-        PipewireCommand::Active(active) => running_for_control.store(active, Ordering::Relaxed),
+        PipewireCommand::Active(active) => {
+            running_for_control.store(active, Ordering::Relaxed);
+            if let Err(error) = control_stream.set_active(active) {
+                tracing::debug!("could not change PipeWire stream activity: {error}");
+                loop_for_control.quit();
+            }
+        }
         PipewireCommand::Stop => loop_for_control.quit(),
     });
     main_loop.run();
@@ -516,24 +593,15 @@ fn run_pipewire(
 }
 
 pub(crate) struct WaylandPortalBackend {
-    _recorder: PipewireRecorder,
-    receiver: Receiver<PortalFrame>,
+    recorder: PipewireRecorder,
+    frames: PortalFrames,
+    active: bool,
     width: u32,
     height: u32,
 }
 
 impl WaylandPortalBackend {
-    pub(crate) fn new(config: &CaptureConfig) -> Result<Self> {
-        let monitors = xcap::Monitor::all().map_err(map_portal_error)?;
-        let monitor = monitors
-            .into_iter()
-            .nth(config.display_index)
-            .ok_or_else(|| {
-                LuminaError::Capture(format!("display {} not found", config.display_index))
-            })?;
-        let width = monitor.width().map_err(map_portal_error)?.max(1);
-        let height = monitor.height().map_err(map_portal_error)?.max(1);
-
+    pub(crate) fn new(_config: &CaptureConfig) -> Result<Self> {
         let session = PortalSession::open()?;
         let response = session.start()?;
         let (stream_id, stream_size) = response
@@ -541,8 +609,7 @@ impl WaylandPortalBackend {
             .and_then(|mut streams| streams.drain(..).next())
             .ok_or_else(|| LuminaError::Capture("portal returned no capture stream".into()))
             .map(|(id, stream)| (id, stream.size))?;
-        let (recorder, receiver) = PipewireRecorder::new(session, stream_id)?;
-        recorder.set_active(true);
+        let (recorder, frames) = PipewireRecorder::new(session, stream_id)?;
 
         let (width, height) = stream_size
             .and_then(|(width, height)| {
@@ -551,10 +618,11 @@ impl WaylandPortalBackend {
                     .zip(u32::try_from(height).ok())
                     .filter(|(width, height)| *width > 0 && *height > 0)
             })
-            .unwrap_or((width, height));
+            .unwrap_or((1, 1));
         Ok(Self {
-            _recorder: recorder,
-            receiver,
+            recorder,
+            frames,
+            active: false,
             width,
             height,
         })
@@ -563,33 +631,52 @@ impl WaylandPortalBackend {
 
 impl CaptureBackend for WaylandPortalBackend {
     fn capture_frame(&mut self) -> Result<CapturedFrame> {
-        for _ in 0..FRAME_WAIT_ATTEMPTS {
-            match self.receiver.recv_timeout(FRAME_WAIT_TIMEOUT) {
-                Ok(frame) => {
-                    self.width = frame.width.max(1);
-                    self.height = frame.height.max(1);
-                    return Ok(CapturedFrame {
-                        width: self.width,
-                        height: self.height,
-                        stride: self.width.saturating_mul(4),
-                        timestamp_us: now_micros()?,
-                        data: frame.data,
-                        format: PixelFormat::Rgba,
-                        #[cfg(all(feature = "sck", target_os = "macos"))]
-                        pixel_buffer: None,
-                    });
-                }
-                Err(RecvTimeoutError::Timeout) => continue,
-                Err(RecvTimeoutError::Disconnected) => {
-                    return Err(LuminaError::Capture(
-                        "portal PipeWire stream disconnected".into(),
-                    ));
-                }
-            }
+        let (slot, ready) = &*self.frames;
+        let disconnected = || LuminaError::Capture("portal PipeWire stream disconnected".into());
+        let mut state = slot.lock().map_err(|_| disconnected())?;
+        if !self.active {
+            state.active = true;
+            self.active = true;
+            self.recorder.set_active(true);
         }
-        Err(LuminaError::Capture(
-            "timed out waiting for portal capture frame".into(),
-        ))
+        let (mut state, _) = ready
+            .wait_timeout_while(
+                state,
+                FRAME_WAIT_TIMEOUT * FRAME_WAIT_ATTEMPTS as u32,
+                |state| !state.closed && state.latest.is_none(),
+            )
+            .map_err(|_| disconnected())?;
+        let frame = state.latest.take().ok_or_else(|| {
+            if state.closed {
+                disconnected()
+            } else {
+                LuminaError::Capture("timed out waiting for portal capture frame".into())
+            }
+        })?;
+        self.width = frame.width;
+        self.height = frame.height;
+        Ok(CapturedFrame {
+            width: self.width,
+            height: self.height,
+            stride: self.width * 4,
+            timestamp_us: frame.timestamp_us,
+            data: frame.data,
+            format: PixelFormat::Rgba,
+            #[cfg(all(feature = "sck", target_os = "macos"))]
+            pixel_buffer: None,
+        })
+    }
+
+    fn pause(&mut self) {
+        if !self.active {
+            return;
+        }
+        if let Ok(mut state) = self.frames.0.lock() {
+            state.active = false;
+            state.latest = None;
+        }
+        self.active = false;
+        self.recorder.set_active(false);
     }
 }
 
@@ -683,5 +770,25 @@ mod tests {
         let listener = source.find("receive_signal(\"Response\")").unwrap();
         let method = source.find("let call_result = invoke(proxy);").unwrap();
         assert!(listener < method);
+    }
+}
+
+#[cfg(test)]
+mod frame_layout_tests {
+    use super::{VideoFormat, unpack_portal_frame};
+
+    #[test]
+    fn crops_chunk_offset_and_padding_and_handles_bottom_up_rows() {
+        let plane = [99, 1, 2, 3, 77, 4, 5, 6, 77, 99];
+        assert_eq!(
+            unpack_portal_frame(&plane, 1, 8, 4, 1, 2, VideoFormat::RGB),
+            Some(vec![1, 2, 3, 255, 4, 5, 6, 255])
+        );
+        assert_eq!(
+            unpack_portal_frame(&plane, 1, 8, -4, 1, 2, VideoFormat::RGB),
+            Some(vec![4, 5, 6, 255, 1, 2, 3, 255])
+        );
+        assert!(unpack_portal_frame(&plane, 1, 6, 4, 1, 2, VideoFormat::RGB).is_none());
+        assert!(unpack_portal_frame(&plane, 9, 8, 4, 1, 2, VideoFormat::RGB).is_none());
     }
 }

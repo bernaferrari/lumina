@@ -85,13 +85,24 @@ for path in markdown:
         else:
             anchor_path = path
         if parsed.fragment:
-            anchor = unquote(parsed.fragment).lower()
+            anchor = unquote(parsed.fragment)
+            if not anchor_path.is_file():
+                missing_links.append(f"{path.relative_to(root)} -> {target} (anchor requires a file)")
+                continue
+            lines = anchor_path.read_text(encoding="utf-8").splitlines()
+            line_span = re.fullmatch(r"L([1-9][0-9]*)(?:-L([1-9][0-9]*))?", anchor)
+            if target_path and line_span:
+                first = int(line_span[1])
+                last = int(line_span[2] or line_span[1])
+                if not 1 <= first <= last <= len(lines):
+                    missing_links.append(f"{path.relative_to(root)} -> {target} (line outside file)")
+                continue
             anchors = set()
-            for line in anchor_path.read_text(encoding="utf-8").splitlines():
+            for line in lines:
                 heading_match = re.match(r"^#{1,6}\s+(.+?)\s*#*\s*$", line)
                 if heading_match:
                     anchors.add(slug(heading_match.group(1)))
-            if anchor not in anchors:
+            if anchor.lower() not in anchors:
                 missing_links.append(f"{path.relative_to(root)} -> {target} (missing anchor)")
 
 if unbalanced_fences:
@@ -143,8 +154,8 @@ if manifest.get("action", {}).get("default_popup") != "popup.html":
     raise SystemExit("FAIL: extension popup contract changed")
 if "storage" not in manifest.get("permissions", []):
     raise SystemExit("FAIL: extension storage permission is missing")
-if set(manifest.get("host_permissions", [])) != {"http://*/*", "https://*/*"}:
-    raise SystemExit("FAIL: extension host permission contract changed")
+if manifest.get("host_permissions") or manifest.get("optional_host_permissions"):
+    raise SystemExit("FAIL: extension requests host permissions for a tab-only workflow")
 
 for relative in ("app/web/extension/popup.js", "app/web/extension/background.js"):
     source = (root / relative).read_text(encoding="utf-8")

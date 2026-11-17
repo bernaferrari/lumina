@@ -35,7 +35,9 @@ import com.lumina.domain.model.HostRouteKind
 import com.lumina.domain.model.ResolvedEndpoint
 import com.lumina.domain.model.TransportType
 import com.lumina.domain.model.iceServersFromConfig
+import com.lumina.domain.model.relayRoutingPasswordFor
 import com.lumina.domain.repository.ConfigRepository
+import io.ktor.http.Url
 import kotlinx.coroutines.CancellationException
 import org.koin.core.annotation.Singleton
 
@@ -104,8 +106,11 @@ class DefaultHostEndpointResolver(
             )
         }
 
-        if (isRelayDeviceId(hostId) && relayUrl != null) {
-            relayDeviceRegistry.takeSupportConnection(relayUrl, hostId)?.let { connection ->
+        val supportDeviceId = profile.relayDeviceId ?: hostId.takeIf(::isRelayDeviceId)
+        if (supportDeviceId != null && relayUrl != null) {
+            relayDeviceRegistry.takeSupportConnection(relayUrl, supportDeviceId)?.let { connection ->
+                requireRelayOrigin(relayUrl, connection.relayEndpoint)
+                require(connection.deviceId == supportDeviceId) { "Support session belongs to another computer" }
                 require(connection.agreedTransport == null || connection.agreedTransport.equals("WEBRTC", ignoreCase = true)) {
                     "Unsupported support-session transport"
                 }
@@ -122,9 +127,12 @@ class DefaultHostEndpointResolver(
                     path = ConnectivityPath.RELAY,
                 )
             }
+        }
+
+        if (isRelayDeviceId(hostId) && relayUrl != null) {
             val password =
-                profile.relayRoutingPassword ?: config.viewer.relayConnectPassword
-                    ?: connectivity.relayDevicePassword?.takeIf { hostId == connectivity.relayDeviceId }
+                profile.relayRoutingPassword?.takeIf { profile.relayUrl != null }
+                    ?: config.relayRoutingPasswordFor(hostId, relayUrl)
             require(!password.isNullOrBlank()) {
                 "Relay device password required for $hostId"
             }
@@ -518,8 +526,8 @@ class DefaultHostEndpointResolver(
             profile.relayDeviceId?.let { routingId ->
                 require(isRelayDeviceId(routingId)) { "Invalid paired relay routing id" }
                 val config = configRepository.getConfig()
-                val password = profile.relayRoutingPassword ?: config.viewer.relayConnectPassword
-                    ?: config.connectivity.relayDevicePassword?.takeIf { routingId == config.connectivity.relayDeviceId }
+                val password = profile.relayRoutingPassword?.takeIf { profile.relayUrl != null }
+                    ?: config.relayRoutingPasswordFor(routingId, relayUrl)
                 require(!password.isNullOrBlank()) { "Enter this computer's relay routing password." }
                 val connection = relayDeviceRegistry.connectToDevice(
                     relayUrl,
@@ -527,6 +535,7 @@ class DefaultHostEndpointResolver(
                     password,
                     SessionTransportPolicy.relayTransportWireName(config, profile),
                 )
+                requireRelayOrigin(relayUrl, connection.relayEndpoint)
                 return ResolvedEndpoint(
                     hostAddress = null,
                     relayEndpoint = connection.relayEndpoint,
@@ -564,6 +573,19 @@ class DefaultHostEndpointResolver(
         private val LOCAL_HOST_IDS = setOf("local", "default", "manual", "localhost")
         private const val MAX_CANDIDATE_ATTEMPTS = 3
     }
+}
+
+private fun requireRelayOrigin(requestedUrl: String, signalingUrl: String) {
+    val requested = Url(requestedUrl)
+    val signaling = Url(signalingUrl)
+    val transport = when (signaling.protocol.name) {
+        "ws" -> "http"
+        "wss" -> "https"
+        else -> signaling.protocol.name
+    }
+    require(requested.protocol.name == transport && requested.host.equals(signaling.host, true) &&
+        requested.port == signaling.port && signaling.user.isNullOrEmpty() && signaling.password.isNullOrEmpty()
+    ) { "The connection returned a different relay" }
 }
 
 private fun withoutProtocolScheme(address: String): String = address.trim().let {

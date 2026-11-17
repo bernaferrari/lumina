@@ -45,3 +45,7 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 [dev-dependencies]
 # HTTP client for the e2e integration test (plain HTTP to localhost only).
 reqwest = { version = "0.13", default-features = false, features = ["json"] }
+lumina-transport = { path = "../lumina-transport" }
+webrtc = "0.21.0"
+lumina-core = { path = "../lumina-core" }
+lumina-crypto = { path = "../lumina-crypto" }

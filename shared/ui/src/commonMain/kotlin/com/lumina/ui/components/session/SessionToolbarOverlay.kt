@@ -510,7 +510,7 @@ internal fun SessionFileTransfers(
     onRetrySavingDownloads: (() -> Unit)? = null,
 ) {
     val l10nOpenRemoteFiles = stringResource(Res.string.session_open_remote_files)
-    val l10nTryAgain = stringResource(Res.string.session_try_again_2)
+    val l10nChooseAnotherFile = stringResource(Res.string.session_choose_another_file)
     val l10nPreparing = stringResource(Res.string.session_preparing)
     val l10nSaveFolder = stringResource(Res.string.session_save_folder)
     val l10nSaveFile = stringResource(Res.string.session_save_file)
@@ -578,13 +578,9 @@ internal fun SessionFileTransfers(
                             enabled = SessionPermissionPolicy.checkFileTransfer(input.permissions) is PermissionDecision.Allow,
                         ) {
                             Text(
-                                if (transfer.itemKind ==
-                                    com.lumina.engine.protocol.TransferItemKind.Folder
-                                ) {
-                                    l10nOpenRemoteFiles
-                                } else {
-                                    l10nTryAgain
-                                },
+                                if (transfer.direction == TransferDirection.UPLOAD &&
+                                    transfer.itemKind != com.lumina.engine.protocol.TransferItemKind.Folder
+                                ) l10nChooseAnotherFile else l10nOpenRemoteFiles,
                             )
                         }
                     }

@@ -737,17 +737,16 @@ pub(in crate::routes) async fn close_session(
             .into_response();
     }
     let now = now_epoch();
-    // Close the session across every ephemeral map in one transactional
-    // write, then finalize the durable store outside any in-memory lock and
-    // promote the next queued viewer when this was the device's last session
-    // (multi-viewer fan-out keeps the others alive). A failed durable write is
-    // reported (5xx) instead of claiming a close that would revert on restart.
-    forget_session(&mut state.ephemeral.write(), &id);
+    // Commit the persistent close before retiring the in-memory room. A failed
+    // write keeps the room available for a retry and leaves the queue intact.
     let (closed, owner) = (id.clone(), device_id.clone());
     db!(state, |s| {
         s.store.end_session(&closed, now)?;
-        s.store
-            .finalize_session_logs(std::slice::from_ref(&closed), now)?;
+        {
+            let mut e = s.ephemeral.write();
+            forget_session(&mut e, &closed);
+            e.eviction_revision = e.eviction_revision.wrapping_add(1);
+        }
         let still_active = s
             .ephemeral
             .read()

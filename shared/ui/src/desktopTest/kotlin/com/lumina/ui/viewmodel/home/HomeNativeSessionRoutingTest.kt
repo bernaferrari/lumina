@@ -495,7 +495,7 @@ private class RoutingSessions :
     override suspend fun deleteProfile(id: String) {
         profiles.remove(id)
     }
-    override suspend fun saveMachineAtomic(profile: ConnectionProfile, host: RemoteHost?, vncPassword: String?, sshPassword: String?) =
+    override suspend fun saveMachineAtomic(profile: ConnectionProfile, host: RemoteHost?, vncPassword: String?, sshPassword: String?, rdpPassword: String?) =
         saveProfile(profile)
     override suspend fun deleteMachineCascade(hostId: String) {
         profiles.entries.removeIf { it.value.hostId == hostId || it.key == hostId }

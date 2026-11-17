@@ -132,6 +132,8 @@ pub struct RelayEphemeralState {
     /// candidate. A session missing from this set is a "ghost" — opened but
     /// never signaled — and must not be kept alive by host pending polls.
     pub signaled_sessions: HashSet<String>,
+    pub eviction_revision: u64,
+    pub pending_evictions: HashMap<String, (String, f64)>,
     pub webrtc_signals: HashMap<String, WebRtcRoom>,
     /// session_id -> agreed transport (MOQ, WEBRTC, QUIC) — ephemeral.
     pub session_transports: HashMap<String, String>,
@@ -246,6 +248,8 @@ pub struct DeviceRecord {
 
 #[derive(Default, Clone)]
 pub struct WebRtcRoom {
+    pub generation: u32,
+    pub restart_supported: bool,
     pub offer: Option<Value>,
     pub answer: Option<Value>,
     pub ice: Vec<Value>,
@@ -326,6 +330,10 @@ pub struct HeartbeatRequest {
 
 #[derive(Deserialize)]
 pub struct WebRtcSignalPost {
+    #[serde(default)]
+    pub generation: u32,
+    #[serde(default, alias = "restartSupported")]
+    pub restart_supported: bool,
     #[serde(alias = "sessionId")]
     pub session_id: String,
     pub token: String,

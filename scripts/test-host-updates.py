@@ -253,6 +253,48 @@ class HostUpdates(unittest.TestCase):
         self.assertEqual([], self.updater.operations)
         self.assertEqual('0.1.0', self.updater.installed_version())
 
+    def test_reinstall_recovers_after_killed_activation(self):
+        current = self.home / '.local/share/lumina-updater/current'
+        current.parent.mkdir(parents=True)
+        current.symlink_to('previous-release')
+        interrupted = r"""
+import importlib.util
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+
+root, home = map(Path, sys.argv[1:])
+sys.path.insert(0, str(root / 'omarchy'))
+import update
+update.run = lambda args: subprocess.CompletedProcess(args, 3)
+spec = importlib.util.spec_from_file_location('installer', root / 'omarchy/install-updater.py')
+installer = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(installer)
+with installer.idle_install(home) as installing, installer.restore_on_activation_failure(installing):
+    installing.binary.write_text('replacement')
+    current = home / '.local/share/lumina-updater/current'
+    current.unlink()
+    current.symlink_to('replacement-release')
+    os.kill(os.getpid(), signal.SIGKILL)
+"""
+        result = subprocess.run([sys.executable, '-c', interrupted, ROOT, self.home], check=False)
+        self.assertEqual(result.returncode, -9)
+        self.assertEqual(current.readlink(), Path('replacement-release'))
+        journal = self.updater.cache / 'install-activation/journal.json'
+        self.assertTrue(journal.exists())
+
+        def systemctl(args, **kwargs):
+            if str(args[0]) == 'systemctl' and args[-1] == 'daemon-reload':
+                return subprocess.CompletedProcess(args, 0)
+            return self.execute(args, **kwargs)
+
+        with patch.object(updates, 'run', side_effect=systemctl), installer.idle_install(self.home):
+            self.assertEqual(self.updater.installed_version(), '0.1.0')
+            self.assertEqual(current.readlink(), Path('previous-release'))
+            self.assertFalse(journal.exists())
+
     def test_runtime_install_uses_versioned_files_and_retains_user_state(self):
         plugins = self.home / '.config/omarchy/plugins'
         old = plugins / 'lumina'

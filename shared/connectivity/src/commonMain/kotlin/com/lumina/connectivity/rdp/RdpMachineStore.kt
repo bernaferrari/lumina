@@ -22,20 +22,16 @@ class RdpMachineStore(
         .mapNotNull { it.toRdpMachine() }
         .sortedBy { it.name.lowercase() }
 
-    suspend fun saveMachine(machine: RdpMachine) {
+    suspend fun saveMachine(machine: RdpMachine, password: String? = null) {
         machineLifecycleRepository.saveMachineAtomic(
             profile = machine.toConnectionProfile().withoutInlineSshPassword(),
             host = machine.toRemoteHost(),
+            rdpPassword = password?.takeIf { it.isNotBlank() },
             sshPassword = machine.sshTunnel?.password?.takeIf { it.isNotBlank() },
         )
     }
 
-    suspend fun deleteMachine(id: String) {
-        // Machine ids are profile ids; the cascade is keyed by the profile's host
-        // endpoint, so resolve first and fall back to the raw id for stragglers.
-        val hostId = machineLifecycleRepository.profileForHostId(id)?.hostId ?: id
-        machineLifecycleRepository.deleteMachineCascade(hostId)
-    }
+    suspend fun deleteMachine(id: String) = sessionRepository.deleteProfile(id)
 
     suspend fun profileForHostId(hostId: String): ConnectionProfile? = machineLifecycleRepository.profileForHostId(hostId)
 }
@@ -53,6 +49,7 @@ fun ConnectionProfile.toRdpMachine(): RdpMachine? {
         port = resolveRdpPort(this, hostId),
         username = rdpUsername.orEmpty(),
         domain = rdpDomain,
+        rdpTlsFingerprint = rdpTlsFingerprint,
         wakeMacAddress = wakeMacAddress,
         sshTunnel = sshTunnel?.copy(password = null),
     )

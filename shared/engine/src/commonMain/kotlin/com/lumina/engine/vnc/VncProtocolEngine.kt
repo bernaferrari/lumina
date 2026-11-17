@@ -8,7 +8,6 @@ import com.lumina.domain.model.StreamMetrics
 import com.lumina.domain.model.TransportType
 import com.lumina.domain.model.VncAuthMode
 import com.lumina.engine.platform.PlatformRust
-import com.lumina.engine.platform.RustVncCursor
 import com.lumina.engine.platform.RustVncDisplay
 import com.lumina.engine.platform.VncConnectOptions
 import com.lumina.engine.platform.resolveIncomingDirectory
@@ -116,11 +115,12 @@ class VncProtocolEngine(
     // exhaustion is reported through connectionEvents instead of crashing into
     // the scope's CoroutineExceptionHandler (a println) and freezing the UI.
     private var connectionEventsChannel = Channel<ConnectionEvent>(capacity = Channel.UNLIMITED)
-    private var lastRemoteClipImageSize = 0
+    private var lastRemoteClipImage: ByteArray? = null
+    private var pasteModifier = KEY_CONTROL_L
     private var clipboardJob: Job? = null
+    private var nativeSessionToken: ULong? = null
     private val sftpOpenMutex = Mutex()
     private val remoteCursor = MutableStateFlow<RemoteCursor?>(null)
-    private var cursorImage: RustVncCursor? = null
 
     override fun observeRemoteCursor(): Flow<RemoteCursor?> = remoteCursor.asStateFlow()
 
@@ -178,23 +178,31 @@ class VncProtocolEngine(
         vncHostAddress = session.hostAddress
         sshTunnel = session.sshTunnel
         sshSidecarOnly = session.sshTunnel?.sidecarOnly == true
+        pasteModifier = if (session.vncAuthMode == VncAuthMode.MACOS_LOGIN ||
+            (session.vncAuthMode == VncAuthMode.AUTO && !session.vncUsername.isNullOrBlank() && !sshSidecarOnly)
+        ) KEY_SUPER_L else KEY_CONTROL_L
         useMacClipboardScripts = session.vncAuthMode == VncAuthMode.MACOS_LOGIN ||
             (session.vncAuthMode == VncAuthMode.AUTO && !sshSidecarOnly)
         val address = buildRustVncEndpoint(endpoint)
         val password = session.vncPassword ?: endpoint.password
         val tunnelForVnc = session.sshTunnel?.takeUnless { sshSidecarOnly }
-        PlatformRust.vncConnectConfig(
-            VncConnectOptions(
-                endpoint = address,
-                password = password,
-                username = session.vncUsername,
-                authMode = session.vncAuthMode.toRust(),
-                sshTunnel = tunnelForVnc?.toRust(),
-                useTls = session.useTls,
-                pinnedFingerprint = session.vncTlsFingerprint.takeIf { session.useTls },
-            ),
-        )
-        nativeSessionOpen = true
+        nativeConnectLock.withLock {
+            PlatformRust.vncConnectConfig(
+                VncConnectOptions(
+                    endpoint = address,
+                    password = password,
+                    username = session.vncUsername,
+                    authMode = session.vncAuthMode.toRust(),
+                    sshTunnel = tunnelForVnc?.toRust(),
+                    useTls = session.useTls,
+                    pinnedFingerprint = session.vncTlsFingerprint.takeIf { session.useTls },
+                ),
+            )
+            nativeSessionToken = PlatformRust.vncSessionToken()
+            nativeSessionOpen = true
+        }
+        remoteCursor.value = null
+        buttonMask = 0
         currentCoroutineContext().ensureActive()
         refreshDisplays()
         currentCoroutineContext().ensureActive()
@@ -234,7 +242,6 @@ class VncProtocolEngine(
         isConnected = false
         _videoFrames.value = null
         remoteCursor.value = null
-        cursorImage = null
         pointerX = 0
         pointerY = 0
         buttonMask = 0
@@ -248,6 +255,8 @@ class VncProtocolEngine(
         // a delayed or foreground-waiting retry. Retire that owner even when no native close is needed.
         if (!hadSession) return@runSuspendCatching
         withContext(NonCancellable) {
+            // Cancellation alone cannot interrupt a synchronous native frame read.
+            if (nativeSessionBackend == null) withContext(Dispatchers.IO) { closeOwnedNativeSession() }
             retiringJob?.join()
             if (nativeSessionOpen) teardownNativeSession()
             closeConnectionEvents()
@@ -263,20 +272,22 @@ class VncProtocolEngine(
         val retiringClipboard = clipboardJob
         clipboardJob = null
         retiringClipboard?.cancel()
-        retiringClipboard?.join()
-        lastRemoteClipImageSize = 0
+        if (nativeSessionBackend == null) closeOwnedNativeSession()
+        lastRemoteClipImage = null
         nativeSessionBackend?.let { backend ->
             runCatching { backend.close() }
                 .onFailure { println("WARN [VncProtocolEngine] native close failed: ${it.message}") }
             nativeSessionOpen = false
             return@withContext
         }
-        runCatching { PlatformRust.vncDisconnect() }
-            .onFailure { println("WARN [VncProtocolEngine] vncDisconnect failed: ${it.message}") }
-        runCatching { closeSftp() }
-            .onFailure { println("WARN [VncProtocolEngine] SFTP close failed: ${it.message}") }
-            .onFailure { println("WARN [VncProtocolEngine] File channel close failed: ${it.message}") }
         nativeSessionOpen = false
+    }
+
+    private suspend fun closeOwnedNativeSession() = nativeConnectLock.withLock {
+        val token = nativeSessionToken ?: return@withLock
+        nativeSessionToken = null
+        runCatching { PlatformRust.vncDisconnectForSession(token) }
+            .onFailure { println("WARN [VncProtocolEngine] session was already retired or could not close") }
     }
 
     /**
@@ -315,15 +326,14 @@ class VncProtocolEngine(
                 PlatformRust.vncSendPointer(pointerX, pointerY, buttonMask)
             }
             is InputEvent.MouseScroll -> {
-                val scrollBit = if (event.deltaY < 0) 8 else 16
-                PlatformRust.vncSendPointer(pointerX, pointerY, buttonMask or scrollBit)
-                PlatformRust.vncSendPointer(pointerX, pointerY, buttonMask)
+                sendWheel(event.deltaY, negative = 8, positive = 16)
+                sendWheel(event.deltaX, negative = 32, positive = 64)
             }
             is InputEvent.Key -> PlatformRust.vncSendKey(event.keyCode, event.pressed)
             is InputEvent.Text ->
-                event.text.forEach { ch ->
-                    PlatformRust.vncSendKey(ch.code, true)
-                    PlatformRust.vncSendKey(ch.code, false)
+                forEachVncTextKeysym(event.text) { keysym ->
+                    PlatformRust.vncSendKey(keysym, true)
+                    PlatformRust.vncSendKey(keysym, false)
                 }
             is InputEvent.PasteText -> pasteViaClipboard(event.text)
             is InputEvent.Touch -> {
@@ -358,6 +368,15 @@ class VncProtocolEngine(
             }
         }
         updateCursorPosition()
+    }
+
+    private fun sendWheel(delta: Int, negative: Int, positive: Int) {
+        if (delta == 0) return
+        val bit = if (delta < 0) negative else positive
+        repeat(kotlin.math.abs(delta.coerceIn(-32, 32))) {
+            PlatformRust.vncSendPointer(pointerX, pointerY, buttonMask or bit)
+            PlatformRust.vncSendPointer(pointerX, pointerY, buttonMask)
+        }
     }
 
     override suspend fun sendClipboard(data: ClipboardPayload): Result<Unit> = runSuspendCatching {
@@ -414,13 +433,15 @@ class VncProtocolEngine(
         if (sshTunnel == null) {
             throw UnsupportedProtocolOperation("VNC remote directories require an SSH tunnel")
         }
-        ensureSftpOpen()
-        val listing = PlatformRust.vncSftpList(path)
+        val listing = withContext(Dispatchers.IO) {
+            ensureSftpOpen()
+            PlatformRust.vncSftpList(path)
+        }
         RemoteDirectoryListing(
             currentPath = listing.currentPath,
             parentPath = listing.parentPath,
             entries =
-            listing.entries.map { entry ->
+            listing.entries.take(4096).map { entry ->
                 RemoteFileEntry(
                     name = entry.name,
                     path = entry.path,
@@ -428,6 +449,7 @@ class VncProtocolEngine(
                     sizeBytes = entry.sizeBytes,
                 )
             },
+            truncated = listing.entries.size > 4096,
         )
     }
 
@@ -479,11 +501,6 @@ class VncProtocolEngine(
         if (!PlatformRust.vncSftpIsOpen()) sshTunnel?.let { openSftp(it) }
     }
 
-    private fun closeSftp() {
-        if (PlatformRust.vncSftpIsOpen()) {
-            PlatformRust.vncSftpClose()
-        }
-    }
 
     private suspend fun ensureSftpOpen() {
         openSftpIfConfigured()
@@ -494,6 +511,7 @@ class VncProtocolEngine(
 
     private suspend fun pollRemoteClipboardImage() {
         openSftpIfConfigured()
+        currentCoroutineContext().ensureActive()
         if (!PlatformRust.vncSftpIsOpen()) return
         val exportScript =
             if (useMacClipboardScripts) {
@@ -515,19 +533,23 @@ class VncProtocolEngine(
             }
         val sizeText = PlatformRust.vncSshExec(exportScript).output.trim()
         val size = sizeText.toIntOrNull() ?: 0
-        if (size <= 0 || size == lastRemoteClipImageSize) return
-        val bytes = PlatformRust.vncSftpReadBytes(remotePath, maxBytes) ?: return
-        if (bytes.isEmpty()) return
+        if (size <= 0 || size.toLong() > maxBytes) {
+            lastRemoteClipImage = null
+            return
+        }
         currentCoroutineContext().ensureActive()
-        lastRemoteClipImageSize = size
+        val bytes = PlatformRust.vncSftpReadBytes(remotePath, maxBytes) ?: return
+        if (bytes.isEmpty() || bytes.contentEquals(lastRemoteClipImage)) return
+        currentCoroutineContext().ensureActive()
+        lastRemoteClipImage = bytes
         _clipboard.tryEmit(ClipboardPayload(imageBytes = bytes, imageMimeType = "image/png"))
     }
 
     private suspend fun pasteViaClipboard(text: String) {
-        if (text.isBlank()) return
+        if (text.isEmpty()) return
         PlatformRust.vncSendClipboard(text)
         // Screens-style paste: clipboard sync + Cmd+V (macOS targets) / Ctrl+V (others).
-        val modifier = KEY_SUPER_L
+        val modifier = pasteModifier
         PlatformRust.vncSendKey(modifier, true)
         PlatformRust.vncSendKey(KEY_V, true)
         PlatformRust.vncSendKey(KEY_V, false)
@@ -565,9 +587,8 @@ class VncProtocolEngine(
         PlatformRust.vncRequestFrame()
         return PlatformRust.vncPoll(
             onClipboard = { text ->
-                val trimmed = text.trim()
-                if (trimmed.isNotEmpty()) {
-                    _clipboard.tryEmit(ClipboardPayload(text = trimmed))
+                if (text.isNotEmpty()) {
+                    _clipboard.tryEmit(ClipboardPayload(text = text))
                 }
             },
             onClipboardImage = { png ->
@@ -615,10 +636,8 @@ class VncProtocolEngine(
     }
 
     private fun updateCursorImage() {
-        val next = PlatformRust.vncCursorRgba()
-        if (next == cursorImage) return
-        cursorImage = next
-        if (next == null || next.width <= 0 || next.height <= 0 || next.rgba.isEmpty()) {
+        val next = PlatformRust.vncCursorRgba() ?: return
+        if (next.width <= 0 || next.height <= 0 || next.rgba.isEmpty()) {
             remoteCursor.value = null
         } else {
             val shape = RemoteCursorShape(next.width, next.height, next.hotspotX, next.hotspotY, next.rgba)
@@ -668,7 +687,9 @@ class VncProtocolEngine(
     }
 
     companion object {
+        private val nativeConnectLock = Mutex()
         private const val MAX_RECONNECT_ATTEMPTS = 5
+        private const val KEY_CONTROL_L = 0xFFE3
         private const val KEY_SUPER_L = 0xFFEB
         private const val KEY_V = 0x0076
     }
@@ -710,4 +731,27 @@ internal fun vncDownloadFileName(remotePath: String): String {
     val fileName = remotePath.substringAfterLast('/').substringAfterLast('\\')
     require(fileName.isNotBlank() && fileName != "." && fileName != "..") { "Choose a file with a valid name to download." }
     return fileName
+}
+
+internal inline fun forEachVncTextKeysym(text: String, send: (Int) -> Unit) {
+    var index = 0
+    while (index < text.length) {
+        val char = text[index++]
+        val codePoint = when {
+            char.isHighSurrogate() && index < text.length && text[index].isLowSurrogate() ->
+                ((char.code - 0xD800) shl 10) + (text[index++].code - 0xDC00) + 0x10000
+            char.isSurrogate() -> continue
+            else -> char.code
+        }
+        val keysym = when (codePoint) {
+            0x08 -> 0xFF08
+            0x09 -> 0xFF09
+            0x0A, 0x0D -> 0xFF0D
+            0x1B -> 0xFF1B
+            in 0x20..0x7E, in 0xA0..0xFF -> codePoint
+            in 0x100..0x10FFFF -> 0x01000000 or codePoint
+            else -> continue
+        }
+        send(keysym)
+    }
 }

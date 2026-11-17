@@ -200,6 +200,7 @@ internal fun SessionAuthDialogs(viewModel: SessionViewModel) {
         displayName = connection.pendingRdpAuth?.displayName ?: connection.hostDisplayName,
         initialUsername = connection.pendingRdpAuth?.username,
         initialDomain = connection.pendingRdpAuth?.domain,
+        rejected = connection.pendingRdpAuth?.rejected == true,
         onDismiss = { viewModel.dismissRdpAuth() },
         onSubmit = { password, username, domain ->
             viewModel.submitRdpPassword(password, username, domain)

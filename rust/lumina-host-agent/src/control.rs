@@ -12,7 +12,7 @@ use crate::audio_playback;
 use crate::audit;
 use crate::clipboard_sync::{ClipboardWorker, HostClipboardChange, HostClipboardRelay};
 use crate::input_injection;
-use lumina_capture::list_displays;
+
 use lumina_core::companion::CompanionActionKind;
 use lumina_core::control::{
     ControlMessage, MSG_AUDIO_FRAME, MSG_CHAT, MSG_CLIPBOARD, MSG_COLLAB_CURSOR,
@@ -246,13 +246,16 @@ async fn run_control_loop_with_file_session<T: ControlTransport>(
         let _lease_guard = companion_lease::SessionLeaseGuard::new(&session_id, device);
         let lease_registry = companion_lease::global_registry();
 
-        if permissions.view {
-            let displays = list_displays().unwrap_or_default();
+        let announced_displays = if permissions.view {
+            let displays = available_displays();
             transport
                 .send_now(&ControlMessage::display_list(&displays))
                 .await?;
             info!("sent {} display(s) to viewer", displays.len());
-        }
+            displays
+        } else {
+            Vec::new()
+        };
 
         let mut session_loop = SessionLoop::start(
             &mut transport,
@@ -263,6 +266,7 @@ async fn run_control_loop_with_file_session<T: ControlTransport>(
             &desktop_idle_signal,
             audio_rx,
         );
+        session_loop.legacy_display_catalog = announced_displays;
         let context = DispatchContext {
             display_index: &display_index,
             stream_config: &stream_config,
@@ -295,6 +299,23 @@ async fn run_control_loop_with_file_session<T: ControlTransport>(
     result.and(cleanup)
 }
 
+struct CompanionActionResult {
+    response: Option<lumina_core::companion::CompanionResponse>,
+    replay: crate::companion_replay::CompanionReplayCache,
+    record_input: bool,
+}
+
+struct CompanionActionLane {
+    active: Arc<std::sync::atomic::AtomicBool>,
+    work: tokio::task::JoinSet<CompanionActionResult>,
+}
+
+impl Drop for CompanionActionLane {
+    fn drop(&mut self) {
+        self.active.store(false, Ordering::Release);
+    }
+}
+
 /// The workers and per-session state one control loop owns while it runs.
 ///
 /// Field order is drop order: it mirrors the reverse of the order in which
@@ -302,6 +323,7 @@ async fn run_control_loop_with_file_session<T: ControlTransport>(
 /// replies, the input owner, the VPN tunnel, background listings, the
 /// clipboard worker) happens in the same sequence as when they were locals.
 struct SessionLoop {
+    legacy_display_catalog: Vec<lumina_core::control::DisplayInfo>,
     cursor_logged: bool,
     cursor_initial: bool,
     cursor_tick: time::Interval,
@@ -313,6 +335,7 @@ struct SessionLoop {
     // snapshot responses carry titles/bodies/summaries only while true.
     notification_content_subscribed: bool,
     companion_replay: crate::companion_replay::CompanionReplayCache,
+    companion_actions: CompanionActionLane,
     _fallback_media_rx: tokio::sync::watch::Receiver<bool>,
     fallback_media: tokio::sync::watch::Sender<bool>,
     // One native input handle per session. Drop releases held state on
@@ -392,6 +415,7 @@ impl SessionLoop {
         let mut cursor_tick = time::interval(Duration::from_millis(16));
         cursor_tick.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
         Self {
+            legacy_display_catalog: Vec::new(),
             cursor_logged: false,
             cursor_initial: true,
             cursor_tick,
@@ -400,6 +424,10 @@ impl SessionLoop {
             companion_outbound,
             notification_content_subscribed,
             companion_replay,
+            companion_actions: CompanionActionLane {
+                active: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+                work: tokio::task::JoinSet::new(),
+            },
             _fallback_media_rx,
             fallback_media,
             input,
@@ -458,6 +486,20 @@ impl SessionLoop {
                     .await?;
                 }
                 _ = self.input_status_poll.tick() => self.poll_input_status(context)?,
+                result = self.companion_actions.work.join_next(), if !self.companion_actions.work.is_empty() => {
+                    let result = result.expect("active companion action")
+                        .map_err(|error| lumina_core::error::LuminaError::Other(error.to_string()))?;
+                    self.companion_replay = result.replay;
+                    if let Some(mut response) = result.response {
+                        if !self.notification_content_subscribed && let Some(snapshot) = response.snapshot.as_mut() {
+                            crate::companion::strip_notification_content(snapshot);
+                        }
+                        if result.record_input && response.error.is_none() {
+                            context.limits.record_input();
+                        }
+                        self.companion_outbound.enqueue(response)?;
+                    }
+                }
                 change = next_clipboard_change(&mut self.clipboard) => {
                     self.forward_clipboard_change(change);
                 }
@@ -486,7 +528,10 @@ impl SessionLoop {
             return;
         }
         self.cursor_initial = false;
-        let update = rx.borrow_and_update().clone();
+        let update = rx
+            .borrow_and_update()
+            .clone()
+            .filter(|update| update.display_index as usize == display_index.index());
         let video_subscribed = self
             .media_watch
             .as_ref()
@@ -587,6 +632,77 @@ impl SessionLoop {
             }
             release_input_if_control_lease_lost(&mut self.input, lease_registry, session_id);
             return Ok(());
+        }
+        // RemoteKey uses the same input owner as the low-level input stream.
+        // Other desktop actions can run with no access to that owner.
+        if message.payload.len() <= lumina_core::companion::COMPANION_MAX_REQUEST_BYTES
+            && let Ok(request) =
+                serde_json::from_slice::<lumina_core::companion::CompanionRequest>(&message.payload)
+            && request.correlation_id().is_ok()
+            && request.action.validate_wire().is_ok()
+            && request
+                .control_lease_command()
+                .is_ok_and(|command| command.is_none())
+            && request.action.action_type != crate::device_activity::VIEWER_NAME_ACTION
+            && request.action.action_type != "video_intent"
+        {
+            self.notification_content_subscribed =
+                request.action.subscribes_to_notification_content();
+            self.companion_outbound
+                .set_notification_content(self.notification_content_subscribed);
+            if !self.companion_actions.work.is_empty() {
+                self.companion_outbound.enqueue(
+                    lumina_core::companion::CompanionResponse::rejected(
+                        request.request_id,
+                        "another desktop action is still running",
+                    ),
+                )?;
+                return Ok(());
+            }
+            if request.action.kind() != CompanionActionKind::RemoteKey {
+                let mut notification_content = self.notification_content_subscribed;
+                let mut replay = std::mem::replace(
+                    &mut self.companion_replay,
+                    crate::companion_replay::CompanionReplayCache::new(session_id),
+                );
+                let record_input =
+                    permissions.input && request.action.policy().permission.requires_input_lease();
+                let requires_lease =
+                    crate::session_media::companion_mutation_requires_control_lease(&request);
+                let session_id = session_id.to_owned();
+                let active = self.companion_actions.active.clone();
+                let media = media.clone();
+                let message = message.clone();
+                self.companion_actions.work.spawn(async move {
+                    let mut unused_input =
+                        input_injection::InputInjector::new_for_session(&session_id);
+                    let owner = session_id.clone();
+                    let response = crate::session_media::handle_companion_guarded(
+                        &message,
+                        &media,
+                        permissions,
+                        host_policy,
+                        video_available,
+                        &session_id,
+                        lease_registry,
+                        &mut replay,
+                        &mut unused_input,
+                        &mut notification_content,
+                        Some(Box::new(move || {
+                            active.load(Ordering::Acquire)
+                                && (!requires_lease
+                                    || lease_registry.can_mutate(&owner, crate::now_millis()))
+                        })),
+                    )
+                    .await;
+                    CompanionActionResult {
+                        response,
+                        replay,
+                        record_input,
+                    }
+                });
+                return Ok(());
+            }
         }
         let response = crate::session_media::handle_companion(
             message,
@@ -774,6 +890,7 @@ pub(crate) mod dir_listing_gate {
 
 fn failed_listing(path: &str, error: String) -> lumina_core::file_browser::DirListPayload {
     lumina_core::file_browser::DirListPayload {
+        request_id: None,
         folder_transfer: None,
         current_path: path.to_owned(),
         parent_path: None,
@@ -797,7 +914,7 @@ struct DispatchContext<'a> {
     permissions: HostPermissions,
     host_policy: HostPermissions,
     limits: &'a SessionLimits,
-    lease_registry: &'a companion_lease::CompanionLeaseRegistry,
+    lease_registry: &'static companion_lease::CompanionLeaseRegistry,
     /// This session's video subscription and whether video is available.
     companion_media: Option<&'a (tokio::sync::watch::Sender<bool>, bool)>,
     on_disconnect: DisconnectPowerAction,
@@ -891,10 +1008,7 @@ pub(crate) fn take_input_failure_message(
 /// the current companion controller on every transport. File and clipboard
 /// permissions remain separate capabilities and do not grant desktop control.
 pub(crate) fn control_message_requires_lease(kind: u8) -> bool {
-    matches!(
-        kind,
-        MSG_SET_SCROLL_DIR | MSG_SELECT_DISPLAY | MSG_STREAM_CONFIG
-    )
+    matches!(kind, MSG_SET_SCROLL_DIR | MSG_STREAM_CONFIG)
 }
 
 pub(crate) fn release_input_if_control_lease_lost(
@@ -922,15 +1036,28 @@ impl SessionLoop {
         let session_id = context.session_id;
         match message.kind {
             MSG_LIST_DISPLAYS if permissions.view => {
-                let displays = list_displays().unwrap_or_default();
+                let displays = available_displays();
                 self.companion_outbound
                     .enqueue_message(ControlMessage::display_list(&displays))?;
+                if message.requests_display_selection()
+                    && !lumina_capture::portal_view_only()
+                    && let Some(active) = context.display_index.current_output()
+                {
+                    self.companion_outbound
+                        .enqueue_message(ControlMessage::observed_display(active.index))?;
+                }
             }
             MSG_CLIPBOARD if permissions.clipboard => {
                 apply_viewer_clipboard(&message, self.clipboard.as_ref(), session_id)
             }
             MSG_SELECT_DISPLAY if permissions.view => {
-                if let Some(reply) = select_display(&message, context, &mut self.input) {
+                self.cursor_initial = true;
+                if let Some(reply) = select_display(
+                    &message,
+                    context,
+                    &mut self.input,
+                    &self.legacy_display_catalog,
+                ) {
                     self.companion_outbound.enqueue_message(reply)?;
                 }
             }
@@ -1044,16 +1171,39 @@ fn apply_viewer_clipboard(
     }
 }
 
+fn available_displays() -> Vec<lumina_core::control::DisplayInfo> {
+    if lumina_capture::portal_view_only() {
+        return Vec::new();
+    }
+    crate::output_metadata::snapshot().displays.clone()
+}
+
 fn select_display(
     message: &ControlMessage,
     context: &DispatchContext<'_>,
     input: &mut input_injection::InputInjector,
+    legacy_display_catalog: &[lumina_core::control::DisplayInfo],
 ) -> Option<ControlMessage> {
     match message.parse_select_display() {
         Ok(request) => {
             let index = request.index;
             let catalog = crate::output_metadata::snapshot();
-            let accepted = context.display_index.select_from_catalog(index, &catalog);
+            let expected_name = request.display_name.as_deref().or_else(|| {
+                legacy_display_catalog
+                    .iter()
+                    .find(|display| display.index == index)
+                    .map(|display| display.name.as_str())
+            });
+            let accepted = request.frame_proof
+                && !lumina_capture::portal_view_only()
+                && expected_name.is_some_and(|name| {
+                    !name.is_empty()
+                        && catalog
+                            .displays
+                            .iter()
+                            .any(|display| display.index == index && display.name == name)
+                })
+                && context.display_index.select_from_catalog(index, &catalog);
             if accepted {
                 input.release_owner();
                 context.stream_config.request_keyframe();
@@ -1104,20 +1254,24 @@ fn list_directory_in_background(
         Ok(request) if background.len() < MAX_PENDING_DIR_LISTINGS => {
             background.spawn(async move {
                 let path = request.path.clone();
-                let listing = tokio::task::spawn_blocking(move || list_directory_blocking(&path))
-                    .await
-                    .unwrap_or_else(|error| {
-                        failed_listing(&request.path, format!("Listing failed: {error}"))
-                    });
+                let mut listing =
+                    tokio::task::spawn_blocking(move || list_directory_blocking(&path))
+                        .await
+                        .unwrap_or_else(|error| {
+                            failed_listing(&request.path, format!("Listing failed: {error}"))
+                        });
+                listing.request_id = request.request_id;
                 ControlMessage::dir_list(&listing)
             });
         }
         Ok(request) => {
             warn!("directory listing rejected: too many listings in flight");
-            companion_outbound.enqueue_message(ControlMessage::dir_list(&failed_listing(
+            let mut listing = failed_listing(
                 &request.path,
                 "The computer is still listing other folders. Try again.".into(),
-            )))?;
+            );
+            listing.request_id = request.request_id;
+            companion_outbound.enqueue_message(ControlMessage::dir_list(&listing))?;
         }
         Err(error) => warn!("invalid list dir request: {error}"),
     }
@@ -1185,6 +1339,15 @@ fn inject_viewer_input(
 ) -> Result<()> {
     match message.parse_input_json() {
         Ok(json) => {
+            let Ok(value) = serde_json::from_str::<serde_json::Value>(&json) else {
+                return Ok(());
+            };
+            let timestamp = value["presented_frame_us"].as_u64();
+            if !context.display_index.permits_input(timestamp) {
+                // Selection already releases the previous owner. Never replay
+                // stale presses or coordinate updates on the replacement screen.
+                return Ok(());
+            }
             let Some(display) = context.display_index.current_output() else {
                 input.release_owner();
                 return Ok(());
@@ -1192,18 +1355,30 @@ fn inject_viewer_input(
             let (stream_w, stream_h, _, _, _) = context.stream_config.snapshot();
             let (display_w, display_h, display_name) =
                 (display.width, display.height, display.name);
-            let _ = input.inject_input_for_output(
-                &json,
+            let kind = value["type"].as_str();
+            if (kind == Some("mouse_scroll")
+                || (kind == Some("mouse_button") && value["pressed"].as_bool() == Some(true)))
+                && !context.display_index.permits_pointer_action()
+            {
+                return Ok(());
+            }
+            let status = input.inject_input_for_output(
+                &value,
                 stream_w,
                 stream_h,
                 display_w,
                 display_h,
                 &display_name,
             );
+            if kind == Some("mouse_move") {
+                context
+                    .display_index
+                    .note_pointer_move(status == input_injection::InputStatus::Accepted);
+            }
             if let Some(event) = take_input_failure_message(input) {
                 companion_outbound.enqueue_message(event)?;
             }
-            audit::record_input_injection(context.session_id, classify_input_kind(&json));
+            audit::record_input_injection(context.session_id, classify_input_kind(kind));
         }
         Err(error) => warn!("invalid input payload: {error}"),
     }
@@ -1432,16 +1607,8 @@ where
 }
 
 /// Coarse input category for audit logging: mouse, keyboard, or touch.
-fn classify_input_kind(json: &str) -> &'static str {
-    let kind = serde_json::from_str::<serde_json::Value>(json)
-        .ok()
-        .and_then(|value| {
-            value
-                .get("type")
-                .and_then(|t| t.as_str())
-                .map(str::to_owned)
-        });
-    match kind.as_deref() {
+fn classify_input_kind(kind: Option<&str>) -> &'static str {
+    match kind {
         Some("key") | Some("text") | Some("paste_text") => "keyboard",
         Some("touch") | Some("touch_start") | Some("touch_move") | Some("touch_end") => "touch",
         // mouse_move, mouse_button, mouse_scroll, and anything unrecognized.

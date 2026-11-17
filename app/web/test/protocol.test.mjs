@@ -16,6 +16,6 @@ const displayView = new DataView(displayBuffer);
 assert.equal(displayView.getUint8(4), MSG_SELECT_DISPLAY);
 const displayLen = displayView.getUint32(5, true);
 const displayJson = JSON.parse(new TextDecoder().decode(displayBuffer.slice(9, 9 + displayLen)));
-assert.deepEqual(displayJson, { index: 2 });
+assert.deepEqual(displayJson, { index: 2, frame_proof: true });
 
 console.log("protocol.test.mjs ok");

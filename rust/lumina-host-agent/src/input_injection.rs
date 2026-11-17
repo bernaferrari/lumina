@@ -380,7 +380,10 @@ impl InputInjector {
         ) else {
             return InputStatus::Ignored;
         };
-        self.inject_input_with_mapping(json, &mapping)
+        let Ok(value) = serde_json::from_str(json) else {
+            return InputStatus::Ignored;
+        };
+        self.inject_input_with_mapping(&value, &mapping)
     }
 
     /// Inject using the stable compositor output selected by the control
@@ -388,7 +391,7 @@ impl InputInjector {
     /// retained as identity.
     pub(crate) fn inject_input_for_output(
         &mut self,
-        json: &str,
+        value: &Value,
         stream_width: u32,
         stream_height: u32,
         display_width: u32,
@@ -404,23 +407,27 @@ impl InputInjector {
             stream_width,
             stream_height,
         ) else {
-            self.release_owner();
-            warn!("selected output lacks verified native input geometry");
+            if self.failure.is_none() {
+                self.release_owner();
+                self.pending_status = Some(InputStatus::BackendUnavailable);
+                self.refresh_failure();
+                warn!("selected output lacks verified native input geometry");
+            }
             return InputStatus::BackendUnavailable;
         };
-        self.inject_input_with_mapping(json, &mapping)
+        self.inject_input_with_mapping(value, &mapping)
     }
 
     fn inject_input_with_mapping(
         &mut self,
-        json: &str,
+        value: &Value,
         mapping: &output_mapping::OutputMapping,
     ) -> InputStatus {
         let readiness = self.ensure_ready();
         if readiness.is_failure() {
             return readiness;
         }
-        let status = inject_input_with(self, json, mapping);
+        let status = inject_input_with(self, value, mapping);
         if status == InputStatus::TextBackendUnavailable {
             self.operation_failure = status.failure_reason().map(|reason| InputFailedEvent {
                 reason,
@@ -527,13 +534,9 @@ fn carried_reference(value: &Value) -> Option<(f64, f64)> {
 /// absolute-with-reference moves instead.
 fn inject_input_with(
     injector: &mut InputInjector,
-    json: &str,
+    value: &Value,
     mapping: &output_mapping::OutputMapping,
 ) -> InputStatus {
-    let Ok(value) = serde_json::from_str::<Value>(json) else {
-        warn!("invalid input JSON");
-        return InputStatus::Ignored;
-    };
     let Some(kind) = value.get("type").and_then(|v| v.as_str()) else {
         return InputStatus::Ignored;
     };
@@ -563,7 +566,7 @@ fn inject_input_with(
             {
                 return InputStatus::StaleGeneration;
             }
-            let point = match carried_reference(&value) {
+            let point = match carried_reference(value) {
                 // The client carried its reference frame: map FROM it.
                 Some((reference_width, reference_height)) => mapping.reference_to_input(
                     x,

@@ -1026,6 +1026,14 @@ pub(crate) fn host_request_granted_keyframe(
 }
 
 #[cfg(feature = "webrtc")]
+pub(crate) fn host_granted_selected_display(grant: &HostGrantSnapshot) -> Option<usize> {
+    let state = HOST.lock();
+    state
+        .owns_grant(grant)
+        .then(|| state.selected_display.load(Ordering::SeqCst))
+}
+
+#[cfg(feature = "webrtc")]
 pub(crate) fn host_apply_granted_selected_display(
     grant: &HostGrantSnapshot,
     index: usize,

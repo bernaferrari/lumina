@@ -1,3 +1,4 @@
+import { parseGatewayFragment } from "../src/connect.js";
 import assert from "node:assert/strict";
 import { connectionRequest, showFieldError, clearFieldError } from "../src/connect-form.js";
 import { buildConnectUrl, rememberableHost, rememberableViewerUrl } from "../extension/connection.js";
@@ -64,3 +65,14 @@ assert.equal(new URLSearchParams(sharedTarget.hash.slice(1)).get("key"), "privat
 assert.equal(rememberableHost(sharedLink), "");
 assert.equal(rememberableViewerUrl("https://viewer.example/?token=private"), "");
 assert.equal(rememberableViewerUrl("https://viewer.example/#key=private"), "https://viewer.example/");
+
+
+const gatewayAddress = "wss://gateway.example:8443/ws";
+const gatewayLink = new URL("https://viewer.example/");
+gatewayLink.hash = new URLSearchParams({ gateway: gatewayAddress, gatewayToken: "invitation+%token" });
+const gatewayTarget = new URL(buildConnectUrl("https://viewer.example?host=old", gatewayLink.href));
+assert.deepEqual(parseGatewayFragment(gatewayTarget.hash), { wsUrl: gatewayAddress, token: "invitation+%token" });
+assert.equal(gatewayTarget.searchParams.has("gatewayToken"), false);
+assert.equal(gatewayTarget.searchParams.has("host"), false);
+assert.equal(rememberableHost(gatewayLink.href), "");
+assert.throws(() => buildConnectUrl("https://viewer.example", gatewayLink + "&gatewayToken=duplicate"), /complete gateway invitation/);

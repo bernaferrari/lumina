@@ -13,7 +13,8 @@ use tower::ServiceExt;
 
 use lumina_relay::auth::{hash_password, verify_password};
 use lumina_relay::routes::{build_router, test_state};
-use lumina_relay::util::split_ice_urls;
+use lumina_relay::state::AppState;
+use lumina_relay::util::{hydrate_open_sessions, now_epoch, split_ice_urls};
 
 #[tokio::test]
 async fn register_and_connect_device() {
@@ -460,14 +461,26 @@ fn split_ice_urls_parses_comma_separated_entries() {
     );
 }
 
+fn seed_signaling_session(state: &AppState, id: &str, viewer: &str, host: &str) {
+    state
+        .store
+        .insert_session(id, "test-host", viewer, "WEBRTC", now_epoch())
+        .unwrap();
+    assert_eq!(
+        state
+            .store
+            .ensure_session_host_token(id, host)
+            .unwrap()
+            .as_deref(),
+        Some(host),
+    );
+    assert_eq!(hydrate_open_sessions(state).unwrap(), 1);
+}
+
 #[tokio::test]
 async fn webrtc_signal_requires_session_token() {
     let state = test_state();
-    state
-        .ephemeral
-        .write()
-        .session_tokens
-        .insert("sess_1".into(), "tok_1".into());
+    seed_signaling_session(&state, "sess_1", "tok_1", "tok_1_host");
     let app = build_router(state, false);
 
     let unauthorized = Request::builder()
@@ -2346,12 +2359,7 @@ async fn webrtc_ice_endpoint_requires_auth_and_mints_turn_credentials() {
 #[tokio::test]
 async fn webrtc_signal_ice_entries_are_role_tagged_and_cursor_paged() {
     let state = test_state();
-    {
-        let mut e = state.ephemeral.write();
-        e.session_tokens.insert("sess_ice".into(), "tok_ice".into());
-        e.session_host_tokens
-            .insert("sess_ice".into(), "tok_ice_host".into());
-    }
+    seed_signaling_session(&state, "sess_ice", "tok_ice", "tok_ice_host");
     let app = build_router(state, false);
 
     let post_ice = |token: &str, candidate: &str, peer_role: Option<&str>| {
@@ -2869,3 +2877,297 @@ include!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/tests/support/environment.rs"
 ));
+
+#[tokio::test]
+async fn signaling_restart_preserves_role_and_write_once_rules() {
+    let state = test_state();
+    seed_signaling_session(&state, "restart", "viewer-token", "host-token");
+    let app = build_router(state, false);
+    let signal = |role: &str, token: &str, generation: u32, sdp: &str, supports: bool| {
+        serde_json::json!({"sessionId":"restart", "token":token, "role":role,
+            "generation":generation, "sdp":sdp, "restartSupported":supports})
+        .to_string()
+    };
+    for (message, expected) in [
+        (
+            signal("offer", "viewer-token", 1, "too-soon", false),
+            StatusCode::CONFLICT,
+        ),
+        (
+            signal("offer", "viewer-token", 0, "initial-offer", false),
+            StatusCode::OK,
+        ),
+        (
+            signal("answer", "host-token", 0, "initial-answer", true),
+            StatusCode::OK,
+        ),
+        (
+            signal("offer", "host-token", 1, "wrong-role", false),
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            signal("offer", "viewer-token", 2, "skipped", false),
+            StatusCode::CONFLICT,
+        ),
+        (
+            signal("offer", "viewer-token", 1, "new-offer", false),
+            StatusCode::OK,
+        ),
+        (
+            signal("offer", "viewer-token", 1, "new-offer", false),
+            StatusCode::OK,
+        ),
+        (
+            signal("offer", "viewer-token", 1, "rewritten", false),
+            StatusCode::CONFLICT,
+        ),
+        (
+            signal("answer", "host-token", 0, "initial-answer", true),
+            StatusCode::CONFLICT,
+        ),
+    ] {
+        assert_eq!(
+            post_json(app.clone(), "/v1/webrtc/signal", message).await.0,
+            expected
+        );
+    }
+    let answer_path = "/v1/webrtc/signal?sessionId=restart&role=answer";
+    assert_eq!(
+        get_json(app.clone(), answer_path, "viewer-token").await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        post_json(
+            app.clone(),
+            "/v1/webrtc/signal",
+            signal("answer", "host-token", 1, "new-answer", true)
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    let (code, answer) = get_json(app, answer_path, "viewer-token").await;
+    assert_eq!(code, StatusCode::OK);
+    assert_eq!(answer["generation"], 1);
+    assert_eq!(answer["sdp"], "new-answer");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn native_host_keeps_its_data_channel_on_a_versioned_restart() {
+    use lumina_transport::webrtc::{WebRtcConfig, WebRtcConnection, dtls_channel_binding};
+    use std::time::Duration;
+    use webrtc::peer_connection::{
+        PeerConnection, PeerConnectionBuilder, RTCSessionDescription, SettingEngineBuilder,
+    };
+
+    let _ = tracing_subscriber::fmt()
+        .with_test_writer()
+        .with_env_filter(tracing_subscriber::EnvFilter::new("lumina_transport=debug"))
+        .try_init();
+    let state = test_state();
+    seed_signaling_session(&state, "rtc-restart", "rtc-viewer", "rtc-host");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let relay = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            build_router(state, false)
+                .into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+    let signal = format!("{base}/v1/webrtc/signal");
+    let native = tokio::spawn(WebRtcConnection::connect_host(WebRtcConfig {
+        signaling_url: base,
+        session_id: "rtc-restart".into(),
+        session_token: Some("rtc-host".into()),
+        stun_url: Some("stun:127.0.0.1:9".into()),
+    }));
+    struct ViewerEvents;
+    impl webrtc::peer_connection::PeerConnectionEventHandler for ViewerEvents {}
+    let viewer = PeerConnectionBuilder::new()
+        .with_handler(std::sync::Arc::new(ViewerEvents))
+        .with_udp_addrs(vec!["0.0.0.0:0".to_owned()])
+        .with_setting_engine(
+            SettingEngineBuilder::new()
+                .with_discard_local_candidates_during_ice_restart(true)
+                .build(),
+        )
+        .build()
+        .await
+        .unwrap();
+    let video = viewer
+        .create_data_channel("lumina-video", None)
+        .await
+        .unwrap();
+    let control = viewer
+        .create_data_channel("lumina-control", None)
+        .await
+        .unwrap();
+    let _video = video;
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(3))
+        .build()
+        .unwrap();
+    let mut identity = None;
+    let mut viewer_ufrag = None;
+    let mut selected_pair = String::new();
+    let mut native = Some(native);
+    let mut running = None;
+    let viewer_key = [0x55; 32];
+    let mut record_sender = lumina_crypto::Encryptor::new(&viewer_key);
+
+    for generation in [0u32, 1, 2] {
+        if generation > 0 {
+            viewer.restart_ice().await.unwrap();
+        }
+        let offer = viewer.create_offer(None).await.unwrap();
+        viewer.set_local_description(offer).await.unwrap();
+        let sdp = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let sdp = viewer.local_description().await.unwrap().sdp;
+                if sdp.contains("a=candidate:") && sdp.contains("a=end-of-candidates") {
+                    break sdp;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("viewer candidate gathering");
+        let ufrag = sdp
+            .lines()
+            .find(|line| line.starts_with("a=ice-ufrag:"))
+            .unwrap()
+            .to_string();
+        if let Some(previous) = viewer_ufrag.replace(ufrag.clone()) {
+            assert_ne!(ufrag, previous);
+        }
+        http.post(&signal).json(&serde_json::json!({
+            "sessionId":"rtc-restart", "token":"rtc-viewer", "role":"offer", "generation":generation, "sdp":sdp
+        })).send().await.unwrap().error_for_status().unwrap();
+        let answer = tokio::time::timeout(Duration::from_secs(20), async {
+            loop {
+                let response = http
+                    .get(format!("{signal}?sessionId=rtc-restart&role=answer"))
+                    .bearer_auth("rtc-viewer")
+                    .send()
+                    .await
+                    .unwrap();
+                if let Ok(response) = response.error_for_status() {
+                    let answer: Value = response.json().await.unwrap();
+                    if answer["generation"] == generation {
+                        assert_eq!(answer["restartSupported"], true);
+                        break answer["sdp"].as_str().unwrap().to_string();
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(150)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|error| panic!("native host answer for generation {generation}: {error}"));
+        let binding = dtls_channel_binding(&sdp, &answer).unwrap();
+        if let Some(initial) = identity.replace(binding) {
+            assert_eq!(binding, initial);
+        }
+        viewer
+            .set_remote_description(RTCSessionDescription::answer(answer).unwrap())
+            .await
+            .unwrap();
+        if generation == 0 {
+            let mut seen = std::collections::HashSet::new();
+            tokio::time::timeout(Duration::from_secs(10), async {
+                while control.ready_state().await.unwrap()
+                    != webrtc::data_channel::RTCDataChannelState::Open
+                {
+                    let response = http
+                        .get(format!("{signal}?sessionId=rtc-restart&role=ice"))
+                        .bearer_auth("rtc-viewer")
+                        .send()
+                        .await
+                        .unwrap();
+                    if let Ok(response) = response.error_for_status() {
+                        let ice: Value = response.json().await.unwrap();
+                        for entry in ice["candidates"].as_array().unwrap() {
+                            let candidate = entry["candidate"].as_str().unwrap();
+                            if entry["role"] == "host" && seen.insert(candidate.to_string()) {
+                                viewer
+                                    .add_ice_candidate(
+                                        webrtc::peer_connection::RTCIceCandidateInit {
+                                            candidate: candidate.into(),
+                                            sdp_mid: entry["sdpMid"].as_str().map(str::to_owned),
+                                            sdp_mline_index: entry["sdpMLineIndex"]
+                                                .as_u64()
+                                                .map(|value| value as u16),
+                                            username_fragment: None,
+                                            url: None,
+                                        },
+                                    )
+                                    .await
+                                    .unwrap();
+                            }
+                        }
+                    }
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+            })
+            .await
+            .expect("open original data channel");
+            running = Some(
+                tokio::time::timeout(Duration::from_secs(5), native.take().unwrap())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap(),
+            );
+            running
+                .as_ref()
+                .unwrap()
+                .enable_control_crypto(&[0x77; 32], &viewer_key)
+                .unwrap();
+        }
+        selected_pair = tokio::time::timeout(Duration::from_secs(12), async {
+            // An already open SCTP channel can queue a record before the new
+            // ICE pair is selected. Wait for the newly negotiated route.
+            loop {
+                let stats = viewer
+                    .get_stats(
+                        std::time::Instant::now(),
+                        webrtc::peer_connection::StatsSelector::None,
+                    )
+                    .await;
+                if let Some(transport) = stats.transport()
+                    && !transport.selected_candidate_pair_id.is_empty()
+                    && selected_pair != transport.selected_candidate_pair_id
+                {
+                    break transport.selected_candidate_pair_id.clone();
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|error| panic!("no selected pair for generation {generation}: {error}"));
+        let payload = lumina_core::control::ControlMessage::input(format!(
+            "same-channel-generation-{generation}"
+        ))
+        .encode();
+        control
+            .send(record_sender.encrypt(&payload).unwrap().as_slice().into())
+            .await
+            .unwrap();
+        assert_eq!(
+            tokio::time::timeout(
+                Duration::from_secs(5),
+                running.as_ref().unwrap().recv_control()
+            )
+            .await
+            .unwrap_or_else(|error| panic!(
+                "read encrypted control in generation {generation}: {error}"
+            ))
+            .unwrap(),
+            payload
+        );
+    }
+    viewer.close().await.unwrap();
+    relay.abort();
+}

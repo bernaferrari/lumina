@@ -883,6 +883,44 @@ import Security
         }
     }
 
+    @objc public func rdpSessionTokenAndReturnError(_ error: NSErrorPointer) -> NSNumber? {
+        do {
+            return NSNumber(value: try LuminaFfi.rdpSessionToken().generation)
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return nil
+        }
+    }
+
+    @objc public func rdpDisconnectForSessionWithGeneration(_ generation: UInt64, error: NSErrorPointer) -> Bool {
+        do {
+            try LuminaFfi.rdpDisconnectForSession(token: LuminaRdpSessionToken(generation: generation))
+            return true
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return false
+        }
+    }
+
+    @objc public func vncSessionTokenAndReturnError(_ error: NSErrorPointer) -> NSNumber? {
+        do {
+            return NSNumber(value: try LuminaFfi.vncSessionToken().generation)
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return nil
+        }
+    }
+
+    @objc public func vncDisconnectForSessionWithGeneration(_ generation: UInt64, error: NSErrorPointer) -> Bool {
+        do {
+            try LuminaFfi.vncDisconnectForSession(token: LuminaVncSessionToken(generation: generation))
+            return true
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return false
+        }
+    }
+
     @objc public func vncDisconnect() {
         LuminaFfi.vncDisconnect()
     }
@@ -1013,7 +1051,7 @@ import Security
         _ error: NSErrorPointer
     ) -> NSDictionary? {
         do {
-            guard let cursor = try LuminaFfi.vncCursorRgba() else {
+            guard let cursor = try LuminaFfi.vncTakeCursorChange() else {
                 return nil
             }
             return [
@@ -1108,7 +1146,7 @@ import Security
             try LuminaFfi.rdpConnectConfig(config: config)
             return true
         } catch let failure as LuminaFfiError {
-            error?.pointee = failure as NSError
+            error?.pointee = protocolConfigurationError(failure)
             return false
         } catch let failure {
             error?.pointee = failure as NSError
@@ -1202,6 +1240,16 @@ import Security
         } catch let failure as LuminaFfiError {
             error?.pointee = failure as NSError
             return false
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return false
+        }
+    }
+
+    @objc public func rdpSendTextWithText(_ text: String, error: NSErrorPointer) -> Bool {
+        do {
+            try LuminaFfi.rdpSendText(text: text)
+            return true
         } catch let failure {
             error?.pointee = failure as NSError
             return false
@@ -1454,6 +1502,7 @@ import Security
         hostKeyFingerprint: String?,
         remoteHost: String?,
         remotePort: UInt32,
+        generation: UInt64,
         error: NSErrorPointer
     ) -> Bool {
         do {
@@ -1467,7 +1516,7 @@ import Security
                 remoteHost: remoteHost,
                 remotePort: remotePort > 0 ? UInt16(remotePort) : nil
             )
-            try LuminaFfi.rdpSftpOpen(config: config)
+            try LuminaFfi.rdpSftpOpenOwned(generation: generation, config: config)
             return true
         } catch let failure as LuminaFfiError {
             error?.pointee = protocolConfigurationError(failure)
@@ -1482,13 +1531,13 @@ import Security
         LuminaFfi.rdpSftpClose()
     }
 
-    @objc public func rdpSftpIsOpen() -> Bool {
-        LuminaFfi.rdpSftpIsOpen()
+    @objc public func rdpSftpIsOpenOwned(_ generation: UInt64) -> Bool {
+        LuminaFfi.rdpSftpIsOpenOwned(generation: generation)
     }
 
-    @objc public func rdpSftpListWithPath(_ path: String, error: NSErrorPointer) -> NSDictionary? {
+    @objc public func rdpSftpListWithPath(_ path: String, generation: UInt64, error: NSErrorPointer) -> NSDictionary? {
         do {
-            let listing = try LuminaFfi.rdpSftpList(path: path)
+            let listing = try LuminaFfi.rdpSftpListOwned(generation: generation, path: path)
             return [
                 "currentPath": listing.currentPath,
                 "parentPath": listing.parentPath as Any,
@@ -1513,10 +1562,11 @@ import Security
     @objc public func rdpSftpDownloadWithRemotePath(
         _ remotePath: String,
         localPath: String,
+        generation: UInt64,
         error: NSErrorPointer
     ) -> NSNumber? {
         do {
-            return NSNumber(value: try LuminaFfi.rdpSftpDownload(remotePath: remotePath, localPath: localPath))
+            return NSNumber(value: try LuminaFfi.rdpSftpDownloadOwned(generation: generation, remotePath: remotePath, localPath: localPath))
         } catch let failure as LuminaFfiError {
             error?.pointee = failure as NSError
             return nil
@@ -1529,10 +1579,11 @@ import Security
     @objc public func rdpSftpUploadWithLocalPath(
         _ localPath: String,
         remotePath: String,
+        generation: UInt64,
         error: NSErrorPointer
     ) -> NSNumber? {
         do {
-            return NSNumber(value: try LuminaFfi.rdpSftpUpload(localPath: localPath, remotePath: remotePath))
+            return NSNumber(value: try LuminaFfi.rdpSftpUploadOwned(generation: generation, localPath: localPath, remotePath: remotePath))
         } catch let failure as LuminaFfiError {
             error?.pointee = failure as NSError
             return nil
@@ -1749,6 +1800,7 @@ import Security
                 ] as NSDictionary
             },
             "error": listing.error as Any,
+            "truncated": NSNumber(value: listing.truncated),
         ]
         if let capability = listing.folderTransfer {
             value["folderTransfer"] = ["version": NSNumber(value: capability.version), "download": capability.download, "upload": capability.upload] as NSDictionary
@@ -2159,4 +2211,31 @@ private func protocolConfigurationError(_ failure: LuminaFfiError) -> NSError {
         return NSError(domain: "InvalidInput", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
     }
     return failure as NSError
+}
+
+
+@objc public class LuminaRdpAttempt: NSObject {
+    private let attempt = RdpConnectAttempt()
+
+    @objc public func cancel() {
+        attempt.cancel()
+    }
+
+    @objc public func connect(
+        host: String, port: UInt16, username: String, password: String,
+        domain: String?, width: UInt16, height: UInt16, pinnedFingerprint: String?,
+        error: NSErrorPointer
+    ) -> NSNumber? {
+        let config = LuminaRdpConnectConfig(host: host, port: port, username: username, password: password,
+            domain: domain, width: width, height: height, pinnedFingerprint: pinnedFingerprint)
+        do {
+            return NSNumber(value: try attempt.connect(config: config))
+        } catch let failure as LuminaFfiError {
+            error?.pointee = protocolConfigurationError(failure)
+            return nil
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return nil
+        }
+    }
 }

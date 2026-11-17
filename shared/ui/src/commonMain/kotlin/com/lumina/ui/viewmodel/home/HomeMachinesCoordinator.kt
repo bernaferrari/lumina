@@ -29,10 +29,12 @@ class HomeMachinesCoordinator(
     private val rdpMachineStore: RdpMachineStore,
     private val rediscoverHosts: () -> Unit,
 ) {
-    fun saveVncMachine(machine: VncMachine) = host.intent {
+    suspend fun saveVncMachine(machine: VncMachine) {
         homeConnect.saveVncMachine(machine)
-        refreshVncMachines()
-        postSideEffect(HomeSideEffect.ShowMessage(uiText(Res.string.msg_saved, machine.name)))
+        host.intent {
+            refreshVncMachines()
+            postSideEffect(HomeSideEffect.ShowMessage(uiText(Res.string.msg_saved, machine.name)))
+        }
     }
 
     fun deleteVncMachine(machine: VncMachine) = host.intent {
@@ -41,10 +43,12 @@ class HomeMachinesCoordinator(
         postSideEffect(HomeSideEffect.ShowMessage(uiText(Res.string.msg_removed, machine.name)))
     }
 
-    fun saveRdpMachine(machine: RdpMachine, password: String?) = host.intent {
+    suspend fun saveRdpMachine(machine: RdpMachine, password: String?) {
         homeConnect.saveRdpMachine(machine, password)
-        refreshRdpMachines()
-        postSideEffect(HomeSideEffect.ShowMessage(uiText(Res.string.msg_saved, machine.name)))
+        host.intent {
+            refreshRdpMachines()
+            postSideEffect(HomeSideEffect.ShowMessage(uiText(Res.string.msg_saved, machine.name)))
+        }
     }
 
     fun deleteRdpMachine(machine: RdpMachine) = host.intent {
@@ -62,12 +66,12 @@ class HomeMachinesCoordinator(
     /** VNC machines are the persisted session profiles that map to one. */
     suspend fun refreshVncMachines() {
         val machines = loadVncMachines()
-        host.intent { reduce { state.copy(vncMachines = machines) } }
+        host.intent { reduce { state.copy(vncMachines = machines, vncReadFailed = false) } }
     }
 
     suspend fun refreshRdpMachines() {
         val machines = rdpMachineStore.loadMachines()
-        host.intent { reduce { state.copy(rdpMachines = machines) } }
+        host.intent { reduce { state.copy(rdpMachines = machines, rdpReadFailed = false) } }
     }
 
     /**
@@ -75,18 +79,27 @@ class HomeMachinesCoordinator(
      * they've been read, so Home never shows them half loaded or empty when they aren't.
      */
     suspend fun loadAllMachines() {
-        // An unreadable list still counts as read: Home shows what it has rather than nothing.
-        val vnc = readOrEmpty { loadVncMachines() }
-        val rdp = readOrEmpty { rdpMachineStore.loadMachines() }
-        host.intent { reduce { state.copy(vncMachines = vnc, rdpMachines = rdp, machinesLoaded = true) } }
+        val vnc = readMachines { loadVncMachines() }
+        val rdp = readMachines { rdpMachineStore.loadMachines() }
+        host.intent {
+            reduce {
+                state.copy(
+                    vncMachines = vnc ?: state.vncMachines,
+                    rdpMachines = rdp ?: state.rdpMachines,
+                    machinesLoaded = true,
+                    vncReadFailed = vnc == null,
+                    rdpReadFailed = rdp == null,
+                )
+            }
+        }
     }
 
-    private suspend fun <T> readOrEmpty(read: suspend () -> List<T>): List<T> = try {
+    private suspend fun <T> readMachines(read: suspend () -> List<T>): List<T>? = try {
         read()
     } catch (cancelled: kotlinx.coroutines.CancellationException) {
         throw cancelled
     } catch (_: Exception) {
-        emptyList()
+        null
     }
 
     private suspend fun loadVncMachines() = sessionRepository

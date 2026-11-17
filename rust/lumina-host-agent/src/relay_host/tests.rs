@@ -666,6 +666,8 @@ fn spawn_poll_for_test(relay_url: String, live_trust: Arc<LiveTrustState>) {
         device_token: "test-token".to_owned(),
         live_trust,
         video_factory: Arc::new(ViewerVideoFactory {
+            configured: true,
+            secondary: None,
             capture: Arc::new(crate::capture_fanout::CaptureFanout::default()),
             display: Arc::new(crate::display_selection::DisplaySelection::new(0)),
             defaults: (640, 360, 1000, 30),

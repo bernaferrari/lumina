@@ -83,23 +83,6 @@ struct Args {
     access_token: Option<String>,
 }
 
-/// Aborts every spawned bridge task for one browser session when it goes out
-/// of scope. Without this, any early `?` return between the spawns and the
-/// explicit shutdown at the end of [`handle_client`] would leak the video,
-/// control and metrics tasks (the metrics task in particular would keep
-/// running forever once its sends started failing).
-struct BridgeGuard {
-    tasks: Vec<tokio::task::JoinHandle<()>>,
-}
-
-impl Drop for BridgeGuard {
-    fn drop(&mut self) {
-        for task in &self.tasks {
-            task.abort();
-        }
-    }
-}
-
 #[derive(Serialize)]
 struct GatewayEvent<'a> {
     #[serde(rename = "type")]
@@ -342,7 +325,8 @@ async fn handle_client(
         &secret.key(LABEL_VIDEO_S2C),
     )));
 
-    let control = Arc::new(Mutex::new(control_stream));
+    let (mut control_send, mut control_recv) = control_stream.into_split();
+    let mut tasks = tokio::task::JoinSet::new();
 
     send_json(
         &sink,
@@ -370,7 +354,7 @@ async fn handle_client(
     let video_sender = video_tx;
     let frames_counter = Arc::clone(&frame_count);
     let bytes_counter = Arc::clone(&byte_count);
-    let video_recv_task = tokio::spawn(async move {
+    tasks.spawn(async move {
         let mut needs_keyframe = true;
         loop {
             let mut packet = match video.recv_packet().await {
@@ -408,7 +392,7 @@ async fn handle_client(
     });
 
     let video_sink = Arc::clone(&sink);
-    let video_send_task = tokio::spawn(async move {
+    tasks.spawn(async move {
         while let Some(encoded) = video_rx.recv().await {
             let mut guard = video_sink.lock().await;
             if guard.send(Message::Binary(encoded.into())).await.is_err() {
@@ -418,18 +402,14 @@ async fn handle_client(
     });
 
     let control_sink = Arc::clone(&sink);
-    let control_recv = Arc::clone(&control);
     let audio_decoder = Arc::new(parking_lot::Mutex::new(None::<AudioDecoder>));
-    let control_task = tokio::spawn(async move {
+    tasks.spawn(async move {
         loop {
-            let message = {
-                let mut guard = control_recv.lock().await;
-                match guard.recv_message().await {
-                    Ok(message) => message,
-                    Err(error) => {
-                        warn!("control stream closed: {error}");
-                        break;
-                    }
+            let message = match control_recv.recv_message().await {
+                Ok(message) => message,
+                Err(error) => {
+                    warn!("control stream closed: {error}");
+                    break;
                 }
             };
             let event = match message.kind {
@@ -530,7 +510,7 @@ async fn handle_client(
     });
 
     let metrics_sink = Arc::clone(&sink);
-    let metrics_task = tokio::spawn(async move {
+    tasks.spawn(async move {
         loop {
             tokio::time::sleep(Duration::from_secs(1)).await;
             let elapsed_ms = started.elapsed().as_millis().max(1) as f64;
@@ -560,39 +540,42 @@ async fn handle_client(
         }
     });
 
-    // Owns every bridge task for the rest of this client session; Drop (on
-    // any exit path, including the early `?` returns in the loop above)
-    // aborts them all.
-    let _bridge = BridgeGuard {
-        tasks: vec![video_recv_task, video_send_task, control_task, metrics_task],
-    };
-
-    while let Some(message) = source.next().await {
-        match message? {
-            Message::Text(text) => {
-                if serde_json::from_str::<GatewayAuth>(&text)
-                    .is_ok_and(|auth| auth.event_type == "authenticate")
-                {
-                    // Authentication happened once, above. Ignore re-sent
-                    // authenticate messages and never forward the credential
-                    // to the host as an input event.
-                    continue;
+    let browser = async {
+        while let Some(message) = source.next().await {
+            match message? {
+                Message::Text(text) => {
+                    if serde_json::from_str::<GatewayAuth>(&text)
+                        .is_ok_and(|auth| auth.event_type == "authenticate")
+                    {
+                        // Authentication happened once, above. Ignore re-sent
+                        // authenticate messages and never forward the credential
+                        // to the host as an input event.
+                        continue;
+                    }
+                    let control_msg = ControlMessage::input(&text);
+                    control_send.send_message(&control_msg).await?;
                 }
-                let control_msg = ControlMessage::input(&text);
-                let mut guard = control.lock().await;
-                guard.send_message(&control_msg).await?;
+                Message::Binary(data) => {
+                    let control_msg = ControlMessage::decode(&data)?;
+                    control_send.send_message(&control_msg).await?;
+                }
+                Message::Close(_) => break,
+                _ => {}
             }
-            Message::Binary(data) => {
-                let control_msg = ControlMessage::decode(&data)?;
-                let mut guard = control.lock().await;
-                guard.send_message(&control_msg).await?;
-            }
-            Message::Close(_) => break,
-            _ => {}
         }
-    }
 
-    Ok(())
+        Ok(())
+    };
+    let result = tokio::select! {
+        message = browser => message,
+        _ = tasks.join_next() => Ok(()),
+    };
+    tasks.shutdown().await;
+    let _ = tokio::time::timeout(Duration::from_secs(1), async {
+        sink.lock().await.send(Message::Close(None)).await
+    })
+    .await;
+    result
 }
 
 #[allow(clippy::result_large_err)]

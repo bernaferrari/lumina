@@ -1,6 +1,7 @@
 package com.lumina.ui.viewmodel.session
 
 import com.lumina.domain.model.ConnectionStatus
+import com.lumina.domain.security.allowsFileTransfer
 import com.lumina.engine.protocol.ClipboardPayload
 import com.lumina.engine.protocol.FileTransferProgress
 import com.lumina.engine.protocol.FileTransferState
@@ -9,6 +10,7 @@ import com.lumina.engine.protocol.TransferDirection
 import com.lumina.ui.platform.ReceivedFilesHistory
 import com.lumina.ui.platform.systemConfirmsCopies
 import com.lumina.ui.res.Res
+import com.lumina.ui.res.clipboard_image_too_large
 import com.lumina.ui.res.msg_copied_from_your_computer
 import com.lumina.ui.res.msg_couldn_t_open_received_files_try
 import com.lumina.ui.res.msg_couldn_t_paste_on_the_other
@@ -201,6 +203,8 @@ internal class SessionTransferController(
                         )
                     }
             }
+            SessionRemoteIo.ClipboardSendOutcome.ImageTooLarge ->
+                postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.clipboard_image_too_large)))
             SessionRemoteIo.ClipboardSendOutcome.ImageStageFailed -> {
                 postSideEffect(
                     SessionSideEffect.ShowToast(uiText(Res.string.msg_couldn_t_prepare_that_photo_for)),
@@ -225,7 +229,16 @@ internal class SessionTransferController(
         postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.msg_couldn_t_prepare_that_file_for)))
     }
 
-    fun uploadFile(path: String): Job = if (runtime.closed) {
+    data class UploadOwner(val engine: ProtocolEngine, val generation: Long)
+
+    fun currentUploadOwner(): UploadOwner? {
+        if (runtime.closed || runtime.sessionBackgrounded) return null
+        val engine = runtime.engine?.takeIf { it.isConnected } ?: return null
+        if (!host.container.stateFlow.value.input.permissions.allowsFileTransfer()) return null
+        return UploadOwner(engine, engine.sessionGeneration)
+    }
+
+    fun uploadFile(path: String, owner: UploadOwner? = currentUploadOwner()): Job = if (runtime.closed) {
         runtime.teardownScope.launch { sessionRemoteIo.discardStagedUpload(path) }
     } else {
         host.intent {
@@ -233,9 +246,14 @@ internal class SessionTransferController(
                 postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.msg_no_file_selected)))
                 return@intent
             }
+            if (owner == null || currentUploadOwner() != owner) {
+                sessionRemoteIo.discardStagedUpload(path)
+                postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.msg_couldn_t_send_file)))
+                return@intent
+            }
             val fileName = sessionRemoteIo.fileNameOf(path)
             sessionRemoteIo
-                .uploadFile(runtime.engine, path, state.input.permissions)
+                .uploadFile(owner.engine, path, state.input.permissions)
                 .onSuccess {
                     postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.msg_sending_3, fileName)))
                 }.onFailure { error ->

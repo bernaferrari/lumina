@@ -12,6 +12,7 @@ import com.lumina.connectivity.relay.RelaySupportCode
 import com.lumina.connectivity.relay.RelaySupportConnection
 import com.lumina.connectivity.vnc.VncMachineStore
 import com.lumina.domain.db.LuminaDatabase
+import com.lumina.domain.model.ConnectionProfile
 import com.lumina.domain.model.LuminaConfig
 import com.lumina.domain.model.RdpMachine
 import com.lumina.domain.model.RemoteHost
@@ -25,7 +26,6 @@ import com.lumina.domain.repository.SavedHostRepository
 import com.lumina.domain.repository.SqlDelightSessionRepository
 import com.lumina.domain.security.CredentialVault
 import com.lumina.ui.viewmodel.session.FakeConfigRepository
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
@@ -85,18 +85,53 @@ class HomeConnectCoordinatorTest {
     }
 
     @Test
-    fun cancelledInvitationUpdatePropagatesWithoutConnecting() = runBlocking {
-        val base = FakeConfigRepository(LuminaConfig())
-        val cancelled = object : ConfigRepository by base {
-            override suspend fun updateConfig(transform: (LuminaConfig) -> LuminaConfig): Unit =
-                throw CancellationException("cancelled confirmation")
+    fun inviteOnDifferentRelayPreservesHostRegistration() = runBlocking {
+        val original = LuminaConfig().let { config ->
+            config.copy(connectivity = config.connectivity.copy(
+                relayUrl = "https://trusted.example",
+                relayDeviceId = "987654321",
+                relayDeviceToken = "fixture-owner-token",
+            ))
         }
-        assertFailsWith<CancellationException> {
-            newCoordinator(newDatabase(), cancelled).applyInvitation(
+        val repository = FakeConfigRepository(original)
+        assertFailsWith<IllegalArgumentException> {
+            newCoordinator(newDatabase(), repository).applyInvitation(
                 SessionInvitation("123456789", relayUrl = "https://relay.example"),
             )
         }
-        assertNull(base.getConfig().connectivity.relayUrl)
+        assertEquals(original, repository.getConfig())
+    }
+
+    @Test
+    fun pairedInviteUpdatesOnlyTheMatchingRelayAndDevice() = runBlocking {
+        val database = newDatabase()
+        val profiles = SqlDelightSessionRepository(database)
+        val first = ConnectionProfile(
+            id = "paired-a", name = "A", hostId = "paired-a",
+            relayDeviceId = "123456789", relayUrl = "https://trusted.example", relayRoutingPassword = "old-a",
+        )
+        val second = first.copy(
+            id = "paired-b", name = "B", hostId = "paired-b",
+            relayUrl = "https://relay.example", relayRoutingPassword = "old-b",
+        )
+        profiles.saveProfile(first)
+        profiles.saveProfile(second)
+        val original = LuminaConfig().let {
+            it.copy(
+                connectivity = it.connectivity.copy(
+                    relayUrl = "https://trusted.example", relayDeviceId = "987654321",
+                    relayDeviceToken = "fixture-owner-token",
+                ),
+                security = it.security.copy(pairingCertificates = mapOf("paired-a" to "cert-a", "paired-b" to "cert-b")),
+            )
+        }
+        val repository = FakeConfigRepository(original)
+        val coordinator = newCoordinator(database, repository)
+        val invite = coordinator.applyInvitation(SessionInvitation("123456789", "fresh-b", "https://relay.example/"))
+        assertEquals("paired-b", coordinator.preparePairedInvitation(invite))
+        assertEquals("old-a", profiles.getProfiles().single { it.id == first.id }.relayRoutingPassword)
+        assertEquals("fresh-b", profiles.getProfiles().single { it.id == second.id }.relayRoutingPassword)
+        assertEquals(original, repository.getConfig())
     }
 
     @Test
@@ -159,7 +194,7 @@ class HomeConnectCoordinatorTest {
 
         coordinator.saveRdpMachine(machine, password = "rdp-secret")
 
-        assertEquals("rdp-secret", vault.password("rdp://10.0.0.9:3389"))
+        assertEquals("rdp-secret", vault.nativePassword(machine.toConnectionProfile(), vnc = false))
     }
 
     @Test

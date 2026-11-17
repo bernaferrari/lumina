@@ -20,11 +20,122 @@ def idle_install(home=None):
             for unit in (update.UNIT, 'lumina-host-agent.service', 'lumina-native-cpu.service'):
                 if update.run(['systemctl', '--user', 'is-active', '--quiet', unit]).returncode == 0:
                     raise ValueError('Turn sharing off before reinstalling. The running host was kept.')
+            recover_activation(updater)
             if updater.binary.is_symlink():
                 raise ValueError('Use your package manager to replace this installation.')
             yield updater
     except BlockingIOError as error:
         raise ValueError('End your Lumina sessions before reinstalling. Nothing was replaced.') from error
+
+
+def copy_path(source, destination):
+    if source.is_symlink():
+        destination.symlink_to(os.readlink(source))
+    elif source.is_dir():
+        shutil.copytree(source, destination, symlinks=True)
+    elif source.exists():
+        shutil.copy2(source, destination)
+
+
+def sync_path(path):
+    import update
+    if path.is_symlink():
+        return
+    if path.is_dir():
+        for entry in path.iterdir():
+            sync_path(entry)
+        update.flush_directory(path)
+    elif path.is_file():
+        with path.open('rb') as saved:
+            os.fsync(saved.fileno())
+
+
+def finish_activation(transaction_dir):
+    import update
+    (transaction_dir / 'journal.json').unlink()
+    update.flush_directory(transaction_dir)
+    shutil.rmtree(transaction_dir)
+    update.flush_directory(transaction_dir.parent)
+
+
+def recover_activation(installation):
+    import update
+    transaction_dir = installation.cache / 'install-activation'
+    transaction = update.read_json(transaction_dir / 'journal.json', None)
+    if transaction is None:
+        # A crash before publishing the journal cannot have changed the install.
+        if transaction_dir.exists():
+            shutil.rmtree(transaction_dir)
+        return
+    timer = ['systemctl', '--user']
+    unit = 'lumina-update.timer'
+    if not transaction['active']:
+        update.run([*timer, 'stop', unit])
+    if not transaction['enabled']:
+        update.run([*timer, 'disable', unit])
+    for index, name in reversed(list(enumerate(transaction['targets']))):
+        target = Path(name)
+        backup = transaction_dir / str(index)
+        if target.is_dir() and not target.is_symlink():
+            shutil.rmtree(target)
+        else:
+            target.unlink(missing_ok=True)
+        copy_path(backup, target)
+        sync_path(target)
+        if target.parent.is_dir():
+            update.flush_directory(target.parent)
+    commands = [['daemon-reload']]
+    if transaction['enabled']:
+        commands.append(['enable', unit])
+    if transaction['active']:
+        commands.append(['start', unit])
+    for args in commands:
+        result = update.run([*timer, *args])
+        if result.returncode:
+            raise ValueError('Installation recovery could not restore the updater timer. Run the installer again.')
+    finish_activation(transaction_dir)
+
+
+@contextlib.contextmanager
+def restore_on_activation_failure(installation):
+    """Persist the previous install before changing any managed file."""
+    import update
+    home = installation.home
+    config = Path(os.environ.get('XDG_CONFIG_HOME') or home / '.config')
+    if not config.is_absolute():
+        config = home / '.config'
+    root = home / '.local/share/lumina-updater'
+    bin_dir = home / '.local/bin'
+    units = config / 'systemd/user'
+    managed = (
+        installation.binary, root / 'current', root / 'previous-plugin',
+        bin_dir / 'lumina-update', bin_dir / 'lumina-omarchy', config / 'omarchy/plugins/lumina',
+        units / 'lumina-update.service', units / 'lumina-update.timer',
+    )
+    timer = ['systemctl', '--user']
+    enabled = update.run([*timer, 'is-enabled', '--quiet', 'lumina-update.timer']).returncode == 0
+    active = update.run([*timer, 'is-active', '--quiet', 'lumina-update.timer']).returncode == 0
+
+    transaction_dir = installation.cache / 'install-activation'
+    transaction_dir.mkdir(mode=0o700, parents=True)
+    for index, source in enumerate(managed):
+        copy_path(source, transaction_dir / str(index))
+    sync_path(transaction_dir)
+    update.atomic_json(transaction_dir / 'journal.json', {
+        'targets': [str(path) for path in managed], 'enabled': enabled, 'active': active,
+    })
+    update.flush_directory(transaction_dir.parent)
+    try:
+        yield
+        for target in managed:
+            sync_path(target)
+            if target.parent.is_dir():
+                update.flush_directory(target.parent)
+    except BaseException:
+        recover_activation(installation)
+        raise
+    else:
+        finish_activation(transaction_dir)
 
 
 def install_binary(binary, home=None):
@@ -72,7 +183,9 @@ def activate(source, home=None, start_timer=True):
     manager_next.unlink(missing_ok=True)
     manager_next.symlink_to(current / 'bin/lumina-omarchy')
     os.replace(manager_next, manager)
-    config = Path(os.environ.get('XDG_CONFIG_HOME', home / '.config'))
+    config = Path(os.environ.get('XDG_CONFIG_HOME') or home / '.config')
+    if not config.is_absolute():
+        config = home / '.config'
     plugins = config / 'omarchy/plugins'
     plugin = plugins / 'lumina'
     if plugins.is_dir():
@@ -106,4 +219,5 @@ if __name__ == '__main__':
     if args.install_binary:
         install_binary(args.install_binary)
     else:
-        activate(args.source)
+        with idle_install() as installation, restore_on_activation_failure(installation):
+            activate(args.source)

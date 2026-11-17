@@ -92,17 +92,25 @@ pub(crate) fn prewarm_menu() {
     let _ = companion_menu::build();
 }
 
-/// Handle one semantic request without blocking Tokio's reactor.
-pub(crate) async fn handle(
+pub(crate) type ActionAdmission = Box<dyn FnOnce() -> bool + Send>;
+
+pub(crate) async fn handle_guarded(
     request: CompanionRequest,
     permissions: CompanionPermissions,
     host_policy: CompanionPermissions,
     input: InputInjector,
     runtime: Option<std::sync::Arc<crate::encoder_runtime::EncoderRuntime>>,
+    admission: Option<ActionAdmission>,
 ) -> (CompanionResponse, InputInjector) {
     let request_id = request.request_id.clone();
     match tokio::task::spawn_blocking(move || {
         let mut input = input;
+        if admission.is_some_and(|check| !check()) {
+            return (
+                CompanionResponse::rejected(&request.request_id, "desktop action was cancelled"),
+                input,
+            );
+        }
         let response = handle_sync_with_runtime(
             &request,
             permissions,

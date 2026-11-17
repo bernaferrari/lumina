@@ -2,6 +2,7 @@ package com.lumina.connectivity.relay
 
 import com.lumina.connectivity.RelaySession
 import com.lumina.connectivity.discovery.currentPlatformName
+import com.lumina.domain.model.relayRoutingPasswordFor
 import com.lumina.domain.repository.ConfigRepository
 import org.koin.core.annotation.Singleton
 
@@ -28,9 +29,7 @@ class KtorRelayClient(private val configRepository: ConfigRepository, private va
     override suspend fun connect(hostId: String, relayUrl: String): RelaySession {
         val config = configRepository.getConfig()
         val password =
-            config.viewer.relayConnectPassword?.takeIf { it.isNotBlank() }
-                ?: config.connectivity.relayDevicePassword
-                    ?.takeIf { it.isNotBlank() && hostId == config.connectivity.relayDeviceId }
+            config.relayRoutingPasswordFor(hostId, relayUrl)?.takeIf { it.isNotBlank() }
                 ?: error(
                     "Relay device password required for $hostId. " +
                         "Enter the device password before connecting.",

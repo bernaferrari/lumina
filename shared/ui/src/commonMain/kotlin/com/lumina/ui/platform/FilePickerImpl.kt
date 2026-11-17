@@ -8,6 +8,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import io.github.vinceglb.filekit.dialogs.FileKitDialogSettings
+import io.github.vinceglb.filekit.dialogs.FileKitType
 import io.github.vinceglb.filekit.dialogs.compose.rememberFilePickerLauncher
 import kotlinx.coroutines.launch
 
@@ -18,13 +19,17 @@ fun rememberFilePickerLauncher(onFilePicked: (String) -> Unit): () -> Unit =
 
 /** A selected source stays bound to the intent captured before its dialog opened. */
 @Composable
-fun <T : Any> rememberFilePickerLauncher(selection: () -> T?, onFilePicked: (T, String) -> Unit): () -> Unit {
+fun <T : Any> rememberFilePickerLauncher(
+    selection: () -> T?,
+    type: FileKitType = luminaFilePickerType(),
+    onFilePicked: (T, String) -> Unit,
+): () -> Unit {
     val scope = rememberCoroutineScope()
     val select by rememberUpdatedState(selection)
     val deliver by rememberUpdatedState(onFilePicked)
     var pending by remember { mutableStateOf<T?>(null) }
     val picker = rememberFilePickerLauncher(
-        type = luminaFilePickerType(),
+        type = type,
         dialogSettings = FileKitDialogSettings.createDefault(),
     ) { file ->
         // Capture before staging suspends. Another picker may finish while this
@@ -52,20 +57,5 @@ fun <T : Any> rememberFilePickerLauncher(selection: () -> T?, onFilePicked: (T, 
 
 /** Gallery/image picker that feeds the same staged upload pipeline as file transfer. */
 @Composable
-fun rememberImagePickerLauncher(onImagePicked: (String) -> Unit): () -> Unit {
-    val scope = rememberCoroutineScope()
-    val picker =
-        rememberFilePickerLauncher(
-            type = io.github.vinceglb.filekit.dialogs.FileKitType.Image,
-            dialogSettings = FileKitDialogSettings.createDefault(),
-        ) { file ->
-            if (file == null) return@rememberFilePickerLauncher
-            scope.launch {
-                stagePlatformFileForTransfer(file).fold(
-                    onSuccess = onImagePicked,
-                    onFailure = { onImagePicked(FILE_STAGING_FAILED) },
-                )
-            }
-        }
-    return remember(picker) { { picker.launch() } }
-}
+fun <T : Any> rememberImagePickerLauncher(selection: () -> T?, onImagePicked: (T, String) -> Unit): () -> Unit =
+    rememberFilePickerLauncher(selection, FileKitType.Image, onImagePicked)

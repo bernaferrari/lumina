@@ -18,10 +18,11 @@ pub(super) enum Provider {
 }
 
 #[cfg(target_os = "linux")]
-pub(super) fn current_provider() -> Option<Provider> {
+pub(super) fn current_provider(deadline: Option<std::time::Instant>) -> Option<Provider> {
     use std::io::Read;
     use std::os::unix::fs::MetadataExt;
     use std::process::{Command, Stdio};
+    let timeout = notification_wait(deadline)?;
     let child = Command::new("busctl")
         .args([
             "--user",
@@ -40,7 +41,7 @@ pub(super) fn current_provider() -> Option<Provider> {
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
-    let bytes = super::read_bounded_notification_output(child, std::time::Duration::from_secs(2))?;
+    let bytes = super::read_bounded_notification_output(child, timeout)?;
     let value: Value = serde_json::from_slice(&bytes).ok()?;
     if value.get("type")?.as_str()? != "u" {
         return None;
@@ -64,10 +65,24 @@ pub(super) fn current_provider() -> Option<Provider> {
 }
 
 #[cfg(target_os = "linux")]
-pub(super) fn read_quickshell(pid: u32) -> Option<Vec<CompanionNotification>> {
+pub(super) fn notification_wait(
+    deadline: Option<std::time::Instant>,
+) -> Option<std::time::Duration> {
+    let limit = std::time::Duration::from_secs(2);
+    let remaining = deadline.map_or(limit, |end| {
+        end.saturating_duration_since(std::time::Instant::now())
+    });
+    (!remaining.is_zero()).then_some(remaining.min(limit))
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn read_quickshell(
+    pid: u32,
+    deadline: Option<std::time::Instant>,
+) -> Option<Vec<CompanionNotification>> {
     let rows = read_active_directory(&dirs::home_dir()?)?;
     // Do not publish a previous owner's snapshot during a daemon handoff.
-    match current_provider()? {
+    match current_provider(deadline)? {
         Provider::Quickshell(current) if current == pid => Some(rows),
         _ => None,
     }

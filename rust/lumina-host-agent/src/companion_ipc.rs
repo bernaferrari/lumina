@@ -47,10 +47,24 @@ pub(super) fn ipc_json(command: &str) -> Result<Value, String> {
 }
 
 #[cfg(target_os = "linux")]
+pub(super) fn ipc_json_until(command: &str, deadline: Instant) -> Result<Value, String> {
+    let bytes = ipc_command_until(&format!("j/{command}"), deadline)?;
+    serde_json::from_slice(&bytes).map_err(|error| format!("invalid Hyprland JSON: {error}"))
+}
+
+#[cfg(target_os = "linux")]
 pub(super) fn ipc_command(command: &str) -> Result<Vec<u8>, String> {
+    ipc_command_until(command, Instant::now() + IPC_TIMEOUT)
+}
+
+#[cfg(target_os = "linux")]
+fn ipc_command_until(command: &str, deadline: Instant) -> Result<Vec<u8>, String> {
     use std::io::{Read, Write};
     use std::os::unix::net::UnixStream;
-    let deadline = Instant::now() + IPC_TIMEOUT;
+    let deadline = deadline.min(Instant::now() + IPC_TIMEOUT);
+    if Instant::now() >= deadline {
+        return Err("Hyprland IPC deadline exceeded".to_owned());
+    }
     let socket = ipc_socket()?;
     // Hyprland's endpoint is a local Unix socket. Connect is local-kernel
     // bounded; all potentially blocking I/O below uses the one total deadline.

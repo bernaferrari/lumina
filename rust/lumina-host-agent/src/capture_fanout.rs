@@ -28,11 +28,13 @@ struct Latest {
 pub(crate) struct CaptureFanout {
     latest: Mutex<Latest>,
     changed: Condvar,
-    demand: Arc<AtomicUsize>,
+    viewer_requested: Condvar,
+    demand: AtomicUsize,
+    audio_viewers: Arc<AtomicUsize>,
 }
 impl CaptureFanout {
-    pub fn demand(&self) -> Arc<AtomicUsize> {
-        self.demand.clone()
+    pub fn audio_viewers(&self) -> Arc<AtomicUsize> {
+        self.audio_viewers.clone()
     }
     pub fn has_viewers(&self) -> bool {
         self.demand.load(Ordering::Acquire) > 0
@@ -40,6 +42,7 @@ impl CaptureFanout {
     pub fn subscribe(self: &Arc<Self>) -> CaptureSubscription {
         CaptureSubscription {
             fanout: self.clone(),
+            _output_owner: None,
             sequence: self.latest.lock().sequence,
             active: false,
             timing: None,
@@ -69,13 +72,20 @@ impl CaptureFanout {
         latest.captured = None;
         self.changed.notify_all();
     }
-    pub fn clear(&self) {
-        self.latest.lock().captured = None;
+    pub fn wait_for_viewer(&self) {
+        let mut latest = self.latest.lock();
+        latest.captured = None;
+        if !self.has_viewers() {
+            // Bound the wait so a retired secondary producer can exit.
+            self.viewer_requested
+                .wait_for(&mut latest, Duration::from_secs(1));
+        }
     }
 }
 
 pub(crate) struct CaptureSubscription {
     fanout: Arc<CaptureFanout>,
+    _output_owner: Option<Arc<OutputCapture>>,
     sequence: u64,
     active: bool,
     timing: Option<(u64, u64)>,
@@ -83,13 +93,16 @@ pub(crate) struct CaptureSubscription {
 }
 impl CaptureSubscription {
     pub fn capture_frame(&mut self) -> Result<Arc<CapturedFrame>, String> {
-        if !self.active {
-            self.sequence = self.fanout.latest.lock().sequence;
-            self.fanout.demand.fetch_add(1, Ordering::AcqRel);
-            self.active = true;
-        }
         let deadline = Instant::now() + Duration::from_secs(1);
         let mut latest = self.fanout.latest.lock();
+        if !self.active {
+            self.sequence = latest.sequence;
+            self.fanout.audio_viewers.fetch_add(1, Ordering::AcqRel);
+            if self.fanout.demand.fetch_add(1, Ordering::AcqRel) == 0 {
+                self.fanout.viewer_requested.notify_one();
+            }
+            self.active = true;
+        }
         loop {
             if let Some(reason) = &latest.failure {
                 return Err(reason.clone());
@@ -120,6 +133,7 @@ impl CaptureSubscription {
     pub fn pause(&mut self) {
         if self.active {
             self.fanout.demand.fetch_sub(1, Ordering::AcqRel);
+            self.fanout.audio_viewers.fetch_sub(1, Ordering::AcqRel);
             self.active = false;
         }
     }
@@ -193,6 +207,30 @@ mod tests {
         assert!(!fanout.has_viewers());
     }
     #[test]
+    fn secondary_capture_keeps_audio_active_without_requesting_primary_pixels() {
+        let primary = CaptureFanout::default();
+        let secondary = Arc::new(CaptureFanout {
+            audio_viewers: primary.audio_viewers(),
+            ..Default::default()
+        });
+        let mut viewer = secondary.subscribe();
+        let worker = thread::spawn(move || {
+            viewer.capture_frame().unwrap();
+            viewer
+        });
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while !secondary.has_viewers() {
+            assert!(Instant::now() < deadline);
+            thread::yield_now();
+        }
+        assert!(!primary.has_viewers());
+        assert_eq!(primary.audio_viewers().load(Ordering::Acquire), 1);
+        secondary.publish(frame(1), Some(selection(1)), None);
+        worker.join().unwrap().pause();
+        assert_eq!(primary.audio_viewers().load(Ordering::Acquire), 0);
+    }
+
+    #[test]
     fn selection_identity_and_generation_stay_with_the_borrowed_frame() {
         let fanout = Arc::new(CaptureFanout::default());
         let mut viewer = fanout.subscribe();
@@ -238,5 +276,99 @@ mod tests {
         fanout.failed("output unavailable".into());
         assert_eq!(worker.join().unwrap().unwrap_err(), "output unavailable");
         assert!(!fanout.has_viewers());
+    }
+}
+
+/// The primary output keeps the host's existing producer. Secondary outputs
+/// get one shared producer per native identity, only while subscribed.
+pub(crate) struct SecondaryCaptures {
+    outputs: Mutex<std::collections::HashMap<String, std::sync::Weak<OutputCapture>>>,
+    fps: u32,
+    source: crate::cli::Source,
+    cursor: crate::cli::CursorMode,
+    state: crate::sharing_state::SharingState,
+    audio_viewers: Arc<AtomicUsize>,
+}
+
+struct OutputCapture {
+    fanout: Arc<CaptureFanout>,
+}
+
+impl SecondaryCaptures {
+    pub fn new(
+        fps: u32,
+        source: crate::cli::Source,
+        cursor: crate::cli::CursorMode,
+        state: crate::sharing_state::SharingState,
+        audio_viewers: Arc<AtomicUsize>,
+    ) -> Self {
+        Self {
+            outputs: Mutex::default(),
+            fps,
+            source,
+            cursor,
+            state,
+            audio_viewers,
+        }
+    }
+
+    pub fn subscribe(&self, output: &DisplayRequest) -> Option<CaptureSubscription> {
+        let name = output.name.as_ref()?;
+        let mut outputs = self.outputs.lock();
+        outputs.retain(|_, owner| owner.strong_count() > 0);
+        let owner = if let Some(owner) = outputs.get(name).and_then(std::sync::Weak::upgrade) {
+            owner
+        } else {
+            let owner = Arc::new(OutputCapture {
+                fanout: Arc::new(CaptureFanout {
+                    audio_viewers: self.audio_viewers.clone(),
+                    ..Default::default()
+                }),
+            });
+            let lifetime = Arc::downgrade(&owner);
+            let fanout = owner.fanout.clone();
+            let selected = Arc::new(crate::display_selection::DisplaySelection::fixed_output(
+                output,
+            ));
+            let state = self.state.viewer();
+            let (fps, source, cursor) = (self.fps, self.source, self.cursor);
+            std::thread::Builder::new()
+                .name("lumina-output-capture".into())
+                .spawn(move || {
+                    let keep_running = || lifetime.strong_count() != 0;
+                    crate::capture_recovery::supervise_capture(
+                        || {
+                            crate::capture_worker::run_shared_capture_loop(
+                                selected.clone(),
+                                fps,
+                                source,
+                                cursor,
+                                state.clone(),
+                                fanout.clone(),
+                                &keep_running,
+                            )
+                        },
+                        |outcome| {
+                            if !keep_running() {
+                                return false;
+                            }
+                            let status = crate::capture_policy::capture_worker_exit_status(outcome);
+                            fanout.failed(
+                                status
+                                    .reason
+                                    .unwrap_or_else(|| "Output capture stopped".into()),
+                            );
+                            std::thread::sleep(crate::capture_policy::RECOVERY_PROBE_INTERVAL);
+                            keep_running()
+                        },
+                    );
+                })
+                .ok()?;
+            outputs.insert(name.clone(), Arc::downgrade(&owner));
+            owner
+        };
+        let mut subscription = owner.fanout.subscribe();
+        subscription._output_owner = Some(owner);
+        Some(subscription)
     }
 }

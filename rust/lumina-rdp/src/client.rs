@@ -1,6 +1,7 @@
-use std::io::ErrorKind;
-use std::net::{TcpStream, ToSocketAddrs};
-use std::sync::{Arc, Mutex};
+use std::io::{ErrorKind, Read, Write};
+use std::net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use ironrdp::cliprdr::CliprdrClient;
@@ -19,8 +20,8 @@ use ironrdp_blocking::Framed;
 use ironrdp_dvc::DrdynvcClient;
 use ironrdp_svc::{SvcProcessor, SvcProcessorMessages};
 use lumina_core::error::{LuminaError, Result};
-use sspi::network_client::reqwest_network_client::ReqwestNetworkClient;
-use tracing::debug;
+use sspi::generator::NetworkRequest;
+use sspi::network_client::{NetworkClient, NetworkProtocol};
 
 use crate::channels::{
     RdpAudioState, RdpClipboardState, build_cliprdr, build_rdpdr, build_rdpsnd, dib_image_format,
@@ -58,12 +59,14 @@ pub struct RdpClient {
     active_stage: ActiveStage,
     image: DecodedImage,
     frame_pending: bool,
+    pointer_buttons: u8,
     desktop_name: String,
     clipboard: Arc<Mutex<RdpClipboardState>>,
     audio: Arc<Mutex<RdpAudioState>>,
     display_control: Arc<Mutex<RdpDisplayControlState>>,
     displays: Vec<RdpDisplayInfo>,
     selected_display: u32,
+    display_control_ready: bool,
     /// SHA-256 fingerprint of the TLS peer certificate captured during the
     /// handshake so callers can persist it (trust-on-first-use).
     peer_fingerprint: Option<String>,
@@ -78,6 +81,13 @@ const SESSION_READ_PACING: Duration = Duration::from_millis(8);
 
 impl RdpClient {
     pub fn connect(options: &RdpConnectOptions) -> Result<Self> {
+        Self::connect_cancellable(options, &RdpConnectCancellation::default())
+    }
+
+    pub fn connect_cancellable(
+        options: &RdpConnectOptions,
+        cancellation: &RdpConnectCancellation,
+    ) -> Result<Self> {
         let connector_config = build_config(options)?;
         let clipboard = Arc::new(Mutex::new(RdpClipboardState::default()));
         let audio = Arc::new(Mutex::new(RdpAudioState::default()));
@@ -91,8 +101,17 @@ impl RdpClient {
             audio.clone(),
             display_control.clone(),
             options.pinned_fingerprint.as_deref(),
+            cancellation,
         )
-        .map_err(|error| LuminaError::Other(error.to_string()))?;
+        .map_err(
+            |error| match error.downcast_ref::<tls::CertificateTrustError>() {
+                Some(trust) => LuminaError::Config(trust.to_string()),
+                None if error.chain().any(rdp_credentials_rejected) => {
+                    LuminaError::Auth("RDP credentials were rejected".into())
+                }
+                None => LuminaError::Other(error.to_string()),
+            },
+        )?;
 
         let image = DecodedImage::new(
             PixelFormat::RgbA32,
@@ -116,12 +135,14 @@ impl RdpClient {
             active_stage,
             image,
             frame_pending: false,
+            pointer_buttons: 0,
             desktop_name,
             clipboard,
             audio,
             display_control,
             displays: Vec::new(),
             selected_display: 0,
+            display_control_ready: false,
             peer_fingerprint: Some(peer_fingerprint),
         };
         client.use_poll_paced_reads()?;
@@ -136,23 +157,12 @@ impl RdpClient {
     }
 
     pub fn query_displays(&mut self) -> Result<()> {
-        for _ in 0..64 {
-            if self
-                .display_control
-                .lock()
-                .map_err(|_| LuminaError::Other("display control lock poisoned".into()))?
-                .ready
-            {
-                break;
-            }
-            self.drain_updates()?;
-        }
-
         let control_state = self
             .display_control
             .lock()
             .map_err(|_| LuminaError::Other("display control lock poisoned".into()))?
             .clone();
+        self.display_control_ready = control_state.ready;
         let width = self.image.width() as u32;
         let height = self.image.height() as u32;
         self.displays = populate_displays(&control_state, width, height, &self.desktop_name)
@@ -201,6 +211,11 @@ impl RdpClient {
     pub fn poll_updates(&mut self) -> Result<bool> {
         if !self.frame_pending {
             self.drain_updates()?;
+            if !self.display_control_ready
+                && self.display_control.lock().is_ok_and(|state| state.ready)
+            {
+                self.query_displays()?;
+            }
         }
         Ok(std::mem::take(&mut self.frame_pending))
     }
@@ -280,12 +295,16 @@ impl RdpClient {
                 .clipboard
                 .lock()
                 .map_err(|_| LuminaError::Other("clipboard lock poisoned".into()))?;
-            if !std::mem::take(&mut clipboard.remote_formats_changed) {
+            if clipboard.pending_paste_format.is_some()
+                || !std::mem::take(&mut clipboard.remote_formats_changed)
+            {
                 return Ok(());
             }
-            clipboard
+            let format = clipboard
                 .remote_image_format
-                .or(clipboard.remote_text_format)
+                .or(clipboard.remote_text_format);
+            clipboard.pending_paste_format = format;
+            format
         };
         let Some(format) = format else {
             return Ok(());
@@ -453,32 +472,46 @@ impl RdpClient {
     }
 
     pub fn send_pointer_event(&mut self, x: u16, y: u16, button_mask: u8) -> Result<()> {
-        let mut flags = PointerFlags::MOVE;
-        if button_mask & 1 != 0 {
-            flags |= PointerFlags::DOWN | PointerFlags::LEFT_BUTTON;
+        let buttons = button_mask & 7;
+        let (events, count) = pointer_events(x, y, self.pointer_buttons, buttons);
+        self.send_fast_path(&events[..count])?;
+        self.pointer_buttons = buttons;
+        Ok(())
+    }
+
+    pub fn send_text(&mut self, text: &str) -> Result<()> {
+        let mut events = Vec::with_capacity(128);
+        for unit in text.encode_utf16() {
+            events.push(FastPathInputEvent::UnicodeKeyboardEvent(
+                KeyboardFlags::empty(),
+                unit,
+            ));
+            events.push(FastPathInputEvent::UnicodeKeyboardEvent(
+                KeyboardFlags::RELEASE,
+                unit,
+            ));
+            if events.len() == 128 {
+                self.send_fast_path(&events)?;
+                events.clear();
+            }
         }
-        if button_mask & 2 != 0 {
-            flags |= PointerFlags::DOWN | PointerFlags::RIGHT_BUTTON;
+        if !events.is_empty() {
+            self.send_fast_path(&events)?;
         }
-        if button_mask & 4 != 0 {
-            flags |= PointerFlags::DOWN | PointerFlags::MIDDLE_BUTTON_OR_WHEEL;
-        }
-        let event = FastPathInputEvent::MouseEvent(MousePdu {
-            flags,
-            number_of_wheel_rotation_units: 0,
-            x_position: x,
-            y_position: y,
-        });
-        self.send_fast_path(&[event])
+        Ok(())
     }
 
     pub fn send_key_event(&mut self, key_code: u32, pressed: bool) -> Result<()> {
-        let scancode = checked_scancode(key_code)?;
-        let flags = if pressed {
-            KeyboardFlags::empty()
-        } else {
-            KeyboardFlags::RELEASE
+        let mut flags = match key_code >> 8 {
+            0 => KeyboardFlags::empty(),
+            0xe0 => KeyboardFlags::EXTENDED,
+            0xe1 => KeyboardFlags::EXTENDED1,
+            _ => return Err(LuminaError::Config("invalid RDP scan code".into())),
         };
+        let scancode = checked_scancode(key_code & 0xff)?;
+        if !pressed {
+            flags |= KeyboardFlags::RELEASE;
+        }
         let event = FastPathInputEvent::KeyboardEvent(flags, scancode);
         self.send_fast_path(&[event])
     }
@@ -557,6 +590,35 @@ fn wheel_units(delta: i32) -> i16 {
     units.clamp(-127, 127) as i16
 }
 
+fn pointer_events(x: u16, y: u16, previous: u8, current: u8) -> ([FastPathInputEvent; 4], usize) {
+    let pointer = |flags| {
+        FastPathInputEvent::MouseEvent(MousePdu {
+            flags,
+            number_of_wheel_rotation_units: 0,
+            x_position: x,
+            y_position: y,
+        })
+    };
+    let mut events = std::array::from_fn(|_| pointer(PointerFlags::MOVE));
+    let mut count = 1;
+    for (bit, button) in [
+        (1, PointerFlags::LEFT_BUTTON),
+        (2, PointerFlags::RIGHT_BUTTON),
+        (4, PointerFlags::MIDDLE_BUTTON_OR_WHEEL),
+    ] {
+        if (previous ^ current) & bit != 0 {
+            let flags = if current & bit != 0 {
+                button | PointerFlags::DOWN
+            } else {
+                button
+            };
+            events[count] = pointer(flags);
+            count += 1;
+        }
+    }
+    (events, count)
+}
+
 /// RDP fast-path keyboard events carry an 8-bit scancode; wider codes are
 /// rejected instead of being silently truncated.
 fn checked_scancode(key_code: u32) -> Result<u8> {
@@ -568,6 +630,116 @@ fn checked_scancode(key_code: u32) -> Result<u8> {
     Ok(key_code as u8)
 }
 
+fn rdp_credentials_rejected(error: &(dyn std::error::Error + 'static)) -> bool {
+    if let Some(error) = error.downcast_ref::<connector::ConnectorError>() {
+        match error.kind() {
+            connector::ConnectorErrorKind::AccessDenied => return true,
+            connector::ConnectorErrorKind::Credssp(error) => {
+                return error.error_type == sspi::ErrorKind::LogonDenied;
+            }
+            _ => {}
+        }
+    }
+    error
+        .downcast_ref::<sspi::Error>()
+        .is_some_and(|error| error.error_type == sspi::ErrorKind::LogonDenied)
+}
+
+/// Cancellation belongs to one connection attempt. Live sessions do not retain it.
+#[derive(Default)]
+pub struct RdpConnectCancellation {
+    state: Mutex<ConnectState>,
+    changed: std::sync::Condvar,
+}
+
+#[derive(Default)]
+struct ConnectState {
+    cancelled: bool,
+    sockets: Vec<TcpStream>,
+}
+
+impl RdpConnectCancellation {
+    pub fn cancel(&self) {
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        state.cancelled = true;
+        for socket in state.sockets.drain(..) {
+            let _ = socket.shutdown(Shutdown::Both);
+        }
+        self.changed.notify_all();
+    }
+
+    pub fn check(&self) -> std::io::Result<()> {
+        if self
+            .state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .cancelled
+        {
+            Err(std::io::Error::new(
+                ErrorKind::Interrupted,
+                "RDP connection was cancelled",
+            ))
+        } else {
+            Ok(())
+        }
+    }
+
+    fn track(&self, socket: &TcpStream) -> std::io::Result<TrackedSocket<'_>> {
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        if state.cancelled {
+            return Err(std::io::Error::new(
+                ErrorKind::Interrupted,
+                "RDP connection was cancelled",
+            ));
+        }
+        let index = state.sockets.len();
+        state.sockets.push(socket.try_clone()?);
+        Ok(TrackedSocket {
+            cancellation: self,
+            index,
+        })
+    }
+
+    fn check_until(&self, deadline: Instant) -> std::io::Result<Duration> {
+        self.check()?;
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            Err(std::io::Error::new(
+                ErrorKind::TimedOut,
+                "RDP connection deadline expired",
+            ))
+        } else {
+            Ok(remaining)
+        }
+    }
+
+    fn wait(&self, duration: Duration) {
+        let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        drop(
+            self.changed
+                .wait_timeout_while(state, duration, |state| !state.cancelled),
+        );
+    }
+}
+
+struct TrackedSocket<'a> {
+    cancellation: &'a RdpConnectCancellation,
+    index: usize,
+}
+
+impl Drop for TrackedSocket<'_> {
+    fn drop(&mut self) {
+        let mut state = self
+            .cancellation
+            .state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        // The handshake is synchronous. Any nested authentication socket
+        // leaves before its outer RDP socket.
+        state.sockets.truncate(self.index);
+    }
+}
+
 fn connect_session(
     config: connector::Config,
     server_name: String,
@@ -576,15 +748,30 @@ fn connect_session(
     audio: Arc<Mutex<RdpAudioState>>,
     display_control: Arc<Mutex<RdpDisplayControlState>>,
     pinned_fingerprint: Option<&str>,
+    cancellation: &RdpConnectCancellation,
 ) -> anyhow::Result<(ConnectionResult, UpgradedFramed, String)> {
-    let server_addr = lookup_addr(&server_name, port)?;
-    debug!(%server_addr, "RDP target resolved");
-
-    let tcp_stream = TcpStream::connect(server_addr)?;
-    // Connect-phase reads must tolerate WAN round-trips; the session switches
-    // to short poll-paced reads once the connection is active.
-    tcp_stream.set_read_timeout(Some(Duration::from_secs(30)))?;
-    tcp_stream.set_write_timeout(Some(Duration::from_secs(10)))?;
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let tcp_stream = connect_tcp(&server_name, port, deadline, cancellation)?;
+    let _tracked = cancellation.track(&tcp_stream)?;
+    // The deadline covers all the socket-backed negotiation phases, even
+    // when a server sends periodic data and socket inactivity never expires.
+    let shutdown = tcp_stream.try_clone()?;
+    let (handshake_done, receiver) = mpsc::channel::<()>();
+    std::thread::Builder::new()
+        .name("rdp-handshake-deadline".into())
+        .spawn(move || {
+            if matches!(
+                receiver.recv_timeout(deadline.saturating_duration_since(Instant::now())),
+                Err(mpsc::RecvTimeoutError::Timeout)
+            ) {
+                let _ = shutdown.shutdown(Shutdown::Both);
+            }
+        })?;
+    let timeout = deadline
+        .saturating_duration_since(Instant::now())
+        .max(Duration::from_millis(1));
+    tcp_stream.set_read_timeout(Some(timeout))?;
+    tcp_stream.set_write_timeout(Some(timeout))?;
     let client_addr = tcp_stream.local_addr()?;
 
     let mut framed = Framed::new(tcp_stream);
@@ -602,7 +789,10 @@ fn connect_session(
         tls::upgrade_with_fingerprint(initial_stream, server_name.clone(), pinned_fingerprint)?;
     let upgraded = ironrdp_blocking::mark_as_upgraded(should_upgrade, &mut connector);
     let mut upgraded_framed = Framed::new(upgraded_stream);
-    let mut network_client = ReqwestNetworkClient;
+    let mut network_client = CredSspNetwork {
+        deadline,
+        cancellation,
+    };
     let connection_result = ironrdp_blocking::connect_finalize(
         upgraded,
         connector,
@@ -612,19 +802,386 @@ fn connect_session(
         server_public_key,
         None,
     )?;
+    drop(handshake_done);
+    cancellation.check_until(deadline)?;
     Ok((connection_result, upgraded_framed, peer_fingerprint))
 }
 
-fn lookup_addr(hostname: &str, port: u16) -> anyhow::Result<std::net::SocketAddr> {
-    (hostname, port)
-        .to_socket_addrs()?
-        .next()
-        .ok_or_else(|| anyhow::anyhow!("socket address not found"))
+// CredSSP can suspend on an external KDC while the RDP socket is idle.
+struct CredSspNetwork<'a> {
+    deadline: Instant,
+    cancellation: &'a RdpConnectCancellation,
+}
+
+impl CredSspNetwork<'_> {
+    const MAX_REPLY: usize = 4 * 1024 * 1024;
+
+    fn remaining(&self) -> std::io::Result<Duration> {
+        self.cancellation.check_until(self.deadline)
+    }
+
+    fn read_tcp(&self, stream: &mut TcpStream, mut buf: &mut [u8]) -> std::io::Result<()> {
+        while !buf.is_empty() {
+            stream.set_read_timeout(Some(self.remaining()?))?;
+            let read = stream.read(buf)?;
+            if read == 0 {
+                return Err(std::io::Error::new(
+                    ErrorKind::UnexpectedEof,
+                    "KDC closed the connection",
+                ));
+            }
+            buf = &mut buf[read..];
+        }
+        Ok(())
+    }
+
+    fn send(&self, request: &NetworkRequest) -> anyhow::Result<Vec<u8>> {
+        match request.protocol {
+            NetworkProtocol::Tcp => {
+                let host = request
+                    .url
+                    .host_str()
+                    .ok_or_else(|| anyhow::anyhow!("KDC host missing"))?;
+                let mut stream = connect_tcp(
+                    host.trim_matches(['[', ']']),
+                    request.url.port().unwrap_or(88),
+                    self.deadline,
+                    self.cancellation,
+                )?;
+                let _tracked = self.cancellation.track(&stream)?;
+                let mut data = request.data.as_slice();
+                while !data.is_empty() {
+                    stream.set_write_timeout(Some(self.remaining()?))?;
+                    let written = stream.write(data)?;
+                    anyhow::ensure!(written != 0, "KDC socket closed during write");
+                    data = &data[written..];
+                }
+                let mut prefix = [0; 4];
+                self.read_tcp(&mut stream, &mut prefix)?;
+                let length = u32::from_be_bytes(prefix) as usize;
+                anyhow::ensure!(length <= Self::MAX_REPLY, "KDC response too large");
+                let mut reply = vec![0; length + prefix.len()];
+                reply[..prefix.len()].copy_from_slice(&prefix);
+                self.read_tcp(&mut stream, &mut reply[prefix.len()..])?;
+                Ok(reply)
+            }
+            NetworkProtocol::Udp => {
+                let host = request
+                    .url
+                    .host_str()
+                    .ok_or_else(|| anyhow::anyhow!("KDC host missing"))?;
+                let address = resolve_tcp(
+                    host.trim_matches(['[', ']']),
+                    request.url.port().unwrap_or(88),
+                    self.deadline,
+                    self.cancellation,
+                )?
+                .into_iter()
+                .next()
+                .ok_or_else(|| anyhow::anyhow!("KDC address missing"))?;
+                let socket = UdpSocket::bind(if address.is_ipv6() {
+                    "[::]:0"
+                } else {
+                    "0.0.0.0:0"
+                })?;
+                socket.connect(address)?;
+                socket.set_write_timeout(Some(self.remaining()?))?;
+                socket.send(&request.data)?;
+                let mut payload = vec![0; 65_535 + 4];
+                let n = loop {
+                    socket
+                        .set_read_timeout(Some(self.remaining()?.min(Duration::from_millis(40))))?;
+                    match socket.recv(&mut payload[4..]) {
+                        Ok(n) => break n,
+                        Err(error)
+                            if matches!(
+                                error.kind(),
+                                ErrorKind::TimedOut | ErrorKind::WouldBlock
+                            ) => {}
+                        Err(error) => return Err(error.into()),
+                    }
+                };
+                payload[..4].copy_from_slice(&(n as u32).to_be_bytes());
+                payload.truncate(n + 4);
+                Ok(payload)
+            }
+            NetworkProtocol::Http | NetworkProtocol::Https => {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()?;
+                let result = runtime.block_on(async {
+                    tokio::select! {
+                        result = async {
+                            let client = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build()?;
+                            let mut response = client.post(request.url.clone()).timeout(self.remaining()?)
+                                .body(request.data.clone()).send().await?.error_for_status()?;
+                            let mut bytes = Vec::new();
+                            while let Some(chunk) = response.chunk().await? {
+                                anyhow::ensure!(bytes.len() + chunk.len() <= Self::MAX_REPLY, "KDC proxy response too large");
+                                bytes.extend_from_slice(&chunk);
+                            }
+                            Ok(bytes)
+                        } => result,
+                        error = async {
+                            loop {
+                                if let Err(error) = self.remaining() { break error }
+                                tokio::time::sleep(Duration::from_millis(20)).await;
+                            }
+                        } => Err(error.into()),
+                    }
+                });
+                runtime.shutdown_background();
+                result
+            }
+        }
+    }
+}
+
+impl NetworkClient for CredSspNetwork<'_> {
+    fn send(&self, request: &NetworkRequest) -> sspi::Result<Vec<u8>> {
+        self.send(request).map_err(|error| {
+            sspi::Error::new(
+                sspi::ErrorKind::NoAuthenticatingAuthority,
+                error.to_string(),
+            )
+        })
+    }
+}
+
+fn resolve_tcp(
+    hostname: &str,
+    port: u16,
+    deadline: Instant,
+    cancellation: &RdpConnectCancellation,
+) -> anyhow::Result<Vec<SocketAddr>> {
+    cancellation.check_until(deadline)?;
+    if let Ok(ip) = hostname.parse() {
+        return Ok(vec![SocketAddr::new(ip, port)]);
+    }
+    // System name resolution cannot be interrupted. Bound the number of
+    // outstanding lookups, including those whose caller already timed out.
+    static LOOKUPS: AtomicUsize = AtomicUsize::new(0);
+    LOOKUPS
+        .try_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+            (count < 4).then_some(count + 1)
+        })
+        .map_err(|_| anyhow::anyhow!("RDP name resolver is busy"))?;
+    struct Lookup;
+    impl Drop for Lookup {
+        fn drop(&mut self) {
+            LOOKUPS.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
+    let slot = Lookup;
+    let hostname = hostname.to_owned();
+    let (tx, rx) = mpsc::sync_channel(1);
+    std::thread::Builder::new()
+        .name("rdp-name-resolution".into())
+        .spawn(move || {
+            let _slot = slot;
+            let resolved = (hostname.as_str(), port)
+                .to_socket_addrs()
+                .map(|addresses| addresses.collect());
+            let _ = tx.send(resolved);
+        })?;
+    loop {
+        match rx.recv_timeout(
+            cancellation
+                .check_until(deadline)?
+                .min(Duration::from_millis(20)),
+        ) {
+            Ok(addresses) => return Ok(addresses?),
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+}
+
+fn connect_tcp(
+    hostname: &str,
+    port: u16,
+    deadline: Instant,
+    cancellation: &RdpConnectCancellation,
+) -> anyhow::Result<TcpStream> {
+    let mut last = None;
+    for address in resolve_tcp(hostname, port, deadline, cancellation)? {
+        cancellation.check_until(deadline)?;
+        let address_deadline = deadline.min(Instant::now() + Duration::from_secs(3));
+        match dial(address, address_deadline, cancellation) {
+            Ok(stream) => return Ok(stream),
+            Err(error) => last = Some(error),
+        }
+    }
+    cancellation.check()?;
+    Err(last.map_or_else(|| anyhow::anyhow!("RDP address unavailable"), Into::into))
+}
+
+fn dial(
+    address: SocketAddr,
+    deadline: Instant,
+    cancellation: &RdpConnectCancellation,
+) -> std::io::Result<TcpStream> {
+    use socket2::{Domain, Protocol, Socket, Type};
+    let socket = Socket::new(
+        Domain::for_address(address),
+        Type::STREAM,
+        Some(Protocol::TCP),
+    )?;
+    socket.set_nonblocking(true)?;
+    if let Err(error) = socket.connect(&address.into()) {
+        #[cfg(unix)]
+        let in_progress = error.raw_os_error() == Some(libc::EINPROGRESS);
+        #[cfg(not(unix))]
+        let in_progress = false;
+        if !in_progress && error.kind() != ErrorKind::WouldBlock {
+            return Err(error);
+        }
+    }
+    let stream: TcpStream = socket.into();
+    loop {
+        let remaining = cancellation.check_until(deadline)?;
+        if let Some(error) = stream.take_error()? {
+            return Err(error);
+        }
+        if stream.peer_addr().is_ok() {
+            stream.set_nonblocking(false)?;
+            return Ok(stream);
+        }
+        cancellation.wait(remaining.min(Duration::from_millis(15)));
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cancellation_closes_a_stalled_rdp_handshake_socket() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let cancellation = Arc::new(RdpConnectCancellation::default());
+        let owner = cancellation.clone();
+        let (finished, result) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let connected = RdpClient::connect_cancellable(
+                &RdpConnectOptions {
+                    host: "127.0.0.1".into(),
+                    port,
+                    username: "fixture".into(),
+                    password: String::new(),
+                    domain: None,
+                    width: 800,
+                    height: 600,
+                    pinned_fingerprint: None,
+                },
+                &owner,
+            );
+            finished.send(connected.is_err()).unwrap();
+        });
+        let (mut socket, _) = listener.accept().unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let mut negotiation = [0; 4];
+        socket.read_exact(&mut negotiation).unwrap();
+        cancellation.cancel();
+        assert!(result.recv_timeout(Duration::from_secs(1)).unwrap());
+        let mut rest = Vec::new();
+        socket.read_to_end(&mut rest).unwrap();
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn cancellation_interrupts_a_stalled_credssp_http_proxy() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap())
+            .parse()
+            .unwrap();
+        let cancellation = Arc::new(RdpConnectCancellation::default());
+        let owner = cancellation.clone();
+        let (finished, result) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let client = CredSspNetwork {
+                deadline: Instant::now() + Duration::from_secs(15),
+                cancellation: &owner,
+            };
+            let result = client.send(&NetworkRequest {
+                protocol: NetworkProtocol::Http,
+                url,
+                data: vec![1],
+            });
+            finished.send(result.is_err()).unwrap();
+        });
+        let (mut socket, _) = listener.accept().unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let mut request = [0; 4];
+        socket.read_exact(&mut request).unwrap();
+        cancellation.cancel();
+        assert!(result.recv_timeout(Duration::from_secs(1)).unwrap());
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn credssp_tcp_read_uses_the_connection_deadline() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let (release, wait) = mpsc::channel::<()>();
+        let peer = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            // A partial header must not restart the full authentication budget.
+            stream.write_all(&[0, 0]).unwrap();
+            let _ = wait.recv_timeout(Duration::from_secs(2));
+        });
+        let started = Instant::now();
+        let client = CredSspNetwork {
+            deadline: started + Duration::from_millis(120),
+            cancellation: &RdpConnectCancellation::default(),
+        };
+        let error = client
+            .send(&NetworkRequest {
+                protocol: NetworkProtocol::Tcp,
+                url: format!("tcp://{address}").parse().unwrap(),
+                data: Vec::new(),
+            })
+            .unwrap_err();
+        let _ = release.send(());
+        peer.join().unwrap();
+        let error = error.downcast::<std::io::Error>().unwrap();
+        assert!(matches!(
+            error.kind(),
+            ErrorKind::TimedOut | ErrorKind::WouldBlock
+        ));
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn pointer_releases_only_the_button_that_changed() {
+        let flags = |previous, current| {
+            let (events, count) = pointer_events(17, 33, previous, current);
+            events
+                .into_iter()
+                .take(count)
+                .map(|event| match event {
+                    FastPathInputEvent::MouseEvent(mouse) => {
+                        assert_eq!((mouse.x_position, mouse.y_position), (17, 33));
+                        mouse.flags
+                    }
+                    _ => panic!("expected pointer event"),
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            flags(0, 1),
+            [
+                PointerFlags::MOVE,
+                PointerFlags::LEFT_BUTTON | PointerFlags::DOWN
+            ]
+        );
+        assert_eq!(flags(3, 2), [PointerFlags::MOVE, PointerFlags::LEFT_BUTTON]);
+        assert_eq!(flags(2, 2), [PointerFlags::MOVE]);
+    }
 
     #[test]
     fn key_codes_beyond_scancode_range_are_rejected() {

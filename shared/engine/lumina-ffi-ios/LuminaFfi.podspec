@@ -12,7 +12,7 @@ Pod::Spec.new do |s|
   s.source_files     = 'Sources/*.{swift,h}'
   s.exclude_files    = 'Sources/lumina_ffiFFI.modulemap'
   s.public_header_files = 'Sources/lumina_ffiFFI.h'
-  s.frameworks       = 'Accelerate', 'AVFoundation', 'CoreMedia', 'CoreVideo', 'Foundation', 'ReplayKit', 'VideoToolbox'
+  s.frameworks       = 'Accelerate', 'AVFoundation', 'CoreImage', 'CoreMedia', 'CoreVideo', 'Foundation', 'Metal', 'QuartzCore', 'ReplayKit', 'VideoToolbox'
   s.libraries        = 'c++', 'z'
   s.pod_target_xcconfig = {
     'DEFINES_MODULE' => 'YES',

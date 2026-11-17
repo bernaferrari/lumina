@@ -1,6 +1,6 @@
 use std::io::Write;
 use std::net::TcpStream;
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use anyhow::Context as _;
 use ring::digest::{SHA256, digest};
@@ -14,23 +14,22 @@ use x509_cert::der::Decode as _;
 
 pub type TlsStream = StreamOwned<ClientConnection, TcpStream>;
 
-/// Upgrade a plain RDP TCP stream to TLS using trust-on-first-use certificate
-/// fingerprint pinning.
-///
-/// * `pinned = None`  — first connection: the server certificate is accepted and
-///   its SHA-256 fingerprint is returned so the caller can persist it.
-/// * `pinned = Some`  — subsequent connection: the end-entity certificate's
-///   SHA-256 fingerprint MUST match `pinned` exactly; otherwise the handshake
-///   fails with a distinct fingerprint-mismatch error so the UI can prompt.
-///
-/// TLS handshake signatures are verified against the process crypto provider, so
-/// a forged `CertificateVerify` is rejected instead of accepted unconditionally.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub(crate) struct CertificateTrustError(String);
+
+/// Verify a configured pin or the platform trust chain and hostname before CredSSP.
 pub fn upgrade_with_fingerprint(
     stream: TcpStream,
     server_name: String,
     pinned: Option<&str>,
 ) -> anyhow::Result<(TlsStream, Vec<u8>, String)> {
-    let verifier = Arc::new(TofuCertVerifier::new(pinned.map(str::to_string)));
+    let rejection = Arc::new(Mutex::new(None));
+    let verifier = Arc::new(RdpCertVerifier {
+        pinned: pinned.map(str::to_string),
+        platform: pinned.is_none().then(default_verifier).flatten(),
+        rejection: rejection.clone(),
+    });
     let mut config = ClientConfig::builder()
         .dangerous()
         .with_custom_certificate_verifier(verifier)
@@ -41,7 +40,12 @@ pub fn upgrade_with_fingerprint(
         ServerName::try_from(server_name).map_err(|error| anyhow::anyhow!(error.to_string()))?;
     let client = ClientConnection::new(config, name)?;
     let mut tls_stream = StreamOwned::new(client, stream);
-    tls_stream.flush()?;
+    if let Err(error) = tls_stream.flush() {
+        if let Some(message) = rejection.lock().unwrap().take() {
+            return Err(CertificateTrustError(message).into());
+        }
+        return Err(error.into());
+    }
     let cert = tls_stream
         .conn
         .peer_certificates()
@@ -73,44 +77,35 @@ pub fn cert_fingerprint_hex(cert_der: &[u8]) -> String {
         .collect()
 }
 
-/// A trust-on-first-use fingerprint mismatch surfaced to the caller/UI.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TofuMismatch {
-    /// Fingerprint the caller expected (previously recorded) for this host.
-    pub expected: String,
-    /// Fingerprint the server actually presented.
-    pub actual: String,
-}
-
-/// Pure trust-on-first-use verification decision.
-///
-/// * `pinned = None`  — first connection: accept, returning the computed
-///   fingerprint so the caller can record it.
-/// * `pinned = Some`  — require the computed fingerprint to equal `pinned`
-///   exactly; otherwise return a [`TofuMismatch`].
-pub fn tofu_verify(cert_der: &[u8], pinned: Option<&str>) -> Result<String, TofuMismatch> {
-    let actual = cert_fingerprint_hex(cert_der);
-    match pinned {
-        None => Ok(actual),
-        Some(expected) if expected == actual => Ok(actual),
-        Some(expected) => Err(TofuMismatch {
-            expected: expected.to_string(),
-            actual,
-        }),
-    }
-}
-
-/// rustls certificate verifier implementing TOFU fingerprint pinning plus real
-/// handshake-signature verification (never an unconditional `Ok`).
-#[derive(Debug, Clone)]
-struct TofuCertVerifier {
+#[derive(Debug)]
+struct RdpCertVerifier {
     pinned: Option<String>,
+    platform: Option<Arc<dyn ServerCertVerifier>>,
+    rejection: Arc<Mutex<Option<String>>>,
 }
 
-impl TofuCertVerifier {
-    fn new(pinned: Option<String>) -> Self {
-        Self { pinned }
-    }
+#[cfg(not(target_os = "android"))]
+fn default_verifier() -> Option<Arc<dyn ServerCertVerifier>> {
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    rustls_platform_verifier::Verifier::new(provider)
+        .ok()
+        .map(|verifier| Arc::new(verifier) as Arc<dyn ServerCertVerifier>)
+}
+
+#[cfg(target_os = "android")]
+fn default_verifier() -> Option<Arc<dyn ServerCertVerifier>> {
+    use rustls::client::WebPkiServerVerifier;
+    // The Rust bridge has no Java trust-manager context. Validate against the
+    // public roots here, while separately supporting explicit private pins.
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add_parsable_certificates(webpki_root_certs::TLS_SERVER_ROOT_CERTS.iter().cloned());
+    WebPkiServerVerifier::builder_with_provider(
+        Arc::new(roots),
+        Arc::new(rustls::crypto::ring::default_provider()),
+    )
+    .build()
+    .ok()
+    .map(|verifier| verifier as Arc<dyn ServerCertVerifier>)
 }
 
 /// Signature-verification algorithms from the `ring` crypto provider (enabled on
@@ -118,22 +113,41 @@ impl TofuCertVerifier {
 static SIGNATURE_ALGS: LazyLock<WebPkiSupportedAlgorithms> =
     LazyLock::new(|| rustls::crypto::ring::default_provider().signature_verification_algorithms);
 
-impl ServerCertVerifier for TofuCertVerifier {
+impl ServerCertVerifier for RdpCertVerifier {
     fn verify_server_cert(
         &self,
         end_entity: &CertificateDer<'_>,
-        _intermediates: &[CertificateDer<'_>],
-        _server_name: &ServerName<'_>,
-        _ocsp_response: &[u8],
-        _now: UnixTime,
+        intermediates: &[CertificateDer<'_>],
+        server_name: &ServerName<'_>,
+        ocsp_response: &[u8],
+        now: UnixTime,
     ) -> Result<ServerCertVerified, Error> {
-        match tofu_verify(end_entity.as_ref(), self.pinned.as_deref()) {
-            Ok(_) => Ok(ServerCertVerified::assertion()),
-            Err(mismatch) => Err(Error::General(format!(
-                "RDP host certificate fingerprint mismatch (expected {}, got {})",
-                mismatch.expected, mismatch.actual
-            ))),
-        }
+        let actual = cert_fingerprint_hex(end_entity.as_ref());
+        let message = if let Some(expected) = &self.pinned {
+            if expected.eq_ignore_ascii_case(&actual) {
+                return Ok(ServerCertVerified::assertion());
+            }
+            format!(
+                "RDP server certificate changed. Verify SHA-256 fingerprint {actual} with the administrator before updating this computer."
+            )
+        } else {
+            if let Some(platform) = &self.platform
+                && let Ok(verified) = platform.verify_server_cert(
+                    end_entity,
+                    intermediates,
+                    server_name,
+                    ocsp_response,
+                    now,
+                )
+            {
+                return Ok(verified);
+            }
+            format!(
+                "RDP server identity could not be verified. Verify and save SHA-256 fingerprint {actual} in the computer settings."
+            )
+        };
+        *self.rejection.lock().unwrap() = Some(message.clone());
+        Err(Error::General(message))
     }
 
     fn verify_tls12_signature(
@@ -174,38 +188,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tofu_first_use_accepts_and_records_fingerprint() {
-        let cert = b"fake-rdp-server-cert-der";
-        let fingerprint = tofu_verify(cert, None).expect("first use accepts the cert");
-        assert_eq!(fingerprint, cert_fingerprint_hex(cert));
-    }
-
-    #[test]
-    fn tofu_matching_fingerprint_accepts() {
-        let cert = b"fake-rdp-server-cert-der";
-        let fingerprint = cert_fingerprint_hex(cert);
-        let accepted = tofu_verify(cert, Some(&fingerprint));
-        assert_eq!(accepted.unwrap(), fingerprint);
-    }
-
-    #[test]
-    fn tofu_mismatching_fingerprint_rejects() {
-        let cert = b"fake-rdp-server-cert-der";
-        let mismatch = tofu_verify(cert, Some("deadbeef")).unwrap_err();
-        assert_eq!(mismatch.expected, "deadbeef");
-        assert_ne!(mismatch.actual, "deadbeef");
-        assert_eq!(mismatch.actual, cert_fingerprint_hex(cert));
-    }
-
-    #[test]
-    fn cert_fingerprint_is_stable_and_lowercase_hex() {
-        let a = cert_fingerprint_hex(b"abc");
-        let b = cert_fingerprint_hex(b"abc");
-        assert_eq!(a, b);
-        assert_eq!(a.len(), 64);
-        assert!(
-            a.chars()
-                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
-        );
+    fn rdp_rejects_untrusted_certificate_before_credentials() {
+        let certificate = CertificateDer::from(b"fixture certificate".as_slice());
+        let observed = cert_fingerprint_hex(certificate.as_ref());
+        let name = ServerName::try_from("rdp.example.test").unwrap();
+        let verify = |pinned: Option<String>| {
+            let rejection = Arc::new(Mutex::new(None));
+            let verifier = RdpCertVerifier {
+                pinned,
+                platform: None,
+                rejection: rejection.clone(),
+            };
+            let result =
+                verifier.verify_server_cert(&certificate, &[], &name, &[], UnixTime::now());
+            let reason = rejection.lock().unwrap().take();
+            (result.is_ok(), reason)
+        };
+        let (accepted, reason) = verify(None);
+        assert!(!accepted);
+        assert!(reason.unwrap().contains(&observed));
+        assert!(!verify(Some("00".repeat(32))).0);
+        assert!(verify(Some(observed.to_uppercase())).0);
     }
 }

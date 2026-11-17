@@ -697,8 +697,16 @@ impl ControlReceiver<'_> {
                     self.file_tasks.response(self.transport, response);
                 }
             }
-            MSG_DIR_LIST => self.complete_directory_listing(message.parse_dir_list()),
-            lumina_core::control::MSG_DIR_LIST_PART => self.accept_directory_part(&message.payload),
+            MSG_DIR_LIST => self.complete_directory_listing(None, message.parse_dir_list()),
+            lumina_core::control::MSG_DIR_LIST_PART => {
+                self.accept_directory_part(None, &message.payload)
+            }
+            lumina_core::control::MSG_DIR_LIST_REQUEST_PART => {
+                if let Some((header, payload)) = message.payload.split_at_checked(8) {
+                    let id = u64::from_le_bytes(header.try_into().unwrap());
+                    self.accept_directory_part(Some(id), payload);
+                }
+            }
             _ => {}
         }
         ControlFlow::Continue(())
@@ -781,41 +789,50 @@ impl ControlReceiver<'_> {
         ControlFlow::Continue(())
     }
 
-    fn accept_directory_part(&self, payload: &[u8]) {
+    fn accept_directory_part(&self, id: Option<u64>, payload: &[u8]) {
         let result = {
             let mut registry = WEBRTC.lock();
-            let Some((_, parts)) = registry
-                .state_for_transport_mut(self.transport)
-                .and_then(|state| state.pending_directory_response.as_mut())
-            else {
+            let Some(state) = registry.state_for_transport_mut(self.transport) else {
                 return;
             };
-            parts.receive(payload)
+            if !state.directory_replies.accepts(id) {
+                return;
+            }
+            state.directory_replies.parts.receive(payload)
         };
         match result {
             Ok(None) => {}
             Ok(Some(payload)) => self.complete_directory_listing(
+                id,
                 ControlMessage {
                     kind: MSG_DIR_LIST,
                     payload,
                 }
                 .parse_dir_list(),
             ),
-            Err(error) => self.complete_directory_listing(Err(error)),
+            Err(error) => self.complete_directory_listing(id, Err(error)),
         }
     }
 
-    fn complete_directory_listing(&self, result: lumina_core::error::Result<DirListPayload>) {
+    fn complete_directory_listing(
+        &self,
+        id: Option<u64>,
+        result: lumina_core::error::Result<DirListPayload>,
+    ) {
         let listing = result.unwrap_or_else(|_| DirListPayload::unreadable_response());
-        #[cfg(unix)]
-        self.file_tasks
-            .observe_folder_capability(self.transport, listing.folder_transfer.clone());
-        if let Some((sender, _)) = WEBRTC
+        let response = WEBRTC
             .lock()
             .state_for_transport_mut(self.transport)
-            .and_then(|state| state.pending_directory_response.take())
-        {
-            let _ = sender.send(listing);
+            .and_then(|state| {
+                state
+                    .directory_replies
+                    .take_response(id.or(listing.request_id))
+            });
+        if let Some(response) = response {
+            #[cfg(unix)]
+            self.file_tasks
+                .observe_folder_capability(self.transport, listing.folder_transfer.clone());
+            let _ = response.send(listing);
         }
     }
 }

@@ -12,4 +12,5 @@ expect fun GpuVideoSurface(
     viewportPanX: Float = 0f,
     viewportPanY: Float = 0f,
     nativeSessionGeneration: Long = 0L,
+    onFramePresented: (Long?) -> Unit = {},
 )

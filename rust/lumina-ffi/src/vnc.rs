@@ -1,11 +1,12 @@
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
 #[cfg(feature = "vnc-sftp")]
 use lumina_vnc::{SshPortForward, SshTunnelConfig};
 use lumina_vnc::{
     SshTunnelOptions, VncAuthMode, VncClient, VncConnectOptions, VncDisplay, VncEndpoint,
+    VncInputQueue,
 };
 
 use crate::{LuminaFfiError, LuminaVideoFrame};
@@ -15,6 +16,23 @@ struct VncSessionState {
     width: u16,
     height: u16,
     desktop_name: String,
+    delivered_cursor_revision: u64,
+    input: Arc<VncInputQueue>,
+    #[cfg(feature = "vnc-sftp")]
+    sftp: std::sync::Arc<crate::vnc_sftp::SftpOwner>,
+}
+
+impl Drop for VncSessionState {
+    fn drop(&mut self) {
+        self.input.close();
+        #[cfg(feature = "vnc-sftp")]
+        self.sftp.retire();
+    }
+}
+
+#[cfg(feature = "vnc-sftp")]
+pub(crate) fn sftp_owner() -> Result<std::sync::Arc<crate::vnc_sftp::SftpOwner>, LuminaFfiError> {
+    with_vnc(|state| Ok(state.sftp.clone()))
 }
 
 /// The legacy VNC surface predates native session handles and therefore still
@@ -31,6 +49,7 @@ struct SessionSlot<T> {
 type VncSessionSlot = SessionSlot<VncSessionState>;
 
 static VNC: Mutex<Option<VncSessionSlot>> = Mutex::new(None);
+static VNC_INPUT: Mutex<Option<(u64, Weak<VncInputQueue>)>> = Mutex::new(None);
 static VNC_NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
 
 #[derive(uniffi::Record, Clone)]
@@ -96,18 +115,25 @@ pub fn vnc_connect_config(config: LuminaVncConnectConfig) -> Result<(), LuminaFf
     let options = build_connect_options(&config)?;
     // A rejected sign-in stays a sign-in failure (AuthFailed), so the app asks for the
     // credentials again; everything else is still a connection failure.
-    let client = VncClient::connect_options(&options).map_err(|error| {
+    let mut client = VncClient::connect_options(&options).map_err(|error| {
         tracing::debug!("VNC connect failed: {error}");
         vnc_connection_error(error)
     })?;
+    let input = client.attach_input_queue();
     let state = VncSessionState {
+        delivered_cursor_revision: 0,
+        input: input.clone(),
         width: client.width(),
         height: client.height(),
         desktop_name: client.desktop_name().to_string(),
         client,
+        #[cfg(feature = "vnc-sftp")]
+        sftp: std::sync::Arc::new(crate::vnc_sftp::SftpOwner::default()),
     };
     let generation = next_vnc_generation();
-    *lock_vnc() = Some(VncSessionSlot { generation, state });
+    let mut slot = lock_vnc();
+    *slot = Some(VncSessionSlot { generation, state });
+    *VNC_INPUT.lock().unwrap() = Some((generation, Arc::downgrade(&input)));
     Ok(())
 }
 
@@ -134,6 +160,7 @@ pub fn vnc_session_token() -> Result<LuminaVncSessionToken, LuminaFfiError> {
 
 #[uniffi::export]
 pub fn vnc_disconnect() {
+    close_input(None);
     *lock_vnc() = None;
 }
 
@@ -144,6 +171,7 @@ pub fn vnc_disconnect() {
 /// without changing every legacy VNC operation to accept an owned handle.
 #[uniffi::export]
 pub fn vnc_disconnect_for_session(token: LuminaVncSessionToken) -> Result<(), LuminaFfiError> {
+    close_input(Some(token.generation));
     let mut guard = lock_vnc();
     take_if_generation(&mut guard, token.generation)
         .map(|_| ())
@@ -217,19 +245,41 @@ pub struct LuminaVncCursor {
 
 #[uniffi::export]
 pub fn vnc_cursor_rgba() -> Result<Option<LuminaVncCursor>, LuminaFfiError> {
-    with_vnc(|state| {
-        Ok(state.client.cursor_state().map(|cursor| LuminaVncCursor {
-            width: cursor.width as u32,
-            height: cursor.height as u32,
-            hotspot_x: cursor.hotspot_x,
-            hotspot_y: cursor.hotspot_y,
-            rgba: cursor.rgba.clone(),
-        }))
+    with_vnc(|state| Ok(copy_cursor(&state.client)))
+}
+
+/// Delivers each cursor update once. An empty cursor clears the previous shape.
+#[uniffi::export]
+pub fn vnc_take_cursor_change() -> Result<Option<LuminaVncCursor>, LuminaFfiError> {
+    with_vnc_mut(|state| {
+        let revision = state.client.cursor_revision();
+        if revision == state.delivered_cursor_revision {
+            return Ok(None);
+        }
+        state.delivered_cursor_revision = revision;
+        Ok(Some(copy_cursor(&state.client).unwrap_or(
+            LuminaVncCursor {
+                width: 0,
+                height: 0,
+                hotspot_x: 0,
+                hotspot_y: 0,
+                rgba: Vec::new(),
+            },
+        )))
     })
 }
 
-/// How long one poll waits for the server to start a message. Input shares the session's lock,
-/// so this bounds how long a key or pointer event can wait behind an idle poll.
+fn copy_cursor(client: &VncClient) -> Option<LuminaVncCursor> {
+    client.cursor_state().map(|cursor| LuminaVncCursor {
+        width: cursor.width as u32,
+        height: cursor.height as u32,
+        hotspot_x: cursor.hotspot_x,
+        hotspot_y: cursor.hotspot_y,
+        rgba: cursor.rgba.clone(),
+    })
+}
+
+/// Input can be flushed at the same interval during a stalled message body.
 const VNC_POLL_WAIT: Duration = Duration::from_millis(20);
 
 /// Reads the next server message if one starts soon; `None` when there was no new picture,
@@ -294,22 +344,42 @@ pub fn vnc_poll(
 
 #[uniffi::export]
 pub fn vnc_send_pointer(x: u16, y: u16, button_mask: u8) -> Result<(), LuminaFfiError> {
-    with_vnc_mut(|state| {
-        state
-            .client
-            .send_pointer_event(x, y, button_mask)
-            .map_err(|_| LuminaFfiError::Transport)
-    })
+    send_input(|input| input.pointer(x, y, button_mask))
 }
 
 #[uniffi::export]
 pub fn vnc_send_key(key_sym: u32, pressed: bool) -> Result<(), LuminaFfiError> {
-    with_vnc_mut(|state| {
-        state
+    send_input(|input| input.key(key_sym, pressed))
+}
+
+fn send_input(
+    enqueue: impl FnOnce(&VncInputQueue) -> lumina_core::error::Result<()>,
+) -> Result<(), LuminaFfiError> {
+    let (generation, input) = current_input().ok_or(LuminaFfiError::NotInitialized)?;
+    enqueue(&input).map_err(LuminaFfiError::from)?;
+    if let Ok(mut guard) = VNC.try_lock()
+        && let Some(slot) = guard.as_mut().filter(|slot| slot.generation == generation)
+    {
+        slot.state
             .client
-            .send_key_event(key_sym, pressed)
-            .map_err(|_| LuminaFfiError::Transport)
-    })
+            .flush_input()
+            .map_err(LuminaFfiError::from)?;
+    }
+    Ok(())
+}
+
+fn current_input() -> Option<(u64, Arc<VncInputQueue>)> {
+    let guard = VNC_INPUT.lock().unwrap();
+    let (generation, input) = guard.as_ref()?;
+    Some((*generation, input.upgrade()?))
+}
+
+fn close_input(generation: Option<u64>) {
+    if let Some((current, input)) = current_input()
+        && generation.is_none_or(|expected| expected == current)
+    {
+        input.close();
+    }
 }
 
 #[uniffi::export]

@@ -219,7 +219,13 @@ data class PendingVncAuth(
     val rejected: Boolean = false,
 )
 
-data class PendingRdpAuth(val hostId: String, val displayName: String, val username: String? = null, val domain: String? = null)
+data class PendingRdpAuth(
+    val hostId: String,
+    val displayName: String,
+    val username: String? = null,
+    val domain: String? = null,
+    val rejected: Boolean = false,
+)
 
 /**
  * A viewer's request to elevate a denied action, surfaced to the host for an

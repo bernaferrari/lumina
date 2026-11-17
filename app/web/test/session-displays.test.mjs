@@ -10,7 +10,7 @@ function element() {
     addEventListener(key, callback) { this.handlers[key] = callback; },
   };
 }
-function fixture(t) {
+function fixture(t, active = 0) {
   const old = Object.getOwnPropertyDescriptor(globalThis, "document");
   Object.defineProperty(globalThis, "document", { configurable: true, value: { createElement: element } });
   t.after(() => old ? Object.defineProperty(globalThis, "document", old) : delete globalThis.document);
@@ -23,6 +23,8 @@ function fixture(t) {
     sendControlFrame: frame => { sent.push(frame); return accepted; },
     setStatus: (...status) => statuses.push(status) });
   controller.applyDisplaysEvent([{ index: 0, name: "Laptop" }, { index: 1, name: "Monitor" }]);
+  if (active !== null) controller.applyDisplaySelection({ request_id: 0, index: active, accepted: true });
+  t.after(() => controller.resetDisplays());
   return { controller, els, sent, statuses, reject() { accepted = false; }, get closed() { return closed; } };
 }
 
@@ -73,4 +75,11 @@ test("host rejection leaves the last confirmed monitor selected", t => {
   f.controller.applyDisplaySelection({ ...request, accepted: false });
   assert.equal(f.controller.selectedDisplayIndex, 0);
   assert.equal(f.statuses.at(-1)[1], "error");
+});
+
+test("display zero can be selected before the host reports its active monitor", t => {
+  const f = fixture(t, null);
+  assert.equal(f.controller.selectedDisplayIndex, null);
+  assert.equal(f.controller.selectDisplay(0), true);
+  assert.equal(f.sent.length, 1);
 });

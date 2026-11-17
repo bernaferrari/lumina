@@ -1,6 +1,7 @@
 package com.lumina.ui.security
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
@@ -23,7 +24,9 @@ import kotlin.test.assertTrue
  */
 @OptIn(ExperimentalComposeUiApi::class)
 class AppLockGatePagesTest {
-    private fun descendants(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::descendants)
+    private fun descendants(node: SemanticsNode): List<SemanticsNode> =
+        if (!node.layoutInfo.isPlaced || node.config.getOrNull(SemanticsProperties.HideFromAccessibility) != null) emptyList()
+        else listOf(node) + node.children.flatMap(::descendants)
     private fun ImageComposeScene.shows(tag: String) = semanticsOwners
         .flatMap { descendants(it.unmergedRootSemanticsNode) }
         .any { it.config.getOrNull(SemanticsProperties.TestTag) == tag }
@@ -33,9 +36,13 @@ class AppLockGatePagesTest {
         val pinHash = PinHasher.hash("2468")
         val config = LuminaConfig().let { it.copy(security = it.security.copy(requirePin = true, pinHash = pinHash)) }
         val session = AppLockSession()
+        var disposedContents = 0
         fun root(tag: String) = ImageComposeScene(400, 600, Density(1f)) {
             LuminaTheme {
-                AppLockGate(config = config, session = session) { Box(Modifier.testTag(tag)) }
+                AppLockGate(config = config, session = session) {
+                    DisposableEffect(Unit) { onDispose { disposedContents++ } }
+                    Box(Modifier.testTag(tag))
+                }
             }
         }
         val home = root("home-content")
@@ -61,6 +68,11 @@ class AppLockGatePagesTest {
             frames()
             assertFalse(home.shows("home-content"))
             assertFalse(page.shows("settings-page-content"), "A pushed page must not stay readable once the app locks")
+            assertTrue(disposedContents == 0, "Lock must retain page and session owners")
+            session.unlock(pinHash)
+            frames()
+            assertTrue(home.shows("home-content"))
+            assertTrue(page.shows("settings-page-content"))
         } finally {
             home.close()
             page.close()

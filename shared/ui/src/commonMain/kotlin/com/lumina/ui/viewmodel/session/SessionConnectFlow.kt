@@ -26,7 +26,6 @@ import com.lumina.ui.res.Res
 import com.lumina.ui.res.msg_connection_cancelled_credentials_were_not_provid
 import com.lumina.ui.res.msg_connection_cancelled_host_certificate_was_not
 import com.lumina.ui.res.msg_could_not_stage_paired_host_certificate
-import com.lumina.ui.res.msg_couldn_t_save_the_rdp_password
 import com.lumina.ui.res.msg_quality_profile_resolution
 import com.lumina.ui.res.msg_retry_connection_in_progress
 import com.lumina.ui.res.msg_this_computer_needs_a_paired_host
@@ -287,8 +286,8 @@ internal class SessionConnectFlow(
 
         val streaming = config.streaming
         val qualityProfile = StreamQualityProfiles.resolve(streaming)
-        val vncPassword = if (vncCandidate) launchCredential?.password ?: sessionConnect.vncPassword(hostId) else null
-        val rdpPassword = if (rdpCandidate) launchCredential?.password ?: sessionConnect.rdpPassword(hostId) else null
+        val vncPassword = if (vncCandidate) launchCredential?.password ?: sessionConnect.vncPassword(resolvedProfile) else null
+        val rdpPassword = if (rdpCandidate) launchCredential?.password ?: sessionConnect.rdpPassword(resolvedProfile) else null
         if (vncCandidate && vncPassword.isNullOrBlank() && resolvedProfile.vncAuthMode != VncAuthMode.NONE) {
             reduce {
                 state.copy(
@@ -573,15 +572,6 @@ internal class SessionConnectFlow(
                 postSideEffect(SessionSideEffect.ShowToast(connectionErrorText(message)))
                 return@intent
             }
-        runtime.scope.launch {
-            runCatching {
-                credentialVault.saveRdpPassword(pending.hostId, pending.displayName, password)
-            }.onFailure { error ->
-                postSideEffect(
-                    SessionSideEffect.ShowToast(error.message?.let(::verbatim) ?: uiText(Res.string.msg_couldn_t_save_the_rdp_password)),
-                )
-            }
-        }
         currentCoroutineContext().ensureActive()
         opener.open(
             hostId = pending.hostId,

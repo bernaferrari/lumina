@@ -60,6 +60,7 @@ pub(super) struct WaylandPointer {
     connection: Connection,
     queue: EventQueue<State>,
     state: State,
+    placement_pending: Option<u32>,
 }
 impl WaylandPointer {
     pub(super) fn new() -> io::Result<Self> {
@@ -70,6 +71,7 @@ impl WaylandPointer {
             connection,
             queue,
             state: State::default(),
+            placement_pending: None,
         };
         // Registry events bind outputs; a second barrier receives their names.
         let deadline = Instant::now() + TIMEOUT;
@@ -93,8 +95,10 @@ impl WaylandPointer {
     ) -> io::Result<()> {
         let name = output_name(identity)?;
         let (x, y) = coordinates(x, y, width, height)?;
-        // Read hotplug/removal before selecting a cached output-bound pointer.
-        self.barrier(Instant::now() + TIMEOUT)?;
+        self.drain_ready_events()?;
+        if self.state.output_id(name).is_err() {
+            self.barrier(Instant::now() + TIMEOUT)?;
+        }
         let manager = &self
             .state
             .manager
@@ -125,8 +129,54 @@ impl WaylandPointer {
         let pointer = &self.state.pointers[&id];
         pointer.motion_absolute(monotonic_millis()?, x, y, width, height);
         pointer.frame();
-        // Buttons arrive through uinput: placement must be processed first.
-        self.barrier(Instant::now() + TIMEOUT)
+        self.placement_pending = Some(id);
+        self.connection.flush().map_err(io::Error::other)
+    }
+
+    /// uinput edges use a separate connection and must observe Wayland placement.
+    pub(super) fn confirm_placement(&mut self) -> io::Result<()> {
+        if let Some(output) = self.placement_pending {
+            self.barrier(Instant::now() + TIMEOUT)?;
+            if !self.state.pointers.contains_key(&output) {
+                return Err(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "selected Wayland output was removed",
+                ));
+            }
+            self.placement_pending = None;
+        }
+        Ok(())
+    }
+
+    fn drain_ready_events(&mut self) -> io::Result<()> {
+        self.queue
+            .dispatch_pending(&mut self.state)
+            .map_err(io::Error::other)?;
+        if let Some(read) = self.queue.prepare_read() {
+            let mut fd = libc::pollfd {
+                fd: read.connection_fd().as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            // SAFETY: the descriptor is initialized and this poll does not wait.
+            let result = unsafe { libc::poll(&mut fd, 1, 0) };
+            if result < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            if fd.revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::BrokenPipe,
+                    "Wayland pointer connection closed",
+                ));
+            }
+            if fd.revents & libc::POLLIN != 0 {
+                read.read().map_err(io::Error::other)?;
+            }
+        }
+        self.queue
+            .dispatch_pending(&mut self.state)
+            .map_err(io::Error::other)?;
+        Ok(())
     }
     fn barrier(&mut self, deadline: Instant) -> io::Result<()> {
         let done = Arc::new(AtomicBool::new(false));

@@ -345,6 +345,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
     }
 
     override suspend fun disconnect(): Result<Unit> = runCatching {
+        noteFramePresented(null)
         fileTransfers.interruptActive()
         // Retire before monitor cancellation/feedback reset: a racing terminal observation
         // either publishes before this retirement or is rejected without refilling feedback.
@@ -421,8 +422,19 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
     override suspend fun closeTcpTunnel(tunnelId: String): Result<Unit> = features.execute("Tunnel") { closeTcpTunnel(tunnelId) }
     override suspend fun listTcpTunnels(): Result<List<String>> = features.execute("Tunnels") { listTcpTunnels() }
 
-    override suspend fun sendInputEvent(event: InputEvent): Result<Unit> = controlOperation("Input") {
-        bridge.sendInput(bridge.serializeInput(event))
+    private val presentedFrameUs = kotlinx.coroutines.flow.MutableStateFlow<Long?>(null)
+
+    override fun noteFramePresented(timestampUs: Long?) {
+        presentedFrameUs.value = timestampUs?.takeIf { it > 0L }
+    }
+
+    override val presentedFrameTimestampUs: Long? get() = presentedFrameUs.value
+
+    override suspend fun sendInputEvent(event: InputEvent): Result<Unit> =
+        sendInputEventForFrame(event, presentedFrameTimestampUs)
+
+    override suspend fun sendInputEventForFrame(event: InputEvent, timestampUs: Long?): Result<Unit> = controlOperation("Input") {
+        bridge.sendInput(attachPresentedFrame(bridge.serializeInput(event), timestampUs))
     }
 
     private val companionJson = Json { ignoreUnknownKeys = true }
@@ -532,7 +544,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
     }
 
     override suspend fun sendPasteText(text: String): Result<Unit> = controlOperation("Paste input") {
-        bridge.sendInput(bridge.serializeInput(InputEvent.PasteText(text)))
+        bridge.sendInput(attachPresentedFrame(bridge.serializeInput(InputEvent.PasteText(text)), presentedFrameUs.value))
     }
 
     override suspend fun setReverseScroll(enabled: Boolean): Result<Unit> = controlOperation("Scroll direction") {

@@ -12,7 +12,8 @@ import com.lumina.engine.protocol.RemoteFileEntry
 import com.lumina.engine.protocol.TransferDirection
 import com.lumina.ui.platform.ClipboardContent
 import com.lumina.ui.platform.discardUnclaimedStagedTransfer
-import com.lumina.ui.platform.readClipboardContent
+import com.lumina.ui.platform.ClipboardImageTooLargeException
+import com.lumina.ui.platform.readClipboardContentForTransfer
 import com.lumina.ui.platform.stageClipboardImageForTransfer
 import org.koin.core.annotation.Factory
 
@@ -133,7 +134,12 @@ class SessionRemoteIo {
 
     suspend fun sendClipboardToHost(engine: ProtocolEngine?, permissions: SessionPermissions): ClipboardSendOutcome {
         if (!permissions.allowsClipboard()) return ClipboardSendOutcome.Empty
-        return when (val content = readClipboardContent()) {
+        val content = try {
+            readClipboardContentForTransfer()
+        } catch (_: ClipboardImageTooLargeException) {
+            return ClipboardSendOutcome.ImageTooLarge
+        }
+        return when (content) {
             is ClipboardContent.Text -> {
                 val text = content.value
                 if (text.isEmpty()) {
@@ -167,6 +173,7 @@ class SessionRemoteIo {
         data class ImageTransfer(val fileName: String, val result: Result<FileTransferHandle>?) : ClipboardSendOutcome()
 
         data object ImageStageFailed : ClipboardSendOutcome()
+        data object ImageTooLarge : ClipboardSendOutcome()
     }
 }
 

@@ -19,7 +19,7 @@ function fixture() {
     probeDecoderSupport() { const pending = deferred(); probes.push(pending); return pending.promise; },
     reconnectScheduler: { clearTimers() {} }, resetSessionUi() {},
     teardownTransports() { context.state.socket?.close(); context.state.socket = null; },
-    setStatus: text => statuses.push(text), rememberHost() {}, showSession() {}, setupDragDrop() {},
+    setStatus: text => statuses.push(text), rememberHost() {}, showSession() {}, startHealthLoop() {}, setupDragDrop() {},
     sessionFiles: {}, showOverlay() {}, setPathChip() {}, WebSocket: Socket,
     els: { wsUrl: { value: "" } }, localStorage: { setItem() {} },
     gatewayTokenFor: () => null, readSessionCredential() {}, GATEWAY_TOKEN_KEY: "token", GATEWAY_TOKEN_URL_KEY: "url",

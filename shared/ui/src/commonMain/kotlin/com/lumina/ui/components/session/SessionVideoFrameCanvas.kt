@@ -21,6 +21,7 @@ import com.lumina.domain.model.RemotePointerMode
 import com.lumina.engine.protocol.CollaboratorCursor
 import com.lumina.engine.protocol.PixelFormat
 import com.lumina.engine.protocol.VideoFrame
+import com.lumina.ui.platform.gpuFrameNoticesArePresented
 import com.lumina.ui.platform.prefersOnScreenKeyboard
 import com.lumina.ui.platform.rememberLuminaHaptics
 import com.lumina.ui.platform.supportsTabletViewportGestures
@@ -33,6 +34,7 @@ import kotlin.math.roundToInt
 internal fun VideoFrameCanvas(
     frameState: State<VideoFrame?>,
     frameCache: DrawPhaseFrameCache,
+    onFramePresented: (Long?) -> Unit = {},
     frameWidth: Int,
     frameHeight: Int,
     smoothScaling: Boolean = true,
@@ -107,7 +109,8 @@ internal fun VideoFrameCanvas(
         // Draw-phase reads: reading snapshot state here re-executes only this
         // draw scope — a new frame or cursor move invalidates the draw phase,
         // never composition, layout, or the pointer-input coroutines above.
-        val bitmap = frameCache.bitmapFor(frameState.value)
+        val frame = frameState.value
+        val bitmap = frameCache.bitmapFor(frame)
         val scale = minOf(size.width / frameWidth, size.height / frameHeight)
         val drawWidth = frameWidth * scale
         val drawHeight = frameHeight * scale
@@ -120,6 +123,13 @@ internal fun VideoFrameCanvas(
                 dstSize = IntSize(drawWidth.roundToInt(), drawHeight.roundToInt()),
                 filterQuality = if (smoothScaling) FilterQuality.High else FilterQuality.None,
             )
+        }
+        if (bitmap != null) {
+            onFramePresented(frameCache.presentedTimestampUs)
+        } else if (gpuFrameNoticesArePresented && frame?.isDecodedPicture == true &&
+            frame.nativeSessionGeneration > 0L && frame.data.isEmpty()
+        ) {
+            onFramePresented(frame.timestampUs)
         }
         if (!embeddedCursor &&
             remoteInputEnabled &&
@@ -161,6 +171,8 @@ internal class DrawPhaseFrameCache(private val render: (VideoFrame) -> RenderedV
     private var cachedNoticeKey: FrameRenderKey? = null
     private var cachedPixelKey: FrameRenderKey? = null
     private var cachedBitmap: ImageBitmap? = null
+
+    val presentedTimestampUs: Long? get() = cachedPixelKey?.timestampUs
 
     fun bitmapFor(frame: VideoFrame?): ImageBitmap? {
         if (frame == null) {

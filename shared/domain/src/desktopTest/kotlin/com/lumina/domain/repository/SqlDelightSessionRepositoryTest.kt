@@ -142,9 +142,35 @@ class SqlDelightSessionRepositoryTest {
         assertEquals("Office Mac", saved.name)
         val hostRow = db.hostsQueries.selectById("host-1").executeAsOneOrNull()
         assertEquals("Office Mac", hostRow?.display_name)
-        assertEquals("vnc-secret", vault.password("host-1"))
-        assertEquals("vnc-secret", vault.vncPassword("host-1"))
+        assertEquals("vnc-secret", vault.nativePassword(saved, vnc = true))
         assertEquals("ssh-secret", vault.sshPassword("host-1"))
+    }
+
+    @Test
+    fun nativeProfilesSharingAnEndpointRetainSeparateCredentials() = runBlocking {
+        val db = newDatabase()
+        val repository = SqlDelightSessionRepository(db)
+        val vault = CredentialVault(db)
+        val endpoint = "rdp://desk.example:3389"
+        val one = profile(id = "rdp_one", hostId = endpoint, name = "One").copy(rdpUsername = "one")
+        val two = profile(id = "rdp_two", hostId = endpoint, name = "Two").copy(rdpUsername = "two")
+        repository.saveMachineAtomic(one)
+        vault.saveRdpPassword(endpoint, "One", "legacy-password")
+        repository.saveMachineAtomic(two, rdpPassword = "other-password")
+
+        assertEquals(one, repository.profileForHostId(one.id))
+        assertEquals("legacy-password", vault.nativePassword(one, vnc = false))
+        assertEquals("other-password", vault.nativePassword(two, vnc = false))
+        repository.deleteProfile(two.id)
+        assertNull(repository.profileForHostId(two.id))
+        assertNull(vault.nativePassword(two, vnc = false))
+        assertEquals("legacy-password", vault.nativePassword(one, vnc = false))
+
+        val edited = one.copy(rdpUsername = "changed")
+        repository.saveMachineAtomic(edited)
+        vault.saveNativePassword(one, "late-old-password", vnc = false)
+        assertNull(vault.nativePassword(one, vnc = false))
+        assertNull(vault.nativePassword(edited, vnc = false))
     }
 
     @Test

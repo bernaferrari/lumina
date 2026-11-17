@@ -10,6 +10,7 @@ import { encodeControlSelectDisplay } from "./protocol.js";
  *   getSessionUi: () => object,
  *   sendControlFrame: (buffer: ArrayBuffer) => boolean,
  *   setStatus: (text: string, tone?: string) => void,
+ *   releaseInput?: () => void,
  * }} deps
  */
 export function createSessionDisplays({
@@ -17,8 +18,9 @@ export function createSessionDisplays({
   getSessionUi,
   sendControlFrame,
   setStatus,
+  releaseInput = () => {},
 }) {
-  let selectedDisplayIndex = 0;
+  let selectedDisplayIndex = null;
   let nextRequestId = 0;
   let pending = null;
 
@@ -74,6 +76,14 @@ export function createSessionDisplays({
     }
     els.displaySelect.hidden = false;
     els.displaySelect.innerHTML = "";
+    if (selectedDisplayIndex === null) {
+      const placeholder = document.createElement("option");
+      placeholder.value = "";
+      placeholder.textContent = "Choose a display";
+      placeholder.disabled = true;
+      placeholder.selected = true;
+      els.displaySelect.appendChild(placeholder);
+    }
     for (const display of sessionUi.displays) {
       const option = document.createElement("option");
       option.value = String(display.index);
@@ -98,10 +108,10 @@ export function createSessionDisplays({
       renderDisplayDropdown();
       return false;
     }
-    if (index === selectedDisplayIndex) return true;
-    nextRequestId = (nextRequestId + 1) >>> 0;
+    nextRequestId = nextRequestId === 0xffffffff ? 1 : nextRequestId + 1;
     const requestId = nextRequestId;
-    if (!sendControlFrame(encodeControlSelectDisplay(index, requestId))) {
+    releaseInput();
+    if (!sendControlFrame(encodeControlSelectDisplay(index, requestId, current.name))) {
       // Native selects update themselves before their change callback runs.
       // Restore that control too, so it agrees with the unchanged stream.
       renderDisplayDropdown();
@@ -122,8 +132,13 @@ export function createSessionDisplays({
   }
 
   function applyDisplaySelection({ request_id, index, accepted }) {
-    if (!pending || pending.requestId !== request_id || pending.index !== index || typeof accepted !== "boolean") return;
-    clearPending();
+    const observation = request_id === 0;
+    if (observation) {
+      if (pending || accepted !== true) return;
+    } else {
+      if (!pending || pending.requestId !== request_id || pending.index !== index || typeof accepted !== "boolean") return;
+      clearPending();
+    }
     const display = getSessionUi().displays.find(item => item.index === index);
     if (!accepted || !display) {
       setStatus("The host could not select that display.", "error");
@@ -133,14 +148,14 @@ export function createSessionDisplays({
     updateDisplayButton();
     renderDisplayPicker();
     renderDisplayDropdown();
-    setStatus(`Selected ${display.name || `display ${index + 1}`}`, "ok");
+    if (!observation) setStatus(`Selected ${display.name || `display ${index + 1}`}`, "ok");
   }
 
   function applyDisplaysEvent(displays) {
     const sessionUi = getSessionUi();
     sessionUi.displays = displays;
-    if (!displays.some((display) => display.index === selectedDisplayIndex) && displays[0]) {
-      selectedDisplayIndex = displays[0].index;
+    if (!displays.some(display => display.index === selectedDisplayIndex)) {
+      selectedDisplayIndex = null;
     }
     updateDisplayButton();
     renderDisplayPicker();
@@ -151,7 +166,7 @@ export function createSessionDisplays({
   function clearDisplays() {
     clearPending();
     getSessionUi().displays = [];
-    selectedDisplayIndex = 0;
+    selectedDisplayIndex = null;
     updateDisplayButton();
     renderDisplayPicker();
     renderDisplayDropdown();
@@ -172,9 +187,6 @@ export function createSessionDisplays({
     resetDisplays,
     get selectedDisplayIndex() {
       return selectedDisplayIndex;
-    },
-    set selectedDisplayIndex(value) {
-      selectedDisplayIndex = Number(value) || 0;
     },
   };
 }

@@ -1,46 +1,58 @@
-import AVFoundation
-import CoreMedia
+import CoreImage
 import CoreVideo
+import Metal
+import QuartzCore
 import UIKit
 
 @objc public class LuminaGpuVideoView: UIView {
-    @objc public let displayLayer = AVSampleBufferDisplayLayer()
+    public override class var layerClass: AnyClass { CAMetalLayer.self }
+    @objc public static func supportsPresentationProof() -> Bool {
+        #if targetEnvironment(simulator)
+        return false
+        #else
+        return MTLCreateSystemDefaultDevice() != nil
+        #endif
+    }
+
+    @objc public var framePresented: ((NSNumber?) -> Void)?
+
     private let pendingLock = NSLock()
-    private var pending: (CVPixelBuffer, Int64)?
-    private var drainScheduled = false
+    private let renderingQueue = DispatchQueue(label: "app.lumina.video-presentation", qos: .userInteractive)
+    private var pending: (CVPixelBuffer, Int64, UInt64)?
+    private var rendering = false
     private var attachmentEpoch: UInt64 = 0
+    private var lastPresentationTime: CFTimeInterval = 0
+    private var renderer: (CAMetalLayer, CIContext, MTLCommandQueue)?
+
+    public override init(frame: CGRect) {
+        super.init(frame: frame)
+        guard let device = MTLCreateSystemDefaultDevice(), let commands = device.makeCommandQueue() else { return }
+        let metalLayer = layer as! CAMetalLayer
+        metalLayer.device = device
+        metalLayer.pixelFormat = .bgra8Unorm
+        metalLayer.framebufferOnly = false
+        metalLayer.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
+        renderer = (metalLayer, CIContext(mtlDevice: device, options: [.cacheIntermediates: false]), commands)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { return nil }
+
+    public override func layoutSubviews() {
+        super.layoutSubviews()
+        let scale = window?.screen.scale ?? contentScaleFactor
+        (layer as! CAMetalLayer).drawableSize = CGSize(
+            width: max(1, (bounds.width * scale).rounded()), height: max(1, (bounds.height * scale).rounded()))
+    }
 
     func beginAttachment() -> UInt64 {
         pendingLock.lock()
         attachmentEpoch &+= 1
         pending = nil
-        drainScheduled = false
         let epoch = attachmentEpoch
         pendingLock.unlock()
-        flush(epoch: epoch)
+        resetPresentation(epoch)
         return epoch
-    }
-
-    func offerDecoded(pixelBuffer: CVPixelBuffer, timestampUs: Int64, epoch: UInt64) -> Bool {
-        pendingLock.lock()
-        guard attachmentEpoch == epoch else { pendingLock.unlock(); return false }
-        pending = (pixelBuffer, timestampUs)
-        let schedule = !drainScheduled
-        drainScheduled = true
-        pendingLock.unlock()
-        if schedule {
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                self.pendingLock.lock()
-                defer { self.pendingLock.unlock() }
-                guard self.attachmentEpoch == epoch else { return }
-                let next = self.pending
-                self.pending = nil
-                self.drainScheduled = false
-                if let next { self.enqueue(pixelBuffer: next.0, timestampUs: next.1) }
-            }
-        }
-        return true
     }
 
     func resetDecodedFrames(epoch: UInt64) {
@@ -48,72 +60,78 @@ import UIKit
         guard attachmentEpoch == epoch else { pendingLock.unlock(); return }
         attachmentEpoch &+= 1
         pending = nil
-        drainScheduled = false
-        let retiredEpoch = attachmentEpoch
+        let retired = attachmentEpoch
         pendingLock.unlock()
-        flush(epoch: retiredEpoch)
+        resetPresentation(retired)
     }
 
-    private func flush(epoch: UInt64) {
+    private func resetPresentation(_ epoch: UInt64) {
         DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.pendingLock.lock()
-            defer { self.pendingLock.unlock() }
-            guard self.attachmentEpoch == epoch else { return }
-            self.displayLayer.flushAndRemoveImage()
+            guard let self, self.isCurrent(epoch) else { return }
+            self.lastPresentationTime = 0
+            self.framePresented?(nil)
         }
     }
 
-    public override init(frame: CGRect) {
-        super.init(frame: frame)
-        displayLayer.videoGravity = .resizeAspect
-        displayLayer.frame = bounds
-        layer.addSublayer(displayLayer)
-        backgroundColor = .black
-        isOpaque = true
+    private func isCurrent(_ epoch: UInt64) -> Bool {
+        pendingLock.lock()
+        defer { pendingLock.unlock() }
+        return attachmentEpoch == epoch
     }
 
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        return nil
+    func offerDecoded(pixelBuffer: CVPixelBuffer, timestampUs: Int64, epoch: UInt64) -> Bool {
+        guard renderer != nil else { return false }
+        pendingLock.lock()
+        guard attachmentEpoch == epoch else { pendingLock.unlock(); return false }
+        pending = (pixelBuffer, timestampUs, epoch)
+        let schedule = !rendering
+        rendering = true
+        pendingLock.unlock()
+        if schedule { renderingQueue.async { [weak self] in self?.renderLatest() } }
+        return true
     }
 
-    public override func layoutSubviews() {
-        super.layoutSubviews()
-        displayLayer.frame = bounds
-    }
+    private func renderLatest() {
+        pendingLock.lock()
+        let next = pending
+        pending = nil
+        if next == nil { rendering = false }
+        pendingLock.unlock()
+        guard let (pixelBuffer, timestamp, epoch) = next else { return }
 
-    private func enqueue(pixelBuffer: CVPixelBuffer, timestampUs: Int64) {
-        if displayLayer.status == .failed {
-            displayLayer.flushAndRemoveImage()
+        guard let (metalLayer, context, queue) = renderer,
+              let drawable = metalLayer.nextDrawable(),
+              let command = queue.makeCommandBuffer(),
+              isCurrent(epoch) else {
+            renderingQueue.async { [weak self] in self?.renderLatest() }
+            return
         }
-        guard displayLayer.isReadyForMoreMediaData else { return }
-        var format: CMVideoFormatDescription?
-        let formatStatus = CMVideoFormatDescriptionCreateForImageBuffer(
-            allocator: kCFAllocatorDefault,
-            imageBuffer: pixelBuffer,
-            formatDescriptionOut: &format
-        )
-        guard formatStatus == noErr, let format else { return }
-        var timing = CMSampleTimingInfo(
-            duration: .invalid,
-            presentationTimeStamp: CMTime(value: timestampUs, timescale: 1_000_000),
-            decodeTimeStamp: .invalid
-        )
-        var sample: CMSampleBuffer?
-        let sampleStatus = CMSampleBufferCreateReadyWithImageBuffer(
-            allocator: kCFAllocatorDefault,
-            imageBuffer: pixelBuffer,
-            formatDescription: format,
-            sampleTiming: &timing,
-            sampleBufferOut: &sample
-        )
-        guard sampleStatus == noErr, let sample else { return }
-        if let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true) {
-            let dictionary = unsafeBitCast(CFArrayGetValueAtIndex(attachments, 0), to: CFMutableDictionary.self)
-            CFDictionarySetValue(dictionary, Unmanaged.passUnretained(kCMSampleAttachmentKey_DisplayImmediately).toOpaque(), Unmanaged.passUnretained(kCFBooleanTrue).toOpaque())
+        let image = CIImage(cvPixelBuffer: pixelBuffer)
+        let bounds = CGRect(x: 0, y: 0, width: drawable.texture.width, height: drawable.texture.height)
+        let scale = min(bounds.width / image.extent.width, bounds.height / image.extent.height)
+        let fitted = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        let centered = fitted.transformed(by: CGAffineTransform(
+            translationX: bounds.midX - fitted.extent.midX, y: bounds.midY - fitted.extent.midY))
+        let background = CIImage(color: .clear).cropped(to: bounds)
+        context.render(centered.composited(over: background), to: drawable.texture, commandBuffer: command,
+                       bounds: bounds, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)
+        #if !targetEnvironment(simulator)
+        drawable.addPresentedHandler { [weak self] shown in
+            let time = shown.presentedTime
+            DispatchQueue.main.async {
+                guard let self, self.isCurrent(epoch), self.window != nil, time > self.lastPresentationTime else { return }
+                self.lastPresentationTime = time
+                self.framePresented?(NSNumber(value: timestamp))
+            }
         }
-        displayLayer.enqueue(sample)
+        #endif
+        command.addCompletedHandler { [weak self] _ in
+            // Keep the decoded surface alive until Core Image finishes sampling it.
+            withExtendedLifetime(pixelBuffer) {}
+            self?.renderingQueue.async { [weak self] in self?.renderLatest() }
+        }
+        command.present(drawable)
+        command.commit()
     }
 }
 

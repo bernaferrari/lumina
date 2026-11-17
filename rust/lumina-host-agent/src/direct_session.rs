@@ -214,6 +214,7 @@ pub(crate) async fn stream_to_client(session: DirectSession) -> lumina_core::err
         &mut admitted.control_stream,
         &connection,
         &video_factory,
+        control_display.clone(),
         &session_id,
         session.video_available && admitted.permissions.view,
         session.configured_video_codec,
@@ -299,10 +300,9 @@ struct SessionMedia {
     stream: Option<lumina_transport::quic::VideoStream>,
     packet_rx: Option<tokio::sync::broadcast::Receiver<EncodedVideoFrame>>,
     media_rx: tokio::sync::watch::Receiver<bool>,
-    packet_tx: tokio::sync::broadcast::Sender<EncodedVideoFrame>,
     stream_config: Arc<StreamRuntimeConfig>,
     /// The session's own encoder, kept alive for as long as the session runs.
-    _video: Option<viewer_video::ViewerVideo>,
+    video: Option<viewer_video::ViewerVideo>,
     video_enabled: bool,
 }
 
@@ -327,7 +327,7 @@ impl SessionMedia {
             control_task,
             stream_config: &self.stream_config,
             media_rx: &mut self.media_rx,
-            packet_tx: &self.packet_tx,
+            video: self.video.as_ref(),
             packet_rx: &mut self.packet_rx,
             stream: &mut self.stream,
             video_key,
@@ -350,6 +350,7 @@ async fn negotiate_session_media(
     control_stream: &mut lumina_transport::quic::ControlStream,
     connection: &lumina_transport::quic::QuicConnection,
     video_factory: &viewer_video::ViewerVideoFactory,
+    display: Arc<crate::display_selection::DisplaySelection>,
     session_id: &str,
     offer_video: bool,
     configured_video_codec: VideoCodec,
@@ -362,6 +363,7 @@ async fn negotiate_session_media(
     } = negotiate_media(
         control_stream,
         video_factory,
+        display,
         session_id,
         offer_video,
         configured_video_codec,
@@ -374,16 +376,15 @@ async fn negotiate_session_media(
             let (width, height, bitrate, fps) = video_factory.defaults;
             Arc::new(StreamRuntimeConfig::viewer(width, height, bitrate, fps))
         });
-    let packet_tx = video
-        .as_ref()
-        .map(|video| video.packets.clone())
-        .unwrap_or_else(|| tokio::sync::broadcast::channel(8).0);
     let desktop_idle_signal = video
         .as_ref()
         .map(|video| video.idle.clone())
         .unwrap_or_else(|| Arc::new(AtomicU64::new(0)));
     let (media_tx, media_rx) = tokio::sync::watch::channel(video_enabled);
-    let packet_rx = video_enabled.then(|| packet_tx.subscribe());
+    let packet_rx = video
+        .as_ref()
+        .filter(|_| video_enabled)
+        .map(|video| video.subscribe());
     let stream = if video_enabled {
         Some(connection.open_video_stream().await?)
     } else {
@@ -394,9 +395,8 @@ async fn negotiate_session_media(
             stream,
             packet_rx,
             media_rx,
-            packet_tx,
             stream_config,
-            _video: video,
+            video,
             video_enabled,
         },
         ControlMedia {
@@ -452,6 +452,7 @@ struct NegotiatedMedia {
 async fn negotiate_media(
     control_stream: &mut lumina_transport::quic::ControlStream,
     video_factory: &viewer_video::ViewerVideoFactory,
+    display: Arc<crate::display_selection::DisplaySelection>,
     session_id: &str,
     offer_video: bool,
     configured_video_codec: VideoCodec,
@@ -478,7 +479,7 @@ async fn negotiate_media(
     let video = if offer_video {
         Some(
             video_factory
-                .open(session_id, profile)
+                .open(session_id, profile, display)
                 .map_err(lumina_core::error::LuminaError::Capture)?,
         )
     } else {
@@ -618,7 +619,7 @@ struct VideoPump<'a> {
     control_task: &'a mut tokio::task::JoinHandle<()>,
     stream_config: &'a Arc<StreamRuntimeConfig>,
     media_rx: &'a mut tokio::sync::watch::Receiver<bool>,
-    packet_tx: &'a tokio::sync::broadcast::Sender<EncodedVideoFrame>,
+    video: Option<&'a viewer_video::ViewerVideo>,
     packet_rx: &'a mut Option<tokio::sync::broadcast::Receiver<EncodedVideoFrame>>,
     stream: &'a mut Option<lumina_transport::quic::VideoStream>,
     video_key: &'a [u8; 32],
@@ -761,7 +762,10 @@ impl VideoPump<'_> {
     ) -> lumina_core::error::Result<()> {
         if *self.media_rx.borrow_and_update() {
             if self.packet_rx.is_none() {
-                *self.packet_rx = Some(self.packet_tx.subscribe());
+                let Some(video) = self.video else {
+                    return Ok(());
+                };
+                *self.packet_rx = Some(video.subscribe());
                 state.await_keyframe(self.stream_config);
                 state.next_send = Instant::now();
             }

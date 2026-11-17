@@ -4074,14 +4074,19 @@ dependencies = [
  "ironrdp-rdpdr",
  "ironrdp-rdpsnd",
  "ironrdp-svc",
+ "libc",
  "lumina-core",
  "reqwest 0.13.5",
  "ring",
  "rustls",
+ "rustls-platform-verifier",
+ "socket2 0.6.5",
  "sspi",
  "thiserror 2.0.21",
+ "tokio",
  "tokio-rustls",
  "tracing",
+ "webpki-root-certs",
  "x509-cert 0.3.0",
 ]
 
@@ -4096,6 +4101,9 @@ dependencies = [
  "chacha20poly1305",
  "http-body-util",
  "hyper-util",
+ "lumina-core",
+ "lumina-crypto",
+ "lumina-transport",
  "openidconnect",
  "parking_lot",
  "r2d2",
@@ -4113,6 +4121,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+ "webrtc",
 ]
 
 [[package]]

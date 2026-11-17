@@ -543,7 +543,7 @@ impl RelayPollLoop {
                 host_identity: poll.host_identity.clone(),
                 video_factory: poll.video_factory.clone(),
                 audio_tx: poll.audio_tx.clone(),
-                display_index: poll.display_index.clone(),
+                display_index: Arc::new(poll.display_index.fork()),
                 live_trust: poll.live_trust.clone(),
                 viewer_slots: self.viewer_slots.clone(),
                 permissions: poll.permissions,
@@ -720,6 +720,7 @@ async fn run_viewer_session(pending: PendingSession, viewer: RelayViewer) -> Vie
         permissions,
         video_key,
         accepted_profile,
+        video_requested,
     } = match admit_relay_viewer(
         pending,
         &host_identity,
@@ -755,7 +756,7 @@ async fn run_viewer_session(pending: PendingSession, viewer: RelayViewer) -> Vie
         }
     }));
 
-    let video = match video_factory.open(&session_id, accepted_profile) {
+    let video = match video_factory.open(&session_id, accepted_profile, display_index.clone()) {
         Ok(video) => video,
         Err(error) => {
             warn!("relay viewer encoder unavailable: {error}");
@@ -763,9 +764,9 @@ async fn run_viewer_session(pending: PendingSession, viewer: RelayViewer) -> Vie
         }
     };
     let stream_config = video.settings.clone();
-    let packet_tx = video.packets.clone();
     // This viewer's video subscription; companion `video` actions toggle it.
-    let (media_tx, mut media_rx) = tokio::sync::watch::channel(permissions.view);
+    let video_available = permissions.view && video_factory.configured;
+    let (media_tx, mut media_rx) = tokio::sync::watch::channel(video_available && video_requested);
     // Control/data-channel loop starts AFTER handshake so MSG_HANDSHAKE frames
     // are not consumed by the input/display handler. It is the shared
     // dispatcher: limits, permissions and input activity match direct viewers.
@@ -781,6 +782,7 @@ async fn run_viewer_session(pending: PendingSession, viewer: RelayViewer) -> Vie
             host_policy,
             limits,
             media: media_tx,
+            video_available,
             desktop_idle_signal: video.idle.clone(),
         },
     ));
@@ -797,7 +799,7 @@ async fn run_viewer_session(pending: PendingSession, viewer: RelayViewer) -> Vie
         &connection,
         &mut control_task,
         &mut media_rx,
-        &packet_tx,
+        &video,
         &stream_config,
         &video_key,
         &session_id,
@@ -822,6 +824,7 @@ struct AdmittedRelayViewer {
     permissions: HostPermissions,
     video_key: [u8; 32],
     accepted_profile: Option<lumina_core::control::StreamConfigPayload>,
+    video_requested: bool,
 }
 
 /// Connects the relay's WebRTC session, authenticates the viewer against
@@ -924,10 +927,10 @@ async fn admit_relay_viewer(
         connection: connection.as_ref(),
     };
     let (width, height, bitrate, fps) = video_factory.defaults;
-    let accepted_profile =
+    let (video_requested, accepted_profile) =
         match lumina_transport::session_intent::server_with_cursor_codec_and_profile(
             &mut intent_io,
-            permissions.view,
+            permissions.view && video_factory.configured,
             video_factory.codec,
             false,
             lumina_core::control::StreamConfigPayload {
@@ -940,7 +943,7 @@ async fn admit_relay_viewer(
         )
         .await
         {
-            Ok((_, _, profile)) => profile,
+            Ok((video, _, profile)) => (video, profile),
             Err(_) => {
                 warn!(
                     "relay session {session_id}: update both devices to negotiate video settings"
@@ -964,6 +967,7 @@ async fn admit_relay_viewer(
         permissions,
         video_key,
         accepted_profile,
+        video_requested,
     })
 }
 
@@ -973,31 +977,30 @@ async fn forward_relay_video(
     connection: &WebRtcConnection,
     control_task: &mut JoinHandle<()>,
     media_rx: &mut tokio::sync::watch::Receiver<bool>,
-    packet_tx: &broadcast::Sender<lumina_encode::video::EncodedVideoFrame>,
+    video: &crate::viewer_video::ViewerVideo,
     stream_config: &crate::stream_runtime::StreamRuntimeConfig,
     video_key: &[u8; 32],
     session_id: &str,
 ) {
-    let mut video_rx = packet_tx.subscribe();
+    let mut video_rx = None;
     let mut encryptor = Encryptor::new(video_key);
-    // A broadcast lag can discard dependent interframes. After any lag, wait
-    // for the next keyframe before forwarding again so the viewer decoder can
-    // recover instead of receiving an unusable partial chain.
-    stream_config.request_keyframe();
     let mut needs_keyframe = true;
     loop {
+        let enabled = *media_rx.borrow_and_update();
+        if enabled && video_rx.is_none() {
+            video_rx = Some(video.subscribe());
+            needs_keyframe = true;
+            stream_config.request_keyframe();
+        } else if !enabled {
+            video_rx = None;
+        }
         let received = tokio::select! {
             _ = &mut *control_task => break,
             changed = media_rx.changed() => {
                 if changed.is_err() { break; }
-                if *media_rx.borrow_and_update() {
-                    // Resuming: the decoder needs a fresh reference chain.
-                    needs_keyframe = true;
-                    stream_config.request_keyframe();
-                }
                 continue;
             }
-            received = video_rx.recv() => received,
+            received = async { video_rx.as_mut().unwrap().recv().await }, if video_rx.is_some() => received,
         };
         match received {
             Ok(encoded) => {

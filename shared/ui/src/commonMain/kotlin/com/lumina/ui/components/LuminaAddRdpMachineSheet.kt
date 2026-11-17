@@ -37,13 +37,15 @@ import com.lumina.ui.res.rdp_ssh_port
 import com.lumina.ui.res.rdp_ssh_username
 import com.lumina.ui.res.rdp_update
 import com.lumina.ui.res.rdp_wake_mac_optional
+import com.lumina.ui.res.protocol_tls_fingerprint
+import com.lumina.ui.res.rdp_tls_fingerprint_hint
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
 fun LuminaAddRdpMachineSheet(
     visible: Boolean,
     onDismiss: () -> Unit,
-    onSave: (RdpMachine, password: String?) -> Unit,
+    onSave: suspend (RdpMachine, password: String?) -> Unit,
     existing: RdpMachine? = null,
     onBack: (() -> Unit)? = null,
 ) {
@@ -52,6 +54,9 @@ fun LuminaAddRdpMachineSheet(
 
     var username by rememberSaveable(existing?.id, visible) { mutableStateOf(existing?.username.orEmpty()) }
     var domain by rememberSaveable(existing?.id, visible) { mutableStateOf(existing?.domain.orEmpty()) }
+    var fingerprint by rememberSaveable(existing?.id, visible) { mutableStateOf(existing?.rdpTlsFingerprint.orEmpty()) }
+    val normalizedFingerprint = fingerprint.trim().replace(":", "").lowercase()
+    val invalidFingerprint = normalizedFingerprint.isNotEmpty() && !Regex("[0-9a-f]{64}").matches(normalizedFingerprint)
     var password by remember(existing?.id, visible) { mutableStateOf("") }
 
     ProtocolMachineSheet(
@@ -80,7 +85,7 @@ fun LuminaAddRdpMachineSheet(
             filesOnlyTitle = null,
             filesOnlyHint = null,
             canSave = { draft ->
-                MachineEditorValidation.canSaveRdp(
+                !invalidFingerprint && MachineEditorValidation.canSaveRdp(
                     host = draft.host,
                     username = username,
                     portText = draft.portText,
@@ -112,6 +117,15 @@ fun LuminaAddRdpMachineSheet(
         },
         advancedFields = {
             ConnectionFormField(
+                value = fingerprint,
+                onValueChange = { fingerprint = it },
+                label = stringResource(Res.string.protocol_tls_fingerprint),
+                singleLine = true,
+                isError = invalidFingerprint,
+                supportingText = { FormFieldHint(stringResource(Res.string.rdp_tls_fingerprint_hint), isError = invalidFingerprint) },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            ConnectionFormField(
                 value = domain,
                 onValueChange = { domain = it },
                 label = stringResource(Res.string.field_domain_optional),
@@ -120,7 +134,8 @@ fun LuminaAddRdpMachineSheet(
             )
         },
         isProtocolDirty = {
-            username != existing?.username.orEmpty() ||
+            fingerprint != existing?.rdpTlsFingerprint.orEmpty() ||
+                username != existing?.username.orEmpty() ||
                 domain != existing?.domain.orEmpty() ||
                 password.isNotEmpty()
         },
@@ -154,6 +169,7 @@ fun LuminaAddRdpMachineSheet(
                     port = normalized.port,
                     username = username.trim(),
                     domain = domain.takeIf { it.isNotBlank() },
+                    rdpTlsFingerprint = normalizedFingerprint.takeIf { it.isNotEmpty() },
                     wakeMacAddress = draft.wakeMacAddress.takeIf { it.isNotBlank() },
                     sshTunnel = sshTunnel,
                 ),

@@ -9,6 +9,7 @@ import com.lumina.connectivity.vnc.connectionProfileForHost
 import com.lumina.domain.model.LuminaConfig
 import com.lumina.domain.model.RdpMachine
 import com.lumina.domain.model.RemoteHost
+import com.lumina.domain.model.ConnectionProfile
 import com.lumina.domain.model.SessionInvitation
 import com.lumina.domain.model.TransportPreference
 import com.lumina.domain.model.VncMachine
@@ -93,6 +94,8 @@ class HomeConnectCoordinator(
                 viewer =
                 config.viewer.copy(
                     relayConnectPassword = password,
+                    relayConnectDeviceId = deviceId,
+                    relayConnectUrl = config.connectivity.relayUrl,
                 ),
             )
         }
@@ -105,7 +108,11 @@ class HomeConnectCoordinator(
     suspend fun saveRelayDevicePassword(deviceId: String, password: String, displayName: String) {
         credentialVault.saveRelayPassword(deviceId, displayName, password)
         configRepository.updateConfig { config ->
-            config.copy(viewer = config.viewer.copy(relayConnectPassword = password))
+            config.copy(viewer = config.viewer.copy(
+                relayConnectPassword = password,
+                relayConnectDeviceId = deviceId,
+                relayConnectUrl = config.connectivity.relayUrl,
+            ))
         }
     }
 
@@ -143,22 +150,15 @@ class HomeConnectCoordinator(
     }
 
     suspend fun saveRdpMachine(machine: RdpMachine, password: String?) {
-        rdpMachineStore.saveMachine(machine)
-        if (!password.isNullOrBlank()) {
-            credentialVault.saveRdpPassword(machine.hostEndpointId(), machine.name, password)
-        }
+        rdpMachineStore.saveMachine(machine, password)
     }
 
     suspend fun deleteVncMachine(machine: VncMachine) {
         vncMachineStore.deleteMachine(machine.id)
-        credentialVault.remove(machine.hostEndpointId())
-        credentialVault.removeSshPassword(machine.id)
     }
 
     suspend fun deleteRdpMachine(machine: RdpMachine) {
         rdpMachineStore.deleteMachine(machine.id)
-        credentialVault.remove(machine.hostEndpointId())
-        credentialVault.removeSshPassword(machine.id)
     }
 
     suspend fun setSavedHostTransport(hostId: String, preference: TransportPreference, displayName: String) {
@@ -239,17 +239,47 @@ class HomeConnectCoordinator(
      */
     fun parseInvitationDeepLink(raw: String): SessionInvitation? = InvitationLinks.parse(raw)
 
-    /**
-     * Applies an invitation parsed from a deep link: persists the relay URL (so the
-     * viewer talks to the right relay) and returns the normalized invitation so the
-     * connect form can pre-fill device id / password / support code.
-     */
+    /** Resolve a legacy invitation without replacing the local relay enrollment. */
     suspend fun applyInvitation(invitation: SessionInvitation): SessionInvitation {
         val relayUrl = invitation.relayUrl?.let {
             normalizeRelayUrl(it) ?: throw IllegalArgumentException("This invitation is damaged. Ask for a new one.")
         }
-        if (relayUrl != null) applyRelayUrl(relayUrl)
-        return invitation.copy(relayUrl = relayUrl)
+        val normalized = invitation.copy(relayUrl = relayUrl)
+        if (relayUrl != null && relayUrl != configRepository.getConfig().connectivity.relayUrl?.trimEnd('/') &&
+            pairedInvitationProfile(normalized) == null
+        ) {
+            throw IllegalArgumentException("Use the computer’s pairing link to connect through a different relay.")
+        }
+        return normalized
+    }
+
+    private suspend fun pairedInvitationProfile(invitation: SessionInvitation): ConnectionProfile? {
+        val relayUrl = invitation.relayUrl ?: return null
+        val paired = configRepository.getConfig().security.pairingCertificates
+        return sessionRepository.getProfiles().singleOrNull { profile ->
+            profile.relayDeviceId == invitation.deviceId &&
+                profile.relayUrl?.let(::normalizeRelayUrl) == relayUrl &&
+                profile.hostId in paired &&
+                profile.browserScreen == null
+        }
+    }
+
+    suspend fun preparePairedInvitation(invitation: SessionInvitation): String? {
+        val profile = pairedInvitationProfile(invitation) ?: return null
+        val relayUrl = requireNotNull(invitation.relayUrl)
+        val code = invitation.supportCode?.takeIf { it.isNotBlank() }
+        if (code != null) {
+            val connection = relayDeviceRegistry.connectWithSupportCode(relayUrl, code)
+            if (connection.deviceId != invitation.deviceId) {
+                relayDeviceRegistry.takeSupportConnection(relayUrl, connection.deviceId)
+                error("The invitation code belongs to a different computer.")
+            }
+        } else {
+            val password = requireNotNull(invitation.password).trim()
+            require(password.isNotEmpty())
+            sessionRepository.saveProfile(profile.copy(relayRoutingPassword = password))
+        }
+        return profile.hostId
     }
 
     /**

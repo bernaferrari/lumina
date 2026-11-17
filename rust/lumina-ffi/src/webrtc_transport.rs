@@ -98,10 +98,7 @@ struct WebRtcEngineState {
     disconnect_epoch: u64,
     /// Viewer-side request/reply slot: the control pump completes it when the
     /// MSG_DIR_LIST reply to a fetch_remote_directory() request arrives.
-    pending_directory_response: Option<(
-        std::sync::mpsc::Sender<DirListPayload>,
-        lumina_core::file_browser::DirectoryParts,
-    )>,
+    directory_replies: crate::file_api::DirectoryReplies,
     clipboard_callback: Option<Arc<dyn ClipboardCallback>>,
     file_callback: Option<Arc<dyn FileTransferCallback>>,
     collab_callback: Option<Arc<dyn CollabCallback>>,
@@ -128,7 +125,7 @@ impl WebRtcEngineState {
             host_grant: None,
             displays: Vec::new(),
             pending_display_response: None,
-            pending_directory_response: None,
+            directory_replies: Default::default(),
             connecting: false,
             disconnect_epoch: 0,
             clipboard_callback: None,
@@ -165,7 +162,7 @@ impl WebRtcEngineState {
         self.host_grant = None;
         self.displays.clear();
         self.pending_display_response = None;
-        self.pending_directory_response = None;
+        self.directory_replies = Default::default();
         self.clipboard_callback = None;
         self.file_callback = None;
         self.collab_callback = None;
@@ -562,7 +559,7 @@ pub(crate) fn fetch_remote_directory_for(
     session: &crate::engine::SessionLease,
     path: String,
 ) -> Result<lumina_core::file_browser::DirListPayload, LuminaFfiError> {
-    let response = {
+    let (id, response) = {
         let mut registry = WEBRTC.lock();
         let state = registry
             .state_for_mut(session)
@@ -570,25 +567,22 @@ pub(crate) fn fetch_remote_directory_for(
         if state.connection.is_none() {
             return Err(LuminaFfiError::NotInitialized);
         }
-        if state.pending_directory_response.is_some() {
-            return Err(LuminaFfiError::Transport);
-        }
-        let (sender, response) = std::sync::mpsc::channel();
-        state.pending_directory_response = Some((sender, Default::default()));
-        response
+        state.directory_replies.start()?
     };
-    if let Err(error) = send_control_for(session, ControlMessage::list_dir(path)) {
+    let cancel = || {
         if let Some(state) = WEBRTC.lock().state_for_mut(session) {
-            state.pending_directory_response = None;
+            state.directory_replies.cancel(id);
         }
+    };
+    if let Err(error) = send_control_for(session, ControlMessage::list_dir_request(path, Some(id)))
+    {
+        cancel();
         return Err(error);
     }
     response
         .recv_timeout(std::time::Duration::from_secs(3))
         .map_err(|_| {
-            if let Some(state) = WEBRTC.lock().state_for_mut(session) {
-                state.pending_directory_response.take();
-            }
+            cancel();
             LuminaFfiError::Transport
         })
 }

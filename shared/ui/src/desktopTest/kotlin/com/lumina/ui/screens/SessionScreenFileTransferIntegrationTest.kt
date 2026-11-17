@@ -76,6 +76,7 @@ import com.lumina.ui.platform.ReceivedFilesHistory
 import com.lumina.ui.platform.exportReceivedFileSnapshot
 import com.lumina.ui.preview.HostPreviewStore
 import com.lumina.ui.res.Res
+import com.lumina.ui.res.session_choose_another_file
 import com.lumina.ui.res.cancel
 import com.lumina.ui.res.common_disconnect
 import com.lumina.ui.res.common_switch_display
@@ -314,7 +315,7 @@ class SessionScreenFileTransferIntegrationTest {
                 fixture.tap(fixture.buttonNamed(l10n(Res.string.ui_file_transfers_d65ed3)))
                 fixture.awaitTransferDialog()
                 assertTrue(l10n(Res.string.msg_complete, "notes.txt") in fixture.texts())
-                assertTrue(fixture.transferButtonsText("Try again").isEmpty())
+                assertTrue(fixture.transferButtonsText(l10n(Res.string.session_choose_another_file)).isEmpty())
                 assertEquals(
                     "received-fixture-local-token",
                     fixture.vm.container.stateFlow.value.transfers.fileTransfers.single().receivedFileToken,
@@ -366,13 +367,13 @@ class SessionScreenFileTransferIntegrationTest {
                 fixture.awaitTransferDialog()
                 assertTrue(fixture.texts().any { "Transfer timed out" in it })
                 if (status == ConnectionStatus.CONNECTED) {
-                    val retry = fixture.transferButtonText("Try again")
+                    val retry = fixture.transferButtonText(l10n(Res.string.session_choose_another_file))
                     assertTrue(retry.config.contains(SemanticsProperties.Disabled), "A retry needs current remote file authority")
                     val previousCalls = fixture.engine.directoryCalls.size
                     fixture.tap(retry)
                     assertEquals(previousCalls, fixture.engine.directoryCalls.size)
                 } else {
-                    assertTrue(fixture.transferButtonsText("Try again").isEmpty())
+                    assertTrue(fixture.transferButtonsText(l10n(Res.string.session_choose_another_file)).isEmpty())
                 }
                 fixture.escape()
             }
@@ -836,7 +837,7 @@ class SessionScreenFileTransferIntegrationTest {
         override suspend fun getProfiles() = listOf(profile)
         override suspend fun saveProfile(profile: ConnectionProfile) = Unit
         override suspend fun deleteProfile(id: String) = Unit
-        override suspend fun saveMachineAtomic(profile: ConnectionProfile, host: RemoteHost?, vncPassword: String?, sshPassword: String?) =
+        override suspend fun saveMachineAtomic(profile: ConnectionProfile, host: RemoteHost?, vncPassword: String?, sshPassword: String?, rdpPassword: String?) =
             Unit
         override suspend fun deleteMachineCascade(hostId: String) = Unit
         override suspend fun profileForHostId(hostId: String) = profile.takeIf { it.hostId == hostId }

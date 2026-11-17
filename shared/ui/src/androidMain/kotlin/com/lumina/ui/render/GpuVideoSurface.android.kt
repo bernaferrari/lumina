@@ -19,6 +19,7 @@ actual fun GpuVideoSurface(
     viewportPanX: Float,
     viewportPanY: Float,
     nativeSessionGeneration: Long,
+    onFramePresented: (Long?) -> Unit,
 ) {
     val attached = remember(nativeSessionGeneration) { arrayOfNulls<Any>(1) }
     val dimensions = rememberUpdatedState(width to height)

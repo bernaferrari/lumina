@@ -15,7 +15,7 @@ use lumina_encode::{MotionMetrics, compute_motion_diff};
 use parking_lot::Mutex;
 use tracing::{debug, info, warn};
 
-use crate::capture_fanout::{CaptureFanout, CaptureSubscription};
+use crate::capture_fanout::{CaptureFanout, CaptureSubscription, SecondaryCaptures};
 use crate::capture_policy::*;
 use crate::display_selection::{DisplayRequest, DisplaySelection};
 use crate::encoder_runtime::EncoderRuntime;
@@ -36,6 +36,8 @@ pub(crate) struct EncodeLoop {
     pub(crate) sharing_state: SharingState,
     pub(crate) desktop_idle_signal: Arc<AtomicU64>,
     pub(crate) shared_capture: Arc<CaptureFanout>,
+    pub(crate) default_display: Arc<DisplaySelection>,
+    pub(crate) secondary: Option<Arc<SecondaryCaptures>>,
     pub(crate) stop: Arc<AtomicBool>,
 }
 
@@ -50,12 +52,28 @@ struct EncodeContext {
     sharing_state: SharingState,
     desktop_idle_signal: Arc<AtomicU64>,
     shared_capture: Arc<CaptureFanout>,
+    default_display: Arc<DisplaySelection>,
+    secondary: Option<Arc<SecondaryCaptures>>,
+}
+
+impl EncodeContext {
+    fn subscribe(&self, request: &DisplayRequest) -> Option<CaptureSubscription> {
+        let primary = self.default_display.request();
+        if request.name == primary.name
+            && (request.name.is_some() || request.index == primary.index)
+        {
+            Some(self.shared_capture.subscribe())
+        } else {
+            self.secondary.as_ref()?.subscribe(request)
+        }
+    }
 }
 
 /// What the loop owns and replaces as settings, outputs and encoders change.
 struct EncodeState {
     active: ActivePipeline,
-    capture: CaptureSubscription,
+    capture: Option<CaptureSubscription>,
+    capture_request: Option<DisplayRequest>,
     encoder: VideoEncoderBackend,
     encoder_preference: EncoderPreference,
     video_failed: bool,
@@ -123,72 +141,10 @@ pub(crate) fn run_encode_loop(encode: EncodeLoop) -> Result<(), String> {
         sharing_state,
         desktop_idle_signal,
         shared_capture,
+        default_display,
+        secondary,
         stop,
     } = encode;
-    // Control-only connections and an unused publication must not allocate an
-    // encoder or activate capture. A subscription proves demand; Drop cancels
-    // this bounded wait along with the viewer's media lifetime.
-    while packet_tx.receiver_count() == 0 {
-        if stop.load(Ordering::Acquire) {
-            return Ok(());
-        }
-        thread::sleep(Duration::from_millis(10));
-    }
-    let (max_width, max_height, bitrate_kbps, fps, color_matrix) = stream_config.snapshot();
-    let frame_interval = Duration::from_micros(1_000_000 / u64::from(fps.max(1)));
-    let active = ActivePipeline {
-        display: display_index.index(),
-        max_width,
-        max_height,
-        bitrate_kbps,
-        fps,
-        matrix: color_matrix,
-    };
-    let capture = shared_capture.subscribe();
-    let encoder = match open_encoder(video_codec, &active, speed_preset, encoder_preference) {
-        Ok(encoder) => encoder,
-        Err(error) => {
-            // Startup failure is reported through video_state=failed (the
-            // supervisor publishes the returned reason) instead of exiting
-            // the process or silently disabling video; control-only
-            // sessions keep working.
-            return Err(format!(
-                "{video_codec:?} encoder failed at startup ({error}); pick a supported codec via --codec"
-            ));
-        }
-    };
-    // Capture pipeline and encoder are open, but readiness is only claimed
-    // once encoded output has actually been produced (see the ready rule at
-    // the encode step below). Publishing `initializing` also clears any
-    // failed status left over from the bounded startup retry loop above.
-    let video_failed = false;
-    sharing_state.set_video(VideoServiceStatus::initializing());
-    let retry = EncodeRetryState::fresh_pipeline();
-    let next_frame = Instant::now();
-    let differ = FrameAnalysis::for_encoder(&encoder);
-    let packet_pool = Mutex::new(Vec::<EncodedVideoFrame>::new());
-    let last_reconfig_attempt = Instant::now();
-    let last_recovery_probe = Instant::now();
-    let mut state = EncodeState {
-        active,
-        capture,
-        encoder,
-        encoder_preference,
-        video_failed,
-        previous: None,
-        retry,
-        refinement: StaticRefinement::default(),
-        encoder_generation_changed: false,
-        frame_interval,
-        next_frame,
-        differ,
-        packet_pool,
-        frame_failures: 0,
-        last_reconfig_attempt,
-        last_recovery_probe,
-        encoded_generation: None,
-        profiled_frames: 0,
-    };
     let context = EncodeContext {
         display_index,
         stream_config,
@@ -199,35 +155,122 @@ pub(crate) fn run_encode_loop(encode: EncodeLoop) -> Result<(), String> {
         sharing_state,
         desktop_idle_signal,
         shared_capture,
+        default_display,
+        secondary,
     };
 
     while !stop.load(Ordering::Acquire) {
-        state.recover_pipeline(&context);
-        if context.packet_tx.receiver_count() == 0 {
-            state.idle();
-            thread::sleep(Duration::from_millis(100));
-            continue;
+        // Control-only connections and an unused publication must not allocate an
+        // encoder or activate capture. A subscription proves demand; Drop cancels
+        // this bounded wait along with the viewer's media lifetime.
+        while context.packet_tx.receiver_count() == 0 {
+            if stop.load(Ordering::Acquire) {
+                return Ok(());
+            }
+            thread::park();
         }
-        state.apply_pending_encoder(&context);
-        state.apply_requested_config(&context);
-        let Some(SelectedCapture {
-            raw_frame,
-            frame_selection,
-            mut timings,
-        }) = state.capture_selected_frame(&context)
-        else {
-            continue;
+        let (max_width, max_height, bitrate_kbps, fps, color_matrix) =
+            context.stream_config.snapshot();
+        let frame_interval = Duration::from_micros(1_000_000 / u64::from(fps.max(1)));
+        let active = ActivePipeline {
+            display: context.display_index.index(),
+            max_width,
+            max_height,
+            bitrate_kbps,
+            fps,
+            matrix: color_matrix,
         };
-        let Some(frame) = state.prepare_frame(&context, raw_frame, &mut timings) else {
-            continue;
+        let encoder = match open_encoder(
+            context.video_codec,
+            &active,
+            context.speed_preset,
+            encoder_preference,
+        ) {
+            Ok(encoder) => encoder,
+            Err(error) => {
+                // Startup failure is reported through video_state=failed (the
+                // supervisor publishes the returned reason) instead of exiting
+                // the process or silently disabling video; control-only
+                // sessions keep working.
+                return Err(format!(
+                    "{:?} encoder failed at startup ({error}); pick a supported codec via --codec",
+                    context.video_codec
+                ));
+            }
         };
-        let Some(analyzed) = state.analyze_frame(&context, &frame, &mut timings) else {
-            continue;
+        // Capture pipeline and encoder are open, but readiness is only claimed
+        // once encoded output has actually been produced (see the ready rule at
+        // the encode step below). Publishing `initializing` also clears any
+        // failed status left over from the bounded startup retry loop above.
+        let video_failed = false;
+        context
+            .sharing_state
+            .set_video(VideoServiceStatus::initializing());
+        let retry = EncodeRetryState::fresh_pipeline();
+        let next_frame = Instant::now();
+        let differ = FrameAnalysis::for_encoder(&encoder);
+        let packet_pool = Mutex::new(Vec::<EncodedVideoFrame>::new());
+        let last_reconfig_attempt = Instant::now();
+        let last_recovery_probe = Instant::now();
+        let mut state = EncodeState {
+            active,
+            capture: None,
+            capture_request: None,
+            encoder,
+            encoder_preference,
+            video_failed,
+            previous: None,
+            retry,
+            refinement: StaticRefinement::default(),
+            encoder_generation_changed: false,
+            frame_interval,
+            next_frame,
+            differ,
+            packet_pool,
+            frame_failures: 0,
+            last_reconfig_attempt,
+            last_recovery_probe,
+            encoded_generation: None,
+            profiled_frames: 0,
         };
-        let Some(packet_buf) = state.encode_frame(&context, &frame, &analyzed, &mut timings) else {
-            continue;
-        };
-        state.publish_frame(&context, frame, packet_buf, &frame_selection, timings);
+        let mut idle_since = None;
+        while !stop.load(Ordering::Acquire) {
+            state.recover_pipeline(&context);
+            if context.packet_tx.receiver_count() == 0 {
+                let deadline = *idle_since.get_or_insert_with(|| {
+                    state.idle();
+                    Instant::now() + Duration::from_secs(2)
+                });
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    break;
+                }
+                thread::park_timeout(remaining);
+                continue;
+            }
+            idle_since = None;
+            state.apply_pending_encoder(&context);
+            state.apply_requested_config(&context);
+            let Some(SelectedCapture {
+                raw_frame,
+                frame_selection,
+                mut timings,
+            }) = state.capture_selected_frame(&context)
+            else {
+                continue;
+            };
+            let Some(frame) = state.prepare_frame(&context, raw_frame, &mut timings) else {
+                continue;
+            };
+            let Some(analyzed) = state.analyze_frame(&context, &frame, &mut timings) else {
+                continue;
+            };
+            let Some(packet_buf) = state.encode_frame(&context, &frame, &analyzed, &mut timings)
+            else {
+                continue;
+            };
+            state.publish_frame(&context, frame, packet_buf, &frame_selection, timings);
+        }
     }
     Ok(())
 }
@@ -236,7 +279,9 @@ impl EncodeState {
     /// No viewer is subscribed: stop capturing.
     fn idle(&mut self) {
         self.refinement = StaticRefinement::default();
-        self.capture.pause();
+        if let Some(capture) = self.capture.as_mut() {
+            capture.pause();
+        }
         // A broadcast channel without viewers is idle, not disconnected.
         // Keep the worker alive for a later connection, without capturing.
         self.retry.force_keyframe = true;
@@ -266,7 +311,8 @@ impl EncodeState {
             );
             match probe {
                 Ok(new_encoder) => {
-                    self.capture = ctx.shared_capture.subscribe();
+                    self.capture = None;
+                    self.capture_request = None;
                     self.encoder = new_encoder;
                     self.encoded_generation = None;
                     self.encoder_generation_changed = true;
@@ -353,7 +399,8 @@ impl EncodeState {
             ) {
                 Ok(new_encoder) => {
                     self.active = reconfig_decision(&requested, &self.active, true);
-                    self.capture = ctx.shared_capture.subscribe();
+                    self.capture = None;
+                    self.capture_request = None;
                     self.encoder = new_encoder;
                     self.encoded_generation = None;
                     self.frame_interval = Duration::from_micros(1_000_000 / u64::from(fps.max(1)));
@@ -393,7 +440,19 @@ impl EncodeState {
     /// encoder that could not be recreated for a newly selected output.
     fn capture_selected_frame(&mut self, ctx: &EncodeContext) -> Option<SelectedCapture> {
         let capture_started = Instant::now();
-        let raw_frame = match self.capture.capture_frame() {
+        let request = ctx.display_index.request();
+        if !self.capture_request.as_ref().is_some_and(|previous| {
+            previous.generation == request.generation && previous.name == request.name
+        }) || self.capture.is_none()
+        {
+            self.capture = ctx.subscribe(&request);
+            self.capture_request = Some(request.clone());
+        }
+        let Some(capture) = self.capture.as_mut() else {
+            thread::sleep(CAPTURE_RETRY_INTERVAL);
+            return None;
+        };
+        let raw_frame = match capture.capture_frame() {
             Ok(frame) => {
                 if self.frame_failures > 0 {
                     // Frames flow again after a reported outage: force a
@@ -421,7 +480,13 @@ impl EncodeState {
                 return None;
             }
         };
-        let frame_selection = self.capture.selection_request().cloned()?;
+        let captured = capture.selection_request()?;
+        if captured.name != request.name
+            || (request.name.is_none() && captured.index != request.index)
+        {
+            return None;
+        }
+        let frame_selection = request;
         ctx.display_index.with_current(&frame_selection, || ())?;
         if self.encoded_generation != Some(frame_selection.generation) {
             if self.encoded_generation.is_some() {
@@ -452,8 +517,7 @@ impl EncodeState {
             self.refinement = StaticRefinement::default();
         }
         let capture_wait_us = capture_started.elapsed().as_micros() as u64;
-        let capture_us = self
-            .capture
+        let capture_us = capture
             .last_frame_timing()
             .map(|timing| timing.0.saturating_add(timing.1))
             .unwrap_or(capture_wait_us);
@@ -478,7 +542,10 @@ impl EncodeState {
         timings: &mut FrameTimings,
     ) -> Option<Arc<CapturedFrame>> {
         let preparation_started = Instant::now();
-        if let Some(recovered_display) = self.capture.active_display_index()
+        if let Some(recovered_display) = self
+            .capture
+            .as_ref()
+            .and_then(CaptureSubscription::active_display_index)
             && recovered_display != self.active.display
         {
             info!(
@@ -784,7 +851,11 @@ impl EncodeState {
                     );
                     let keyframe = u64::from(encoded.is_keyframe);
                     let bytes = encoded.data.len() as u64;
+                    let timestamp = encoded.timestamp_us;
                     let result = ctx.packet_tx.send(encoded);
+                    if result.is_ok() {
+                        ctx.display_index.record_frame(timestamp, keyframe != 0);
+                    }
                     span.finish(
                         if result.is_ok() {
                             lumina_core::stage_trace::Outcome::Success

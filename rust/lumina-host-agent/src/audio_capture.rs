@@ -20,7 +20,8 @@ use tokio::sync::broadcast;
 #[cfg(not(target_os = "linux"))]
 use tracing::info;
 use tracing::warn;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", all(test, unix)))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod linux_monitor;
 
 pub fn spawn_audio_capture(

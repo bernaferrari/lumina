@@ -1,5 +1,6 @@
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use lumina_core::error::{LuminaError, Result};
@@ -15,6 +16,7 @@ use crate::encodings::{
 use crate::extended_clipboard::{
     self, ExtendedClipboardData, encode_image_provide, encode_text_provide,
 };
+use crate::input::{InputEvent, VncInputQueue};
 use crate::protocol::{
     PixelFormat, RFB_VERSION, SECURITY_NONE, SECURITY_VNC_AUTH, ServerInfo, VncAuthMode,
     VncConnectOptions, VncEndpoint, decode_cut_text, encode_client_cut_text, parse_server_init,
@@ -76,6 +78,9 @@ pub struct VncClient {
     viewport_w: u16,
     viewport_h: u16,
     cursor: Option<CursorState>,
+    cursor_revision: u64,
+    input: Option<Arc<VncInputQueue>>,
+    input_read_deadline: Option<Instant>,
     extended_clipboard_enabled: bool,
     /// Rectangles described in the debug log so far; only the first few are.
     logged_rects: u32,
@@ -236,6 +241,9 @@ impl VncClient {
             viewport_w: 0,
             viewport_h: 0,
             cursor: None,
+            cursor_revision: 0,
+            input: None,
+            input_read_deadline: None,
             extended_clipboard_enabled: false,
             logged_rects: 0,
             read_timeout,
@@ -384,31 +392,60 @@ impl VncClient {
         on_frame: &mut dyn FnMut(&[u8], u16, u16),
         on_clipboard: &mut dyn FnMut(ExtendedClipboardData),
     ) -> Result<bool> {
+        self.flush_input()?;
         let mut header = [0u8; 1];
         let transport = |error: std::io::Error| LuminaError::Transport(error.to_string());
         self.read_timeout.set(Some(wait)).map_err(transport)?;
         let started = self.stream.read(&mut header);
-        self.read_timeout.set(None).map_err(transport)?;
-        match started {
+        let result = match started {
             Ok(0) => Err(LuminaError::Transport(
                 "the server closed the connection".into(),
             )),
             Ok(_) => {
-                self.handle_server_message(header[0], on_frame, on_clipboard)?;
-                Ok(true)
+                if self.input.is_some() {
+                    self.input_read_deadline = Some(Instant::now() + MESSAGE_READ_TIMEOUT);
+                } else {
+                    self.read_timeout.set(None).map_err(transport)?;
+                }
+                self.handle_server_message(header[0], on_frame, on_clipboard)
+                    .map(|()| true)
             }
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    std::io::ErrorKind::WouldBlock
-                        | std::io::ErrorKind::TimedOut
-                        | std::io::ErrorKind::Interrupted
-                ) =>
-            {
-                Ok(false)
-            }
+            Err(error) if is_read_retry(&error) => Ok(false),
             Err(error) => Err(transport(error)),
+        };
+        self.input_read_deadline = None;
+        self.read_timeout.set(None).map_err(transport)?;
+        let started = result?;
+        self.flush_input()?;
+        Ok(started)
+    }
+
+    pub fn attach_input_queue(&mut self) -> Arc<VncInputQueue> {
+        let queue = Arc::new(VncInputQueue::default());
+        self.input = Some(queue.clone());
+        queue
+    }
+
+    pub fn flush_input(&mut self) -> Result<()> {
+        if let Some(queue) = self
+            .input
+            .as_ref()
+            .filter(|queue| queue.has_work())
+            .cloned()
+        {
+            for _ in 0..32 {
+                match queue.pop()? {
+                    Some(InputEvent::Pointer { x, y, buttons, .. }) => {
+                        self.send_pointer_event(x, y, buttons)?;
+                    }
+                    Some(InputEvent::Key(symbol, pressed)) => {
+                        self.send_key_event(symbol, pressed)?
+                    }
+                    None => break,
+                }
+            }
         }
+        Ok(())
     }
 
     fn handle_server_message(
@@ -429,6 +466,10 @@ impl VncClient {
             other => return Err(LuminaError::Other(format!("unknown RFB message {other}"))),
         }
         Ok(())
+    }
+
+    pub fn cursor_revision(&self) -> u64 {
+        self.cursor_revision
     }
 
     pub fn cursor_state(&self) -> Option<&CursorState> {
@@ -1067,7 +1108,9 @@ impl VncClient {
 
     fn decode_cursor(&mut self, hotspot_x: u16, hotspot_y: u16, w: u16, h: u16) -> Result<()> {
         if w == 0 || h == 0 {
-            self.cursor = None;
+            if self.cursor.take().is_some() {
+                self.cursor_revision = self.cursor_revision.wrapping_add(1);
+            }
             return Ok(());
         }
         let bpp = self.framebuffer.bpp();
@@ -1095,6 +1138,7 @@ impl VncClient {
                 rgba[out + 3] = if mask_bit != 0 { 255 } else { 0 };
             }
         }
+        self.cursor_revision = self.cursor_revision.wrapping_add(1);
         self.cursor = Some(CursorState {
             width: w,
             height: h,
@@ -1105,11 +1149,43 @@ impl VncClient {
         Ok(())
     }
 
-    fn read_fully(&mut self, buffer: &mut [u8]) -> Result<()> {
-        self.stream
-            .read_exact(buffer)
-            .map_err(|error| LuminaError::Transport(error.to_string()))
+    fn read_fully(&mut self, mut buffer: &mut [u8]) -> Result<()> {
+        let transport = |error: std::io::Error| LuminaError::Transport(error.to_string());
+        if self.input_read_deadline.is_none() {
+            return self.stream.read_exact(buffer).map_err(transport);
+        }
+        while !buffer.is_empty() {
+            self.flush_input()?;
+            let chunk = buffer.len().min(64 * 1024);
+            match self.stream.read(&mut buffer[..chunk]) {
+                Ok(0) => {
+                    return Err(LuminaError::Transport(
+                        "the server closed the connection".into(),
+                    ));
+                }
+                Ok(bytes) => {
+                    buffer = &mut buffer[bytes..];
+                    self.input_read_deadline = Some(Instant::now() + MESSAGE_READ_TIMEOUT);
+                }
+                Err(error)
+                    if is_read_retry(&error)
+                        && self
+                            .input_read_deadline
+                            .is_some_and(|deadline| Instant::now() < deadline) => {}
+                Err(error) => return Err(transport(error)),
+            }
+        }
+        Ok(())
     }
+}
+
+fn is_read_retry(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::WouldBlock
+            | std::io::ErrorKind::TimedOut
+            | std::io::ErrorKind::Interrupted
+    )
 }
 
 fn pick_security_type(
@@ -1289,6 +1365,9 @@ mod tests {
             viewport_w: width,
             viewport_h: height,
             cursor: None,
+            cursor_revision: 0,
+            input: None,
+            input_read_deadline: None,
             extended_clipboard_enabled: false,
             logged_rects: 0,
             read_timeout,
@@ -1301,6 +1380,41 @@ mod tests {
     fn send(server_end: &mut TcpStream, bytes: &[u8]) {
         server_end.write_all(bytes).unwrap();
         server_end.flush().unwrap();
+    }
+
+    #[test]
+    fn pointer_is_sent_before_a_partial_rectangle_finishes() {
+        let (mut client, mut server) = loopback_client(10, 10);
+        let input = client.attach_input_queue();
+        // One 1×1 raw rectangle with its pixel still in flight.
+        send(
+            &mut server,
+            &[0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0],
+        );
+        server
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let peer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(40));
+            input.pointer(9, 7, 1).unwrap();
+            let mut event = [0; 6];
+            let result = server.read_exact(&mut event);
+            send(&mut server, &[0, 0, 0, 0]);
+            result.unwrap();
+            assert_eq!(event, [5, 1, 0, 9, 0, 7]);
+        });
+        let mut frames = 0;
+        assert!(
+            client
+                .poll_server_message(
+                    Duration::from_millis(10),
+                    &mut |_, _, _| frames += 1,
+                    &mut |_| {}
+                )
+                .unwrap()
+        );
+        peer.join().unwrap();
+        assert_eq!(frames, 1);
     }
 
     #[test]

@@ -73,6 +73,11 @@ impl Session {
         Ok(out)
     }
 
+    /// Release the viewer transport and leave the host application available for resume.
+    pub fn detach(mut self) {
+        self.owned_launch = false;
+    }
+
     /// The running session over its established transport, with fresh
     /// liveness clocks and the ciphers RTSP selected.
     fn from_parts(

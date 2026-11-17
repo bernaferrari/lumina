@@ -81,33 +81,45 @@ pub(super) fn cursor_presentation_response(mode: Option<&str>) -> DesktopCompani
 pub(super) fn snapshot() -> Result<DesktopCompanionSnapshot, String> {
     #[cfg(target_os = "linux")]
     {
-        let mut sync = desktop_sync().lock();
-        for attempt in 0..MAX_RECONCILE_ATTEMPTS {
-            // The subscription is established before the first query in the
-            // authoritative assembly. Events seen after the query cause a
-            // bounded retry; persistent churn becomes an explicit resync
-            // error instead of an unbounded polling/backlog loop.
-            sync.begin_snapshot();
-            let mut snapshot = snapshot_authoritative()?;
-            if sync.changed_during_snapshot() {
-                if attempt + 1 < MAX_RECONCILE_ATTEMPTS {
-                    continue;
-                }
-                return Err("desktop state changed during snapshot; resync required".to_owned());
-            }
-            snapshot.generation = desktop_generation();
-            snapshot.revision = sync.commit_fingerprint(snapshot_fingerprint(&snapshot));
-            snapshot
-                .project_catalog(None)
-                .map_err(|error| error.to_string())?;
-            return Ok(snapshot);
-        }
-        unreachable!("bounded snapshot reconciliation always returns")
+        snapshot_until(None)
     }
     #[cfg(not(target_os = "linux"))]
     {
         snapshot_authoritative()
     }
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn snapshot_until(
+    deadline: Option<std::time::Instant>,
+) -> Result<DesktopCompanionSnapshot, String> {
+    let mut sync = match deadline {
+        Some(deadline) => desktop_sync()
+            .try_lock_until(deadline)
+            .ok_or("desktop snapshot deadline exceeded")?,
+        None => desktop_sync().lock(),
+    };
+    for attempt in 0..MAX_RECONCILE_ATTEMPTS {
+        // The subscription is established before the first query in the
+        // authoritative assembly. Events seen after the query cause a
+        // bounded retry; persistent churn becomes an explicit resync
+        // error instead of an unbounded polling/backlog loop.
+        sync.begin_snapshot();
+        let mut snapshot = snapshot_authoritative_until(deadline)?;
+        if sync.changed_during_snapshot() {
+            if attempt + 1 < MAX_RECONCILE_ATTEMPTS {
+                continue;
+            }
+            return Err("desktop state changed during snapshot; resync required".to_owned());
+        }
+        snapshot.generation = desktop_generation();
+        snapshot.revision = sync.commit_fingerprint(snapshot_fingerprint(&snapshot));
+        snapshot
+            .project_catalog(None)
+            .map_err(|error| error.to_string())?;
+        return Ok(snapshot);
+    }
+    unreachable!("bounded snapshot reconciliation always returns")
 }
 
 pub(super) fn snapshot_fingerprint(snapshot: &DesktopCompanionSnapshot) -> u64 {
@@ -133,8 +145,18 @@ pub(super) fn snapshot_fingerprint(snapshot: &DesktopCompanionSnapshot) -> u64 {
 }
 
 pub(super) fn snapshot_authoritative() -> Result<DesktopCompanionSnapshot, String> {
+    snapshot_authoritative_until(None)
+}
+
+fn snapshot_authoritative_until(
+    deadline: Option<std::time::Instant>,
+) -> Result<DesktopCompanionSnapshot, String> {
     #[cfg(target_os = "linux")]
     {
+        let ipc_json = |command: &str| match deadline {
+            Some(deadline) => ipc_json_until(command, deadline),
+            None => ipc_json(command),
+        };
         let workspaces = ipc_json("workspaces")?;
         let clients = ipc_json("clients")?;
         let active_workspace = ipc_json("activeworkspace").ok();
@@ -291,7 +313,7 @@ pub(super) fn snapshot_authoritative() -> Result<DesktopCompanionSnapshot, Strin
         }
         // An unreadable notification daemon is reported as provider-unavailable,
         // never as a silently quiet desktop (RVW-W).
-        let (notifications, notifications_available) = match read_notifications() {
+        let (notifications, notifications_available) = match read_notifications(deadline) {
             Some(list) => (list, true),
             None => (Vec::new(), false),
         };
@@ -337,6 +359,7 @@ pub(super) fn snapshot_authoritative() -> Result<DesktopCompanionSnapshot, Strin
     }
     #[cfg(not(target_os = "linux"))]
     {
+        let _ = deadline;
         Err("Hyprland companion is only supported on Linux".to_owned())
     }
 }
@@ -505,17 +528,19 @@ pub(super) const MAX_NOTIFICATION_LIST_BYTES: usize = 1024 * 1024;
 /// Read the current notification owner. Unsupported, failed or oversized
 /// providers remain unavailable, rather than appearing to have an empty inbox.
 #[cfg(target_os = "linux")]
-pub(super) fn read_notifications() -> Option<Vec<lumina_core::companion::CompanionNotification>> {
+fn read_notifications(
+    deadline: Option<Instant>,
+) -> Option<Vec<lumina_core::companion::CompanionNotification>> {
     use std::process::{Command, Stdio};
-    use std::time::Duration;
 
-    match companion_notifications::current_provider()? {
+    match companion_notifications::current_provider(deadline)? {
         companion_notifications::Provider::Quickshell(pid) => {
-            return companion_notifications::read_quickshell(pid);
+            return companion_notifications::read_quickshell(pid, deadline);
         }
         companion_notifications::Provider::Mako => {}
     }
 
+    let timeout = companion_notifications::notification_wait(deadline)?;
     // Mako's CLI changed from busctl JSON to human-readable text. The
     // underlying aa{sv} method is stable and does not depend on that formatting.
     let child = Command::new("busctl")
@@ -534,7 +559,7 @@ pub(super) fn read_notifications() -> Option<Vec<lumina_core::companion::Compani
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
-    let bytes = read_bounded_notification_output(child, Duration::from_secs(2))?;
+    let bytes = read_bounded_notification_output(child, timeout)?;
     let value = serde_json::from_slice::<Value>(&bytes).ok()?;
     mako_listing_notifications(&value)
 }

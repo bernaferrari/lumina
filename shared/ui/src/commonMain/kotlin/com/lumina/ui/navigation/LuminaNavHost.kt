@@ -16,6 +16,7 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -34,6 +35,9 @@ import com.lumina.connectivity.vnc.parseVncDeepLinkHost
 import com.lumina.domain.model.ConnectionProfile
 import com.lumina.ui.components.LuminaRdpPasswordDialog
 import com.lumina.ui.components.LuminaVncPasswordDialog
+import com.lumina.ui.components.home.AddComputerFlow
+import com.lumina.ui.components.home.AddComputerOutcome
+import com.lumina.ui.components.home.rememberAddComputerFlowState
 import com.lumina.ui.platform.LuminaBackHandler
 import com.lumina.ui.platform.ReceivedFilesHistory
 import com.lumina.ui.platform.luminaPlatformBackShortcuts
@@ -43,6 +47,7 @@ import com.lumina.ui.res.app_connectivity_settings_copied
 import com.lumina.ui.res.app_couldn_t_open_this_computer_try
 import com.lumina.ui.screens.AddressBookScreen
 import com.lumina.ui.screens.HomeScreen
+import com.lumina.ui.screens.PendingRelayInvitation
 import com.lumina.ui.screens.SessionScreen
 import com.lumina.ui.screens.SettingsScreen
 import com.lumina.ui.text.resolve
@@ -95,12 +100,15 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
             requiredCredential = { profile, hostId ->
                 requiredSessionCredential(profile, hostId) { kind ->
                     when (kind) {
-                        SessionCredentialKind.VNC -> sessionConnect.vncPassword(hostId)
-                        SessionCredentialKind.RDP -> sessionConnect.rdpPassword(hostId)
+                        SessionCredentialKind.VNC -> sessionConnect.vncPassword(profile)
+                        SessionCredentialKind.RDP -> sessionConnect.rdpPassword(profile)
                     }
                 }
             },
-            openSession = { hostId, companionMode -> backStack.add(LuminaSessionRoute(hostId, companionMode)) },
+            openSession = { hostId, companionMode ->
+                if (backStack.lastOrNull() is LuminaSessionRoute) backStack.removeLastOrNull()
+                backStack.add(LuminaSessionRoute(hostId, companionMode))
+            },
             onPreflightFailed = { failure ->
                 // Messages/stacks may carry credentials or endpoints; only record the type.
                 println("WARN [SessionLaunchPreflight] ${failure::class.simpleName ?: "Exception"}")
@@ -125,6 +133,7 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
     fun submitLaunch(pending: PendingSessionLaunch, profile: ConnectionProfile, password: String) {
         if (!launchGate.take(pending)) return
         launchCredential = SessionLaunchCredential(profile, password, pending.hostId)
+        if (backStack.lastOrNull() is LuminaSessionRoute) backStack.removeLastOrNull()
         backStack.add(LuminaSessionRoute(pending.hostId, pending.companionMode))
     }
 
@@ -268,10 +277,8 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
             raw.startsWith("lumina://pair?", ignoreCase = true) ||
             ((raw.startsWith("https://", true) || raw.startsWith("http://", true)) && '#' in raw)
         ) {
-            while (backStack.size > 1) popTopRoute()
             homeViewModel.previewPairing(raw)
         } else if (raw.startsWith("lumina://connect?", ignoreCase = true)) {
-            while (backStack.size > 1) popTopRoute()
             homeViewModel.consumeInvitationDeepLink(raw)
         }
     }
@@ -370,6 +377,14 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
                     }
                 },
             )
+            val top = backStack.lastOrNull()
+            val homeAlreadyShowsDialogs = top == LuminaHomeRoute ||
+                (top is LuminaSessionRoute && top != establishedSession && !top.companionMode)
+            if (!homeAlreadyShowsDialogs) {
+                val homeState by homeViewModel.container.stateFlow.collectAsState()
+                AddComputerFlow(rememberAddComputerFlowState(), homeViewModel, AddComputerOutcome.Open)
+                PendingRelayInvitation(homeState, homeViewModel)
+            }
             launchGate.pending?.let { pending ->
                 when (pending.kind) {
                     SessionCredentialKind.VNC -> LuminaVncPasswordDialog(

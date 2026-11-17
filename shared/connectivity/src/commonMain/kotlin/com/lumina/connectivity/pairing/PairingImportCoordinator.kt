@@ -176,7 +176,6 @@ class PairingImportCoordinator(
             val snapshot = try {
                 ImportSnapshot(
                     host = hostRepository.getHost(parsed.hostId),
-                    config = configRepository.getConfig(),
                     credential = credentialRepository.read(parsed.hostId),
                     trust = deviceTrustRepository.get(parsed.hostId, parsed.deviceId),
                     trustCredential = deviceTrustRepository.credentialForDevice(
@@ -193,7 +192,6 @@ class PairingImportCoordinator(
 
             val host = hostFor(parsed)
             val profile = profileFor(parsed)
-            val nextConfig = configFor(snapshot.config, parsed)
             val mutations = ImportMutations()
 
             try {
@@ -201,9 +199,13 @@ class PairingImportCoordinator(
                     mutations.host = true
                     hostRepository.upsertHost(host)
                 }
-                if (snapshot.config != nextConfig) {
-                    mutations.config = true
-                    configRepository.updateConfig { nextConfig }
+                val currentConfig = configRepository.getConfig()
+                if (configFor(currentConfig, parsed) != currentConfig) {
+                    configRepository.updateConfig { current ->
+                        configFor(current, parsed).also { updated ->
+                            if (updated != current) mutations.configBefore = current
+                        }
+                    }
                 }
                 parsed.credential?.let { credential ->
                     if (snapshot.credential != credential) {
@@ -299,6 +301,41 @@ class PairingImportCoordinator(
         )
     }
 
+    private fun restorePairingConfig(
+        current: LuminaConfig,
+        before: LuminaConfig,
+        applied: LuminaConfig,
+        hostId: String,
+    ): LuminaConfig {
+        fun restoreEntry(values: Map<String, String>, previous: Map<String, String>, written: Map<String, String>): Map<String, String> =
+            if (values[hostId] != written[hostId]) values
+            else previous[hostId]?.let { values + (hostId to it) } ?: (values - hostId)
+
+        fun List<String>.forHost() = filter { it.substringBefore('@') == hostId }
+        val preconnect = current.connectivity.preconnectHosts
+        return current.copy(
+            security = current.security.copy(
+                trustedCertFingerprints = restoreEntry(
+                    current.security.trustedCertFingerprints,
+                    before.security.trustedCertFingerprints,
+                    applied.security.trustedCertFingerprints,
+                ),
+                pairingCertificates = restoreEntry(
+                    current.security.pairingCertificates,
+                    before.security.pairingCertificates,
+                    applied.security.pairingCertificates,
+                ),
+            ),
+            connectivity = current.connectivity.copy(
+                preconnectHosts = if (preconnect.forHost() == applied.connectivity.preconnectHosts.forHost()) {
+                    (preconnect - preconnect.forHost().toSet()) + before.connectivity.preconnectHosts.forHost()
+                } else {
+                    preconnect
+                },
+            ),
+        )
+    }
+
     private suspend fun compensate(parsed: ParsedPairing, snapshot: ImportSnapshot, mutations: ImportMutations): List<Throwable> =
         withContext(NonCancellable) {
             val failures = mutableListOf<Throwable>()
@@ -347,8 +384,12 @@ class PairingImportCoordinator(
                     }
                 }
             }
-            if (mutations.config) {
-                attempt { configRepository.updateConfig { snapshot.config } }
+            mutations.configBefore?.let { before ->
+                attempt {
+                    configRepository.updateConfig { current ->
+                        restorePairingConfig(current, before, configFor(before, parsed), parsed.hostId)
+                    }
+                }
             }
             if (mutations.host) {
                 attempt {
@@ -377,7 +418,6 @@ class PairingImportCoordinator(
 
     private data class ImportSnapshot(
         val host: RemoteHost?,
-        val config: LuminaConfig,
         val credential: String?,
         val trust: DeviceTrustRecord?,
         val trustCredential: String?,
@@ -386,7 +426,7 @@ class PairingImportCoordinator(
 
     private data class ImportMutations(
         var host: Boolean = false,
-        var config: Boolean = false,
+        var configBefore: LuminaConfig? = null,
         var credential: Boolean = false,
         var trust: Boolean = false,
         var profile: Boolean = false,

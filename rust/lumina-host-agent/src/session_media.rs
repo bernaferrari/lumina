@@ -32,6 +32,36 @@ pub(crate) async fn handle_companion(
     input: &mut InputInjector,
     notification_content: &mut bool,
 ) -> Option<CompanionResponse> {
+    handle_companion_guarded(
+        message,
+        media,
+        permissions,
+        host_policy,
+        video_available,
+        session_id,
+        leases,
+        replay_cache,
+        input,
+        notification_content,
+        None,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn handle_companion_guarded(
+    message: &ControlMessage,
+    media: &watch::Sender<bool>,
+    permissions: HostPermissions,
+    host_policy: HostPermissions,
+    video_available: bool,
+    session_id: &str,
+    leases: &companion_lease::CompanionLeaseRegistry,
+    replay_cache: &mut CompanionReplayCache,
+    input: &mut InputInjector,
+    notification_content: &mut bool,
+    admission: Option<crate::companion::ActionAdmission>,
+) -> Option<CompanionResponse> {
     if message.payload.len() > COMPANION_MAX_REQUEST_BYTES {
         // Typed rejection instead of the former silent drop (N03): recover the
         // correlation id when the oversized payload is still readable JSON
@@ -108,6 +138,7 @@ pub(crate) async fn handle_companion(
         replay_cache,
         input,
         *notification_content,
+        admission,
     )
     .await?;
     // Replay-path gating: a cached response may have been recorded while the
@@ -168,6 +199,7 @@ async fn dispatch_companion(
     replay_cache: &mut CompanionReplayCache,
     input: &mut InputInjector,
     notification_content_subscribed: bool,
+    admission: Option<crate::companion::ActionAdmission>,
 ) -> Option<CompanionResponse> {
     let lease_command = match request.control_lease_command() {
         Ok(command) => command,
@@ -248,12 +280,13 @@ async fn dispatch_companion(
         request.action.target = None;
     }
     let replay_request = request.clone();
-    let (mut response, restored_input) = crate::companion::handle(
+    let (mut response, restored_input) = crate::companion::handle_guarded(
         request,
         crate::companion::CompanionPermissions::from_host(&permissions),
         crate::companion::CompanionPermissions::from_host(&host_policy),
         std::mem::replace(input, InputInjector::new_for_session(session_id)),
         crate::encoder_runtime::for_session(session_id),
+        admission,
     )
     .await;
     *input = restored_input;
@@ -455,6 +488,7 @@ mod tests {
                 &mut cache,
                 &mut input,
                 false,
+                None,
             ),
         )
         .await

@@ -164,8 +164,8 @@ internal fun AddComputerFlow(flow: AddComputerFlowState, viewModel: HomeViewMode
         visible = flow.vncOpen || editingVnc != null,
         onDismiss = flow::closeServices,
         onSave = {
-            flow.closeServices()
             viewModel.saveVncMachine(it)
+            flow.closeServices()
         },
         existing = editingVnc,
         onBack = if (editingVnc == null) {
@@ -181,8 +181,8 @@ internal fun AddComputerFlow(flow: AddComputerFlowState, viewModel: HomeViewMode
         visible = flow.rdpOpen || editingRdp != null,
         onDismiss = flow::closeServices,
         onSave = { machine, password ->
-            flow.closeServices()
             viewModel.saveRdpMachine(machine, password)
+            flow.closeServices()
         },
         existing = editingRdp,
         onBack = if (editingRdp == null) {

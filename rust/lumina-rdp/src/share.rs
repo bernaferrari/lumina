@@ -5,8 +5,8 @@
 //! exactly this folder, so `~/.ssh`, `~/.aws`, and friends stay out of
 //! reach. Override for tests/automation with `LUMINA_RDP_SHARE_ROOT`.
 
-use std::fs::{self, File, OpenOptions};
-use std::io::{Cursor, Read, Write};
+use std::fs::{self, File};
+use std::io::{Cursor, Read};
 use std::path::{Component, Path, PathBuf};
 
 use lumina_core::error::{LuminaError, Result};
@@ -31,7 +31,7 @@ pub fn share_root() -> PathBuf {
     if let Some(root) = std::env::var_os("LUMINA_RDP_SHARE_ROOT") {
         let root = PathBuf::from(root);
         let _ = fs::create_dir_all(&root);
-        return root;
+        return root.canonicalize().unwrap_or(root);
     }
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
@@ -40,14 +40,16 @@ pub fn share_root() -> PathBuf {
     let share = home.join("LuminaShare");
     // Best-effort: a read-only home just means the peer sees an empty share.
     let _ = fs::create_dir_all(&share);
-    share
+    share.canonicalize().unwrap_or(share)
 }
 
 pub fn list_directory(requested_path: &str) -> Result<ShareListing> {
     let root = share_root();
     let target = resolve_share_path(requested_path, &root)?;
-    let current_path = target.display().to_string();
-    let parent_path = parent_within_root(&target, &root);
+    let current_path = share_relative_path(&target, &root).unwrap_or_default();
+    let parent_path = target
+        .parent()
+        .and_then(|parent| share_relative_path(parent, &root));
 
     let mut entries = fs::read_dir(&target)
         .map_err(|error| LuminaError::Transport(error.to_string()))?
@@ -63,11 +65,13 @@ pub fn list_directory(requested_path: &str) -> Result<ShareListing> {
             let size_bytes = if is_dir { 0 } else { metadata.len() };
             Some(ShareEntry {
                 name,
-                path: path.display().to_string(),
+                path: share_relative_path(&path, &root)?,
                 is_dir,
                 size_bytes,
             })
         })
+        // One extra row lets the viewer mark the result as partial.
+        .take(4097)
         .collect::<Vec<_>>();
 
     entries.sort_by(|left, right| match (left.is_dir, right.is_dir) {
@@ -104,31 +108,16 @@ pub fn read_file_bytes(requested_path: &str, max_bytes: u64) -> Result<Vec<u8>> 
 }
 
 pub fn write_file_bytes(requested_path: &str, data: &[u8]) -> Result<u64> {
-    let root = share_root();
-    let target = resolve_share_path(requested_path, &root)?;
-    if target.is_dir() {
-        return Err(LuminaError::Transport(
-            "cannot write into a directory path".into(),
-        ));
-    }
-    if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent).map_err(|error| LuminaError::Transport(error.to_string()))?;
-    }
-
-    let mut file = OpenOptions::new()
-        .create(true)
-        .truncate(true)
-        .write(true)
-        .open(&target)
-        .map_err(|error| LuminaError::Transport(error.to_string()))?;
-    file.write_all(data)
-        .map_err(|error| LuminaError::Transport(error.to_string()))?;
-    Ok(data.len() as u64)
+    publish_share_file(requested_path, &mut Cursor::new(data))
 }
 
 pub fn upload_local_file(local_path: &Path, remote_path: &str) -> Result<u64> {
-    let bytes = fs::read(local_path).map_err(|error| LuminaError::Transport(error.to_string()))?;
-    write_file_bytes(remote_path, &bytes)
+    publish_share_file(remote_path, &mut File::open(local_path)?)
+}
+
+fn publish_share_file(requested_path: &str, source: &mut impl Read) -> Result<u64> {
+    let target = resolve_share_path(requested_path, &share_root())?;
+    lumina_core::received_download::save_received_file(source, &target)
 }
 
 pub fn download_to_local(remote_path: &str, local_path: &Path) -> Result<u64> {
@@ -137,11 +126,10 @@ pub fn download_to_local(remote_path: &str, local_path: &Path) -> Result<u64> {
 }
 
 fn resolve_share_path(requested_path: &str, root: &Path) -> Result<PathBuf> {
-    let trimmed = requested_path.trim();
-    let requested = if trimmed.is_empty() {
+    let requested = if requested_path.is_empty() {
         root.to_path_buf()
     } else {
-        PathBuf::from(trimmed)
+        PathBuf::from(requested_path)
     };
 
     if requested
@@ -157,22 +145,33 @@ fn resolve_share_path(requested_path: &str, root: &Path) -> Result<PathBuf> {
         root.join(requested)
     };
 
-    let canonical = if local.exists() {
-        local
-            .canonicalize()
-            .map_err(|error| LuminaError::Transport(error.to_string()))?
-    } else if local.is_absolute() {
-        local
-    } else {
-        let parent = local
-            .parent()
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| root.to_path_buf());
-        let file_name = local
-            .file_name()
-            .ok_or_else(|| LuminaError::Transport("invalid path".into()))?;
-        parent.join(file_name)
+    let mut ancestor = local.as_path();
+    let mut missing = Vec::new();
+    let mut canonical = loop {
+        match ancestor.canonicalize() {
+            Ok(path) => break path,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                // A missing tail can be created, while links and other entries
+                // that fail to resolve are errors at the filesystem boundary.
+                if ancestor.symlink_metadata().is_ok() {
+                    return Err(LuminaError::Transport(error.to_string()));
+                }
+                missing.push(
+                    ancestor
+                        .file_name()
+                        .ok_or_else(|| LuminaError::Transport("invalid path".into()))?,
+                );
+                ancestor = ancestor
+                    .parent()
+                    .filter(|path| !path.as_os_str().is_empty())
+                    .ok_or_else(|| LuminaError::Transport("share parent is unavailable".into()))?;
+            }
+            Err(error) => return Err(LuminaError::Transport(error.to_string())),
+        }
     };
+    for component in missing.into_iter().rev() {
+        canonical.push(component);
+    }
 
     if !canonical.starts_with(root) {
         return Err(LuminaError::Transport("path outside share root".into()));
@@ -180,13 +179,14 @@ fn resolve_share_path(requested_path: &str, root: &Path) -> Result<PathBuf> {
     Ok(canonical)
 }
 
-fn parent_within_root(path: &Path, root: &Path) -> Option<String> {
-    let parent = path.parent()?;
-    if parent == root || parent.starts_with(root) {
-        Some(parent.display().to_string())
-    } else {
-        None
-    }
+fn share_relative_path(path: &Path, root: &Path) -> Option<String> {
+    path.strip_prefix(root).ok().map(|relative| {
+        relative
+            .components()
+            .map(|part| part.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/")
+    })
 }
 
 #[cfg(test)]
@@ -284,6 +284,18 @@ mod download_tests {
                 .is_symlink()
         );
         assert_eq!(fs::read(&unrelated).unwrap(), b"unrelated file");
+    }
+
+    #[test]
+    fn share_upload_preserves_the_existing_destination() {
+        let scratch = Scratch::new();
+        let destination = scratch.destination.to_str().unwrap();
+        fs::write(&scratch.source, b"the new upload").unwrap();
+        assert_eq!(upload_local_file(&scratch.source, destination).unwrap(), 14);
+        fs::write(&scratch.source, b"would overwrite").unwrap();
+        assert!(upload_local_file(&scratch.source, destination).is_err());
+        assert_eq!(fs::read(&scratch.destination).unwrap(), b"the new upload");
+        assert_eq!(fs::read_dir(&scratch.directory).unwrap().count(), 2);
     }
 
     #[test]

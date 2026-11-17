@@ -67,8 +67,16 @@ class SqlDelightSessionRepository(private val database: LuminaDatabase) :
         withContext(luminaDbDispatcher) {
             database.transaction {
                 val row = database.connectionProfilesQueries.selectProfileById(id).executeAsOneOrNull()
+                val profile = decodeProfileRow(row)
+                val native = profile?.hostId?.let { it.startsWith("rdp://", true) || it.startsWith("vnc://", true) } == true
+                if (native) vault.migrateNativePassword(checkNotNull(profile).hostId)
                 database.connectionProfilesQueries.deleteProfileById(id)
                 vault.removeSshPassword(id)
+                vault.removeNativePassword(id)
+                if (native && database.connectionProfilesQueries.selectProfileByHostId(checkNotNull(profile).hostId).executeAsList().isEmpty()) {
+                    database.hostsQueries.deleteById(profile.hostId)
+                    vault.removeForHost(profile.hostId)
+                }
                 afterCommit { removeUnreferencedKey(decodeProfileRow(row)?.sshTunnel?.privateKeyPath) }
             }
         }
@@ -79,14 +87,25 @@ class SqlDelightSessionRepository(private val database: LuminaDatabase) :
         host: RemoteHost?,
         vncPassword: String?,
         sshPassword: String?,
+        rdpPassword: String?,
     ): Unit = withContext(luminaDbDispatcher) {
         database.transactionWithResult {
+            afterRollback { removeUnreferencedKey(profile.sshTunnel?.privateKeyPath) }
+            val old = decodeProfileRow(database.connectionProfilesQueries.selectProfileById(profile.id).executeAsOneOrNull())
+            old?.hostId?.let(vault::migrateNativePassword)
+            vault.migrateNativePassword(profile.hostId)
+            if (old != null && (old.hostId != profile.hostId || old.rdpUsername != profile.rdpUsername ||
+                    old.rdpDomain != profile.rdpDomain || old.vncUsername != profile.vncUsername || old.vncAuthMode != profile.vncAuthMode)) {
+                vault.removeNativePassword(profile.id)
+            }
             val retiredKey = saveProfileAndRetireOldSshCredential(profile)
             afterCommit { removeUnreferencedKey(retiredKey) }
-            afterRollback { removeUnreferencedKey(profile.sshTunnel?.privateKeyPath) }
             host?.let(::upsertHostRow)
             if (vncPassword != null) {
-                vault.storeVncPassword(profile.hostId, profile.name, vncPassword)
+                vault.saveNativePassword(profile, vncPassword, vnc = true)
+            }
+            if (rdpPassword != null) {
+                vault.saveNativePassword(profile, rdpPassword, vnc = false)
             }
             if (sshPassword != null) {
                 vault.storeSshPassword(profile.id, profile.name, sshPassword)
@@ -104,8 +123,10 @@ class SqlDelightSessionRepository(private val database: LuminaDatabase) :
             profiles.forEach { row ->
                 database.connectionProfilesQueries.deleteProfileById(row.id)
                 vault.removeSshPassword(row.id)
+                vault.removeNativePassword(row.id)
             }
             database.connectionProfilesQueries.deleteProfileById(hostId)
+            vault.removeNativePassword(hostId)
             database.hostsQueries.deleteById(hostId)
             vault.removeForHost(hostId)
             afterCommit { retiredKeys.forEach(::removeUnreferencedKey) }
@@ -115,8 +136,9 @@ class SqlDelightSessionRepository(private val database: LuminaDatabase) :
     override suspend fun profileForHostId(hostId: String): ConnectionProfile? = withContext(luminaDbDispatcher) {
         // Imports and saved preferences may legitimately have different profile
         // ids for one host. The query orders newest first with a stable id tie.
-        database.connectionProfilesQueries.selectProfileByHostId(hostId).executeAsList().firstNotNullOfOrNull(::decodeProfileRow)
-            ?: decodeProfileRow(database.connectionProfilesQueries.selectProfileById(hostId).executeAsOneOrNull())
+        val exact = decodeProfileRow(database.connectionProfilesQueries.selectProfileById(hostId).executeAsOneOrNull())
+        exact?.takeIf { it.hostId != hostId } ?: database.connectionProfilesQueries.selectProfileByHostId(hostId)
+            .executeAsList().firstNotNullOfOrNull(::decodeProfileRow) ?: exact
     }
 
     fun setActiveSession(session: NegotiatedSession?) {

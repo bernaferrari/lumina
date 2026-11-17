@@ -143,7 +143,7 @@ class RelayClientErrorMappingTest {
         LuminaConfig().let {
             it.copy(
                 connectivity = it.connectivity.copy(relayUrl = url),
-                viewer = it.viewer.copy(relayConnectPassword = "device-password"),
+                viewer = it.viewer.copy(relayConnectPassword = "device-password", relayConnectDeviceId = "123456789", relayConnectUrl = url),
             )
         },
     )

@@ -29,7 +29,9 @@ internal fun classifyConnectionError(
         return error.message?.takeIf(String::isNotBlank) ?: ConnectionErrorMessages.APP_UPDATE_REQUIRED
     }
     (error as? RouteResolutionException)?.detail?.let { return it }
-    if (transport == TransportType.VNC && error is com.lumina.engine.rust.FfiException && error.code == "InvalidInput") {
+    if ((transport == TransportType.VNC || transport == TransportType.RDP) &&
+        error is com.lumina.engine.rust.FfiException && error.code == "InvalidInput"
+    ) {
         error.message?.takeIf(String::isNotBlank)?.let { return it }
     }
     return when (RustBridgeErrorMapping.classify(error)) {

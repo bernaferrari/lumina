@@ -7,8 +7,46 @@ import { acceptedVideoSession, createSessionInbox, DEFAULT_VIDEO_PROFILE, videoS
 
 const DEFAULT_ICE_SERVERS = [{ urls: "stun:stun.l.google.com:19302" }];
 const SIGNAL_POLL_MS = 200;
+const LIVE_SIGNAL_POLL_MS = 15_000;
+const SIGNAL_REQUEST_TIMEOUT_MS = 5_000;
 const CONTROL_OPEN_TIMEOUT_MS = 15_000;
 const CONTROL_BUFFER_LOW_THRESHOLD = 1_048_576; // 1 MiB SCTP backpressure threshold
+
+export function sdpFingerprints(sdp) {
+  return [...new Set((sdp ?? "").split(/\r?\n/)
+    .filter(line => line.startsWith("a=fingerprint:"))
+    .map(line => line.slice("a=fingerprint:".length).trim().toLowerCase()))].sort().join("\n");
+}
+
+/** Export a self-contained SDP so no candidate can cross ICE generations. */
+export async function gatherRestartDescription(pc, description, owner) {
+  owner.throwIfAborted();
+  await pc.setLocalDescription(description);
+  if (pc.iceGatheringState !== "complete") {
+    const gatherDeadline = AbortSignal.timeout(5_000);
+    const waiting = AbortSignal.any([owner, gatherDeadline]);
+    await new Promise(resolve => {
+      const stop = () => {
+        pc.removeEventListener("icegatheringstatechange", check);
+        waiting.removeEventListener("abort", finish);
+      };
+      const check = () => {
+        if (pc.iceGatheringState !== "complete") return;
+        stop();
+        resolve();
+      };
+      const finish = () => { stop(); resolve(); };
+      pc.addEventListener("icegatheringstatechange", check);
+      waiting.addEventListener("abort", finish, { once: true });
+      if (waiting.aborted) finish();
+      else check();
+    });
+  }
+  owner.throwIfAborted();
+  const sdp = pc.localDescription?.sdp;
+  if (!sdp || !sdp.includes("a=candidate:")) throw new Error("ICE restart found no usable candidate");
+  return sdp;
+}
 
 export function normalizeIceServers(iceServers) {
   if (!Array.isArray(iceServers) || iceServers.length === 0) {
@@ -35,27 +73,36 @@ function signalingRoot(relayEndpoint) {
   return relayEndpoint.replace(/\/$/, "");
 }
 
-async function postSignal(signalingUrl, envelope) {
+function relayRequestSignal(owner) {
+  const deadline = AbortSignal.timeout(SIGNAL_REQUEST_TIMEOUT_MS);
+  return owner ? AbortSignal.any([owner, deadline]) : deadline;
+}
+
+async function postSignal(signalingUrl, envelope, owner) {
   const response = await fetch(`${signalingUrl}/v1/webrtc/signal`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(envelope),
+    signal: relayRequestSignal(owner),
+    redirect: "error",
   });
   if (!response.ok) {
     throw new Error(`Signaling POST failed (${response.status})`);
   }
 }
 
-async function pollSignal(signalingUrl, sessionId, token, role, since = 0) {
+async function pollSignal(signalingUrl, sessionId, token, role, owner, since = 0) {
   const url = new URL(`${signalingUrl}/v1/webrtc/signal`);
   url.searchParams.set("sessionId", sessionId);
   url.searchParams.set("role", role);
   if (since > 0) url.searchParams.set("since", String(since));
   const response = await fetch(url, {
     headers: { Authorization: `Bearer ${token}` },
+    signal: relayRequestSignal(owner),
+    redirect: "error",
   });
   if (response.status === 204 || response.status === 404) return null;
-  if (!response.ok) return null;
+  if (!response.ok) throw new Error(`Signaling poll failed (${response.status})`);
   return response.json();
 }
 
@@ -68,10 +115,12 @@ async function pollSignal(signalingUrl, sessionId, token, role, since = 0) {
  * @param {string} token Relay session token.
  * @returns {Promise<unknown[] | null>} The refreshed ICE server list, or `null`.
  */
-export async function fetchIceServers(relayEndpoint, token) {
+export async function fetchIceServers(relayEndpoint, token, owner) {
   const base = signalingRoot(relayEndpoint);
   const response = await fetch(`${base}/v1/webrtc/ice`, {
     headers: { Authorization: `Bearer ${token}` },
+    signal: relayRequestSignal(owner),
+    redirect: "error",
   });
   if (!response.ok) {
     throw new Error(`ICE server refresh failed (${response.status})`);
@@ -164,6 +213,7 @@ export class LuminaWebRtcViewer {
     this.videoChannel = null;
     this.controlChannel = null;
     this.pollTimer = null;
+    this.signaling = new AbortController();
     this.closed = false;
     this.connected = false;
     this.videoReassembler = new VideoFrameReassembler();
@@ -180,6 +230,9 @@ export class LuminaWebRtcViewer {
     this._iceRefreshTimer = null;
     /** Last-seen `ts` cursor for incremental ICE polling (`&since=`). */
     this._iceCursor = 0;
+    this.iceGeneration = 0;
+    this.restartSupported = false;
+    this.restartingIce = false;
   }
 
   async connect() {
@@ -187,6 +240,8 @@ export class LuminaWebRtcViewer {
       throw new Error("WebRTC is not supported in this browser");
     }
 
+    const owner = this.signaling.signal;
+    owner.throwIfAborted();
     this.pc = new RTCPeerConnection({
       iceServers: this.iceServers,
     });
@@ -196,10 +251,29 @@ export class LuminaWebRtcViewer {
     this.pc.onconnectionstatechange = () => {
       if (this.closed || this.pc !== pc) return;
       const state = pc.connectionState;
-      if (state === "failed" || state === "disconnected" || state === "closed") {
-        this.disconnect();
+      clearTimeout(this.connectionGrace);
+      this.connectionGrace = null;
+      if (state === "disconnected" || (state === "failed" && this.restartSupported && this.mediaReady)) {
+        this.connected = false;
+        if (!this.restartingIce) {
+          this.connectionGrace = setTimeout(() => {
+            if (this.pc !== pc || !["disconnected", "failed"].includes(pc.connectionState)) return;
+            if (this.restartSupported && this.mediaReady) {
+              void this.restartIce(pc, owner);
+            } else {
+              this.disconnect();
+              this.onConnectionState?.("disconnected");
+            }
+          }, this.restartSupported && this.mediaReady ? 1_000 : 8_000);
+        }
+        this.onConnectionState?.("recovering");
+        return;
       }
-      if (state === "connected") this.connected = true;
+      if (state === "failed" || state === "closed") this.disconnect();
+      if (state === "connected") {
+        if (this.restartingIce) return;
+        this.connected = true;
+      }
       this.onConnectionState?.(state);
     };
 
@@ -248,7 +322,7 @@ export class LuminaWebRtcViewer {
     }
 
     this.pc.onicecandidate = (event) => {
-      if (!event.candidate) return;
+      if (!event.candidate || this.iceGeneration > 0 || owner.aborted || this.pc !== pc) return;
       postSignal(this.signalingUrl, {
         sessionId: this.sessionId,
         token: this.token,
@@ -256,20 +330,27 @@ export class LuminaWebRtcViewer {
         candidate: event.candidate.candidate,
         sdpMid: event.candidate.sdpMid,
         sdpMLineIndex: event.candidate.sdpMLineIndex,
-      }).catch((error) => console.warn("ice post failed", error));
+      }, owner).catch((error) => { if (!owner.aborted) console.warn("ice post failed", error); });
     };
 
-    const offer = await this.pc.createOffer();
-    await this.pc.setLocalDescription(offer);
-    await postSignal(this.signalingUrl, {
-      sessionId: this.sessionId,
-      token: this.token,
-      role: "offer",
-      sdp: offer.sdp,
-    });
-
-    this.startPolling();
-    await this.runNativeHandshakeIfPossible();
+    try {
+      const offer = await pc.createOffer();
+      owner.throwIfAborted();
+      await pc.setLocalDescription(offer);
+      owner.throwIfAborted();
+      await postSignal(this.signalingUrl, {
+        sessionId: this.sessionId,
+        token: this.token,
+        role: "offer",
+        sdp: offer.sdp,
+      }, owner);
+      owner.throwIfAborted();
+      this.startPolling();
+      await this.runNativeHandshakeIfPossible();
+    } catch (error) {
+      this.disconnect();
+      throw error;
+    }
   }
 
   /**
@@ -398,40 +479,103 @@ export class LuminaWebRtcViewer {
   }
 
   startPolling() {
-    this.pollTimer = window.setInterval(() => this.pollOnce(), SIGNAL_POLL_MS);
+    const pc = this.pc;
+    const owner = this.signaling.signal;
+    const poll = async () => {
+      if (owner.aborted || this.pc !== pc) return;
+      try {
+        await this.pollOnce(pc, owner);
+      } catch (error) {
+        if (!owner.aborted) console.warn("Viewer signaling poll failed", error);
+      }
+      if (!owner.aborted && this.pc === pc) {
+        this.pollTimer = window.setTimeout(poll, this.connected ? LIVE_SIGNAL_POLL_MS : SIGNAL_POLL_MS);
+      }
+    };
+    this.pollTimer = window.setTimeout(poll, SIGNAL_POLL_MS);
   }
 
-  async pollOnce() {
-    if (this.closed || !this.pc) return;
-
-    if (this.pc.remoteDescription == null) {
-      const answer = await pollSignal(this.signalingUrl, this.sessionId, this.token, "answer");
-      const sdp = answer?.sdp;
-      if (sdp) {
-        await this.pc.setRemoteDescription({ type: "answer", sdp });
-      }
+  async pollOnce(pc = this.pc, owner = this.signaling.signal) {
+    if (owner.aborted || !pc || this.pc !== pc || this.iceGeneration > 0) return;
+    if (pc.remoteDescription == null) {
+      const answer = await pollSignal(this.signalingUrl, this.sessionId, this.token, "answer", owner);
+      if (owner.aborted || this.pc !== pc || !answer?.sdp) return;
+      if ((answer.generation ?? 0) !== 0) return;
+      await pc.setRemoteDescription({ type: "answer", sdp: answer.sdp });
+      this.remoteFingerprint = sdpFingerprints(answer.sdp);
+      this.restartSupported = answer.restartSupported === true && Boolean(this.remoteFingerprint);
     }
+    if (owner.aborted || this.pc !== pc) return;
 
-    const ice = await pollSignal(this.signalingUrl, this.sessionId, this.token, "ice", this._iceCursor);
-    const candidates = ice?.candidates;
-    if (Array.isArray(candidates)) {
-      for (const entry of candidates) {
-        if (!entry?.candidate) continue;
-        // Track the newest server timestamp so later polls only fetch new rows.
-        const ts = Number(entry.ts);
-        if (Number.isFinite(ts) && ts > this._iceCursor) this._iceCursor = ts;
-        // Only apply the peer's candidates — the room echoes ours back.
-        if (!isApplicableIceEntry(entry, "viewer")) continue;
+    const ice = await pollSignal(this.signalingUrl, this.sessionId, this.token, "ice", owner, this._iceCursor);
+    if (owner.aborted || this.pc !== pc || !Array.isArray(ice?.candidates)) return;
+    for (const entry of ice.candidates) {
+      if (owner.aborted || this.pc !== pc) return;
+      if (entry?.candidate && isApplicableIceEntry(entry, "viewer")) {
         try {
-          await this.pc.addIceCandidate({
+          await pc.addIceCandidate({
             candidate: entry.candidate,
             sdpMid: entry.sdpMid ?? entry.sdp_mid ?? null,
             sdpMLineIndex: entry.sdpMLineIndex ?? entry.sdp_mline_index ?? null,
           });
         } catch (error) {
+          if (owner.aborted || this.pc !== pc) return;
+          // An individual malformed candidate should not block later viable candidates.
           console.warn("addIceCandidate", error);
         }
       }
+      const ts = Number(entry?.ts);
+      if (Number.isFinite(ts) && ts > this._iceCursor) this._iceCursor = ts;
+    }
+  }
+
+  async restartIce(pc, sessionOwner) {
+    if (this.restartingIce || this.pc !== pc || sessionOwner.aborted) return;
+    this.restartingIce = true;
+    const owner = AbortSignal.any([sessionOwner, AbortSignal.timeout(22_000)]);
+    const generation = ++this.iceGeneration;
+    try {
+      // Keep the authenticated SCTP connection and its control-record counters.
+      const servers = await fetchIceServers(this.signalingUrl, this.token, owner).catch(() => null);
+      if (servers?.length) this.updateIceServers(servers);
+      const localFingerprint = sdpFingerprints(pc.localDescription?.sdp);
+      const description = await pc.createOffer({ iceRestart: true });
+      const sdp = await gatherRestartDescription(pc, description, owner);
+      if (!localFingerprint || sdpFingerprints(sdp) !== localFingerprint) throw new Error("ICE restart changed the viewer fingerprint");
+      const envelope = { sessionId: this.sessionId, token: this.token, role: "offer", sdp, generation };
+      while (!owner.aborted) {
+        try {
+          await postSignal(this.signalingUrl, envelope, owner);
+          break;
+        } catch {
+          owner.throwIfAborted();
+          await new Promise(resolve => setTimeout(resolve, 350));
+        }
+      }
+      while (!owner.aborted) {
+        const answer = await pollSignal(this.signalingUrl, this.sessionId, this.token, "answer", owner).catch(() => null);
+        owner.throwIfAborted();
+        if (answer?.generation === generation && answer.sdp) {
+          if (sdpFingerprints(answer.sdp) !== this.remoteFingerprint) throw new Error("ICE restart changed the host fingerprint");
+          await pc.setRemoteDescription({ type: "answer", sdp: answer.sdp });
+          while (pc.connectionState !== "connected") {
+            owner.throwIfAborted();
+            await new Promise(resolve => setTimeout(resolve, 150));
+          }
+          this.connected = true;
+          this.onConnectionState?.("connected");
+          return;
+        }
+        await new Promise(resolve => setTimeout(resolve, 350));
+      }
+      owner.throwIfAborted();
+    } catch {
+      if (!sessionOwner.aborted && this.pc === pc) {
+        this.disconnect();
+        this.onConnectionState?.("disconnected");
+      }
+    } finally {
+      this.restartingIce = false;
     }
   }
 
@@ -592,20 +736,60 @@ export class LuminaWebRtcViewer {
       Promise.resolve()
         .then(() => refreshFn())
         .then((servers) => {
-          if (!servers || this.closed) return;
+          if (this.closed) return;
+          if (!servers) throw new Error("No renewed ICE servers");
           this.updateIceServers(servers);
           const nextExp = earliestTurnExpiry(servers);
           if (nextExp) this.scheduleIceRefresh(nextExp, refreshFn);
         })
-        .catch((error) => console.warn("ICE credential refresh failed", error));
+        .catch((error) => {
+          if (this.closed) return;
+          console.warn("ICE credential refresh failed", error);
+          const remaining = expiryEpochSec - Math.floor(Date.now() / 1000);
+          if (remaining > 30) this.scheduleIceRefresh(expiryEpochSec, refreshFn);
+        });
     }, delayMs);
   }
 
+  async selectedRouteMetrics() {
+    try {
+      const stats = await this.pc?.getStats();
+      if (!stats) return null;
+      const transport = [...stats.values()].find(report => report.type === "transport" && report.selectedCandidatePairId);
+      const pair = transport && stats.get(transport.selectedCandidatePairId);
+      if (!pair) return null;
+      const local = stats.get(pair.localCandidateId);
+      const remote = stats.get(pair.remoteCandidateId);
+      if (!local || !remote) return null;
+      return {
+        relayed: local.candidateType === "relay" || remote.candidateType === "relay",
+        latencyMs: pair.currentRoundTripTime == null ? null : pair.currentRoundTripTime * 1000,
+        bytesReceived: pair.bytesReceived ?? 0,
+      };
+    } catch {
+      return null;
+    }
+  }
+
   disconnect() {
+    clearTimeout(this.connectionGrace);
+    this.connectionGrace = null;
     this.mediaReady = false;
     this.sessionInbox?.close();
     this.sessionInbox = null;
+    const alreadyClosed = this.closed;
     this.closed = true;
+    this.signaling.abort();
+    if (!alreadyClosed && this.sessionId && this.token) {
+      void fetch(`${this.signalingUrl}/v1/sessions/${encodeURIComponent(this.sessionId)}/close`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token: this.token }),
+        signal: relayRequestSignal(),
+        redirect: "error",
+        keepalive: true,
+      }).catch(() => {});
+    }
     this.videoReassembler.reset();
     this._handshakeActive = false;
     this.controlRecords?.clear();
@@ -624,7 +808,7 @@ export class LuminaWebRtcViewer {
       this._iceRefreshTimer = null;
     }
     if (this.pollTimer != null) {
-      window.clearInterval(this.pollTimer);
+      window.clearTimeout(this.pollTimer);
       this.pollTimer = null;
     }
     this.videoChannel?.close();

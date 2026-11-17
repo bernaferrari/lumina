@@ -104,6 +104,7 @@ data class NegotiatedSession(
     val rdpUsername: String? = null,
     val rdpPassword: String? = null,
     val rdpDomain: String? = null,
+    val rdpTlsFingerprint: String? = null,
     val gliff: GliffProfile? = null,
     val gliffPassword: String? = null,
     /** Endpoint-owned pairing credential proven during the Lumina handshake.
@@ -145,6 +146,7 @@ data class ConnectionProfile(
     val rdpPort: Int = 3389,
     val rdpUsername: String? = null,
     val rdpDomain: String? = null,
+    val rdpTlsFingerprint: String? = null,
     val gliff: GliffProfile? = null,
     val wakeMacAddress: String? = null,
 ) {

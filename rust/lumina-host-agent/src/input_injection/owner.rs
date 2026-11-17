@@ -241,6 +241,12 @@ pub(super) fn dispatch_backend_event<B: InputBackend>(
                     })?;
                     Err(InputStatus::StaleGeneration)
                 }
+                Err(error) if error.kind() == std::io::ErrorKind::Unsupported => {
+                    // A raw click is unsafe without output-bound placement. The
+                    // stopped owner's destructor releases any already-held buttons.
+                    warn!("output-bound pointer is unavailable: {error}");
+                    Err(InputStatus::BackendUnavailable)
+                }
                 result => event_write_outcome(unsupported_events, result),
             }
         }

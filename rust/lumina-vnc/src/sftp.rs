@@ -32,7 +32,8 @@ impl SftpClient {
             .opendir(path)
             .map_err(|error| LuminaError::Transport(format!("SFTP opendir failed: {error}")))?;
         let mut entries = Vec::new();
-        loop {
+        // Return one additional row so the viewer can mark a partial listing.
+        while entries.len() <= 4096 {
             match dir.readdir() {
                 Ok((path_buf, stat)) => {
                     let name = path_buf
@@ -144,26 +145,46 @@ impl SftpClient {
             .session
             .sftp()
             .map_err(|error| LuminaError::Transport(format!("SFTP subsystem failed: {error}")))?;
-        let mut local = std::fs::File::open(local_path)
-            .map_err(|error| LuminaError::Transport(error.to_string()))?;
-        let mut remote = sftp
-            .create(Path::new(remote_path))
-            .map_err(|error| LuminaError::Transport(format!("SFTP create failed: {error}")))?;
-        let mut buffer = [0u8; 64 * 1024];
-        let mut total = 0u64;
-        loop {
-            let read = local
-                .read(&mut buffer)
-                .map_err(|error| LuminaError::Transport(error.to_string()))?;
-            if read == 0 {
-                break;
-            }
-            remote
-                .write_all(&buffer[..read])
-                .map_err(|error| LuminaError::Transport(error.to_string()))?;
-            total += read as u64;
+        let mut local =
+            std::io::BufReader::with_capacity(64 * 1024, std::fs::File::open(local_path)?);
+        let target = Path::new(remote_path);
+        let sftp_error = |error: ssh2::Error| LuminaError::Transport(error.to_string());
+        match sftp.lstat(target) {
+            Ok(_) => return Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists).into()),
+            Err(error) if error.code() == ssh2::ErrorCode::SFTP(2) => {}
+            Err(error) => return Err(sftp_error(error)),
         }
-        Ok(total)
+        let mut suffix = [0u8; 16];
+        getrandom::fill(&mut suffix).map_err(|error| LuminaError::Other(error.to_string()))?;
+        let temporary = target.with_file_name(format!(
+            ".lumina-upload-{:032x}.part",
+            u128::from_le_bytes(suffix)
+        ));
+        let mut remote = sftp
+            .open_mode(
+                &temporary,
+                ssh2::OpenFlags::WRITE | ssh2::OpenFlags::EXCLUSIVE,
+                0o600,
+                ssh2::OpenType::File,
+            )
+            .map_err(sftp_error)?;
+        let result = (|| {
+            let total = std::io::copy(&mut local, &mut remote)?;
+            remote.close().map_err(sftp_error)?;
+            // None requests overwrite. Empty flags use the protocol's no-clobber rename.
+            if let Err(error) = sftp.rename(&temporary, target, Some(ssh2::RenameFlags::empty())) {
+                if sftp.lstat(target).is_ok() {
+                    return Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists).into());
+                }
+                return Err(sftp_error(error));
+            }
+            Ok(total)
+        })();
+        drop(remote);
+        if result.is_err() {
+            let _ = sftp.unlink(&temporary);
+        }
+        result
     }
 }
 

@@ -84,6 +84,11 @@ fun LuminaApp(
     }
     val config = loadedConfig?.getOrNull() ?: return
 
+    if (page == null) {
+        val legacyPreviews: com.lumina.ui.preview.HostPreviewStore = koinInject()
+        LaunchedEffect(legacyPreviews) { legacyPreviews.removeLegacyPreviews() }
+    }
+
     DisposableEffect(runtimeHealthRecorder) {
         if (page == null) runtimeHealthRecorder.install(interactionLogPlatformId)
         onDispose { if (page == null) runtimeHealthRecorder.recordCleanShutdown() }

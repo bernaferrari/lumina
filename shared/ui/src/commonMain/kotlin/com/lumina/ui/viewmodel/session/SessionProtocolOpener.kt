@@ -18,6 +18,7 @@ import com.lumina.eventlog.InteractionLogger
 import com.lumina.plugins.SessionPluginCoordinator
 import com.lumina.ui.platform.isSessionRecordingExportSupported
 import com.lumina.ui.res.Res
+import com.lumina.ui.res.msg_couldn_t_save_the_rdp_password
 import com.lumina.ui.res.msg_couldn_t_save_the_vnc_password
 import com.lumina.ui.text.uiText
 import com.lumina.ui.text.verbatim
@@ -200,20 +201,25 @@ internal class SessionProtocolOpener(
                     }
                     currentCoroutineContext().ensureActive()
                     if (!ownsConnectionAttempt()) return@onSuccess
-                    negotiated.vncPassword?.let { savedPassword ->
+                    val vncCredential = negotiated.vncPassword != null
+                    (negotiated.vncPassword ?: negotiated.rdpPassword)?.let { savedPassword ->
                         runtime.scope.launch {
                             runCatching {
-                                credentialVault.saveVncPassword(
-                                    hostId = hostId,
-                                    displayName = state.connection.hostDisplayName,
-                                    password = savedPassword,
-                                )
+                                val authenticatedProfile = if (vncCredential) {
+                                    profile.copy(vncUsername = negotiated.vncUsername ?: profile.vncUsername)
+                                } else {
+                                    profile.copy(
+                                        rdpUsername = negotiated.rdpUsername ?: profile.rdpUsername,
+                                        rdpDomain = negotiated.rdpDomain ?: profile.rdpDomain,
+                                    )
+                                }
+                                credentialVault.saveNativePassword(authenticatedProfile, savedPassword, vnc = vncCredential)
                             }.onFailure { error ->
                                 currentCoroutineContext().ensureActive()
                                 if (error is CancellationException) throw error
                                 postSideEffect(
                                     SessionSideEffect.ShowToast(
-                                        error.message?.let(::verbatim) ?: uiText(Res.string.msg_couldn_t_save_the_vnc_password),
+                                        error.message?.let(::verbatim) ?: uiText(if (vncCredential) Res.string.msg_couldn_t_save_the_vnc_password else Res.string.msg_couldn_t_save_the_rdp_password),
                                     ),
                                 )
                             }
@@ -295,7 +301,23 @@ internal class SessionProtocolOpener(
                     currentCoroutineContext().ensureActive()
                     if (error is CancellationException) throw error
                     if (!ownsConnectionAttempt()) return@intent
-                    if (vncSession && isVncAuthFailure(error)) {
+                    if (rdpSession && isCredentialRejection(error)) {
+                        reduce {
+                            state.copy(connection = state.connection.copy(
+                                connectionStatus = ConnectionStatus.NEGOTIATING,
+                                errorMessage = null,
+                                pendingRdpAuth = com.lumina.ui.viewmodel.PendingRdpAuth(
+                                    hostId,
+                                    state.connection.hostDisplayName,
+                                    negotiated.rdpUsername,
+                                    negotiated.rdpDomain,
+                                    rejected = true,
+                                ),
+                            ))
+                        }
+                        return@intent
+                    }
+                    if (vncSession && isCredentialRejection(error)) {
                         reduce {
                             state.copy(
                                 connection = state.connection.copy(
@@ -410,7 +432,7 @@ internal class SessionProtocolOpener(
         },
     )
 
-    private fun isVncAuthFailure(error: Throwable): Boolean {
+    private fun isCredentialRejection(error: Throwable): Boolean {
         // Only positively auth-classified failures re-prompt for credentials.
         // Bare transport classifications (FfiException "ConnectionFailed", a
         // plain "connection failed") stay transient and go to auto-reconnect.

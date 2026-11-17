@@ -241,6 +241,7 @@ class WebRtcProtocolEngine internal constructor(private val bridge: RustEngineBr
     }
 
     override suspend fun disconnect(): Result<Unit> = runCatching {
+        noteFramePresented(null)
         cursorPresentation = CursorPresentation.Unspecified
         // Retire even a disconnected/half-open owner before cancelling its monitor.
         connectionGeneration.retire()
@@ -310,9 +311,20 @@ class WebRtcProtocolEngine internal constructor(private val bridge: RustEngineBr
     override suspend fun closeTcpTunnel(tunnelId: String): Result<Unit> = features.execute("Tunnel") { closeTcpTunnel(tunnelId) }
     override suspend fun listTcpTunnels(): Result<List<String>> = features.execute("Tunnels") { listTcpTunnels() }
 
-    override suspend fun sendInputEvent(event: InputEvent): Result<Unit> = runCatching {
+    private val presentedFrameUs = kotlinx.coroutines.flow.MutableStateFlow<Long?>(null)
+
+    override fun noteFramePresented(timestampUs: Long?) {
+        presentedFrameUs.value = timestampUs?.takeIf { it > 0L }
+    }
+
+    override val presentedFrameTimestampUs: Long? get() = presentedFrameUs.value
+
+    override suspend fun sendInputEvent(event: InputEvent): Result<Unit> =
+        sendInputEventForFrame(event, presentedFrameTimestampUs)
+
+    override suspend fun sendInputEventForFrame(event: InputEvent, timestampUs: Long?): Result<Unit> = runCatching {
         requireRemoteControl("Input")
-        bridge.sendInput(bridge.serializeInput(event))
+        bridge.sendInput(attachPresentedFrame(bridge.serializeInput(event), timestampUs))
     }
 
     override suspend fun sendTextInput(text: String): Result<Unit> = runCatching {
@@ -322,7 +334,7 @@ class WebRtcProtocolEngine internal constructor(private val bridge: RustEngineBr
 
     override suspend fun sendPasteText(text: String): Result<Unit> = runCatching {
         requireRemoteControl("Paste input")
-        bridge.sendInput(bridge.serializeInput(InputEvent.PasteText(text)))
+        bridge.sendInput(attachPresentedFrame(bridge.serializeInput(InputEvent.PasteText(text)), presentedFrameUs.value))
     }
 
     override suspend fun setReverseScroll(enabled: Boolean): Result<Unit> = runSuspendCatching {

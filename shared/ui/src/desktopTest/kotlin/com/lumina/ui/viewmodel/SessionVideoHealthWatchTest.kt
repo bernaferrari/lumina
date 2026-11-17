@@ -861,7 +861,7 @@ class SessionVideoHealthWatchTest {
             profiles.clear()
         }
 
-        override suspend fun saveMachineAtomic(profile: ConnectionProfile, host: RemoteHost?, vncPassword: String?, sshPassword: String?) {
+        override suspend fun saveMachineAtomic(profile: ConnectionProfile, host: RemoteHost?, vncPassword: String?, sshPassword: String?, rdpPassword: String?) {
             saveProfile(profile)
         }
 

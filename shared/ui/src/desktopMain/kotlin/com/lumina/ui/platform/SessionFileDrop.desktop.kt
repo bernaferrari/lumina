@@ -4,5 +4,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 
 @Composable
-actual fun rememberSessionFileDropModifier(enabled: Boolean, onFilesDropped: (List<String>) -> Unit): Modifier =
-    Modifier.onFileDrop(enabled, onFilesDropped)
+actual fun <T : Any> rememberSessionFileDropModifier(
+    enabled: Boolean,
+    selectOwner: () -> T?,
+    onFilesDropped: (T, List<String>) -> Unit,
+): Modifier =
+    Modifier.onFileDrop(enabled) { paths -> selectOwner()?.let { owner -> onFilesDropped(owner, paths) } }

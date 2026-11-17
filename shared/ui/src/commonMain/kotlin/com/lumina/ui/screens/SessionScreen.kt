@@ -127,7 +127,6 @@ fun SessionScreen(
     val companion by viewModel.companionState.collectAsState()
     val media by viewModel.mediaState.collectAsState()
     val tools by viewModel.toolsState.collectAsState()
-    val performance by viewModel.performanceState.collectAsState()
     val video by viewModel.videoState.collectAsState()
     val performanceComparison by viewModel.performanceComparison.state.collectAsState()
     val iconLoader = remember(viewModel, connection.hostId, connection.connectionStatus, companion.companionSnapshot?.generation) {
@@ -145,9 +144,14 @@ fun SessionScreen(
     // normal, not an alarm).
     val videoHealth by viewModel.videoHealth.collectAsState()
     val videoStalled = videoHealth == VideoHealth.Interrupted
-    val diagnosticReport = remember(connection, performance, video, sunshineState) {
-        sessionDiagnosticReportFor(connection, performance, video, sunshineState)
-    }
+    val configRepository: ConfigRepository = koinInject()
+    val config by configRepository.collectConfigAsState()
+    val diagnosticReport = if (config.features.developerMode) {
+        val performance by viewModel.performanceState.collectAsState()
+        remember(connection, performance, video, sunshineState) {
+            sessionDiagnosticReportFor(connection, performance, video, sunshineState)
+        }
+    } else null
     val diagnosticRetry: () -> Unit = {
         when {
             video.sunshineErrorMessage != null && video.sunshineIdentityAvailable -> {
@@ -161,12 +165,19 @@ fun SessionScreen(
             }
         }
     }
+    val privacyLocked = com.lumina.ui.security.LocalAppPrivacyLocked.current
+    var appForeground by remember { mutableStateOf(true) }
     ObserveSessionStreamBackground(
-        onBackground = { viewModel.onSessionBackground() },
-        onForeground = { viewModel.onSessionForeground() },
+        onBackground = {
+            appForeground = false
+            viewModel.onSessionBackground()
+        },
+        onForeground = { appForeground = true },
     )
-    val configRepository: ConfigRepository = koinInject()
-    val config by configRepository.collectConfigAsState()
+    LaunchedEffect(privacyLocked, appForeground) {
+        if (privacyLocked || !appForeground) viewModel.onSessionBackground()
+        else viewModel.onSessionForeground()
+    }
     TrackInteractionSurface(
         surface = "screen.session",
         attrs = mapOf("host_id" to hostId),
@@ -188,11 +199,11 @@ fun SessionScreen(
     val snackbarScope = rememberCoroutineScope()
     val effectsSpec = LuminaExpressiveMotion.defaultEffectsSpec<Float>()
     val pickFile =
-        rememberFilePickerLauncher { path ->
+        rememberFilePickerLauncher(selection = viewModel::beginToolbarUpload) { owner, path ->
             when {
                 path == FILE_PICKER_UNAVAILABLE -> viewModel.notifyFilePickerUnavailable()
                 path == FILE_STAGING_FAILED -> viewModel.notifyFileStagingFailed()
-                path.isNotBlank() -> viewModel.uploadFile(path)
+                path.isNotBlank() -> viewModel.uploadToolbarFile(owner, path)
             }
         }
     val pickFileForFinder = rememberFilePickerLauncher(selection = viewModel::beginFileUploadSelection) { selected, path ->
@@ -217,17 +228,17 @@ fun SessionScreen(
         }
     }
     val pickImage =
-        rememberImagePickerLauncher { path ->
+        rememberImagePickerLauncher(selection = viewModel::beginToolbarUpload) { owner, path ->
             when {
                 path == FILE_STAGING_FAILED -> viewModel.notifyFileStagingFailed()
-                path.isNotBlank() -> viewModel.uploadFile(path)
+                path.isNotBlank() -> viewModel.uploadToolbarFile(owner, path)
             }
         }
 
     KeepSessionScreenAwake(connection.connectionStatus == ConnectionStatus.CONNECTED)
 
     ObserveSessionPictureInPicture(
-        active = connection.connectionStatus == ConnectionStatus.CONNECTED,
+        active = !privacyLocked && connection.connectionStatus == ConnectionStatus.CONNECTED,
     )
 
     DisposableEffect(hostId) {
@@ -245,13 +256,14 @@ fun SessionScreen(
     val fileDropEnabled =
         connection.connectionStatus == ConnectionStatus.CONNECTED &&
             config.features.fileDragDrop &&
+            viewModel.beginToolbarUpload() != null &&
             !input.watchOnlyMode
     val sessionFileDropModifier =
-        rememberSessionFileDropModifier(fileDropEnabled) { paths ->
-            paths.forEach { path -> viewModel.uploadFile(path) }
+        rememberSessionFileDropModifier(fileDropEnabled, viewModel::beginToolbarUpload) { owner, paths ->
+            paths.forEach { path -> viewModel.uploadToolbarFile(owner, path) }
         }
 
-    SessionSheets(
+    if (!privacyLocked) SessionSheets(
         viewModel = viewModel,
         pickFileForFinder = pickFileForFinder,
         chooseFolderForFinder = chooseFolderForFinder,
@@ -296,6 +308,8 @@ fun SessionScreen(
             viewModel.disconnect()
         }
     }
+
+    if (privacyLocked) return
 
     val density = LocalDensity.current
     var headerHeight by remember { mutableStateOf(80.dp) }

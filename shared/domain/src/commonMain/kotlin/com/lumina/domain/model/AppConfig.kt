@@ -69,6 +69,8 @@ data class ViewerSettings(
     val lastConnectedAt: Map<String, Long> = emptyMap(),
     /** Password for the pending relay device connection (9-digit ID flow). */
     val relayConnectPassword: String? = null,
+    val relayConnectDeviceId: String? = null,
+    val relayConnectUrl: String? = null,
     /**
      * Bilinear upscaling when the stream is scaled to fit the viewer window.
      * Off uses nearest-neighbor for a crisp, pixel-aligned look.
@@ -247,3 +249,14 @@ data class FeatureFlags(
 
 @Serializable
 data class PluginSettings(val enabled: List<String> = emptyList(), val marketplaceUrl: String? = null, val sandboxed: Boolean = true)
+
+
+/** Passwords without an issuing route are intentionally unusable. */
+fun LuminaConfig.relayRoutingPasswordFor(deviceId: String, relayUrl: String): String? {
+    val endpoint = relayUrl.trim().trimEnd('/')
+    return viewer.relayConnectPassword?.takeIf {
+        viewer.relayConnectDeviceId == deviceId && viewer.relayConnectUrl?.trim()?.trimEnd('/') == endpoint
+    } ?: connectivity.relayDevicePassword?.takeIf {
+        connectivity.relayDeviceId == deviceId && connectivity.relayUrl?.trim()?.trimEnd('/') == endpoint
+    }
+}

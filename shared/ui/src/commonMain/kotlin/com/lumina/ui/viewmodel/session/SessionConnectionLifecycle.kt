@@ -415,7 +415,6 @@ internal class SessionConnectionLifecycle(
                 return@intent
             }
             val hostId = state.connection.hostId
-            val frame = channels.currentFrame
             channels.retireStream()
             videoHealth.reset(armNow = false)
             interactionLogger.action("screen.session", "session.disconnect", mapOf("host_id" to hostId))
@@ -450,11 +449,6 @@ internal class SessionConnectionLifecycle(
                         adaptiveQualityActive = false,
                     ),
                 )
-            }
-            if (hostId.isNotBlank() && frame != null) {
-                runtime.scope.launch {
-                    hostPreviewStore.saveFromFrame(hostId, frame)
-                }
             }
             interactionLogger.clearSessionContext()
             postSideEffect(SessionSideEffect.Disconnected)

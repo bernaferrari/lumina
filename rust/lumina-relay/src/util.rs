@@ -1,6 +1,6 @@
 //! Shared helpers: time, rate limiting, ICE, endpoint URLs.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::LazyLock;
@@ -264,27 +264,18 @@ pub fn registration_source(ip: &str) -> String {
     hash_viewer_ip(&SourceKey::from_ip_str(ip).subnet)
 }
 
-/// Refresh a session's activity timestamp — unless it is a "ghost".
-///
-/// A ghost is a session that was opened but never exchanged a single
-/// SDP/ICE post (see [`RelayEphemeralState::signaled_sessions`]). Host
-/// pending polls are the only thing keeping such sessions alive; once a
-/// ghost is older than [`SESSION_UNSIGNALED_TOUCH_GRACE_SEC`] the poll stops
-/// refreshing it so the eviction loop can reap it. Returns whether the
-/// activity timestamp was refreshed.
+/// Pending enumeration gives an unsignaled invitation a short admission grace.
 pub fn touch_session_unless_ghost(state: &AppState, session_id: &str) -> bool {
     let now = now_epoch();
     let mut e = state.ephemeral.write();
-    if !e.signaled_sessions.contains(session_id) {
-        let created = e
-            .session_created
-            .get(session_id)
-            .copied()
-            .or_else(|| e.session_activity.get(session_id).copied())
-            .unwrap_or(now);
-        if now - created > SESSION_UNSIGNALED_TOUCH_GRACE_SEC {
-            return false;
-        }
+    let Some(created) = e.session_created.get(session_id).copied() else {
+        return false;
+    };
+    if !e.sessions.contains_key(session_id)
+        || e.signaled_sessions.contains(session_id)
+        || now - created > SESSION_UNSIGNALED_TOUCH_GRACE_SEC
+    {
+        return false;
     }
     e.session_activity.insert(session_id.to_string(), now);
     true
@@ -294,16 +285,19 @@ pub fn touch_session_unless_ghost(state: &AppState, session_id: &str) -> bool {
 enum CachedToken {
     Valid(SessionRole),
     Invalid,
-    Unknown,
+    Unknown(u64),
 }
 
 fn check_cached_token(state: &AppState, session_id: &str, token: &str) -> CachedToken {
     // Read lock only: a wrong or unknown token must never take the write lock.
     let e = state.ephemeral.read();
+    if e.pending_evictions.contains_key(session_id) {
+        return CachedToken::Invalid;
+    }
     let viewer = e.session_tokens.get(session_id);
     let host = e.session_host_tokens.get(session_id);
     if viewer.is_none() && host.is_none() {
-        return CachedToken::Unknown;
+        return CachedToken::Unknown(e.eviction_revision);
     }
     // Compare against both so the timing does not reveal which one matched.
     let viewer_ok = viewer.is_some_and(|t| constant_time_eq(t.as_bytes(), token.as_bytes()));
@@ -313,7 +307,7 @@ fn check_cached_token(state: &AppState, session_id: &str, token: &str) -> Cached
         (false, true) => CachedToken::Valid(SessionRole::Host),
         // A session cached without its host token falls back to the durable
         // ledger, which mints one for pre-role rows.
-        (false, false) if host.is_none() => CachedToken::Unknown,
+        (false, false) if host.is_none() => CachedToken::Unknown(e.eviction_revision),
         _ => CachedToken::Invalid,
     }
 }
@@ -351,56 +345,69 @@ pub async fn validate_session_role(
     if session_id.is_empty() || token.is_empty() {
         return Ok(None);
     }
-    match check_cached_token(state, session_id, token) {
-        CachedToken::Valid(role) => {
-            state
-                .ephemeral
-                .write()
-                .session_activity
-                .insert(session_id.to_string(), now_epoch());
-            return Ok(Some(role));
+    loop {
+        let revision = match check_cached_token(state, session_id, token) {
+            CachedToken::Valid(role) => {
+                let mut e = state.ephemeral.write();
+                if !e.sessions.contains_key(session_id)
+                    || e.pending_evictions.contains_key(session_id)
+                {
+                    return Ok(None);
+                }
+                e.session_activity
+                    .insert(session_id.to_string(), now_epoch());
+                return Ok(Some(role));
+            }
+            CachedToken::Invalid => return Ok(None),
+            CachedToken::Unknown(revision) => revision,
+        };
+        let sid = session_id.to_string();
+        let Some(mut row) = state.db(move |s| s.store.get_session(&sid)).await? else {
+            return Ok(None);
+        };
+        if row.ended_at.is_some() {
+            return Ok(None);
         }
-        CachedToken::Invalid => return Ok(None),
-        CachedToken::Unknown => {}
-    }
-    let sid = session_id.to_string();
-    let Some(mut row) = state.db(move |s| s.store.get_session(&sid)).await? else {
-        return Ok(None);
-    };
-    if row.ended_at.is_some() {
-        return Ok(None);
-    }
-    if row.host_token.is_empty() {
-        let (sid, candidate) = (session_id.to_string(), uuid::Uuid::new_v4().to_string());
-        match state
-            .db(move |s| s.store.ensure_session_host_token(&sid, &candidate))
-            .await?
-        {
-            Some(host_token) => row.host_token = host_token,
-            None => return Ok(None),
+        if row.host_token.is_empty() {
+            let (sid, candidate) = (session_id.to_string(), uuid::Uuid::new_v4().to_string());
+            match state
+                .db(move |s| s.store.ensure_session_host_token(&sid, &candidate))
+                .await?
+            {
+                Some(host_token) => row.host_token = host_token,
+                None => return Ok(None),
+            }
         }
+        let viewer_ok = constant_time_eq(row.token.as_bytes(), token.as_bytes());
+        let host_ok = constant_time_eq(row.host_token.as_bytes(), token.as_bytes());
+        let role = match (viewer_ok, host_ok) {
+            (true, false) => SessionRole::Viewer,
+            (false, true) => SessionRole::Host,
+            _ => return Ok(None),
+        };
+        let now = now_epoch();
+        let mut e = state.ephemeral.write();
+        if e.pending_evictions.contains_key(session_id) {
+            return Ok(None);
+        }
+        // A close may have persisted after SQLite returned the row but before we
+        // acquired this lock. Reread it if that happened during our lookup.
+        if revision != e.eviction_revision {
+            continue;
+        }
+        e.sessions
+            .insert(session_id.to_string(), row.device_id.clone());
+        e.session_created
+            .insert(session_id.to_string(), row.started_at.max(0.0).min(now));
+        e.session_tokens
+            .insert(session_id.to_string(), row.token.clone());
+        e.session_host_tokens
+            .insert(session_id.to_string(), row.host_token.clone());
+        e.session_transports
+            .insert(session_id.to_string(), row.transport.clone());
+        e.session_activity.insert(session_id.to_string(), now);
+        return Ok(Some(role));
     }
-    let viewer_ok = constant_time_eq(row.token.as_bytes(), token.as_bytes());
-    let host_ok = constant_time_eq(row.host_token.as_bytes(), token.as_bytes());
-    let role = match (viewer_ok, host_ok) {
-        (true, false) => SessionRole::Viewer,
-        (false, true) => SessionRole::Host,
-        _ => return Ok(None),
-    };
-    let now = now_epoch();
-    let mut e = state.ephemeral.write();
-    e.sessions
-        .insert(session_id.to_string(), row.device_id.clone());
-    e.session_created
-        .insert(session_id.to_string(), row.started_at.max(0.0).min(now));
-    e.session_tokens
-        .insert(session_id.to_string(), row.token.clone());
-    e.session_host_tokens
-        .insert(session_id.to_string(), row.host_token.clone());
-    e.session_transports
-        .insert(session_id.to_string(), row.transport.clone());
-    e.session_activity.insert(session_id.to_string(), now);
-    Ok(Some(role))
 }
 
 /// Shared secret for coturn TURN REST (HMAC-SHA1). Prefer `TURN_SECRET`, fall
@@ -615,6 +622,8 @@ fn prune_ephemeral_maps(e: &mut RelayEphemeralState, now: f64) {
         session_activity,
         session_created,
         signaled_sessions,
+        pending_evictions: _,
+        eviction_revision: _,
         webrtc_signals,
         session_transports,
         session_e2ee_secrets,
@@ -749,7 +758,7 @@ pub fn hydrate_open_sessions(state: &AppState) -> StoreResult<usize> {
 /// Called periodically by the relay on the blocking pool. Store failures are
 /// logged (there is no caller to report them to) and the sweep continues with
 /// the in-memory work; a session whose durable close failed stays open in the
-/// ledger and is retried on the next sweep after rehydration.
+/// ledger, and the pending close is retried on the next sweep.
 pub fn evict_state(state: &AppState) {
     let now = now_epoch();
 
@@ -767,14 +776,14 @@ pub fn evict_state(state: &AppState) {
         Err(error) => tracing::error!("unused-device eviction failed: {error}"),
     }
 
-    // A session is stale when neither the session nor its owning device has
-    // seen activity within the online-timeout window — or when it is a
+    // WebRTC liveness belongs to each session. Device presence can still
+    // support direct transports without a relay-side media lease — or when it is a
     // "ghost": opened, never exchanged a single SDP/ICE post, and older than
     // SESSION_UNSIGNALED_EVICTION_SEC no matter how often the host's pending
     // poll lists it. Collect the candidates under a brief read lock, then
     // query the durable store with NO in-memory lock held (SQLite calls must
     // never stall the relay's readers/writers).
-    let candidates: Vec<(String, String, f64, f64, bool)> = {
+    let candidates: Vec<_> = {
         let e = state.ephemeral.read();
         e.sessions
             .iter()
@@ -782,51 +791,79 @@ pub fn evict_state(state: &AppState) {
                 let act = e.session_activity.get(id).copied().unwrap_or(0.0);
                 let created = e.session_created.get(id).copied().unwrap_or(act);
                 let signaled = e.signaled_sessions.contains(id);
-                (id.clone(), device_id.clone(), act, created, signaled)
+                let webrtc = e
+                    .session_transports
+                    .get(id)
+                    .is_some_and(|kind| kind.eq_ignore_ascii_case("webrtc"));
+                (
+                    id.clone(),
+                    device_id.clone(),
+                    act,
+                    created,
+                    signaled,
+                    webrtc,
+                )
             })
             .collect()
     };
-    let mut stale: Vec<(String, String)> = Vec::new();
-    for (id, device_id, act, created, signaled) in candidates {
-        let dev_last = match state.store.device_last_seen(&device_id) {
-            Ok(last) => last.unwrap_or(0.0),
-            Err(error) => {
-                // Unknown liveness: keep the session rather than evict it on a
-                // transient database error.
-                tracing::warn!("eviction skipped session {id}: {error}");
+    let mut stale = Vec::new();
+    let mut device_activity = HashMap::new();
+    for (id, device_id, act, created, signaled, webrtc) in candidates {
+        let dev_last = if webrtc {
+            Some(0.0)
+        } else {
+            *device_activity.entry(device_id.clone()).or_insert_with(|| {
+                match state.store.device_last_seen(&device_id) {
+                    Ok(last) => Some(last.unwrap_or(0.0)),
+                    Err(error) => {
+                        tracing::warn!("eviction skipped on device {device_id}: {error}");
+                        None
+                    }
+                }
+            })
+        };
+        let Some(dev_last) = dev_last else { continue };
+        if (!signaled && now - created > SESSION_UNSIGNALED_EVICTION_SEC)
+            || ((signaled || !webrtc) && now - dev_last.max(act) > ONLINE_TIMEOUT_SEC)
+        {
+            stale.push((id, device_id, act, created, signaled));
+        }
+    }
+    let pending = {
+        let mut e = state.ephemeral.write();
+        for (id, device, activity, created, signaled) in stale {
+            let current_activity = e.session_activity.get(&id).copied().unwrap_or(0.0);
+            if e.sessions.get(&id) != Some(&device)
+                || e.session_created
+                    .get(&id)
+                    .copied()
+                    .unwrap_or(current_activity)
+                    != created
+                || current_activity != activity
+                || e.signaled_sessions.contains(&id) != signaled
+            {
                 continue;
             }
-        };
-        if (!signaled && now - created > SESSION_UNSIGNALED_EVICTION_SEC)
-            || (now - dev_last.max(act) > ONLINE_TIMEOUT_SEC)
-        {
-            stale.push((id, device_id));
+            forget_session(&mut e, &id);
+            e.pending_evictions.insert(id, (device, now));
         }
-    }
-    let stale_ids: Vec<String> = stale.iter().map(|(id, _)| id.clone()).collect();
-
-    // Drop every stale session from all maps under one transactional write
-    // lock, then finalize the durable store outside any in-memory lock.
-    {
-        let mut e = state.ephemeral.write();
-        for id in &stale_ids {
-            forget_session(&mut e, id);
-        }
-    }
-    for id in &stale_ids {
-        if let Err(error) = state.store.end_session(id, now) {
-            tracing::error!("failed to end evicted session {id}: {error}");
+        e.pending_evictions.clone()
+    };
+    let mut stale_devices = HashSet::new();
+    for (id, (device, ended_at)) in pending {
+        // Keep the tombstone until the durable close commits.
+        match state.store.end_session(&id, ended_at) {
+            Ok(()) => {
+                let mut e = state.ephemeral.write();
+                if e.pending_evictions.remove(&id).is_some() {
+                    e.eviction_revision = e.eviction_revision.wrapping_add(1);
+                    stale_devices.insert(device);
+                }
+            }
+            Err(error) => tracing::error!("failed to persist evicted session {id}: {error}"),
         }
     }
 
-    // Finalize session-history rows for pruned sessions (stamp endedAt once).
-    if let Err(error) = state.store.finalize_session_logs(&stale_ids, now) {
-        tracing::error!("failed to finalize evicted session history: {error}");
-    }
-
-    // Promote queued viewers for devices whose last active session just ended:
-    // once a device has no live sessions, hand its oldest waiter a real session.
-    let stale_devices: HashSet<String> = stale.iter().map(|(_, dev)| dev.clone()).collect();
     for device_id in &stale_devices {
         let still_active = state
             .ephemeral
@@ -1041,6 +1078,134 @@ mod tests {
                 .get("active")
                 .map(String::as_str),
             Some("active")
+        );
+    }
+
+    #[test]
+    fn pending_enumeration_does_not_renew_a_signaled_room() {
+        let state = crate::routes::test_state();
+        let now = now_epoch();
+        state
+            .store
+            .upsert_device(&crate::state::DeviceRecord {
+                id: "host".into(),
+                name: "Fixture host".into(),
+                platform: "linux".into(),
+                public_key: String::new(),
+                password_hash: String::new(),
+                token: "device".into(),
+                agreed_transport: "WEBRTC".into(),
+                host_cert_b64: None,
+                last_seen: now,
+                pinned: false,
+                totp_secret: None,
+            })
+            .unwrap();
+        state
+            .store
+            .insert_session(
+                "stale",
+                "host",
+                "viewer",
+                "WEBRTC",
+                now - ONLINE_TIMEOUT_SEC - 2.0,
+            )
+            .unwrap();
+        state.store.mark_session_signaled("stale").unwrap();
+        hydrate_open_sessions(&state).unwrap();
+        state
+            .ephemeral
+            .write()
+            .session_activity
+            .insert("stale".into(), now - ONLINE_TIMEOUT_SEC - 1.0);
+        assert!(!touch_session_unless_ghost(&state, "stale"));
+        evict_state(&state);
+        assert!(
+            state
+                .store
+                .get_session("stale")
+                .unwrap()
+                .unwrap()
+                .ended_at
+                .is_some()
+        );
+    }
+
+    #[tokio::test]
+    async fn failed_eviction_is_retried_without_reloading_the_open_session() {
+        let state = crate::routes::test_state();
+        let started = now_epoch() - SESSION_UNSIGNALED_EVICTION_SEC - 1.0;
+        state
+            .store
+            .insert_session("stale", "host", "viewer", "WEBRTC", started)
+            .unwrap();
+        state
+            .store
+            .insert_session_log(&SessionLogEntry {
+                timestamp: started,
+                device_id: "host".into(),
+                viewer_ip_hash: String::new(),
+                session_id: "stale".into(),
+                transport: "WEBRTC".into(),
+                started_at: started,
+                ended_at: None,
+                notes: String::new(),
+                tags: Vec::new(),
+            })
+            .unwrap();
+        hydrate_open_sessions(&state).unwrap();
+        state
+            .store
+            .execute_batch_for_tests(
+                "CREATE TRIGGER fail_close BEFORE UPDATE OF ended_at ON session_history
+             BEGIN SELECT RAISE(ABORT, 'temporary write failure'); END;",
+            )
+            .unwrap();
+
+        evict_state(&state);
+        assert!(
+            state
+                .ephemeral
+                .read()
+                .pending_evictions
+                .contains_key("stale")
+        );
+        assert!(
+            state
+                .store
+                .get_session("stale")
+                .unwrap()
+                .unwrap()
+                .ended_at
+                .is_none()
+        );
+        assert!(
+            !validate_session_token(&state, "stale", "viewer")
+                .await
+                .unwrap()
+        );
+
+        state
+            .store
+            .execute_batch_for_tests("DROP TRIGGER fail_close;")
+            .unwrap();
+        evict_state(&state);
+        assert!(state.ephemeral.read().pending_evictions.is_empty());
+        let ended = state.store.get_session("stale").unwrap().unwrap().ended_at;
+        assert!(ended.is_some());
+        assert_eq!(
+            state
+                .store
+                .find_session_log("stale")
+                .unwrap()
+                .unwrap()
+                .ended_at,
+            ended
+        );
+        assert!(
+            !validate_session_token(&state, "stale", "viewer")
+                .await
+                .unwrap()
         );
     }
 

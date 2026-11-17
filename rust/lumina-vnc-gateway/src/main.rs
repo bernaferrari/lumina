@@ -37,7 +37,7 @@ use lumina_vnc_gateway::{
 };
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Semaphore};
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
@@ -116,11 +116,16 @@ async fn main() -> anyhow::Result<()> {
         if allow_private { "allowed" } else { "refused" }
     );
 
+    let sessions = std::sync::Arc::new(Semaphore::new(128));
     loop {
         let (stream, peer) = listener.accept().await?;
+        let Ok(permit) = sessions.clone().try_acquire_owned() else {
+            continue;
+        };
         let access_token = access_token.clone();
         let allowed_origins = allowed_origins.clone();
         tokio::spawn(async move {
+            let _permit = permit;
             if let Err(error) = handle_client(
                 stream,
                 peer,
@@ -150,10 +155,13 @@ async fn handle_client(
     // Validate Origin during the handshake: browsers always send it, and a
     // missing Origin (non-browser client) is allowed — authentication still
     // applies when configured.
-    let ws = accept_hdr_async(stream, move |request: &Request, response: Response| {
-        validate_origin(request, response, &allowed_origins, bind)
-    })
-    .await?;
+    let ws = tokio::time::timeout(
+        REQUEST_TIMEOUT,
+        accept_hdr_async(stream, move |request: &Request, response: Response| {
+            validate_origin(request, response, &allowed_origins, bind)
+        }),
+    )
+    .await??;
     serve(ws, peer, access_token.as_deref(), allow_private).await
 }
 
@@ -172,8 +180,8 @@ where
     let (mut sink, mut source) = ws.split();
     let result = async {
         let request = read_connect_request(&mut source, access_token).await?;
-        let target = resolve_vnc_target(&request.host, request.port, allow_private).await?;
-        bridge(&mut sink, &mut source, peer, target).await
+        let targets = resolve_vnc_target(&request.host, request.port, allow_private).await?;
+        bridge(&mut sink, &mut source, peer, &targets).await
     }
     .await;
     close_with_outcome(&mut sink, result).await
@@ -225,7 +233,7 @@ where
             },
         },
     };
-    let _ = sink.send(Message::Close(Some(frame))).await;
+    let _ = tokio::time::timeout(REQUEST_TIMEOUT, sink.send(Message::Close(Some(frame)))).await;
     result
 }
 
@@ -304,26 +312,30 @@ async fn bridge<Si, St>(
     sink: &mut Si,
     source: &mut St,
     peer: SocketAddr,
-    target: SocketAddr,
+    targets: &[SocketAddr],
 ) -> anyhow::Result<()>
 where
     Si: Sink<Message, Error = WsError> + Unpin,
     St: Stream<Item = Result<Message, WsError>> + Unpin,
 {
-    let mut vnc = tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(target))
-        .await
-        .map_err(|_| {
-            refusal(
-                CloseCode::Error,
-                UNREACHABLE,
-                format!("{target}: timed out"),
-            )
-        })?
-        .map_err(|error| refusal(CloseCode::Error, UNREACHABLE, format!("{target}: {error}")))?;
-
-    let banner = read_rfb_banner(&mut vnc)
-        .await
-        .map_err(|detail| refusal(CloseCode::Policy, NOT_RFB, format!("{target}: {detail}")))?;
+    let (mut vnc, target, banner) = tokio::time::timeout(CONNECT_TIMEOUT, async {
+        let mut failure = refusal(CloseCode::Error, UNREACHABLE, "no reachable address");
+        for &target in targets {
+            match tokio::time::timeout(Duration::from_secs(3), TcpStream::connect(target)).await {
+                Ok(Ok(mut stream)) => match read_rfb_banner(&mut stream).await {
+                    Ok(banner) => return Ok((stream, target, banner)),
+                    Err(detail) => failure = refusal(CloseCode::Policy, NOT_RFB, detail),
+                },
+                Ok(Err(error)) => {
+                    failure = refusal(CloseCode::Error, UNREACHABLE, error.to_string())
+                }
+                Err(_) => failure = refusal(CloseCode::Error, UNREACHABLE, "address timed out"),
+            }
+        }
+        Err(failure)
+    })
+    .await
+    .map_err(|_| refusal(CloseCode::Error, UNREACHABLE, "connection timed out"))??;
     let (major, minor) = parse_rfb_banner(&banner).expect("read_rfb_banner validated");
 
     let sink = Mutex::new(sink);
@@ -345,11 +357,20 @@ where
     let browser_to_vnc = async {
         while let Some(message) = source.next().await {
             match message? {
-                Message::Binary(data) => vnc_write.write_all(data.as_ref()).await?,
-                Message::Text(text) => vnc_write.write_all(text.as_bytes()).await?,
+                Message::Binary(data) => {
+                    tokio::time::timeout(REQUEST_TIMEOUT, vnc_write.write_all(data.as_ref()))
+                        .await??
+                }
+                Message::Text(text) => {
+                    tokio::time::timeout(REQUEST_TIMEOUT, vnc_write.write_all(text.as_bytes()))
+                        .await??
+                }
                 Message::Close(_) => break,
                 Message::Ping(data) => {
-                    sink.lock().await.send(Message::Pong(data)).await?;
+                    tokio::time::timeout(REQUEST_TIMEOUT, async {
+                        sink.lock().await.send(Message::Pong(data)).await
+                    })
+                    .await??;
                 }
                 Message::Pong(_) | Message::Frame(_) => {}
             }
@@ -364,10 +385,13 @@ where
             if read == 0 {
                 break;
             }
-            sink.lock()
-                .await
-                .send(Message::Binary(buffer[..read].to_vec().into()))
-                .await?;
+            tokio::time::timeout(REQUEST_TIMEOUT, async {
+                sink.lock()
+                    .await
+                    .send(Message::Binary(buffer[..read].to_vec().into()))
+                    .await
+            })
+            .await??;
         }
         anyhow::Ok(())
     };
@@ -403,14 +427,14 @@ where
 
 /// Resolve `host:port`, validate the port, and require **every** resolved
 /// address to pass the destination policy (a name that resolves into
-/// restricted space is refused outright). Returns the exact [`SocketAddr`] to
+/// restricted space is refused outright). Returns the exact [`SocketAddr`] values to
 /// connect to so a re-resolution between the check and the connect cannot
 /// bypass the guard.
 async fn resolve_vnc_target(
     host: &str,
     port: u16,
     allow_private: bool,
-) -> anyhow::Result<SocketAddr> {
+) -> anyhow::Result<Vec<SocketAddr>> {
     if !port_allowed(port) {
         return Err(refusal(
             CloseCode::Policy,
@@ -418,23 +442,25 @@ async fn resolve_vnc_target(
             format!("invalid VNC target port {port}: must be in 1..=65535"),
         ));
     }
-    let addresses: Vec<SocketAddr> = tokio::net::lookup_host((host, port))
-        .await
-        .map_err(|error| {
-            refusal(
-                CloseCode::Error,
-                RESOLVE_FAILED,
-                format!("{host}:{port}: {error}"),
-            )
-        })?
-        .collect();
-    let Some(first) = addresses.first().copied() else {
+    let addresses: Vec<SocketAddr> =
+        tokio::time::timeout(REQUEST_TIMEOUT, tokio::net::lookup_host((host, port)))
+            .await
+            .map_err(|_| refusal(CloseCode::Error, RESOLVE_FAILED, "name lookup timed out"))?
+            .map_err(|error| {
+                refusal(
+                    CloseCode::Error,
+                    RESOLVE_FAILED,
+                    format!("{host}:{port}: {error}"),
+                )
+            })?
+            .collect();
+    if addresses.is_empty() {
         return Err(refusal(
             CloseCode::Error,
             RESOLVE_FAILED,
             format!("no address resolved for {host}:{port}"),
         ));
-    };
+    }
     if let Some(blocked) = addresses
         .iter()
         .find(|addr| !destination_allowed(addr.ip(), allow_private))
@@ -451,7 +477,7 @@ async fn resolve_vnc_target(
             format!("{host}:{port} resolves to {blocked} ({class:?}){hint}"),
         ));
     }
-    Ok(first)
+    Ok(addresses)
 }
 
 #[allow(clippy::result_large_err)] // tungstenite's handshake callback requires its large HTTP error type.
@@ -658,7 +684,7 @@ mod tests {
 
         assert_eq!(
             resolve_vnc_target("127.0.0.1", 5900, true).await.unwrap(),
-            "127.0.0.1:5900".parse().unwrap()
+            vec!["127.0.0.1:5900".parse::<SocketAddr>().unwrap()]
         );
         assert!(resolve_vnc_target("127.0.0.1", 0, true).await.is_err());
     }

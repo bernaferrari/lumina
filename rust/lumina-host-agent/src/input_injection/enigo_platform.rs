@@ -224,13 +224,6 @@ impl InputBackend for InputInjector {
     }
 
     fn text(&mut self, text: &str) -> io::Result<()> {
-        #[cfg(target_os = "linux")]
-        if set_host_clipboard(text).is_ok() {
-            if self.paste_shortcut().is_ok() {
-                return Ok(());
-            }
-            warn!("native clipboard shortcut failed; trying layout text fallback");
-        }
         self.type_text(text)
     }
 

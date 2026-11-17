@@ -12,7 +12,6 @@ use tracing::{info, warn};
 use crate::cli::Args;
 use crate::direct_session::{DirectSession, stream_to_client};
 use crate::display_selection::DisplaySelection;
-use crate::sharing_state::SharingState;
 use crate::stream_runtime::StreamRuntimeConfig;
 use crate::viewer_video::ViewerVideoFactory;
 use crate::{
@@ -31,7 +30,6 @@ pub(crate) struct DirectListener<'a> {
     pub(crate) live_trust: Arc<trust_store::LiveTrustState>,
     pub(crate) video_factory: Arc<ViewerVideoFactory>,
     pub(crate) audio_tx: tokio::sync::broadcast::Sender<lumina_encode::EncodedAudioFrame>,
-    pub(crate) sharing_state: SharingState,
     pub(crate) session_limit_policy: session_limits::SessionLimitPolicy,
     pub(crate) host_permissions: control::HostPermissions,
 }
@@ -47,7 +45,6 @@ pub(crate) async fn serve_direct_viewers(listener: DirectListener<'_>) -> anyhow
         live_trust,
         video_factory,
         audio_tx,
-        sharing_state,
         session_limit_policy,
         host_permissions,
     } = listener;
@@ -109,7 +106,7 @@ pub(crate) async fn serve_direct_viewers(listener: DirectListener<'_>) -> anyhow
                 continue;
             }
         };
-        let display_index = display_index.clone();
+        let display_index = Arc::new(display_index.fork());
         let stream_config = stream_config.clone();
         // Pairing/revocation is managed by a separate CLI process. Refresh
         // the live trust view at admission so new handshakes consult the
@@ -127,23 +124,8 @@ pub(crate) async fn serve_direct_viewers(listener: DirectListener<'_>) -> anyhow
         let allow_power_actions = args.allow_power_actions;
         let enable_vpn = args.enable_vpn;
         let allow_tunnels = args.allow_tunnels;
-        // Honest capability advertising: video is offered while the worker is
-        // initializing or ready, and withheld once it has failed so control
-        // remains available without pretending to stream.
-        //
-        // Residual (documented rather than half-wired): this is an
-        // admission-time snapshot. A session admitted while video was
-        // initializing/ready does NOT observe a later Failed transition —
-        // its video stream simply stops producing frames while control (and
-        // the companion protocol) keep working until the worker recovers
-        // (see the recovery probe in `run_encode_loop`) or the
-        // session ends. Wiring live health into sessions would mean either
-        // closing the connection on Failed — which contradicts the
-        // control-only-keeps-working failure design — or defining
-        // per-session media degradation semantics in the companion protocol;
-        // both are deliberate product decisions, not mechanical ones. New
-        // sessions re-evaluate this flag at their own admission.
-        let video_available = !args.companion_only && sharing_state.video_offered();
+        // A configured capture source remains supported while its worker recovers.
+        let video_available = !args.companion_only;
         let configured_video_codec = VideoCodec::from(args.codec);
         let viewer_slots = direct_slots.clone();
         direct_sessions.spawn(run_direct_viewer(DirectViewer {

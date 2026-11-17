@@ -97,19 +97,10 @@ impl ControlSink {
     pub(crate) async fn send_message(&self, message: &ControlMessage) -> Result<()> {
         match self {
             Self::Quic(sender) => sender.send_message(message).await,
-            Self::WebRtc(connection) => {
-                if message.kind == MSG_DIR_LIST
-                    && message.payload.len()
-                        > lumina_transport::webrtc::MAX_SCTP_MESSAGE_SIZE - 28 - 9
-                {
-                    for part in lumina_core::file_browser::directory_parts(&message.payload) {
-                        connection.send_control(&part.encode()).await?;
-                    }
-                    Ok(())
-                } else {
-                    connection.send_control(&message.encode()).await
-                }
+            Self::WebRtc(connection) if message.kind == MSG_DIR_LIST => {
+                connection.send_directory(message).await
             }
+            Self::WebRtc(connection) => connection.send_control(&message.encode()).await,
             #[cfg(test)]
             Self::Memory(sender) => sender
                 .send(message.clone())

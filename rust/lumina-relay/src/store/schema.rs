@@ -9,18 +9,30 @@ pub(super) fn migrate_column(
     id_column: &str,
     secret_column: &str,
 ) -> Result<()> {
-    let sql = format!("SELECT {id_column}, {secret_column} FROM {table}");
-    let mut statement = transaction.prepare(&sql)?;
-    let rows = statement
-        .query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    drop(statement);
+    let predicate = format!("substr({secret_column}, 1, length(?1)) != ?1");
+    let mut first = transaction.prepare(&format!(
+        "SELECT {id_column}, {secret_column} FROM {table}
+         WHERE {predicate} ORDER BY {id_column} LIMIT 256"
+    ))?;
+    let mut next = transaction.prepare(&format!(
+        "SELECT {id_column}, {secret_column} FROM {table}
+         WHERE {predicate} AND {id_column} > ?2 ORDER BY {id_column} LIMIT 256"
+    ))?;
     let update = format!("UPDATE {table} SET {secret_column} = ?2 WHERE {id_column} = ?1");
-    for (id, value) in rows {
-        if !value.is_empty() && !value.starts_with(SEALED_PREFIX) {
+    let decode = |row: &rusqlite::Row<'_>| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?));
+    let mut after = None::<String>;
+    loop {
+        let rows = match &after {
+            Some(last) => next.query_map(params![SEALED_PREFIX, last], decode)?,
+            None => first.query_map(params![SEALED_PREFIX], decode)?,
+        }
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+        if rows.is_empty() {
+            break;
+        }
+        for (id, value) in rows {
             transaction.execute(&update, params![id, secrets.seal(&value)?])?;
+            after = Some(id);
         }
     }
     Ok(())
@@ -53,39 +65,20 @@ impl RelayStore {
     /// available to request handlers.
     pub(super) fn migrate_plaintext_secrets(&self) -> Result<()> {
         let mut conn = self.conn.lock()?;
-        let transaction = conn.transaction()?;
-
-        {
-            let mut statement =
-                transaction.prepare("SELECT id, token, totp_secret FROM devices")?;
-            let rows = statement
-                .query_map([], |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, Option<String>>(2)?,
-                    ))
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            drop(statement);
-            for (id, token, totp) in rows {
-                let sealed_token = if token.starts_with(SEALED_PREFIX) {
-                    token
-                } else {
-                    self.secrets.seal(&token)?
-                };
-                let sealed_totp = match totp {
-                    Some(value) if !value.starts_with(SEALED_PREFIX) => {
-                        Some(self.secrets.seal(&value)?)
-                    }
-                    value => value,
-                };
-                transaction.execute(
-                    "UPDATE devices SET token = ?2, totp_secret = ?3 WHERE id = ?1",
-                    params![id, sealed_token, sealed_totp],
-                )?;
-            }
+        let transaction =
+            conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let migration = "seal-registry-secrets-v1";
+        let applied: bool = transaction.query_row(
+            "SELECT EXISTS(SELECT 1 FROM relay_migrations WHERE name = ?1)",
+            [migration],
+            |row| row.get(0),
+        )?;
+        if applied {
+            return Ok(());
         }
+
+        migrate_column(&transaction, &self.secrets, "devices", "id", "token")?;
+        migrate_column(&transaction, &self.secrets, "devices", "id", "totp_secret")?;
 
         migrate_column(
             &transaction,
@@ -102,13 +95,20 @@ impl RelayStore {
             "transfer_id",
             "new_session_token",
         )?;
+        transaction.execute(
+            "INSERT INTO relay_migrations (name) VALUES (?1)",
+            [migration],
+        )?;
         transaction.commit()?;
         Ok(())
     }
 
     pub(super) fn init(conn: &Connection) -> Result<()> {
         conn.execute_batch(
-            "CREATE TABLE IF NOT EXISTS devices (
+            "CREATE TABLE IF NOT EXISTS relay_migrations (
+                 name TEXT PRIMARY KEY
+             );
+             CREATE TABLE IF NOT EXISTS devices (
                  id               TEXT PRIMARY KEY,
                  name             TEXT NOT NULL,
                  platform         TEXT NOT NULL,

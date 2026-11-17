@@ -93,10 +93,15 @@ internal object UniffiBridgeCore {
 
     fun mdnsStopAdvertising() = ffiJvmCall { uniffi.lumina_ffi.mdnsStopAdvertising() }
 
-    fun rdpConnectConfig(config: uniffi.lumina_ffi.LuminaRdpConnectConfig) = ffiJvmCall { uniffi.lumina_ffi.rdpConnectConfig(config) }
+    suspend fun rdpConnectConfig(config: uniffi.lumina_ffi.LuminaRdpConnectConfig): ULong {
+        val attempt = uniffi.lumina_ffi.RdpConnectAttempt()
+        return runCancellableRdpConnect(attempt::cancel) { ffiJvmCall { attempt.connect(config) } }
+    }
 
-    fun rdpDisconnect() {
-        uniffi.lumina_ffi.rdpDisconnect()
+    fun rdpSessionToken(): ULong = ffiJvmCall { uniffi.lumina_ffi.rdpSessionToken().generation }
+
+    fun rdpDisconnectForSession(generation: ULong) = ffiJvmCall {
+        uniffi.lumina_ffi.rdpDisconnectForSession(uniffi.lumina_ffi.LuminaRdpSessionToken(generation))
     }
 
     fun rdpWidth(): Int = ffiJvmCall { uniffi.lumina_ffi.rdpWidth().toInt() }
@@ -116,6 +121,8 @@ internal object UniffiBridgeCore {
     fun rdpSendWheel(x: Int, y: Int, deltaX: Int, deltaY: Int) = ffiJvmCall {
         uniffi.lumina_ffi.rdpSendWheel(x.toUShort(), y.toUShort(), deltaX, deltaY)
     }
+
+    fun rdpSendText(text: String) = ffiJvmCall { uniffi.lumina_ffi.rdpSendText(text) }
 
     fun rdpSendKey(keyCode: Int, pressed: Boolean) = ffiJvmCall { uniffi.lumina_ffi.rdpSendKey(keyCode.toUInt(), pressed) }
 
@@ -174,8 +181,9 @@ internal object UniffiBridgeCore {
     fun rdpShareDownload(remotePath: String, localPath: String): Long =
         ffiJvmCall { uniffi.lumina_ffi.rdpShareDownload(remotePath, localPath).toLong() }
 
-    fun rdpSftpOpen(config: com.lumina.engine.platform.VncSshConfig) = ffiJvmCall {
-        uniffi.lumina_ffi.rdpSftpOpen(
+    fun rdpSftpOpenOwned(generation: ULong, config: com.lumina.engine.platform.VncSshConfig) = ffiJvmCall {
+        uniffi.lumina_ffi.rdpSftpOpenOwned(
+            generation,
             LuminaVncSshConfig(
                 host = config.host,
                 port = config.port.toUShort(),
@@ -193,10 +201,10 @@ internal object UniffiBridgeCore {
         uniffi.lumina_ffi.rdpSftpClose()
     }
 
-    fun rdpSftpIsOpen(): Boolean = uniffi.lumina_ffi.rdpSftpIsOpen()
+    fun rdpSftpIsOpenOwned(generation: ULong): Boolean = uniffi.lumina_ffi.rdpSftpIsOpenOwned(generation)
 
-    fun rdpSftpList(path: String): com.lumina.engine.platform.RustSftpListing = ffiJvmCall {
-        val listing = uniffi.lumina_ffi.rdpSftpList(path)
+    fun rdpSftpListOwned(generation: ULong, path: String): com.lumina.engine.platform.RustSftpListing = ffiJvmCall {
+        val listing = uniffi.lumina_ffi.rdpSftpListOwned(generation, path)
         com.lumina.engine.platform.RustSftpListing(
             currentPath = listing.currentPath,
             parentPath = listing.parentPath,
@@ -212,15 +220,21 @@ internal object UniffiBridgeCore {
         )
     }
 
-    fun rdpSftpDownload(remotePath: String, localPath: String): Long =
-        ffiJvmCall { uniffi.lumina_ffi.rdpSftpDownload(remotePath, localPath).toLong() }
+    fun rdpSftpDownloadOwned(generation: ULong, remotePath: String, localPath: String): Long =
+        ffiJvmCall { uniffi.lumina_ffi.rdpSftpDownloadOwned(generation, remotePath, localPath).toLong() }
 
-    fun rdpSftpUpload(localPath: String, remotePath: String): Long =
-        ffiJvmCall { uniffi.lumina_ffi.rdpSftpUpload(localPath, remotePath).toLong() }
+    fun rdpSftpUploadOwned(generation: ULong, localPath: String, remotePath: String): Long =
+        ffiJvmCall { uniffi.lumina_ffi.rdpSftpUploadOwned(generation, localPath, remotePath).toLong() }
 
     fun vncConnect(endpoint: String, password: String?) = ffiJvmCall { uniffi.lumina_ffi.vncConnect(endpoint, password) }
 
     fun vncConnectConfig(config: LuminaVncConnectConfig) = ffiJvmCall { uniffi.lumina_ffi.vncConnectConfig(config) }
+
+    fun vncSessionToken(): ULong = ffiJvmCall { uniffi.lumina_ffi.vncSessionToken().generation }
+
+    fun vncDisconnectForSession(generation: ULong) = ffiJvmCall {
+        uniffi.lumina_ffi.vncDisconnectForSession(uniffi.lumina_ffi.LuminaVncSessionToken(generation))
+    }
 
     fun vncDisconnect() {
         uniffi.lumina_ffi.vncDisconnect()
@@ -267,7 +281,7 @@ internal object UniffiBridgeCore {
     }
 
     fun vncCursorRgba(): com.lumina.engine.platform.RustVncCursor? = ffiJvmCall {
-        uniffi.lumina_ffi.vncCursorRgba()?.let { cursor ->
+        uniffi.lumina_ffi.vncTakeCursorChange()?.let { cursor ->
             com.lumina.engine.platform.RustVncCursor(
                 width = cursor.width.toInt(),
                 height = cursor.height.toInt(),
@@ -367,6 +381,7 @@ internal object UniffiBridgeCore {
     internal fun toRemoteDirectoryListing(listing: uniffi.lumina_ffi.LuminaRemoteDirListing): RemoteDirectoryListing =
         RemoteDirectoryListing(
             currentPath = listing.currentPath,
+            truncated = listing.truncated,
             folderTransfer = listing.folderTransfer?.let {
                 com.lumina.engine.protocol.FolderTransferCapability(it.version.toInt(), it.download, it.upload)
             },

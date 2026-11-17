@@ -13,6 +13,7 @@ data class RdpMachine(
     val domain: String? = null,
     val wakeMacAddress: String? = null,
     val sshTunnel: SshTunnelConfig? = null,
+    val rdpTlsFingerprint: String? = null,
 ) {
     fun toConnectionProfile(): ConnectionProfile = ConnectionProfile(
         id = id,
@@ -22,6 +23,7 @@ data class RdpMachine(
         rdpPort = port,
         rdpUsername = username,
         rdpDomain = domain,
+        rdpTlsFingerprint = rdpTlsFingerprint,
         wakeMacAddress = wakeMacAddress,
         sshTunnel = sshTunnel,
     )

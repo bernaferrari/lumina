@@ -22,6 +22,7 @@ import com.lumina.ui.viewmodel.HomeSideEffect
 import com.lumina.ui.viewmodel.HomeState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
 import org.orbitmvi.orbit.OrbitContainerHost
 
 /** Sharing this device and accepting someone else's: invitation links, pairing imports and the relay password. */
@@ -39,6 +40,7 @@ internal class HomeSharingActions(
     private val saveHost: (hostId: String) -> Unit = {},
 ) {
     private var pendingPairingRaw: String? = null
+    private val invitationGate = Mutex()
 
     /**
      * Rotates this device's relay password via `?rotate_password=true`, persists
@@ -183,19 +185,31 @@ internal class HomeSharingActions(
             postSideEffect(HomeSideEffect.ShowMessage(uiText(Res.string.msg_this_invitation_has_no_access_code)))
             return@intent
         }
-        val accepted = try {
-            homeConnect.applyInvitation(invitation)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            postSideEffect(HomeSideEffect.ShowMessage(uiText(Res.string.msg_this_invitation_didn_t_work_ask)))
-            return@intent
-        }
-        reduce { state.copy(pendingInvitation = null, relayUrl = accepted.relayUrl ?: state.relayUrl) }
-        if (!supportCode.isNullOrBlank()) {
-            connectToRelayWithSupportCode(supportCode)
-        } else {
-            connectToRelayDevice(invitation.deviceId, invitation.password.orEmpty())
+        if (!invitationGate.tryLock()) return@intent
+        try {
+            val pairedHost = try {
+                homeConnect.preparePairedInvitation(homeConnect.applyInvitation(invitation))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: IllegalArgumentException) {
+                postSideEffect(HomeSideEffect.ShowMessage(error.message?.let(::verbatim) ?: uiText(Res.string.msg_this_invitation_didn_t_work_ask)))
+                return@intent
+            } catch (_: Exception) {
+                postSideEffect(HomeSideEffect.ShowMessage(uiText(Res.string.msg_this_invitation_didn_t_work_ask)))
+                return@intent
+            }
+            reduce { if (state.pendingInvitation == invitation) state.copy(pendingInvitation = null) else state }
+            if (pairedHost != null) {
+                connectToHost(pairedHost)
+                return@intent
+            }
+            if (!supportCode.isNullOrBlank()) {
+                connectToRelayWithSupportCode(supportCode)
+            } else {
+                connectToRelayDevice(invitation.deviceId, invitation.password.orEmpty())
+            }
+        } finally {
+            invitationGate.unlock()
         }
     }
 

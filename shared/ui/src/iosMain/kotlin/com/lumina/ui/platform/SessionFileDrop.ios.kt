@@ -8,4 +8,8 @@ import androidx.compose.ui.Modifier
  * interop surface. iOS uploads remain available through the file picker.
  */
 @Composable
-actual fun rememberSessionFileDropModifier(enabled: Boolean, onFilesDropped: (List<String>) -> Unit): Modifier = Modifier
+actual fun <T : Any> rememberSessionFileDropModifier(
+    enabled: Boolean,
+    selectOwner: () -> T?,
+    onFilesDropped: (T, List<String>) -> Unit,
+): Modifier = Modifier

@@ -55,6 +55,22 @@ function makeCanvas() {
   assert.equal(f2.closed, true, "dispose closes the still-held pendingFrame");
 }
 
+// A pending output is never attached to input before it is drawn.
+{
+  const sc = new StreamCanvas(makeCanvas());
+  const first = Object.assign(makeFrame(), { timestamp: 100 });
+  const second = Object.assign(makeFrame(), { timestamp: 200 });
+  sc.present(first);
+  assert.equal(sc.presentedFrameUs, null);
+  sc.drawPendingFrame();
+  sc.present(second);
+  assert.equal(sc.presentedFrameUs, 100);
+  sc.drawPendingFrame();
+  assert.equal(sc.presentedFrameUs, 200);
+  sc.dispose();
+  assert.equal(sc.presentedFrameUs, null);
+}
+
 // --- dispose() closes the currently-displayed bitmap and resets state ---
 {
   const sc = new StreamCanvas(makeCanvas());

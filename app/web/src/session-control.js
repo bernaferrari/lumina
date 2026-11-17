@@ -7,7 +7,7 @@ import { encodeControlInput } from "./protocol.js";
 /**
  * @param {{ getState: () => object }} deps
  */
-export function createSessionControl({ getState }) {
+export function createSessionControl({ getState, presentedFrame = () => null }) {
   // Async work must retain its original endpoint. A later connection may use
   // the same mutable state object, so retaining that object is not sufficient.
   function captureTransport() {
@@ -50,6 +50,10 @@ export function createSessionControl({ getState }) {
     function sendInput(payload) {
       if (!isCurrent()) return false;
       try {
+        const stamp = presentedFrame();
+        if (Number.isSafeInteger(stamp) && stamp > 0) {
+          payload = payload.trimEnd().slice(0, -1) + `,"presented_frame_us":${stamp}}`;
+        }
         if (transport === "relay") return endpoint.sendControl(encodeControlInput(payload));
         if (endpoint.readyState !== WebSocket.OPEN) return false;
         endpoint.send(payload);

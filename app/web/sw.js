@@ -1,6 +1,8 @@
 // Only public application resources belong in the offline cache. Live relay
 // state and authorization must always reach the network unchanged.
-const CACHE = "lumina-web-v8";
+// The production image embeds the complete graph's content hashes.
+const ASSET_HASHES = null;
+const CACHE = ASSET_HASHES ? "lumina-web-" + ASSET_HASHES.version : "lumina-web-dev-v10";
 const STORAGE_DEADLINE_MS = 2000;
 const PUBLIC_STATIC = new Set([
   '/',
@@ -64,7 +66,15 @@ const PUBLIC_STATIC = new Set([
   '/src/webrtc.js',
   '/src/wormhole.js',
 ]);
-const PRECACHE = ["/", "/index.html", "/styles/main.css", "/fonts/dm-sans.css", "/fonts/dm-sans-latin.woff2", "/manifest.webmanifest"];
+const PRECACHE = [...PUBLIC_STATIC];
+
+async function verifyReleaseAsset(path, response) {
+  if (!ASSET_HASHES) return;
+  const expected = ASSET_HASHES.files[path === "/" ? "/index.html" : path];
+  const digest = await crypto.subtle.digest("SHA-256", await response.clone().arrayBuffer());
+  const actual = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+  if (actual !== expected) throw new Error(`Release asset changed during installation: ${path}`);
+}
 
 function publicCacheKey(url) {
   if (url.hash) return null;
@@ -149,6 +159,7 @@ async function cacheFirst(event, key) {
   let response;
   try {
     response = await fetch(event.request, { cache: "no-cache" });
+    if (ASSET_HASHES) await verifyReleaseAsset(new URL(key).pathname, response);
   } catch {
     return offlineUnavailable();
   }
@@ -160,13 +171,18 @@ self.addEventListener("install", event => {
   event.waitUntil((async () => {
     // Cache.addAll ignores HTTP private/no-store directives. Inspect each
     // public response before admission, including initial installation.
-    await Promise.all(PRECACHE.map(async path => {
-      try {
-        const response = await fetch(new URL(path, self.location.origin).href, { cache: "no-cache" });
-        await storePublic(new URL(path, self.location.origin).href, response);
-      } catch { /* An unavailable public asset is never a private cache fallback. */ }
-    }));
-    await self.skipWaiting();
+    const cache = await caches.open(CACHE);
+    const requests = PRECACHE.map(async path => {
+      const key = new URL(path, self.location.origin).href;
+      const response = await fetch(key, { cache: "no-cache" });
+      if (!reusablePublicResponse(response)) throw new Error(`Could not cache public asset ${path}`);
+      await verifyReleaseAsset(path, response);
+      await cache.put(key, response);
+    });
+    await Promise.all(requests);
+    // Keep the old graph serving its existing pages until they close. A
+    // worker replacement during an import could otherwise mix releases.
+    if (!ASSET_HASHES) await self.skipWaiting();
   })());
 });
 
@@ -177,7 +193,7 @@ self.addEventListener("activate", event => {
       await Promise.all(names.filter(name => name.startsWith("lumina-web-") && name !== CACHE)
         .map(name => caches.delete(name)));
     })());
-    await self.clients.claim();
+    if (!ASSET_HASHES) await self.clients.claim();
   })());
 });
 
@@ -196,6 +212,10 @@ self.addEventListener("fetch", event => {
   }
   // Icons, the manifest and the unmodified upstream font files are immutable
   // public assets; everything else (pages, scripts, stylesheets) is network-first.
+  if (ASSET_HASHES) {
+    event.respondWith(cacheFirst(event, key));
+    return;
+  }
   const staticFirst = url.pathname.startsWith("/icons/") || url.pathname === "/manifest.webmanifest"
     || (url.pathname.startsWith("/fonts/") && url.pathname.endsWith(".woff2"));
   event.respondWith(staticFirst ? cacheFirst(event, key) : networkFirst(event, key));

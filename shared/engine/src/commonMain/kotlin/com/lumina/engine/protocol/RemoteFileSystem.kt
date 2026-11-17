@@ -13,6 +13,7 @@ data class RemoteDirectoryListing(
     val shortcuts: List<RemoteDirShortcut> = emptyList(),
     val error: String? = null,
     val folderTransfer: FolderTransferCapability? = null,
+    val truncated: Boolean = false,
 ) {
     val isSuccess: Boolean get() = error.isNullOrBlank()
 }

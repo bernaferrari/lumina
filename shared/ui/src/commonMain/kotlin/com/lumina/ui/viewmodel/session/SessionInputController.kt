@@ -92,6 +92,9 @@ internal class SessionInputController(
         },
     )
 
+    private fun inputIntent(block: suspend SessionSyntax.(Long?) -> Unit) =
+        runtime.engine?.presentedFrameTimestampUs.let { stamp -> host.intent { block(stamp) } }
+
     /** Releases held keys and modifiers the moment input stops being allowed. */
     fun start() {
         runtime.scope.launch {
@@ -150,9 +153,9 @@ internal class SessionInputController(
         sessionInput.sendImeCommit(runtime.engine, text, state.input.permissions)
     }
 
-    fun sendRemoteInput(event: InputEvent) = host.intent {
-        if (keyInputBlocked()) return@intent
-        sessionInput.sendEvent(runtime.engine, event, state.input.permissions)
+    fun sendRemoteInput(event: InputEvent) = inputIntent { stamp ->
+        if (keyInputBlocked()) return@inputIntent
+        sessionInput.sendEvent(runtime.engine, event, state.input.permissions, stamp)
     }
 
     fun reportCursor(x: Float, y: Float, active: Boolean) = host.intent {
@@ -249,27 +252,28 @@ internal class SessionInputController(
      * interruption line in the session state (never a stack of per-batch
      * toasts): the per-batch reason stays reachable behind Details.
      */
-    fun sendLiteralInput(events: List<SunshineInputEvent>) = host.intent {
+    fun sendLiteralInput(events: List<SunshineInputEvent>) = inputIntent { stamp ->
         if (events.isEmpty() ||
             state.connection.connectionStatus != ConnectionStatus.CONNECTED ||
             !state.input.permissions.allowsInput() ||
             (state.connection.sunshineOnly && sunshineStreamController.state.value.phase != SunshineStreamPhase.STREAMING)
         ) {
-            return@intent
+            return@inputIntent
         }
-        deliverLiteralInput(events)
+        deliverLiteralInput(events, presentedFrameUs = stamp)
     }
 
     private suspend fun SessionSyntax.deliverLiteralInput(
         events: List<SunshineInputEvent>,
         referenceSize: LiteralInputReferenceSize? = null,
+        presentedFrameUs: Long? = runtime.engine?.presentedFrameTimestampUs,
     ) {
         // A move-only batch is a transient pointer sample (e.g. a hover over
         // the remote picture while the connection is down): its failure loses
         // nothing the user owns — the next move supersedes it — so it never
         // raises the interruption line. Keys, clicks, scroll and text do.
         val transient = events.isTransientPointerSample
-        when (val dispatch = dispatchLiteralInput(events, referenceSize)) {
+        when (val dispatch = dispatchLiteralInput(events, referenceSize, presentedFrameUs)) {
             is LiteralInputDispatch.Failed -> if (!transient) {
                 recordLiteralInputInterruption(uiText(Res.string.msg_input_couldn_t_reach_the_computer, dispatch.reason))
             }
@@ -318,6 +322,7 @@ internal class SessionInputController(
     suspend fun dispatchLiteralInput(
         events: List<SunshineInputEvent>,
         referenceSize: LiteralInputReferenceSize? = null,
+        presentedFrameUs: Long? = runtime.engine?.presentedFrameTimestampUs,
     ): LiteralInputDispatch {
         val current = host.container.stateFlow.value
         val reference =
@@ -332,7 +337,7 @@ internal class SessionInputController(
         // at the touch screen's rate, before the move has even left. Waiting for the computer's
         // report drew it a round trip late at video rate: a trail of ghost pointers.
         predictLocalPointer(events, reference)
-        return literalInputDispatcher.dispatch(events, reference)
+        return literalInputDispatcher.dispatch(events, reference, presentedFrameUs)
     }
 
     /**
@@ -373,7 +378,7 @@ internal class SessionInputController(
         if (moved) pointerController.moveLocally(x.coerceIn(0f, 1f), y.coerceIn(0f, 1f))
     }
 
-    private suspend fun SessionSyntax.sendVideoPointerBatch(x: Float, y: Float, edges: List<SunshineInputEvent> = emptyList()) {
+    private suspend fun SessionSyntax.sendVideoPointerBatch(x: Float, y: Float, stamp: Long?, edges: List<SunshineInputEvent> = emptyList()) {
         if (state.connection.connectionStatus != ConnectionStatus.CONNECTED ||
             state.input.watchOnlyMode ||
             !state.input.permissions.allowsInput()
@@ -385,33 +390,35 @@ internal class SessionInputController(
         deliverLiteralInput(
             listOf(SunshineInputEvent.MoveAbsolute(x.coerceIn(0f, 1f), y.coerceIn(0f, 1f))) + edges,
             LiteralInputReferenceSize(frame.width, frame.height),
+            stamp,
         )
     }
 
-    fun sendAbsoluteTap(normalizedX: Float, normalizedY: Float) = host.intent {
-        sendVideoPointerBatch(normalizedX, normalizedY, listOf(SunshineInputEvent.Button(0, true), SunshineInputEvent.Button(0, false)))
+    fun sendAbsoluteTap(normalizedX: Float, normalizedY: Float) = inputIntent { stamp ->
+        sendVideoPointerBatch(normalizedX, normalizedY, stamp, listOf(SunshineInputEvent.Button(0, true), SunshineInputEvent.Button(0, false)))
     }
 
-    fun sendTrackpadTap() = host.intent {
+    fun sendTrackpadTap() = inputIntent { stamp ->
         sendVideoPointerBatch(
             pointerController.position.value.x,
             pointerController.position.value.y,
+            stamp,
             listOf(SunshineInputEvent.Button(0, true), SunshineInputEvent.Button(0, false)),
         )
     }
 
-    fun sendTrackpadDrag(deltaX: Float, deltaY: Float, canvasWidth: Float, canvasHeight: Float) = host.intent {
+    fun sendTrackpadDrag(deltaX: Float, deltaY: Float, canvasWidth: Float, canvasHeight: Float) = inputIntent { stamp ->
         if (runtime.sessionBackgrounded ||
             state.connection.connectionStatus != ConnectionStatus.CONNECTED ||
             state.input.watchOnlyMode ||
             !state.input.permissions.allowsInput()
         ) {
-            return@intent
+            return@inputIntent
         }
-        val frame = channels.currentFrame ?: return@intent
+        val frame = channels.currentFrame ?: return@inputIntent
         anchorStrokeToRealPointer()
-        val event = pointerController.drag(deltaX, deltaY, canvasWidth, canvasHeight, frame) ?: return@intent
-        sessionInput.sendEvent(runtime.engine, event, state.input.permissions)
+        val event = pointerController.drag(deltaX, deltaY, canvasWidth, canvasHeight, frame) ?: return@inputIntent
+        sessionInput.sendEvent(runtime.engine, event, state.input.permissions, stamp)
     }
 
     /**
@@ -426,27 +433,27 @@ internal class SessionInputController(
         pointerController.followRemote(cursor.x, cursor.y)
     }
 
-    fun sendAbsoluteMove(normalizedX: Float, normalizedY: Float) = host.intent {
-        sendVideoPointerBatch(normalizedX, normalizedY)
+    fun sendAbsoluteMove(normalizedX: Float, normalizedY: Float) = inputIntent { stamp ->
+        sendVideoPointerBatch(normalizedX, normalizedY, stamp)
     }
 
-    fun sendAbsoluteButtonDown(normalizedX: Float, normalizedY: Float, button: Int) = host.intent {
-        if (button !in 0..2) return@intent
-        sendVideoPointerBatch(normalizedX, normalizedY, listOf(SunshineInputEvent.Button(button, true)))
+    fun sendAbsoluteButtonDown(normalizedX: Float, normalizedY: Float, button: Int) = inputIntent { stamp ->
+        if (button !in 0..2) return@inputIntent
+        sendVideoPointerBatch(normalizedX, normalizedY, stamp, listOf(SunshineInputEvent.Button(button, true)))
     }
 
-    fun sendAbsoluteButtonUp(button: Int) = host.intent {
-        if (button !in 0..2) return@intent
-        if (keyInputBlocked()) return@intent
+    fun sendAbsoluteButtonUp(button: Int) = inputIntent { stamp ->
+        if (button !in 0..2) return@inputIntent
+        if (keyInputBlocked()) return@inputIntent
         val reference = channels.currentFrame?.let { LiteralInputReferenceSize(it.width, it.height) }
-        deliverLiteralInput(listOf(SunshineInputEvent.Button(button, false)), reference)
+        deliverLiteralInput(listOf(SunshineInputEvent.Button(button, false)), reference, stamp)
     }
 
-    fun sendRightClick(normalizedX: Float, normalizedY: Float) = host.intent {
-        sendVideoPointerBatch(normalizedX, normalizedY, listOf(SunshineInputEvent.Button(1, true), SunshineInputEvent.Button(1, false)))
+    fun sendRightClick(normalizedX: Float, normalizedY: Float) = inputIntent { stamp ->
+        sendVideoPointerBatch(normalizedX, normalizedY, stamp, listOf(SunshineInputEvent.Button(1, true), SunshineInputEvent.Button(1, false)))
     }
 
-    fun sendMouseScroll(deltaX: Float, deltaY: Float) = host.intent {
+    fun sendMouseScroll(deltaX: Float, deltaY: Float) = inputIntent { stamp ->
         if (!deltaX.isFinite() ||
             !deltaY.isFinite() ||
             state.connection.connectionStatus != ConnectionStatus.CONNECTED ||
@@ -454,9 +461,9 @@ internal class SessionInputController(
             deltaX == 0f &&
             deltaY == 0f
         ) {
-            return@intent
+            return@inputIntent
         }
-        deliverLiteralInput(listOf(SunshineInputEvent.Scroll(deltaX, deltaY)))
+        deliverLiteralInput(listOf(SunshineInputEvent.Scroll(deltaX, deltaY)), presentedFrameUs = stamp)
     }
 
     fun sendRemoteText(text: String, mode: RemoteTextDeliveryMode) = host.intent {

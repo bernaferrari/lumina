@@ -56,7 +56,7 @@ class RelayOnboardingIntegrationTest {
             val valid = request.contains("123456")
             val response = if (valid) {
                 """{"deviceId":"123456789","sessionId":"support-session","token":"test-session-token",
-                "relayEndpoint":"ws://127.0.0.1/signal","hostCertB64":"test-certificate",
+                "relayEndpoint":"ws://127.0.0.1:${exchange.localAddress.port}/signal","hostCertB64":"test-certificate",
                 "sessionSecret":"test-support-secret","agreedTransport":"WEBRTC",
                 "iceServers":[{"urls":["stun:example.test:3478"]}]}"""
             } else {
@@ -207,7 +207,11 @@ class RelayOnboardingIntegrationTest {
                 LuminaConfig().let {
                     it.copy(
                         connectivity = it.connectivity.copy(relayUrl = "http://127.0.0.1:${server.address.port}"),
-                        viewer = it.viewer.copy(relayConnectPassword = "test-password"),
+                        viewer = it.viewer.copy(
+                            relayConnectPassword = "test-password",
+                            relayConnectDeviceId = "123456789",
+                            relayConnectUrl = "http://127.0.0.1:${server.address.port}",
+                        ),
                     )
                 },
             )

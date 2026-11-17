@@ -2,8 +2,12 @@ package com.lumina.ui.viewmodel.session
 
 import com.lumina.domain.model.RemoteDisplay
 import com.lumina.engine.protocol.ProtocolEngine
+import com.lumina.ui.platform.canConfirmMonitorPresentation
 import com.lumina.ui.res.Res
-import com.lumina.ui.res.msg_showing
+import com.lumina.ui.res.session_display_switch_presentation_unavailable
+import com.lumina.engine.protocol.LuminaProtocolEngine
+import com.lumina.engine.protocol.WebRtcProtocolEngine
+import com.lumina.ui.res.session_display_switch_requested
 import com.lumina.ui.res.session_display_switch_failed
 import com.lumina.ui.text.uiText
 import com.lumina.ui.viewmodel.SessionSideEffect
@@ -97,6 +101,11 @@ class SessionDisplayController(
 
     private suspend fun Syntax<SessionUiState, SessionSideEffect>.switchDisplay(display: RemoteDisplay, closePicker: Boolean) {
         val engine = engineProvider()
+        val awaitsPresentation = engine is LuminaProtocolEngine || engine is WebRtcProtocolEngine
+        if (awaitsPresentation && !canConfirmMonitorPresentation) {
+            postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.session_display_switch_presentation_unavailable)))
+            return
+        }
         val hostId = state.connection.hostId
         val generation = engine?.sessionGeneration
         val accepted = if (engine == null) {
@@ -131,6 +140,8 @@ class SessionDisplayController(
                 ),
             )
         }
-        postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.msg_showing, display.name)))
+        if (awaitsPresentation) {
+            postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.session_display_switch_requested, display.name)))
+        }
     }
 }

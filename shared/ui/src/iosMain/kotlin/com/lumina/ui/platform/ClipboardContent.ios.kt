@@ -41,3 +41,5 @@ private fun NSData.toByteArray(): ByteArray {
         }
     }
 }
+
+internal actual suspend fun readClipboardContentForTransfer(): ClipboardContent? = readClipboardContent()

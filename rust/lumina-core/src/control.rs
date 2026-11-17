@@ -123,6 +123,7 @@ pub const MSG_ACCESS_REVEAL: u8 = 60;
 pub const MSG_DISPLAY_SELECTION: u8 = 61;
 /// One ordered part of a directory result over a size-limited control channel.
 pub const MSG_DIR_LIST_PART: u8 = 62;
+pub const MSG_DIR_LIST_REQUEST_PART: u8 = 63;
 /// Largest serialized ask, nonce or reveal payload a peer accepts.
 pub const ACCESS_EXCHANGE_MAX_BYTES: usize = 1024;
 /// Largest plaintext payload either side reads before the inner handshake has
@@ -472,6 +473,10 @@ pub struct SelectDisplayPayload {
     pub index: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request_id: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub frame_proof: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -781,6 +786,19 @@ impl ControlMessage {
         }
     }
 
+    /// Browser viewers opt in to an observed selection after the list.
+    pub fn requests_display_selection(&self) -> bool {
+        self.kind == MSG_LIST_DISPLAYS && self.payload == [1]
+    }
+
+    pub fn observed_display(index: usize) -> Self {
+        Self::display_selection_message(DisplaySelectionPayload {
+            index,
+            request_id: 0,
+            accepted: true,
+        })
+    }
+
     /// The host's idle-but-healthy production statement
     /// ([`MSG_DESKTOP_IDLE`]); no payload.
     pub fn desktop_idle_healthy() -> Self {
@@ -802,6 +820,8 @@ impl ControlMessage {
         let payload = serde_json::to_vec(&SelectDisplayPayload {
             index,
             request_id: None,
+            display_name: None,
+            frame_proof: true,
         })
         .unwrap_or_default();
         Self {
@@ -811,22 +831,30 @@ impl ControlMessage {
     }
 
     pub fn display_selection(request: &SelectDisplayPayload, accepted: bool) -> Option<Self> {
-        let request_id = request.request_id?;
-        Some(Self {
+        Some(Self::display_selection_message(DisplaySelectionPayload {
+            index: request.index,
+            request_id: request.request_id?,
+            accepted,
+        }))
+    }
+
+    fn display_selection_message(selection: DisplaySelectionPayload) -> Self {
+        Self {
             kind: MSG_DISPLAY_SELECTION,
-            payload: serde_json::to_vec(&DisplaySelectionPayload {
-                index: request.index,
-                request_id,
-                accepted,
-            })
-            .unwrap_or_default(),
-        })
+            payload: serde_json::to_vec(&selection).unwrap_or_default(),
+        }
     }
 
     pub fn list_dir(path: impl Into<String>) -> Self {
-        let payload =
-            serde_json::to_vec(&crate::file_browser::ListDirPayload { path: path.into() })
-                .unwrap_or_default();
+        Self::list_dir_request(path, None)
+    }
+
+    pub fn list_dir_request(path: impl Into<String>, request_id: Option<u64>) -> Self {
+        let payload = serde_json::to_vec(&crate::file_browser::ListDirPayload {
+            path: path.into(),
+            request_id,
+        })
+        .unwrap_or_default();
         Self {
             kind: MSG_LIST_DIR,
             payload,

@@ -37,9 +37,11 @@ import io.github.vinceglb.filekit.dialogs.compose.rememberFilePickerLauncher
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.lumina.ui.res.Res
+import com.lumina.ui.res.protocol_save_error
 import com.lumina.ui.res.protocol_computer_address
 import com.lumina.ui.res.protocol_discard
 import com.lumina.ui.res.protocol_discard_body
@@ -135,7 +137,7 @@ internal fun ProtocolMachineSheet(
     sshFields: (@Composable ProtocolMachineSlot.() -> Unit)? = null,
     isProtocolDirty: () -> Boolean = { false },
     onDismiss: () -> Unit,
-    onSave: (ProtocolMachineDraft) -> Unit,
+    onSave: suspend (ProtocolMachineDraft) -> Unit,
     onBack: (() -> Unit)? = null,
 ) {
     var name by rememberSaveable(existing?.id) { mutableStateOf(existing?.name.orEmpty()) }
@@ -152,6 +154,7 @@ internal fun ProtocolMachineSheet(
     var keyBytes by remember(existing?.id) { mutableStateOf<ByteArray?>(null) }
     var keyBusy by remember { mutableStateOf(false) }
     var keyError by remember { mutableStateOf(false) }
+    var saveError by remember { mutableStateOf(false) }
     DisposableEffect(existing?.id) {
         onDispose { keyBytes?.fill(0) }
     }
@@ -243,27 +246,28 @@ internal fun ProtocolMachineSheet(
     fun save() {
         addressBlurred = true
         if (!canSave || keyBusy) return
-        val selected = keyBytes
-        if (!draft.sshEnabled || selected == null) {
-            onSave(draft)
-            return
-        }
+        val keyToSave = keyBytes?.takeIf { draft.sshEnabled }?.copyOf()
         keyBusy = true
-        val keyToSave = selected.copyOf()
+        saveError = false
         scope.launch {
             var pendingReference: String? = null
             try {
-                val reference = withContext(Dispatchers.IO) {
-                    ImportedSshKeys.importKey(keyToSave).also { pendingReference = it }
+                if (keyToSave != null) {
+                    withContext(Dispatchers.IO) {
+                        pendingReference = ImportedSshKeys.importKey(keyToSave)
+                    }
                 }
-                onSave(draft.copy(sshKeyPath = reference))
-                pendingReference = null
+                withContext(NonCancellable) {
+                    val reference = pendingReference
+                    onSave(if (reference == null) draft else draft.copy(sshKeyPath = reference))
+                    pendingReference = null
+                }
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
-                keyError = true
+                if (keyToSave != null && pendingReference == null) keyError = true else saveError = true
             } finally {
-                keyToSave.fill(0)
+                keyToSave?.fill(0)
                 ImportedSshKeys.remove(pendingReference)
                 keyBusy = false
             }
@@ -289,6 +293,9 @@ internal fun ProtocolMachineSheet(
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        if (saveError) {
+            FormFieldHint(stringResource(Res.string.protocol_save_error), isError = true)
+        }
         ConnectionFormField(
             autoFocus = true,
             value = host,

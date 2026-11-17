@@ -31,6 +31,8 @@ pub struct FolderTransferCapability {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DirListPayload {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder_transfer: Option<FolderTransferCapability>,
     pub current_path: String,
     pub parent_path: Option<String>,
@@ -114,6 +116,8 @@ pub const LISTING_NOT_A_FOLDER: &str = "Not a folder";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ListDirPayload {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<u64>,
     pub path: String,
 }
 
@@ -224,6 +228,7 @@ pub fn list_directory(requested_path: &str) -> DirListPayload {
         Some(path) => path,
         None => {
             return DirListPayload {
+                request_id: None,
                 folder_transfer: None,
                 current_path: String::new(),
                 parent_path: None,
@@ -246,6 +251,7 @@ struct ListingCaps {
 impl DirListPayload {
     pub fn unreadable_response() -> Self {
         Self {
+            request_id: None,
             folder_transfer: None,
             current_path: String::new(),
             parent_path: None,
@@ -280,6 +286,7 @@ fn list_directory_in(
             Err(error) => {
                 tracing::debug!("listing refused: {error}");
                 return DirListPayload {
+                    request_id: None,
                     folder_transfer: None,
                     current_path: requested_path.to_string(),
                     parent_path: None,
@@ -311,6 +318,7 @@ fn list_directory_in(
                 LISTING_NOT_AVAILABLE
             };
             return DirListPayload {
+                request_id: None,
                 folder_transfer: None,
                 current_path,
                 parent_path,
@@ -372,6 +380,7 @@ fn list_directory_in(
     });
 
     DirListPayload {
+        request_id: None,
         folder_transfer: None,
         current_path,
         parent_path,
@@ -1187,6 +1196,7 @@ mod tests {
             size_bytes: 42,
         };
         let mut listing = DirListPayload {
+            request_id: None,
             folder_transfer: None,
             current_path: "/Users/example".into(),
             parent_path: None,

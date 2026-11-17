@@ -99,6 +99,7 @@ pub struct LuminaFolderTransferCapability {
 
 #[derive(uniffi::Record, Clone)]
 pub struct LuminaRemoteDirListing {
+    pub truncated: bool,
     pub folder_transfer: Option<LuminaFolderTransferCapability>,
     pub current_path: String,
     pub parent_path: Option<String>,
@@ -109,6 +110,7 @@ pub struct LuminaRemoteDirListing {
 
 pub(crate) fn to_remote_listing(payload: DirListPayload) -> LuminaRemoteDirListing {
     LuminaRemoteDirListing {
+        truncated: payload.truncated,
         folder_transfer: payload
             .folder_transfer
             .map(|capability| LuminaFolderTransferCapability {

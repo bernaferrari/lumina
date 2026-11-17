@@ -123,21 +123,28 @@ impl CliprdrBackend for LuminaCliprdrBackend {
     }
 
     fn on_format_data_response(&mut self, response: FormatDataResponse<'_>) {
-        if response.is_error() {
+        let Ok(mut state) = self.state.lock() else {
+            return;
+        };
+        let format = state.pending_paste_format.take();
+        if state.remote_formats_changed {
             return;
         }
-        if let Ok(text) = response.to_unicode_string() {
-            if let Ok(mut guard) = self.state.lock() {
-                guard.remote_text = Some(text);
+        match format.map(|format| format.0) {
+            Some(CF_UNICODETEXT) if !response.is_error() => {
+                state.remote_text = response.to_unicode_string().ok();
             }
-            return;
-        }
-        let data = response.data();
-        if !data.is_empty()
-            && let Ok(png) = crate::clipboard_image::decode_dib_to_png(data)
-            && let Ok(mut guard) = self.state.lock()
-        {
-            guard.remote_image_png = Some(png);
+            Some(CF_DIB) => {
+                if !response.is_error() {
+                    state.remote_image_png =
+                        crate::clipboard_image::decode_dib_to_png(response.data()).ok();
+                }
+                if state.remote_image_png.is_none() && state.remote_text_format.is_some() {
+                    state.remote_image_format = None;
+                    state.remote_formats_changed = true;
+                }
+            }
+            _ => {}
         }
     }
 
@@ -221,4 +228,34 @@ pub fn unicode_text_format() -> ClipboardFormat {
 
 pub fn dib_image_format() -> ClipboardFormat {
     ClipboardFormat::new(ClipboardFormatId::new(CF_DIB))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clipboard_reply_uses_its_requested_format() {
+        let state = Arc::new(Mutex::new(RdpClipboardState {
+            pending_paste_format: Some(ClipboardFormatId::new(CF_DIB)),
+            remote_text_format: Some(ClipboardFormatId::new(CF_UNICODETEXT)),
+            ..Default::default()
+        }));
+        let mut backend = LuminaCliprdrBackend::new(state.clone());
+        // This is valid UTF-16 but is not the bitmap we requested.
+        backend.on_format_data_response(FormatDataResponse::new_data([b'a', 0, 0, 0].as_slice()));
+        {
+            let mut current = state.lock().unwrap();
+            assert!(current.remote_text.is_none());
+            assert!(current.remote_image_png.is_none());
+            assert!(current.remote_formats_changed);
+            assert!(current.pending_paste_format.is_none());
+            current.pending_paste_format = current.remote_text_format;
+            current.remote_formats_changed = false;
+        }
+        backend.on_format_data_response(FormatDataResponse::new_data([b'a', 0, 0, 0].as_slice()));
+        let current = state.lock().unwrap();
+        assert_eq!(current.remote_text.as_deref(), Some("a"));
+        assert!(current.remote_image_png.is_none());
+    }
 }

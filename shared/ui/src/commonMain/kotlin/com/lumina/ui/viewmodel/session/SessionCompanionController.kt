@@ -4,6 +4,7 @@ import com.lumina.domain.model.ConnectionStatus
 import com.lumina.domain.model.companionDeckLayout
 import com.lumina.domain.repository.ConfigRepository
 import com.lumina.engine.protocol.DesktopCompanionAction
+import com.lumina.engine.protocol.DesktopCompanionActionKind
 import com.lumina.engine.protocol.DesktopCompanionAsset
 import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.engine.protocol.ProtocolEngine
@@ -405,7 +406,9 @@ internal class SessionCompanionController(
                     val failure = companionActionFailure(request, error, activeEngine.isConnected)
                     // A stale refusal means our picture of the desktop is behind: catch up now,
                     // so the very next try works without the person having to do anything else.
-                    if (error.isStaleDesktop()) refreshDesktopCompanion()
+                    if (error.isStaleDesktop() || request.kind == DesktopCompanionActionKind.WORKSPACE_LAYOUT) {
+                        refreshDesktopCompanion()
+                    }
                     reduce {
                         if (isCurrent()) {
                             state.copy(

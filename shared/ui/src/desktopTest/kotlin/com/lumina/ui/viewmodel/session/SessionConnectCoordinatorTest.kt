@@ -265,6 +265,7 @@ private class FakeSessionRepository(private val profiles: MutableList<Connection
         host: RemoteHost?,
         vncPassword: String?,
         sshPassword: String?,
+        rdpPassword: String?,
     ): Unit = saveProfile(profile)
 
     override suspend fun deleteMachineCascade(hostId: String) {

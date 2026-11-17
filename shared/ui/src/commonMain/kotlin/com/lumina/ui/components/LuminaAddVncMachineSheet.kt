@@ -56,7 +56,7 @@ import org.jetbrains.compose.resources.stringResource
 fun LuminaAddVncMachineSheet(
     visible: Boolean,
     onDismiss: () -> Unit,
-    onSave: (VncMachine) -> Unit,
+    onSave: suspend (VncMachine) -> Unit,
     existing: VncMachine? = null,
     onBack: (() -> Unit)? = null,
 ) {

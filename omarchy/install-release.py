@@ -39,12 +39,13 @@ def install(bundle):
         result = update.run([binary, '--version'])
         if result.returncode or result.stdout.strip() != 'lumina-host-agent ' + metadata['version']:
             raise ValueError('The release host does not match its version.')
-        installation.binary.parent.mkdir(parents=True, exist_ok=True)
-        installation.replace_binary(binary)
-        updater.activate(bundle / 'omarchy')
-    manager = Path.home() / '.local/bin/lumina-omarchy'
-    if shutil.which('omarchy'):
-        subprocess.run([manager, 'install'], check=True)
+        with updater.restore_on_activation_failure(installation):
+            installation.binary.parent.mkdir(parents=True, exist_ok=True)
+            installation.replace_binary(binary)
+            updater.activate(bundle / 'omarchy')
+            manager = Path.home() / '.local/bin/lumina-omarchy'
+            if shutil.which('omarchy'):
+                subprocess.run([manager, 'install'], check=True)
     readiness = subprocess.run(['python3', Path(__file__).with_name('check-readiness.py'),
                                 Path.home() / '.local/bin/lumina-host-agent'])
     if readiness.returncode:

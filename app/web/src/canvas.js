@@ -11,6 +11,13 @@ export class StreamCanvas {
     this.zoom = 1;
     this.panX = 0;
     this.panY = 0;
+    this.framesPresented = 0;
+    this.presentedFrameUs = null;
+    this.viewport = null;
+    if (typeof ResizeObserver === "function") {
+      this.resizeObserver = new ResizeObserver(() => this.resizeToDisplay());
+      this.resizeObserver.observe(canvas);
+    }
   }
 
   setSmoothScaling(enabled) {
@@ -18,15 +25,16 @@ export class StreamCanvas {
     this.redraw();
   }
 
-  resizeToDisplay() {
+  resizeToDisplay(redraw = true) {
     const rect = this.canvas.getBoundingClientRect();
+    this.viewport = rect;
     const dpr = window.devicePixelRatio || 1;
     const width = Math.max(1, Math.floor(rect.width * dpr));
     const height = Math.max(1, Math.floor(rect.height * dpr));
     if (this.canvas.width !== width || this.canvas.height !== height) {
       this.canvas.width = width;
       this.canvas.height = height;
-      this.redraw();
+      if (redraw) this.redraw();
     }
   }
 
@@ -62,10 +70,15 @@ export class StreamCanvas {
     this.bitmap = videoFrame;
     this.frameWidth = videoFrame.displayWidth;
     this.frameHeight = videoFrame.displayHeight;
-    this.resizeToDisplay();
-    this.redraw();
+    if (!this.viewport || !this.resizeObserver) this.resizeToDisplay(false);
+    if (this.redraw()) {
+      this.framesPresented++;
+    } else {
+      this.presentedFrameUs = null;
+    }
   }
   dispose() {
+    this.presentedFrameUs = null;
     this.zoom = 1; this.panX = this.panY = 0;
     this.frameWidth = 0;
     this.frameHeight = 0;
@@ -121,8 +134,7 @@ export class StreamCanvas {
     this.redraw();
   }
 
-  layout(width, height) {
-    const rect = this.canvas.getBoundingClientRect();
+  layout(width, height, rect = this.canvas.getBoundingClientRect()) {
     const scale = Math.min(rect.width / this.frameWidth, rect.height / this.frameHeight) * this.zoom;
     const drawW = this.frameWidth * scale, drawH = this.frameHeight * scale;
     const maxX = Math.max(0, (drawW - rect.width) / 2), maxY = Math.max(0, (drawH - rect.height) / 2);
@@ -139,13 +151,23 @@ export class StreamCanvas {
   redraw() {
     if (!this.bitmap || !this.frameWidth || !this.frameHeight) return;
     const { width, height } = this.canvas;
-    const { drawW, drawH, offsetX, offsetY } = this.layout(width, height);
+    const { drawW, drawH, offsetX, offsetY } = this.layout(width, height, this.viewport ?? undefined);
+    if (width <= 0 || height <= 0 || !Number.isFinite(drawW + drawH) || drawW <= 0 || drawH <= 0) return;
 
     this.ctx.fillStyle = "#05070a";
-    this.ctx.fillRect(0, 0, width, height);
+    const left = Math.max(0, Math.ceil(offsetX));
+    const top = Math.max(0, Math.ceil(offsetY));
+    const right = Math.min(width, Math.floor(offsetX + drawW));
+    const bottom = Math.min(height, Math.floor(offsetY + drawH));
+    if (top > 0) this.ctx.fillRect(0, 0, width, top);
+    if (bottom < height) this.ctx.fillRect(0, bottom, width, height - bottom);
+    if (left > 0) this.ctx.fillRect(0, top, left, bottom - top);
+    if (right < width) this.ctx.fillRect(right, top, width - right, bottom - top);
     this.ctx.imageSmoothingEnabled = this.smoothScaling;
     this.ctx.imageSmoothingQuality = this.smoothScaling ? "high" : "low";
     this.ctx.drawImage(this.bitmap, offsetX, offsetY, drawW, drawH);
+    this.presentedFrameUs = this.bitmap.timestamp;
+    return true;
   }
 
   mapEvent(clientX, clientY) {

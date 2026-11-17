@@ -687,6 +687,7 @@ private fun toRemoteDirectoryListing(dict: NSDictionary): RemoteDirectoryListing
     val shortcuts = (dict.objectForKey("shortcuts") as? List<NSDictionary>).orEmpty()
     return RemoteDirectoryListing(
         currentPath = dict.objectForKey("currentPath") as? String ?: "",
+        truncated = (dict.objectForKey("truncated") as? Number)?.toInt() == 1,
         folderTransfer = (dict.objectForKey("folderTransfer") as? NSDictionary)?.let { capability ->
             com.lumina.engine.protocol.FolderTransferCapability(
                 (capability.objectForKey("version") as? Number)?.toInt() ?: 0,

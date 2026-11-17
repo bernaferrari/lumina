@@ -211,6 +211,31 @@ pub(in crate::routes) async fn webrtc_signal_post(
         return StatusCode::UNAUTHORIZED.into_response();
     }
     let room = e.webrtc_signals.entry(session_id.clone()).or_default();
+    if body.generation != room.generation {
+        let may_advance = body.role == "offer"
+            && has_signal
+            && room.restart_supported
+            && room.answer.is_some()
+            && room.generation.checked_add(1) == Some(body.generation);
+        if !may_advance {
+            return (
+                StatusCode::CONFLICT,
+                Json(json!({ "error": "signaling generation expired or unavailable", "code": "signal_generation" })),
+            ).into_response();
+        }
+        room.generation = body.generation;
+        room.offer = None;
+        room.answer = None;
+        room.ice.clear();
+    }
+    if room.generation > 0 && body.role == "ice" {
+        // Restart SDPs contain their full candidate sets. Legacy trickle must
+        // not carry a candidate from an earlier ICE username into this round.
+        return StatusCode::CONFLICT.into_response();
+    }
+    if body.role == "answer" && room.offer.is_none() && room.generation > 0 {
+        return StatusCode::CONFLICT.into_response();
+    }
     let now = now_epoch();
     match body.role.as_str() {
         "offer" | "answer" if has_signal => {
@@ -218,14 +243,16 @@ pub(in crate::routes) async fn webrtc_signal_post(
                 "sessionId": body.session_id,
                 "role": body.role,
                 "sdp": body.sdp,
+                "generation": room.generation,
+                "restartSupported": body.role == "answer" && (room.restart_supported || body.restart_supported),
             });
             let slot = if body.role == "offer" {
                 &mut room.offer
             } else {
                 &mut room.answer
             };
-            // Write-once: there is no renegotiation path. An identical
-            // re-post (a client retry) is accepted; a different SDP is not.
+            // Each SDP is write-once within its generation. Identical retries
+            // are safe even if the original response was lost.
             match slot {
                 Some(existing) if existing.get("sdp") == payload.get("sdp") => {}
                 Some(_) => {
@@ -238,7 +265,12 @@ pub(in crate::routes) async fn webrtc_signal_post(
                     )
                         .into_response();
                 }
-                None => *slot = Some(payload),
+                None => {
+                    *slot = Some(payload);
+                    if body.role == "answer" && room.generation == 0 {
+                        room.restart_supported = body.restart_supported;
+                    }
+                }
             }
             room.last_activity = now;
             e.signaled_sessions.insert(session_id.clone());

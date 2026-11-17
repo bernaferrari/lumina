@@ -633,7 +633,10 @@ impl SunshineConnection {
         if let Some(thread) = self.input_thread.lock().take() {
             let _ = thread.join();
         }
-        drop(self.session.lock().take());
+        let session = self.session.lock().take();
+        if let Some(session) = session {
+            session.detach();
+        }
     }
 
     pub fn request_idr(&self) -> Result<(), SunshineError> {

@@ -17,6 +17,7 @@ interface MachineLifecycleRepository {
         host: RemoteHost? = null,
         vncPassword: String? = null,
         sshPassword: String? = null,
+        rdpPassword: String? = null,
     )
 
     /**

@@ -159,8 +159,12 @@ async fn every_transport_dispatches_each_message_type_identically() {
         memory_transcript, quic_transcript,
         "the relay-shaped and QUIC transports must run identical dispatch"
     );
-    let applied = |id: &str| normalize(&ControlMessage::companion_response(&CompanionResponse::applied(id)));
-    let display_list = normalize(&ControlMessage::display_list(&list_displays().unwrap_or_default()));
+    let applied = |id: &str| {
+        normalize(&ControlMessage::companion_response(
+            &CompanionResponse::applied(id),
+        ))
+    };
+    let display_list = normalize(&ControlMessage::display_list(&available_displays()));
     assert_eq!(
         memory_transcript,
         vec![
@@ -432,7 +436,10 @@ async fn slow_directory_listing_never_stalls_the_dispatcher() {
     super::dir_listing_gate::release();
     for _ in 0..MAX_PENDING_DIR_LISTINGS {
         let listing = peer.recv().await;
-        assert_eq!(listing.kind, MSG_DIR_LIST, "held listings complete after release");
+        assert_eq!(
+            listing.kind, MSG_DIR_LIST,
+            "held listings complete after release"
+        );
     }
     host.abort();
 }

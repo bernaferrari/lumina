@@ -153,14 +153,19 @@ internal class SessionLiteralInputDispatcher(
             SESSION_INPUT_REFERENCE_WIDTH,
             SESSION_INPUT_REFERENCE_HEIGHT,
         ),
-    ): LiteralInputDispatch = transaction.withLock { dispatchLocked(events, referenceSize) }
+        presentedFrameUs: Long? = activeEngine()?.presentedFrameTimestampUs,
+    ): LiteralInputDispatch = transaction.withLock { dispatchLocked(events, referenceSize, presentedFrameUs) }
 
     /** Cleanup is limited to input actually admitted on its original route; it never grants new input. */
     suspend fun releaseHeld() = transaction.withLock {
         ledger.pendingCleanupIdentities(exclude = null).forEach { cleanupIdentity(it) }
     }
 
-    private suspend fun dispatchLocked(events: List<SunshineInputEvent>, referenceSize: LiteralInputReferenceSize): LiteralInputDispatch {
+    private suspend fun dispatchLocked(
+        events: List<SunshineInputEvent>,
+        referenceSize: LiteralInputReferenceSize,
+        presentedFrameUs: Long?,
+    ): LiteralInputDispatch {
         // Re-checked after acquiring the boundary: the viewer may have lost
         // input permission (or the connection) while queued behind a stalled
         // earlier batch. Nothing travels and nothing is planned.
@@ -243,7 +248,7 @@ internal class SessionLiteralInputDispatcher(
                 for (event in admitted) {
                     val mapped = mapper.apply(event)
                     if (mapped != null) {
-                        val result = sessionEngine.sendInputEvent(mapped)
+                        val result = sessionEngine.sendInputEventForFrame(mapped, presentedFrameUs)
                         if (result.isFailure) {
                             failure = result.exceptionOrNull()
                             break

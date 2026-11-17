@@ -50,8 +50,10 @@ pub(super) fn open_capture_pipeline(
     source: Source,
     cursor_mode: CursorMode,
     sharing_state: &SharingState,
-) -> (crate::display_selection::DisplayRequest, CapturePipeline) {
+    keep_running: &dyn Fn() -> bool,
+) -> Option<(crate::display_selection::DisplayRequest, CapturePipeline)> {
     retry_selected_capture(
+        keep_running,
         || requested_display.request(),
         |request| try_open_capture_pipeline(request, fps, source, cursor_mode),
         |failures, request, error| {
@@ -75,26 +77,28 @@ pub(super) fn open_capture_pipeline(
 /// Re-read explicit selection between attempts. Recovery never chooses an
 /// alternative itself, but a viewer need not restart the host to choose one.
 fn retry_selected_capture<T>(
+    keep_running: &dyn Fn() -> bool,
     mut selected: impl FnMut() -> crate::display_selection::DisplayRequest,
     mut open: impl FnMut(&crate::display_selection::DisplayRequest) -> Result<T, String>,
     mut retry: impl FnMut(u32, &crate::display_selection::DisplayRequest, &str),
-) -> (crate::display_selection::DisplayRequest, T) {
+) -> Option<(crate::display_selection::DisplayRequest, T)> {
     let mut previous = None;
     let mut failures = 0u32;
-    loop {
+    while keep_running() {
         let request = selected();
         if previous != Some(request.generation) {
             failures = 0;
             previous = Some(request.generation);
         }
         match open(&request) {
-            Ok(pipeline) => return (request, pipeline),
+            Ok(pipeline) => return Some((request, pipeline)),
             Err(error) => {
                 failures = failures.saturating_add(1);
                 retry(failures, &request, &error);
             }
         }
     }
+    None
 }
 
 pub(super) fn run_shared_capture_loop(
@@ -104,9 +108,13 @@ pub(super) fn run_shared_capture_loop(
     cursor_mode: CursorMode,
     state: SharingState,
     fanout: Arc<capture_fanout::CaptureFanout>,
+    keep_running: &dyn Fn() -> bool,
 ) -> Result<(), String> {
-    let (mut active, mut pipeline) =
-        open_capture_pipeline(&display, fps, source, cursor_mode, &state);
+    let Some((mut active, mut pipeline)) =
+        open_capture_pipeline(&display, fps, source, cursor_mode, &state, keep_running)
+    else {
+        return Ok(());
+    };
     // A connection restart must retain the originally selected output even if
     // enumeration slots are reused before the first successful capture.
     bind_opened_output(
@@ -118,12 +126,11 @@ pub(super) fn run_shared_capture_loop(
     let interval = Duration::from_micros(1_000_000 / u64::from(fps.max(1)));
     let mut next = Instant::now();
     let mut failures = 0u32;
-    loop {
+    while keep_running() {
         if !fanout.has_viewers() && state.video_offered() {
             pipeline.pause();
-            fanout.clear();
+            fanout.wait_for_viewer();
             next = Instant::now();
-            thread::sleep(Duration::from_millis(10));
             continue;
         }
         let requested = display.request();
@@ -211,6 +218,7 @@ pub(super) fn run_shared_capture_loop(
         }
         thread::sleep(next.saturating_duration_since(Instant::now()));
     }
+    Ok(())
 }
 
 /// Bind the opened identity before a viewer or first frame is available. Both
@@ -271,6 +279,7 @@ mod selection_tests {
         let mut attempted = Vec::new();
         let mut failed = Vec::new();
         let (selected, pipeline) = retry_selected_capture(
+            &|| true,
             || {
                 let index = requested.load(Ordering::SeqCst);
                 crate::display_selection::DisplayRequest {
@@ -290,7 +299,8 @@ mod selection_tests {
                 }
             },
             |count, request, _| failed.push((count, request.index)),
-        );
+        )
+        .unwrap();
         assert_eq!(attempted, [3, 1]);
         assert_eq!(failed, [(1, 3)]);
         assert_eq!((selected.index, pipeline), (1, "working capture"));

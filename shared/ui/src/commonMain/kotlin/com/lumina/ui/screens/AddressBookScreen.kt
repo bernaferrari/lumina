@@ -198,7 +198,8 @@ fun AddressBookScreen(
             end = padding.calculateEndPadding(layoutDirection),
         )
         val bottomInset = padding.calculateBottomPadding()
-        if (savedCount == 0) {
+        val readFailed = state.vncReadFailed || state.rdpReadFailed
+        if (savedCount == 0 && !readFailed && state.machinesLoaded) {
             SavedComputersEmpty(
                 onAdd = openAdd,
                 modifier = Modifier.fillMaxSize().then(pagePadding).padding(bottom = bottomInset),
@@ -221,6 +222,11 @@ fun AddressBookScreen(
                         bottom = bottomInset + if (pageAdd == SavedComputersAddPlacement.Floating) 96.dp else 24.dp,
                     ),
                 ) {
+                    if (readFailed) {
+                        item {
+                            SavedMachineReadError(state.vncReadFailed, state.rdpReadFailed) { viewModel.reloadSavedMachines() }
+                        }
+                    }
                     item {
                         Row(
                             Modifier.padding(bottom = 16.dp),
@@ -248,7 +254,7 @@ fun AddressBookScreen(
                     val matchingVnc = state.vncMachines.filter { matches(it.name, it.host) }
                     val matchingRdp = state.rdpMachines.filter { matches(it.name, it.host) }
                     val matchCount = matchingHosts.size + matchingVnc.size + matchingRdp.size
-                    if (matchCount == 0) {
+                    if (matchCount == 0 && !readFailed && state.machinesLoaded) {
                         item {
                             Text(
                                 stringResource(Res.string.ui_no_computers_match_your_search_103c5f),
@@ -537,6 +543,22 @@ internal fun AddressBookEntryDialog(
                     }
                 }
             }
+        }
+    }
+}
+
+
+@Composable
+private fun SavedMachineReadError(vncFailed: Boolean, rdpFailed: Boolean, onRetry: () -> Unit) {
+    val source = when {
+        vncFailed && rdpFailed -> "VNC and RDP"
+        vncFailed -> "VNC"
+        else -> "RDP"
+    }
+    Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(Res.string.saved_computer_read_error, source), Modifier.weight(1f))
+        com.lumina.ui.components.OmarchyTextButton(onClick = onRetry) {
+            Text(stringResource(Res.string.ux_try_again))
         }
     }
 }

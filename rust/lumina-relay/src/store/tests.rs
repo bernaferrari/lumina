@@ -81,6 +81,55 @@ fn durable_credentials_are_aead_sealed_and_open_transparently() {
 }
 
 #[test]
+fn plaintext_migration_seals_multiple_batches_and_records_completion() {
+    let path = temp_db("migration");
+    let store = RelayStore::open(&path).unwrap();
+    store
+        .upsert_device(&rec("123456789", "host", false, Some("old-code")))
+        .unwrap();
+    store
+        .execute_batch_for_tests(
+            "DELETE FROM relay_migrations;
+         UPDATE devices SET token = 'device-token', totp_secret = 'old-code';
+         WITH RECURSIVE ids(i) AS (
+             SELECT 1 UNION ALL SELECT i+1 FROM ids WHERE i < 270
+         )
+         INSERT INTO sessions (session_id, device_id, token, transport, started_at)
+         SELECT printf('legacy-%04d', i), '123456789', 'viewer-token', 'WEBRTC', 1 FROM ids;",
+        )
+        .unwrap();
+    drop(store);
+
+    let migrated = RelayStore::open(&path).unwrap();
+    assert_eq!(
+        migrated.get_device("123456789").unwrap().unwrap().token,
+        "device-token"
+    );
+    assert_eq!(
+        migrated.get_session("legacy-0270").unwrap().unwrap().token,
+        "viewer-token"
+    );
+    let conn = migrated.conn.lock().unwrap();
+    let plaintext: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM sessions WHERE token NOT LIKE 'lfsec:v1:%'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let versions: i64 = conn
+        .query_row("SELECT count(*) FROM relay_migrations", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!((plaintext, versions), (0, 1));
+    drop(conn);
+    drop(migrated);
+    drop(RelayStore::open(&path).unwrap());
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
+
+#[test]
 fn device_roundtrip_preserves_all_fields() {
     let store = RelayStore::in_memory().unwrap();
     store

@@ -116,9 +116,9 @@ class SessionConnectCoordinator(
         rdpPassword = rdpPassword,
     )
 
-    suspend fun vncPassword(hostId: String): String? = credentialVault.vncPassword(hostId)
+    suspend fun vncPassword(profile: ConnectionProfile): String? = credentialVault.nativePassword(profile, vnc = true)
 
-    suspend fun rdpPassword(hostId: String): String? = credentialVault.password(hostId)
+    suspend fun rdpPassword(profile: ConnectionProfile): String? = credentialVault.nativePassword(profile, vnc = false)
 }
 
 /** Computers reached only through their Sunshine server are saved as `sunshine://ADDRESS`. */

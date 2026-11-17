@@ -218,7 +218,7 @@ export function encodeControlInput(jsonPayload) {
  * @returns {ArrayBuffer} The framed control message.
  */
 export function encodeControlListDisplays() {
-  return encodeControlMessage(MSG_LIST_DISPLAYS);
+  return encodeControlMessage(MSG_LIST_DISPLAYS, Uint8Array.of(1));
 }
 
 /**
@@ -227,8 +227,8 @@ export function encodeControlListDisplays() {
  * @param {number} index Zero-based display index.
  * @returns {ArrayBuffer} The framed control message.
  */
-export function encodeControlSelectDisplay(index, request_id) {
-  const payload = new TextEncoder().encode(JSON.stringify({ index, request_id }));
+export function encodeControlSelectDisplay(index, request_id, display_name) {
+  const payload = new TextEncoder().encode(JSON.stringify({ index, request_id, display_name, frame_proof: true }));
   return encodeControlMessage(MSG_SELECT_DISPLAY, payload);
 }
 
