@@ -44,7 +44,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, TrySendError};
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, Utc};
+use jiff::{Timestamp, tz::Offset};
 use parking_lot::Mutex;
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
@@ -71,7 +71,7 @@ pub mod event {
 /// JSON object so the table schema stays stable as new fields are added.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuditEvent {
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
     #[serde(rename = "type")]
     pub event_type: String,
     #[serde(flatten)]
@@ -111,7 +111,7 @@ static UNREPORTED_DROPS: AtomicU64 = AtomicU64::new(0);
 
 /// One record queued for the writer thread.
 struct PendingRecord {
-    timestamp: DateTime<Utc>,
+    timestamp: Timestamp,
     event_type: String,
     details: Value,
 }
@@ -120,7 +120,7 @@ struct PendingRecord {
 enum WriterMessage {
     Record(PendingRecord),
     Query {
-        since: DateTime<Utc>,
+        since: Timestamp,
         reply: Sender<Vec<AuditEvent>>,
     },
 }
@@ -304,7 +304,7 @@ pub fn record_session_timeout(session_id: &str, reason: &str) {
 /// thread after flushing every pending batched row, so a caller that records
 /// and immediately queries observes its own events.
 #[allow(dead_code)] // query API for tooling and tests; never on a session path
-pub fn get_audit_events(since: DateTime<Utc>) -> Vec<AuditEvent> {
+pub fn get_audit_events(since: Timestamp) -> Vec<AuditEvent> {
     let Some(writer) = DB.lock().as_ref().map(Arc::clone) else {
         return Vec::new();
     };
@@ -328,7 +328,7 @@ pub fn get_audit_events(since: DateTime<Utc>) -> Vec<AuditEvent> {
 /// non-blocking; a full queue drops (and counts) the row, and a dead writer
 /// just drops the row (already reported by its own exit path).
 fn record(event_type: &str, details: Value) {
-    let timestamp = Utc::now();
+    let timestamp = Timestamp::now();
     info!(
         target: "lumina_audit",
         event = event_type,
@@ -510,7 +510,7 @@ fn flush(conn: &mut Connection, batch: &mut VecDeque<PendingRecord>) {
         if let Err(error) = transaction.execute(
             "INSERT INTO audit_events (timestamp, event_type, details) VALUES (?1, ?2, ?3)",
             params![
-                record.timestamp.to_rfc3339(),
+                stored_timestamp(record.timestamp),
                 record.event_type,
                 record.details.to_string()
             ],
@@ -532,8 +532,20 @@ fn flush(conn: &mut Connection, batch: &mut VecDeque<PendingRecord>) {
     }
 }
 
+// Preserve the spelling used by existing rows because SQLite compares these
+// UTC timestamps as text. The audit JSON still serializes as RFC 3339.
+fn stored_timestamp(timestamp: Timestamp) -> String {
+    let display = timestamp.display_with_offset(Offset::UTC);
+    match timestamp.subsec_nanosecond() {
+        0 => format!("{display:.0}"),
+        nanos if nanos % 1_000_000 == 0 => format!("{display:.3}"),
+        nanos if nanos % 1_000 == 0 => format!("{display:.6}"),
+        _ => format!("{display:.9}"),
+    }
+}
+
 /// Read every event at or after `since`, oldest first.
-fn query_events(conn: &Connection, since: DateTime<Utc>) -> Vec<AuditEvent> {
+fn query_events(conn: &Connection, since: Timestamp) -> Vec<AuditEvent> {
     let Ok(mut stmt) = conn.prepare(
         "SELECT timestamp, event_type, details \
          FROM audit_events \
@@ -542,7 +554,7 @@ fn query_events(conn: &Connection, since: DateTime<Utc>) -> Vec<AuditEvent> {
     ) else {
         return Vec::new();
     };
-    let rows = stmt.query_map(params![since.to_rfc3339()], |row| {
+    let rows = stmt.query_map(params![stored_timestamp(since)], |row| {
         Ok((
             row.get::<_, String>(0)?,
             row.get::<_, String>(1)?,
@@ -555,7 +567,7 @@ fn query_events(conn: &Connection, since: DateTime<Utc>) -> Vec<AuditEvent> {
 
     rows.flatten()
         .filter_map(|(ts, event_type, details)| {
-            let timestamp = DateTime::parse_from_rfc3339(&ts).ok()?.with_timezone(&Utc);
+            let timestamp = ts.parse().ok()?;
             let details: Value = serde_json::from_str(&details).unwrap_or(Value::Null);
             Some(AuditEvent {
                 timestamp,
@@ -620,11 +632,7 @@ mod tests {
         record_input_injection("sess-1", "mouse");
         record_viewer_disconnected("sess-1", "completed", Duration::from_secs(42));
 
-        let all = get_audit_events(
-            DateTime::parse_from_rfc3339("2000-01-01T00:00:00Z")
-                .unwrap()
-                .with_timezone(&Utc),
-        );
+        let all = get_audit_events("2000-01-01T00:00:00Z".parse().unwrap());
         assert_eq!(all.len(), 6, "{all:?}");
 
         assert_eq!(all[0].event_type, event::VIEWER_CONNECTED);
@@ -661,7 +669,7 @@ mod tests {
         init(Path::new(&path)).expect("init");
 
         record_viewer_connected("sess-a", "10.0.0.1:5000");
-        let cutoff = Utc::now();
+        let cutoff = Timestamp::now();
         // Sleep is avoided: insert two events and assert the `since` cutoff
         // returns only those at/after it. Timestamps share RFC3339 second
         // precision, so query from just before the second event.
@@ -679,7 +687,7 @@ mod tests {
         let path = fresh_db();
         init(Path::new(&path)).expect("init");
         record_viewer_connected("sess-x", "198.51.100.23:9000");
-        let events = get_audit_events(DateTime::UNIX_EPOCH.with_timezone(&Utc));
+        let events = get_audit_events(Timestamp::UNIX_EPOCH);
         let serialized = serde_json::to_string(&events).unwrap();
         assert!(
             !serialized.contains("198.51.100.23"),
@@ -694,12 +702,12 @@ mod tests {
         // No init() called: must not panic and returns empty queries.
         assert!(!is_enabled());
         record_auth_attempt("sess-uninit", false);
-        assert!(get_audit_events(DateTime::UNIX_EPOCH.with_timezone(&Utc)).is_empty());
+        assert!(get_audit_events(Timestamp::UNIX_EPOCH).is_empty());
     }
 
     fn pending(event_type: &str) -> PendingRecord {
         PendingRecord {
-            timestamp: Utc::now(),
+            timestamp: Timestamp::now(),
             event_type: event_type.to_owned(),
             details: json!({ "session_id": "stalled" }),
         }
@@ -757,7 +765,7 @@ mod tests {
         // Another session coalesces independently.
         record_input_injection("sess-other", "keyboard");
 
-        let events = get_audit_events(DateTime::UNIX_EPOCH.with_timezone(&Utc));
+        let events = get_audit_events(Timestamp::UNIX_EPOCH);
         let burst: Vec<_> = events
             .iter()
             .filter(|e| e.details["session_id"] == "sess-burst")
@@ -778,7 +786,7 @@ mod tests {
         // suppressed count for the audited burst.
         std::thread::sleep(INPUT_COOALESCE_WINDOW + Duration::from_millis(50));
         record_input_injection("sess-burst", "key");
-        let events = get_audit_events(DateTime::UNIX_EPOCH.with_timezone(&Utc));
+        let events = get_audit_events(Timestamp::UNIX_EPOCH);
         let burst: Vec<_> = events
             .iter()
             .filter(|e| e.details["session_id"] == "sess-burst")

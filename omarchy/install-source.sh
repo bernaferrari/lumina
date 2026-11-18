@@ -126,21 +126,18 @@ main() {
     -p lumina-host-agent --features "$features"
 
   mkdir -p "$bin"
-  python3 "$src/omarchy/install-updater.py" --install-binary "$src/rust/target/release/lumina-host-agent"
-  ln -sf "$src/omarchy/bin/lumina-omarchy" "$bin/lumina-omarchy"
+  say "Installing the host and signed update integration"
+  python3 "$src/omarchy/install-updater.py" --install-binary "$src/rust/target/release/lumina-host-agent" --source "$src/omarchy"
   case ":$PATH:" in
     *":$bin:"*) ;;
     *) export PATH="$bin:$PATH" ;;
   esac
 
-  if command -v omarchy >/dev/null 2>&1; then
-    say "Adding Lumina to Omarchy's bar and menu"
-    lumina-omarchy install
+  if command -v omarchy >/dev/null 2>&1 && ! lumina-omarchy install; then
+    echo 'The sharing host is installed. Run lumina-omarchy install to finish Omarchy integration.' >&2
+    exit 1
   fi
-
   say "Checking capture, input and network"
-  say "Setting up signed release updates"
-  python3 "$src/omarchy/install-updater.py" --source "$src/omarchy"
   if python3 "$src/omarchy/check-readiness.py" "$bin/lumina-host-agent"; then
     if command -v omarchy >/dev/null 2>&1; then
       say "Installed. Click Lumina in the bar to share and pair your phone."

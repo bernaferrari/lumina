@@ -276,7 +276,7 @@ pub(in crate::routes) async fn connect_device(
         let Some(code) = body.totp_code.as_deref() else {
             return (
                 StatusCode::UNAUTHORIZED,
-                Json(json!({ "error": "2FA code required" })),
+                Json(json!({ "error": "2FA code required", "code": "totp_required" })),
             )
                 .into_response();
         };
@@ -284,7 +284,7 @@ pub(in crate::routes) async fn connect_device(
             super::record_auth_failure(&state, &ip);
             return (
                 StatusCode::UNAUTHORIZED,
-                Json(json!({ "error": "invalid 2FA code" })),
+                Json(json!({ "error": "invalid 2FA code", "code": "totp_invalid" })),
             )
                 .into_response();
         };

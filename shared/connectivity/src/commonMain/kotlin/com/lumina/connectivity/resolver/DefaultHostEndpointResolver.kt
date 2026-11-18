@@ -12,6 +12,7 @@ import com.lumina.connectivity.registry.RecoveryState
 import com.lumina.connectivity.registry.RegisteredHost
 import com.lumina.connectivity.relay.RelayDeviceRegistry
 import com.lumina.connectivity.relay.isRelayDeviceId
+import com.lumina.connectivity.relay.manualRelayHostId
 import com.lumina.connectivity.tailscale.TailscaleProbe
 import com.lumina.connectivity.tailscale.bareHostForPeerMatching
 import com.lumina.connectivity.tailscale.diagnoseUnreachableTailnet
@@ -37,6 +38,7 @@ import com.lumina.domain.model.TransportType
 import com.lumina.domain.model.iceServersFromConfig
 import com.lumina.domain.model.relayRoutingPasswordFor
 import com.lumina.domain.repository.ConfigRepository
+import com.lumina.domain.security.CredentialVault
 import io.ktor.http.Url
 import kotlinx.coroutines.CancellationException
 import org.koin.core.annotation.Singleton
@@ -50,6 +52,7 @@ class DefaultHostEndpointResolver(
     private val wireguardProbe: WireGuardProbe,
     /** Optional socket/probe boundary; null preserves the legacy resolve-only behavior. */
     private val candidateConnector: EndpointCandidateConnector? = null,
+    private val credentialVault: CredentialVault? = null,
 ) : HostEndpointResolver {
     override suspend fun resolve(hostId: String, profile: ConnectionProfile): Result<ResolvedEndpoint> = try {
         Result.success(resolveInternal(hostId, profile))
@@ -71,7 +74,10 @@ class DefaultHostEndpointResolver(
                 isRdpSession(profile, hostId) -> resolveRdpPort(profile, hostId)
                 else -> connectivity.defaultQuicPort
             }
-        val relayUrl = profile.relayUrl ?: connectivity.relayUrl
+        val legacyRelayUrl = config.viewer.relayConnectUrl?.takeIf {
+            isRelayDeviceId(hostId) && config.viewer.relayConnectDeviceId == hostId
+        }
+        val relayUrl = profile.relayUrl ?: legacyRelayUrl ?: connectivity.relayUrl
         val pairingCertificate = config.security.pairingCertificates[hostId]
 
         profile.browserScreen?.let { route ->
@@ -129,20 +135,26 @@ class DefaultHostEndpointResolver(
             }
         }
 
-        if (isRelayDeviceId(hostId) && relayUrl != null) {
+        val manualDeviceId = hostId.takeIf(::isRelayDeviceId) ?: profile.relayDeviceId?.takeIf { id ->
+            profile.relayUrl?.let { manualRelayHostId(it, id) } == hostId
+        }
+        if (manualDeviceId != null && relayUrl != null) {
+            val scopedId = manualRelayHostId(relayUrl, manualDeviceId)
             val password =
-                profile.relayRoutingPassword?.takeIf { profile.relayUrl != null }
-                    ?: config.relayRoutingPasswordFor(hostId, relayUrl)
+                scopedId?.let { credentialVault?.relayPassword(it) }
+                    ?: profile.relayRoutingPassword?.takeIf { profile.relayUrl != null }
+                    ?: config.relayRoutingPasswordFor(manualDeviceId, relayUrl)
             require(!password.isNullOrBlank()) {
                 "Relay device password required for $hostId"
             }
             val connection =
                 relayDeviceRegistry.connectToDevice(
                     relayUrl = relayUrl,
-                    deviceId = hostId,
+                    deviceId = manualDeviceId,
                     password = password,
                     transport = SessionTransportPolicy.relayTransportWireName(config, profile),
                 )
+            requireRelayOrigin(relayUrl, connection.relayEndpoint)
             val iceServers =
                 connection.iceServers.ifEmpty {
                     connectivity.iceServersFromConfig()

@@ -18,6 +18,18 @@ In particular, emulator/simulator evidence does not become physical-device
 evidence, a CI compile does not become runtime equivalence, and a Tailscale lab
 does not become public/off-site WAN acceptance.
 
+## Connection support
+
+| Connection | Available behavior | Qualification |
+| --- | --- | --- |
+| Lumina native | Shares video and exposes input, audio, clipboard and file capabilities granted by the host. | The Arch/Omarchy synthetic viewer test covers pairing, decoded pictures, fixture input and teardown. An exact signed release and physical viewer acceptance are pending. |
+| Browser viewer and browser host | Browser screen sharing is view-only. The endpoints select a codec from their shared support. The viewer checks the selected codec before enabling controls on native and gateway connections. | Browser fixtures and Rust/browser encrypted interoperability passed. Physical browser and remote relay acceptance are pending. |
+| VNC | Shows the desktop or selected VNC output. Clipboard supports text, plus images when the server negotiates Extended Clipboard or the SSH sidecar supports them. Finder transfers require SFTP. | Rust loopback and app recovery tests cover connection ownership. Live server and physical viewer acceptance are pending. |
+| RDP | Shows the negotiated composite desktop. Supports input, text clipboard and file transfer through the Lumina share or OpenSSH. Audio and individual monitor selection are unavailable. | Rust share and app adapter tests cover those paths. A current physical Windows pairing and viewer acceptance are pending. |
+| Sunshine | Capability claims depend on the viewer platform and negotiated codec. | See the platform-specific entries in the evidence manifest. |
+
+Use this matrix for product capability wording. Use the [distribution checklist](RELEASE_CHECKLIST.md) for packaged builds and publishing.
+
 The local identity helpers are intentionally narrower than capability evidence:
 
 - `./scripts/release-metadata.sh --check` checks that version sources agree; it

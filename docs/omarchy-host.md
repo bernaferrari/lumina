@@ -93,7 +93,8 @@ or other advanced options you want to retain. Later plain `share start` calls
 reuse that list. The host accepts `--encoder cpu|auto|gpu`; `auto` may try hardware
 with a same-codec CPU fallback, and `gpu` fails if the encoder is unavailable.
 
-Nearby visibility announces a local endpoint; it does not remove authentication
+Nearby visibility announces the host's IPv4 endpoint. Use a manual address or a
+paired route for IPv6-only listeners. Discovery does not remove authentication
 or revoke pairings. Stop sharing before changing it:
 
 ```bash

@@ -147,17 +147,20 @@ class HomeComputerListTest {
     private fun named(id: String, name: String, online: Boolean = false, lastSeen: String? = null) =
         RemoteHost(id = id, displayName = name, platform = Platform.LINUX, online = online, lastSeen = lastSeen)
 
-    @Test fun staleRecordsOfAReachableComputerStepAside() {
+    @Test fun reachableComputerDoesNotHideOtherComputersWithTheSameName() {
         val old = named("cert_old", "Omarchy", lastSeen = "2026-10-01")
         val route = named("sunshine://100.1.1.1", "omarchy")
         val current = named("cert_new", "Omarchy", online = true)
-        assertEquals(listOf("cert_new"), homeComputers(HomeState(hosts = listOf(old, route, current))).map { it.id })
+        assertEquals(
+            listOf("cert_old", route.id, "cert_new"),
+            homeComputers(HomeState(hosts = listOf(old, route, current))).map { it.id },
+        )
     }
 
-    @Test fun withNothingReachableTheMostRecentlyUsedRecordStands() {
+    @Test fun allSavedComputersWithTheSameNameRemainVisibleOffline() {
         val older = named("a", "Omarchy", lastSeen = "2026-09-01")
         val newer = named("b", "Omarchy", lastSeen = "2026-10-01")
-        assertEquals(listOf("b"), homeComputers(HomeState(savedHosts = listOf(older, newer))).map { it.id })
+        assertEquals(listOf("a", "b"), homeComputers(HomeState(savedHosts = listOf(older, newer))).map { it.id })
     }
 
     @Test fun twoReachableComputersWithOneNameBothShow() {

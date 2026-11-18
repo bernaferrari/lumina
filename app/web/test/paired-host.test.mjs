@@ -17,10 +17,16 @@ test("browser host cannot publish a captured frame before endpoint authenticatio
   assert.equal(wire.length, 0, "a relay can establish WebRTC; that does not authorize access to captured pixels");
 });
 
-async function linkedEndpoints(t, viewerCredential, rotateBeforeAccept = false, lifetimeSeconds = 300) {
+async function linkedEndpoints(t, viewerCredential, rotateBeforeAccept = false, lifetimeSeconds = 300, {
+  viewerCodecs = null, hostSupports = codec => codec === "vp8",
+} = {}) {
   const previousWindow = globalThis.window;
   const previousRtc = globalThis.RTCPeerConnection;
   const previousFetch = globalThis.fetch;
+  const previousEncoder = globalThis.VideoEncoder;
+  globalThis.VideoEncoder = class {
+    static async isConfigSupported({ codec }) { return { supported: hostSupports(codec) }; }
+  };
   // This fixture models linked data channels, not a production relay route.
   globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({ sessions: [] }) });
   globalThis.window = { setTimeout, clearTimeout, clearInterval };
@@ -44,7 +50,9 @@ async function linkedEndpoints(t, viewerCredential, rotateBeforeAccept = false, 
   host.codecChoice = { name: "VP8", codec: "vp8" };
   let encoderStarts = 0;
   host.startEncodingLoop = () => { encoderStarts++; };
-  const viewer = new LuminaWebRtcViewer({ relayEndpoint: "https://relay.example.test", password: viewerCredential ?? credential, onVideoPacket() {} });
+  const viewer = new LuminaWebRtcViewer({
+    relayEndpoint: "https://relay.example.test", password: viewerCredential ?? credential, videoCodecs: viewerCodecs, onVideoPacket() {},
+  });
   viewer.pc = { close() {} };
   let videoKey;
   let negotiatedCodec;
@@ -69,25 +77,37 @@ async function linkedEndpoints(t, viewerCredential, rotateBeforeAccept = false, 
     globalThis.window = previousWindow;
     globalThis.RTCPeerConnection = previousRtc;
     globalThis.fetch = previousFetch;
+    globalThis.VideoEncoder = previousEncoder;
   });
   return { host, viewer, ready, packets, controls, statuses, get videoKey() { return videoKey; }, get negotiatedCodec() { return negotiatedCodec; }, get encoderStarts() { return encoderStarts; } };
 }
 
 test("browser endpoint readiness reports the actual encoder codec", async t => {
-  const endpoints = await linkedEndpoints(t);
-  endpoints.host.codecChoice = { name: "VP8", codec: "vp8" };
+  const endpoints = await linkedEndpoints(t, undefined, false, 300, {
+    viewerCodecs: ["VP8"],
+    hostSupports: codec => codec === "vp8" || codec.startsWith("avc1"),
+  });
   await endpoints.viewer.runNativeHandshakeIfPossible();
   assert.equal(await endpoints.ready, "streaming");
   assert.equal(endpoints.negotiatedCodec, "VP8", "authenticated transport alone cannot choose a decoder");
 });
 
-test("an authenticated browser host without encoder readiness cannot start streaming", async t => {
-  const endpoints = await linkedEndpoints(t);
-  endpoints.host.codecChoice = null;
-  await assert.rejects(endpoints.viewer.runNativeHandshakeIfPossible(), /Update Lumina/);
-  assert.equal(await endpoints.ready, "waiting");
+test("the default browser negotiation lets the encoder move from Balanced to Quality", async t => {
+  const { host, viewer, ready } = await linkedEndpoints(t);
+  await viewer.runNativeHandshakeIfPossible();
+  assert.equal(await ready, "streaming");
+  assert.equal(host.encoderConfiguration().bitrate, 4_000_000);
+  host.setQualityPreset("quality");
+  assert.equal(host.encoderConfiguration().bitrate, 8_000_000);
+});
+
+test("an authenticated viewer receives a codec error when the browsers have no common format", async t => {
+  const endpoints = await linkedEndpoints(t, undefined, false, 300, { viewerCodecs: ["H264"] });
+  await assert.rejects(endpoints.viewer.runNativeHandshakeIfPossible(), { name: "CodecError", message: /compatible video codec/ });
+  assert.equal(endpoints.viewer.mediaReady, false);
   assert.equal(endpoints.encoderStarts, 0);
   assert.equal(endpoints.packets.length, 0);
+  assert.ok(endpoints.statuses.some(([message]) => message.includes("cannot decode")));
 });
 
 test("browser encoder uses the accepted profile and self-contained H264 chunks", t => {
@@ -299,6 +319,7 @@ function installLinkedEncoder(t, endpoints) {
   const previousEncoder = globalThis.VideoEncoder;
   const previousProcessor = globalThis.MediaStreamTrackProcessor;
   globalThis.VideoEncoder = class {
+    static isConfigSupported(config) { return previousEncoder.isConfigSupported(config); }
     constructor(callbacks) { this.callbacks = callbacks; this.state = "unconfigured"; this.encodeQueueSize = 0; this.calls = []; }
     configure(config) { this.config = config; this.state = "configured"; }
     encode(frame, options) { this.calls.push({ timestamp: frame.timestamp, keyFrame: options.keyFrame }); }

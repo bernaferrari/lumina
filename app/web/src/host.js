@@ -12,10 +12,12 @@ import { parseVideoPacket, VIDEO_CODEC_STRINGS, MAX_VIDEO_PAYLOAD_BYTES, authent
 import { fragmentVideoFrame } from "./video-fragment.js";
 import { decodeControlMessage } from "./control.js";
 import { ConnectionError, AuthenticationError, CodecError } from "./errors.js";
-import { gatherRestartDescription, isApplicableIceEntry, normalizeIceServers, sdpFingerprints, fetchIceServers } from "./webrtc.js";
+import { waitForRestartCandidates, isApplicableIceEntry, normalizeIceServers, sdpFingerprints, fetchIceServers } from "./webrtc.js";
 import { ControlRecords, EncryptedRecordSender } from "./control-records.js";
 import { bytesToBase64, parseControlEnvelope, MSG_HANDSHAKE, performNativeServerHandshake } from "./native-handshake.js";
-import { acceptVideoSession, createSessionInbox } from "./session-intent.js";
+import {
+  acknowledgeVideoSession, createSessionInbox, incompatibleVideoCodec, readVideoSessionRequest, rejectIncompatibleVideoSession,
+} from "./session-intent.js";
 
 const SIGNAL_POLL_MS = 200;
 const SESSION_POLL_MS = 1000;
@@ -40,19 +42,17 @@ function bitstreamOptions(name) {
  * Pick the best codec the browser's VideoEncoder supports.
  * Order matches the native negotiation: H265 → H264 → AV1 → VP9 → VP8.
  */
-async function pickEncoderCodec({ width, height, bitrate, framerate }) {
+async function pickEncoderCodec(config, allowed = null) {
   if (typeof VideoEncoder === "undefined") {
     throw new CodecError("WebCodecs VideoEncoder is not supported in this browser");
   }
   for (const [name, codecs] of Object.entries(VIDEO_CODEC_STRINGS)) {
+    if (allowed && !allowed.includes(name)) continue;
     for (const codec of codecs) {
       try {
         const support = await VideoEncoder.isConfigSupported({
+          ...config,
           codec,
-          width,
-          height,
-          bitrate,
-          framerate,
           ...bitstreamOptions(name),
         });
         if (support.supported) {
@@ -63,7 +63,7 @@ async function pickEncoderCodec({ width, height, bitrate, framerate }) {
       }
     }
   }
-  throw new CodecError("No supported VideoEncoder codec found");
+  return null;
 }
 
 /**
@@ -340,14 +340,14 @@ export class WebHost {
     const settings = this.displayStream.getVideoTracks()[0]?.getSettings();
     const capturedWidth = settings?.width || width;
     const capturedHeight = settings?.height || height;
-    let codecChoice;
     try {
-      codecChoice = await pickEncoderCodec({
+      const codecChoice = await pickEncoderCodec({
         width: capturedWidth,
         height: capturedHeight,
         bitrate: this.bitrate,
         framerate: this.fps,
       });
+      if (!codecChoice) throw new CodecError("No supported VideoEncoder codec found");
       if (generation !== this.registrationGeneration || this.displayStream !== stream) {
         throw new Error("Screen sharing stopped or registration replaced");
       }
@@ -356,8 +356,7 @@ export class WebHost {
       if (this.displayStream === stream) this.displayStream = null;
       throw error;
     }
-    this.codecChoice = codecChoice;
-    this.onStatus(`Capturing ${capturedWidth}x${capturedHeight} @ ${this.fps}fps — codec: ${this.codecChoice.name}`);
+    this.onStatus(`Capturing ${capturedWidth}x${capturedHeight} @ ${this.fps}fps`);
     this.capturing = true;
     this.onState("capturing");
     this.startPresence();
@@ -606,23 +605,37 @@ export class WebHost {
         const request = await this.sessionInbox.wait();
         if (this.pc !== pc || credential !== this.endpointCredential || !this.invitationIsCurrent()) return;
         if (!request) throw new Error("Update Lumina on the viewing device to use this video connection.");
-        const settings = this.displayStream?.getVideoTracks()[0]?.getSettings();
-        const { profile, response } = acceptVideoSession(request, this.codecChoice?.name, {
+        const screen = this.displayStream;
+        const settings = screen?.getVideoTracks()[0]?.getSettings();
+        const { profile, codecs } = readVideoSessionRequest(request, {
           max_width: settings?.width || 1920, max_height: settings?.height || 1080,
-          max_fps: this.fps, bitrate_kbps: Math.floor(this.bitrate / 1000), color_space: "SRGB",
+          max_fps: Math.max(this.fps, DEFAULT_FPS),
+          bitrate_kbps: Math.floor(Math.max(this.bitrate, QUALITY_PRESETS.quality.bitrate) / 1000),
+          color_space: "SRGB",
         });
+        const codec = await pickEncoderCodec(this.encoderSettings(settings, profile), codecs);
+        if (this.pc !== pc || this.displayStream !== screen || credential !== this.endpointCredential || !this.invitationIsCurrent()) return;
+        if (!codec) {
+          this.controlChannel.send(this.controlRecords.seal(rejectIncompatibleVideoSession()));
+          this.onStatus("This viewer cannot decode the formats available in your browser.", true);
+          await this.sessionInbox.wait(); // Let the viewer receive the authenticated rejection.
+          throw incompatibleVideoCodec();
+        }
+        this.codecChoice = codec;
         this.negotiatedProfile = profile;
-        this.controlChannel.send(this.controlRecords.seal(response));
+        this.controlChannel.send(this.controlRecords.seal(acknowledgeVideoSession(profile, codec.name)));
         this.sessionInbox.close();
         this.sessionInbox = null;
         this.onViewer(true);
         this.onState("streaming");
         this.onStatus("Viewer verified — streaming");
         this.startEncodingLoop();
-      }).catch(() => {
+      }).catch(error => {
         if (this.pc !== pc) return;
         this.retireViewerTransport();
-        this.onStatus("Update Lumina on the viewing device, then share a fresh invitation to try again.", true);
+        this.onStatus(error instanceof CodecError
+          ? "This viewer cannot decode the formats available in your browser."
+          : "Update Lumina on the viewing device, then share a fresh invitation to try again.", true);
         this.onState("waiting");
         this.resumeViewerPolling();
       });
@@ -790,32 +803,46 @@ export class WebHost {
       if (this.rejectUnusableSignaling(signaling, response) || !response.ok) return;
       const { generation, sdp } = await response.json();
       if (this.signaling !== signaling || !sdp) return;
-      if (generation === signaling.generation + 1) {
-        // A newer offer proves the relay accepted any prior answer whose
-        // original HTTP response was lost.
-        signaling.restartAnswer = null;
+      if (generation === signaling.generation + 1 && signaling.restart?.generation !== generation) {
         if (sdpFingerprints(sdp) !== signaling.offerFingerprint) {
           this.retireViewerTransport();
           this.resumeViewerPolling();
           return;
         }
-        const owner = AbortSignal.any([signaling.controller.signal, AbortSignal.timeout(12_000)]);
-        const servers = await fetchIceServers(this.currentSessionRelayBaseUrl || this.relayBaseUrl, sessionToken, owner).catch(() => null);
-        if (servers?.length) pc.setConfiguration({ ...pc.getConfiguration(), iceServers: normalizeIceServers(servers) });
-        signaling.generation = generation;
-        await pc.setRemoteDescription({ type: "offer", sdp });
-        const answer = await gatherRestartDescription(pc, await pc.createAnswer(), owner);
-        if (sdpFingerprints(answer) !== sdpFingerprints(signaling.answer)) throw new Error("ICE restart changed the host fingerprint");
-        signaling.restartAnswer = answer;
+        signaling.restart = { generation, sdp, remoteApplied: false, localApplied: false, answer: null, published: false };
       }
-      if (this.signaling !== signaling || generation !== signaling.generation || !signaling.restartAnswer) return;
+      const restart = signaling.restart;
+      if (!restart || restart.generation !== generation || restart.published) return;
+      const owner = AbortSignal.any([signaling.controller.signal, AbortSignal.timeout(12_000)]);
+      if (!restart.remoteApplied) {
+        const servers = await fetchIceServers(this.currentSessionRelayBaseUrl || this.relayBaseUrl, sessionToken, owner).catch(() => null);
+        if (this.signaling !== signaling) return;
+        owner.throwIfAborted();
+        if (servers?.length) pc.setConfiguration({ ...pc.getConfiguration(), iceServers: normalizeIceServers(servers) });
+        await pc.setRemoteDescription({ type: "offer", sdp: restart.sdp });
+        restart.remoteApplied = true;
+      }
+      if (!restart.localApplied) {
+        const description = await pc.createAnswer();
+        owner.throwIfAborted();
+        await pc.setLocalDescription(description);
+        restart.localApplied = true;
+      }
+      if (!restart.answer) {
+        const answer = await waitForRestartCandidates(pc, owner);
+        if (sdpFingerprints(answer) !== sdpFingerprints(signaling.answer)) throw new Error("ICE restart changed the host fingerprint");
+        restart.answer = answer;
+        // The relay can accept and advance even if the answer response is lost.
+        signaling.generation = generation;
+      }
+      if (this.signaling !== signaling) return;
       const published = await this.signalRequest(signaling, signaling.url, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ sessionId, token: sessionToken, role: "answer",
-          sdp: signaling.restartAnswer, generation: signaling.generation }),
+          sdp: restart.answer, generation }),
       });
       if (this.rejectUnusableSignaling(signaling, published)) return;
-      if (published.ok) signaling.restartAnswer = null;
+      if (published.ok) restart.published = true;
     } catch (error) {
       if (this.signaling === signaling) console.warn("ICE restart signaling failed", error);
     }
@@ -924,7 +951,7 @@ export class WebHost {
     let scaleCanvas = null;
     let lastEncodedTimestamp = -Infinity;
 
-    this.onStatus(`Encoding with ${this.codecChoice.name} at ${(this.bitrate / 1_000_000).toFixed(1)} Mbps`);
+    this.onStatus(`Encoding with ${this.codecChoice.name} at ${(this.effectiveBitrate / 1_000_000).toFixed(1)} Mbps`);
 
     const loop = async () => {
       try {
@@ -1107,19 +1134,28 @@ export class WebHost {
     this.forceKeyframe = true;
   }
 
-  encoderConfiguration() {
-    const settings = this.displayStream?.getVideoTracks()[0]?.getSettings();
-    const profile = this.negotiatedProfile;
+  get effectiveBitrate() {
+    return Math.min(this.bitrate, (this.negotiatedProfile?.bitrate_kbps ?? Infinity) * 1000);
+  }
+
+  encoderSettings(settings, profile) {
     const sourceWidth = settings?.width || 1920;
     const sourceHeight = settings?.height || 1080;
     const scale = Math.min(1, profile.max_width / sourceWidth, profile.max_height / sourceHeight);
     return {
-      codec: this.codecChoice.codec,
       width: Math.max(2, Math.floor(sourceWidth * scale / 2) * 2),
       height: Math.max(2, Math.floor(sourceHeight * scale / 2) * 2),
       bitrate: Math.min(this.bitrate, profile.bitrate_kbps * 1000),
       framerate: Math.min(this.fps, profile.max_fps),
       latencyMode: "realtime",
+    };
+  }
+
+  encoderConfiguration() {
+    const settings = this.displayStream?.getVideoTracks()[0]?.getSettings();
+    return {
+      ...this.encoderSettings(settings, this.negotiatedProfile),
+      codec: this.codecChoice.codec,
       ...bitstreamOptions(this.codecChoice.name),
     };
   }
@@ -1176,6 +1212,7 @@ export class WebHost {
     this.sessionInbox?.close();
     this.sessionInbox = null;
     this.negotiatedProfile = null;
+    this.codecChoice = null;
     this.encodedSize = null;
     this.signaling?.controller.abort();
     this.signaling = null;

@@ -1087,8 +1087,10 @@ authenticated control messages, input or keyframe requests.
       sources such as 5 Hz web signaling pollers are held to 93 requests per minute.
     - Support codes remain 6 digits; guessing is bounded at 60 failures per minute
       relay-wide (expected hits at most 60·L/10^6 per minute for L live codes).
-    - A support-code redemption refused by the per-device session cap still
-      consumes the code.
+    - Support-code redemption consumes the code when the relay commits the
+      session. Retry with the same unexpired code after an offline, capacity,
+      or storage failure. If a lost response leaves the code already redeemed,
+      request a new code.
     - Password rotation through `/v1/devices/connect` still opens a session.
 6. **MoQ in development** publishes unencrypted video under the empty anonymous
    development credential ([section 7.6](#76-moq)).

@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
+import { createHostPanel } from "../src/host-panel.js";
 import { createSessionControl } from "../src/session-control.js";
 import { createSessionFiles, setupDragDrop } from "../src/session-files.js";
 import { createSessionAudio } from "../src/session-audio.js";
@@ -9,7 +10,7 @@ import { createDefaultSessionUi } from "../src/session-state.js";
 import { decodeControlMessage } from "../src/control.js";
 import { FILE_CHUNK_SIZE, encodeControlFileStart, encodeControlMessage } from "../src/protocol.js";
 import { parseControlEnvelope } from "../src/control.js";
-import { videoSessionRequest, acceptedVideoSession, acceptVideoSession, DEFAULT_VIDEO_PROFILE, MSG_SESSION_OPEN_ACK } from "../src/session-intent.js";
+import { videoSessionRequest, acceptedVideoSession, acknowledgeVideoSession, readVideoSessionRequest, DEFAULT_VIDEO_PROFILE, MSG_SESSION_OPEN_ACK } from "../src/session-intent.js";
 import { LuminaWebRtcViewer } from "../src/webrtc.js";
 
 function deferred() {
@@ -113,7 +114,7 @@ test("browser viewer negotiates native file completion without claiming browser 
     ...payload, video_codec: "H264",
   })));
   assert.equal(acceptedVideoSession(nativeAck, DEFAULT_VIDEO_PROFILE).codec, "H264");
-  const browserAck = acceptVideoSession(request, "H264", DEFAULT_VIDEO_PROFILE).response;
+  const browserAck = acknowledgeVideoSession(readVideoSessionRequest(request, DEFAULT_VIDEO_PROFILE).profile, "H264");
   const browserPayload = JSON.parse(new TextDecoder().decode(parseControlEnvelope(browserAck).payload));
   assert.equal(browserPayload.features.includes("file_transfer_status_v1"), false);
   assert.equal(acceptedVideoSession(browserAck, DEFAULT_VIDEO_PROFILE).codec, "H264");
@@ -131,6 +132,63 @@ test("file read that finishes after changing computers cannot start an upload", 
   assert.equal(f.ui.fileTransfers.size, 0);
   assert.equal(f.status.textContent, "");
   assert.deepEqual(f.errors, []);
+});
+
+test("a chooser opened for one computer cannot upload to a replacement", async t => {
+  const f = fixture(t);
+  const select = f.files.captureFileSelection();
+  f.replace();
+  await select(file([1]));
+  assert.deepEqual(f.sent, []);
+  await f.files.captureFileSelection()(file([2]));
+  assert.equal(f.sent.length, 2);
+  assert.ok(f.sent.every(sent => sent.name === "B"));
+});
+
+test("queued disk writes complete across same-endpoint recovery", async t => {
+  const f = fixture(t);
+  const written = [];
+  let closed = false;
+  const writer = {
+    async write(chunk) { written.push(...chunk); },
+    async close() { closed = true; },
+    async abort() { assert.fail("the original endpoint still owns this download"); },
+  };
+  await f.files.prepareDownloadDestination(async () => ({ createWritable: async () => writer }));
+  f.files.handleFileStart({ transfer_id: "one", direction: "DOWNLOAD", file_name: "sample.bin", total_bytes: 2 });
+  const incoming = f.ui.incomingFiles.get("one");
+  f.files.handleFileChunk({ transfer_id: "one", offset: 0, data: Uint8Array.of(1) });
+  f.state.connected = false;
+  await incoming.writeQueue;
+  f.state.connected = true;
+  f.files.handleFileChunk({ transfer_id: "one", offset: 1, data: Uint8Array.of(2), eof: true });
+  await incoming.writeQueue;
+  assert.deepEqual(written, [1, 2]);
+  assert.equal(closed, true);
+  assert.match(f.status.textContent, /^Saved sample\.bin/);
+});
+
+test("an upload interrupted while draining leaves a retryable error", async t => {
+  const f = fixture(t);
+  const started = deferred();
+  const resume = deferred();
+  const endpoint = f.state.webrtc;
+  let sends = 0;
+  endpoint.sendControlWithBackpressure = async (frame, allowed) => {
+    if (++sends === 2) {
+      started.resolve();
+      await resume.promise;
+    }
+    return allowed() && endpoint.sendControl(frame);
+  };
+  const upload = f.files.uploadSelectedFile(file([1]));
+  await started.promise;
+  f.state.connected = false;
+  resume.resolve();
+  await upload;
+  assert.equal(f.sent.length, 1);
+  assert.equal(f.ui.fileTransfers.size, 0);
+  assert.match(f.errors.at(-1)[0], /interrupted/i);
 });
 
 test("clearing transfers cancels pending reads even on the same endpoint", async t => {
@@ -349,11 +407,70 @@ test("an already queued callback from a stopped microphone cannot stop its repla
 
 const appSource = readFileSync(new URL("../src/app.js", import.meta.url), "utf8");
 
+test("sharing uses the captured host registration issuer even if the viewer relay changes", async () => {
+  const issuer = "https://screen-relay.example";
+  let relay = issuer;
+  const response = deferred();
+  const requests = [];
+  const shareDialog = { open: false, showModal() { this.open = true; } };
+  const els = { shareDialog, shareQr: {}, shareUrl: {}, shareCodeText: {}, btnScreenShare: {} };
+  const owner = {
+    capturing: true, relayBaseUrl: issuer, deviceId: "123456789", token: "fixture-registration",
+    createInvitation: () => ({ credential: Buffer.alloc(32, 7).toString("base64") }),
+    async registerDevice() {},
+  };
+  const panel = createHostPanel({
+    els, setStatus() {},
+    relayBaseUrl: () => relay,
+    createHost: () => owner,
+    listDevices: async () => [],
+    pageUrl: () => "https://viewer.example/",
+    issueSupportCode: (...args) => { requests.push(args); return response.promise; },
+  });
+  await panel.startScreenShare();
+  const pending = panel.openShareDialog();
+  relay = "https://viewer-relay.example";
+  response.resolve({ code: "456123", expiresInSec: 60 });
+  await pending;
+  assert.deepEqual(requests, [[issuer, "123456789", "fixture-registration"]]);
+  const invitation = new URL(els.shareUrl.value);
+  assert.match(decodeURIComponent(invitation.hash), /screen-relay.example/);
+  assert.doesNotMatch(decodeURIComponent(invitation.hash), /viewer-relay.example/);
+});
+
+test("screenshot export requires a presented frame from its current connection", () => {
+  const source = appSource.match(/^function screenshotCanvas\(\) \{[\s\S]*?^\}/m)[0];
+  let owns = true;
+  let pending;
+  let downloads = 0;
+  const context = vm.createContext({
+    els: { canvas: { toBlob: callback => { pending = callback; } } },
+    sessionControl: { captureTransport: () => ({ isCurrent: () => owns }) },
+    stream: { presentedFrameUs: null },
+    URL: { createObjectURL: () => "fixture-image", revokeObjectURL() {} },
+    document: { body: { appendChild() {} }, createElement: () => ({ click() { downloads++; }, remove() {} }) },
+    setStatus() {}, setTimeout: callback => callback(),
+  });
+  vm.runInContext(source, context);
+  context.screenshotCanvas();
+  assert.equal(pending, undefined);
+  context.stream.presentedFrameUs = 42;
+  context.screenshotCanvas();
+  owns = false;
+  pending({});
+  assert.equal(downloads, 0);
+  owns = true;
+  context.screenshotCanvas();
+  pending({});
+  assert.equal(downloads, 1);
+});
+
 function appLifecycle(f, mic) {
   const context = vm.createContext({
     state: f.state, sessionUi: f.ui, sessionFiles: f.files, connectionAttempt: 0, attempt: 0,
     resetAudioState: () => mic?.audio.resetAudioState(),
     stopHealthLoop() {}, setBrowserShareMode() {},
+    relayTotpPrompt: { cancel() {} },
     releaseHeldInput() {}, resetTrackpadPosition() {}, relayConnectAbort: null, cursorFrameSize: "",
     sessionDisplays: { resetDisplays() {} }, sessionCollab: { collabEnabled: false },
     renderCollabCursors() {}, renderDisplayPicker() {}, updateDisplayButton() {},

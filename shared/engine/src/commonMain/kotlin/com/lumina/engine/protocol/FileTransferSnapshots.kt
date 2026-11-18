@@ -6,6 +6,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+internal data class NativeDownloadReceipt(val bytes: Long, val token: String?)
+
 /** Retains terminal results; stale progress cannot revive an operation after disconnect. */
 internal class FileTransferSnapshots(private val idPrefix: String) {
     private val lock = QualityLock()
@@ -71,6 +73,17 @@ internal class FileTransferSnapshots(private val idPrefix: String) {
         fileName: String,
         direction: TransferDirection,
         operation: suspend () -> Long,
+    ): Result<FileTransferHandle> = recordTransfer(fileName, direction) { NativeDownloadReceipt(operation(), null) }
+
+    suspend fun blockingDownload(
+        fileName: String,
+        operation: suspend () -> NativeDownloadReceipt,
+    ): Result<FileTransferHandle> = recordTransfer(fileName, TransferDirection.DOWNLOAD, operation)
+
+    private suspend fun recordTransfer(
+        fileName: String,
+        direction: TransferDirection,
+        operation: suspend () -> NativeDownloadReceipt,
     ): Result<FileTransferHandle> {
         val id = lock.withLock {
             check(sequence < Long.MAX_VALUE) { "Transfer identity exhausted" }
@@ -78,9 +91,15 @@ internal class FileTransferSnapshots(private val idPrefix: String) {
         }
         publish(FileTransferProgress(id, 0, 0, state = FileTransferState.Pending, fileName = fileName, direction = direction))
         return try {
-            val bytes = operation()
-            publish(FileTransferProgress(id, bytes, bytes, state = FileTransferState.Completed, fileName = fileName, direction = direction))
-            Result.success(FileTransferHandle(id, bytes))
+            val receipt = operation()
+            publish(FileTransferProgress(
+                id, receipt.bytes, receipt.bytes,
+                state = FileTransferState.Completed,
+                fileName = fileName,
+                direction = direction,
+                receivedFileToken = receipt.token,
+            ))
+            Result.success(FileTransferHandle(id, receipt.bytes))
         } catch (cancelled: CancellationException) {
             // The underlying blocking API has no cancellation primitive. Do not claim remote cancellation.
             publish(

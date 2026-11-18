@@ -1,3 +1,4 @@
+import { incompatibleVideoCodec } from "./session-intent.js";
 import { connectionRequest, showFieldError, clearFieldError } from "./connect-form.js";
 import { StreamDecoder, probeDecoderSupport } from "./decoder.js";
 import { LatestVideoSlot } from "./latest-slot.js";
@@ -34,7 +35,8 @@ import {
   readSessionCredential,
   writeSessionCredential,
 } from "./credentials.js";
-import { connectToRelayDevice, listRelayDevices, relayBaseUrl, setRelayBaseUrl } from "./relay.js";
+import { connectToRelayDevice, relayBaseUrl, requestRelaySessionWithTotp, setRelayBaseUrl } from "./relay.js";
+import { createRelayTotpPrompt } from "./relay-totp-prompt.js";
 import {
   consumeSsoFragment,
   fetchSsoConfig,
@@ -73,11 +75,8 @@ import {
   parseShareCode,
   parseEndpointShare,
   connectSupportCode,
-  createSupportCode,
-  generateEndpointShareUrl,
 } from "./wormhole.js";
-import { renderQrSvg } from "./qr.js";
-import { WebHost } from "./host.js";
+import { createHostPanel } from "./host-panel.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -161,6 +160,7 @@ const els = {
   btnFit: $("btn-fit"),
   fileInput: $("file-input"),
   fileStatus: $("file-status"),
+  fileAnnouncement: $("file-announcement"),
   btnSaveDownload: $("btn-save-download"),
   btnCancelDownloads: $("btn-cancel-downloads"),
   displayDialog: $("display-dialog"),
@@ -259,7 +259,6 @@ const {
   handleFileStart,
   handleFileChunk,
   handleFileAck,
-  uploadSelectedFile,
 } = sessionFiles;
 
 const sessionDisplays = createSessionDisplays({
@@ -305,6 +304,13 @@ async function ingestVideoPacket(packet, isCurrent = () => true) {
 
 let deferredInstallPrompt = null;
 let relayConnectAbort = null;
+const relayTotpPrompt = createRelayTotpPrompt({
+  dialog: $("relay-totp-dialog"),
+  form: $("relay-totp-form"),
+  input: $("relay-totp-code"),
+  message: $("relay-totp-message"),
+  cancel: $("relay-totp-cancel"),
+});
 let resetTrackpadPosition = () => {};
 
 async function fetchRelaySession(request) {
@@ -433,7 +439,7 @@ function handleSessionEvent(event) {
   }
 }
 
-function handleJsonMessage(data, isCurrent = () => true) {
+function handleJsonMessage(data, isCurrent = () => true, codecs = null) {
   if (!isCurrent()) return;
   switch (data.type) {
     case "gateway_ready":
@@ -445,6 +451,11 @@ function handleJsonMessage(data, isCurrent = () => true) {
       }).catch((error) => console.warn("gateway e2ee event failed", error));
       break;
     case "connected":
+      if (data.video_codec && codecs && !codecs.includes(data.video_codec)) {
+        disconnect();
+        setStatus(incompatibleVideoCodec(data.video_codec).message, "error");
+        return;
+      }
       try {
         if (!data.video_codec) throw new Error("Missing video codec");
         decoder.setCodec(data.video_codec);
@@ -565,7 +576,12 @@ async function connectRelaySession(session, pairing = state.lastEndpointPairing,
   const password = pairing?.credential;
   if (!password) throw new Error("Use this computer's pairing link to connect securely.");
 
+  const videoCodecs = await probeDecoderSupport();
+  if (attempt !== connectionAttempt) return;
+  if (videoCodecs.length === 0) throw incompatibleVideoCodec();
+
   const viewer = new LuminaWebRtcViewer({
+    videoCodecs,
     relayEndpoint: session.relayEndpoint,
     sessionId: session.sessionId,
     token: session.token,
@@ -723,6 +739,7 @@ async function connectRelay(deviceId, password, pairing = state.lastEndpointPair
   if (pairing.relayUrl) {
     setRelayBaseUrl(pairing.relayUrl);
     if (els.relayUrl) els.relayUrl.value = pairing.relayUrl;
+    void refreshSso();
   }
   state.lastRelayPassword = password;
   state.lastEndpointPairing = pairing;
@@ -734,13 +751,15 @@ async function connectRelay(deviceId, password, pairing = state.lastEndpointPair
   });
 
   try {
-    // FIX: the previous code built the WebRTC viewer from an undefined
-    // `session`. Actually obtain one from the relay connect endpoint first,
-    // then sign in through the shared path used by both flows below.
-    const session = await fetchRelaySession(signal => connectToRelayDevice(deviceId, password, relayBaseUrl(), {
-      oidcToken: getRelayToken(), signal,
-    }));
+    const relayOrigin = relayBaseUrl();
+    const oidcToken = getRelayToken(relayOrigin);
+    const session = await requestRelaySessionWithTotp(
+      totpCode => fetchRelaySession(signal => connectToRelayDevice(deviceId, password, relayOrigin, { oidcToken, totpCode, signal })),
+      instruction => relayTotpPrompt.open(instruction),
+      () => attempt === connectionAttempt,
+    );
     if (attempt !== connectionAttempt) return;
+    if (!session) { disconnect(); return; }
     await connectRelaySession(session, pairing, attempt);
   } catch (error) {
     if (attempt !== connectionAttempt) return;
@@ -783,57 +802,11 @@ async function connectWormhole(code) {
   }
 }
 
-// Relay routing codes never substitute for the screen owner's credential.
-async function openShareDialog() {
-  const sharingHost = webHost;
-  const registration = sharingHost?.capturing ? { deviceId: sharingHost.deviceId, token: sharingHost.token } : null;
-  if (!registration) {
-    setStatus("Start sharing your screen, then create an invitation link.", "error");
-    return;
-  }
-  els.shareDialog.showModal();
-  els.shareQr.innerHTML = "";
-  els.shareUrl.value = "";
-  els.shareCodeText.textContent = "—";
-  setShareStatus("Generating support code…");
-
-  try {
-    const { code, expiresInSec } = await createSupportCode(relayBaseUrl(), registration.deviceId, registration.token);
-    if (webHost !== sharingHost || !sharingHost.capturing) return;
-    const invitation = sharingHost.createInvitation(expiresInSec);
-    const url = generateEndpointShareUrl(location.origin + location.pathname, code, registration.deviceId, invitation.credential, relayBaseUrl());
-    els.shareCodeText.textContent = code;
-    els.shareUrl.value = url;
-    els.shareQr.innerHTML = renderQrSvg(url);
-    setShareStatus("Send this invitation link to your viewer. Screen access expires in a few minutes. Creating another link revokes the previous invitation.");
-  } catch (error) {
-    console.warn("support code failed", error);
-    setShareStatus(error.message || "Could not generate a support code", true);
-  }
-}
-
-async function copyShareLink() {
-  const url = els.shareUrl.value;
-  if (!url) return;
-  try {
-    await navigator.clipboard.writeText(url);
-    setShareStatus("Link copied to clipboard");
-  } catch (_) {
-    els.shareUrl.select();
-    setShareStatus("Copy with Ctrl+C");
-  }
-}
-
-function setShareStatus(text, isError = false) {
-  if (!els.shareStatus) return;
-  els.shareStatus.textContent = text;
-  els.shareStatus.dataset.tone = isError ? "error" : "muted";
-}
-
 function teardownTransports() {
   stopHealthLoop();
   setBrowserShareMode(false);
   relayConnectAbort?.abort();
+  relayTotpPrompt.cancel();
   releaseHeldInput();
   resetTrackpadPosition();
   cursorFrameSize = "";
@@ -919,7 +892,7 @@ async function connect(wsUrl, hostLabel) {
     const current = () => socket === state.socket && attempt === connectionAttempt;
     if (typeof event.data === "string") {
       try {
-        handleJsonMessage(JSON.parse(event.data), current);
+        handleJsonMessage(JSON.parse(event.data), current, gatewayCodecs);
       } catch (error) {
         console.warn("bad json", error);
       }
@@ -993,23 +966,20 @@ function disconnect() {
   setPathChip("Direct");
   renderRecentHosts();
   renderRelayDevices();
-  loadRelayDeviceList().catch(() => {});
+  hostPanel.refreshDevices().catch(() => {});
 }
 
-async function loadRelayDeviceList() {
-  const owner = webHost;
-  if (!owner?.deviceId || !owner.token || owner.relayBaseUrl !== relayBaseUrl()) return;
-  const devices = await listRelayDevices(owner.relayBaseUrl, owner);
-  if (webHost !== owner || owner.relayBaseUrl !== relayBaseUrl()) return;
-  discoveredRelayDevices = devices.filter(device => device.online && device.id !== owner.deviceId);
-  renderRelayDevices();
-}
+const hostPanel = createHostPanel({
+  els,
+  relayBaseUrl,
+  setStatus,
+  qualityButtons: document.querySelectorAll("[data-quality]"),
+  onDevicesChanged: renderRelayDevices,
+});
 
 function renderRelayDevices() {
   const devices = new Map();
-  if (webHost?.relayBaseUrl === relayBaseUrl()) {
-    for (const device of discoveredRelayDevices) devices.set(device.id, device.name);
-  }
+  for (const device of hostPanel.discoveredDevices()) devices.set(device.id, device.name);
   for (const entry of getRecentRelayDevices()) {
     if (!devices.has(entry.deviceId)) devices.set(entry.deviceId, null);
   }
@@ -1198,7 +1168,7 @@ function bindChrome() {
     event.preventDefault();
     if (submitting) return;
     clearErrors();
-    try { setRelayBaseUrl(els.relayUrl?.value || ""); }
+    try { setRelayBaseUrl(els.relayUrl?.value || ""); void refreshSso(); }
     catch (error) {
       showFieldError(els.relayUrl, $("relay-url-error"), error.message);
       return;
@@ -1245,6 +1215,7 @@ function bindChrome() {
   els.relayUrl?.addEventListener("change", () => {
     try {
       setRelayBaseUrl(els.relayUrl.value);
+      void refreshSso();
       clearFieldError(els.relayUrl, $("relay-url-error"));
       localStorage.setItem("lumina.relayBaseUrl", els.relayUrl.value);
     } catch (error) {
@@ -1314,15 +1285,21 @@ function bindChrome() {
   els.btnSaveDownload.hidden = typeof window.showSaveFilePicker !== "function";
   els.btnSaveDownload.addEventListener("click", () => void sessionFiles.prepareDownloadDestination());
   els.btnCancelDownloads.addEventListener("click", () => sessionFiles.cancelDownloads());
+  let sendSelectedFile = null;
   els.btnFiles.addEventListener("click", () => {
-    els.fileInput?.click();
+    sendSelectedFile = sessionFiles.captureFileSelection();
+    if (sendSelectedFile) els.fileInput?.click();
+  });
+  els.fileInput?.addEventListener("cancel", () => {
+    sendSelectedFile = null;
   });
 
   els.fileInput?.addEventListener("change", async () => {
     const file = els.fileInput.files?.[0];
+    const send = sendSelectedFile;
+    sendSelectedFile = null;
     els.fileInput.value = "";
-    if (!file) return;
-    await uploadSelectedFile(file);
+    if (file && send) await send(file);
   });
 
   els.btnCollab.addEventListener("click", () => {
@@ -1376,170 +1353,7 @@ function bindChrome() {
   els.clipboardCopy.addEventListener("click", () => void remoteClipboard.copy());
   els.clipboardClose.addEventListener("click", () => els.clipboardDialog.close());
 
-  els.btnShare?.addEventListener("click", openShareDialog);
-  els.btnShareCopy?.addEventListener("click", copyShareLink);
-  els.shareDone?.addEventListener("click", () => els.shareDialog.close());
-
-// === Web Host Mode — share your screen from the browser ===
-
-let webHost = null;
-let discoveredRelayDevices = [];
-
-async function startScreenShare(ssoToken = null, enrollmentToken = null) {
-  if (els.btnScreenShare.disabled) return;
-  if (els.hostEnrollment) els.hostEnrollment.hidden = true;
-  els.btnScreenShare.disabled = true;
-  if (webHost?.deviceId && !webHost.capturing) {
-    const host = webHost;
-    try {
-      await host.startCapture({ width: 1920, height: 1080, fps: 30, bitrate: 4_000_000 });
-      if (webHost === host) showHostCard(host.getDeviceId());
-    } catch (error) {
-      if (webHost !== host) return;
-      els.btnScreenShare.disabled = false;
-      setStatus(error.name === "NotAllowedError" ? "Screen sharing was not allowed. Choose a screen to try again." :
-        (error.message || "Could not start screen sharing."), "error");
-    }
-    return;
-  }
-  if (webHost) return;
-
-  const host = new WebHost({
-    relayBaseUrl: relayBaseUrl(),
-    onStatus: (msg, isError) => { if (webHost === host) setHostStatus(msg, isError); },
-    onState: (st) => { if (webHost === host) updateHostUI(st); },
-    onViewer: (connected) => {
-      if (webHost !== host) return;
-      if (connected) {
-        setHostStatus("Viewer connected — streaming your screen");
-        showHostQuality(true);
-      } else {
-        setHostStatus("Viewer disconnected — waiting for new viewer…");
-        showHostQuality(false);
-      }
-    },
-  });
-  webHost = host;
-
-  try {
-    await host.registerDevice({ ssoToken, enrollmentToken });
-    if (webHost !== host) return;
-    els.btnScreenShare.textContent = "Choose screen";
-    els.btnScreenShare.disabled = false;
-    if (els.relayDevices) void loadRelayDeviceList().catch(() => {});
-    setStatus("Relay ready. Choose the screen you want to share.");
-  } catch (error) {
-    if (webHost !== host) return;
-    console.warn("screen share failed", error);
-    stopScreenShare();
-    if (error.code === "enrollment_required" && els.hostEnrollment) {
-      els.hostEnrollmentDestination.textContent = `Enroll with ${relayBaseUrl()}`;
-      els.hostEnrollment.dataset.relay = relayBaseUrl();
-      els.hostEnrollment.hidden = false;
-    }
-    const message = error.name === "NotAllowedError"
-      ? "Screen sharing was not allowed. Choose Share screen again and allow the screen you want to share."
-      : error.name === "NotSupportedError" || !navigator.mediaDevices?.getDisplayMedia
-        ? "This browser cannot share a screen. Use a supported desktop browser or the Lumina host app."
-        : `Could not start screen sharing. ${error.message || "Check your connection server and try again."}`;
-    setStatus(message, "error");
-  }
-}
-
-function stopScreenShare() {
-  const host = webHost;
-  webHost = null;
-  host?.stop();
-  if (els.relayDevices) {
-    discoveredRelayDevices = [];
-    renderRelayDevices();
-  }
-  els.hostCard.hidden = true;
-  els.connectCard.hidden = false;
-  els.btnScreenShare.disabled = false;
-  els.btnScreenShare.textContent = "Share screen (view only)";
-  if (els.hostEnrollment) els.hostEnrollment.hidden = true;
-  if (els.hostEnrollmentToken) els.hostEnrollmentToken.value = "";
-}
-
-function showHostCard(deviceId) {
-  els.connectCard.hidden = true;
-  els.hostCard.hidden = false;
-  els.hostDeviceId.textContent = deviceId || "—";
-  els.btnScreenShare.disabled = true;
-  showHostQuality(false);
-  document.querySelectorAll("[data-quality]").forEach((b) => {
-    const active = b.dataset.quality === "balanced";
-    b.classList.toggle("active", active);
-    b.setAttribute("aria-pressed", String(active));
-  });
-}
-
-function setHostStatus(msg, isError = false) {
-  els.hostStatus.textContent = msg;
-  els.hostStatus.dataset.tone = isError ? "error" : "muted";
-}
-function updateHostConnInfo() {
-  if (!els.hostConnInfo || !webHost) return;
-  const codec = webHost.codecChoice?.name || "—";
-  const mbps = webHost.bitrate ? (webHost.bitrate / 1_000_000).toFixed(1) : "—";
-  els.hostConnInfo.textContent = `${codec} · ${mbps} Mbps`;
-}
-
-function showHostQuality(visible) {
-  if (els.hostQuality) els.hostQuality.hidden = !visible;
-  if (els.hostConnInfo) els.hostConnInfo.hidden = !visible;
-  if (visible) updateHostConnInfo();
-}
-
-function updateHostUI(state) {
-  switch (state) {
-    case "capturing":
-      setHostStatus("Screen captured. Ready to invite a viewer.");
-      break;
-    case "waiting":
-      setHostStatus("Waiting for a viewer to connect…");
-      break;
-    case "streaming":
-      setHostStatus("Streaming!");
-      break;
-    case "stopped":
-      stopScreenShare();
-      break;
-    default:
-      break;
-  }
-}
-
-els.btnScreenShare?.addEventListener("click", () => startScreenShare(getRelayToken()));
-els.btnHostEnroll?.addEventListener("click", () => {
-  const token = els.hostEnrollmentToken.value.trim();
-  els.hostEnrollmentToken.value = "";
-  if (els.hostEnrollment.hidden || els.hostEnrollment.dataset.relay !== relayBaseUrl()) {
-    els.hostEnrollment.hidden = true;
-    setStatus("The relay changed. Start screen sharing again to enroll with this relay.", "error");
-    return;
-  }
-  if (!token) {
-    els.hostEnrollmentToken.focus();
-    return;
-  }
-  void startScreenShare(null, token);
-});
-els.btnStopShare?.addEventListener("click", stopScreenShare);
-els.btnCopyDeviceId?.addEventListener("click", openShareDialog);
-document.querySelectorAll("[data-quality]").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    document.querySelectorAll("[data-quality]").forEach((b) => {
-      b.classList.remove("active");
-      b.setAttribute("aria-pressed", "false");
-    });
-    btn.classList.add("active");
-    btn.setAttribute("aria-pressed", "true");
-    webHost?.setQualityPreset(btn.dataset.quality);
-    updateHostConnInfo();
-  });
-});
+  hostPanel.bind();
 
   window.addEventListener("resize", () => {
     stream.resizeToDisplay();
@@ -1839,10 +1653,11 @@ function toggleFullscreen() {
 
 function screenshotCanvas() {
   const canvas = els.canvas;
-  if (!canvas || typeof canvas.toBlob !== "function") return;
+  const owner = sessionControl.captureTransport();
+  if (!canvas || typeof canvas.toBlob !== "function" || !owner.isCurrent() || stream.presentedFrameUs == null) return;
   try {
     canvas.toBlob((blob) => {
-      if (!blob) return;
+      if (!blob || !owner.isCurrent()) return;
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
@@ -1944,24 +1759,25 @@ function registerServiceWorker() {
   });
 }
 
-async function initSso() {
+function initSso() {
   // Handle the SSO callback redirect: a relay token in the URL fragment (set by
   // /v1/auth/sso/callback) or a ?sso_error flag.
   const { error } = consumeSsoFragment();
   if (error) setStatus(error, "error");
-  updateSsoChip();
+  void refreshSso();
+}
 
-  // Reveal the "Sign in with SSO" button when the relay has SSO enabled.
-  try {
-    const cfg = await fetchSsoConfig();
-    const btn = document.getElementById("btn-sso");
-    if (btn && cfg.enabled) {
-      btn.hidden = false;
-      btn.addEventListener("click", () => startSsoLogin());
-    }
-  } catch {
-    /* SSO unavailable — keep the button hidden. */
-  }
+async function refreshSso() {
+  updateSsoChip();
+  const button = $("btn-sso");
+  if (!button) return;
+  button.hidden = true;
+  button.onclick = null;
+  const origin = relayBaseUrl();
+  const config = await fetchSsoConfig(origin);
+  if (relayBaseUrl() !== origin || !config.enabled) return;
+  button.onclick = () => startSsoLogin(origin);
+  button.hidden = false;
 }
 
 function updateSsoChip() {
@@ -2015,7 +1831,7 @@ function bootstrap() {
 
   renderRecentHosts();
   renderRelayDevices();
-  loadRelayDeviceList().catch(() => {});
+  hostPanel.refreshDevices().catch(() => {});
   initTheme();
   bindInput();
   bindChrome();

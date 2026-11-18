@@ -16,7 +16,7 @@ import com.lumina.engine.protocol.VideoFrame
 import com.lumina.ui.platform.ClipboardContent
 import com.lumina.ui.platform.ClipboardImageIdentity
 import com.lumina.ui.platform.observeLocalClipboardChanges
-import com.lumina.ui.platform.readClipboardContent
+import com.lumina.ui.platform.readClipboardContentForTransfer
 import com.lumina.ui.platform.writeClipboardContent
 import com.lumina.ui.platform.writeClipboardText
 import com.lumina.ui.res.Res
@@ -52,7 +52,7 @@ internal class SessionEngineObserver(
     private val framePublication: SessionFramePublication = SessionFramePublication(),
     private val clipboardPermitted: () -> Boolean = { true },
     private val clipboardChanges: () -> Flow<ClipboardContent> = {
-        observeLocalClipboardChanges(read = { if (clipboardPermitted()) readClipboardContent() else null })
+        observeLocalClipboardChanges(read = { if (clipboardPermitted()) readClipboardContentForTransfer() else null })
     },
     private val writeText: (String) -> Unit = ::writeClipboardText,
     private val writeContent: (ClipboardContent) -> Unit = ::writeClipboardContent,

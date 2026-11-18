@@ -10,7 +10,7 @@ import {
 } from "../src/native-handshake.js";
 import { decryptVideoRecordJs, encryptVideoRecordJs } from "../src/chacha20-poly1305.js";
 import { ControlRecords } from "../src/control-records.js";
-import { acceptVideoSession, DEFAULT_VIDEO_PROFILE } from "../src/session-intent.js";
+import { acknowledgeVideoSession, readVideoSessionRequest, DEFAULT_VIDEO_PROFILE } from "../src/session-intent.js";
 
 test("real browser handshake seals control and rejects a relay's plaintext, tamper and replay", async () => {
   globalThis.window = { setTimeout, clearTimeout, clearInterval };
@@ -41,7 +41,8 @@ test("real browser handshake seals control and rejects a relay's plaintext, tamp
       wire.push(new Uint8Array(buffer).slice());
       if (step >= 2) {
         serverRecords ??= new ControlRecords(serverSendKey, serverReceiveKey);
-        const { response } = acceptVideoSession(serverRecords.open(buffer), "H264", DEFAULT_VIDEO_PROFILE);
+        const { profile } = readVideoSessionRequest(serverRecords.open(buffer), DEFAULT_VIDEO_PROFILE);
+        const response = acknowledgeVideoSession(profile, "H264");
         viewer.handleControlBinary(serverRecords.seal(response));
         return;
       }

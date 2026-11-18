@@ -29,6 +29,9 @@ refuses plain HTTP on a non-loopback address: configure `RELAY_TLS_CERT` and
 `--insecure-http` / `RELAY_INSECURE_HTTP=1` and list the proxy in
 `RELAY_TRUSTED_PROXIES`.
 
+Development TURN ports bind to loopback. Use the production Compose file with
+your own credentials and addresses for a remote TURN deployment.
+
 Device enrollment stays closed unless `RELAY_REGISTRATION_TOKEN` is exported
 before starting the stack; scripts such as `scripts/wan-turn-smoke.sh` and
 `scripts/crd-smoke-automated.sh` send the same variable as a bearer token. This

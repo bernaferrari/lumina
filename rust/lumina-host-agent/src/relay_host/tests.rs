@@ -675,6 +675,7 @@ fn spawn_poll_for_test(relay_url: String, live_trust: Arc<LiveTrustState>) {
             speed: 10,
             preference: lumina_encode::video::EncoderPreference::Cpu,
             state: crate::sharing_state::SharingState::new(None, serde_json::json!({})),
+            disconnect_action: crate::power_action::DisconnectPowerAction::None,
         }),
         audio_tx,
         display_index: Arc::new(crate::display_selection::DisplaySelection::new(0)),

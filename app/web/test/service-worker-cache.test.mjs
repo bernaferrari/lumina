@@ -330,5 +330,10 @@ test("production caches one verified startup graph and serves it without network
     const normalizedPath = new URL(path, origin).pathname;
     assert.equal(await response.text(), fileBody(normalizedPath));
   }
+  mixedDeployment = true;
+  const launch = worker.request("/?connect=1&host=example.test");
+  Object.defineProperty(launch, "mode", { value: "navigate" });
+  assert.equal(await (await worker.dispatch(launch)).text(), "/index.html");
+  assert.equal(new URL(launch.url).searchParams.get("host"), "example.test");
   assert.equal(worker.requests.length, installedRequests);
 });

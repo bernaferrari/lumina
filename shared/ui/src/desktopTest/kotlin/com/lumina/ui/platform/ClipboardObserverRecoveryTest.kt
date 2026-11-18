@@ -1,5 +1,11 @@
 package com.lumina.ui.platform
 
+import java.awt.datatransfer.DataFlavor
+import java.awt.datatransfer.Transferable
+import java.awt.image.BufferedImage
+import java.awt.image.ImageObserver
+import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.flow.toList
@@ -40,6 +46,32 @@ class ClipboardObserverRecoveryTest {
         for (text in listOf("  indented\n", "\t \n", "ação 😀\n")) {
             assertEquals(ClipboardContent.Text(text), readDesktopClipboardContent(java.awt.datatransfer.StringSelection(text)))
         }
+    }
+
+    @Test fun rejectsAnOversizedClipboardImageBeforeEncoding() {
+        val image = object : BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB) {
+            override fun getWidth(observer: ImageObserver?): Int = 8193
+            override fun getHeight(observer: ImageObserver?): Int = 1024
+        }
+
+        assertFailsWith<ClipboardImageTooLargeException> {
+            readDesktopClipboardContent(clipboardImage(image))
+        }
+    }
+
+    @Test fun preservesAnOrdinaryClipboardImage() {
+        val image = BufferedImage(32, 24, BufferedImage.TYPE_INT_ARGB)
+        val content = assertIs<ClipboardContent.Image>(readDesktopClipboardContent(clipboardImage(image)))
+        assertEquals("image/png", content.mimeType)
+        val decoded = javax.imageio.ImageIO.read(content.bytes.inputStream())
+        assertEquals(32, decoded.width)
+        assertEquals(24, decoded.height)
+    }
+
+    private fun clipboardImage(image: BufferedImage) = object : Transferable {
+        override fun getTransferDataFlavors(): Array<DataFlavor> = arrayOf(DataFlavor.imageFlavor)
+        override fun isDataFlavorSupported(flavor: DataFlavor): Boolean = flavor == DataFlavor.imageFlavor
+        override fun getTransferData(flavor: DataFlavor): Any = image
     }
 
     @Test fun transientReadFailureDoesNotTerminateSynchronization() = runTest {

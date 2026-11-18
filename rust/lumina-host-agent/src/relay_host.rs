@@ -764,6 +764,7 @@ async fn run_viewer_session(pending: PendingSession, viewer: RelayViewer) -> Vie
         }
     };
     let stream_config = video.settings.clone();
+    let presence = video_factory.state.presence();
     // This viewer's video subscription; companion `video` actions toggle it.
     let video_available = permissions.view && video_factory.configured;
     let (media_tx, mut media_rx) = tokio::sync::watch::channel(video_available && video_requested);
@@ -792,22 +793,21 @@ async fn run_viewer_session(pending: PendingSession, viewer: RelayViewer) -> Vie
         // Keep the authenticated control channel alive for an explicitly
         // non-viewing device, but never publish media to it.
         let _ = control_task.await;
-        connection.close().await;
-        return ViewerOutcome::Handshaked;
+    } else {
+        forward_relay_video(
+            &connection,
+            &mut control_task,
+            &mut media_rx,
+            &video,
+            &stream_config,
+            &video_key,
+            &session_id,
+        )
+        .await;
+        control_task.abort();
     }
-    forward_relay_video(
-        &connection,
-        &mut control_task,
-        &mut media_rx,
-        &video,
-        &stream_config,
-        &video_key,
-        &session_id,
-    )
-    .await;
-
-    control_task.abort();
     connection.close().await;
+    presence.finish(|| crate::power_action::execute(video_factory.disconnect_action));
     ViewerOutcome::Handshaked
 }
 

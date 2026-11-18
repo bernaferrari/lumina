@@ -4,8 +4,11 @@ Lumina lives in Omarchy the way Tailscale does: a widget in the bar, rows in the
 Omarchy menu, and firewall rules that open only to your own networks.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/bernaferrari/lumina/main/omarchy/install.sh | bash
+LUMINA_REPO="$(git remote get-url origin)" LUMINA_REF="$(git rev-parse HEAD)" bash omarchy/install-source.sh
 ```
+
+Run this from a checkout with access to its Git remote. The public signed host
+release is pending.
 
 [`install.sh`](install.sh) verifies the signed stable release and installs `lumina-host-agent` into
 `~/.local/bin`, adds the bar with `lumina-omarchy install`, and checks prerequisites with `doctor --json`.
@@ -14,13 +17,8 @@ is opt-in and waits for connections to end; pairing is retained. See
 [release updates](../docs/updates.md). Reinstalls require sharing to be off.
 From a checkout, `omarchy/bin/lumina-omarchy install` does only the Omarchy part.
 
-The installer requires a published stable Linux release; it never silently falls back
-to an unverified download or a source build. `LUMINA_REF=v1.2.3` installs that signed
-release instead of the latest one. Developers can explicitly build from source:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/bernaferrari/lumina/main/omarchy/install.sh | LUMINA_INSTALL_FROM_SOURCE=1 bash
-```
+The signed installer requires a published stable Linux release. Once releases
+are available, `LUMINA_REF=v1.2.3` selects a specific signed release.
 
 A source build uses the newest `vX.Y.Z` release tag, or `main` when there is no
 release yet. Set `LUMINA_REF` to a tag, branch or full 40-character commit to build

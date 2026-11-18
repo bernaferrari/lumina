@@ -1,4 +1,4 @@
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -24,13 +24,14 @@ use crate::protocol::{
 };
 use crate::tls_stream::TlsVncStream;
 use crate::vencrypt::{CertificateAuth, SECURITY_VENCRYPT, negotiate_vencrypt};
+use crate::viewport::ViewportRefresh;
 
 #[cfg(feature = "ssh-tunnel")]
 use crate::tunnel::{SshTunnel, SshTunnelConfig};
 
 pub const DEFAULT_PORT: u16 = 5900;
 
-/// How long a read inside a server message may stall before the session is treated as lost.
+/// Time allowed to finish an already-started server message.
 const MESSAGE_READ_TIMEOUT: Duration = Duration::from_secs(30);
 /// An incremental update request the server hasn't answered is sent again after this long;
 /// until then a new request would only repeat it.
@@ -45,6 +46,7 @@ pub struct VncDisplay {
     pub height: u16,
     pub name: String,
     pub primary: bool,
+    pub flags: u32,
 }
 
 /// Upper bound for server-provided text (desktop name, clipboard, reason
@@ -72,11 +74,15 @@ pub struct VncClient {
     server: ServerInfo,
     framebuffer: Framebuffer,
     displays: Vec<VncDisplay>,
-    selected_display: usize,
+    selected_display: Option<u32>,
+    needs_full_update: bool,
     viewport_x: u16,
     viewport_y: u16,
     viewport_w: u16,
     viewport_h: u16,
+    // Revision 0 is reserved for callers using the legacy RFB API.
+    viewport_revision: u64,
+    viewport_refresh: Option<ViewportRefresh>,
     cursor: Option<CursorState>,
     cursor_revision: u64,
     input: Option<Arc<VncInputQueue>>,
@@ -103,6 +109,85 @@ enum VncTransport {
     /// In-memory server bytes for rust/fuzz; never constructed by products.
     #[cfg(feature = "fuzzing")]
     Memory(Box<dyn MemoryStream>),
+}
+
+#[derive(Clone, Copy)]
+struct PointerBounds {
+    offset_x: u16,
+    offset_y: u16,
+    width: u16,
+    height: u16,
+}
+
+fn pointer_message(bounds: PointerBounds, x: u16, y: u16, buttons: u8) -> [u8; 6] {
+    let mut message = [5, buttons, 0, 0, 0, 0];
+    let x = bounds
+        .offset_x
+        .saturating_add(x.min(bounds.width.saturating_sub(1)));
+    let y = bounds
+        .offset_y
+        .saturating_add(y.min(bounds.height.saturating_sub(1)));
+    write_u16_be(&mut message[2..4], x);
+    write_u16_be(&mut message[4..6], y);
+    message
+}
+
+fn key_message(symbol: u32, pressed: bool) -> [u8; 8] {
+    let mut message = [4, u8::from(pressed), 0, 0, 0, 0, 0, 0];
+    write_u32_be(&mut message[4..8], symbol);
+    message
+}
+
+fn flush_queued_input(
+    stream: &mut VncTransport,
+    queue: Option<&VncInputQueue>,
+    bounds: PointerBounds,
+) -> io::Result<()> {
+    let Some(queue) = queue.filter(|queue| queue.has_work()) else {
+        return Ok(());
+    };
+    for _ in 0..32 {
+        match queue.pop().map_err(io::Error::other)? {
+            Some(InputEvent::Pointer { x, y, buttons, .. }) => {
+                stream.write_all(&pointer_message(bounds, x, y, buttons))?
+            }
+            Some(InputEvent::Key(symbol, pressed)) => {
+                stream.write_all(&key_message(symbol, pressed))?
+            }
+            None => break,
+        }
+    }
+    Ok(())
+}
+
+/// Reader for all server message bodies, including streaming decoders such as Tight.
+struct VncMessageReader<'a> {
+    stream: &'a mut VncTransport,
+    input: Option<&'a VncInputQueue>,
+    bounds: PointerBounds,
+    deadline: Option<Instant>,
+}
+
+impl Read for VncMessageReader<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let Some(deadline) = self.deadline else {
+            return self.stream.read(buffer);
+        };
+        let chunk = buffer.len().min(64 * 1024);
+        loop {
+            if Instant::now() >= deadline {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "VNC message read timed out",
+                ));
+            }
+            flush_queued_input(self.stream, self.input, self.bounds)?;
+            match self.stream.read(&mut buffer[..chunk]) {
+                Err(error) if is_read_retry(&error) => continue,
+                result => return result,
+            }
+        }
+    }
 }
 
 /// A second handle on the socket under the transport (also under TLS), for changing how long
@@ -235,11 +320,14 @@ impl VncClient {
             },
             framebuffer: Framebuffer::new(0, 0, PixelFormat::RGBA_32)?,
             displays: Vec::new(),
-            selected_display: 0,
+            selected_display: None,
+            needs_full_update: false,
             viewport_x: 0,
             viewport_y: 0,
             viewport_w: 0,
             viewport_h: 0,
+            viewport_revision: 0,
+            viewport_refresh: None,
             cursor: None,
             cursor_revision: 0,
             input: None,
@@ -283,17 +371,75 @@ impl VncClient {
         &self.displays
     }
 
+    pub fn viewport_revision(&self) -> u64 {
+        self.viewport_revision
+    }
+
+    pub fn track_presented_viewport(&mut self) -> Result<()> {
+        self.begin_viewport(
+            self.viewport_x,
+            self.viewport_y,
+            self.viewport_w,
+            self.viewport_h,
+        )
+    }
+
     pub fn select_display(&mut self, index: usize) -> Result<()> {
         let display = self
             .displays
             .get(index)
             .ok_or_else(|| LuminaError::Other(format!("invalid display index {index}")))?;
-        self.selected_display = index;
-        self.viewport_x = display.x;
-        self.viewport_y = display.y;
-        self.viewport_w = display.width;
-        self.viewport_h = display.height;
+        let (id, x, y, width, height) = (
+            display.id,
+            display.x,
+            display.y,
+            display.width,
+            display.height,
+        );
+        if self.viewport_revision == 0 {
+            (
+                self.viewport_x,
+                self.viewport_y,
+                self.viewport_w,
+                self.viewport_h,
+            ) = (x, y, width, height);
+        } else {
+            self.begin_viewport(x, y, width, height)?;
+        }
+        self.selected_display = Some(id);
         self.request_framebuffer_update(false)
+    }
+
+    fn begin_viewport(&mut self, x: u16, y: u16, width: u16, height: u16) -> Result<()> {
+        let revision = self
+            .viewport_revision
+            .checked_add(1)
+            .ok_or_else(|| LuminaError::Other("VNC viewport revision exhausted".into()))?;
+        if let Some(input) = &self.input {
+            let bounds = self.pointer_bounds();
+            for release in input.change_viewport(revision) {
+                let result = match release {
+                    InputEvent::Pointer { x, y, buttons, .. } => self
+                        .stream
+                        .write_all(&pointer_message(bounds, x, y, buttons)),
+                    InputEvent::Key(symbol, pressed) => {
+                        self.stream.write_all(&key_message(symbol, pressed))
+                    }
+                };
+                result.map_err(|error| LuminaError::Transport(error.to_string()))?;
+            }
+        }
+        self.viewport_revision = revision;
+        self.viewport_refresh = Some(ViewportRefresh::new(x, y, width, height));
+        self.needs_full_update = true;
+        self.update_requested_at = None;
+        (
+            self.viewport_x,
+            self.viewport_y,
+            self.viewport_w,
+            self.viewport_h,
+        ) = (x, y, width, height);
+        Ok(())
     }
 
     pub fn send_client_cut_text(&mut self, text: &str) -> Result<()> {
@@ -322,27 +468,14 @@ impl VncClient {
     }
 
     pub fn send_pointer_event(&mut self, x: u16, y: u16, button_mask: u8) -> Result<()> {
-        let mut msg = [0u8; 6];
-        msg[0] = 5;
-        msg[1] = button_mask;
-        write_u16_be(
-            &mut msg[2..4],
-            x.saturating_add(self.viewport_x).min(self.server.width),
-        );
-        write_u16_be(
-            &mut msg[4..6],
-            y.saturating_add(self.viewport_y).min(self.server.height),
-        );
+        let msg = pointer_message(self.pointer_bounds(), x, y, button_mask);
         self.stream
             .write_all(&msg)
             .map_err(|error| LuminaError::Transport(error.to_string()))
     }
 
     pub fn send_key_event(&mut self, key_sym: u32, pressed: bool) -> Result<()> {
-        let mut msg = [0u8; 8];
-        msg[0] = 4;
-        msg[1] = u8::from(pressed);
-        write_u32_be(&mut msg[4..8], key_sym);
+        let msg = key_message(key_sym, pressed);
         self.stream
             .write_all(&msg)
             .map_err(|error| LuminaError::Transport(error.to_string()))
@@ -352,12 +485,14 @@ impl VncClient {
     /// is skipped, so polling often doesn't pile requests up at the server.
     pub fn request_framebuffer_update(&mut self, incremental: bool) -> Result<()> {
         if incremental
+            && !self.needs_full_update
             && self
                 .update_requested_at
                 .is_some_and(|at| at.elapsed() < UPDATE_REQUEST_REFRESH)
         {
             return Ok(());
         }
+        let incremental = incremental && !self.needs_full_update && self.viewport_refresh.is_none();
         let mut msg = [0u8; 10];
         msg[0] = 3;
         msg[1] = u8::from(incremental);
@@ -369,6 +504,7 @@ impl VncClient {
             .write_all(&msg)
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
         self.update_requested_at = Some(Instant::now());
+        self.needs_full_update = false;
         Ok(())
     }
 
@@ -402,11 +538,7 @@ impl VncClient {
                 "the server closed the connection".into(),
             )),
             Ok(_) => {
-                if self.input.is_some() {
-                    self.input_read_deadline = Some(Instant::now() + MESSAGE_READ_TIMEOUT);
-                } else {
-                    self.read_timeout.set(None).map_err(transport)?;
-                }
+                self.input_read_deadline = Some(Instant::now() + MESSAGE_READ_TIMEOUT);
                 self.handle_server_message(header[0], on_frame, on_clipboard)
                     .map(|()| true)
             }
@@ -427,25 +559,18 @@ impl VncClient {
     }
 
     pub fn flush_input(&mut self) -> Result<()> {
-        if let Some(queue) = self
-            .input
-            .as_ref()
-            .filter(|queue| queue.has_work())
-            .cloned()
-        {
-            for _ in 0..32 {
-                match queue.pop()? {
-                    Some(InputEvent::Pointer { x, y, buttons, .. }) => {
-                        self.send_pointer_event(x, y, buttons)?;
-                    }
-                    Some(InputEvent::Key(symbol, pressed)) => {
-                        self.send_key_event(symbol, pressed)?
-                    }
-                    None => break,
-                }
-            }
+        let bounds = self.pointer_bounds();
+        flush_queued_input(&mut self.stream, self.input.as_deref(), bounds)
+            .map_err(|error| LuminaError::Transport(error.to_string()))
+    }
+
+    fn pointer_bounds(&self) -> PointerBounds {
+        PointerBounds {
+            offset_x: self.viewport_x,
+            offset_y: self.viewport_y,
+            width: self.viewport_w,
+            height: self.viewport_h,
         }
-        Ok(())
     }
 
     fn handle_server_message(
@@ -494,11 +619,12 @@ impl VncClient {
                 let src =
                     (usize::from(self.viewport_y) + y) * stride + usize::from(self.viewport_x) * 4;
                 let dest = y * width * 4;
-                for (src, dst) in self.framebuffer.data[src..src + visible_width * 4]
-                    .chunks_exact(4)
-                    .zip(rgba[dest..dest + visible_width * 4].chunks_exact_mut(4))
-                {
-                    dst.copy_from_slice(&[src[2], src[1], src[0], 255]);
+                let (source_pixels, _) =
+                    self.framebuffer.data[src..src + visible_width * 4].as_chunks::<4>();
+                let (destination_pixels, _) =
+                    rgba[dest..dest + visible_width * 4].as_chunks_mut::<4>();
+                for (src, dst) in source_pixels.iter().zip(destination_pixels) {
+                    *dst = [src[2], src[1], src[0], 255];
                 }
             }
             return rgba;
@@ -565,15 +691,7 @@ impl VncClient {
         )?;
         self.viewport_w = self.server.width;
         self.viewport_h = self.server.height;
-        self.displays = vec![VncDisplay {
-            id: 0,
-            x: 0,
-            y: 0,
-            width: self.server.width,
-            height: self.server.height,
-            name: self.server.name.clone(),
-            primary: true,
-        }];
+        self.displays = vec![self.whole_desktop(self.server.width, self.server.height)];
         self.set_pixel_format(PixelFormat::RGBA_32)?;
         self.set_encodings(CLIENT_ENCODINGS)?;
         // Extended Clipboard starts when the server announces it (its capabilities arrive as a
@@ -800,10 +918,21 @@ impl VncClient {
                 tracing::debug!("VNC rect {x},{y} {w}x{h} encoding {encoding} failed: {error}");
                 return Err(error);
             }
-            changed |= encoding >= 0
-                || matches!(encoding, PSEUDO_DESKTOP_SIZE | PSEUDO_EXTENDED_DESKTOP_SIZE);
+            changed |= encoding >= 0;
+            if encoding >= 0
+                && encoding != ENCODING_COPY_RECT
+                && let Some(refresh) = self.viewport_refresh.as_mut()
+            {
+                refresh.include(x, y, w, h);
+            }
         }
-        if changed {
+        if changed
+            && self
+                .viewport_refresh
+                .as_ref()
+                .is_none_or(ViewportRefresh::complete)
+        {
+            self.viewport_refresh = None;
             on_frame(&self.framebuffer.data, self.viewport_w, self.viewport_h);
         }
         self.update_requested_at = None;
@@ -828,6 +957,7 @@ impl VncClient {
                 self.read_fully(&mut coords)?;
                 let src_x = crate::protocol::read_u16_be(&coords, 0);
                 let src_y = crate::protocol::read_u16_be(&coords, 2);
+                self.validate_rect(src_x, src_y, w, h)?;
                 self.framebuffer.copy_rect(src_x, src_y, x, y, w, h);
             }
             ENCODING_RRE => {
@@ -870,21 +1000,20 @@ impl VncClient {
                 decode_zrle(&mut self.framebuffer, x, y, w, h, &data)?;
             }
             ENCODING_TIGHT => {
-                decode_tight(&mut self.framebuffer, x, y, w, h, &mut self.stream)?;
+                let bounds = self.pointer_bounds();
+                let mut reader = VncMessageReader {
+                    stream: &mut self.stream,
+                    input: self.input.as_deref(),
+                    bounds,
+                    deadline: self.input_read_deadline,
+                };
+                decode_tight(&mut self.framebuffer, x, y, w, h, &mut reader)?;
             }
             PSEUDO_DESKTOP_SIZE => {
-                self.server.width = w;
-                self.server.height = h;
-                self.framebuffer.resize(w, h)?;
-                if self.displays.len() == 1 {
-                    self.displays[0].width = w;
-                    self.displays[0].height = h;
-                }
-                self.viewport_w = self.viewport_w.min(w);
-                self.viewport_h = self.viewport_h.min(h);
+                self.update_layout(w, h, vec![self.whole_desktop(w, h)])?;
             }
             PSEUDO_EXTENDED_DESKTOP_SIZE => {
-                self.decode_extended_desktop_size(w, h)?;
+                self.decode_extended_desktop_size(x, y, w, h)?;
             }
             PSEUDO_CURSOR => {
                 self.decode_cursor(x, y, w, h)?;
@@ -912,11 +1041,17 @@ impl VncClient {
         Ok(())
     }
 
-    fn decode_extended_desktop_size(&mut self, _w: u16, _h: u16) -> Result<()> {
+    fn decode_extended_desktop_size(
+        &mut self,
+        reason: u16,
+        status: u16,
+        width: u16,
+        height: u16,
+    ) -> Result<()> {
         let mut header = [0u8; 4];
         self.read_fully(&mut header)?;
         let number_of_screens = crate::protocol::read_u8(&header, 0) as usize;
-        self.displays.clear();
+        let mut displays = Vec::with_capacity(number_of_screens);
         for index in 0..number_of_screens {
             let mut screen = [0u8; 16];
             self.read_fully(&mut screen)?;
@@ -926,70 +1061,85 @@ impl VncClient {
             let sw = crate::protocol::read_u16_be(&screen, 8);
             let sh = crate::protocol::read_u16_be(&screen, 10);
             let flags = crate::protocol::read_u32_be(&screen, 12);
-            let mut name_len_buf = [0u8; 4];
-            self.read_fully(&mut name_len_buf)?;
-            let name_len = crate::protocol::read_u32_be(&name_len_buf, 0) as usize;
-            if name_len > MAX_TEXT_BYTES {
-                return Err(LuminaError::Other(format!(
-                    "screen name length {name_len} exceeds limit"
-                )));
-            }
-            let mut name_bytes = vec![0u8; name_len];
-            if name_len > 0 {
-                self.read_fully(&mut name_bytes)?;
-            }
-            let name = String::from_utf8_lossy(&name_bytes).to_string();
-            self.displays.push(VncDisplay {
+            displays.push(VncDisplay {
                 id,
                 x: sx,
                 y: sy,
                 width: sw,
                 height: sh,
-                name: if name.is_empty() {
-                    format!("Display {}", index + 1)
-                } else {
-                    name
-                },
-                primary: flags & 1 != 0,
+                name: format!("Display {id}"),
+                primary: index == 0,
+                flags,
             });
         }
-        if self.displays.is_empty() {
-            self.displays.push(VncDisplay {
-                id: 0,
-                x: 0,
-                y: 0,
-                width: self.server.width,
-                height: self.server.height,
-                name: self.server.name.clone(),
-                primary: true,
-            });
+        if reason == 1 && status != 0 {
+            return Ok(());
         }
+        // The pseudo rectangle gives the framebuffer extent, which may leave
+        // unused space around or between its screens.
+        if displays.is_empty() {
+            displays.push(self.whole_desktop(width, height));
+        }
+        let mut ids = std::collections::HashSet::new();
+        if displays.iter().any(|screen| {
+            screen.width == 0
+                || screen.height == 0
+                || u32::from(screen.x) + u32::from(screen.width) > u32::from(width)
+                || u32::from(screen.y) + u32::from(screen.height) > u32::from(height)
+                || !ids.insert(screen.id)
+        }) {
+            return Err(LuminaError::Other("VNC screen layout is invalid".into()));
+        }
+        self.update_layout(width, height, displays)
+    }
 
-        // Grow the framebuffer to the union of all screens so rectangles on
-        // any display stay in bounds (spec-friendlier than rejecting).
-        let union_w = self
-            .displays
-            .iter()
-            .map(|display| display.x as u32 + display.width as u32)
-            .max()
-            .unwrap_or(0);
-        let union_h = self
-            .displays
-            .iter()
-            .map(|display| display.y as u32 + display.height as u32)
-            .max()
-            .unwrap_or(0);
-        if union_w > 0 && union_h > 0 {
-            self.server.width = union_w.min(u16::MAX as u32) as u16;
-            self.server.height = union_h.min(u16::MAX as u32) as u16;
-            self.framebuffer
-                .resize(self.server.width, self.server.height)?;
-            self.viewport_w = self.viewport_w.min(self.server.width);
-            self.viewport_h = self.viewport_h.min(self.server.height);
+    fn whole_desktop(&self, width: u16, height: u16) -> VncDisplay {
+        VncDisplay {
+            id: 0,
+            x: 0,
+            y: 0,
+            width,
+            height,
+            name: self.server.name.clone(),
+            primary: true,
+            flags: 0,
         }
-        if let Some(primary) = self.displays.iter().position(|display| display.primary) {
-            self.select_display(primary)?;
+    }
+
+    fn update_layout(&mut self, width: u16, height: u16, displays: Vec<VncDisplay>) -> Result<()> {
+        let resize = (self.framebuffer.width, self.framebuffer.height) != (width, height);
+        if resize {
+            self.framebuffer.resize(width, height)?;
         }
+        self.server.width = width;
+        self.server.height = height;
+        let selected = self
+            .selected_display
+            .and_then(|id| displays.iter().find(|screen| screen.id == id));
+        self.selected_display = selected.map(|screen| screen.id);
+        let viewport = selected.map_or((0, 0, width, height), |screen| {
+            (screen.x, screen.y, screen.width, screen.height)
+        });
+        let current = (
+            self.viewport_x,
+            self.viewport_y,
+            self.viewport_w,
+            self.viewport_h,
+        );
+        if resize || viewport != current {
+            if self.viewport_revision != 0 {
+                self.begin_viewport(viewport.0, viewport.1, viewport.2, viewport.3)?;
+            } else {
+                self.needs_full_update = true;
+                (
+                    self.viewport_x,
+                    self.viewport_y,
+                    self.viewport_w,
+                    self.viewport_h,
+                ) = viewport;
+            }
+        }
+        self.displays = displays;
         Ok(())
     }
 
@@ -1149,33 +1299,16 @@ impl VncClient {
         Ok(())
     }
 
-    fn read_fully(&mut self, mut buffer: &mut [u8]) -> Result<()> {
-        let transport = |error: std::io::Error| LuminaError::Transport(error.to_string());
-        if self.input_read_deadline.is_none() {
-            return self.stream.read_exact(buffer).map_err(transport);
+    fn read_fully(&mut self, buffer: &mut [u8]) -> Result<()> {
+        let bounds = self.pointer_bounds();
+        VncMessageReader {
+            stream: &mut self.stream,
+            input: self.input.as_deref(),
+            bounds,
+            deadline: self.input_read_deadline,
         }
-        while !buffer.is_empty() {
-            self.flush_input()?;
-            let chunk = buffer.len().min(64 * 1024);
-            match self.stream.read(&mut buffer[..chunk]) {
-                Ok(0) => {
-                    return Err(LuminaError::Transport(
-                        "the server closed the connection".into(),
-                    ));
-                }
-                Ok(bytes) => {
-                    buffer = &mut buffer[bytes..];
-                    self.input_read_deadline = Some(Instant::now() + MESSAGE_READ_TIMEOUT);
-                }
-                Err(error)
-                    if is_read_retry(&error)
-                        && self
-                            .input_read_deadline
-                            .is_some_and(|deadline| Instant::now() < deadline) => {}
-                Err(error) => return Err(transport(error)),
-            }
-        }
-        Ok(())
+        .read_exact(buffer)
+        .map_err(|error| LuminaError::Transport(error.to_string()))
     }
 }
 
@@ -1359,11 +1492,14 @@ mod tests {
             },
             framebuffer: Framebuffer::new(width, height, PixelFormat::RGBA_32).unwrap(),
             displays: Vec::new(),
-            selected_display: 0,
+            selected_display: None,
+            needs_full_update: false,
             viewport_x: 0,
             viewport_y: 0,
             viewport_w: width,
             viewport_h: height,
+            viewport_revision: 0,
+            viewport_refresh: None,
             cursor: None,
             cursor_revision: 0,
             input: None,
@@ -1383,14 +1519,101 @@ mod tests {
     }
 
     #[test]
+    fn changing_screens_releases_old_input_and_waits_for_the_new_picture() {
+        let (mut client, mut server) = loopback_client(8, 2);
+        server
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        client.displays = vec![
+            VncDisplay {
+                id: 1,
+                x: 0,
+                y: 0,
+                width: 4,
+                height: 2,
+                name: "Left".into(),
+                primary: true,
+                flags: 0,
+            },
+            VncDisplay {
+                id: 2,
+                x: 4,
+                y: 0,
+                width: 4,
+                height: 2,
+                name: "Right".into(),
+                primary: false,
+                flags: 0,
+            },
+        ];
+        let input = client.attach_input_queue();
+        client.track_presented_viewport().unwrap();
+        input.pointer_at(1, 2, 1, 1).unwrap();
+        input.key_at(1, 0xffe3, true).unwrap();
+        client.flush_input().unwrap();
+        let mut initial = [0; 14];
+        server.read_exact(&mut initial).unwrap();
+        assert_eq!(&initial[..6], &[5, 1, 0, 2, 0, 1]);
+
+        input.pointer_at(1, 3, 0, 1).unwrap(); // This queued movement never reaches the server.
+        client.select_display(1).unwrap();
+        let mut change = [0; 24];
+        server.read_exact(&mut change).unwrap();
+        assert_eq!(&change[..8], &key_message(0xffe3, false));
+        assert_eq!(&change[8..14], &[5, 0, 0, 2, 0, 1]); // release at the old coordinates
+        assert_eq!(&change[14..], &[3, 0, 0, 4, 0, 0, 0, 4, 0, 2]);
+        assert!(input.pointer_at(1, 1, 1, 1).is_err());
+
+        let update = |x: u16| {
+            let mut bytes = vec![0, 0, 0, 1];
+            for component in [x, 0, 4, 2] {
+                bytes.extend(component.to_be_bytes());
+            }
+            bytes.extend(ENCODING_RAW.to_be_bytes());
+            bytes.resize(bytes.len() + 32, x as u8);
+            bytes
+        };
+        let mut displayed = None;
+        send(&mut server, &update(0));
+        client
+            .read_server_message(&mut |_, w, h| displayed = Some((w, h)), &mut |_| {})
+            .unwrap();
+        assert_eq!(
+            displayed, None,
+            "a late update from the old viewport is not a new picture"
+        );
+        send(&mut server, &update(4));
+        client
+            .read_server_message(&mut |_, w, h| displayed = Some((w, h)), &mut |_| {})
+            .unwrap();
+        assert_eq!(displayed, Some((4, 2)));
+
+        input
+            .pointer_at(client.viewport_revision(), 1, 1, 1)
+            .unwrap();
+        client.flush_input().unwrap();
+        let mut pointer = [0; 6];
+        server.read_exact(&mut pointer).unwrap();
+        assert_eq!(pointer, [5, 1, 0, 5, 0, 1]);
+    }
+
+    #[test]
     fn pointer_is_sent_before_a_partial_rectangle_finishes() {
+        for (encoding, tail) in [
+            (ENCODING_RAW, [0, 0, 0, 0]),
+            (ENCODING_TIGHT, [0x80, 10, 20, 30]),
+        ] {
+            verify_paced_rectangle(encoding, tail);
+        }
+    }
+
+    fn verify_paced_rectangle(encoding: i32, tail: [u8; 4]) {
         let (mut client, mut server) = loopback_client(10, 10);
         let input = client.attach_input_queue();
-        // One 1×1 raw rectangle with its pixel still in flight.
-        send(
-            &mut server,
-            &[0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0],
-        );
+        // One 1×1 rectangle whose data arrives separately from its header.
+        let mut message = vec![0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 1];
+        message.extend_from_slice(&encoding.to_be_bytes());
+        send(&mut server, &message);
         server
             .set_read_timeout(Some(Duration::from_secs(2)))
             .unwrap();
@@ -1399,7 +1622,7 @@ mod tests {
             input.pointer(9, 7, 1).unwrap();
             let mut event = [0; 6];
             let result = server.read_exact(&mut event);
-            send(&mut server, &[0, 0, 0, 0]);
+            send(&mut server, &tail);
             result.unwrap();
             assert_eq!(event, [5, 1, 0, 9, 0, 7]);
         });
@@ -1415,6 +1638,60 @@ mod tests {
         );
         peer.join().unwrap();
         assert_eq!(frames, 1);
+    }
+
+    #[test]
+    fn extended_desktop_uses_fixed_screen_records_and_reads_the_following_graphics() {
+        let (mut client, mut server) = loopback_client(4, 2);
+        let mut message = vec![0, 0, 0, 2, 0, 0, 0, 0, 0, 8, 0, 2];
+        message.extend_from_slice(&PSEUDO_EXTENDED_DESKTOP_SIZE.to_be_bytes());
+        message.extend_from_slice(&[2, 0, 0, 0]);
+        for (id, x, flags) in [(17u32, 0u16, 0u32), (90, 4, 4)] {
+            message.extend_from_slice(&id.to_be_bytes());
+            for component in [x, 0, 4, 2] {
+                message.extend_from_slice(&component.to_be_bytes());
+            }
+            message.extend_from_slice(&flags.to_be_bytes());
+        }
+        // Color the rightmost pixel of the expanded desktop.
+        message.extend_from_slice(&[0, 7, 0, 0, 0, 1, 0, 1]);
+        message.extend_from_slice(&ENCODING_RAW.to_be_bytes());
+        message.extend_from_slice(&[21, 22, 23, 0]);
+        send(&mut server, &message);
+        client
+            .read_server_message(
+                &mut |_, width, height| assert_eq!((width, height), (8, 2)),
+                &mut |_| {},
+            )
+            .unwrap();
+        assert_eq!(client.displays()[1].id, 90);
+        assert_eq!(client.displays()[1].x, 4);
+        assert_eq!(client.displays()[1].flags, 4);
+        assert_eq!(&client.copy_framebuffer_rgba()[28..32], &[23, 22, 21, 255]);
+    }
+
+    #[test]
+    fn full_viewport_grows_and_shrinks_with_desktop_size() {
+        let (mut client, mut server) = loopback_client(3, 2);
+        for (width, height) in [(6, 4), (2, 1)] {
+            let mut message = vec![0, 0, 0, 1, 0, 0, 0, 0, 0, width, 0, height];
+            message.extend_from_slice(&PSEUDO_DESKTOP_SIZE.to_be_bytes());
+            send(&mut server, &message);
+            client
+                .read_server_message(
+                    &mut |_, _, _| panic!("layout-only update has no pixels"),
+                    &mut |_| {},
+                )
+                .unwrap();
+            assert_eq!(
+                (client.width(), client.height()),
+                (u16::from(width), u16::from(height))
+            );
+            client.request_framebuffer_update(true).unwrap();
+            let mut request = [0; 10];
+            server.read_exact(&mut request).unwrap();
+            assert_eq!(request, [3, 0, 0, 0, 0, 0, 0, width, 0, height]);
+        }
     }
 
     #[test]

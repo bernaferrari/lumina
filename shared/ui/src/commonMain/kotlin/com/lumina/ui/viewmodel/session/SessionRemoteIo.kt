@@ -37,6 +37,7 @@ class SessionRemoteIo {
         path: String,
         permissions: SessionPermissions,
         remoteDirectory: String? = null,
+        stillAllowed: () -> Boolean = { true },
     ): Result<FileTransferHandle> {
         if (path.isBlank() || !permissions.allowsFileTransfer() || engine == null) {
             discardUnclaimedStagedTransfer(path)
@@ -50,7 +51,7 @@ class SessionRemoteIo {
         }
         val generation = engine.sessionGeneration
         return staging.send(engine, path) {
-            if (!engine.isConnected || engine.sessionGeneration != generation) {
+            if (!stillAllowed() || !engine.isConnected || engine.sessionGeneration != generation) {
                 return@send Result.failure(TransferRefusedException(TransferRefusal.CONNECTION_INTERRUPTED))
             }
             if (remoteDirectory != null) {
@@ -125,20 +126,22 @@ class SessionRemoteIo {
         localPath: String,
         remoteDir: String?,
         permissions: SessionPermissions,
-    ): Result<FileTransferHandle>? = sendFile(engine, localPath, permissions, remoteDir)
+        stillAllowed: () -> Boolean = { true },
+    ): Result<FileTransferHandle>? = sendFile(engine, localPath, permissions, remoteDir, stillAllowed)
 
-    suspend fun uploadFile(engine: ProtocolEngine?, path: String, permissions: SessionPermissions): Result<FileTransferHandle> =
-        sendFile(engine, path, permissions)
+    suspend fun uploadFile(engine: ProtocolEngine?, path: String, permissions: SessionPermissions, stillAllowed: () -> Boolean = { true }): Result<FileTransferHandle> =
+        sendFile(engine, path, permissions, stillAllowed = stillAllowed)
 
     fun fileNameOf(path: String): String = path.substringAfterLast('/').substringAfterLast('\\')
 
-    suspend fun sendClipboardToHost(engine: ProtocolEngine?, permissions: SessionPermissions): ClipboardSendOutcome {
+    suspend fun sendClipboardToHost(engine: ProtocolEngine?, permissions: SessionPermissions, stillAllowed: () -> Boolean): ClipboardSendOutcome {
         if (!permissions.allowsClipboard()) return ClipboardSendOutcome.Empty
         val content = try {
             readClipboardContentForTransfer()
         } catch (_: ClipboardImageTooLargeException) {
             return ClipboardSendOutcome.ImageTooLarge
         }
+        if (!stillAllowed()) return ClipboardSendOutcome.Interrupted
         return when (content) {
             is ClipboardContent.Text -> {
                 val text = content.value
@@ -155,7 +158,7 @@ class SessionRemoteIo {
                     onSuccess = { path ->
                         val fileName = fileNameOf(path)
                         val transfer =
-                            sendFile(engine, path, permissions)
+                            sendFile(engine, path, permissions, stillAllowed = stillAllowed)
                         ClipboardSendOutcome.ImageTransfer(fileName, transfer)
                     },
                     onFailure = { ClipboardSendOutcome.ImageStageFailed },
@@ -167,6 +170,7 @@ class SessionRemoteIo {
 
     sealed class ClipboardSendOutcome {
         data object Empty : ClipboardSendOutcome()
+        data object Interrupted : ClipboardSendOutcome()
 
         data class TextPaste(val result: Result<Unit>?) : ClipboardSendOutcome()
 

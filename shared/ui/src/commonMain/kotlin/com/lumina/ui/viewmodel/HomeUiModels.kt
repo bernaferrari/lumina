@@ -2,6 +2,7 @@ package com.lumina.ui.viewmodel
 
 import com.lumina.connectivity.ConnectionMode
 import com.lumina.connectivity.pairing.PairingPreview
+import com.lumina.domain.repository.UnreadableSavedProfile
 import com.lumina.domain.model.AuthenticatedReachability
 import com.lumina.domain.model.CodecPreference
 import com.lumina.domain.model.ConnectionStatus
@@ -115,6 +116,7 @@ data class HomeState(
     /** Saved VNC and RDP computers have been read, as for [hostsLoaded]. */
     val machinesLoaded: Boolean = false,
     val vncReadFailed: Boolean = false,
+    val unreadableSavedProfiles: List<UnreadableSavedProfile> = emptyList(),
     val rdpReadFailed: Boolean = false,
     val discoveryError: UiText? = null,
     val connectionStatus: ConnectionStatus = ConnectionStatus.DISCONNECTED,
@@ -139,6 +141,7 @@ data class HomeState(
     val vncMachines: List<VncMachine> = emptyList(),
     val rdpMachines: List<RdpMachine> = emptyList(),
     val configHydrated: Boolean = false,
+    val pairingRequestId: Long? = null,
     val pairingPreview: PairingPreview? = null,
     val pairingError: UiText? = null,
     val pairingBusy: Boolean = false,
@@ -290,35 +293,10 @@ internal fun homeComputers(state: HomeState): List<RemoteHost> {
         .filter(::luminaShadowsSunshineTwin)
         .mapNotNull { it.address?.lowercase() }
         .toSet()
-    return collapseSameComputer(
-        all.filterNot {
-            it.id.startsWith("sunshine://") &&
-                (it.address ?: it.id.removePrefix("sunshine://")).lowercase() in capableLuminaAddresses
-        },
-    )
-}
-
-/**
- * One row per computer. Re-pairing, a new address or a Sunshine route leaves older records
- * of the same computer behind (same name, same kind of computer). When one of them can be
- * reached now, the others are just stale and step aside; when none can, the most recently
- * used one stands for the computer. Two computers that are both reachable always both show.
- */
-internal fun collapseSameComputer(hosts: List<RemoteHost>): List<RemoteHost> {
-    fun available(host: RemoteHost) = host.online ||
-        host.presence.discoverySighting == DiscoverySighting.MDNS ||
-        host.presence.authenticatedReachability == AuthenticatedReachability.REACHABLE
-    val keep = hosts
-        .groupBy { it.displayName.trim().lowercase() to it.platform }
-        .values
-        .flatMap { group ->
-            if (group.size == 1) return@flatMap group
-            val reachable = group.filter(::available)
-            reachable.ifEmpty { listOf(group.maxBy { it.lastSeen.orEmpty() }) }
-        }
-        .map { it.id }
-        .toSet()
-    return hosts.filter { it.id in keep }
+    return all.filterNot {
+        it.id.startsWith("sunshine://") &&
+            (it.address ?: it.id.removePrefix("sunshine://")).lowercase() in capableLuminaAddresses
+    }
 }
 
 /**

@@ -2,7 +2,7 @@
 // state and authorization must always reach the network unchanged.
 // The production image embeds the complete graph's content hashes.
 const ASSET_HASHES = null;
-const CACHE = ASSET_HASHES ? "lumina-web-" + ASSET_HASHES.version : "lumina-web-dev-v10";
+const CACHE = ASSET_HASHES ? "lumina-web-" + ASSET_HASHES.version : "lumina-web-dev-v12";
 const STORAGE_DEADLINE_MS = 2000;
 const PUBLIC_STATIC = new Set([
   '/',
@@ -38,6 +38,7 @@ const PUBLIC_STATIC = new Set([
   '/src/errors.js',
   '/src/gateway-e2ee.js',
   '/src/host.js',
+  '/src/host-panel.js',
   '/src/held-input.js',
   '/src/text-draft.js',
   '/src/remote-clipboard.js',
@@ -50,6 +51,7 @@ const PUBLIC_STATIC = new Set([
   '/src/qr.js',
   '/src/reconnect.js',
   '/src/relay.js',
+  '/src/relay-totp-prompt.js',
   '/src/session-audio.js',
   '/src/session-collab.js',
   '/src/session-control.js',
@@ -153,12 +155,12 @@ async function networkFirst(event, key) {
   return response;
 }
 
-async function cacheFirst(event, key) {
+async function cacheFirst(event, key, request = event.request) {
   const cached = await readPublic(key);
   if (cached) return cached;
   let response;
   try {
-    response = await fetch(event.request, { cache: "no-cache" });
+    response = await fetch(request, { cache: "no-cache" });
     if (ASSET_HASHES) await verifyReleaseAsset(new URL(key).pathname, response);
   } catch {
     return offlineUnavailable();
@@ -201,6 +203,15 @@ self.addEventListener("fetch", event => {
   if (event.request.method !== "GET") return;
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
+
+  if (ASSET_HASHES && event.request.mode === "navigate" &&
+      ["/", "/index.html"].includes(url.pathname) && !event.request.headers.has("Authorization")) {
+    // Query parameters stay in the address bar for the app to consume. Load
+    // the shell from the same verified release graph as its scripts and CSS.
+    const shell = new URL("/", url.origin).href;
+    event.respondWith(cacheFirst(event, shell, shell));
+    return;
+  }
 
   const key = event.request.headers.has("Authorization") || url.pathname.startsWith("/v1/")
     ? null : publicCacheKey(url);

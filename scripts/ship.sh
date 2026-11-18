@@ -1,44 +1,26 @@
 #!/usr/bin/env bash
 #
-# Lumina quality gate (build + test). The gate NEVER mutates git history.
-#
-# Usage:
-#   scripts/ship.sh                  # build + test only; refuses nothing, commits nothing.
-#   scripts/ship.sh --publish        # after a green gate, commit tracked changes (if any) + push to origin.
-#   scripts/ship.sh --publish -m "msg"
-#
-# --publish stages tracked modifications and deletions only (git add -u).
-# Untracked files are never committed; add them yourself before publishing.
-#
+# Lumina local build and verification gate.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-PUBLISH=0
-COMMIT_MESSAGE="Lumina: quality gate publish"
-while [[ $# -gt 0 ]]; do
-  case "$1" in
-    --publish) PUBLISH=1 ;;
-    -m|--message) COMMIT_MESSAGE="${2:?--message requires a value}"; shift ;;
-    -h|--help)
-      sed -n '2,12p' "$0"
-      exit 0
-      ;;
-    *) echo "Unknown option: $1" >&2; exit 2 ;;
-  esac
-  shift
-done
+case "${1:-}" in
+  -h|--help)
+    echo "Usage: scripts/ship.sh  # Build and test the local checkout."
+    exit 0
+    ;;
+  --publish)
+    echo "This command only builds and tests. Push a reviewed commit explicitly." >&2
+    exit 2
+    ;;
+  "") ;;
+  *) echo "Unknown option: $1" >&2; exit 2 ;;
+esac
 
-# --- Dirty-tree advisory (the gate tests the working tree as-is and never auto-commits) ---
-if ! git diff --quiet || ! git diff --cached --quiet; then
-  echo "Warning: working tree has staged/unstaged changes." >&2
-  echo "         The gate builds/tests the current tree and will NOT commit or push." >&2
-  echo "         Re-run with --publish after a green gate to commit tracked changes + push." >&2
-fi
-if [[ -n "$(git ls-files --others --exclude-standard)" ]]; then
-  echo "Warning: untracked files present — built as part of the working tree, never auto-committed" >&2
-  echo "         (not even with --publish). git add them explicitly if they belong in the commit." >&2
+if [[ -n "$(git status --porcelain)" ]]; then
+  echo "The quality gate is checking a checkout with local changes." >&2
 fi
 
 echo "==> Source and hermetic script checks (includes check-docs.sh)"
@@ -91,34 +73,3 @@ echo "==> Kotlin desktop tests + compile"
 ./scripts/check-android-apk.sh
 
 echo "==> Quality gate passed."
-
-if [[ "$PUBLISH" -eq 0 ]]; then
-  echo "Gate green. To commit + push, re-run: scripts/ship.sh --publish"
-  exit 0
-fi
-
-# --- Opt-in publish (only reached with --publish, after a fully green gate) ---
-if ! git remote get-url origin >/dev/null 2>&1; then
-  echo "" >&2
-  echo "No git remote 'origin'. Add one, then re-run:" >&2
-  echo "  git remote add origin <url>" >&2
-  echo "  scripts/ship.sh --publish" >&2
-  exit 1
-fi
-
-echo "==> Publish (tracked changes only)"
-git add -u
-if ! git diff --cached --quiet; then
-  git commit -m "$COMMIT_MESSAGE"
-fi
-if [[ -n "$(git ls-files --others --exclude-standard)" ]]; then
-  echo "Note: untracked files were left out of the commit:" >&2
-  git ls-files --others --exclude-standard >&2
-fi
-
-git pull --rebase
-bd dolt push 2>/dev/null || true
-git push
-git status
-
-echo "Done."

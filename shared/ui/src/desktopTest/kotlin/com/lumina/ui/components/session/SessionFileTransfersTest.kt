@@ -31,9 +31,10 @@ import com.lumina.ui.res.msg_couldn_t_save_try_saving_again
 import com.lumina.ui.res.msg_finishing
 import com.lumina.ui.res.msg_finishing_download
 import com.lumina.ui.res.msg_stopping
+import com.lumina.ui.res.session_choose_another_file
+import com.lumina.ui.res.session_open_remote_files
 import com.lumina.ui.res.session_preparing
 import com.lumina.ui.res.session_save_file
-import com.lumina.ui.res.session_try_again
 import com.lumina.ui.res.ui_dismiss_transfer_dd5203
 import com.lumina.ui.res.ui_file_transfers_d65ed3
 import com.lumina.ui.res.ui_open_received_folder_f23ca5
@@ -303,14 +304,15 @@ class SessionFileTransfersTest {
     fun unsupportedCancellationHasNoButtonOrCancelInvocation() = fixture(active(canCancel = false)) {
         assertTrue(buttons("Cancel").isEmpty())
         assertTrue(dismissButtons().isEmpty())
-        assertTrue(buttons("Try again").isEmpty())
+        assertTrue(buttons(l10n(Res.string.session_choose_another_file)).isEmpty())
+        assertTrue(buttons(l10n(Res.string.session_open_remote_files)).isEmpty())
         assertTrue(cancellations.isEmpty())
         assertTrue(texts().any { it.startsWith("Sending notes.txt") })
     }
 
     @Test
     fun failedUploadRetryOpensPickerWithoutDismissingOrClaimingCompletion() = fixture(failed(TransferDirection.UPLOAD)) {
-        tap(button(l10n(Res.string.session_try_again)))
+        tap(button(l10n(Res.string.session_choose_another_file)))
         assertEquals(1, uploadRetries)
         assertEquals(0, downloadRetries)
         assertEquals(FileTransferState.Failed, state.transfers.fileTransfers.single().state)
@@ -323,7 +325,7 @@ class SessionFileTransfersTest {
     fun interruptedDownloadRetryOpensRemoteFinder() = fixture(
         failed(TransferDirection.DOWNLOAD).copy(state = FileTransferState.Interrupted, error = FileTransferFailure.Disconnected),
     ) {
-        tap(button(l10n(Res.string.session_try_again)))
+        tap(button(l10n(Res.string.session_open_remote_files)))
         assertEquals(0, uploadRetries)
         assertEquals(1, downloadRetries)
         assertEquals(FileTransferState.Interrupted, state.transfers.fileTransfers.single().state)
@@ -338,7 +340,8 @@ class SessionFileTransfersTest {
             ),
         )
         draw()
-        assertTrue(buttons("Try again").isEmpty())
+        assertTrue(buttons(l10n(Res.string.session_choose_another_file)).isEmpty())
+        assertTrue(buttons(l10n(Res.string.session_open_remote_files)).isEmpty())
         tap(dismissButtons().single())
         assertEquals(listOf("transfer-1"), dismissals)
         assertTrue(state.transfers.fileTransfers.isEmpty())
@@ -404,7 +407,7 @@ class SessionFileTransfersTest {
             fontScale = 1.5f,
         ) {
             assertTrue(texts().any { filename in it }, "Ellipsis must retain the complete accessible status")
-            val retry = button(l10n(Res.string.session_try_again))
+            val retry = button(l10n(Res.string.session_choose_another_file))
             val dismiss = dismissButtons().single()
             for (action in listOf(retry, dismiss)) {
                 val bounds = action.boundsInRoot

@@ -22,6 +22,7 @@ class HostSessionManager(private val bridge: RustEngineBridge) {
         codec: VideoCodec,
         streamConfig: HostStreamRuntimeConfig,
         advertise: HostAdvertiseInfo? = null,
+        audioSharing: HostAudioSharing = HostAudioSharing.Off,
     ) {
         // A second start while a session is live would double-bind the native
         // host and clobber the recorded state; it is a no-op instead.
@@ -53,6 +54,7 @@ class HostSessionManager(private val bridge: RustEngineBridge) {
         _state.value =
             HostSessionState(
                 running = true,
+                audioSharing = audioSharing,
                 bindAddress = bindAddr,
                 certPath = certPath,
                 viewerConnected = bridge.hostIsViewerConnected(),
@@ -83,8 +85,12 @@ class HostSessionManager(private val bridge: RustEngineBridge) {
         }
     }
 
+    fun updateAudioSharing(audioSharing: HostAudioSharing) {
+        _state.update { if (it.running) it.copy(audioSharing = audioSharing) else it }
+    }
+
     fun sendHostAudio(samples: ByteArray) {
-        if (!_state.value.running || samples.isEmpty()) return
+        if (_state.value.audioSharing != HostAudioSharing.Active || samples.isEmpty()) return
         if (!bridge.hostIsViewerConnected()) return
         bridge.hostSendAudio(samples)
     }
@@ -99,6 +105,8 @@ class HostSessionManager(private val bridge: RustEngineBridge) {
     fun takeKeyframeRequest(): Boolean = bridge.hostTakeKeyframeRequest()
 }
 
+enum class HostAudioSharing { Off, Starting, Active, Unavailable }
+
 data class HostSessionState(
     val running: Boolean = false,
     val bindAddress: String = "",
@@ -106,4 +114,5 @@ data class HostSessionState(
     val viewerConnected: Boolean = false,
     val framesSent: Long = 0,
     val startedAtEpochMs: Long = 0L,
+    val audioSharing: HostAudioSharing = HostAudioSharing.Off,
 )

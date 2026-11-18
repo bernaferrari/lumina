@@ -9,6 +9,7 @@ import com.lumina.domain.platform.luminaDbDispatcher
 import com.lumina.domain.security.CredentialVault
 import com.lumina.domain.security.ImportedSshKeys
 import com.lumina.domain.security.SecretCipher
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
@@ -33,8 +34,17 @@ class SqlDelightSessionRepository(private val database: LuminaDatabase) :
 
     override fun observeMetrics(): Flow<StreamMetrics> = metrics
 
-    override suspend fun getProfiles(): List<ConnectionProfile> = withContext(luminaDbDispatcher) {
-        database.connectionProfilesQueries.selectAllProfiles().executeAsList().mapNotNull(::decodeProfileRow)
+    override suspend fun getProfiles(): List<ConnectionProfile> = readSavedProfiles().profiles
+
+    override suspend fun readSavedProfiles(): SavedProfileRead = withContext(luminaDbDispatcher) {
+        val profiles = mutableListOf<ConnectionProfile>()
+        val unreadable = mutableListOf<UnreadableSavedProfile>()
+        database.connectionProfilesQueries.selectAllProfiles().executeAsList().forEach { row ->
+            decodeProfileRow(row) { reason ->
+                unreadable += UnreadableSavedProfile(row.id, row.name, reason)
+            }?.let(profiles::add)
+        }
+        SavedProfileRead(profiles, unreadable)
     }
 
     override suspend fun saveProfile(profile: ConnectionProfile) {
@@ -201,18 +211,32 @@ class SqlDelightSessionRepository(private val database: LuminaDatabase) :
         )
     }
 
-    private fun decodeProfileRow(row: com.lumina.domain.db.Connection_profile?): ConnectionProfile? = row?.let {
-        runCatching {
-            val stored = json.decodeFromString<ConnectionProfile>(it.profile_json)
-            stored.copy(relayRoutingPassword = stored.relayRoutingPassword?.let(SecretCipher::decrypt))
+    private fun decodeProfileRow(
+        row: com.lumina.domain.db.Connection_profile?,
+        report: (SavedProfileFailure) -> Unit = {},
+    ): ConnectionProfile? {
+        if (row == null) return null
+        val stored = try {
+            json.decodeFromString<ConnectionProfile>(row.profile_json)
+        } catch (_: IllegalArgumentException) {
+            report(SavedProfileFailure.InvalidRecord)
+            return null
         }
-            .onFailure { error ->
-                println(
-                    "WARN [SqlDelightSessionRepository] Unreadable profile_json for profile " +
-                        "'${it.id}'; skipping row. ${error::class.simpleName}: ${error.message}",
-                )
-            }.getOrNull()
+        val sealed = stored.relayRoutingPassword ?: return stored
+        val credential = try {
+            SecretCipher.decrypt(sealed)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+        if (credential == null) {
+            report(SavedProfileFailure.CredentialUnavailable)
+            return null
+        }
+        return stored.copy(relayRoutingPassword = credential)
     }
+
 }
 
 

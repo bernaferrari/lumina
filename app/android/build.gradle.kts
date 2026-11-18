@@ -194,7 +194,11 @@ val verifyNativeIdentity = tasks.register<VerifyAndroidNativeIdentity>("verifyNa
     group = "verification"
     description = "Checks that the bundled liblumina_ffi.so was built from this source revision"
     val gitRevision = providers.exec {
-        commandLine("git", "-C", rootProject.projectDir.absolutePath, "rev-parse", "HEAD")
+        commandLine(
+                if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) "python" else "python3",
+                rootProject.file("scripts/native-source-identity.py").absolutePath,
+                rootProject.projectDir.absolutePath,
+            )
     }.standardOutput.asText.map { it.trim() }
     sourceRevision.set(providers.environmentVariable("LUMINA_SOURCE_REVISION").orElse(gitRevision))
     buildId.set(

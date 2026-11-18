@@ -10,7 +10,6 @@ import com.lumina.engine.platform.PlatformRust
 import com.lumina.engine.platform.RdpConnectOptions
 import com.lumina.engine.platform.RustSftpListing
 import com.lumina.engine.platform.resolveIncomingDirectory
-import com.lumina.engine.platform.toRemoteDisplay
 import com.lumina.engine.protocol.AudioFrame
 import com.lumina.engine.protocol.ClipboardPayload
 import com.lumina.engine.protocol.ConnectionEvent
@@ -34,6 +33,7 @@ import com.lumina.engine.protocol.unsupportedProtocolOperation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import com.lumina.engine.protocol.ConnectionGenerationGuard
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -69,6 +69,8 @@ class RdpProtocolEngine(
     private val scope: CoroutineScope,
 ) : ProtocolEngine {
     override val transport: TransportType = TransportType.RDP
+    private val connectionGeneration = ConnectionGenerationGuard()
+    override val sessionGeneration: Long get() = connectionGeneration.current()
 
     @Volatile
     override var isConnected: Boolean = false
@@ -107,8 +109,6 @@ class RdpProtocolEngine(
     private val _clipboard = MutableSharedFlow<ClipboardPayload>(extraBufferCapacity = 4)
     private val _metrics = MutableStateFlow(StreamMetrics())
     private val _displays = MutableStateFlow<List<RemoteDisplay>>(emptyList())
-    private val _remoteAudio = MutableSharedFlow<AudioFrame>(extraBufferCapacity = 8)
-    private var audioEnabled = false
 
     @Volatile
     private var sshTunnel: SshTunnelConfig? = null
@@ -155,6 +155,7 @@ class RdpProtocolEngine(
             // Count a retry only when it is admitted to native contact, after all visibility waits.
             reconnectAttempts++
         }
+        connectionGeneration.begin()
         nativeSessionBackend?.let { backend ->
             backend.open(session)
             nativeSessionOpen = true
@@ -211,6 +212,7 @@ class RdpProtocolEngine(
     }
 
     override suspend fun disconnect(): Result<Unit> = runSuspendCatching {
+        connectionGeneration.retire()
         fileTransfers.interruptActive()
         val hadSession = lastSession != null || sessionJob != null || nativeSessionOpen || isConnected
         recoveryGeneration++
@@ -246,6 +248,7 @@ class RdpProtocolEngine(
      * native failures are logged and never abort the remaining teardown steps.
      */
     private suspend fun teardownNativeSession() = withContext(NonCancellable + Dispatchers.IO) {
+        connectionGeneration.retire()
         nativeSessionBackend?.let { backend ->
             runCatching { backend.close() }
                 .onFailure { println("WARN [RdpProtocolEngine] native close failed: ${it.message}") }
@@ -280,13 +283,8 @@ class RdpProtocolEngine(
         }
     }
 
-    override suspend fun selectDisplay(index: Int): Result<Unit> = runSuspendCatching {
-        requireConnected("Display selection")
-        withOwnedNativeCall {
-            PlatformRust.rdpSelectDisplay(index)
-            refreshDisplays()
-        }
-    }
+    override suspend fun selectDisplay(index: Int): Result<Unit> =
+        unsupportedProtocolOperation("RDP monitor selection is unavailable")
 
     override suspend fun sendInputEvent(event: InputEvent): Result<Unit> = runSuspendCatching {
         requireConnected("Input")
@@ -364,7 +362,7 @@ class RdpProtocolEngine(
 
     override suspend fun sendClipboard(data: ClipboardPayload): Result<Unit> = runSuspendCatching {
         requireConnected("Clipboard")
-        val text = data.text?.trim().orEmpty()
+        val text = data.text.orEmpty()
         val imageBytes = data.imageBytes
         if (text.isEmpty() && (imageBytes == null || imageBytes.isEmpty())) {
             throw FailedProtocolOperation("Clipboard payload is empty")
@@ -446,24 +444,18 @@ class RdpProtocolEngine(
 
     override suspend fun downloadRemoteFile(remotePath: String): Result<FileTransferHandle> = runSuspendCatching {
         requireConnected("Remote file download")
+        val generation = nativeToken
+            ?: throw UnavailableProtocolOperation("The RDP session ended.")
         val fileName = remotePath.substringAfterLast('/').substringAfterLast('\\')
-        val localPath = "${resolveIncomingDirectory()}/$fileName"
-        fileTransfers.blockingTransfer(fileName, TransferDirection.DOWNLOAD) {
-            when {
-                remotePath.startsWith(WINDOWS_ROOT) -> {
-                    val owner = ensureSftpOpen()
-                    val windowsPath = remotePath.removePrefix(WINDOWS_ROOT).removePrefix("/")
-                    withContext(Dispatchers.IO) { PlatformRust.rdpSftpDownloadOwned(owner, windowsPath, localPath) }
-                }
-                remotePath == SHARE_ROOT || remotePath.startsWith("$SHARE_ROOT/") -> {
-                    val sharePath = remotePath.removePrefix(SHARE_ROOT).trimStart('/')
-                    PlatformRust.rdpShareDownload(sharePath, localPath)
-                }
-                else -> {
-                    throw UnsupportedProtocolOperation(
-                        "RDP download path must be a listed share: or windows: path",
-                    )
-                }
+        val windows = remotePath == WINDOWS_ROOT || remotePath.startsWith("$WINDOWS_ROOT/")
+        val share = remotePath == SHARE_ROOT || remotePath.startsWith("$SHARE_ROOT/")
+        if (!windows && !share) {
+            throw UnsupportedProtocolOperation("RDP download path must be a listed share: or windows: path")
+        }
+        fileTransfers.blockingDownload(fileName) {
+            withContext(Dispatchers.IO) {
+                if (windows) ensureSftpOpen(generation)
+                PlatformRust.rdpReceiveFile(generation, remotePath, fileName, "${resolveIncomingDirectory()}/$fileName")
             }
         }.getOrThrow()
     }
@@ -516,13 +508,7 @@ class RdpProtocolEngine(
     override suspend fun sendAudioFrame(frame: AudioFrame): Result<Unit> = unsupportedProtocolOperation("Audio is not available over RDP")
 
     private fun refreshDisplays(updateMetrics: Boolean = true) {
-        val displays = PlatformRust.rdpListDisplays()
-        if (displays.isNotEmpty()) {
-            _displays.value = displays.map { it.toRemoteDisplay() }
-            val primary = displays.firstOrNull { it.primary } ?: displays.first()
-            if (updateMetrics) _metrics.value = _metrics.value.copy(resolution = Resolution(primary.width, primary.height))
-            return
-        }
+        // IronRDP renders one composite desktop and cannot select an individual monitor.
         val width = PlatformRust.rdpWidth()
         val height = PlatformRust.rdpHeight()
         val name = PlatformRust.rdpDesktopName()
@@ -539,9 +525,8 @@ class RdpProtocolEngine(
         if (updateMetrics) _metrics.value = _metrics.value.copy(resolution = Resolution(width, height))
     }
 
-    private suspend fun ensureSftpOpen(): ULong {
-        val generation = nativeToken
-            ?: throw UnavailableProtocolOperation("The RDP session was replaced")
+    private suspend fun ensureSftpOpen(generation: ULong? = nativeToken): ULong {
+        if (generation == null) throw UnavailableProtocolOperation("The RDP session was replaced")
         val tunnel = nativeOwner.withLock {
             if (nativeToken != generation) throw UnavailableProtocolOperation("The RDP session was replaced")
             sshTunnel ?: throw UnsupportedProtocolOperation("Windows RDP directories require an OpenSSH tunnel")
@@ -621,7 +606,7 @@ class RdpProtocolEngine(
         val frame = PlatformRust.rdpPoll()
         PlatformRust.rdpRequestRemoteClipboard()
         PlatformRust.rdpPollClipboardText()?.let { text ->
-            if (text.isNotBlank()) {
+            if (text.isNotEmpty()) {
                 _clipboard.tryEmit(ClipboardPayload(text = text))
             }
         }
@@ -630,21 +615,6 @@ class RdpProtocolEngine(
                 _clipboard.tryEmit(
                     ClipboardPayload(imageBytes = png, imageMimeType = "image/png"),
                 )
-            }
-        }
-        if (audioEnabled) {
-            val timestampUs = Clock.System.now().toEpochMilliseconds() * 1_000
-            PlatformRust.rdpPollAudioPcm().forEach { pcm ->
-                if (pcm.isNotEmpty()) {
-                    _remoteAudio.tryEmit(
-                        AudioFrame(
-                            samples = pcm,
-                            sampleRate = 44_100,
-                            channels = 2,
-                            timestampUs = timestampUs,
-                        ),
-                    )
-                }
             }
         }
         return frame

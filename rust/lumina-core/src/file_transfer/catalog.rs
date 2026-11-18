@@ -61,6 +61,11 @@ pub struct ReceivedFileCatalog {
     sync_probe: SyncProbe,
 }
 impl ReceivedFileCatalog {
+    pub fn incoming_path(&self) -> io::Result<&Path> {
+        self.incoming.validate()?;
+        Ok(&self.incoming.path)
+    }
+
     /// Create only the fixed platform-selected catalog leaf beneath a held trusted app
     /// parent. An existing child is validated, never chmod'ed, adopted or replaced.
     /// Incoming/caller roots remain the platform's trusted paths, not peer metadata.

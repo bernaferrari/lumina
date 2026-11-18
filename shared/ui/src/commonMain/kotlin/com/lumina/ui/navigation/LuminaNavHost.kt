@@ -229,7 +229,10 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
         }
     }
 
-    LuminaBackHandler(enabled = backStack.size > 1, onBack = navigateBack)
+    LuminaBackHandler(
+        enabled = !com.lumina.ui.security.LocalAppPrivacyLocked.current && backStack.size > 1,
+        onBack = navigateBack,
+    )
 
     DisposableEffect(homeViewModel) {
         onDispose(homeViewModel::close)

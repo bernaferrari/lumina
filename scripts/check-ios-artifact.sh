@@ -44,7 +44,7 @@ from pathlib import Path
 root_arg, source_arg, xcframework_arg = sys.argv[1:]
 root = Path(root_arg)
 properties = dict(line.split("=", 1) for line in (root / "gradle.properties").read_text().splitlines() if "=" in line and not line.startswith("#"))
-revision = os.environ.get("LUMINA_SOURCE_REVISION") or subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True).strip()
+revision = os.environ.get("LUMINA_SOURCE_REVISION") or subprocess.check_output([sys.executable, str(root / "scripts/native-source-identity.py"), str(root)], text=True).strip()
 build_id = os.environ.get("LUMINA_BUILD_ID") or properties["lumina.version"].removesuffix("-SNAPSHOT")
 abi = os.environ.get("LUMINA_ABI_ID") or properties["lumina.nativeAbi"]
 expected_stamp = f"lumina-native-identity/v1|{revision}|{build_id}|{abi}\0".encode()

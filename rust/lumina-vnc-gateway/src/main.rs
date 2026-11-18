@@ -40,9 +40,10 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Mutex, Semaphore};
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
-use tokio_tungstenite::{WebSocketStream, accept_hdr_async};
+use tokio_tungstenite::{WebSocketStream, accept_hdr_async_with_config};
 use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
 
@@ -72,6 +73,10 @@ struct Args {
 /// How long a client may take to send each of its authenticate / connect
 /// messages before the gateway gives up on it.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+const SETUP_MESSAGE_BYTES: usize = 8 * 1024;
+// The browser sends RFB client commands. Framebuffer updates take the opposite
+// path and can span arbitrarily many outbound chunks.
+const RFB_CHUNK_BYTES: usize = 64 * 1024;
 /// TCP connect budget for the VNC destination.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// How long the destination has to send its RFB `ProtocolVersion` banner.
@@ -101,6 +106,12 @@ async fn main() -> anyhow::Result<()> {
         );
     }
     let access_token = args.access_token.clone().filter(|token| !token.is_empty());
+    if let Some(token) = &access_token
+        && serde_json::to_vec(&serde_json::json!({"type": "authenticate", "token": token}))?.len()
+            > SETUP_MESSAGE_BYTES
+    {
+        anyhow::bail!("gateway access token is too large for the authentication message");
+    }
     let allowed_origins = args.allowed_origin.clone();
     let bind = args.bind;
     let allow_private = private_targets_allowed();
@@ -157,9 +168,20 @@ async fn handle_client(
     // applies when configured.
     let ws = tokio::time::timeout(
         REQUEST_TIMEOUT,
-        accept_hdr_async(stream, move |request: &Request, response: Response| {
-            validate_origin(request, response, &allowed_origins, bind)
-        }),
+        accept_hdr_async_with_config(
+            stream,
+            move |request: &Request, response: Response| {
+                validate_origin(request, response, &allowed_origins, bind)
+            },
+            Some(
+                WebSocketConfig::default()
+                    .read_buffer_size(8 * 1024)
+                    .write_buffer_size(0)
+                    .max_write_buffer_size(2 * RFB_CHUNK_BYTES)
+                    .max_message_size(Some(RFB_CHUNK_BYTES))
+                    .max_frame_size(Some(RFB_CHUNK_BYTES)),
+            ),
+        ),
     )
     .await??;
     serve(ws, peer, access_token.as_deref(), allow_private).await
@@ -241,11 +263,19 @@ async fn next_request_message<St>(source: &mut St) -> anyhow::Result<Message>
 where
     St: Stream<Item = Result<Message, WsError>> + Unpin,
 {
-    tokio::time::timeout(REQUEST_TIMEOUT, source.next())
+    let message = tokio::time::timeout(REQUEST_TIMEOUT, source.next())
         .await
         .map_err(|_| refusal(CloseCode::Policy, BAD_REQUEST, "timed out"))?
         .ok_or_else(|| anyhow::anyhow!("client closed before connect"))?
-        .map_err(anyhow::Error::from)
+        .map_err(anyhow::Error::from)?;
+    if message.len() > SETUP_MESSAGE_BYTES {
+        return Err(refusal(
+            CloseCode::Size,
+            BAD_REQUEST,
+            "setup message is too large",
+        ));
+    }
+    Ok(message)
 }
 
 fn parse_connect_request(message: &Message) -> Option<VncConnectRequest> {
@@ -379,7 +409,7 @@ where
     };
 
     let vnc_to_browser = async {
-        let mut buffer = vec![0u8; 64 * 1024];
+        let mut buffer = vec![0u8; RFB_CHUNK_BYTES];
         loop {
             let read = vnc_read.read(&mut buffer).await?;
             if read == 0 {

@@ -98,13 +98,18 @@ impl Framebuffer {
     pub fn copy_rect(&mut self, src_x: u16, src_y: u16, dst_x: u16, dst_y: u16, w: u16, h: u16) {
         let bpp = self.bpp();
         let stride = self.stride();
-        for row in (0..h as usize).rev() {
+        let height = usize::from(h);
+        for step in 0..height {
+            let row = if dst_y > src_y {
+                height - 1 - step
+            } else {
+                step
+            };
             let src = (src_y as usize + row) * stride + src_x as usize * bpp;
             let dst = (dst_y as usize + row) * stride + dst_x as usize * bpp;
             let len = w as usize * bpp;
             if src + len <= self.data.len() && dst + len <= self.data.len() && src != dst {
-                let row_buf = self.data[src..src + len].to_vec();
-                self.data[dst..dst + len].copy_from_slice(&row_buf);
+                self.data.copy_within(src..src + len, dst);
             }
         }
     }
@@ -1006,6 +1011,25 @@ mod tests {
             out.push(0x80 | ((length >> 7) & 0x7f) as u8);
             out.push((length >> 14) as u8);
         }
+    }
+
+    #[test]
+    fn copy_rect_preserves_overlapping_rows_in_both_directions() {
+        let mut framebuffer = Framebuffer::new(1, 4, PixelFormat::RGBA_32).unwrap();
+        let original = [1u8, 2, 3, 4].map(|value| [value; 4]);
+        framebuffer.data.copy_from_slice(original.as_flattened());
+        framebuffer.copy_rect(0, 1, 0, 0, 1, 3);
+        assert_eq!(
+            framebuffer.data,
+            [2u8, 3, 4, 4].map(|value| [value; 4]).as_flattened()
+        );
+
+        framebuffer.data.copy_from_slice(original.as_flattened());
+        framebuffer.copy_rect(0, 0, 0, 1, 1, 3);
+        assert_eq!(
+            framebuffer.data,
+            [1u8, 1, 2, 3].map(|value| [value; 4]).as_flattened()
+        );
     }
 
     #[test]

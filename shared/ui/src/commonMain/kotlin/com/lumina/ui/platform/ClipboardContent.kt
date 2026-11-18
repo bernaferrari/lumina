@@ -21,10 +21,11 @@ sealed interface ClipboardContent {
     }
 }
 
-/** Reads text or an image from the system clipboard, if available. */
-expect fun readClipboardContent(): ClipboardContent?
+internal const val MAX_CLIPBOARD_IMAGE_BYTES = 8 * 1024 * 1024
+internal const val MAX_CLIPBOARD_IMAGE_PIXELS = 8_388_608L
 
 internal class ClipboardImageTooLargeException : Exception()
+/** Reads text or a bounded image using the platform clipboard. */
 internal expect suspend fun readClipboardContentForTransfer(): ClipboardContent?
 
 /** Snapshot content rather than treating a 32-bit hash as an image identity. */

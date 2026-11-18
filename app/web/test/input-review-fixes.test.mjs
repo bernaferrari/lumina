@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
+import { createHostPanel } from "../src/host-panel.js";
 import { createTextDraft } from "../src/text-draft.js";
 import { createRemoteClipboard } from "../src/remote-clipboard.js";
 import { createTouchInput } from "../src/touch-input.js";
@@ -144,16 +145,21 @@ test("zoomed viewport drawing and input use the same transform and Fit restores 
 
 test("failed screen-share startup returns an actionable error on the visible connection form", async () => {
   const statuses = [];
-  const ctx = vm.createContext({ webHost: null, WebHost: class { async registerDevice() { throw new Error("Relay unavailable"); } stop() {} },
-    relayBaseUrl: () => "https://example.invalid", navigator: { mediaDevices: { getDisplayMedia() {} } },
-    console: { warn() {} }, els: { hostCard: { hidden: false }, connectCard: { hidden: true }, btnScreenShare: {} },
+  const previousMedia = navigator.mediaDevices;
+  navigator.mediaDevices = { getDisplayMedia() {} };
+  const els = { hostCard: { hidden: false }, connectCard: { hidden: true }, btnScreenShare: {} };
+  const panel = createHostPanel({
+    els,
+    createHost: () => ({ async registerDevice() { throw new Error("Relay unavailable"); }, stop() {} }),
+    relayBaseUrl: () => "https://example.invalid",
     setStatus: (text, tone) => statuses.push([text, tone]),
   });
-  for (const name of ["startScreenShare", "stopScreenShare"]) {
-    vm.runInContext(source.match(new RegExp(`^(?:async )?function ${name}\\([^)]*\\) \\{[\\s\\S]*?^\\}`, "m"))[0], ctx);
+  try {
+    await panel.startScreenShare();
+  } finally {
+    navigator.mediaDevices = previousMedia;
   }
-  await ctx.startScreenShare();
-  assert.equal(ctx.els.connectCard.hidden, false);
+  assert.equal(els.connectCard.hidden, false);
   assert.match(statuses.at(-1)[0], /Relay unavailable/);
   assert.equal(statuses.at(-1)[1], "error");
 });

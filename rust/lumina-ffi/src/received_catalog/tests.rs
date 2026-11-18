@@ -89,6 +89,57 @@ fn read(reader: &ReceivedFile) -> Vec<u8> {
     result
 }
 #[test]
+fn native_downloads_with_duplicate_names_reopen_and_retired_pulls_leave_no_file() {
+    let disk = Disk::new();
+    let owner = disk.open();
+    let request = || {
+        let (reservation, incoming) = owner.reserve_local_download().unwrap();
+        crate::received_download::LocalDownload::new("duplicate.txt".into(), reservation, incoming)
+    };
+    for mut bytes in [b"first".as_slice(), b"second".as_slice()] {
+        let len = bytes.len();
+        let mut complete = request().read(&mut bytes, len as u64, || true).unwrap();
+        let record =
+            crate::received_download::await_publication(complete.admit().unwrap()).unwrap();
+        assert_eq!(record.bytes, len as u64);
+        assert!(record.completion_token.is_some());
+    }
+    let count = || fs::read_dir(&disk.incoming).unwrap().count();
+    assert_eq!(count(), 2);
+    assert!(
+        request()
+            .read(&mut b"short".as_slice(), 20, || true)
+            .is_err()
+    );
+    assert!(
+        request()
+            .read(&mut b"cancelled".as_slice(), 9, || false)
+            .is_err()
+    );
+    let abandoned = request()
+        .read(&mut b"abandoned".as_slice(), 9, || true)
+        .unwrap();
+    assert_eq!(count(), 3);
+    drop(abandoned);
+    assert_eq!(count(), 2);
+
+    owner.shutdown().unwrap();
+    drop(owner);
+    let reopened = disk.open();
+    let mut saved = reopened
+        .files()
+        .unwrap()
+        .into_iter()
+        .map(|entry| {
+            assert_eq!(entry.name, "duplicate.txt");
+            read(&reopened.open_file(entry.completion_token).unwrap())
+        })
+        .collect::<Vec<_>>();
+    saved.sort();
+    assert_eq!(saved, [b"first".to_vec(), b"second".to_vec()]);
+}
+
+#[test]
 fn genuine_eof_close_then_new_native_owner_restores_offline_with_fresh_token() {
     let disk = Disk::new();
     let bytes = "actual EOF, offline ä🐧".as_bytes();

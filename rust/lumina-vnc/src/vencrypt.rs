@@ -37,9 +37,10 @@ pub fn negotiate_vencrypt(
     stream.read_exact(&mut agreed[1..])?;
     let mut types = vec![0; usize::from(agreed[1]) * 4];
     stream.read_exact(&mut types)?;
+    let (offered_types, _) = types.as_chunks::<4>();
     let chosen = preferred.iter().copied().find(|subtype| {
         let wire = (*subtype as u32).to_be_bytes();
-        types.chunks_exact(4).any(|offered| offered == wire)
+        offered_types.contains(&wire)
     }).ok_or_else(|| LuminaError::Config(
         "The VNC server does not offer a certificate-backed TLS subtype for this sign-in method".into(),
     ))?;

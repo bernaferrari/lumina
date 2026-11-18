@@ -263,6 +263,24 @@ impl IncomingFileTransfers {
         start: &FileStartPayload,
         destination_dir: Option<&Path>,
     ) -> Result<PathBuf> {
+        self.register_in(start, destination_dir, destination_dir.is_some())
+    }
+
+    /// A catalog-bound app download with an exclusive name for this transfer.
+    pub fn register_incoming_at(
+        &mut self,
+        start: &FileStartPayload,
+        incoming: &Path,
+    ) -> Result<PathBuf> {
+        self.register_in(start, Some(incoming), false)
+    }
+
+    fn register_in(
+        &mut self,
+        start: &FileStartPayload,
+        destination_dir: Option<&Path>,
+        custom_dir: bool,
+    ) -> Result<PathBuf> {
         start.validate()?;
         self.cleanup_paths
             .retain(|transfer| match transfer.destination.remove_owned() {
@@ -273,10 +291,11 @@ impl IncomingFileTransfers {
             tracing::warn!("upload refused: {error}");
             return Err(error);
         }
-        let custom_dir = destination_dir.is_some();
         let dir = match destination_dir {
             Some(path) => {
-                fs::create_dir_all(path)?;
+                if custom_dir {
+                    fs::create_dir_all(path)?;
+                }
                 path.to_path_buf()
             }
             None => incoming_directory()?,

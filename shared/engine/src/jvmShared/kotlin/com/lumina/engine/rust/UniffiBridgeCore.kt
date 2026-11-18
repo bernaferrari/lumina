@@ -3,6 +3,16 @@ package com.lumina.engine.rust
 import com.lumina.domain.model.RemoteDisplay
 import com.lumina.engine.host.HostStreamRuntimeConfig
 import com.lumina.engine.platform.RustDiscoveredHost
+import com.lumina.engine.platform.OwnedVncFrame
+import com.lumina.engine.platform.OwnedVncSession
+import com.lumina.engine.platform.RustSftpEntry
+import com.lumina.engine.platform.RustSftpListing
+import com.lumina.engine.platform.RustSshExecResult
+import com.lumina.engine.platform.RustVncCursor
+import com.lumina.engine.platform.RustVncDisplay
+import com.lumina.engine.platform.VncDesktop
+import com.lumina.engine.platform.VncSshConfig
+import com.lumina.engine.protocol.NativeDownloadReceipt
 import com.lumina.engine.protocol.RemoteDirShortcut
 import com.lumina.engine.protocol.RemoteDirectoryListing
 import com.lumina.engine.protocol.RemoteFileEntry
@@ -178,6 +188,12 @@ internal object UniffiBridgeCore {
     fun rdpShareUploadLocal(localPath: String, remotePath: String): Long =
         ffiJvmCall { uniffi.lumina_ffi.rdpShareUploadLocal(localPath, remotePath).toLong() }
 
+    fun rdpReceiveFile(generation: ULong, path: String, fileName: String, localPath: String): NativeDownloadReceipt =
+        ffiJvmCall { uniffi.lumina_ffi.rdpReceiveFile(generation, path, fileName, localPath).toDownloadReceipt() }
+
+    private fun uniffi.lumina_ffi.LuminaDownloadReceipt.toDownloadReceipt() =
+        NativeDownloadReceipt(bytes.toLong(), completionToken)
+
     fun rdpShareDownload(remotePath: String, localPath: String): Long =
         ffiJvmCall { uniffi.lumina_ffi.rdpShareDownload(remotePath, localPath).toLong() }
 
@@ -229,6 +245,81 @@ internal object UniffiBridgeCore {
     fun vncConnect(endpoint: String, password: String?) = ffiJvmCall { uniffi.lumina_ffi.vncConnect(endpoint, password) }
 
     fun vncConnectConfig(config: LuminaVncConnectConfig) = ffiJvmCall { uniffi.lumina_ffi.vncConnectConfig(config) }
+
+    fun openVncSession(config: LuminaVncConnectConfig): OwnedVncSession {
+        val session = ffiJvmCall { uniffi.lumina_ffi.NativeVncSession.open(config) }
+        return object : OwnedVncSession {
+            override fun close() = session.disconnect()
+
+            override fun desktop(): VncDesktop = ffiJvmCall {
+                val desktop = session.desktop()
+                VncDesktop(desktop.width.toInt(), desktop.height.toInt(), desktop.name, desktop.displays.map { it.toVncDisplay() })
+            }
+
+            override fun selectDisplay(index: Int) = ffiJvmCall { session.selectDisplay(index.toUInt()) }
+
+            override fun poll(onClipboard: (String) -> Unit, onClipboardImage: (ByteArray) -> Unit): OwnedVncFrame? = ffiJvmCall {
+                session.poll(vncClipboardCallback(onClipboard, onClipboardImage))?.let {
+                    OwnedVncFrame(toVideoFrame(it.picture), it.viewportRevision)
+                }
+            }
+
+            override fun cursorChange(): RustVncCursor? = ffiJvmCall { session.cursorChange()?.toVncCursor() }
+
+            override fun sendPointer(x: Int, y: Int, buttonMask: Int, viewportRevision: ULong) = ffiJvmCall {
+                session.sendPointer(x.toUShort(), y.toUShort(), buttonMask.toUByte(), viewportRevision)
+            }
+
+            override fun sendKey(keySym: Int, pressed: Boolean, viewportRevision: ULong) = ffiJvmCall {
+                session.sendKey(keySym.toUInt(), pressed, viewportRevision)
+            }
+
+            override fun sendClipboard(text: String) = ffiJvmCall { session.sendClipboard(text) }
+
+            override fun sendClipboardImage(data: ByteArray, mimeType: String?) = ffiJvmCall { session.sendClipboardImage(data, mimeType) }
+
+            override fun sftpOpen(config: VncSshConfig) = ffiJvmCall { session.sftpOpen(config.toVncSshConfig()) }
+
+            override fun sftpIsOpen(): Boolean = session.sftpIsOpen()
+
+            override fun sftpList(path: String): RustSftpListing = ffiJvmCall { session.sftpList(path).toVncSftpListing() }
+
+            override fun receiveFile(remotePath: String, fileName: String, localPath: String): NativeDownloadReceipt = ffiJvmCall {
+                session.sftpReceive(remotePath, fileName, localPath).toDownloadReceipt()
+            }
+
+            override fun sftpUpload(localPath: String, remotePath: String): Long = ffiJvmCall { session.sftpUpload(localPath, remotePath).toLong() }
+
+            override fun sftpUploadBytes(data: ByteArray, remotePath: String): Long = ffiJvmCall { session.sftpUploadBytes(data, remotePath).toLong() }
+
+            override fun sftpReadBytes(remotePath: String, maxBytes: Long): ByteArray? = ffiJvmCall { session.sftpReadBytes(remotePath, maxBytes.toULong()) }
+
+            override fun sshExec(command: String): RustSshExecResult = ffiJvmCall {
+                val result = session.sshExec(command)
+                RustSshExecResult(result.exitCode, result.output)
+            }
+        }
+    }
+
+    private fun LuminaDisplay.toVncDisplay() = RustVncDisplay(index.toInt(), width.toInt(), height.toInt(), name, primary)
+
+    private fun uniffi.lumina_ffi.LuminaVncCursor.toVncCursor() = RustVncCursor(width.toInt(), height.toInt(), hotspotX.toInt(), hotspotY.toInt(), rgba)
+
+    private fun VncSshConfig.toVncSshConfig() = LuminaVncSshConfig(
+        host, port.toUShort(), username, password, privateKeyPath, hostKeyFingerprint, remoteHost, remotePort.toUShort().takeIf { remotePort > 0 },
+    )
+
+    private fun uniffi.lumina_ffi.LuminaSftpListing.toVncSftpListing() = RustSftpListing(
+        currentPath, parentPath, entries.map { RustSftpEntry(it.name, it.path, it.isDir, it.sizeBytes.toLong()) },
+    )
+
+    private fun vncClipboardCallback(onText: (String) -> Unit, image: (ByteArray) -> Unit) = object : LuminaVncClipboardCallback {
+        override fun onClipboard(text: String) = NativeCallbackFailures.guard("LuminaVncClipboardCallback.onClipboard") { onText(text) }
+
+        override fun onClipboardImage(mimeType: String, data: ByteArray) = NativeCallbackFailures.guard("LuminaVncClipboardCallback.onClipboardImage") {
+            if (data.isNotEmpty()) image(data)
+        }
+    }
 
     fun vncSessionToken(): ULong = ffiJvmCall { uniffi.lumina_ffi.vncSessionToken().generation }
 

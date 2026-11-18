@@ -354,7 +354,7 @@ class SessionViewModelCharacterizationTest {
         val vm = productionKoin?.koin?.get<SessionViewModel>() ?: SessionViewModel(
             sessionConnect = coordinator, sessionMedia = media, sessionInput = input, sessionRemoteIo = remoteIo,
             connectivity = connectivity, engineFactory = factory, pluginCoordinator = plugins,
-            configRepository = configRepository, hostPreviewStore = previews, interactionLogger = interactionLogger,
+            configRepository = configRepository, interactionLogger = interactionLogger,
             rustBridge = bridge, credentialVault = vault, parentScope = vmScope,
             receivedFilesHistory = receivedFilesHistory ?: createReceivedFilesHistory(vmScope),
         )

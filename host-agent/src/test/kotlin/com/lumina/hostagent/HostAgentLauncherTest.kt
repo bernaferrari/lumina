@@ -5,6 +5,7 @@ import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class HostAgentLauncherTest {
@@ -48,7 +49,12 @@ class HostAgentLauncherTest {
             System.setProperty("compose.application.resources.dir", resources.absolutePath)
             System.setProperty("user.home", userHome.absolutePath)
 
+            if (!isWindows) {
+                assertNull(HostAgentLauncher.statusBinaryPath())
+                assertTrue(!File(userHome, ".lumina/bin/$fileName").exists())
+            }
             val installed = HostAgentLauncher.binaryPath()
+            assertEquals(installed, HostAgentLauncher.statusBinaryPath())
 
             assertEquals(File(userHome, ".lumina/bin/$fileName"), installed)
             assertContentEquals(expectedBytes, installed.readBytes())
@@ -58,6 +64,8 @@ class HostAgentLauncherTest {
             assertEquals(installed, reused)
             assertEquals(firstModified, reused.lastModified())
             File(resources, fileName).writeText("updated-host-binary")
+            assertEquals(installed, HostAgentLauncher.statusBinaryPath())
+            assertContentEquals(expectedBytes, installed.readBytes())
             assertEquals("updated-host-binary", HostAgentLauncher.binaryPath().readText())
             assertTrue(isWindows || installed.canExecute())
         } finally {

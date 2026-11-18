@@ -152,16 +152,52 @@ def unpack(archive, destination):
     return root
 
 
+def xdg_home(variable, fallback):
+    configured = Path(os.environ.get(variable, ''))
+    return configured if configured.is_absolute() else fallback
+
+
+def copy_path(source, destination):
+    if source.exists() or source.is_symlink():
+        destination.parent.mkdir(parents=True, exist_ok=True)
+    if source.is_symlink():
+        destination.symlink_to(os.readlink(source))
+    elif source.is_dir():
+        shutil.copytree(source, destination, symlinks=True)
+    elif source.exists():
+        shutil.copy2(source, destination)
+
+
+def sync_path(path):
+    if path.is_symlink():
+        return
+    if path.is_dir():
+        for entry in path.iterdir():
+            sync_path(entry)
+        flush_directory(path)
+    elif path.is_file():
+        with path.open('rb') as saved:
+            os.fsync(saved.fileno())
+
+
+def finish_activation(transaction_dir):
+    (transaction_dir / 'journal.json').unlink()
+    flush_directory(transaction_dir)
+    shutil.rmtree(transaction_dir)
+    flush_directory(transaction_dir.parent)
+
+
 class Updater:
     def __init__(self, home=None, public_key=None):
         self.home = Path(home or Path.home())
-        self.config = Path(os.environ.get('XDG_CONFIG_HOME', self.home / '.config')) / 'lumina'
-        self.cache = Path(os.environ.get('XDG_CACHE_HOME', self.home / '.cache')) / 'lumina/updates'
+        self.config = xdg_home('XDG_CONFIG_HOME', self.home / '.config') / 'lumina'
+        self.cache = xdg_home('XDG_CACHE_HOME', self.home / '.cache') / 'lumina/updates'
         self.binary = self.home / '.local/bin/lumina-host-agent'
         adjacent = Path(__file__).with_name('update-public.pem')
         self.key = Path(public_key or (adjacent if adjacent.is_file() else Path(__file__).parent.parent / 'distribution/updates/update-public.pem'))
         self.state_path = self.cache / 'state.json'
         self.journal = self.cache / 'transaction.json'
+        self.activation_dir = self.cache / 'install-activation'
         self.preferences = self.config / 'updates.json'
 
     def state(self):
@@ -258,7 +294,93 @@ class Updater:
         finally:
             Path(name).unlink(missing_ok=True)
 
-    def restore(self, transaction):
+    def managed_files(self):
+        config = self.config.parent
+        root = self.home / '.local/share/lumina-updater'
+        bin_dir = self.binary.parent
+        units = config / 'systemd/user'
+        return (
+            self.binary, root / 'current', root / 'previous-plugin',
+            bin_dir / 'lumina-update', bin_dir / 'lumina-omarchy', config / 'omarchy/plugins/lumina',
+            units / 'lumina-update.service', units / 'lumina-update.timer',
+        )
+
+    def recover_pending_activation(self):
+        if self.journal.exists():
+            self.restore_legacy_update(read_json(self.journal, {}))
+        transaction = read_json(self.activation_dir / 'journal.json', None)
+        if transaction is None:
+            if self.activation_dir.exists():
+                shutil.rmtree(self.activation_dir)
+            return
+        if transaction.get('wasActive') and self.service('stop').returncode:
+            raise UpdateError('Couldn’t stop the failed update for recovery.')
+        timer = ['systemctl', '--user']
+        unit = 'lumina-update.timer'
+        manages_timer = transaction.get('managesTimer', True)
+        if manages_timer:
+            if not transaction['active']:
+                run([*timer, 'stop', unit])
+            if not transaction['enabled']:
+                run([*timer, 'disable', unit])
+        for index, name in reversed(list(enumerate(transaction['targets']))):
+            target = Path(name)
+            backup = self.activation_dir / str(index)
+            if target.is_dir() and not target.is_symlink():
+                shutil.rmtree(target)
+            else:
+                target.unlink(missing_ok=True)
+            copy_path(backup, target)
+            sync_path(target)
+            if target.parent.is_dir():
+                flush_directory(target.parent)
+        if manages_timer:
+            commands = [['daemon-reload']]
+            if transaction['enabled']:
+                commands.append(['enable', unit])
+            if transaction['active']:
+                commands.append(['start', unit])
+            for args in commands:
+                if run([*timer, *args]).returncode:
+                    raise UpdateError('Installation recovery could not restore the updater timer. Try the installer again.')
+        if transaction.get('wasActive'):
+            if self.service('start').returncode:
+                raise UpdateError('The previous host was restored but could not restart.')
+            self.healthy(transaction['previousVersion'])
+        finish_activation(self.activation_dir)
+
+    @contextlib.contextmanager
+    def activation(self, was_active=False, manages_timer=True):
+        """Journal the complete managed installation before changing it."""
+        managed = self.managed_files()
+        timer = ['systemctl', '--user']
+        unit = 'lumina-update.timer'
+        self.activation_dir.mkdir(mode=0o700, parents=True)
+        for index, source in enumerate(managed):
+            copy_path(source, self.activation_dir / str(index))
+        sync_path(self.activation_dir)
+        atomic_json(self.activation_dir / 'journal.json', {
+            'targets': [str(path) for path in managed],
+            'wasActive': was_active,
+            'previousVersion': self.installed_version() if was_active else None,
+            'managesTimer': manages_timer,
+            'enabled': manages_timer and run([*timer, 'is-enabled', '--quiet', unit]).returncode == 0,
+            'active': manages_timer and run([*timer, 'is-active', '--quiet', unit]).returncode == 0,
+        })
+        flush_directory(self.activation_dir.parent)
+        try:
+            yield
+            for target in managed:
+                sync_path(target)
+                if target.parent.is_dir():
+                    flush_directory(target.parent)
+        except BaseException:
+            self.recover_pending_activation()
+            raise
+        else:
+            finish_activation(self.activation_dir)
+
+    def restore_legacy_update(self, transaction):
         # The saved binary is pinned in the journal and never comes from the network.
         previous = self.cache / 'previous-host'
         if not previous.is_file() or digest(previous) != transaction['previousSha256']:
@@ -310,34 +432,26 @@ class Updater:
                     reported = run([candidate, '--version'])
                     if reported.returncode or reported.stdout.strip() != 'lumina-host-agent ' + document['version']:
                         raise UpdateError('The downloaded host does not match the release.')
-                    previous = self.cache / 'previous-host'
-                    shutil.copyfile(self.binary, previous)
-                    os.chmod(previous, 0o700)
-                    with previous.open('rb') as saved:
-                        os.fsync(saved.fileno())
-                    runtime = self.home / '.local/share/lumina-updater/current'
-                    transaction = {'previousVersion': self.installed_version(), 'previousSha256': digest(previous),
-                                   'previousRuntime': str(runtime.resolve()) if runtime.is_symlink() else None,
-                                   'wasActive': bool(status.get('serviceActive'))}
-                    atomic_json(self.journal, transaction)
+                    was_active = bool(status.get('serviceActive'))
                     try:
-                        if transaction['wasActive'] and self.service('stop').returncode:
-                            raise UpdateError('Couldn’t pause the idle host for its update.')
-                        self.replace_binary(candidate)
-                        if transaction['wasActive']:
-                            if self.service('start').returncode:
-                                raise UpdateError('The updated host could not start.')
-                            self.healthy(document['version'])
-                        integration = root / 'omarchy/install-updater.py'
-                        if integration.is_file():
-                            spec = importlib.util.spec_from_file_location('lumina_update_installer', integration)
-                            installer = importlib.util.module_from_spec(spec)
-                            spec.loader.exec_module(installer)
-                            installer.activate(root / 'omarchy', self.home, start_timer=False)
+                        with self.activation(was_active=was_active, manages_timer=False):
+                            if was_active and self.service('stop').returncode:
+                                raise UpdateError('Couldn’t pause the idle host for its update.')
+                            self.replace_binary(candidate)
+                            if was_active:
+                                if self.service('start').returncode:
+                                    raise UpdateError('The updated host could not start.')
+                                self.healthy(document['version'])
+                            integration = root / 'omarchy/install-updater.py'
+                            if integration.is_file():
+                                spec = importlib.util.spec_from_file_location('lumina_update_installer', integration)
+                                installer = importlib.util.module_from_spec(spec)
+                                spec.loader.exec_module(installer)
+                                installer.activate(root / 'omarchy', self.home, start_timer=False)
                     except (OSError, UpdateError, subprocess.SubprocessError, ValueError):
-                        self.restore(transaction)
+                        if (self.activation_dir / 'journal.json').exists():
+                            raise
                         return self.record('error', 'The update couldn’t start. Your previous version was restored.', pending=False)
-                    self.finish_transaction()
                     return self.record('current', f'Updated to Lumina {document["version"]}.', pending=False, available=None)
         except BlockingIOError:
             return self.record('waiting', 'Update ready. It will install after your session ends.', pending=True)
@@ -347,10 +461,10 @@ class Updater:
             return self.state()
         try:
             with self.lock('update-action.lock'):
-                if self.journal.exists():
+                if self.journal.exists() or self.activation_dir.exists():
                     try:
                         with self.lock('update.lock'):
-                            self.restore(read_json(self.journal, {}))
+                            self.recover_pending_activation()
                     except BlockingIOError:
                         return self.record('waiting', 'Recovery will continue after your session ends.')
                 if command == 'automatic':

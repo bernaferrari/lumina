@@ -2,9 +2,9 @@ package com.lumina.engine.host
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonPrimitive
 
 /**
  * Input the Android host can inject, parsed from the client input wire
@@ -29,15 +29,20 @@ sealed interface RemoteInputCommand {
 /** Parse one wire event, or null for malformed JSON and kinds the Android host does not inject. */
 fun parseRemoteInput(json: String): RemoteInputCommand? {
     val root = runCatching { Json.parseToJsonElement(json) as? JsonObject }.getOrNull() ?: return null
-    fun int(key: String) = root[key]?.jsonPrimitive?.intOrNull
-    fun bool(key: String) = root[key]?.jsonPrimitive?.booleanOrNull
-    fun float(key: String) = root[key]?.jsonPrimitive?.content?.toFloatOrNull()
-    return when (root["type"]?.jsonPrimitive?.content) {
+    return parseRemoteInput(root)
+}
+
+internal fun parseRemoteInput(root: JsonObject): RemoteInputCommand? {
+    fun value(key: String) = root[key] as? JsonPrimitive
+    fun int(key: String) = value(key)?.intOrNull
+    fun bool(key: String) = value(key)?.booleanOrNull
+    fun float(key: String) = value(key)?.content?.toFloatOrNull()?.takeIf(Float::isFinite)
+    return when (value("type")?.content) {
         "mouse_move" -> RemoteInputCommand.PointerMove(int("x") ?: return null, int("y") ?: return null)
         "mouse_button" -> RemoteInputCommand.PointerButton(int("button") ?: 0, bool("pressed") ?: return null)
         "mouse_scroll" -> RemoteInputCommand.Scroll(int("dy") ?: return null)
         "key" -> RemoteInputCommand.Key(int("code") ?: return null, bool("pressed") ?: return null)
-        "touch" -> RemoteInputCommand.Touch(float("x") ?: 0f, float("y") ?: 0f, root["action"]?.jsonPrimitive?.content)
+        "touch" -> RemoteInputCommand.Touch(float("x") ?: return null, float("y") ?: return null, value("action")?.content)
         else -> null
     }
 }

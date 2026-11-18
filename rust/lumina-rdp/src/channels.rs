@@ -1,6 +1,5 @@
 //! RDP virtual channels: clipboard (CLIPRDR), audio (RDPSND), drive redirect (RDPDR).
 
-use std::borrow::Cow;
 use std::sync::OnceLock;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -16,10 +15,6 @@ use ironrdp::cliprdr::pdu::{
 use ironrdp::rdpdr::Rdpdr;
 
 use crate::rdpdr_backend::LuminaRdpdrBackend;
-use crate::share::share_root;
-use ironrdp::rdpsnd::client::Rdpsnd;
-use ironrdp::rdpsnd::client::RdpsndClientHandler;
-use ironrdp::rdpsnd::pdu::{AudioFormat, PitchPdu, VolumePdu, WaveFormat};
 use ironrdp_core::impl_as_any;
 use tracing::debug;
 
@@ -37,11 +32,6 @@ pub struct RdpClipboardState {
     pub remote_formats_changed: bool,
     pub remote_text_format: Option<ClipboardFormatId>,
     pub remote_image_format: Option<ClipboardFormatId>,
-}
-
-#[derive(Debug, Default)]
-pub struct RdpAudioState {
-    pub pcm_frames: Vec<Vec<u8>>,
 }
 
 #[derive(Debug)]
@@ -168,54 +158,12 @@ impl CliprdrBackend for LuminaCliprdrBackend {
     fn on_outgoing_locks_cleared(&mut self, _ids: &[LockDataId]) {}
 }
 
-#[derive(Debug)]
-pub struct LuminaRdpsndHandler {
-    audio: Arc<Mutex<RdpAudioState>>,
-}
-
-impl LuminaRdpsndHandler {
-    pub fn new(audio: Arc<Mutex<RdpAudioState>>) -> Self {
-        Self { audio }
-    }
-}
-
-impl RdpsndClientHandler for LuminaRdpsndHandler {
-    fn get_formats(&self) -> &[AudioFormat] {
-        static FORMATS: [AudioFormat; 1] = [AudioFormat {
-            format: WaveFormat::PCM,
-            n_channels: 2,
-            n_samples_per_sec: 44100,
-            n_avg_bytes_per_sec: 44100 * 2 * 2,
-            n_block_align: 4,
-            bits_per_sample: 16,
-            data: None,
-        }];
-        &FORMATS
-    }
-
-    fn wave(&mut self, _format_no: usize, _ts: u32, data: Cow<'_, [u8]>) {
-        if let Ok(mut guard) = self.audio.lock() {
-            guard.pcm_frames.push(data.into_owned());
-        }
-    }
-
-    fn set_volume(&mut self, _volume: VolumePdu) {}
-
-    fn set_pitch(&mut self, _pitch: PitchPdu) {}
-
-    fn close(&mut self) {}
-}
-
 pub fn build_cliprdr(state: Arc<Mutex<RdpClipboardState>>) -> CliprdrClient {
     CliprdrClient::new(Box::new(LuminaCliprdrBackend::new(state)))
 }
 
-pub fn build_rdpsnd(audio: Arc<Mutex<RdpAudioState>>) -> Rdpsnd {
-    Rdpsnd::new(Box::new(LuminaRdpsndHandler::new(audio)))
-}
-
-pub fn build_rdpdr() -> Rdpdr {
-    let backend = LuminaRdpdrBackend::new(vec![(1, share_root())]);
+pub fn build_rdpdr(root: std::path::PathBuf) -> Rdpdr {
+    let backend = LuminaRdpdrBackend::new(vec![(1, root)]);
     Rdpdr::new(Box::new(backend), "Lumina".to_owned())
         .with_drives(Some(vec![(1, "Lumina".to_owned())]))
         // Printer channel stub: announce capability but backend returns NOT_SUPPORTED.

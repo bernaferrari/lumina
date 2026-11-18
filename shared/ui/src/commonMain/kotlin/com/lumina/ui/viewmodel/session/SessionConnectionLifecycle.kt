@@ -5,7 +5,6 @@ import com.lumina.domain.repository.ConfigRepository
 import com.lumina.engine.protocol.ConnectionEvent
 import com.lumina.engine.protocol.ProtocolEngine
 import com.lumina.eventlog.InteractionLogger
-import com.lumina.ui.preview.HostPreviewStore
 import com.lumina.ui.res.Res
 import com.lumina.ui.res.msg_connection_interrupted_check_your_connection_and
 import com.lumina.ui.res.msg_couldn_t_reconnect_after_tries
@@ -39,7 +38,6 @@ internal class SessionConnectionLifecycle(
     private val connectFlow: () -> SessionConnectFlow,
     private val configRepository: ConfigRepository,
     private val interactionLogger: InteractionLogger,
-    private val hostPreviewStore: HostPreviewStore,
     private val sessionMedia: SessionMediaServices,
     private val sessionInput: SessionInputActions,
     private val channels: SessionStreamChannels,

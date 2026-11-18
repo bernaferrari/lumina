@@ -1,5 +1,5 @@
 //! Capture a few frames without a network listener or saving desktop pixels.
-//! Run from the graphical session: cargo run -p lumina-capture --example probe -- 0
+//! Run from the graphical session: cargo run -p lumina-capture --example capture_display_probe -- 0
 use lumina_capture::pipeline::{CaptureConfig, CapturePipeline};
 use std::time::Instant;
 

@@ -14,10 +14,13 @@ export function createSessionControl({ getState, presentedFrame = () => null }) 
     const state = getState();
     const transport = state.transport;
     const endpoint = transport === "relay" ? state.webrtc : state.socket;
-    function isCurrent() {
+    function ownsEndpoint() {
       const current = getState();
-      return Boolean(endpoint && current.connected && current.transport === transport
+      return Boolean(endpoint && current.transport === transport
         && (transport === "relay" ? current.webrtc : current.socket) === endpoint);
+    }
+    function isCurrent() {
+      return ownsEndpoint() && Boolean(getState().connected);
     }
     function send(buffer) {
       if (!isCurrent()) return false;
@@ -60,7 +63,7 @@ export function createSessionControl({ getState, presentedFrame = () => null }) 
         return true;
       } catch { return false; }
     }
-    return { isCurrent, send, sendDrained, sendInput };
+    return { ownsEndpoint, isCurrent, send, sendDrained, sendInput };
   }
 
   function sendInput(payload) {

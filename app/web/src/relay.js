@@ -9,6 +9,36 @@ import { ConnectionError, AuthenticationError } from "./errors.js";
 /** Matches a 9-digit relay device identifier. */
 const RELAY_DEVICE_RE = /^\d{9}$/;
 
+export class RelayTotpChallenge extends AuthenticationError {
+  constructor(code) {
+    const messages = {
+      totp_required: "Enter the six-digit code from your authenticator app.",
+      totp_invalid: "That code is invalid or has expired. Enter the current code.",
+      totp_reused: "That code was already used. Wait for the next code.",
+    };
+    super(messages[code], { status: 401 });
+    this.name = "RelayTotpChallenge";
+    this.code = code;
+  }
+}
+
+/** Retry a challenged connection while it still belongs to the same attempt. */
+export async function requestRelaySessionWithTotp(request, prompt, ownsAttempt) {
+  let code;
+  while (ownsAttempt()) {
+    try {
+      const session = await request(code);
+      return ownsAttempt() ? session : null;
+    } catch (error) {
+      if (!ownsAttempt()) return null;
+      if (!(error instanceof RelayTotpChallenge)) throw error;
+      code = await prompt(error.message);
+      if (!code) return null;
+    }
+  }
+  return null;
+}
+
 /**
  * Test whether a string looks like a 9-digit relay device identifier.
  * Surrounding whitespace is tolerated.
@@ -92,19 +122,20 @@ export async function connectToRelayDevice(deviceId, password, baseUrl = relayBa
   // SSO: when the viewer is SSO-authenticated, attach the relay token so the
   // relay's group-based ACL can authorize the connection to an
   // enterprise-managed host.
-  const oidcToken = opts.oidcToken ?? null;
+  const { oidcToken, totpCode, signal } = opts;
+  const payload = { deviceId: id, password, ...(oidcToken ? { oidcToken } : {}), ...(totpCode ? { totpCode } : {}) };
   const url = `${baseUrl}/v1/devices/connect`;
   let response;
   try {
     response = await fetch(url, {
       method: "POST",
-      signal: opts.signal,
+      signal,
       redirect: "error",
       headers: {
         "Content-Type": "application/json",
         ...(oidcToken ? { Authorization: `Bearer ${oidcToken}` } : {}),
       },
-      body: JSON.stringify(oidcToken ? { deviceId: id, password, oidcToken } : { deviceId: id, password }),
+      body: JSON.stringify(payload),
     });
   } catch (e) {
     throw new ConnectionError(`Relay connect failed: cannot reach ${url}`, { url, cause: e });
@@ -112,6 +143,14 @@ export async function connectToRelayDevice(deviceId, password, baseUrl = relayBa
 
   if (response.status === 401 || response.status === 403) {
     const body = await response.json().catch(() => ({}));
+    // Older relays only include a message for the missing and invalid code cases.
+    const challenge = body.code ?? new Map([
+      ["2FA code required", "totp_required"],
+      ["invalid 2FA code", "totp_invalid"],
+    ]).get(body.error);
+    if (response.status === 401 && ["totp_required", "totp_invalid", "totp_reused"].includes(challenge)) {
+      throw new RelayTotpChallenge(challenge);
+    }
     throw new AuthenticationError(
       body.error || `Authentication failed (${response.status})`,
       { status: response.status },

@@ -40,6 +40,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.lumina.ui.components.home.OmarchyHomeIcons
 import com.lumina.ui.res.Res
 import com.lumina.ui.res.close
+import com.lumina.ui.security.LocalAppPrivacyLocked
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -53,6 +54,7 @@ internal fun LuminaPaletteFrame(
     onKeyEvent: (KeyEvent) -> Boolean,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    if (LocalAppPrivacyLocked.current) return
     Dialog(onDismissRequest = onDismiss, properties = remember { DialogProperties(usePlatformDefaultWidth = false) }) {
         Box(
             Modifier.fillMaxSize().clickable(

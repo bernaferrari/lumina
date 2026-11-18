@@ -16,6 +16,7 @@ use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::thread;
+use std::time::{Duration, Instant};
 use tokio::runtime::Runtime;
 use tokio::sync::mpsc;
 
@@ -76,6 +77,65 @@ impl WebRtcPumpStop {
     }
 }
 
+#[derive(Default)]
+struct DisplayReplies(Option<PendingDisplayReply>);
+
+struct PendingDisplayReply {
+    request: Arc<DisplayRequest>,
+    waiters: Vec<std::sync::mpsc::Sender<Vec<LuminaDisplay>>>,
+}
+
+struct DisplayRequest {
+    deadline: Instant,
+}
+
+struct DisplayQuery {
+    request: Arc<DisplayRequest>,
+    response: std::sync::mpsc::Receiver<Vec<LuminaDisplay>>,
+    send_request: bool,
+}
+
+impl DisplayReplies {
+    fn join(&mut self) -> Result<DisplayQuery, LuminaFfiError> {
+        const MAX_WAITERS: usize = 8;
+        let (sender, response) = std::sync::mpsc::channel();
+        let send_request = self.0.is_none();
+        let pending = self.0.get_or_insert_with(|| PendingDisplayReply {
+            request: Arc::new(DisplayRequest {
+                deadline: Instant::now() + Duration::from_secs(3),
+            }),
+            waiters: Vec::new(),
+        });
+        if pending.waiters.len() == MAX_WAITERS {
+            return Err(LuminaFfiError::AlreadyConnected);
+        }
+        pending.waiters.push(sender);
+        Ok(DisplayQuery {
+            request: pending.request.clone(),
+            response,
+            send_request,
+        })
+    }
+
+    fn complete(&mut self, displays: &[LuminaDisplay]) {
+        if let Some(pending) = self.0.take() {
+            for waiter in pending.waiters {
+                let _ = waiter.send(displays.to_vec());
+            }
+        }
+    }
+
+    fn cancel(&mut self, request: &Arc<DisplayRequest>) {
+        if self
+            .0
+            .as_ref()
+            .is_some_and(|pending| Arc::ptr_eq(&pending.request, request))
+        {
+            self.0 = None;
+        }
+    }
+}
+
 struct WebRtcEngineState {
     session: crate::engine::SessionLease,
     connection: Option<Arc<WebRtcConnection>>,
@@ -87,9 +147,8 @@ struct WebRtcEngineState {
     role: Option<WebRtcRole>,
     host_grant: Option<crate::host::HostGrantSnapshot>,
     displays: Vec<LuminaDisplay>,
-    /// Viewer-side request/reply slot: the control pump completes it when the
-    /// MSG_DISPLAY_LIST reply to a fetch_displays() request arrives.
-    pending_display_response: Option<std::sync::mpsc::Sender<Vec<LuminaDisplay>>>,
+    /// One catalog query is shared by the callers waiting on this transport.
+    display_replies: DisplayReplies,
     /// In-flight connect guard: distinguishes "a connect handshake is running"
     /// from "connected" so concurrent connects cannot both pass the gate below.
     connecting: bool,
@@ -124,7 +183,7 @@ impl WebRtcEngineState {
             role: None,
             host_grant: None,
             displays: Vec::new(),
-            pending_display_response: None,
+            display_replies: DisplayReplies::default(),
             directory_replies: Default::default(),
             connecting: false,
             disconnect_epoch: 0,
@@ -161,7 +220,7 @@ impl WebRtcEngineState {
         self.role = None;
         self.host_grant = None;
         self.displays.clear();
-        self.pending_display_response = None;
+        self.display_replies = DisplayReplies::default();
         self.directory_replies = Default::default();
         self.clipboard_callback = None;
         self.file_callback = None;
@@ -520,7 +579,7 @@ pub(crate) fn fetch_displays() -> Result<Vec<LuminaDisplay>, LuminaFfiError> {
 pub(crate) fn fetch_displays_for(
     session: &crate::engine::SessionLease,
 ) -> Result<Vec<LuminaDisplay>, LuminaFfiError> {
-    let response = {
+    let query = {
         let mut registry = WEBRTC.lock();
         let state = registry
             .state_for_mut(session)
@@ -528,26 +587,29 @@ pub(crate) fn fetch_displays_for(
         if state.connection.is_none() {
             return Err(LuminaFfiError::NotInitialized);
         }
-        let (sender, response) = std::sync::mpsc::channel();
-        state.pending_display_response = Some(sender);
-        response
+        state.display_replies.join()?
     };
-    if let Err(error) = send_control_for(session, ControlMessage::list_displays()) {
+    let cancel = || {
         if let Some(state) = WEBRTC.lock().state_for_mut(session) {
-            state.pending_display_response.take();
+            state.display_replies.cancel(&query.request);
         }
+    };
+    if query.send_request
+        && let Err(error) = send_control_for(session, ControlMessage::list_displays())
+    {
+        cancel();
         return Err(error);
     }
-    let displays = response
-        .recv_timeout(std::time::Duration::from_secs(3))
-        .map_err(|_| {
-            if let Some(state) = WEBRTC.lock().state_for_mut(session) {
-                state.pending_display_response.take();
-            }
-            LuminaFfiError::Transport
-        })?;
-    if let Some(state) = WEBRTC.lock().state_for_mut(session) {
-        state.displays = displays.clone();
+    let remaining = query
+        .request
+        .deadline
+        .saturating_duration_since(Instant::now());
+    let displays = query.response.recv_timeout(remaining).map_err(|_| {
+        cancel();
+        LuminaFfiError::Transport
+    })?;
+    if WEBRTC.lock().state_for_mut(session).is_none() {
+        return Err(LuminaFfiError::NotInitialized);
     }
     Ok(displays)
 }
@@ -799,3 +861,35 @@ pub(crate) fn stop_pumps_for(session: &crate::engine::SessionLease) {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod display_reply_tests {
+    use super::*;
+
+    #[test]
+    fn overlapping_calls_share_one_catalog_and_an_old_timeout_cannot_retire_a_new_query() {
+        let mut replies = DisplayReplies::default();
+        let first = replies.join().unwrap();
+        let concurrent = replies.join().unwrap();
+        assert!(first.send_request);
+        assert!(!concurrent.send_request);
+        assert!(Arc::ptr_eq(&first.request, &concurrent.request));
+
+        let displays = vec![LuminaDisplay {
+            index: 1,
+            width: 640,
+            height: 480,
+            name: "Shared screen".into(),
+            primary: true,
+        }];
+        replies.complete(&displays);
+        assert_eq!(first.response.try_recv().unwrap()[0].name, "Shared screen");
+        assert_eq!(concurrent.response.try_recv().unwrap()[0].width, 640);
+
+        let replacement = replies.join().unwrap();
+        replies.cancel(&first.request);
+        replies.complete(&displays);
+        assert!(replacement.send_request);
+        assert_eq!(replacement.response.try_recv().unwrap()[0].index, 1);
+    }
+}

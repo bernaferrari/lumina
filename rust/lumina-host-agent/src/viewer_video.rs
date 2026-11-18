@@ -22,6 +22,7 @@ pub(crate) struct ViewerVideoFactory {
     pub speed: u8,
     pub preference: EncoderPreference,
     pub state: SharingState,
+    pub disconnect_action: crate::power_action::DisconnectPowerAction,
 }
 impl ViewerVideoFactory {
     pub fn open(
@@ -39,7 +40,6 @@ impl ViewerVideoFactory {
         let registration = crate::encoder_runtime::register_session(session_id, runtime.clone());
         let mut video = self.start(settings, packets, runtime, self.state.viewer(), display)?;
         video.registration = Some(registration);
-        video.presence = Some(self.state.presence());
         Ok(video)
     }
     pub fn start(
@@ -100,7 +100,6 @@ impl ViewerVideoFactory {
             stop,
             worker: worker.thread().clone(),
             registration: None,
-            presence: None,
         })
     }
 }
@@ -111,8 +110,6 @@ pub(crate) struct ViewerVideo {
     stop: Arc<AtomicBool>,
     worker: std::thread::Thread,
     registration: Option<crate::encoder_runtime::SessionEncoderRegistration>,
-    /// Counts this viewer in state.json for as long as it watches.
-    presence: Option<crate::sharing_state::ViewerPresence>,
 }
 impl ViewerVideo {
     pub fn subscribe(&self) -> broadcast::Receiver<EncodedVideoFrame> {

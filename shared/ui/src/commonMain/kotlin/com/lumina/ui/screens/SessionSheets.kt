@@ -1,6 +1,7 @@
 package com.lumina.ui.screens
 
 import androidx.compose.runtime.Composable
+import com.lumina.ui.platform.readClipboardText
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -31,16 +32,7 @@ internal fun SessionSheets(viewModel: SessionViewModel, pickFileForFinder: () ->
         visible = input.keyboardSheetVisible,
         onDismiss = { viewModel.closeKeyboardSheet() },
         onSendText = { text, mode -> viewModel.sendRemoteText(text, mode) },
-        onReadClipboard = {
-            when (
-                val content =
-                    com.lumina.ui.platform
-                        .readClipboardContent()
-            ) {
-                is com.lumina.ui.platform.ClipboardContent.Text -> content.value
-                else -> null
-            }
-        },
+        onReadClipboard = ::readClipboardText,
         onSendSpecialKey = { key -> viewModel.sendRemoteSpecialKey(key) },
     )
 

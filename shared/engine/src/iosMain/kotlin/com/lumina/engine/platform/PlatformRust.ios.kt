@@ -1,5 +1,8 @@
+@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
+
 package com.lumina.engine.platform
 
+import com.lumina.engine.protocol.NativeDownloadReceipt
 import com.lumina.engine.protocol.VideoFrame
 import com.lumina.engine.rust.IosPlatformRustBridge
 
@@ -23,6 +26,9 @@ actual object PlatformRust {
     actual fun vncConnectConfig(options: VncConnectOptions) {
         IosPlatformRustBridge.vncConnectConfig(options)
     }
+
+    internal actual fun openVncSession(options: VncConnectOptions): OwnedVncSession =
+        IosPlatformRustBridge.openVncSession(options)
 
     actual fun vncSessionToken(): ULong = IosPlatformRustBridge.vncSessionToken()
 
@@ -158,6 +164,9 @@ actual object PlatformRust {
 
     actual fun rdpShareUploadLocal(localPath: String, remotePath: String): Long =
         IosPlatformRustBridge.rdpShareUploadLocal(localPath, remotePath)
+
+    internal actual fun rdpReceiveFile(generation: ULong, path: String, fileName: String, localPath: String): NativeDownloadReceipt =
+        IosPlatformRustBridge.rdpReceiveFile(generation, path, fileName, localPath)
 
     actual fun rdpShareDownload(remotePath: String, localPath: String): Long = IosPlatformRustBridge.rdpShareDownload(remotePath, localPath)
 

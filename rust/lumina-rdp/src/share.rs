@@ -6,8 +6,9 @@
 //! reach. Override for tests/automation with `LUMINA_RDP_SHARE_ROOT`.
 
 use std::fs::{self, File};
-use std::io::{Cursor, Read};
+use std::io::{self, Cursor, Read};
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use lumina_core::error::{LuminaError, Result};
 
@@ -24,6 +25,157 @@ pub struct ShareListing {
     pub current_path: String,
     pub parent_path: Option<String>,
     pub entries: Vec<ShareEntry>,
+}
+
+const MAX_SHARE_COPY: u64 = 100 * 1024 * 1024;
+
+/// The local share and publication lease captured with one connected session.
+#[derive(Clone)]
+pub struct RdpLocalShare {
+    root: PathBuf,
+    active: Arc<Mutex<bool>>,
+}
+
+impl RdpLocalShare {
+    pub(crate) fn new(root: PathBuf) -> Self {
+        Self {
+            root,
+            active: Arc::new(Mutex::new(true)),
+        }
+    }
+
+    pub fn retire(&self) {
+        if let Ok(mut active) = self.active.lock() {
+            *active = false;
+        }
+    }
+
+    fn check_active(&self) -> io::Result<MutexGuard<'_, bool>> {
+        let active = self
+            .active
+            .lock()
+            .map_err(|_| io::Error::other("RDP share lease is unavailable"))?;
+        if !*active {
+            return Err(io::Error::other("RDP share session ended"));
+        }
+        Ok(active)
+    }
+
+    pub fn list_directory(&self, requested_path: &str) -> Result<ShareListing> {
+        let listing = list_directory_at(requested_path, &self.root)?;
+        drop(self.check_active()?);
+        Ok(listing)
+    }
+
+    pub fn read_file_bytes(&self, requested_path: &str, max_bytes: u64) -> Result<Vec<u8>> {
+        let max_bytes = max_bytes.min(MAX_SHARE_COPY);
+        let file = open_copy_source(&resolve_share_path(requested_path, &self.root)?, max_bytes)?;
+        let mut source = ShareCopySource {
+            share: self,
+            remaining: max_bytes,
+            input: file,
+        };
+        let mut bytes = Vec::new();
+        source.read_to_end(&mut bytes)?;
+        Ok(bytes)
+    }
+
+    pub fn write_file_bytes(&self, requested_path: &str, data: &[u8]) -> Result<u64> {
+        self.copy_to(
+            &resolve_share_path(requested_path, &self.root)?,
+            Cursor::new(data),
+        )
+    }
+
+    pub fn upload_local_file(&self, local_path: &Path, remote_path: &str) -> Result<u64> {
+        self.copy_to(
+            &resolve_share_path(remote_path, &self.root)?,
+            open_copy_source(local_path, MAX_SHARE_COPY)?,
+        )
+    }
+
+    pub fn download_to_local(&self, remote_path: &str, local_path: &Path) -> Result<u64> {
+        let remote = resolve_share_path(remote_path, &self.root)?;
+        self.copy_to(local_path, open_copy_source(&remote, MAX_SHARE_COPY)?)
+    }
+
+    pub fn read_download<T>(
+        &self,
+        remote_path: &str,
+        receive: impl FnOnce(&mut dyn Read, u64) -> Result<T>,
+    ) -> Result<T> {
+        drop(self.check_active()?);
+        let path = resolve_share_path(remote_path, &self.root)?;
+        let input = open_copy_source(&path, MAX_SHARE_COPY)?;
+        let size = input.metadata()?.len();
+        receive(
+            &mut ShareCopySource {
+                share: self,
+                remaining: MAX_SHARE_COPY,
+                input,
+            },
+            size,
+        )
+    }
+
+    pub fn publish_if_active<T>(&self, publish: impl FnOnce() -> T) -> Result<T> {
+        let _active = self.check_active()?;
+        Ok(publish())
+    }
+
+    fn copy_to(&self, destination: &Path, input: impl Read) -> Result<u64> {
+        let mut source = ShareCopySource {
+            share: self,
+            remaining: MAX_SHARE_COPY,
+            input,
+        };
+        lumina_core::received_download::save_received_file_with_commit(
+            &mut source,
+            destination,
+            |staged, destination| {
+                let _active = self.check_active()?;
+                fs::hard_link(staged, destination)
+            },
+        )
+    }
+}
+
+struct ShareCopySource<'a, R> {
+    share: &'a RdpLocalShare,
+    remaining: u64,
+    input: R,
+}
+
+impl<R: Read> Read for ShareCopySource<'_, R> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        drop(self.share.check_active()?);
+        if self.remaining == 0 && !buffer.is_empty() {
+            return match self.input.read(&mut buffer[..1])? {
+                0 => Ok(0),
+                _ => Err(io::Error::other("RDP share file exceeds size limit")),
+            };
+        }
+        let count = buffer
+            .len()
+            .min(self.remaining.try_into().unwrap_or(usize::MAX));
+        let read = self.input.read(&mut buffer[..count])?;
+        self.remaining -= read as u64;
+        Ok(read)
+    }
+}
+
+fn open_copy_source(path: &Path, max_bytes: u64) -> Result<File> {
+    if !fs::metadata(path)?.is_file() {
+        return Err(LuminaError::Other("RDP share needs a regular file".into()));
+    }
+    let file = File::open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || metadata.len() > max_bytes {
+        return Err(LuminaError::Other(
+            "RDP share needs a regular file within the size limit".into(),
+        ));
+    }
+    Ok(file)
 }
 
 /// Same root as [`crate::channels::build_rdpdr`] / [`crate::rdpdr_backend::LuminaRdpdrBackend`].
@@ -43,13 +195,12 @@ pub fn share_root() -> PathBuf {
     share.canonicalize().unwrap_or(share)
 }
 
-pub fn list_directory(requested_path: &str) -> Result<ShareListing> {
-    let root = share_root();
-    let target = resolve_share_path(requested_path, &root)?;
-    let current_path = share_relative_path(&target, &root).unwrap_or_default();
+fn list_directory_at(requested_path: &str, root: &Path) -> Result<ShareListing> {
+    let target = resolve_share_path(requested_path, root)?;
+    let current_path = share_relative_path(&target, root).unwrap_or_default();
     let parent_path = target
         .parent()
-        .and_then(|parent| share_relative_path(parent, &root));
+        .and_then(|parent| share_relative_path(parent, root));
 
     let mut entries = fs::read_dir(&target)
         .map_err(|error| LuminaError::Transport(error.to_string()))?
@@ -65,7 +216,7 @@ pub fn list_directory(requested_path: &str) -> Result<ShareListing> {
             let size_bytes = if is_dir { 0 } else { metadata.len() };
             Some(ShareEntry {
                 name,
-                path: share_relative_path(&path, &root)?,
+                path: share_relative_path(&path, root)?,
                 is_dir,
                 size_bytes,
             })
@@ -85,44 +236,6 @@ pub fn list_directory(requested_path: &str) -> Result<ShareListing> {
         parent_path,
         entries,
     })
-}
-
-pub fn read_file_bytes(requested_path: &str, max_bytes: u64) -> Result<Vec<u8>> {
-    let root = share_root();
-    let target = resolve_share_path(requested_path, &root)?;
-    let metadata =
-        fs::metadata(&target).map_err(|error| LuminaError::Transport(error.to_string()))?;
-    if metadata.is_dir() {
-        return Err(LuminaError::Transport("cannot read a directory".into()));
-    }
-    if metadata.len() > max_bytes.max(1) {
-        return Err(LuminaError::Other("file exceeds size limit".into()));
-    }
-
-    let mut file =
-        File::open(&target).map_err(|error| LuminaError::Transport(error.to_string()))?;
-    let mut out = Vec::with_capacity(metadata.len() as usize);
-    file.read_to_end(&mut out)
-        .map_err(|error| LuminaError::Transport(error.to_string()))?;
-    Ok(out)
-}
-
-pub fn write_file_bytes(requested_path: &str, data: &[u8]) -> Result<u64> {
-    publish_share_file(requested_path, &mut Cursor::new(data))
-}
-
-pub fn upload_local_file(local_path: &Path, remote_path: &str) -> Result<u64> {
-    publish_share_file(remote_path, &mut File::open(local_path)?)
-}
-
-fn publish_share_file(requested_path: &str, source: &mut impl Read) -> Result<u64> {
-    let target = resolve_share_path(requested_path, &share_root())?;
-    lumina_core::received_download::save_received_file(source, &target)
-}
-
-pub fn download_to_local(remote_path: &str, local_path: &Path) -> Result<u64> {
-    let bytes = read_file_bytes(remote_path, 100 * 1024 * 1024)?;
-    lumina_core::received_download::save_received_file(&mut Cursor::new(bytes), local_path)
 }
 
 fn resolve_share_path(requested_path: &str, root: &Path) -> Result<PathBuf> {
@@ -197,6 +310,50 @@ mod download_tests {
 
     static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
 
+    #[test]
+    fn copy_rejects_source_growth_and_leaves_no_published_file() {
+        let scratch = Scratch::new();
+        let share = RdpLocalShare::new(share_root());
+        fs::write(&scratch.source, b"123").unwrap();
+        let file = open_copy_source(&scratch.source, 3).unwrap();
+        let mut source = ShareCopySource {
+            share: &share,
+            remaining: 3,
+            input: file,
+        };
+        use std::io::Write as _;
+        fs::OpenOptions::new()
+            .append(true)
+            .open(&scratch.source)
+            .unwrap()
+            .write_all(b"4")
+            .unwrap();
+        assert!(
+            lumina_core::received_download::save_received_file(&mut source, &scratch.destination)
+                .is_err()
+        );
+        assert!(!scratch.destination.exists());
+    }
+
+    #[test]
+    fn retired_share_cannot_publish_after_reading_the_last_byte() {
+        struct RetireAtEof<'a>(&'a RdpLocalShare);
+        impl Read for RetireAtEof<'_> {
+            fn read(&mut self, _buffer: &mut [u8]) -> io::Result<usize> {
+                self.0.retire();
+                Ok(0)
+            }
+        }
+        let scratch = Scratch::new();
+        let share = RdpLocalShare::new(share_root());
+        assert!(
+            share
+                .copy_to(&scratch.destination, RetireAtEof(&share))
+                .is_err()
+        );
+        assert!(!scratch.destination.exists());
+    }
+
     struct Scratch {
         directory: PathBuf,
         source: PathBuf,
@@ -221,7 +378,8 @@ mod download_tests {
         }
 
         fn download(&self) -> Result<u64> {
-            download_to_local(self.source.to_str().unwrap(), &self.destination)
+            RdpLocalShare::new(share_root())
+                .download_to_local(self.source.to_str().unwrap(), &self.destination)
         }
     }
 
@@ -291,9 +449,19 @@ mod download_tests {
         let scratch = Scratch::new();
         let destination = scratch.destination.to_str().unwrap();
         fs::write(&scratch.source, b"the new upload").unwrap();
-        assert_eq!(upload_local_file(&scratch.source, destination).unwrap(), 14);
+        let share = RdpLocalShare::new(share_root());
+        assert_eq!(
+            share
+                .upload_local_file(&scratch.source, destination)
+                .unwrap(),
+            14
+        );
         fs::write(&scratch.source, b"would overwrite").unwrap();
-        assert!(upload_local_file(&scratch.source, destination).is_err());
+        assert!(
+            share
+                .upload_local_file(&scratch.source, destination)
+                .is_err()
+        );
         assert_eq!(fs::read(&scratch.destination).unwrap(), b"the new upload");
         assert_eq!(fs::read_dir(&scratch.directory).unwrap().count(), 2);
     }

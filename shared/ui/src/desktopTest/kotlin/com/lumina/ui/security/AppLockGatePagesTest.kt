@@ -13,6 +13,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
 import com.lumina.domain.model.LuminaConfig
 import com.lumina.domain.security.PinHasher
+import com.lumina.ui.components.LuminaPaletteFrame
 import com.lumina.ui.theme.LuminaTheme
 import kotlin.test.Test
 import kotlin.test.assertFalse
@@ -76,6 +77,37 @@ class AppLockGatePagesTest {
         } finally {
             home.close()
             page.close()
+        }
+    }
+
+    @Test
+    fun lockRemovesTheSeparatelyHostedSearchPalette() {
+        val pinHash = PinHasher.hash("2468")
+        val config = LuminaConfig().let { it.copy(security = it.security.copy(requirePin = true, pinHash = pinHash)) }
+        val session = AppLockSession().apply { unlock(pinHash) }
+        val scene = ImageComposeScene(400, 600, Density(1f)) {
+            LuminaTheme {
+                AppLockGate(config = config, session = session) {
+                    LuminaPaletteFrame(onDismiss = {}, footer = "", onKeyEvent = { false }) {
+                        Box(Modifier.testTag("computer-search"))
+                    }
+                }
+            }
+        }
+        var time = 0L
+        fun frames() = repeat(3) {
+            Snapshot.sendApplyNotifications()
+            time += 16_000_000L
+            scene.render(time)
+        }
+        try {
+            frames()
+            assertTrue(scene.shows("computer-search"))
+            session.lock()
+            frames()
+            assertFalse(scene.shows("computer-search"))
+        } finally {
+            scene.close()
         }
     }
 }

@@ -61,6 +61,7 @@ struct Activity {
 pub struct EncoderRuntime {
     activity: Mutex<Activity>,
     encoder: EncoderState,
+    selected_preference: Mutex<Option<EncoderPreference>>,
 }
 impl EncoderRuntime {
     pub fn new(codec: VideoCodec, policy: EncoderPreference) -> Self {
@@ -92,6 +93,7 @@ impl EncoderRuntime {
                 frame: 0,
             }),
             encoder: EncoderState::new(modes),
+            selected_preference: Mutex::default(),
         }
     }
     pub fn activity(&self, action: &str) -> Result<(), String> {
@@ -173,8 +175,16 @@ impl EncoderRuntime {
             )
         })
     }
-    pub fn acknowledge(&self, id: u64) -> bool {
-        self.encoder.acknowledge(id)
+    pub fn preference_for_open(&self, startup: EncoderPreference) -> EncoderPreference {
+        self.selected_preference.lock().unwrap_or(startup)
+    }
+    pub fn acknowledge(&self, id: u64, preference: EncoderPreference) -> bool {
+        let mut selected = self.selected_preference.lock();
+        if !self.encoder.acknowledge(id) {
+            return false;
+        }
+        *selected = Some(preference);
+        true
     }
     pub fn fail(&self, id: u64, reason: String) {
         self.encoder.fail(id, reason);
@@ -319,8 +329,16 @@ mod tests {
         let old = runtime.pending().unwrap().0;
         runtime.request("cpu").unwrap();
         let new = runtime.pending().unwrap().0;
-        assert!(!runtime.acknowledge(old));
-        assert!(runtime.acknowledge(new));
+        assert!(!runtime.acknowledge(old, EncoderPreference::Gpu));
+        assert_eq!(
+            runtime.preference_for_open(EncoderPreference::Auto),
+            EncoderPreference::Auto
+        );
+        assert!(runtime.acknowledge(new, EncoderPreference::Cpu));
+        assert_eq!(
+            runtime.preference_for_open(EncoderPreference::Auto),
+            EncoderPreference::Cpu
+        );
         assert_eq!(runtime.snapshot().mode, "cpu");
     }
     #[test]

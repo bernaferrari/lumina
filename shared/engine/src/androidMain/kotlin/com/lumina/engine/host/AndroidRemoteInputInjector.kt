@@ -15,39 +15,35 @@ class AndroidRemoteInputInjector : AccessibilityService() {
 
     override fun onInterrupt() = Unit
 
-    fun injectInputJson(json: String) {
-        when (val command = parseRemoteInput(json) ?: return) {
-            is RemoteInputCommand.PointerMove -> {
-                lastX = (command.x.toDouble() * screenWidth() / captureWidth.coerceAtLeast(1)).toInt().coerceIn(0, screenWidth() - 1)
-                lastY = (command.y.toDouble() * screenHeight() / captureHeight.coerceAtLeast(1)).toInt().coerceIn(0, screenHeight() - 1)
-            }
+    private var pointer: Pair<Int, Int>? = null
+    private var touchOrigin: Pair<Int, Int>? = null
+
+    private fun inject(command: RemoteInputCommand, geometry: HostCaptureInputGeometry) {
+        when (command) {
+            is RemoteInputCommand.PointerMove -> pointer = geometry.pointer(command.x, command.y)
             is RemoteInputCommand.PointerButton -> {
+                val (x, y) = pointer ?: return
                 if (command.pressed) {
-                    when (command.button) {
-                        1 -> longPress(lastX, lastY)
-                        else -> tap(lastX, lastY)
-                    }
+                    if (command.button == 1) longPress(x, y) else tap(x, y)
                 }
             }
-            is RemoteInputCommand.Scroll -> scroll(lastX, lastY, command.dy)
+            is RemoteInputCommand.Scroll -> pointer?.let { (x, y) -> scroll(x, y, command.dy, geometry.displayHeight) }
             is RemoteInputCommand.Key -> if (command.pressed) performMappedKey(command.code)
             is RemoteInputCommand.Touch -> {
-                val x = (command.x * screenWidth()).toInt()
-                val y = (command.y * screenHeight()).toInt()
+                val (x, y) = geometry.touch(command.x, command.y)
                 when (command.action) {
-                    "DOWN" -> {
-                        touchDownX = x
-                        touchDownY = y
-                    }
-                    "MOVE" -> {
-                        lastX = x
-                        lastY = y
-                    }
+                    "DOWN" -> touchOrigin = x to y
+                    "MOVE" -> pointer = x to y
                     "UP" -> {
-                        val distance = hypot(touchDownX - x, touchDownY - y)
-                        if (distance < 24) tap(x, y) else swipe(touchDownX, touchDownY, x, y)
+                        val (startX, startY) = touchOrigin ?: return
+                        touchOrigin = null
+                        if (kotlin.math.hypot((startX - x).toDouble(), (startY - y).toDouble()) < 24) {
+                            tap(x, y)
+                        } else {
+                            swipe(startX, startY, x, y)
+                        }
                     }
-                    else -> tap(x, y)
+                    "CANCEL" -> touchOrigin = null
                 }
             }
         }
@@ -79,10 +75,10 @@ class AndroidRemoteInputInjector : AccessibilityService() {
         )
     }
 
-    private fun scroll(x: Int, y: Int, dy: Int) {
+    private fun scroll(x: Int, y: Int, dy: Int, displayHeight: Int) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N || dy == 0) return
         val startY = y.toFloat()
-        val endY = (y - dy * 8).toFloat().coerceIn(0f, screenHeight().toFloat())
+        val endY = (y - dy.toLong() * 8).toFloat().coerceIn(0f, (displayHeight - 1).toFloat())
         val path =
             Path().apply {
                 moveTo(x.toFloat(), startY)
@@ -126,38 +122,25 @@ class AndroidRemoteInputInjector : AccessibilityService() {
         performGlobalAction(action)
     }
 
-    private fun screenWidth(): Int = resources.displayMetrics.widthPixels
-
-    private fun screenHeight(): Int = resources.displayMetrics.heightPixels
-
-    private fun hypot(dx: Int, dy: Int): Double {
-        val x = dx.toDouble()
-        val y = dy.toDouble()
-        return kotlin.math.sqrt(x * x + y * y)
-    }
-
     companion object {
+        private val geometryLock = Any()
+        private var geometry: HostCaptureInputGeometry? = null
+
         @Volatile
         var instance: AndroidRemoteInputInjector? = null
-        private var lastX = 0
-        private var lastY = 0
-        private var touchDownX = 0
-        private var touchDownY = 0
+            private set
 
-        @Volatile
-        private var captureWidth = 1
-
-        @Volatile
-        private var captureHeight = 1
-
-        fun setCaptureSize(width: Int, height: Int) {
-            captureWidth = width.coerceAtLeast(1)
-            captureHeight = height.coerceAtLeast(1)
+        internal fun updateCaptureGeometry(geometry: HostCaptureInputGeometry?) = synchronized(geometryLock) {
+            this.geometry = geometry
+            instance?.pointer = null
+            instance?.touchOrigin = null
         }
 
-        fun inject(json: String) {
-            instance?.injectInputJson(json)
-        }
+        internal fun inject(command: RemoteInputCommand, timestampUs: Long?, isCurrent: () -> Boolean) =
+            synchronized(geometryLock) {
+                val current = geometry ?: return@synchronized
+                if (current.accepts(timestampUs) && isCurrent()) instance?.inject(command, current)
+            }
     }
 
     override fun onServiceConnected() {

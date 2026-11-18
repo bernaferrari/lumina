@@ -249,8 +249,7 @@ internal class SessionProtocolOpener(
                             media = state.media.copy(
                                 collaborationSupported = negotiated.agreed.collaboration && !protocolBridgeSession,
                                 collaborationEnabled = false,
-                                audioSupported = (negotiated.agreed.bidirectionalAudio && !protocolBridgeSession) ||
-                                    rdpSession,
+                                audioSupported = negotiated.agreed.bidirectionalAudio && !protocolBridgeSession,
                                 audioEnabled = false,
                                 recordingSupported = if (protocolBridgeSession) {
                                     bridgeRecording

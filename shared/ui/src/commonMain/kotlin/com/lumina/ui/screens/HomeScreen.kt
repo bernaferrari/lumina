@@ -105,7 +105,6 @@ fun HomeScreen(
     resumeSignal: com.lumina.ui.navigation.HomeResumeSignal? = null,
     onShowMessage: suspend (String) -> Unit = {},
     viewModel: HomeViewModel = koinInject(),
-    previewStore: com.lumina.ui.preview.HostPreviewStore = koinInject(),
     receivedFilesHistory: ReceivedFilesHistory = koinInject(),
 ) {
     val l10nCouldnTOpenReceived = stringResource(Res.string.screens_couldn_t_open_received_files_check)

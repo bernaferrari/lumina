@@ -3,6 +3,7 @@ package com.lumina.ui.viewmodel.home
 import com.lumina.connectivity.rdp.RdpMachineStore
 import com.lumina.connectivity.relay.RelayBootstrapClient
 import com.lumina.connectivity.relay.RelayDeviceRegistry
+import com.lumina.connectivity.relay.manualRelayHostId
 import com.lumina.connectivity.relay.syncRelayBootstrap
 import com.lumina.connectivity.vnc.VncMachineStore
 import com.lumina.connectivity.vnc.connectionProfileForHost
@@ -87,33 +88,15 @@ class HomeConnectCoordinator(
         return SupportCodeConnectResult(deviceId = conn.deviceId)
     }
 
-    suspend fun prepareRelayDeviceConnect(deviceId: String, password: String, displayName: String) {
-        credentialVault.saveRelayPassword(deviceId, displayName, password)
-        configRepository.updateConfig { config ->
-            config.copy(
-                viewer =
-                config.viewer.copy(
-                    relayConnectPassword = password,
-                    relayConnectDeviceId = deviceId,
-                    relayConnectUrl = config.connectivity.relayUrl,
-                ),
-            )
-        }
-    }
-
-    /**
-     * Keeps a Lumina ID's password the way [prepareRelayDeviceConnect] does, so the saved
-     * computer opens later exactly as one connected from Home would, without connecting now.
-     */
-    suspend fun saveRelayDevicePassword(deviceId: String, password: String, displayName: String) {
-        credentialVault.saveRelayPassword(deviceId, displayName, password)
-        configRepository.updateConfig { config ->
-            config.copy(viewer = config.viewer.copy(
-                relayConnectPassword = password,
-                relayConnectDeviceId = deviceId,
-                relayConnectUrl = config.connectivity.relayUrl,
-            ))
-        }
+    /** Stores the route and its password for either Add or Connect. */
+    suspend fun saveRelayComputer(deviceId: String, password: String, displayName: String): String {
+        val relayUrl = checkNotNull(configRepository.getConfig().connectivity.relayUrl) { "Add a connection server in settings." }
+        val hostId = checkNotNull(manualRelayHostId(relayUrl, deviceId)) { "Invalid relay address or device ID." }
+        val base = sessionRepository.getProfiles().firstOrNull { it.id == hostId }
+            ?: ConnectionProfile(id = hostId, name = displayName, hostId = hostId)
+        sessionRepository.saveProfile(base.copy(relayUrl = relayUrl, relayDeviceId = deviceId, directP2P = false))
+        credentialVault.saveRelayPassword(hostId, base.name, password)
+        return hostId
     }
 
     suspend fun prepareHostConnect(host: RemoteHost?) {

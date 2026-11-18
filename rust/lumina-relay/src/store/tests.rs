@@ -251,7 +251,7 @@ fn write_failures_are_reported_not_swallowed() {
     assert!(store.insert_session_log(&log("s", "d", 1.0)).is_err());
     assert!(
         store
-            .insert_session_with_log("s", "d", "t", "h", "WEBRTC", 1.0, &log("s", "d", 1.0))
+            .insert_session_with_log("t", "h", &log("s", "d", 1.0))
             .is_err()
     );
     assert!(store.get_session("s").unwrap().is_none());
@@ -271,11 +271,50 @@ fn session_and_history_rows_are_written_atomically() {
         .unwrap();
     assert!(
         store
-            .insert_session_with_log("s", "d", "t", "h", "WEBRTC", 1.0, &log("s", "d", 1.0))
+            .insert_session_with_log("t", "h", &log("s", "d", 1.0))
             .is_err()
     );
     // The ledger row must not survive the failed history insert.
     assert!(store.get_session("s").unwrap().is_none());
+}
+
+#[test]
+fn support_code_survives_a_failed_session_transaction() {
+    let store = RelayStore::in_memory().unwrap();
+    store
+        .insert_support_code("HELPER", "device", "unused", 20.0)
+        .unwrap();
+    store
+        .conn
+        .lock()
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER no_history BEFORE INSERT ON session_history
+         BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+        )
+        .unwrap();
+    let entry = log("session", "device", 1.0);
+    assert!(
+        store
+            .open_support_session("HELPER", "viewer", "host", &entry)
+            .is_err()
+    );
+    assert!(store.support_code_exists("HELPER").unwrap());
+    assert!(store.get_session("session").unwrap().is_none());
+
+    store
+        .conn
+        .lock()
+        .unwrap()
+        .execute_batch("DROP TRIGGER no_history")
+        .unwrap();
+    assert!(
+        store
+            .open_support_session("HELPER", "viewer", "host", &entry)
+            .unwrap()
+    );
+    assert!(!store.support_code_exists("HELPER").unwrap());
+    assert!(store.get_session("session").unwrap().is_some());
 }
 
 #[test]

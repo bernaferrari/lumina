@@ -695,8 +695,10 @@ internal class ConnectionGenerationGuard {
         ++currentGeneration
     }
 
-    fun retire(): Long = lock.withLock {
-        ++currentGeneration
+    fun retire(publish: () -> Unit = {}): Long = lock.withLock {
+        val retired = ++currentGeneration
+        publish()
+        retired
     }
 
     fun isCurrent(generation: Long): Boolean = lock.withLock {

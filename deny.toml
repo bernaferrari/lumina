@@ -26,6 +26,10 @@ ignore = [
 # cargo-deny >=0.19 removed the `default`/`unlicensed`/`copyleft` catch-alls, so
 # every license must be explicitly allowed. Append a license here when a new dependency needs one.
 [licenses]
+exceptions = [
+    { crate = "minicbor", allow = ["BlueOak-1.0.0"] },
+    { crate = "minicbor-derive", allow = ["BlueOak-1.0.0"] },
+]
 allow = [
     "MIT",
     "Apache-2.0",

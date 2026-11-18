@@ -139,6 +139,8 @@
     <string name="session_connect_help">[Çĥéçķ ţĥåţ ţĥé öţĥéŕ çöɱþûţéŕ îš åŵåķé, šĥåŕîñĝ, åñđ öñ ýöûŕ ñéţŵöŕķ öŕ çöññéçţîöñ šéŕṽéŕ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ šéṽéñ]</string>
     <string name="session_go_back">[Ĝö ƀåçķ öñé]</string>
     <string name="session_try_again">[Ţŕý åĝåîñ öñé]</string>
+    <string name="session_display_switch_requested">[Ŕéǫûéšţéđ %1$s. Îñþûţ ŕéšûɱéš ŵĥéñ îţš þîçţûŕé åŕŕîṽéš. öñé ţŵö ţĥŕéé ƒöûŕ]</string>
+    <string name="session_display_switch_presentation_unavailable">[Ţĥîš ṽîéŵéŕ çåñ’ţ šåƒéļý šŵîţçĥ đîšþļåýš đûŕîñĝ ĥåŕđŵåŕé þļåýƀåçķ. Ûšé ţĥé ƀŕöŵšéŕ öŕ đéšķţöþ ṽîéŵéŕ ţö šŵîţçĥ đîšþļåýš. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ šéṽéñ éîĝĥţ]</string>
     <string name="session_display_switch_failed">[Çöûļđñ’ţ šŵîţçĥ đîšþļåýš. Ţŕý åĝåîñ. öñé ţŵö ţĥŕéé]</string>
     <string name="session_controls_hint">[Çöñţŕöļš ƒļöåţ öṽéŕ ţĥé ṽîđéö öñçé çöññéçţéđ. öñé ţŵö ţĥŕéé ƒöûŕ]</string>
     <string name="session_diagnostic_title">[Çöññéçţîöñ đîåĝñöšţîçš öñé ţŵö]</string>
@@ -810,4 +812,9 @@
     <string name="desktop_position_y">[Ṽéŕţîçåļ þöšîţîöñ öñé ţŵö]</string>
     <string name="desktop_position_apply">[Ṁöṽé ŵîñđöŵ öñé]</string>
     <string name="desktop_minimized_windows">[Ṁîñîɱîžéđ ŵîñđöŵš öñé ţŵö]</string>
+    <string name="saved_computer_read_error">[Çöûļđñ’ţ ļöåđ šåṽéđ %1$s çöɱþûţéŕš. öñé ţŵö ţĥŕéé]</string>
+    <string name="auth_rdp_rejected">[Ţĥé çöɱþûţéŕ ŕéĵéçţéđ ţĥéšé šîĝñ-îñ đéţåîļš. Çĥéçķ ţĥé ûšéŕñåɱé, þåššŵöŕđ åñđ đöɱåîñ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ]</string>
+    <string name="session_choose_another_file">[Çĥööšé åñöţĥéŕ ƒîļé öñé ţŵö]</string>
+    <string name="clipboard_image_too_large">[Ţĥîš çļîþƀöåŕđ îɱåĝé éẋçééđš 8 ṀƁ. Šéñđ îţ åš å ƒîļé. öñé ţŵö ţĥŕéé ƒöûŕ]</string>
+    <string name="file_drop_read_failed">[Çöûļđñ’ţ ŕéåđ öñé öŕ ɱöŕé đŕöþþéđ ƒîļéš. öñé ţŵö ţĥŕéé]</string>
 </resources>

@@ -126,6 +126,21 @@ class HostUpdates(unittest.TestCase):
     def stage(self):
         self.assertEqual('available', self.updater.perform('check')['state'])
 
+    def test_update_gate_uses_the_same_xdg_config_rules_as_the_host(self):
+        for configured in ('', 'relative-state', str(self.home / 'xdg-config')):
+            with self.subTest(configured=configured), patch.dict(os.environ, {
+                'XDG_CONFIG_HOME': configured, 'XDG_CACHE_HOME': configured,
+            }):
+                updater = updates.Updater(home=self.home)
+                config = Path(configured) if Path(configured).is_absolute() else self.home / '.config'
+                cache = Path(configured) if Path(configured).is_absolute() else self.home / '.cache'
+                self.assertEqual(config / 'lumina', updater.config)
+                self.assertEqual(cache / 'lumina/updates', updater.cache)
+                with updater.lock('update.lock'):
+                    with (config / 'lumina/update.lock').open('a+b') as lock:
+                        with self.assertRaises(BlockingIOError):
+                            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+
     def test_signed_update_keeps_pairing_and_service_configuration(self):
         self.stage()
         self.assertEqual('current', self.updater.perform('apply')['state'])
@@ -174,6 +189,28 @@ class HostUpdates(unittest.TestCase):
         self.assertTrue(self.updater.running)
         self.assertEqual(['stop', 'start', 'stop', 'start'], self.updater.operations)
         self.assertEqual(0o600, self.trust.stat().st_mode & 0o777)
+
+    def test_failed_update_activation_restores_the_entire_managed_install(self):
+        for index, target in enumerate(self.updater.managed_files()[1:], 1):
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(f'original integration {index}')
+        before = {path: path.read_bytes() for path in self.updater.managed_files()}
+        integration = self.root / 'payload/lumina-host/omarchy/install-updater.py'
+        integration.parent.mkdir()
+        integration.write_text(f'''
+def activate(source, home, start_timer):
+    from pathlib import Path
+    for target in {list(map(str, self.updater.managed_files()[1:]))!r}:
+        Path(target).write_text('changed by activation')
+    raise ValueError('integration could not activate')
+''')
+        self.create_release('0.2.0')
+        self.stage()
+
+        self.assertEqual('error', self.updater.perform('apply')['state'])
+        self.assertEqual(before, {path: path.read_bytes() for path in before})
+        self.assertFalse(self.updater.activation_dir.exists())
+        self.assertTrue(self.updater.running)
 
     def test_crash_journal_recovers_before_new_work(self):
         import shutil
@@ -272,7 +309,7 @@ update.run = lambda args: subprocess.CompletedProcess(args, 3)
 spec = importlib.util.spec_from_file_location('installer', root / 'omarchy/install-updater.py')
 installer = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(installer)
-with installer.idle_install(home) as installing, installer.restore_on_activation_failure(installing):
+with installer.idle_install(home) as installing, installing.activation():
     installing.binary.write_text('replacement')
     current = home / '.local/share/lumina-updater/current'
     current.unlink()

@@ -64,49 +64,24 @@ impl SCStreamOutputTrait for SckFrameHandler {
 }
 
 pub struct SckBackend {
+    config: CaptureConfig,
+    source: Option<CaptureSource>,
+}
+
+enum CaptureSource {
+    Screen(SckStream),
+    Scrap(ScrapBackend),
+}
+
+struct SckStream {
     slot: Arc<FrameSlot>,
-    output_identity: String,
-    display_index: usize,
-    stream: Option<SCStream>,
-    fallback: Option<ScrapBackend>,
+    stream: SCStream,
 }
 
 impl SckBackend {
     pub fn new(config: &CaptureConfig) -> Result<Self> {
-        match Self::try_sck(config) {
-            Ok(backend) => {
-                info!(
-                    "ScreenCaptureKit capture active for display {}",
-                    config.display_index
-                );
-                Ok(backend)
-            }
-            Err(error) => {
-                warn!("ScreenCaptureKit unavailable ({error}); falling back to scrap");
-                Ok(Self {
-                    slot: Arc::new(FrameSlot {
-                        latest: Mutex::new(None),
-                    }),
-                    output_identity: String::new(),
-                    display_index: config.display_index,
-                    stream: None,
-                    fallback: Some(ScrapBackend::new(config)?),
-                })
-            }
-        }
-    }
-
-    fn stream_configuration(width: u32, height: u32, show_cursor: bool) -> SCStreamConfiguration {
-        SCStreamConfiguration::new()
-            .with_width(width)
-            .with_height(height)
-            .with_pixel_format(SckPixelFormat::YCbCr_420v)
-            .with_shows_cursor(show_cursor)
-    }
-
-    fn try_sck(config: &CaptureConfig) -> Result<Self> {
-        let content = SCShareableContent::get()
-            .map_err(|error| LuminaError::Capture(format!("SCK shareable content: {error}")))?;
+        // Bind the display identity before parking the producer. A later
+        // re-enumeration must not silently move capture to a different display.
         let native = crate::native_geometry::list_native_displays()?;
         let selected = crate::native_geometry::selected_native_display(
             &native,
@@ -114,94 +89,88 @@ impl SckBackend {
             config.display_index,
         )
         .ok_or_else(|| LuminaError::Capture("selected SCK display geometry unavailable".into()))?;
+        let mut config = config.clone();
+        config.display_name = Some(selected.identity.clone());
+        config.display_index = selected.info.index;
+        Ok(Self {
+            config,
+            source: None,
+        })
+    }
+
+    fn open_source(&self) -> Result<CaptureSource> {
+        match self.open_screen() {
+            Ok(screen) => Ok(CaptureSource::Screen(screen)),
+            Err(error) => {
+                warn!("ScreenCaptureKit unavailable ({error}); falling back to scrap");
+                Ok(CaptureSource::Scrap(ScrapBackend::new(&self.config)?))
+            }
+        }
+    }
+
+    fn open_screen(&self) -> Result<SckStream> {
+        let content = SCShareableContent::get()
+            .map_err(|error| LuminaError::Capture(format!("SCK shareable content: {error}")))?;
+        let display_id = self
+            .config
+            .display_name
+            .as_deref()
+            .and_then(|name| name.strip_prefix("cgdisplay:"))
+            .and_then(|id| id.parse::<u32>().ok())
+            .ok_or_else(|| {
+                LuminaError::Capture("invalid ScreenCaptureKit display identity".into())
+            })?;
         let displays = content.displays();
         let display = displays
             .iter()
-            .find(|display| format!("cgdisplay:{}", display.display_id()) == selected.identity)
-            .ok_or_else(|| {
-                LuminaError::Capture(format!(
-                    "SCK selected output {} unavailable",
-                    selected.identity
-                ))
-            })?;
-
-        let output_identity = format!("cgdisplay:{}", display.display_id());
-        let width = display.width();
-        let height = display.height();
+            .find(|display| display.display_id() == display_id)
+            .ok_or_else(|| LuminaError::Capture("selected SCK display unavailable".into()))?;
         let filter = SCContentFilter::create()
             .with_display(display)
             .with_excluding_windows(&[])
             .build()
             .map_err(|error| LuminaError::Capture(format!("SCK content filter: {error}")))?;
 
-        let stream_config = Self::stream_configuration(width, height, config.show_cursor);
+        let config = |format| {
+            SCStreamConfiguration::new()
+                .with_width(display.width())
+                .with_height(display.height())
+                .with_pixel_format(format)
+                .with_shows_cursor(self.config.show_cursor)
+        };
+        match SckStream::start(&filter, &config(SckPixelFormat::YCbCr_420v)) {
+            Ok(stream) => {
+                info!("ScreenCaptureKit capture using NV12 (YCbCr 420v)");
+                Ok(stream)
+            }
+            Err(error) => {
+                warn!("SCK NV12 capture failed ({error}); retrying with BGRA");
+                let stream = SckStream::start(&filter, &config(SckPixelFormat::BGRA))?;
+                info!("ScreenCaptureKit capture using BGRA fallback");
+                Ok(stream)
+            }
+        }
+    }
+}
 
+impl SckStream {
+    fn start(filter: &SCContentFilter, config: &SCStreamConfiguration) -> Result<Self> {
         let slot = Arc::new(FrameSlot {
             latest: Mutex::new(None),
         });
         let handler = SckFrameHandler { slot: slot.clone() };
-
-        let mut stream = SCStream::new(&filter, &stream_config)
+        let mut stream = SCStream::new(filter, config)
             .map_err(|error| LuminaError::Capture(format!("SCK stream: {error}")))?;
         stream
             .add_output_handler(handler, SCStreamOutputType::Screen)
             .map_err(|error| LuminaError::Capture(format!("SCK screen output: {error}")))?;
-        if let Err(nv12_error) = stream.start_capture() {
-            warn!("SCK NV12 capture failed ({nv12_error}); retrying with BGRA");
-            let bgra_config = SCStreamConfiguration::new()
-                .with_width(width)
-                .with_height(height)
-                .with_pixel_format(SckPixelFormat::BGRA)
-                .with_shows_cursor(config.show_cursor);
-            let bgra_handler = SckFrameHandler { slot: slot.clone() };
-            let mut stream = SCStream::new(&filter, &bgra_config)
-                .map_err(|error| LuminaError::Capture(format!("SCK BGRA stream: {error}")))?;
-            stream
-                .add_output_handler(bgra_handler, SCStreamOutputType::Screen)
-                .map_err(|error| LuminaError::Capture(format!("SCK BGRA output: {error}")))?;
-            stream
-                .start_capture()
-                .map_err(|error| LuminaError::Capture(format!("SCK start_capture: {error}")))?;
-            info!("ScreenCaptureKit capture using BGRA fallback");
-            return Ok(Self {
-                slot,
-                output_identity,
-                display_index: selected.info.index,
-                stream: Some(stream),
-                fallback: None,
-            });
-        }
-        info!("ScreenCaptureKit capture using NV12 (YCbCr 420v)");
-
-        Ok(Self {
-            slot,
-            output_identity,
-            display_index: selected.info.index,
-            stream: Some(stream),
-            fallback: None,
-        })
-    }
-}
-
-impl CaptureBackend for SckBackend {
-    fn active_output_name(&self) -> Option<&str> {
-        self.fallback
-            .as_ref()
-            .and_then(|fallback| fallback.active_output_name())
-            .or(Some(&self.output_identity))
-    }
-    fn active_display_index(&self) -> Option<usize> {
-        self.fallback
-            .as_ref()
-            .and_then(|fallback| fallback.active_display_index())
-            .or(Some(self.display_index))
+        stream
+            .start_capture()
+            .map_err(|error| LuminaError::Capture(format!("SCK start_capture: {error}")))?;
+        Ok(Self { slot, stream })
     }
 
     fn capture_frame(&mut self) -> Result<CapturedFrame> {
-        if let Some(fallback) = self.fallback.as_mut() {
-            return fallback.capture_frame();
-        }
-
         for _ in 0..80 {
             if let Some(frame) = self.slot.latest.lock().take() {
                 return Ok(frame);
@@ -214,11 +183,40 @@ impl CaptureBackend for SckBackend {
     }
 }
 
-impl Drop for SckBackend {
+impl Drop for SckStream {
     fn drop(&mut self) {
-        if let Some(stream) = self.stream.as_mut() {
-            let _ = stream.stop_capture();
+        if let Err(error) = self.stream.stop_capture() {
+            warn!("ScreenCaptureKit capture did not stop cleanly: {error}");
         }
+    }
+}
+
+impl CaptureBackend for SckBackend {
+    fn active_output_name(&self) -> Option<&str> {
+        self.config.display_name.as_deref()
+    }
+
+    fn active_display_index(&self) -> Option<usize> {
+        match &self.source {
+            Some(CaptureSource::Scrap(fallback)) => fallback.active_display_index(),
+            _ => Some(self.config.display_index),
+        }
+    }
+
+    fn capture_frame(&mut self) -> Result<CapturedFrame> {
+        if self.source.is_none() {
+            self.source = Some(self.open_source()?);
+        }
+        match self.source.as_mut().expect("active capture source") {
+            CaptureSource::Screen(screen) => screen.capture_frame(),
+            CaptureSource::Scrap(fallback) => fallback.capture_frame(),
+        }
+    }
+
+    fn pause(&mut self) {
+        // Dropping the stream stops capture and detaches its frame slot. Even
+        // a callback already in flight cannot publish into the resumed stream.
+        self.source = None;
     }
 }
 

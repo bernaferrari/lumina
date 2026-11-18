@@ -200,49 +200,58 @@ impl PublicationReservation {
         receipt: Arc<CommittedReceivedFile>,
         finished: Finished,
     ) -> bool {
-        let Some(shared) = self.shared.upgrade() else {
-            return false;
-        };
         if transport.generation() != self.generation {
             return false;
         }
-        // Pure memory preparation only. Only an actual completed local descriptor may call this.
-        let job = Arc::new(Job {
+        let owner = owner.lock();
+        let task = task.lock();
+        *owner
+            && *task
+            && transport
+                .publish_if_active(|| self.enqueue(name, receipt, finished))
+                .unwrap_or(false)
+    }
+
+    /// Called while the RDP share or SSH sidecar still owns the source.
+    pub(crate) fn accept_local(
+        &self,
+        name: String,
+        receipt: Arc<CommittedReceivedFile>,
+        finished: Finished,
+    ) -> bool {
+        self.generation == 0 && self.enqueue(name, receipt, finished)
+    }
+
+    fn enqueue(
+        &self,
+        name: String,
+        receipt: Arc<CommittedReceivedFile>,
+        finished: Finished,
+    ) -> bool {
+        let Some(shared) = self.shared.upgrade() else {
+            return false;
+        };
+        let mut work = shared.work.lock();
+        if work.closing {
+            return false;
+        }
+        let Some(slot) = work.slots.iter_mut().find(|slot| slot.id == self.id) else {
+            return false;
+        };
+        if slot.job.is_some() {
+            return false;
+        }
+        slot.job = Some(Arc::new(Job {
             name,
             receipt,
             token: Mutex::new(None),
             finished,
-        });
-        let accepted = {
-            let owner = owner.lock();
-            let task = task.lock();
-            if !*owner || !*task {
-                false
-            } else {
-                transport
-                    .publish_if_active(|| {
-                        let mut work = shared.work.lock();
-                        if work.closing {
-                            return false;
-                        }
-                        let Some(slot) = work.slots.iter_mut().find(|slot| slot.id == self.id)
-                        else {
-                            return false;
-                        };
-                        if slot.job.is_some() {
-                            return false;
-                        }
-                        slot.job = Some(job);
-                        true
-                    })
-                    .unwrap_or(false)
-            }
-        };
-        if accepted {
-            shared.changed.notify_one();
-        }
-        accepted
+        }));
+        drop(work);
+        shared.changed.notify_one();
+        true
     }
+
     /// Cancelling/closing a network task only releases a reservation, never an accepted EOF job.
     pub(crate) fn release_reserved(&self) {
         if let Some(shared) = self.shared.upgrade() {

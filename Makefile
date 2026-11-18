@@ -39,6 +39,20 @@ docs-check:
 smoke:
 	./scripts/crd-smoke-automated.sh
 
+.PHONY: desktop-test
+desktop-test:
+	./scripts/bindgen-kotlin.sh
+	./gradlew -Plumina.nativeProfile=debug :host-agent:test \
+	  :shared:domain:desktopTest \
+	  :app:desktop:desktopTest \
+	  :shared:connectivity:desktopTest \
+	  :shared:engine:desktopTest \
+	  :shared:network:desktopTest \
+	  :shared:eventlog:desktopTest \
+	  :shared:ui:desktopTest \
+	  :shared:plugins:desktopTest \
+	  --no-daemon
+
 # Mirrors CI: hermetic script gate (includes check-docs.sh), web tests, Rust and Kotlin suites.
 # check-android-jni.sh needs current JNI libraries from MOBILE_SCOPE=android ./scripts/build-rust-mobile.sh.
 test:
@@ -51,16 +65,8 @@ test:
 	cargo deny --manifest-path rust/Cargo.toml check
 	cargo test --workspace --manifest-path rust/Cargo.toml
 	./gradlew ktlintCheck --no-daemon
-	./gradlew :host-agent:test \
-	  :shared:domain:desktopTest \
-	  :app:desktop:desktopTest \
-	  :shared:connectivity:desktopTest \
-	  :shared:engine:desktopTest \
-	  :shared:network:desktopTest \
-	  :shared:eventlog:desktopTest \
-	  :shared:ui:desktopTest \
-	  :shared:plugins:desktopTest \
-	  :shared:domain:testAndroidHostTest \
+	$(MAKE) desktop-test
+	./gradlew :shared:domain:testAndroidHostTest \
 	  :shared:connectivity:testAndroidHostTest \
 	  :shared:engine:testAndroidHostTest \
 	  :shared:network:testAndroidHostTest \

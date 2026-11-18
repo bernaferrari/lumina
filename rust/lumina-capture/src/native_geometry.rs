@@ -1,6 +1,8 @@
 //! Native absolute-input geometry, separate from captured pixel dimensions.
 use lumina_core::control::DisplayInfo;
-use lumina_core::error::{LuminaError, Result};
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+use lumina_core::error::LuminaError;
+use lumina_core::error::Result;
 
 #[derive(Clone, Debug)]
 pub struct NativeDisplay {

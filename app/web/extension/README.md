@@ -31,7 +31,8 @@ published or signed Chrome Web Store extension.
 
 2. Click the Lumina icon. On first use, enter the **Viewer URL** supplied by your administrator, then the **Computer address or code** → **Open viewer**.
 
-   The extension opens the web viewer and connects automatically.
+   The extension opens the web viewer. Review the destination and confirm when
+   the viewer prompts you.
 
 3. Expand **Viewer setup** to change the viewer URL later. There is no default viewer deployment; opening the extension does not configure a host or gateway.
 
@@ -42,4 +43,4 @@ connect message contract, but the popup currently opens its tab directly.
 
 ## PWA (no extension)
 
-From the web viewer, use Chrome’s **Install app** button (or menu → **Install Lumina**) to add a home-screen / app shortcut with the same one-click connect flow.
+From the web viewer, use Chrome’s **Install app** button (or menu → **Install Lumina**) to add a home-screen or app shortcut.

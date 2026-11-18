@@ -29,9 +29,9 @@ axum-server = { version = "0.8", features = ["tls-rustls"] }
 tower = { version = "0.5", features = ["util"] }
 hyper-util = { version = "0.1", features = ["tokio", "server-auto"] }
 http-body-util = "0.1"
-rusqlite = { version = "0.40", features = ["bundled"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
 r2d2 = "0.8"
-r2d2_sqlite = "0.35"
+r2d2_sqlite = "0.36"
 # SSO / OpenID Connect: relay acts as an OIDC Relying Party (env-gated, off by
 # default). openidconnect drives discovery/authorize/exchange/verify; reqwest is
 # the async HTTP client passed to it (redirects disabled for SSRF safety).

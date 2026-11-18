@@ -66,7 +66,9 @@ object HostAgentLauncher {
         }
     }
 
-    fun binaryPath(): File {
+    private data class HostBinary(val file: File, val packaged: Boolean, val installedName: String)
+
+    private fun findBinary(): HostBinary? {
         val os = System.getProperty("os.name").lowercase()
         val arch = System.getProperty("os.arch").lowercase()
         val suffix =
@@ -99,14 +101,28 @@ object HostAgentLauncher {
         // Also check rust release output during development.
         candidates += File("rust/target/release/$plain")
         candidates += File("../rust/target/release/$plain")
-        val binary = candidates.firstOrNull(File::isFile)
-            ?: throw IllegalStateException(
-                "lumina-host-agent binary not found (looked for $name / $plain under " +
-                    "compose resources, bin/, and rust/target/release). " +
-                    "Run ./scripts/build-rust.sh release or package-desktop.sh first.",
-            )
-        if (packagedResources != null && binary.toPath().startsWith(packagedResources.toPath())) {
-            return installPackagedBinary(binary, plain)
+        val binary = candidates.firstOrNull(File::isFile) ?: return null
+        val packaged = packagedResources != null && binary.toPath().startsWith(packagedResources.toPath())
+        return HostBinary(binary, packaged, plain)
+    }
+
+    /** Resolve an executable for a read-only query without copying bundled resources. */
+    fun statusBinaryPath(): File? {
+        val home = File(System.getProperty("user.home"))
+        val external = File(home, ".local/bin/lumina-host-agent")
+        if (external.isFile && external.canExecute()) return external
+        val candidate = findBinary() ?: return null
+        if (candidate.file.canExecute()) return candidate.file
+        return File(home, ".lumina/bin/${candidate.installedName}").takeIf { it.isFile && it.canExecute() }
+    }
+
+    fun binaryPath(): File {
+        val candidate = findBinary() ?: error(
+            "lumina-host-agent binary not found. Run ./scripts/build-rust.sh release or package-desktop.sh first.",
+        )
+        val binary = candidate.file
+        if (candidate.packaged) {
+            return installPackagedBinary(binary, candidate.installedName)
         }
         check(binary.canExecute()) {
             "lumina-host-agent is not executable: ${binary.absolutePath}"
@@ -114,6 +130,16 @@ object HostAgentLauncher {
         return binary
     }
 
+    private data class FileStamp(val size: Long, val changed: java.nio.file.attribute.FileTime)
+    private data class VerifiedBinary(val source: File, val sourceStamp: FileStamp, val destination: File, val destinationStamp: FileStamp)
+    private var verifiedBinary: VerifiedBinary? = null
+
+    private fun fileStamp(path: File): FileStamp? = runCatching {
+        val attributes = Files.readAttributes(path.toPath(), java.nio.file.attribute.BasicFileAttributes::class.java)
+        FileStamp(attributes.size(), attributes.lastModifiedTime())
+    }.getOrNull()
+
+    @Synchronized
     private fun installPackagedBinary(source: File, fileName: String): File {
         val userHome = System.getProperty("user.home") ?: "."
         val installDirectory = File(userHome, ".lumina/bin").apply { mkdirs() }
@@ -121,9 +147,15 @@ object HostAgentLauncher {
             "Could not create Lumina runtime directory: ${installDirectory.absolutePath}"
         }
         val installed = File(installDirectory, fileName)
-        // Status polling must not replace a running executable. Compare content,
-        // then replace the inode atomically only when a packaged update changed it.
-        if (installed.isFile && Files.mismatch(source.toPath(), installed.toPath()) == -1L) return installed
+        val sourceStamp = checkNotNull(fileStamp(source))
+        val destinationStamp = fileStamp(installed)
+        if (destinationStamp != null && installed.canExecute()) {
+            val observed = VerifiedBinary(source, sourceStamp, installed, destinationStamp)
+            if (observed == verifiedBinary || Files.mismatch(source.toPath(), installed.toPath()) == -1L) {
+                verifiedBinary = observed
+                return installed
+            }
+        }
         val staged = Files.createTempFile(installDirectory.toPath(), ".host-agent-", ".next")
         try {
             Files.copy(source.toPath(), staged, StandardCopyOption.REPLACE_EXISTING)
@@ -139,6 +171,7 @@ object HostAgentLauncher {
                 "Could not make the Lumina host executable: ${installed.absolutePath}"
             }
         }
+        verifiedBinary = fileStamp(installed)?.let { VerifiedBinary(source, sourceStamp, installed, it) }
         return installed
     }
 

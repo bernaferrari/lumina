@@ -21,7 +21,7 @@ import {
  * @param {{
  *   getEls: () => object,
  *   getSessionUi: () => object,
- *   captureTransport: () => { isCurrent: () => boolean, sendDrained: (buffer: ArrayBuffer, stillActive: () => boolean) => Promise<boolean> },
+ *   captureTransport: () => { ownsEndpoint: () => boolean, isCurrent: () => boolean, sendDrained: (buffer: ArrayBuffer, stillActive: () => boolean) => Promise<boolean> },
  *   setStatus: (text: string, tone?: string) => void,
  * }} deps Injected session dependencies.
  * @returns {{
@@ -31,6 +31,7 @@ import {
  *   handleFileChunk: (chunk: object) => void,
  *   handleFileAck: (ack: object) => void,
  *   finishIncomingDownload: (transferId: string, incoming: object) => void,
+ *   captureFileSelection: () => ((file: File) => Promise<void>) | null,
  *   uploadSelectedFile: (file: File) => Promise<void>,
  *   uploadSelectedFiles: (files: Iterable<File>) => Promise<void>,
  * }}
@@ -60,13 +61,13 @@ export function createSessionFiles({
     getSessionUi().incomingFiles.delete(transferId);
     abortWriter(incoming?.writer);
     (incoming?.owner || captureTransport?.())?.send?.(encodeControlFileCancel(transferId));
-    if (message) updateFileStatus(message);
+    if (message) updateFileStatus(message, true);
   }
   function cancelDownloads() {
     for (const id of [...getSessionUi().incomingFiles.keys()]) cancelIncoming(id);
     abortWriter(preparedDestination?.writer);
     preparedDestination = null;
-    updateFileStatus("Downloads cancelled.");
+    updateFileStatus("Downloads cancelled.", true);
   }
   async function prepareDownloadDestination(pickFile = window.showSaveFilePicker?.bind(window)) {
     if (!pickFile) return false;
@@ -82,7 +83,7 @@ export function createSessionFiles({
       updateFileStatus("Destination ready for the next download. Files will be written directly to disk.");
       return true;
     } catch (error) {
-      if (error.name !== "AbortError" && generation === startedGeneration) updateFileStatus("Couldn’t open the download destination. Choose another location.");
+      if (error.name !== "AbortError" && generation === startedGeneration) updateFileStatus("Couldn’t open the download destination. Choose another location.", true);
       return false;
     }
   }
@@ -93,12 +94,13 @@ export function createSessionFiles({
    * @param {string} text Status text (empty hides the element).
    * @returns {void}
    */
-  function updateFileStatus(text) {
+  function updateFileStatus(text, announce = false) {
     statusRevision += 1;
     const els = getEls();
     if (!els.fileStatus) return;
     els.fileStatus.hidden = !text;
     els.fileStatus.textContent = text;
+    if (els.fileAnnouncement && (announce || !text)) els.fileAnnouncement.textContent = text;
     if (els.btnCancelDownloads) els.btnCancelDownloads.hidden = !getSessionUi().incomingFiles.size && !preparedDestination;
   }
 
@@ -171,6 +173,7 @@ export function createSessionFiles({
         totalBytes,
         chunks: new Map(),
         received: 0,
+        written: 0,
       });
       updateFileStatus(`Receiving ${start.file_name ?? "file"}…`);
       return;
@@ -203,7 +206,7 @@ export function createSessionFiles({
     retainedUrls.set(url, blob.size);
     window.setTimeout(() => { URL.revokeObjectURL(url); retainedUrls.delete(url); }, 60_000);
     sessionUi.incomingFiles.delete(transferId);
-    updateFileStatus(`Download started: ${incoming.fileName}. Check your browser downloads.`);
+    updateFileStatus(`Download started: ${incoming.fileName}. Check your browser downloads.`, true);
     clearStatusLater();
   }
 
@@ -253,21 +256,28 @@ export function createSessionFiles({
       }
       incoming.queuedBytes += data.length;
       incoming.ending = Boolean(chunk.eof);
-      const isCurrent = () => getSessionUi().incomingFiles.get(transferId) === incoming && incoming.owner.isCurrent();
+      function keepWriting() {
+        if (getSessionUi().incomingFiles.get(transferId) !== incoming) return false;
+        if (incoming.owner.ownsEndpoint()) return true;
+        cancelIncoming(transferId);
+        return false;
+      }
       incoming.writeQueue = incoming.writeQueue.then(async () => {
-        if (!isCurrent()) return;
+        if (!keepWriting()) return;
         if (data.length) await incoming.writer.write(data);
         incoming.queuedBytes -= data.length;
-        if (!isCurrent()) return;
+        incoming.written += data.length;
+        if (!keepWriting()) return;
         if (chunk.eof) {
+          if (incoming.written !== incoming.totalBytes) throw new Error("Download is incomplete");
           await incoming.writer.close();
-          if (!isCurrent()) return;
+          if (!keepWriting()) return;
           getSessionUi().incomingFiles.delete(transferId);
-          updateFileStatus(`Saved ${incoming.fileName} to your chosen destination.`);
+          updateFileStatus(`Saved ${incoming.fileName} to your chosen destination.`, true);
           clearStatusLater();
         }
       }).catch(() => {
-        if (isCurrent()) cancelIncoming(transferId, `Couldn’t save ${incoming.fileName}. Check the destination and available disk space.`);
+        if (keepWriting()) cancelIncoming(transferId, `Couldn’t save ${incoming.fileName}. Check the destination and available disk space.`);
       });
     } else if (data.length > 0) incoming.chunks.set(offset, data);
     incoming.received += data.length;
@@ -291,7 +301,7 @@ export function createSessionFiles({
     if (incoming && (ack.state === "failed" || ack.state === "cancelled")) {
       sessionUi.incomingFiles.delete(ack.transfer_id);
       abortWriter(incoming.writer);
-      updateFileStatus(ack.state === "cancelled" ? `Cancelled ${incoming.fileName}` : `Couldn’t receive ${incoming.fileName}`);
+      updateFileStatus(ack.state === "cancelled" ? `Cancelled ${incoming.fileName}` : `Couldn’t receive ${incoming.fileName}`, true);
       return;
     }
     const transfer = sessionUi.fileTransfers.get(ack.transfer_id);
@@ -302,7 +312,7 @@ export function createSessionFiles({
     transfer.sent = received;
     if (ack.state === "failed" || ack.state === "cancelled") {
       sessionUi.fileTransfers.delete(ack.transfer_id);
-      updateFileStatus(ack.state === "cancelled" ? `Cancelled ${transfer.fileName}` : `Couldn’t send ${transfer.fileName}`);
+      updateFileStatus(ack.state === "cancelled" ? `Cancelled ${transfer.fileName}` : `Couldn’t send ${transfer.fileName}`, true);
       return;
     }
     const pct = transfer.totalBytes
@@ -316,7 +326,7 @@ export function createSessionFiles({
       && transfer.eofSent && transfer.sent === transfer.totalBytes;
     if (completed || legacyCompleted) {
       sessionUi.fileTransfers.delete(ack.transfer_id);
-      updateFileStatus(`Sent ${transfer.fileName}`);
+      updateFileStatus(`Sent ${transfer.fileName}`, true);
       clearStatusLater();
     }
   }
@@ -324,8 +334,17 @@ export function createSessionFiles({
   function captureUploadOwner() {
     const owner = captureTransport();
     const startedGeneration = generation;
-    const isCurrent = () => generation === startedGeneration && owner.isCurrent();
-    return { owner, isCurrent };
+    const ownsTransfer = () => generation === startedGeneration && owner.ownsEndpoint();
+    const isCurrent = () => ownsTransfer() && owner.isCurrent();
+    return { owner, ownsTransfer, isCurrent };
+  }
+
+  function captureFileSelection() {
+    const selection = captureUploadOwner();
+    if (!selection.isCurrent()) return null;
+    return async file => {
+      if (selection.ownsTransfer()) await uploadFile(file, selection);
+    };
   }
 
   /**
@@ -357,7 +376,7 @@ export function createSessionFiles({
     }
   }
 
-  async function uploadFile(file, { owner, isCurrent }) {
+  async function uploadFile(file, { owner, ownsTransfer, isCurrent }) {
     if (!file) return;
     if (!isCurrent()) {
       setStatus("Connect to a host before sending files", "error");
@@ -381,7 +400,10 @@ export function createSessionFiles({
       if (isCurrent()) setStatus("Could not read the selected file", "error");
       return;
     }
-    if (!isCurrent()) return;
+    if (!isCurrent()) {
+      if (ownsTransfer()) updateFileStatus("Connection interrupted. Choose the file again to retry.", true);
+      return;
+    }
     const start = {
       transfer_id: transferId,
       file_name: file.name,
@@ -391,11 +413,11 @@ export function createSessionFiles({
 
     handleFileStart(start);
     const transfer = getSessionUi().fileTransfers.get(transferId);
-    const isActive = () => isCurrent() && getSessionUi().fileTransfers.get(transferId) === transfer;
+    const isActive = () => ownsTransfer() && getSessionUi().fileTransfers.get(transferId) === transfer;
     if (!(await owner.sendDrained(encodeControlFileStart(start), isActive))) {
       if (isActive()) {
         getSessionUi().fileTransfers.delete(transferId);
-        updateFileStatus(`Couldn’t send ${file.name}`);
+        updateFileStatus(`Couldn’t send ${file.name}`, true);
         setStatus("Could not start file transfer", "error");
       }
       return;
@@ -408,8 +430,9 @@ export function createSessionFiles({
       transfer.eofSent = eof;
       if (!(await owner.sendDrained(encodeControlFileChunk(transferId, offset, chunk, eof), isActive))) {
         if (isActive()) {
+          owner.send(encodeControlFileCancel(transferId));
           getSessionUi().fileTransfers.delete(transferId);
-          updateFileStatus(`Couldn’t send ${file.name}`);
+          updateFileStatus(`Couldn’t send ${file.name}`, true);
           setStatus("File transfer interrupted", "error");
         }
         return;
@@ -422,7 +445,7 @@ export function createSessionFiles({
           if (isActive()) {
             owner.send(encodeControlFileCancel(transferId));
             getSessionUi().fileTransfers.delete(transferId);
-            updateFileStatus(`Couldn’t send ${file.name}`);
+            updateFileStatus(`Couldn’t send ${file.name}`, true);
             setStatus("Could not read the selected file", "error");
           }
           return;
@@ -440,6 +463,7 @@ export function createSessionFiles({
     handleFileChunk,
     handleFileAck,
     finishIncomingDownload,
+    captureFileSelection,
     uploadSelectedFile,
     uploadSelectedFiles,
   };

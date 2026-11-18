@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectableGroup
@@ -51,6 +52,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lumina.domain.model.Platform
 import com.lumina.domain.model.SavedHost
+import com.lumina.domain.repository.SavedProfileFailure
+import com.lumina.domain.repository.UnreadableSavedProfile
 import com.lumina.ui.components.ConnectionFormField
 import com.lumina.ui.components.LuminaConnectionDialog
 import com.lumina.ui.components.LuminaExpressiveDialog
@@ -199,7 +202,7 @@ fun AddressBookScreen(
         )
         val bottomInset = padding.calculateBottomPadding()
         val readFailed = state.vncReadFailed || state.rdpReadFailed
-        if (savedCount == 0 && !readFailed && state.machinesLoaded) {
+        if (savedCount == 0 && !readFailed && state.unreadableSavedProfiles.isEmpty() && state.machinesLoaded) {
             SavedComputersEmpty(
                 onAdd = openAdd,
                 modifier = Modifier.fillMaxSize().then(pagePadding).padding(bottom = bottomInset),
@@ -226,6 +229,9 @@ fun AddressBookScreen(
                         item {
                             SavedMachineReadError(state.vncReadFailed, state.rdpReadFailed) { viewModel.reloadSavedMachines() }
                         }
+                    }
+                    items(state.unreadableSavedProfiles, key = { "unreadable-profile-${it.id}" }) { failure ->
+                        UnreadableProfileRow(failure, openAdd)
                     }
                     item {
                         Row(
@@ -559,6 +565,21 @@ private fun SavedMachineReadError(vncFailed: Boolean, rdpFailed: Boolean, onRetr
         Text(stringResource(Res.string.saved_computer_read_error, source), Modifier.weight(1f))
         com.lumina.ui.components.OmarchyTextButton(onClick = onRetry) {
             Text(stringResource(Res.string.ux_try_again))
+        }
+    }
+}
+
+
+@Composable
+private fun UnreadableProfileRow(profile: UnreadableSavedProfile, onPair: () -> Unit) {
+    val message = when (profile.reason) {
+        SavedProfileFailure.InvalidRecord -> Res.string.saved_profile_bad_record
+        SavedProfileFailure.CredentialUnavailable -> Res.string.saved_profile_credential_unavailable
+    }
+    Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(message, profile.name), Modifier.weight(1f))
+        com.lumina.ui.components.OmarchyTextButton(onClick = onPair) {
+            Text(stringResource(Res.string.saved_profile_pair_again))
         }
     }
 }

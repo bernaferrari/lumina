@@ -9,15 +9,16 @@ import android.os.Build
 import java.util.concurrent.atomic.AtomicBoolean
 
 class AndroidHostAudioCapture {
-    private var recorder: AudioRecord? = null
-    private var thread: Thread? = null
-    private val running = AtomicBoolean(false)
+    private class Playback(val recorder: AudioRecord) {
+        val running = AtomicBoolean(true)
+        lateinit var thread: Thread
+    }
 
-    fun start(projection: MediaProjection, onPcm: (ByteArray) -> Unit) {
+    private var playback: Playback? = null
+
+    fun start(projection: MediaProjection, onPcm: (ByteArray) -> Unit, onFailure: () -> Unit) {
         stop()
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-            return
-        }
+        check(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
 
         val sampleRate = 48_000
         val channelMask = AudioFormat.CHANNEL_IN_STEREO
@@ -46,33 +47,39 @@ class AndroidHostAudioCapture {
                 .setBufferSizeInBytes(minBuffer * 2)
                 .setAudioPlaybackCaptureConfig(playbackConfig)
                 .build()
-        recorder = capture
-        running.set(true)
-        capture.startRecording()
-        thread =
-            Thread {
-                val buffer = ByteArray(minBuffer)
-                while (running.get()) {
-                    val read = capture.read(buffer, 0, buffer.size)
-                    if (read > 0) {
-                        onPcm(buffer.copyOf(read))
+        try {
+            check(capture.state == AudioRecord.STATE_INITIALIZED)
+            capture.startRecording()
+            check(capture.recordingState == AudioRecord.RECORDSTATE_RECORDING)
+            val active = Playback(capture)
+            active.thread = Thread({
+                try {
+                    val buffer = ByteArray(minBuffer)
+                    while (active.running.get()) {
+                        val count = capture.read(buffer, 0, buffer.size)
+                        if (!active.running.get()) break
+                        check(count > 0) { "Playback capture stopped returning audio" }
+                        onPcm(buffer.copyOf(count))
                     }
+                } catch (_: Exception) {
+                    if (active.running.compareAndSet(true, false)) onFailure()
                 }
-            }.apply {
-                name = "lumina-host-audio"
-                isDaemon = true
-                start()
-            }
+            }, "lumina-host-audio").apply { isDaemon = true }
+            active.thread.start()
+            playback = active
+        } catch (failure: Exception) {
+            runCatching { capture.release() }
+            throw failure
+        }
     }
 
     fun stop() {
-        running.set(false)
-        thread?.interrupt()
-        thread = null
-        recorder?.run {
-            stop()
-            release()
-        }
-        recorder = null
+        val retired = playback ?: return
+        playback = null
+        retired.running.set(false)
+        runCatching { retired.recorder.stop() }
+        retired.thread.interrupt()
+        runCatching { retired.thread.join(1_000) }
+        retired.recorder.release()
     }
 }

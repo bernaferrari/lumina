@@ -12,6 +12,8 @@ import com.lumina.domain.model.LuminaConfig
 import com.lumina.domain.model.PairingAuthorityKind
 import com.lumina.domain.model.Platform
 import com.lumina.domain.model.RemoteHost
+import com.lumina.domain.model.TransportPreference
+import com.lumina.domain.model.TransportType
 import com.lumina.domain.repository.ConfigRepository
 import com.lumina.domain.repository.DeviceTrustRepository
 import com.lumina.domain.repository.HostRepository
@@ -191,7 +193,7 @@ class PairingImportCoordinator(
             }
 
             val host = hostFor(parsed)
-            val profile = profileFor(parsed)
+            val profile = profileFor(parsed, snapshot.profile)
             val mutations = ImportMutations()
 
             try {
@@ -259,16 +261,20 @@ class PairingImportCoordinator(
         path = if (parsed.directP2P) ConnectivityPath.PRECONNECT else ConnectivityPath.RELAY,
     )
 
-    private fun profileFor(parsed: ParsedPairing): ConnectionProfile = ConnectionProfile(
+    private fun profileFor(parsed: ParsedPairing, previous: ConnectionProfile?): ConnectionProfile = ConnectionProfile(
         id = profileId(parsed.hostId),
         name = parsed.name,
         hostId = parsed.hostId,
         preferredTransport = if (parsed.browserScreen == null) {
-            com.lumina.domain.model.TransportType.QUIC
+            TransportType.QUIC
         } else {
-            com.lumina.domain.model.TransportType.WEBRTC
+            TransportType.WEBRTC
         },
-        preferredTransportOverride = if (parsed.browserScreen == null) null else com.lumina.domain.model.TransportPreference.WEBRTC,
+        preferredTransportOverride = if (parsed.browserScreen == null) {
+            previous?.takeIf { it.hostId == parsed.hostId && it.browserScreen == null }?.preferredTransportOverride
+        } else {
+            TransportPreference.WEBRTC
+        },
         relayDeviceId = parsed.relayDeviceId,
         relayUrl = parsed.relayUrl,
         relayRoutingPassword = parsed.relayRoutingPassword,

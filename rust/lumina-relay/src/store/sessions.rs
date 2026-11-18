@@ -135,22 +135,51 @@ impl RelayStore {
     /// Open a session durably: the ledger row and its session-history entry
     /// are written in one transaction, so either both exist or neither does.
     /// `token` is the viewer-role token, `host_token` the host-role token.
-    #[allow(clippy::too_many_arguments)]
     pub fn insert_session_with_log(
         &self,
-        session_id: &str,
-        device_id: &str,
         token: &str,
         host_token: &str,
-        transport: &str,
-        started_at: f64,
         entry: &SessionLogEntry,
     ) -> StoreResult<()> {
         let token = self.secrets.seal(token)?;
         let host_token = self.secrets.seal(host_token)?;
-        let tags = serde_json::to_string(&entry.tags).map_err(anyhow::Error::from)?;
         let mut conn = self.conn.lock()?;
         let tx = conn.transaction()?;
+        Self::write_session_and_log(&tx, &token, &host_token, entry)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Commit support-code consumption together with the new session and log.
+    pub fn open_support_session(
+        &self,
+        code: &str,
+        viewer_token: &str,
+        host_token: &str,
+        entry: &SessionLogEntry,
+    ) -> StoreResult<bool> {
+        let viewer_token = self.secrets.seal(viewer_token)?;
+        let host_token = self.secrets.seal(host_token)?;
+        let mut conn = self.conn.lock()?;
+        let tx = conn.transaction()?;
+        let consumed = tx.execute(
+            "DELETE FROM support_codes WHERE code = ?1 AND device_id = ?2 AND expires > ?3",
+            params![code, entry.device_id, entry.timestamp],
+        )?;
+        if consumed == 0 {
+            return Ok(false);
+        }
+        Self::write_session_and_log(&tx, &viewer_token, &host_token, entry)?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    fn write_session_and_log(
+        tx: &rusqlite::Transaction<'_>,
+        token: &str,
+        host_token: &str,
+        entry: &SessionLogEntry,
+    ) -> StoreResult<()> {
         tx.execute(
             "INSERT INTO sessions
                  (session_id, device_id, token, transport, started_at, ended_at, host_token)
@@ -160,11 +189,16 @@ impl RelayStore {
                  host_token = excluded.host_token,
                  ended_at = NULL",
             params![
-                session_id, device_id, token, transport, started_at, host_token
+                entry.session_id,
+                entry.device_id,
+                token,
+                entry.transport,
+                entry.started_at,
+                host_token
             ],
         )?;
-        insert_log_row(&tx, entry, &tags)?;
-        tx.commit()?;
+        let tags = serde_json::to_string(&entry.tags).map_err(anyhow::Error::from)?;
+        insert_log_row(tx, entry, &tags)?;
         Ok(())
     }
 
@@ -297,6 +331,18 @@ impl RelayStore {
             .is_some())
     }
 
+    /// Look up routing for a current code before attempting admission.
+    pub fn support_code_device_id(&self, code: &str, now: f64) -> StoreResult<Option<String>> {
+        let conn = self.conn.lock()?;
+        Ok(conn
+            .query_row(
+                "SELECT device_id FROM support_codes WHERE code = ?1 AND expires > ?2",
+                params![code, now],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
     /// Atomically redeem a single-use support code that is still valid at
     /// `now`. One `DELETE … RETURNING` statement both checks the expiry and
     /// consumes the row, so two concurrent redeemers on different pooled
@@ -304,6 +350,7 @@ impl RelayStore {
     /// loser's DELETE matches no row. An expired code is never returned (it is
     /// left for the eviction sweep). Returns `(device_id, password_hash,
     /// expires)`.
+    #[cfg(test)]
     pub fn take_support_code(
         &self,
         code: &str,

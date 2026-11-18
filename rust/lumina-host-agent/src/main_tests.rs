@@ -617,6 +617,54 @@ fn sharing_state_counts_watching_viewers() {
 }
 
 #[test]
+fn disconnect_policy_requires_the_last_authenticated_viewer() {
+    let sharing = SharingState::new(None, serde_json::json!({}));
+    let direct = sharing.presence();
+    let relay = sharing.presence();
+    let mut actions = 0;
+    direct.finish(|| actions += 1);
+    assert_eq!(actions, 0);
+    relay.finish(|| actions += 1);
+    assert_eq!(actions, 1);
+    // Dropping an admitted task during failure cleanup never calls the policy.
+    drop(sharing.presence());
+    assert_eq!(actions, 1);
+}
+
+#[test]
+fn concurrent_viewer_and_video_updates_leave_a_complete_latest_snapshot() {
+    let scratch = std::env::temp_dir().join(format!(
+        "lumina-state-race-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    std::fs::create_dir(&scratch).unwrap();
+    let path = scratch.join("state.json");
+    let sharing = SharingState::new(Some(path.clone()), serde_json::json!({}));
+    std::thread::scope(|threads| {
+        for _ in 0..4 {
+            threads.spawn(|| {
+                for _ in 0..8 {
+                    drop(sharing.presence());
+                }
+            });
+        }
+        threads.spawn(|| {
+            for _ in 0..8 {
+                sharing.set_video(VideoServiceStatus::failed("retrying"));
+                sharing.set_video(VideoServiceStatus::ready());
+            }
+        });
+    });
+    let document: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(document["viewers"], 0);
+    assert_eq!(document["videoState"], "ready");
+    assert_eq!(std::fs::read_dir(&scratch).unwrap().count(), 1);
+    std::fs::remove_dir_all(scratch).unwrap();
+}
+
+#[test]
 fn sharing_state_publishes_honest_video_fields() {
     let root = std::env::temp_dir().join(format!(
         "lumina-sharing-state-{}-{:?}",

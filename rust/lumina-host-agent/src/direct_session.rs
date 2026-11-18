@@ -240,6 +240,7 @@ pub(crate) async fn stream_to_client(session: DirectSession) -> lumina_core::err
     };
     let control_transport =
         control_transport::QuicControl::new(admitted.control_stream, connection.clone());
+    let presence = video_factory.state.presence();
     drop(setup_limits);
     let mut control_task = spawn_control_task(control_transport, control_session);
     let _session_guard =
@@ -254,7 +255,12 @@ pub(crate) async fn stream_to_client(session: DirectSession) -> lumina_core::err
         spawn_tunnel_acceptor(&connection, &live_trust, &tunnel_policy, tunnel_grant);
     }
 
-    pump_video(media.video_pump(&connection, &mut control_task, &admitted.video_key)).await
+    let result =
+        pump_video(media.video_pump(&connection, &mut control_task, &admitted.video_key)).await;
+    if result.is_ok() {
+        presence.finish(|| power_action::execute(video_factory.disconnect_action));
+    }
+    result
 }
 
 /// Takes one of the host's concurrent viewer places, refusing the

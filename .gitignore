@@ -69,6 +69,7 @@ __pycache__/
 # Beads / Dolt files (added by bd init)
 .dolt/
 *.db
+!/shared/domain/src/commonMain/sqldelight/com/lumina/domain/db/schemas/*.db
 .beads-credential-key
 dist/
 

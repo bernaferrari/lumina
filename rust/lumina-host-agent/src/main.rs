@@ -223,6 +223,7 @@ async fn main() -> anyhow::Result<()> {
         speed: args.speed_preset,
         preference,
         state: sharing_state.clone(),
+        disconnect_action: power_action::DisconnectPowerAction::from_cli(&args.on_disconnect),
     });
     let _audio_enabled = startup::start_host_audio(&args, &audio_tx, &capture);
     let _publication_video = startup::start_shared_video(startup::SharedVideoStart {

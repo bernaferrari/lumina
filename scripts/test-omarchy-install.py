@@ -103,7 +103,8 @@ if [[ -n "${PACMAN_ERROR:-}" ]]; then printf '%s\\n' "$PACMAN_ERROR" >&2; exit 1
                              'if [[ -x "$FAKE_BIN/$1" ]]; then exec "$FAKE_BIN/$1" "${@:2}"; fi\n')
     write(commands / 'systemctl', '#!/bin/bash\nprintf "systemctl %s\\n" "$*" >> "$TEST_LOG"\n[[ "$*" != *is-active* ]]\n')
     for name in ('omarchy', 'omarchy-shell', 'cargo', 'ufw'):
-        write(commands / name, f'#!/bin/bash\nprintf "{name} %s\\n" "$*" >> "$TEST_LOG"\n')
+        write(commands / name, f'#!/bin/bash\nprintf "{name} %s\\n" "$*" >> "$TEST_LOG"\n'
+                               f'[[ "{name} $*" != "${{TEST_FAIL:-}}" ]]\n')
 
     home = root / 'home'
     source = home / '.local/share/lumina/src'
@@ -132,6 +133,14 @@ if [[ -n "${PACMAN_ERROR:-}" ]]; then printf '%s\\n' "$PACMAN_ERROR" >&2; exit 1
     assert f'git -C {source} checkout -q --force --detach FETCH_HEAD' in calls
     assert 'sudo pacman' not in calls, 'nothing missing means no administrator prompt'
     assert (home / '.local/bin/lumina-host-agent').exists()
+
+    for failure, detail in (('omarchy bar put lumina --before omarchy.tailscale', 'could not place Lumina on the bar'),
+                            ('ufw reload', 'UFW setup is incomplete')):
+        result, _ = install(expect=1, TAGS=tags, TEST_FAIL=failure)
+        assert detail in result.stderr and 'The sharing host is installed.' in result.stderr
+        assert 'Lumina is in your bar' not in result.stdout
+        assert (home / '.local/bin/lumina-host-agent').is_file()
+        install(TAGS=tags)
 
     # Bar and menu installs use the same XDG directory as the host/updater.
     custom_config = root / 'custom-config'

@@ -8,6 +8,8 @@ import com.lumina.ui.viewmodel.TeardownLane
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import org.orbitmvi.orbit.OrbitContainerHost
 import org.orbitmvi.orbit.syntax.Syntax
 import kotlin.concurrent.Volatile
@@ -22,11 +24,8 @@ internal typealias SessionSyntax = Syntax<SessionUiState, SessionSideEffect>
  * Bookkeeping every session collaborator shares: the coroutine lanes, the
  * live engine, and the lifecycle flags that gate late work.
  *
- * All engine writes happen inside Orbit intents, which the event loop
- * serializes on Dispatchers.Default — the single-writer rule relies on that
- * confinement. [com.lumina.ui.viewmodel.SessionViewModel.close] is the one
- * out-of-intent entry point; its cleanup work is funneled through an intent
- * first.
+ * Orbit intents can overlap across suspension. Deferred work must keep the
+ * connection generation and foreground lease it was admitted under.
  */
 internal class SessionRuntime(parentScope: CoroutineScope, private val sessionRemoteIo: SessionRemoteIo) {
     val lifecycleJob = SupervisorJob(parentScope.coroutineContext[Job])
@@ -58,8 +57,15 @@ internal class SessionRuntime(parentScope: CoroutineScope, private val sessionRe
     /** Preserved across reconnects so a companion session never silently becomes video. */
     var companionSession = false
 
-    @Volatile
-    var sessionBackgrounded = false
+    private val foreground = MutableStateFlow<Any?>(Any())
+
+    var sessionBackgrounded: Boolean
+        get() = foreground.value == null
+        set(backgrounded) {
+            foreground.update { current -> if (backgrounded) null else current ?: Any() }
+        }
+
+    fun foregroundLease(): Any? = foreground.value.takeUnless { closed }
 
     suspend fun disposeProtocolEngine(owner: ProtocolEngine?) {
         if (owner == null) return

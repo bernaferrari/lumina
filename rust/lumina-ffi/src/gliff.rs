@@ -144,6 +144,7 @@ fn send_clipboard_chunks(
 #[uniffi::export]
 impl NativeGliffSession {
     #[uniffi::constructor]
+    #[allow(clippy::too_many_arguments)] // Preserve the generated constructor ABI.
     pub fn open(
         host: String,
         port: u16,

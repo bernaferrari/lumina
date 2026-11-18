@@ -83,6 +83,36 @@ impl SftpOwner {
         }
     }
 
+    #[cfg(unix)]
+    pub(crate) fn receive(
+        &self,
+        remote_path: &str,
+        file_name: String,
+    ) -> Result<crate::received_download::LuminaDownloadReceipt, LuminaFfiError> {
+        let download = crate::received_download::LocalDownload::reserve(file_name)?;
+        let handle = self.client()?;
+        let client = handle.lock().map_err(|_| LuminaFfiError::Transport)?;
+        self.require_current(&handle)?;
+        let mut staged = client
+            .read_download(remote_path, |source, size| {
+                download.read(source, size, || self.require_current(&handle).is_ok())
+            })
+            .map_err(crate::errors::received_download_error)?;
+        drop(client);
+        let accepted = {
+            let state = self.state.lock().map_err(|_| LuminaFfiError::Transport)?;
+            if !state
+                .client
+                .as_ref()
+                .is_some_and(|active| Arc::ptr_eq(active, &handle))
+            {
+                return Err(LuminaFfiError::NotInitialized);
+            }
+            staged.admit()?
+        };
+        crate::received_download::await_publication(accepted)
+    }
+
     pub(crate) fn close(&self) {
         if let Ok(mut state) = self.state.lock() {
             state.generation = state.generation.wrapping_add(1);
@@ -95,6 +125,18 @@ impl SftpOwner {
             state.retired = true;
             state.client = None;
         }
+    }
+
+    pub(crate) fn with_client<T>(
+        &self,
+        operation: impl FnOnce(&SftpClient) -> Result<T, LuminaFfiError>,
+    ) -> Result<T, LuminaFfiError> {
+        let handle = self.client()?;
+        let client = handle.lock().map_err(|_| LuminaFfiError::Transport)?;
+        self.require_current(&handle)?;
+        let result = operation(&client)?;
+        self.require_current(&handle)?;
+        Ok(result)
     }
 }
 
@@ -134,10 +176,13 @@ pub fn vnc_sftp_is_open() -> bool {
 
 #[uniffi::export]
 pub fn vnc_sftp_list(path: String) -> Result<LuminaSftpListing, LuminaFfiError> {
-    let owner = crate::vnc::sftp_owner()?;
-    let handle = owner.client()?;
-    let client = handle.lock().map_err(|_| LuminaFfiError::Transport)?;
-    owner.require_current(&handle)?;
+    crate::vnc::sftp_owner()?.with_client(|client| list_at(client, path))
+}
+
+pub(crate) fn list_at(
+    client: &SftpClient,
+    path: String,
+) -> Result<LuminaSftpListing, LuminaFfiError> {
     let current = if path.is_empty() {
         ".".to_string()
     } else {
@@ -159,46 +204,38 @@ pub fn vnc_sftp_list(path: String) -> Result<LuminaSftpListing, LuminaFfiError> 
 
 #[uniffi::export]
 pub fn vnc_sftp_download(remote_path: String, local_path: String) -> Result<u64, LuminaFfiError> {
-    let owner = crate::vnc::sftp_owner()?;
-    let handle = owner.client()?;
-    let client = handle.lock().map_err(|_| LuminaFfiError::Transport)?;
-    owner.require_current(&handle)?;
-    client
-        .download(&remote_path, Path::new(&local_path))
-        .map_err(crate::errors::received_download_error)
+    crate::vnc::sftp_owner()?.with_client(|client| {
+        client
+            .download(&remote_path, Path::new(&local_path))
+            .map_err(crate::errors::received_download_error)
+    })
 }
 
 #[uniffi::export]
 pub fn vnc_sftp_upload(local_path: String, remote_path: String) -> Result<u64, LuminaFfiError> {
-    let owner = crate::vnc::sftp_owner()?;
-    let handle = owner.client()?;
-    let client = handle.lock().map_err(|_| LuminaFfiError::Transport)?;
-    owner.require_current(&handle)?;
-    client
-        .upload(Path::new(&local_path), &remote_path)
-        .map_err(crate::errors::received_download_error)
+    crate::vnc::sftp_owner()?.with_client(|client| {
+        client
+            .upload(Path::new(&local_path), &remote_path)
+            .map_err(crate::errors::received_download_error)
+    })
 }
 
 #[uniffi::export]
 pub fn vnc_sftp_read_bytes(remote_path: String, max_bytes: u64) -> Result<Vec<u8>, LuminaFfiError> {
-    let owner = crate::vnc::sftp_owner()?;
-    let handle = owner.client()?;
-    let client = handle.lock().map_err(|_| LuminaFfiError::Transport)?;
-    owner.require_current(&handle)?;
-    client
-        .read_bytes(&remote_path, max_bytes.max(1))
-        .map_err(|_| LuminaFfiError::Transport)
+    crate::vnc::sftp_owner()?.with_client(|client| {
+        client
+            .read_bytes(&remote_path, max_bytes.max(1))
+            .map_err(|_| LuminaFfiError::Transport)
+    })
 }
 
 #[uniffi::export]
 pub fn vnc_sftp_upload_bytes(data: Vec<u8>, remote_path: String) -> Result<u64, LuminaFfiError> {
-    let owner = crate::vnc::sftp_owner()?;
-    let handle = owner.client()?;
-    let client = handle.lock().map_err(|_| LuminaFfiError::Transport)?;
-    owner.require_current(&handle)?;
-    client
-        .upload_bytes(&data, &remote_path)
-        .map_err(|_| LuminaFfiError::Transport)
+    crate::vnc::sftp_owner()?.with_client(|client| {
+        client
+            .upload_bytes(&data, &remote_path)
+            .map_err(|_| LuminaFfiError::Transport)
+    })
 }
 
 #[derive(uniffi::Record, Clone)]
@@ -209,10 +246,13 @@ pub struct LuminaSshExecResult {
 
 #[uniffi::export]
 pub fn vnc_ssh_exec(command: String) -> Result<LuminaSshExecResult, LuminaFfiError> {
-    let owner = crate::vnc::sftp_owner()?;
-    let handle = owner.client()?;
-    let client = handle.lock().map_err(|_| LuminaFfiError::Transport)?;
-    owner.require_current(&handle)?;
+    crate::vnc::sftp_owner()?.with_client(|client| exec_on(client, command))
+}
+
+pub(crate) fn exec_on(
+    client: &SftpClient,
+    command: String,
+) -> Result<LuminaSshExecResult, LuminaFfiError> {
     let (exit_code, output) = client
         .exec(&command)
         .map_err(|_| LuminaFfiError::Transport)?;

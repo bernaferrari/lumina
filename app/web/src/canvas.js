@@ -32,6 +32,7 @@ export class StreamCanvas {
     const width = Math.max(1, Math.floor(rect.width * dpr));
     const height = Math.max(1, Math.floor(rect.height * dpr));
     if (this.canvas.width !== width || this.canvas.height !== height) {
+      this.presentedFrameUs = null;
       this.canvas.width = width;
       this.canvas.height = height;
       if (redraw) this.redraw();
@@ -79,6 +80,8 @@ export class StreamCanvas {
   }
   dispose() {
     this.presentedFrameUs = null;
+    // Reset the backing bitmap as well as retiring frame references.
+    this.canvas.width = this.canvas.width;
     this.zoom = 1; this.panX = this.panY = 0;
     this.frameWidth = 0;
     this.frameHeight = 0;

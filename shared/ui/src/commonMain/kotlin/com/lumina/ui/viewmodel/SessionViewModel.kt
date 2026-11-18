@@ -32,7 +32,6 @@ import com.lumina.plugins.SessionPluginCoordinator
 import com.lumina.ui.components.RemoteSpecialKey
 import com.lumina.ui.components.RemoteTextDeliveryMode
 import com.lumina.ui.platform.ReceivedFilesHistory
-import com.lumina.ui.preview.HostPreviewStore
 import com.lumina.ui.text.UiText
 import com.lumina.ui.text.verbatim
 import com.lumina.ui.viewmodel.session.NativeStreamPerformanceBackend
@@ -101,7 +100,6 @@ class SessionViewModel(
     private val engineFactory: ProtocolEngineFactory,
     private val pluginCoordinator: SessionPluginCoordinator,
     private val configRepository: ConfigRepository,
-    private val hostPreviewStore: HostPreviewStore,
     private val interactionLogger: InteractionLogger,
     private val rustBridge: RustEngineBridge,
     private val credentialVault: CredentialVault,
@@ -206,6 +204,7 @@ class SessionViewModel(
             host = this,
             sessionRemoteIo = sessionRemoteIo,
             interactionLogger = interactionLogger,
+            foregroundLease = runtime::foregroundLease,
             engineProvider = { runtime.engine },
         )
     private val sunshineOrchestrator =
@@ -270,7 +269,6 @@ class SessionViewModel(
             connectFlow = { connectFlow },
             configRepository = configRepository,
             interactionLogger = interactionLogger,
-            hostPreviewStore = hostPreviewStore,
             sessionMedia = sessionMedia,
             sessionInput = sessionInput,
             channels = channels,

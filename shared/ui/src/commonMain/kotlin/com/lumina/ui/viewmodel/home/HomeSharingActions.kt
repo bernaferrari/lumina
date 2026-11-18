@@ -5,6 +5,7 @@ import com.lumina.connectivity.relay.RelayDeviceRegistry
 import com.lumina.domain.repository.ConfigRepository
 import com.lumina.domain.usecase.GenerateInvitationUseCase
 import com.lumina.ui.relay.RelayDevicePresence
+import com.lumina.ui.relay.RelayRegistrationOwner
 import com.lumina.ui.res.Res
 import com.lumina.ui.res.msg_add_a_connection_server_in_settings_3
 import com.lumina.ui.res.msg_couldn_t_create_an_invitation_link
@@ -23,6 +24,7 @@ import com.lumina.ui.viewmodel.HomeState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.orbitmvi.orbit.OrbitContainerHost
 
 /** Sharing this device and accepting someone else's: invitation links, pairing imports and the relay password. */
@@ -39,7 +41,13 @@ internal class HomeSharingActions(
     private val connectToHost: (hostId: String) -> Unit,
     private val saveHost: (hostId: String) -> Unit = {},
 ) {
-    private var pendingPairingRaw: String? = null
+    private class PairingRequest(val id: Long, val raw: String, val saveOnly: Boolean) {
+        var committing = false
+    }
+
+    private val pairingGate = Mutex()
+    private var nextPairingId = 0L
+    private var pendingPairing: PairingRequest? = null
     private val invitationGate = Mutex()
 
     /**
@@ -52,35 +60,28 @@ internal class HomeSharingActions(
      * password, or null on failure (an error side effect is posted in that case).
      */
     suspend fun rotateHostPassword(): String? {
-        val config = configRepository.getConfig()
-        val relayUrl = config.connectivity.relayUrl?.takeIf { it.isNotBlank() }
-        val deviceId = config.connectivity.relayDeviceId?.takeIf { it.isNotBlank() }
-        val password = config.connectivity.relayDevicePassword?.takeIf { it.isNotBlank() }
-        if (relayUrl == null || deviceId == null || password == null) {
-            host.intent { postSideEffect(HomeSideEffect.ShowMessage(uiText(Res.string.msg_add_a_connection_server_in_settings_3))) }
-            return null
-        }
         return try {
-            val newPassword = relayPresence.withRegistration {
-                relayDeviceRegistry.rotatePassword(relayUrl, deviceId, password)
-            }
-            if (!persistRotatedPassword(newPassword)) {
-                host.intent {
-                    reduce {
-                        state.copy(
-                            relayError = uiText(Res.string.msg_password_rotated_but_not_saved_re),
+            relayPresence.withRegistration {
+                val config = configRepository.getConfig().connectivity
+                val owner = RelayRegistrationOwner(config)
+                val relayUrl = config.relayUrl?.takeIf { it.isNotBlank() }
+                val deviceId = config.relayDeviceId?.takeIf { it.isNotBlank() }
+                val password = config.relayDevicePassword?.takeIf { it.isNotBlank() }
+                if (relayUrl == null || deviceId == null || password == null || !owner.sameAuthority(config)) {
+                    host.intent { postSideEffect(HomeSideEffect.ShowMessage(uiText(Res.string.msg_add_a_connection_server_in_settings_3))) }
+                    return@withRegistration null
+                }
+                val newPassword = relayDeviceRegistry.rotatePassword(relayUrl, deviceId, password)
+                if (persistRotatedPassword(owner, newPassword)) return@withRegistration newPassword
+                if (owner.ownsRegistration(configRepository.getConfig().connectivity)) {
+                    host.intent {
+                        reduce { state.copy(relayError = uiText(Res.string.msg_password_rotated_but_not_saved_re)) }
+                        postSideEffect(
+                            HomeSideEffect.ShowMessage(uiText(Res.string.msg_password_rotated_but_not_saved_open)),
                         )
                     }
-                    postSideEffect(
-                        HomeSideEffect.ShowMessage(
-                            uiText(Res.string.msg_password_rotated_but_not_saved_open),
-                        ),
-                    )
                 }
                 null
-            } else {
-                host.intent { reduce { state.copy(relayDevicePassword = newPassword) } }
-                newPassword
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -102,15 +103,17 @@ internal class HomeSharingActions(
      * persist a bounded number of times; false means the credential is lost and the
      * device must re-register.
      */
-    private suspend fun persistRotatedPassword(newPassword: String): Boolean {
+    private suspend fun persistRotatedPassword(owner: RelayRegistrationOwner, newPassword: String): Boolean {
         repeat(ROTATION_PERSIST_ATTEMPTS) { attempt ->
             try {
                 configRepository.updateConfig { current ->
+                    if (!owner.ownsRegistration(current.connectivity)) return@updateConfig current
                     current.copy(
                         connectivity = current.connectivity.copy(relayDevicePassword = newPassword),
                     )
                 }
-                return true
+                val current = configRepository.getConfig().connectivity
+                return owner.ownsHeartbeat(current) && current.relayDevicePassword == newPassword
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -219,46 +222,65 @@ internal class HomeSharingActions(
 
     /** [saveOnly]: Saved computers' Add, where confirming saves the computer instead of opening it. */
     fun previewPairing(raw: String, saveOnly: Boolean = false) = host.intent {
-        pendingPairingRaw = raw
-        reduce { state.copy(pairingPreview = null, pairingError = null, pairingBusy = true, pairingSaveOnly = saveOnly) }
-        pairingImport.previewPairing(raw).fold(
-            onSuccess = { preview ->
-                reduce { state.copy(pairingPreview = preview, pairingBusy = false) }
-            },
-            onFailure = { error ->
-                val message = error.message?.let(::verbatim) ?: uiText(Res.string.msg_invalid_pairing_link)
-                reduce { state.copy(pairingError = message, pairingBusy = false) }
-                postSideEffect(HomeSideEffect.ShowMessage(message))
-            },
-        )
+        val request = pairingGate.withLock {
+            PairingRequest(++nextPairingId, raw, saveOnly).also { created ->
+                pendingPairing = created
+                reduce { state.copy(pairingRequestId = created.id, pairingPreview = null, pairingError = null, pairingBusy = true, pairingSaveOnly = saveOnly) }
+            }
+        }
+        val result = pairingImport.previewPairing(request.raw)
+        pairingGate.withLock {
+            if (pendingPairing !== request) return@withLock
+            result.fold(
+                onSuccess = { preview -> reduce { state.copy(pairingPreview = preview, pairingBusy = false) } },
+                onFailure = { error ->
+                    val message = error.message?.let(::verbatim) ?: uiText(Res.string.msg_invalid_pairing_link)
+                    reduce { state.copy(pairingError = message, pairingBusy = false) }
+                    postSideEffect(HomeSideEffect.ShowMessage(message))
+                },
+            )
+        }
     }
 
-    fun confirmPairing() = host.intent {
-        val raw = pendingPairingRaw
-        if (raw.isNullOrBlank() || state.pairingPreview == null) return@intent
-        reduce { state.copy(pairingBusy = true, pairingError = null) }
-        pairingImport.importPairing(raw).fold(
-            onSuccess = { host ->
-                pendingPairingRaw = null
-                val saveOnly = state.pairingSaveOnly
-                reduce { state.copy(pairingPreview = null, pairingBusy = false, pairingSaveOnly = false) }
-                if (saveOnly) saveHost(host.id) else connectToHost(host.id)
-            },
-            onFailure = { error ->
-                reduce {
-                    state.copy(
-                        pairingError =
-                        error.message?.let(::verbatim) ?: uiText(Res.string.msg_couldn_t_import_pairing),
-                        pairingBusy = false,
-                    )
-                }
-            },
-        )
+    fun confirmPairing(requestId: Long) = host.intent {
+        val request = pairingGate.withLock {
+            val pending = pendingPairing?.takeIf { it.id == requestId && !it.committing } ?: return@withLock null
+            if (state.pairingPreview == null) return@withLock null
+            pending.committing = true
+            reduce { state.copy(pairingBusy = true, pairingError = null) }
+            pending
+        } ?: return@intent
+        val result = pairingImport.importPairing(request.raw)
+        pairingGate.withLock {
+            if (pendingPairing !== request) {
+                if (request.saveOnly) result.getOrNull()?.let { saveHost(it.id) }
+                return@withLock
+            }
+            result.fold(
+                onSuccess = { host ->
+                    pendingPairing = null
+                    reduce { state.copy(pairingRequestId = null, pairingPreview = null, pairingBusy = false, pairingSaveOnly = false) }
+                    if (request.saveOnly) saveHost(host.id) else connectToHost(host.id)
+                },
+                onFailure = { error ->
+                    request.committing = false
+                    reduce {
+                        state.copy(
+                            pairingError = error.message?.let(::verbatim) ?: uiText(Res.string.msg_couldn_t_import_pairing),
+                            pairingBusy = false,
+                        )
+                    }
+                },
+            )
+        }
     }
 
-    fun dismissPairing() = host.intent {
-        pendingPairingRaw = null
-        reduce { state.copy(pairingPreview = null, pairingError = null, pairingBusy = false, pairingSaveOnly = false) }
+    fun dismissPairing(requestId: Long?) = host.intent {
+        pairingGate.withLock {
+            if (pendingPairing?.id != requestId) return@withLock
+            pendingPairing = null
+            reduce { state.copy(pairingRequestId = null, pairingPreview = null, pairingError = null, pairingBusy = false, pairingSaveOnly = false) }
+        }
     }
 }
 

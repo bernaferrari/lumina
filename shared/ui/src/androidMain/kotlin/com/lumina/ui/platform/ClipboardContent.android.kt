@@ -8,14 +8,6 @@ import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-private const val MAX_CLIPBOARD_IMAGE_BYTES = 8 * 1024 * 1024
-
-actual fun readClipboardContent(): ClipboardContent? = try {
-    readAndroidClipboardContent()
-} catch (_: ClipboardImageTooLargeException) {
-    null
-}
-
 private fun readAndroidClipboardContent(): ClipboardContent? {
     val context = clipboardContext ?: return null
     val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager

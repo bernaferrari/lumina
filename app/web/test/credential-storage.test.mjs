@@ -34,6 +34,7 @@ function withLocation(href, run) {
   const replaced = [];
   globalThis.window = {
     location: {
+      get origin() { return url.origin; },
       get pathname() { return url.pathname; },
       get search() { return url.search; },
       get hash() { return url.hash; },
@@ -201,7 +202,7 @@ test("no viewer module keeps a credential in localStorage", async () => {
 
 test("SSO credentials are never sent to another relay operator", () => {
   reset();
-  withLocation("https://viewer.example/#sso_token=controlled-token", () => {
+  withLocation("https://relay-a.example/#sso_token=controlled-token", () => {
     sso.startSsoLogin("https://relay-a.example");
     sso.consumeSsoFragment();
   });
@@ -211,6 +212,17 @@ test("SSO credentials are never sent to another relay operator", () => {
   assert.equal(sso.getRelayToken("http://relay-a.example"), null);
 });
 
+test("an independently hosted viewer cannot start a relay SSO callback", async () => {
+  reset();
+  const { result, href } = withLocation("https://viewer.example/", () => {
+    assert.throws(() => sso.startSsoLogin("https://relay-a.example"), /viewer hosted by your relay/);
+    return sso.fetchSsoConfig("https://relay-a.example");
+  });
+  assert.deepEqual(await result, { enabled: false });
+  assert.equal(href, "https://viewer.example/");
+  assert.deepEqual(session.keys(), []);
+});
+
 test("unsolicited and malformed SSO callbacks are stripped without throwing", () => {
   reset();
   const unsolicited = withLocation("https://viewer.example/#sso_token=controlled-token", () => sso.consumeSsoFragment());
@@ -218,7 +230,7 @@ test("unsolicited and malformed SSO callbacks are stripped without throwing", ()
   assert.ok(unsolicited.result.error);
   assert.equal(unsolicited.href, "https://viewer.example/");
   const malformed = withLocation("https://viewer.example/#sso_token=%broken", () => {
-    sso.startSsoLogin("https://relay-a.example");
+    sso.startSsoLogin("https://viewer.example");
     return sso.consumeSsoFragment();
   });
   assert.equal(malformed.result.token, null);

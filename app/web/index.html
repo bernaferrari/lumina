@@ -209,13 +209,14 @@
         <input type="file" id="file-input" hidden />
         <span class="spacer"></span>
         <span class="file-status" id="file-status" hidden></span>
+        <span class="assistive-status" id="file-announcement" role="status"></span>
         <span class="path-chip" id="path-chip">Direct</span>
       </footer>
     </div>
 
-    <dialog id="display-dialog" class="dialog">
+    <dialog id="display-dialog" class="dialog" aria-labelledby="display-title">
       <form method="dialog" id="display-form">
-        <h2>Remote displays</h2>
+        <h2 id="display-title">Remote displays</h2>
         <ul class="display-list" id="display-list"></ul>
         <div class="dialog-actions">
           <button type="button" class="btn ghost" id="display-cancel">Close</button>
@@ -223,9 +224,22 @@
       </form>
     </dialog>
 
-    <dialog id="text-dialog" class="dialog">
+    <dialog id="relay-totp-dialog" class="dialog" aria-labelledby="relay-totp-title" aria-describedby="relay-totp-message">
+      <form id="relay-totp-form">
+        <h2 id="relay-totp-title">Two-step verification</h2>
+        <p id="relay-totp-message"></p>
+        <label for="relay-totp-code">Authenticator code</label>
+        <input id="relay-totp-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+        <div class="dialog-actions">
+          <button type="button" class="btn ghost" id="relay-totp-cancel">Cancel</button>
+          <button type="submit" class="btn primary">Connect</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="text-dialog" class="dialog" aria-labelledby="text-title">
       <form method="dialog" id="text-form">
-        <h2>Send to remote</h2>
+        <h2 id="text-title">Send to remote</h2>
         <label for="text-input" class="dialog-field-label">Text to send</label>
         <textarea id="text-input" rows="6" placeholder="Type or paste text…" aria-describedby="text-feedback"></textarea>
         <p id="text-feedback" role="status"></p>
@@ -247,9 +261,9 @@
         <button type="button" class="btn primary" id="clipboard-copy">Copy to this device</button>
       </div>
     </dialog>
-    <dialog id="share-dialog" class="dialog">
+    <dialog id="share-dialog" class="dialog" aria-labelledby="share-title">
       <form method="dialog" id="share-form">
-        <h2>Share this computer</h2>
+        <h2 id="share-title">Share this computer</h2>
         <p class="lede">
           Send this invitation link to your viewer. They can watch in their browser without installing an app.
         </p>
@@ -267,9 +281,9 @@
       </form>
     </dialog>
 
-    <dialog id="help-dialog" class="dialog help-dialog">
+    <dialog id="help-dialog" class="dialog help-dialog" aria-labelledby="help-title">
       <form method="dialog">
-        <h2>Keyboard shortcuts and touch</h2>
+        <h2 id="help-title">Keyboard shortcuts and touch</h2>
         <p>Direct touch: tap to click, slide to drag. Trackpad: slide to move the pointer, tap to click; turn on Drag to drag. In either mode, hold or tap with two fingers to right-click, slide two fingers to scroll, and pinch to zoom and pan. Fit screen resets zoom.</p>
         <p>While the remote desktop is focused, keys and shortcuts go to the computer. Press Ctrl+Alt+Escape to return to Lumina controls. The shortcuts below apply when the remote desktop is not focused.</p>
         <ul class="shortcut-list">

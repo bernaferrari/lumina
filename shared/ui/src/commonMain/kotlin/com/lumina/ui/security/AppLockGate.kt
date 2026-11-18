@@ -23,6 +23,7 @@ import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
 
 internal val LocalAppPrivacyLocked = staticCompositionLocalOf { false }
+internal val LocalAppPrivacyLockEnabled = staticCompositionLocalOf { false }
 
 @Composable
 fun AppLockGate(config: LuminaConfig, session: AppLockSession = koinInject(), content: @Composable () -> Unit) {
@@ -47,7 +48,11 @@ fun AppLockGate(config: LuminaConfig, session: AppLockSession = koinInject(), co
                         .onPreviewKeyEvent { true }
                 } else Modifier
                 Box(Modifier.fillMaxSize().then(hidden)) {
-                    CompositionLocalProvider(LocalAppPrivacyLocked provides locked, content = content)
+                    CompositionLocalProvider(
+                        LocalAppPrivacyLocked provides locked,
+                        LocalAppPrivacyLockEnabled provides lockRequired,
+                        content = content,
+                    )
                 }
             }
             if (locked) {

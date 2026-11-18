@@ -1,6 +1,6 @@
 //! Viewer-side pointer probe: connect through the exported session API, exactly as the
 //! apps do, and print every host pointer update the control pump delivers.
-//! Usage: cursor_probe <host:port> <cert.der> <credential> [seconds]
+//! Usage: ffi_cursor_probe <host:port> <cert.der> <credential or -> [seconds]
 use lumina_ffi::*;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -82,14 +82,23 @@ impl ChatCallback for Quiet {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let (host, cert, credential) = (&args[1], &args[2], &args[3]);
+    let (host, cert) = (&args[1], &args[2]);
+    let credential = if args[3] == "-" {
+        let mut value = String::new();
+        std::io::stdin()
+            .read_line(&mut value)
+            .expect("read credential");
+        value.trim_end_matches(['\r', '\n']).to_owned()
+    } else {
+        args[3].clone()
+    };
     let seconds: u64 = args.get(4).and_then(|s| s.parse().ok()).unwrap_or(15);
     let caps = serde_json::json!({
         "transport": "QUIC", "video_codec": "H264", "host_addr": host, "cert_path": cert,
     });
     let session = NativeViewerSession::open("probe".into(), None, caps.to_string()).expect("open");
     session
-        .set_credential(Some(credential.clone()))
+        .set_credential(Some(credential))
         .expect("credential");
     session.connect().expect("connect");
     session.start_audio().expect("audio");

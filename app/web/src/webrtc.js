@@ -22,6 +22,11 @@ export function sdpFingerprints(sdp) {
 export async function gatherRestartDescription(pc, description, owner) {
   owner.throwIfAborted();
   await pc.setLocalDescription(description);
+  return waitForRestartCandidates(pc, owner);
+}
+
+export async function waitForRestartCandidates(pc, owner) {
+  owner.throwIfAborted();
   if (pc.iceGatheringState !== "complete") {
     const gatherDeadline = AbortSignal.timeout(5_000);
     const waiting = AbortSignal.any([owner, gatherDeadline]);
@@ -191,6 +196,7 @@ export class LuminaWebRtcViewer {
     onConnectionState,
     onE2ee,
     videoProfile = DEFAULT_VIDEO_PROFILE,
+    videoCodecs = null,
   }) {
     this.signalingUrl = signalingRoot(relayEndpoint);
     this.sessionId = sessionId;
@@ -207,6 +213,7 @@ export class LuminaWebRtcViewer {
     this.onConnectionState = onConnectionState;
     this.onE2ee = onE2ee;
     this.videoProfile = videoProfile;
+    this.videoCodecs = videoCodecs === null ? null : [...videoCodecs];
     this.sessionInbox = null;
     this.mediaReady = false;
     this.pc = null;
@@ -380,10 +387,10 @@ export class LuminaWebRtcViewer {
         this.sessionInbox = createSessionInbox();
         this.controlRecords = new ControlRecords(handshake.controlSendRaw, handshake.controlRaw);
         const response = this.sessionInbox.wait();
-        if (!this.sendControl(videoSessionRequest(this.videoProfile))) throw new Error("The video connection ended. Try again.");
+        if (!this.sendControl(videoSessionRequest(this.videoProfile, this.videoCodecs))) throw new Error("The video connection ended. Try again.");
         const ack = await response;
         if (!ack || this.closed) throw new Error("Update Lumina on the other computer to use this video connection.");
-        const { codec, profile } = acceptedVideoSession(ack, this.videoProfile);
+        const { codec, profile } = acceptedVideoSession(ack, this.videoProfile, this.videoCodecs);
         this.sessionInbox.close();
         this.sessionInbox = null;
         this.mediaReady = true;

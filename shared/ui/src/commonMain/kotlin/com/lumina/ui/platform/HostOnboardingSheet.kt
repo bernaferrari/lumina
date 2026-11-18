@@ -58,6 +58,7 @@ fun HostOnboardingSheet(
     requirePinSet: Boolean = false,
     hasPinSet: Boolean = false,
     onSetPinRequested: (() -> Unit)? = null,
+    readyOptions: @Composable () -> Unit = {},
 ) {
     val l10nCouldnTReachThat = stringResource(Res.string.platform_couldn_t_reach_that_connection_server)
     val l10nCouldnTStartSharing = stringResource(Res.string.platform_couldn_t_start_sharing)
@@ -276,6 +277,7 @@ fun HostOnboardingSheet(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                readyOptions()
                 Box(modifier = Modifier.heightIn(min = 20.dp)) {
                     startError?.let { message ->
                         Text(

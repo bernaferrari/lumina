@@ -6,7 +6,7 @@ import { performNativeClientHandshake, performNativeServerHandshake } from "../.
 import { ControlRecords, EncryptedRecordSender } from "../../src/control-records.js";
 import { encodeControlMessage, parseVideoPacket, authenticatedVideoHeader } from "../../src/protocol.js";
 import { decryptVideoPayload } from "../../src/crypto.js";
-import { acceptVideoSession, acceptedVideoSession, DEFAULT_VIDEO_PROFILE, videoSessionRequest } from "../../src/session-intent.js";
+import { acknowledgeVideoSession, readVideoSessionRequest, acceptedVideoSession, DEFAULT_VIDEO_PROFILE, videoSessionRequest } from "../../src/session-intent.js";
 
 const queue = [];
 let waiter;
@@ -32,15 +32,16 @@ const role = process.argv[2];
 const keys = role === "viewer" ? await performNativeClientHandshake(control, credential) : await performNativeServerHandshake(control, credential);
 assert.ok(keys, "native/browser endpoint proof must verify");
 const records = new ControlRecords(keys.controlSendRaw, keys.controlRaw);
+const profileLimits = { ...DEFAULT_VIDEO_PROFILE, bitrate_kbps: 4000 };
 if (role === "viewer") {
-  control.send(records.seal(videoSessionRequest(DEFAULT_VIDEO_PROFILE)));
-  const negotiated = acceptedVideoSession(records.open(await control.waitForBinary(3000)), DEFAULT_VIDEO_PROFILE);
+  control.send(records.seal(videoSessionRequest(profileLimits, ["VP8"])));
+  const negotiated = acceptedVideoSession(records.open(await control.waitForBinary(3000)), profileLimits, ["VP8"]);
   assert.equal(negotiated.codec, "VP8");
-  assert.deepEqual(negotiated.profile, DEFAULT_VIDEO_PROFILE);
+  assert.deepEqual(negotiated.profile, profileLimits);
 } else {
-  const { profile, response } = acceptVideoSession(records.open(await control.waitForBinary(3000)), "VP8", DEFAULT_VIDEO_PROFILE);
-  assert.deepEqual(profile, DEFAULT_VIDEO_PROFILE);
-  control.send(records.seal(response));
+  const { profile } = readVideoSessionRequest(records.open(await control.waitForBinary(3000)), DEFAULT_VIDEO_PROFILE);
+  assert.deepEqual(profile, profileLimits);
+  control.send(records.seal(acknowledgeVideoSession(profile, "VP8")));
 }
 control.send(records.seal(encodeControlMessage(1, new TextEncoder().encode("browser-owned-control"))));
 const message = records.open(await control.waitForBinary(3000));

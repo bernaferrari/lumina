@@ -1,6 +1,7 @@
 package com.lumina.ui.viewmodel.session
 
 import com.lumina.domain.model.ConnectionStatus
+import com.lumina.domain.security.allowsClipboard
 import com.lumina.domain.security.allowsFileTransfer
 import com.lumina.engine.protocol.ClipboardPayload
 import com.lumina.engine.protocol.FileTransferProgress
@@ -165,7 +166,7 @@ internal class SessionTransferController(
     }
 
     fun syncClipboardToHost(text: String) = host.intent {
-        if (state.connection.browserScreenViewOnly) return@intent
+        if (state.connection.browserScreenViewOnly || runtime.foregroundLease() == null) return@intent
         runtime.engine
             ?.sendClipboard(ClipboardPayload(text = text))
             ?.onSuccess {
@@ -180,7 +181,15 @@ internal class SessionTransferController(
     }
 
     fun sendFromClipboard() = host.intent {
-        when (val outcome = sessionRemoteIo.sendClipboardToHost(runtime.engine, state.input.permissions)) {
+        val foreground = runtime.foregroundLease() ?: return@intent
+        val engine = runtime.engine?.takeIf { it.isConnected } ?: return@intent
+        val generation = engine.sessionGeneration
+        fun stillAllowed() = runtime.foregroundLease() === foreground && runtime.engine === engine &&
+            engine.isConnected && engine.sessionGeneration == generation && host.container.stateFlow.value.input.permissions.allowsClipboard()
+        val outcome = sessionRemoteIo.sendClipboardToHost(engine, state.input.permissions, ::stillAllowed)
+        if (!stillAllowed()) return@intent
+        when (outcome) {
+            SessionRemoteIo.ClipboardSendOutcome.Interrupted -> Unit
             SessionRemoteIo.ClipboardSendOutcome.Empty -> notifyClipboardEmpty()
             is SessionRemoteIo.ClipboardSendOutcome.TextPaste -> {
                 outcome.result
@@ -229,13 +238,13 @@ internal class SessionTransferController(
         postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.msg_couldn_t_prepare_that_file_for)))
     }
 
-    data class UploadOwner(val engine: ProtocolEngine, val generation: Long)
+    data class UploadOwner(val engine: ProtocolEngine, val generation: Long, val foregroundLease: Any)
 
     fun currentUploadOwner(): UploadOwner? {
-        if (runtime.closed || runtime.sessionBackgrounded) return null
+        val foreground = runtime.foregroundLease() ?: return null
         val engine = runtime.engine?.takeIf { it.isConnected } ?: return null
         if (!host.container.stateFlow.value.input.permissions.allowsFileTransfer()) return null
-        return UploadOwner(engine, engine.sessionGeneration)
+        return UploadOwner(engine, engine.sessionGeneration, foreground)
     }
 
     fun uploadFile(path: String, owner: UploadOwner? = currentUploadOwner()): Job = if (runtime.closed) {
@@ -253,7 +262,7 @@ internal class SessionTransferController(
             }
             val fileName = sessionRemoteIo.fileNameOf(path)
             sessionRemoteIo
-                .uploadFile(owner.engine, path, state.input.permissions)
+                .uploadFile(owner.engine, path, state.input.permissions) { currentUploadOwner() == owner }
                 .onSuccess {
                     postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.msg_sending_3, fileName)))
                 }.onFailure { error ->

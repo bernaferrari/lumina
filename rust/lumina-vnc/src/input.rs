@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -20,6 +20,9 @@ pub(crate) enum InputEvent {
 struct PendingInput {
     events: VecDeque<InputEvent>,
     buttons: u8,
+    revision: u64,
+    forwarded_pointer: (u16, u16, u8),
+    forwarded_keys: BTreeSet<u32>,
     closed: bool,
 }
 
@@ -32,7 +35,12 @@ pub struct VncInputQueue {
 
 impl VncInputQueue {
     pub fn pointer(&self, x: u16, y: u16, buttons: u8) -> Result<()> {
+        self.pointer_at(0, x, y, buttons)
+    }
+
+    pub fn pointer_at(&self, revision: u64, x: u16, y: u16, buttons: u8) -> Result<()> {
         let mut pending = self.pending.lock().unwrap();
+        pending.require_revision(revision)?;
         let motion = pending.buttons == buttons;
         if motion
             && let Some(InputEvent::Pointer {
@@ -59,10 +67,38 @@ impl VncInputQueue {
     }
 
     pub fn key(&self, symbol: u32, pressed: bool) -> Result<()> {
+        self.key_at(0, symbol, pressed)
+    }
+
+    pub fn key_at(&self, revision: u64, symbol: u32, pressed: bool) -> Result<()> {
         let mut pending = self.pending.lock().unwrap();
+        pending.require_revision(revision)?;
         pending.push(InputEvent::Key(symbol, pressed))?;
         self.work_pending.store(true, Ordering::Release);
         Ok(())
+    }
+
+    /// Discards unsent events, and releases only input already written to the old viewport.
+    pub(crate) fn change_viewport(&self, revision: u64) -> Vec<InputEvent> {
+        let mut pending = self.pending.lock().unwrap();
+        let (x, y, buttons) = std::mem::take(&mut pending.forwarded_pointer);
+        let mut release: Vec<_> = std::mem::take(&mut pending.forwarded_keys)
+            .into_iter()
+            .map(|symbol| InputEvent::Key(symbol, false))
+            .collect();
+        if buttons != 0 {
+            release.push(InputEvent::Pointer {
+                x,
+                y,
+                buttons: 0,
+                motion: false,
+            });
+        }
+        pending.events.clear();
+        pending.buttons = 0;
+        pending.revision = revision;
+        self.work_pending.store(pending.closed, Ordering::Release);
+        release
     }
 
     pub fn close(&self) {
@@ -82,6 +118,18 @@ impl VncInputQueue {
             return Err(LuminaError::Transport("VNC session closed".into()));
         }
         let event = pending.events.pop_front();
+        match event.as_ref() {
+            Some(InputEvent::Pointer { x, y, buttons, .. }) => {
+                pending.forwarded_pointer = (*x, *y, *buttons)
+            }
+            Some(InputEvent::Key(symbol, true)) => {
+                pending.forwarded_keys.insert(*symbol);
+            }
+            Some(InputEvent::Key(symbol, false)) => {
+                pending.forwarded_keys.remove(symbol);
+            }
+            None => {}
+        }
         self.work_pending
             .store(!pending.events.is_empty(), Ordering::Release);
         Ok(event)
@@ -89,6 +137,18 @@ impl VncInputQueue {
 }
 
 impl PendingInput {
+    fn require_revision(&self, revision: u64) -> Result<()> {
+        if self.closed {
+            return Err(LuminaError::Transport("VNC session closed".into()));
+        }
+        if self.revision != revision {
+            return Err(LuminaError::Config(
+                "Wait until the new display is visible.".into(),
+            ));
+        }
+        Ok(())
+    }
+
     fn push(&mut self, event: InputEvent) -> Result<()> {
         if self.closed {
             return Err(LuminaError::Transport("VNC session closed".into()));

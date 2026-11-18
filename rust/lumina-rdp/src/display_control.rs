@@ -106,15 +106,6 @@ pub fn populate_displays(
         return state.monitors.clone();
     }
 
-    if state.ready && state.max_num_monitors > 1 {
-        return split_desktop_displays(
-            desktop_width,
-            desktop_height,
-            desktop_name,
-            state.max_num_monitors,
-        );
-    }
-
     vec![StoredMonitor {
         index: 0,
         width: desktop_width,
@@ -133,25 +124,6 @@ fn monitor_to_display(index: u32, monitor: &MonitorLayoutEntry) -> StoredMonitor
         name: format!("Monitor {}", index + 1),
         primary: monitor.is_primary(),
     }
-}
-
-fn split_desktop_displays(
-    desktop_width: u32,
-    desktop_height: u32,
-    desktop_name: &str,
-    monitor_count: u32,
-) -> Vec<StoredMonitor> {
-    let count = monitor_count.clamp(1, 16);
-    let monitor_width = ((desktop_width / count).max(200)) & !1;
-    (0..count)
-        .map(|index| StoredMonitor {
-            index,
-            width: monitor_width,
-            height: desktop_height,
-            name: format!("{desktop_name} {}", index + 1),
-            primary: index == 0,
-        })
-        .collect()
 }
 
 fn caps_max_monitors(payload: &[u8]) -> u32 {
@@ -181,10 +153,15 @@ mod tests {
     }
 
     #[test]
-    fn falls_back_to_single_display() {
-        let state = RdpDisplayControlState::default();
+    fn display_capacity_does_not_imply_an_observed_layout() {
+        let state = RdpDisplayControlState {
+            ready: true,
+            max_num_monitors: 3,
+            ..Default::default()
+        };
         let displays = populate_displays(&state, 1920, 1080, "Desktop");
         assert_eq!(displays.len(), 1);
         assert!(displays[0].primary);
+        assert_eq!((displays[0].width, displays[0].height), (1920, 1080));
     }
 }

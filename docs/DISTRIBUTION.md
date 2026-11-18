@@ -19,7 +19,7 @@ platforms whose distribution credentials are not configured.
 A passing source test is not evidence that a signed package or an off-site
 connection has been validated. The [changelog](../CHANGELOG.md) distinguishes
 implemented changes from completed release gates.
-Use the [release checklist](RELEASE_CHECKLIST.md) to qualify a specific package.
+Use the [release checklist](RELEASE_CHECKLIST.md) to qualify a specific package and [Connection support](CAPABILITY_EVIDENCE.md#connection-support) for current transport behavior.
 
 ## Cutting a release
 
@@ -139,12 +139,8 @@ decision recorded here; see the catalog in `gradle/libs.versions.toml`.
 - **Navigation 3: 1.1.2**, the newest stable release (previously 1.2.0-beta01).
 - `material-icons-extended` stays at 1.7.3, the last release of that artifact.
 
-These versions compile for desktop and Android (including the R8 release build).
-For the iOS simulator target the engine and lower modules compile; `shared:ui`
-currently stops on errors in the session-recording files (`use` on Okio types,
-`SecurityException` in common code) that appear identically with the previous
-pre-release versions, and no Compose, Material 3 or Navigation 3 errors were
-reported alongside them.
+These versions compile for desktop, Android, and the iOS simulator. Device and
+store qualification are tracked in the release checklist.
 
 **Gradle dependency verification is not enabled.** `gradle/verification-metadata.xml`
 must list every artifact that every CI job resolves, and several are host-specific:

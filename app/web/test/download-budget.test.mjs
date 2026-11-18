@@ -11,7 +11,7 @@ function fixture(t) {
   let generation = 0, closed = 0, aborted = 0;
   const writer = { async write(data) { writes.push([...data]); }, async close() { closed++; }, async abort() { aborted++; } };
   const files = createSessionFiles({ getEls: () => ({ fileStatus: status, btnCancelDownloads: cancelButton }), getSessionUi: () => ui,
-    captureTransport() { const own = generation; return { isCurrent: () => own === generation, send: message => { if (own === generation) sent.push(message); } }; }, setStatus() {},
+    captureTransport() { const own = generation; const current = () => own === generation; return { ownsEndpoint: current, isCurrent: current, send: message => { if (current()) sent.push(message); } }; }, setStatus() {},
   });
   return { ui, files, status, cancelButton, writer, writes, sent, get closed() { return closed; }, get aborted() { return aborted; },
     replace() { generation++; },

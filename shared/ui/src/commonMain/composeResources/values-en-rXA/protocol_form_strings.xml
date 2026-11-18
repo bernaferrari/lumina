@@ -42,11 +42,11 @@
     <string name="protocol_discard_body">[Ýöûŕ çöññéçţîöñ đéţåîļš ĥåṽé ñöţ ƀééñ šåṽéđ. öñé ţŵö ţĥŕéé ƒöûŕ]</string>
     <string name="protocol_computer_address">[Çöɱþûţéŕ åđđŕéšš öñé ţŵö]</string>
     <string name="protocol_invalid_address">[Éñţéŕ å çöɱþûţéŕ ñåɱé öŕ ÎÞ åđđŕéšš, öþţîöñåļļý ƒöļļöŵéđ ƀý å þöŕţ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé]</string>
-    <string name="protocol_ssh_import_key">[Import SSH private key]</string>
-    <string name="protocol_ssh_remove_key">[Remove key]</string>
-    <string name="protocol_ssh_key_imported">[Private key selected]</string>
-    <string name="protocol_ssh_key_import_error">[Couldn’t import that key. Choose an OpenSSH or PEM private-key file.]</string>
-    <string name="protocol_save_error">[Couldn’t save this computer. Try again.]</string>
-    <string name="protocol_finder_truncated">[This folder is too large to show in full.]</string>
-    <string name="rdp_tls_fingerprint_hint">For a self-signed server, enter the SHA-256 fingerprint verified with its administrator.</string>
+    <string name="protocol_ssh_import_key">[Îɱþöŕţ ŠŠĤ þŕîṽåţé ķéý öñé ţŵö]</string>
+    <string name="protocol_ssh_remove_key">[Ŕéɱöṽé ķéý öñé]</string>
+    <string name="protocol_ssh_key_imported">[Þŕîṽåţé ķéý šéļéçţéđ öñé ţŵö]</string>
+    <string name="protocol_ssh_key_import_error">[Çöûļđñ’ţ îɱþöŕţ ţĥåţ ķéý. Çĥööšé åñ ÖþéñŠŠĤ öŕ ÞÉṀ þŕîṽåţé-ķéý ƒîļé. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé]</string>
+    <string name="protocol_save_error">[Çöûļđñ’ţ šåṽé ţĥîš çöɱþûţéŕ. Ţŕý åĝåîñ. öñé ţŵö ţĥŕéé]</string>
+    <string name="protocol_finder_truncated">[Ţĥîš ƒöļđéŕ îš ţöö ļåŕĝé ţö šĥöŵ îñ ƒûļļ. öñé ţŵö ţĥŕéé]</string>
+    <string name="rdp_tls_fingerprint_hint">[Ƒöŕ å šéļƒ-šîĝñéđ šéŕṽéŕ, éñţéŕ ţĥé ŠĤÅ-256 ƒîñĝéŕþŕîñţ ṽéŕîƒîéđ ŵîţĥ îţš åđɱîñîšţŕåţöŕ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ]</string>
 </resources>

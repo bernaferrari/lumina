@@ -22,6 +22,7 @@ pub struct MoqControlSession {
     pub display_index: Arc<crate::display_selection::DisplaySelection>,
     pub stream_config: Arc<StreamRuntimeConfig>,
     pub on_disconnect: DisconnectPowerAction,
+    pub(crate) sharing_state: Option<crate::sharing_state::SharingState>,
     pub session_id: String,
     pub audio_rx: tokio::sync::broadcast::Receiver<lumina_encode::EncodedAudioFrame>,
     pub limits: SessionLimitPolicy,
@@ -50,6 +51,7 @@ pub async fn stream_moq_control_only(
         display_index,
         stream_config,
         on_disconnect,
+        sharing_state,
         session_id,
         audio_rx,
         limits,
@@ -111,12 +113,15 @@ pub async fn stream_moq_control_only(
         "MOQ control channel from {} (video on MoQT relay)",
         connection.remote_address()
     );
-    control::run_control_loop(
+    let presence = sharing_state
+        .as_ref()
+        .map(crate::sharing_state::SharingState::presence);
+    let result = control::run_control_loop(
         QuicControl::new(control_stream, connection),
         control::ControlSession {
             display_index,
             stream_config,
-            on_disconnect,
+            on_disconnect: DisconnectPowerAction::None,
             session_id,
             device: crate::session_media::companion_lease::DeviceClaim::for_device(
                 &admitted_grant.device_id,
@@ -135,7 +140,13 @@ pub async fn stream_moq_control_only(
             cursor_rx: None,
         },
     )
-    .await
+    .await;
+    if let Some(presence) = presence
+        && result.is_ok()
+    {
+        presence.finish(|| crate::power_action::execute(on_disconnect));
+    }
+    result
 }
 
 #[cfg(test)]
@@ -194,6 +205,7 @@ mod limit_tests {
                 display_index: Arc::new(crate::display_selection::DisplaySelection::new(0)),
                 stream_config: Arc::new(StreamRuntimeConfig::viewer(640, 360, 1000, 30)),
                 on_disconnect: DisconnectPowerAction::None,
+                sharing_state: None,
                 session_id: format!("moq-limit-{}", crate::next_session_id()),
                 audio_rx,
                 limits,
@@ -316,6 +328,7 @@ mod limit_tests {
                     display_index: Arc::new(crate::display_selection::DisplaySelection::new(0)),
                     stream_config: Arc::new(StreamRuntimeConfig::viewer(640, 360, 1000, 30)),
                     on_disconnect: DisconnectPowerAction::None,
+                    sharing_state: None,
                     session_id: format!("moq-unpaired-{}", crate::next_session_id()),
                     audio_rx,
                     limits: SessionLimitPolicy {

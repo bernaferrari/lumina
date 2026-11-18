@@ -2,10 +2,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use lumina_rdp::{
-    RdpClient, RdpConnectCancellation, RdpConnectOptions, download_to_local, list_directory,
-    read_file_bytes, upload_local_file, write_file_bytes,
-};
+use lumina_rdp::{RdpClient, RdpConnectCancellation, RdpConnectOptions};
 
 use crate::{LuminaFfiError, LuminaVideoFrame};
 
@@ -18,9 +15,10 @@ struct RdpSessionState {
     sftp: std::sync::Arc<crate::vnc_sftp::SftpOwner>,
 }
 
-#[cfg(feature = "vnc-sftp")]
 impl Drop for RdpSessionState {
     fn drop(&mut self) {
+        self.client.local_share().retire();
+        #[cfg(feature = "vnc-sftp")]
         self.sftp.retire();
     }
 }
@@ -343,12 +341,28 @@ pub fn rdp_list_displays() -> Result<Vec<LuminaRdpDisplay>, LuminaFfiError> {
 
 #[uniffi::export]
 pub fn rdp_select_display(index: u32) -> Result<(), LuminaFfiError> {
-    with_rdp_mut(|state| {
-        state
-            .client
-            .select_display(index)
-            .map_err(|_| LuminaFfiError::Transport)
+    with_rdp(|_| {
+        Err(LuminaFfiError::InvalidInput(format!(
+            "RDP monitor {index} cannot be selected"
+        )))
     })
+}
+
+#[uniffi::export]
+pub fn rdp_resize_desktop_for_session(
+    token: LuminaRdpSessionToken,
+    width: u32,
+    height: u32,
+) -> Result<(), LuminaFfiError> {
+    let mut guard = RDP.lock().map_err(|_| LuminaFfiError::Transport)?;
+    let slot = guard
+        .as_mut()
+        .filter(|slot| slot.generation == token.generation)
+        .ok_or(LuminaFfiError::NotInitialized)?;
+    slot.state
+        .client
+        .resize_desktop(width, height)
+        .map_err(|_| LuminaFfiError::Transport)
 }
 
 #[uniffi::export]
@@ -396,7 +410,7 @@ pub fn rdp_poll_clipboard_image() -> Result<Option<Vec<u8>>, LuminaFfiError> {
 
 #[uniffi::export]
 pub fn rdp_poll_audio_pcm() -> Result<Vec<Vec<u8>>, LuminaFfiError> {
-    with_rdp_mut(|state| Ok(state.client.take_audio_pcm()))
+    with_rdp(|_| Ok(Vec::new()))
 }
 
 #[derive(uniffi::Record, Clone)]
@@ -416,8 +430,10 @@ pub struct LuminaRdpShareListing {
 
 #[uniffi::export]
 pub fn rdp_share_list_directory(path: String) -> Result<LuminaRdpShareListing, LuminaFfiError> {
-    with_rdp(|_| Ok(()))?;
-    let listing = list_directory(&path).map_err(|_| LuminaFfiError::Transport)?;
+    let share = with_rdp(|state| Ok(state.client.local_share()))?;
+    let listing = share
+        .list_directory(&path)
+        .map_err(|_| LuminaFfiError::Transport)?;
     Ok(LuminaRdpShareListing {
         current_path: listing.current_path,
         parent_path: listing.parent_path,
@@ -439,16 +455,18 @@ pub fn rdp_share_read_bytes(
     remote_path: String,
     max_bytes: u64,
 ) -> Result<Vec<u8>, LuminaFfiError> {
-    with_rdp(|_| {
-        read_file_bytes(&remote_path, max_bytes.max(1)).map_err(|_| LuminaFfiError::Transport)
-    })
+    let share = with_rdp(|state| Ok(state.client.local_share()))?;
+    share
+        .read_file_bytes(&remote_path, max_bytes.max(1))
+        .map_err(|_| LuminaFfiError::Transport)
 }
 
 #[uniffi::export]
 pub fn rdp_share_write_bytes(data: Vec<u8>, remote_path: String) -> Result<u64, LuminaFfiError> {
-    with_rdp(|_| {
-        write_file_bytes(&remote_path, &data).map_err(crate::errors::received_download_error)
-    })
+    let share = with_rdp(|state| Ok(state.client.local_share()))?;
+    share
+        .write_file_bytes(&remote_path, &data)
+        .map_err(crate::errors::received_download_error)
 }
 
 #[uniffi::export]
@@ -456,18 +474,86 @@ pub fn rdp_share_upload_local(
     local_path: String,
     remote_path: String,
 ) -> Result<u64, LuminaFfiError> {
-    with_rdp(|_| {
-        upload_local_file(Path::new(&local_path), &remote_path)
-            .map_err(|_| LuminaFfiError::Transport)
-    })
+    let share = with_rdp(|state| Ok(state.client.local_share()))?;
+    share
+        .upload_local_file(Path::new(&local_path), &remote_path)
+        .map_err(crate::errors::received_download_error)
 }
 
 #[uniffi::export]
 pub fn rdp_share_download(remote_path: String, local_path: String) -> Result<u64, LuminaFfiError> {
-    with_rdp(|_| {
-        download_to_local(&remote_path, Path::new(&local_path))
+    let share = with_rdp(|state| Ok(state.client.local_share()))?;
+    share
+        .download_to_local(&remote_path, Path::new(&local_path))
+        .map_err(crate::errors::received_download_error)
+}
+
+#[uniffi::export]
+pub fn rdp_receive_file(
+    generation: u64,
+    path: String,
+    file_name: String,
+    local_path: String,
+) -> Result<crate::received_download::LuminaDownloadReceipt, LuminaFfiError> {
+    if let Some(remote_path) = path.strip_prefix("windows:") {
+        #[cfg(feature = "vnc-sftp")]
+        return {
+            #[cfg(unix)]
+            {
+                let _ = local_path;
+                sftp_owner_for(generation)?.receive(remote_path.trim_start_matches('/'), file_name)
+            }
+            #[cfg(not(unix))]
+            {
+                let _ = file_name;
+                crate::rdp_sftp::rdp_sftp_download_owned(
+                    generation,
+                    remote_path.trim_start_matches('/').into(),
+                    local_path,
+                )
+                .map(crate::received_download::saved_directly)
+            }
+        };
+        #[cfg(not(feature = "vnc-sftp"))]
+        {
+            let _ = remote_path;
+            return Err(LuminaFfiError::FileTransfer);
+        }
+    }
+    let remote_path = path
+        .strip_prefix("share:")
+        .ok_or(LuminaFfiError::FileTransfer)?
+        .trim_start_matches('/');
+    let share = {
+        let guard = RDP.lock().map_err(|_| LuminaFfiError::Transport)?;
+        let active = guard
+            .as_ref()
+            .filter(|slot| slot.generation == generation)
+            .ok_or(LuminaFfiError::NotInitialized)?;
+        active.state.client.local_share()
+    };
+    #[cfg(unix)]
+    {
+        let _ = local_path;
+        let download = crate::received_download::LocalDownload::reserve(file_name)?;
+        let mut staged = share
+            .read_download(remote_path, |reader, size| {
+                download.read(reader, size, || true)
+            })
+            .map_err(crate::errors::received_download_error)?;
+        let accepted = share
+            .publish_if_active(|| staged.admit())
+            .map_err(crate::errors::received_download_error)??;
+        crate::received_download::await_publication(accepted)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = file_name;
+        share
+            .download_to_local(remote_path, Path::new(&local_path))
+            .map(crate::received_download::saved_directly)
             .map_err(crate::errors::received_download_error)
-    })
+    }
 }
 
 fn with_rdp<T>(

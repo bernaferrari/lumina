@@ -14,7 +14,7 @@ script, relay path, or browser extension contract a change belongs to.
 | Tool | Version | Notes |
 |------|---------|-------|
 | **JDK** | 17 | Temurin recommended |
-| **Gradle** | 9.8.1 (wrapper) + AGP 9.4.1 | always use `./gradlew`, never a system Gradle |
+| **Gradle** | Wrapper from this checkout + AGP 9.4.1 | Use `./gradlew` |
 | **Rust** | stable | Installed automatically from `rust-toolchain.toml` (minimum 1.99); install `cargo-deny` for the full gate |
 | **Android SDK + NDK** | minSdk 26 | set `ANDROID_HOME`; `cargo install cargo-ndk` for mobile |
 | **Xcode** | current | iOS + macOS hardware paths (macOS only) |
@@ -110,14 +110,10 @@ repository's iOS shell.
 # Rust (unit + integration)
 cd rust && cargo test --workspace
 
-# Kotlin (desktopTest suites — same set as CI / `make test`)
-./gradlew :app:desktop:desktopTest :shared:domain:desktopTest :shared:connectivity:desktopTest \
-  :shared:engine:desktopTest :shared:network:desktopTest \
-  :shared:eventlog:desktopTest :shared:ui:desktopTest :shared:plugins:desktopTest \
-  :shared:domain:testAndroidHostTest :shared:connectivity:testAndroidHostTest \
-  :shared:engine:testAndroidHostTest :shared:network:testAndroidHostTest \
-  :shared:eventlog:testAndroidHostTest :shared:ui:testAndroidHostTest \
-  :shared:plugins:testAndroidHostTest
+# Kotlin desktop suites (builds and uses the debug native library)
+make desktop-test
+# To run one suite against the library produced by bindgen-kotlin.sh
+./gradlew -Plumina.nativeProfile=debug :shared:ui:desktopTest
 
 # Web viewer (plain Node — no framework)
 for f in app/web/test/*.test.mjs; do node "$f"; done
@@ -214,8 +210,7 @@ ignores. Fix each crash in the owning crate and add a regression unit test there
    failed CI job must remain visible rather than being converted into a local
    release claim. Transitive advisories that cannot be bumped are listed with
    reasons in `deny.toml`.
-4. Local pre-flight: `./scripts/ship.sh` (web + clippy + tests). The script
-   never commits or pushes unless `--publish` is explicitly supplied; do not
-   use `--publish` for a review-only change.
+4. Run `./scripts/ship.sh` locally to check the viewer, Clippy, and tests.
+   Commit and push separately after reviewing the checked changes.
 
 Read [ARCHITECTURE.md](ARCHITECTURE.md) for design context and [docs/SECURITY.md](SECURITY.md) before touching crypto or relay code.

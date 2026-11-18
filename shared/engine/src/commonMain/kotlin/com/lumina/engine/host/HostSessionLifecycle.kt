@@ -31,8 +31,8 @@ internal class HostSessionLifecycle(
     private val workScope: CoroutineScope,
     private val teardownScope: CoroutineScope,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val sessionLock: Mutex = Mutex(),
 ) {
-    private val sessionLock = Mutex()
     private val stateLock = QualityLock()
     private var startup: Job? = null
     private var destroyed = false

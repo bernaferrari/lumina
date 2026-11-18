@@ -77,6 +77,10 @@ class CredentialVault(private val database: LuminaDatabase) {
         savePassword(hostId, displayName, "RELAY", password, vnc = false)
     }
 
+    fun relayPassword(hostId: String): String? = database.credentialsQueries.selectByHostId(hostId).executeAsOneOrNull()
+        ?.takeIf { it.protocol == "RELAY" }
+        ?.password_encrypted?.let(SecretCipher::decrypt)
+
     suspend fun saveRdpPassword(hostId: String, displayName: String, password: String) {
         savePassword(hostId, displayName, "RDP", password, vnc = false)
     }

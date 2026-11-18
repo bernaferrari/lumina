@@ -1,5 +1,6 @@
 package com.lumina.engine.platform
 
+import com.lumina.engine.protocol.NativeDownloadReceipt
 import com.lumina.engine.protocol.VideoFrame
 import com.lumina.engine.rust.UniffiBridgeCore
 
@@ -21,30 +22,31 @@ actual object PlatformRust {
     }
 
     actual fun vncConnectConfig(options: VncConnectOptions) {
-        UniffiBridgeCore.vncConnectConfig(
-            uniffi.lumina_ffi.LuminaVncConnectConfig(
-                endpoint = options.endpoint,
-                password = options.password,
-                username = options.username,
-                authMode = options.authMode,
-                ssh =
-                options.sshTunnel?.let { ssh ->
-                    uniffi.lumina_ffi.LuminaVncSshConfig(
-                        host = ssh.host,
-                        port = ssh.port.toUShort(),
-                        username = ssh.username,
-                        password = ssh.password,
-                        privateKeyPath = ssh.privateKeyPath,
-                        hostKeyFingerprint = ssh.hostKeyFingerprint,
-                        remoteHost = ssh.remoteHost,
-                        remotePort = ssh.remotePort.toUShort().takeIf { ssh.remotePort > 0 },
-                    )
-                },
-                useTls = options.useTls,
-                pinnedFingerprint = options.pinnedFingerprint,
-            ),
-        )
+        UniffiBridgeCore.vncConnectConfig(vncConfig(options))
     }
+
+    internal actual fun openVncSession(options: VncConnectOptions): OwnedVncSession = UniffiBridgeCore.openVncSession(vncConfig(options))
+
+    private fun vncConfig(options: VncConnectOptions) = uniffi.lumina_ffi.LuminaVncConnectConfig(
+        endpoint = options.endpoint,
+        password = options.password,
+        username = options.username,
+        authMode = options.authMode,
+        ssh = options.sshTunnel?.let { ssh ->
+            uniffi.lumina_ffi.LuminaVncSshConfig(
+                host = ssh.host,
+                port = ssh.port.toUShort(),
+                username = ssh.username,
+                password = ssh.password,
+                privateKeyPath = ssh.privateKeyPath,
+                hostKeyFingerprint = ssh.hostKeyFingerprint,
+                remoteHost = ssh.remoteHost,
+                remotePort = ssh.remotePort.toUShort().takeIf { ssh.remotePort > 0 },
+            )
+        },
+        useTls = options.useTls,
+        pinnedFingerprint = options.pinnedFingerprint,
+    )
 
     actual fun vncSessionToken(): ULong = UniffiBridgeCore.vncSessionToken()
 
@@ -189,6 +191,9 @@ actual object PlatformRust {
 
     actual fun rdpShareUploadLocal(localPath: String, remotePath: String): Long =
         UniffiBridgeCore.rdpShareUploadLocal(localPath, remotePath)
+
+    internal actual fun rdpReceiveFile(generation: ULong, path: String, fileName: String, localPath: String): NativeDownloadReceipt =
+        UniffiBridgeCore.rdpReceiveFile(generation, path, fileName, localPath)
 
     actual fun rdpShareDownload(remotePath: String, localPath: String): Long = UniffiBridgeCore.rdpShareDownload(remotePath, localPath)
 

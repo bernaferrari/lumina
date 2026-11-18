@@ -11,6 +11,7 @@ mod tls_stream;
 #[cfg(feature = "ssh-tunnel")]
 mod tunnel;
 mod vencrypt;
+mod viewport;
 
 pub use client::{CursorState, DEFAULT_PORT, VncClient, VncDisplay};
 pub use extended_clipboard::ExtendedClipboardData;

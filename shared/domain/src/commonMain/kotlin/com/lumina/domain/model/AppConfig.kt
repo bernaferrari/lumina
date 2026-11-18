@@ -183,6 +183,7 @@ data class ConnectivitySettings(
      * [turnUrl] fields so TCP/TLS fallbacks survive app restart.
      */
     val iceServers: List<IceServerConfig> = emptyList(),
+    val relayAuthorityRevision: Long = 0,
 )
 
 @Serializable

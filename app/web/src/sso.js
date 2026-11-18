@@ -85,8 +85,10 @@ export function clearSsoSession() {
  * @returns {Promise<{enabled: boolean, authorizeUrl?: string, issuer?: string, clientId?: string}>}
  */
 export async function fetchSsoConfig(baseUrl = relayBaseUrl()) {
+  const origin = relayOrigin(baseUrl);
+  if (!origin || origin !== window.location.origin) return { enabled: false };
   try {
-    const res = await fetch(`${baseUrl}/v1/auth/sso/config`);
+    const res = await fetch(`${origin}/v1/auth/sso/config`, { redirect: "error" });
     if (!res.ok) return { enabled: false };
     return await res.json();
   } catch {
@@ -100,7 +102,9 @@ export async function fetchSsoConfig(baseUrl = relayBaseUrl()) {
  */
 export function startSsoLogin(baseUrl = relayBaseUrl()) {
   const origin = relayOrigin(baseUrl);
-  if (!origin) throw new Error("Use a secure relay address to sign in.");
+  if (!origin || origin !== window.location.origin) {
+    throw new Error("Open the viewer hosted by your relay to sign in.");
+  }
   writeSessionCredential(LOGIN_RELAY_URL_KEY, origin);
   window.location.href = `${origin}/v1/auth/sso/authorize`;
 }
@@ -146,7 +150,7 @@ export function consumeSsoFragment() {
   removeSessionCredential(LOGIN_RELAY_URL_KEY);
   let token;
   try { token = decodeURIComponent(m[1]); } catch { token = null; }
-  if (!origin || !token || token.length > 16_384 || /[\u0000-\u001f\u007f]/.test(token)) {
+  if (!origin || origin !== window.location.origin || !token || token.length > 16_384 || /[\u0000-\u001f\u007f]/.test(token)) {
     return { token: null, error: "Sign-in could not be confirmed. Start sign-in again from this tab." };
   }
   writeSessionCredential(RELAY_TOKEN_KEY, token);

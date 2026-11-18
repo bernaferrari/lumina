@@ -307,10 +307,12 @@ test("retiring a viewer cancels its frame reader and rejects old encoder callbac
   host.sendEncodedChunk = (chunk) => chunks.push(chunk);
   try {
     await host.acceptSession({ sessionId: "old", sessionToken: "old-token" });
+    host.codecChoice = { name: "H264", codec: "avc1.42E01E" };
     host.negotiatedProfile = { max_width: 1280, max_height: 720, max_fps: 30, bitrate_kbps: 4000, color_space: "SRGB" };
     host.startEncodingLoop();
     const retiredEncoder = host.encoder;
     await host.acceptSession({ sessionId: "current", sessionToken: "current-token" });
+    host.codecChoice = { name: "H264", codec: "avc1.42E01E" };
     host.negotiatedProfile = { max_width: 1280, max_height: 720, max_fps: 30, bitrate_kbps: 4000, color_space: "SRGB" };
     host.startEncodingLoop();
     assert.equal(readers[0].cancelled, true);

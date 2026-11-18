@@ -39,19 +39,21 @@ def install(bundle):
         result = update.run([binary, '--version'])
         if result.returncode or result.stdout.strip() != 'lumina-host-agent ' + metadata['version']:
             raise ValueError('The release host does not match its version.')
-        with updater.restore_on_activation_failure(installation):
+        with installation.activation():
             installation.binary.parent.mkdir(parents=True, exist_ok=True)
             installation.replace_binary(binary)
             updater.activate(bundle / 'omarchy')
-            manager = Path.home() / '.local/bin/lumina-omarchy'
-            if shutil.which('omarchy'):
-                subprocess.run([manager, 'install'], check=True)
+    has_omarchy = shutil.which('omarchy') is not None
+    if has_omarchy:
+        manager = Path.home() / '.local/bin/lumina-omarchy'
+        if subprocess.run([manager, 'install']).returncode:
+            raise SystemExit('The sharing host is installed. Run lumina-omarchy install to finish Omarchy integration.')
     readiness = subprocess.run(['python3', Path(__file__).with_name('check-readiness.py'),
                                 Path.home() / '.local/bin/lumina-host-agent'])
     if readiness.returncode:
         print('Lumina is installed; finish the setup above before using remote control.')
         raise SystemExit(readiness.returncode)
-    print('Installed. Open Lumina in the bar to share and pair your device.' if shutil.which('omarchy')
+    print('Installed. Open Lumina in the bar to share and pair your device.' if has_omarchy
           else 'Installed. Start sharing with: lumina-host-agent share start')
 
 
@@ -60,5 +62,5 @@ if __name__ == '__main__':
     parser.add_argument('--bundle', type=Path, required=True)
     try:
         install(parser.parse_args().bundle)
-    except (OSError, ValueError, subprocess.SubprocessError) as error:
+    except (OSError, ValueError, update.UpdateError, subprocess.SubprocessError) as error:
         raise SystemExit(f'Lumina could not be installed: {error}')

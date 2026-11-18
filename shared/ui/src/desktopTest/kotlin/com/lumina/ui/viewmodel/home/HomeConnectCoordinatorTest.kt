@@ -2,6 +2,7 @@ package com.lumina.ui.viewmodel.home
 
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import com.lumina.connectivity.rdp.RdpMachineStore
+import com.lumina.connectivity.registry.HostRegistry
 import com.lumina.connectivity.relay.RelayBootstrapClient
 import com.lumina.connectivity.relay.RelayDeviceConnection
 import com.lumina.connectivity.relay.RelayDeviceInfo
@@ -10,7 +11,10 @@ import com.lumina.connectivity.relay.RelayDeviceRegistry
 import com.lumina.connectivity.relay.RelayPendingSession
 import com.lumina.connectivity.relay.RelaySupportCode
 import com.lumina.connectivity.relay.RelaySupportConnection
+import com.lumina.connectivity.resolver.DefaultHostEndpointResolver
+import com.lumina.connectivity.tailscale.TailscaleProbe
 import com.lumina.connectivity.vnc.VncMachineStore
+import com.lumina.connectivity.wireguard.WireGuardProbe
 import com.lumina.domain.db.LuminaDatabase
 import com.lumina.domain.model.ConnectionProfile
 import com.lumina.domain.model.LuminaConfig
@@ -25,16 +29,60 @@ import com.lumina.domain.repository.HostRepository
 import com.lumina.domain.repository.SavedHostRepository
 import com.lumina.domain.repository.SqlDelightSessionRepository
 import com.lumina.domain.security.CredentialVault
+import com.lumina.engine.rust.RustEngineBridge
+import com.lumina.ui.relay.RelayDevicePresence
+import com.lumina.ui.relay.RelayHostSessionWatcher
 import com.lumina.ui.viewmodel.session.FakeConfigRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 
 class HomeConnectCoordinatorTest {
+    @Test
+    fun lateRegistrationCannotWriteCredentialsAfterChangingOrClearingTheRelay() = runBlocking {
+        for (replacement in listOf("https://b.example", null)) {
+            val config = FakeConfigRepository(HomeConnectValidation.withRelayUrl(LuminaConfig(), "https://a.example"))
+            val requestStarted = CompletableDeferred<String>()
+            val response = CompletableDeferred<RelayDeviceRegistration>()
+            val registry = object : RelayDeviceRegistry by ThrowingRelayRegistry {
+                override suspend fun registerDevice(relayUrl: String, name: String, platform: String, deviceId: String?, hostCertB64: String?): RelayDeviceRegistration {
+                    requestStarted.complete(relayUrl)
+                    return response.await()
+                }
+            }
+            val scope = CoroutineScope(coroutineContext + SupervisorJob())
+            val presence = RelayDevicePresence(registry, config, RelayHostSessionWatcher(registry, config, RustEngineBridge()), scope)
+            try {
+                val inFlight = async { presence.ensureRegistered().getOrThrow() }
+                assertEquals("https://a.example", withTimeout(5_000) { requestStarted.await() })
+                config.updateConfig { current ->
+                    if (replacement == null) HomeConnectValidation.withoutRelay(current) else HomeConnectValidation.withRelayUrl(current, replacement)
+                }
+                response.complete(RelayDeviceRegistration(deviceId = "123456789", password = "test-password", token = "test-token", name = "Test host"))
+                inFlight.await()
+                val current = config.getConfig().connectivity
+                assertEquals(replacement, current.relayUrl)
+                assertNull(current.relayDeviceId)
+                assertNull(current.relayDevicePassword)
+                assertNull(current.relayDeviceToken)
+            } finally {
+                presence.clearPresence()
+                scope.cancel()
+            }
+        }
+    }
+
     private fun newDatabase(): LuminaDatabase {
         val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
         LuminaDatabase.Schema.create(driver)
@@ -219,19 +267,38 @@ class HomeConnectCoordinatorTest {
     }
 
     @Test
-    fun prepareRelayDeviceConnectPersistsCredentialWithoutInventingSuccessfulHistory() = runBlocking {
+    fun manualRelayComputersKeepTheirOwnPasswordsAndIssuers() = runBlocking {
         val database = newDatabase()
         val vault = CredentialVault(database)
-        val configRepository = FakeConfigRepository(LuminaConfig())
+        val configRepository = FakeConfigRepository(LuminaConfig().let { it.copy(connectivity = it.connectivity.copy(relayUrl = "https://a.example")) })
         val coordinator = newCoordinator(database, configRepository)
+        val first = coordinator.saveRelayComputer("123456789", "pass-a", "Computer A")
+        val second = coordinator.saveRelayComputer("987654321", "pass-b", "Computer B")
+        configRepository.updateConfig { it.copy(connectivity = it.connectivity.copy(relayUrl = "https://b.example")) }
+        val otherIssuer = coordinator.saveRelayComputer("123456789", "pass-c", "Computer C")
+        assertNotEquals(first, otherIssuer)
 
-        coordinator.prepareRelayDeviceConnect("123456789", "relay-pass", "Bernardos Mac")
+        val observed = mutableListOf<Triple<String, String, String>>()
+        val registry = object : RelayDeviceRegistry by ThrowingRelayRegistry {
+            override suspend fun connectToDevice(relayUrl: String, deviceId: String, password: String, transport: String?): RelayDeviceConnection {
+                observed += Triple(relayUrl, deviceId, password)
+                return RelayDeviceConnection("routing-session", "routing-token", relayUrl.replaceFirst("https:", "wss:"))
+            }
+        }
+        val resolver = DefaultHostEndpointResolver(configRepository, HostRegistry(), registry, TailscaleProbe(), WireGuardProbe(), credentialVault = vault)
+        val profiles = SqlDelightSessionRepository(database).getProfiles().associateBy { it.hostId }
+        for (id in listOf(first, second, otherIssuer, first)) resolver.resolve(id, profiles.getValue(id)).getOrThrow()
 
-        assertEquals("relay-pass", vault.password("123456789"))
+        assertEquals(listOf(
+            Triple("https://a.example", "123456789", "pass-a"),
+            Triple("https://a.example", "987654321", "pass-b"),
+            Triple("https://b.example", "123456789", "pass-c"),
+            Triple("https://a.example", "123456789", "pass-a"),
+        ), observed)
         val viewer = configRepository.getConfig().viewer
         assertNull(viewer.lastConnectedHostId)
         assertNull(viewer.lastConnectedHostName)
-        assertEquals("relay-pass", viewer.relayConnectPassword)
+        assertNull(viewer.relayConnectPassword)
     }
 
     private fun machine(id: String, endpoint: String): VncMachine {

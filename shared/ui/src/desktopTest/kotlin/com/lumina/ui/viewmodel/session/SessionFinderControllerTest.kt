@@ -464,10 +464,11 @@ class SessionFinderControllerTest {
         val scratch = Files.createTempDirectory("finder-picker-owner").toString().toPath()
         val fs = FileSystem.SYSTEM
         try {
-            for (replacement in listOf("directory", "generation", "computer")) {
+            for (replacement in listOf("directory", "generation", "computer", "foreground")) {
                 val host = Host(backgroundScope)
                 val original = Engine()
                 var current: ProtocolEngine = original
+                var foreground = Any()
                 val logger = InteractionLogger(
                     JsonlEventLogWriter("unused-test-events.jsonl"),
                     FakeConfigRepository(LuminaConfig()),
@@ -475,7 +476,7 @@ class SessionFinderControllerTest {
                     backgroundScope,
                 )
                 val io = SessionRemoteIo()
-                val controller = SessionFinderController(host, io, logger) { current }
+                val controller = SessionFinderController(host, io, logger, foregroundLease = { foreground }) { current }
                 original.reads["/dest"] = CompletableDeferred(Result.success(RemoteDirectoryListing(currentPath = "/dest")))
                 original.reads["/elsewhere"] = CompletableDeferred(Result.success(RemoteDirectoryListing(currentPath = "/elsewhere")))
                 controller.openRemoteFinderPath("/dest").join()
@@ -485,6 +486,7 @@ class SessionFinderControllerTest {
                     "directory" -> controller.openRemoteFinderPath("/elsewhere").join()
                     "generation" -> original.generation++
                     "computer" -> current = Engine()
+                    "foreground" -> foreground = Any()
                 }
                 controller.uploadSelectedFile(selected, path).join()
                 assertTrue(original.uploads.isEmpty())

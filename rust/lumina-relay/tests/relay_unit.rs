@@ -2820,6 +2820,23 @@ async fn single_use_support_code_cannot_be_redeemed_twice_concurrently() {
     let code: Value =
         serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
     let code = code["code"].as_str().unwrap().to_string();
+    state.store.set_device_last_seen(&device_id, 1.0).unwrap();
+    assert_eq!(
+        status_of(
+            &app,
+            post(
+                "/v1/devices/support-connect",
+                format!(r#"{{"code":"{code}"}}"#)
+            )
+        )
+        .await,
+        StatusCode::NOT_FOUND
+    );
+    assert!(state.store.support_code_exists(&code).unwrap());
+    state
+        .store
+        .set_device_last_seen(&device_id, now_epoch())
+        .unwrap();
     let redeemers: Vec<_> = (0..6)
         .map(|_| {
             let app = app.clone();
@@ -2837,6 +2854,7 @@ async fn single_use_support_code_cannot_be_redeemed_twice_concurrently() {
         }
     }
     assert_eq!(ok, 1, "a single-use support code was redeemed {ok} times");
+    assert_eq!(state.store.list_open_sessions().unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -2950,6 +2968,59 @@ async fn signaling_restart_preserves_role_and_write_once_rules() {
     assert_eq!(code, StatusCode::OK);
     assert_eq!(answer["generation"], 1);
     assert_eq!(answer["sdp"], "new-answer");
+}
+
+#[tokio::test]
+async fn idle_signaling_payload_expires_without_losing_restart_admission() {
+    use lumina_relay::state::WEBRTC_SIGNAL_TTL_SEC;
+    use lumina_relay::util::evict_state;
+
+    let state = test_state();
+    seed_signaling_session(&state, "idle-restart", "viewer-token", "host-token");
+    let app = build_router(state.clone(), false);
+    let signal = |role: &str, token: &str, generation: u32, sdp: &str| {
+        serde_json::json!({
+            "sessionId": "idle-restart", "role": role, "token": token,
+            "generation": generation, "sdp": sdp, "restartSupported": role == "answer",
+        })
+        .to_string()
+    };
+    for generation in 0..2 {
+        for (role, token) in [("offer", "viewer-token"), ("answer", "host-token")] {
+            assert_eq!(
+                post_json(
+                    app.clone(),
+                    "/v1/webrtc/signal",
+                    signal(role, token, generation, role)
+                )
+                .await
+                .0,
+                StatusCode::OK
+            );
+        }
+        state
+            .ephemeral
+            .write()
+            .webrtc_signals
+            .get_mut("idle-restart")
+            .unwrap()
+            .last_activity = now_epoch() - WEBRTC_SIGNAL_TTL_SEC - 1.0;
+        evict_state(&state);
+        let room = state.ephemeral.read().webrtc_signals["idle-restart"].clone();
+        assert_eq!(room.generation, generation);
+        assert!(room.answered && room.restart_supported);
+        assert!(room.offer.is_none() && room.answer.is_none() && room.ice.is_empty());
+        assert_eq!(
+            post_json(
+                app.clone(),
+                "/v1/webrtc/signal",
+                signal("offer", "viewer-token", generation, "old")
+            )
+            .await
+            .0,
+            StatusCode::CONFLICT
+        );
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

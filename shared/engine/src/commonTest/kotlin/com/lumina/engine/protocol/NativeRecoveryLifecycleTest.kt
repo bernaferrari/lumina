@@ -77,6 +77,7 @@ class NativeRecoveryLifecycleTest {
     fun rdpSuccessfulRecoveryPublishesSuccessOnExistingEventStream() = successfulRecoveryFeedback(TransportType.RDP)
 
     private fun successfulRecoveryFeedback(transport: TransportType) = fixture(transport) {
+        val previousGeneration = engine.sessionGeneration
         failPump()
         assertEquals(1, assertIs<ConnectionEvent.Reconnecting>(nextEvent()).attempt)
         finishRetry(awaitFeedback = false)
@@ -85,6 +86,7 @@ class NativeRecoveryLifecycleTest {
         assertFalse(feedback is ConnectionEvent.Reconnecting, "Successful open needs success feedback")
         assertFalse(feedback is ConnectionEvent.UnrecoverableError, "Successful open must not report failure")
         assertTrue(engine.isConnected)
+        assertTrue(engine.sessionGeneration > previousGeneration, "An in-place reconnect must retire picker leases")
     }
 
     private fun initialObserver(transport: TransportType) = fixture(transport, observeBeforeConnect = true) {

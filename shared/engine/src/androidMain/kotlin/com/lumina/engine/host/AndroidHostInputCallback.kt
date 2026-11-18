@@ -7,7 +7,8 @@ import com.lumina.engine.rust.NativeCallbackFailures
 import com.lumina.engine.rust.guard
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import uniffi.lumina_ffi.HostInputCallback
 import uniffi.lumina_ffi.NativeHostInputAdmission
 
@@ -20,13 +21,15 @@ class AndroidHostInputCallback : HostInputCallback {
     private fun deliver(json: String, admission: NativeHostInputAdmission) {
         if (!admission.isCurrent()) return
         val payload = runCatching { Json.parseToJsonElement(json) as? JsonObject }.getOrNull() ?: return
-        if (payload["type"]?.jsonPrimitive?.content == "clipboard") {
-            val text = payload["text"]?.jsonPrimitive?.content ?: return
+        if ((payload["type"] as? JsonPrimitive)?.content == "clipboard") {
+            val text = (payload["text"] as? JsonPrimitive)?.content ?: return
             if (!admission.isCurrent()) return
             requirePlatformContext().getSystemService(ClipboardManager::class.java)
                 .setPrimaryClip(ClipData.newPlainText("Remote clipboard", text))
             return
         }
-        if (admission.isCurrent()) AndroidRemoteInputInjector.inject(json)
+        val command = parseRemoteInput(payload) ?: return
+        val presentedFrameUs = (payload["presented_frame_us"] as? JsonPrimitive)?.longOrNull
+        AndroidRemoteInputInjector.inject(command, presentedFrameUs, admission::isCurrent)
     }
 }

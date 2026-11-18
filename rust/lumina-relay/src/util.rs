@@ -640,7 +640,21 @@ fn prune_ephemeral_maps(e: &mut RelayEphemeralState, now: f64) {
     signaled_sessions.retain(|id| open(id));
     session_transports.retain(|id, _| open(id));
     session_e2ee_secrets.retain(|id, _| open(id));
-    webrtc_signals.retain(|id, room| open(id) && now - room.last_activity < WEBRTC_SIGNAL_TTL_SEC);
+    webrtc_signals.retain(|id, room| {
+        if !open(id) {
+            return false;
+        }
+        if now - room.last_activity < WEBRTC_SIGNAL_TTL_SEC {
+            return true;
+        }
+        if !room.restart_supported || !room.answered {
+            return false;
+        }
+        room.offer = None;
+        room.answer = None;
+        room.ice = Vec::new();
+        true
+    });
     for queue in viewer_queues.values_mut() {
         queue.retain(|viewer| now - viewer.last_seen <= QUEUED_VIEWER_IDLE_TTL_SEC);
     }
@@ -678,23 +692,11 @@ pub async fn persist_session(
         notes: String::new(),
         tags: Vec::new(),
     };
-    let (sid, did, creds, transport) = (
-        session_id.to_string(),
-        device_id.to_string(),
-        credentials.clone(),
-        transport.to_string(),
-    );
+    let creds = credentials.clone();
     let written = state
         .db(move |s| {
-            s.store.insert_session_with_log(
-                &sid,
-                &did,
-                &creds.viewer,
-                &creds.host,
-                &transport,
-                now,
-                &entry,
-            )
+            s.store
+                .insert_session_with_log(&creds.viewer, &creds.host, &entry)
         })
         .await;
     if let Err(error) = &written {
@@ -967,15 +969,11 @@ pub fn promote_queued_viewer(state: &AppState, device_id: &str) -> StoreResult<(
         notes: String::new(),
         tags: Vec::new(),
     };
-    if let Err(error) = state.store.insert_session_with_log(
-        &session_id,
-        device_id,
-        &credentials.viewer,
-        &credentials.host,
-        &transport,
-        now,
-        &entry,
-    ) {
+    if let Err(error) =
+        state
+            .store
+            .insert_session_with_log(&credentials.viewer, &credentials.host, &entry)
+    {
         state
             .ephemeral
             .write()

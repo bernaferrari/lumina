@@ -144,6 +144,7 @@ internal fun rememberAddComputerFlowState(): AddComputerFlowState =
 internal fun AddComputerFlow(flow: AddComputerFlowState, viewModel: HomeViewModel, outcome: AddComputerOutcome) {
     val state by viewModel.container.stateFlow.collectAsState()
     val save = outcome == AddComputerOutcome.Save
+    val pairingRequestId = state.pairingRequestId.takeIf { state.pairingSaveOnly == save }
     val editingVnc = flow.editingVncId?.let { id -> state.vncMachines.firstOrNull { it.id == id } }
     val editingRdp = flow.editingRdpId?.let { id -> state.rdpMachines.firstOrNull { it.id == id } }
 
@@ -152,12 +153,11 @@ internal fun AddComputerFlow(flow: AddComputerFlowState, viewModel: HomeViewMode
         if (state.supportCodeLaunchRevision > 0) flow.close()
     }
     // Saving a pairing stays in the sheet until it lands, so a failure is shown where it happened.
-    var savingPairing by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(savingPairing, state.pairingPreview, state.pairingBusy) {
-        if (savingPairing && state.pairingPreview == null && !state.pairingBusy) {
-            savingPairing = false
-            flow.close()
-        }
+    var savingPairing by rememberSaveable { mutableStateOf<Long?>(null) }
+    LaunchedEffect(savingPairing, state.pairingRequestId) {
+        if (savingPairing == null || state.pairingRequestId == savingPairing) return@LaunchedEffect
+        savingPairing = null
+        if (state.pairingRequestId == null) flow.close()
     }
 
     LuminaAddVncMachineSheet(
@@ -204,22 +204,22 @@ internal fun AddComputerFlow(flow: AddComputerFlowState, viewModel: HomeViewMode
 
     // Home also answers invitation links opened from elsewhere (state.pairingPreview without
     // the sheet open); a review Saved computers asked for is its own.
-    val unsolicitedPreview = !save && state.pairingPreview != null && !state.pairingSaveOnly
+    val unsolicitedPreview = !save && pairingRequestId != null && state.pairingPreview != null
     if (!flow.open && !unsolicitedPreview) return
     fun leave() {
         viewModel.completeOnboarding()
         flow.close()
-        viewModel.dismissPairing()
+        viewModel.dismissPairing(pairingRequestId)
     }
     OmarchySetupSheet(
         startWithNearby = flow.startWithNearby,
         startWithServices = flow.startWithServices,
         startWithAddress = flow.startWithAddress,
-        preview = state.pairingPreview,
+        preview = state.pairingPreview.takeIf { pairingRequestId != null },
         initialAddress = flow.initialAddress,
         initialName = flow.initialName,
-        error = state.pairingError?.asString(),
-        busy = state.pairingBusy,
+        error = state.pairingError?.takeIf { pairingRequestId != null }?.asString(),
+        busy = pairingRequestId != null && state.pairingBusy,
         supportCodeBusy = state.supportCodeBusy,
         supportCodeError = state.supportCodeError?.asString(),
         relayEnabled = !state.relayUrl.isNullOrBlank(),
@@ -244,14 +244,14 @@ internal fun AddComputerFlow(flow: AddComputerFlowState, viewModel: HomeViewMode
         onPreview = { viewModel.previewPairing(it, saveOnly = save) },
         onConfirm = {
             if (save) {
-                savingPairing = true
+                savingPairing = pairingRequestId
             } else {
                 flow.close()
             }
-            viewModel.confirmPairing()
+            pairingRequestId?.let(viewModel::confirmPairing)
         },
         onDismiss = {
-            savingPairing = false
+            savingPairing = null
             leave()
             viewModel.clearSupportCodeFeedback()
         },

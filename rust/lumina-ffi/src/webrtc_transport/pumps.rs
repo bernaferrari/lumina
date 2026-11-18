@@ -720,10 +720,7 @@ impl ControlReceiver<'_> {
                 return ControlFlow::Break(());
             };
             state.displays = converted;
-            // Complete a pending fetch_displays() request.
-            if let Some(sender) = state.pending_display_response.take() {
-                let _ = sender.send(state.displays.clone());
-            }
+            state.display_replies.complete(&state.displays);
         }
         ControlFlow::Continue(())
     }

@@ -10,34 +10,35 @@ fn main() {
             .trim()
             .to_owned()
     };
-    let revision = std::process::Command::new("git")
-        .args(["rev-parse", "HEAD"])
-        .current_dir(&root)
-        .output()
-        .expect("resolve source revision");
-    assert!(revision.status.success(), "source revision is required");
-    // Watch the actual ref as well as HEAD, including linked checkouts.
-    for name in ["HEAD", "refs/heads/main", "packed-refs"] {
-        if let Ok(output) = std::process::Command::new("git")
-            .args(["rev-parse", "--git-path", name])
-            .current_dir(&root)
-            .output()
-        {
-            println!(
-                "cargo:rerun-if-changed={}",
-                root.join(String::from_utf8_lossy(&output.stdout).trim())
-                    .display()
+    let source_revision = std::env::var("LUMINA_SOURCE_REVISION").unwrap_or_else(|_| {
+        let python = if cfg!(windows) { "python" } else { "python3" };
+        let script = root.join("scripts/native-source-identity.py");
+        let run = |arg: Option<&str>| {
+            let output = std::process::Command::new(python)
+                .arg(&script)
+                .arg(&root)
+                .args(arg)
+                .output()
+                .expect("run native source identity script");
+            assert!(
+                output.status.success(),
+                "native source identity failed: {}",
+                String::from_utf8_lossy(&output.stderr)
             );
+            output.stdout
+        };
+        for path in run(Some("--watch-paths")).split(|byte| *byte == 0) {
+            if let Ok(path) = std::str::from_utf8(path)
+                && !path.is_empty()
+                && !path.contains(['\n', '\r'])
+            {
+                println!("cargo:rerun-if-changed={path}");
+            }
         }
-    }
+        String::from_utf8(run(None)).unwrap().trim().to_owned()
+    });
     let defaults = [
-        (
-            "LUMINA_SOURCE_REVISION",
-            String::from_utf8(revision.stdout)
-                .unwrap()
-                .trim()
-                .to_owned(),
-        ),
+        ("LUMINA_SOURCE_REVISION", source_revision),
         (
             "LUMINA_BUILD_ID",
             property("lumina.version=")

@@ -326,13 +326,13 @@ The fixture must outlive the full measurement. Report those conditions rather
 than presenting short-run cadence as universal performance.
 
 `capture_probe` measures bounded capture; `capture_encode_probe` reports encoder
-pipeline stage times; `video_bakeoff` reports real encrypted session cadence,
+pipeline stage times; `native_video_bakeoff` reports real encrypted session cadence,
 startup, decoder time, and lease-owned pointer input. Its `--zero-copy` mode
 requires a hardware decoder and avoids the CPU RGBA conversion. The isolated
 kernel input fixture reads only the test host's virtual input device and
 verifies harmless F24 press/release.
 
-`video_bakeoff --profile 720p30` requests 720p/30 at 2 Mbps through the same
+`native_video_bakeoff --profile 720p30` requests 720p/30 at 2 Mbps through the same
 leased control message used by real viewers; `1080p60` requests 12 Mbps. The
 explicit `--frame-out /private/path.png` option saves one decoded frame for
 visual inspection, creates it with private permissions, and refuses overwrite.

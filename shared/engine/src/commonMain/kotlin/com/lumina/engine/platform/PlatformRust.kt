@@ -1,5 +1,6 @@
 package com.lumina.engine.platform
 
+import com.lumina.engine.protocol.NativeDownloadReceipt
 import com.lumina.engine.protocol.VideoFrame
 
 data class RustDiscoveredHost(val id: String, val name: String, val address: String, val port: Int, val platform: String)
@@ -17,6 +18,8 @@ expect object PlatformRust {
     fun vncConnect(endpoint: String, password: String?)
 
     fun vncConnectConfig(options: VncConnectOptions)
+
+    internal fun openVncSession(options: VncConnectOptions): OwnedVncSession
 
     fun vncSessionToken(): ULong
     fun vncDisconnectForSession(generation: ULong)
@@ -112,6 +115,8 @@ expect object PlatformRust {
     fun rdpShareUploadLocal(localPath: String, remotePath: String): Long
 
     fun rdpShareDownload(remotePath: String, localPath: String): Long
+
+    internal fun rdpReceiveFile(generation: ULong, path: String, fileName: String, localPath: String): NativeDownloadReceipt
 
     fun rdpSftpOpenOwned(generation: ULong, config: VncSshConfig)
 

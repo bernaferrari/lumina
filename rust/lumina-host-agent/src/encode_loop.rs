@@ -136,7 +136,7 @@ pub(crate) fn run_encode_loop(encode: EncodeLoop) -> Result<(), String> {
         packet_tx,
         speed_preset,
         video_codec,
-        encoder_preference,
+        encoder_preference: startup_preference,
         encoder_runtime,
         sharing_state,
         desktop_idle_signal,
@@ -180,22 +180,46 @@ pub(crate) fn run_encode_loop(encode: EncodeLoop) -> Result<(), String> {
             fps,
             matrix: color_matrix,
         };
+        let pending = context.encoder_runtime.pending();
+        let encoder_preference = pending.map_or_else(
+            || {
+                context
+                    .encoder_runtime
+                    .preference_for_open(startup_preference)
+            },
+            |(_, preference)| preference,
+        );
         let encoder = match open_encoder(
             context.video_codec,
             &active,
             context.speed_preset,
             encoder_preference,
         ) {
-            Ok(encoder) => encoder,
+            Ok(encoder) => {
+                if let Some((id, preference)) = pending
+                    && !context.encoder_runtime.acknowledge(id, preference)
+                {
+                    continue;
+                }
+                encoder
+            }
             Err(error) => {
-                // Startup failure is reported through video_state=failed (the
-                // supervisor publishes the returned reason) instead of exiting
-                // the process or silently disabling video; control-only
-                // sessions keep working.
-                return Err(format!(
-                    "{:?} encoder failed at startup ({error}); pick a supported codec via --codec",
-                    context.video_codec
-                ));
+                if let Some((id, _)) = pending {
+                    context.encoder_runtime.fail(id, error.to_string());
+                }
+                let reason = format!("{:?} encoder is unavailable ({error})", context.video_codec);
+                context
+                    .sharing_state
+                    .set_video(VideoServiceStatus::failed(reason));
+                let retry_at = Instant::now() + RECOVERY_PROBE_INTERVAL;
+                while !stop.load(Ordering::Acquire) && context.packet_tx.receiver_count() != 0 {
+                    let remaining = retry_at.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() {
+                        break;
+                    }
+                    thread::park_timeout(remaining);
+                }
+                continue;
             }
         };
         // Capture pipeline and encoder are open, but readiness is only claimed
@@ -348,7 +372,7 @@ impl EncodeState {
     fn apply_pending_encoder(&mut self, ctx: &EncodeContext) {
         if let Some((id, preference)) = ctx.encoder_runtime.pending() {
             match open_encoder(ctx.video_codec, &self.active, ctx.speed_preset, preference) {
-                Ok(candidate) if ctx.encoder_runtime.acknowledge(id) => {
+                Ok(candidate) if ctx.encoder_runtime.acknowledge(id, preference) => {
                     self.encoder = candidate;
                     self.encoder_preference = preference;
                     self.encoder_generation_changed = true;

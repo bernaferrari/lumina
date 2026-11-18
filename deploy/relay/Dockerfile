@@ -3,9 +3,9 @@
 FROM rust:1.99-trixie AS builder
 WORKDIR /app
 
-# Build only the deployable binaries (host agent + relay).
+# The relay image does not need the desktop host or its capture dependencies.
 COPY rust/ ./rust/
-RUN cargo build --release -p lumina-host-agent -p lumina-relay --manifest-path rust/Cargo.toml
+RUN cargo build --locked --release -p lumina-relay --manifest-path rust/Cargo.toml
 
 # ── Runtime ──────────────────────────────────────────────────────────────────
 FROM debian:trixie-slim
@@ -28,7 +28,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && groupadd --system --gid 10001 lumina \
     && useradd  --system --uid 10001 --gid lumina --home-dir /data lumina
 
-COPY --from=builder /app/rust/target/release/lumina-host-agent /usr/local/bin/
 COPY --from=builder /app/rust/target/release/lumina-relay /usr/local/bin/
 COPY app/web /srv/web
 # Build the release manifest from the same allow-list used by the worker.

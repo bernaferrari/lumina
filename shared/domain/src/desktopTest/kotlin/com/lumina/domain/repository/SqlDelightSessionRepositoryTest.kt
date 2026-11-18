@@ -6,6 +6,7 @@ import com.lumina.domain.model.ConnectionProfile
 import com.lumina.domain.model.Platform
 import com.lumina.domain.model.RemoteHost
 import com.lumina.domain.security.CredentialVault
+import com.lumina.domain.security.SECRET_CIPHER_RUST_PREFIX
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -37,7 +38,7 @@ class SqlDelightSessionRepositoryTest {
         ConnectionProfile(id = id, name = name, hostId = hostId)
 
     @Test
-    fun getProfilesSkipsUnreadableRowsInsteadOfFailing() = runBlocking {
+    fun unreadableSettingsAndUnavailableCredentialsAreReportedAlongsideHealthyProfiles() = runBlocking {
         val db = newDatabase()
         db.connectionProfilesQueries.upsertProfile(
             id = "good",
@@ -54,9 +55,25 @@ class SqlDelightSessionRepositoryTest {
             updated_at = "2024-01-01T00:00:00Z",
         )
 
-        val profiles = SqlDelightSessionRepository(db).getProfiles()
+        db.connectionProfilesQueries.upsertProfile(
+            id = "locked",
+            name = "Locked",
+            host_id = "host-locked",
+            profile_json = """{"id":"locked","name":"Locked","hostId":"host-locked","relayRoutingPassword":"${SECRET_CIPHER_RUST_PREFIX}bm9uY2U="}""",
+            updated_at = "2024-01-01T00:00:00Z",
+        )
 
-        assertEquals(listOf("good"), profiles.map { it.id })
+        val read = SqlDelightSessionRepository(db).readSavedProfiles()
+
+        assertEquals(listOf("good"), read.profiles.map { it.id })
+        assertEquals(
+            setOf(
+                UnreadableSavedProfile("bad", "Bad", SavedProfileFailure.InvalidRecord),
+                UnreadableSavedProfile("locked", "Locked", SavedProfileFailure.CredentialUnavailable),
+            ),
+            read.unreadable.toSet(),
+        )
+        assertFalse(read.toString().contains("bm9uY2U="))
     }
 
     @Test

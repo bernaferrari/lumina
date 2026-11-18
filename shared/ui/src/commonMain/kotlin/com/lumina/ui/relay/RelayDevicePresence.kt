@@ -1,6 +1,9 @@
 package com.lumina.ui.relay
 
 import com.lumina.connectivity.relay.RelayDeviceRegistry
+import com.lumina.connectivity.relay.isRelayDeviceId
+import com.lumina.connectivity.relay.manualRelayHostId
+import com.lumina.connectivity.relay.relayCredentialOrigin
 import com.lumina.domain.model.HostOnlineStatus
 import com.lumina.domain.model.LuminaConfig
 import com.lumina.domain.repository.ConfigRepository
@@ -40,9 +43,9 @@ class RelayDevicePresence(
     private val scope = CoroutineScope(parentScope.coroutineContext + Job(parentScope.coroutineContext[Job]))
     private val registrationMutex = Mutex()
     private var heartbeatJob: Job? = null
-    private var heartbeatCreds: Triple<String, String, String>? = null
+    private var heartbeatCreds: HeartbeatCreds? = null
     private var statusJob: Job? = null
-    private var statusCreds: StatusCreds? = null
+    @Volatile private var statusRequest: StatusRequest? = null
 
     /**
      * The identity last successfully registered with the relay. The config
@@ -50,10 +53,6 @@ class RelayDevicePresence(
      * since the last successful register, the re-register POST is skipped.
      */
     private var registeredCreds: RegistrationCreds? = null
-
-    /** Host ids shown on the home screen, refreshed by [refreshStatusPollHostIds]. */
-    @Volatile
-    private var statusHostIds: List<String> = emptyList()
 
     private val _hostStatuses = MutableStateFlow<Map<String, Boolean>>(emptyMap())
 
@@ -86,10 +85,11 @@ class RelayDevicePresence(
             return@withLock Result.success(Unit)
         }
 
+        val owner = RelayRegistrationOwner(config.connectivity)
         val relayUrl =
             config.connectivity.relayUrl
                 ?.trim()
-                ?.takeIf { it.isNotEmpty() } ?: run {
+                ?.takeIf { relayCredentialOrigin(it) != null } ?: run {
                 stopHeartbeat()
                 return@withLock Result.success(Unit)
             }
@@ -112,14 +112,16 @@ class RelayDevicePresence(
                         deviceId = existingId,
                         hostCertB64 = hostCertB64,
                     )
-                    registeredCreds = creds
+                    if (owner.ownsRegistration(configRepository.getConfig().connectivity)) registeredCreds = creds
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
                     // Best-effort refresh; the heartbeat keeps the identity alive.
                 }
             }
-            startHeartbeat(relayUrl, existingId, existingToken)
+            if (owner.ownsRegistration(configRepository.getConfig().connectivity)) {
+                startHeartbeat(relayUrl, existingId, existingToken, owner)
+            }
             return@withLock Result.success(Unit)
         }
 
@@ -133,6 +135,7 @@ class RelayDevicePresence(
                     hostCertB64 = hostCertB64,
                 )
             configRepository.updateConfig { current ->
+                if (!owner.ownsRegistration(current.connectivity)) return@updateConfig current
                 current.copy(
                     connectivity =
                     current.connectivity.copy(
@@ -145,7 +148,12 @@ class RelayDevicePresence(
                     ),
                 )
             }
-            if (config.connectivity.pinMyComputerOnRelay) {
+            val committed = configRepository.getConfig().connectivity
+            if (!owner.sameAuthority(committed) || committed.relayDeviceId != registration.deviceId ||
+                committed.relayDeviceToken != registration.token
+            ) return@withLock Result.success(Unit)
+            val registeredOwner = RelayRegistrationOwner(committed)
+            if (committed.pinMyComputerOnRelay) {
                 try {
                     relayDeviceRegistry.setDevicePinned(
                         relayUrl,
@@ -159,8 +167,10 @@ class RelayDevicePresence(
                     // Pinning is best-effort; the device still registers and heartbeats.
                 }
             }
-            registeredCreds = RegistrationCreds(relayUrl, registration.deviceId, registration.token, hostCertB64)
-            startHeartbeat(relayUrl, registration.deviceId, registration.token)
+            if (registeredOwner.ownsRegistration(configRepository.getConfig().connectivity)) {
+                registeredCreds = RegistrationCreds(relayUrl, registration.deviceId, registration.token, hostCertB64)
+                startHeartbeat(relayUrl, registration.deviceId, registration.token, registeredOwner)
+            }
             Result.success(Unit)
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -183,7 +193,7 @@ class RelayDevicePresence(
      * whether its saved hosts are online. When the relay is unconfigured the
      * poll stops and the status map is cleared so stale dots don't linger.
      */
-    fun startHostStatusPolling(config: LuminaConfig) {
+    fun updateHostStatusPolling(config: LuminaConfig, routes: Map<String, String>) {
         val relayUrl =
             config.connectivity.relayUrl
                 ?.trim()
@@ -196,48 +206,34 @@ class RelayDevicePresence(
             config.connectivity.relayDeviceToken
                 ?.trim()
                 ?.takeIf { it.isNotEmpty() }
-        if (relayUrl == null || deviceId == null || token == null) {
+        if (relayUrl == null || deviceId == null || token == null || routes.isEmpty()) {
+            statusRequest = null
             statusJob?.cancel()
             statusJob = null
-            statusCreds = null
             clearHostStatus()
             return
         }
-        val creds = StatusCreds(relayUrl, deviceId, token)
-        if (creds == statusCreds) return // already polling with these credentials
-        statusCreds = creds
+        val request = StatusRequest(relayUrl, deviceId, token, config.connectivity.relayAuthorityRevision, routes)
+        if (request == statusRequest) return
+        statusRequest = request
         statusJob?.cancel()
+        clearHostStatus()
         val checker = HostStatusChecker(relayUrl, deviceId, token)
+        val targetIds = routes.values.distinct()
         statusJob =
             scope.launch {
-                while (isActive) {
-                    if (statusHostIds.isNotEmpty()) {
-                        runCatching { checker.checkAll(statusHostIds) }
-                            .onSuccess { result ->
-                                val snapshot = relayPresenceSnapshot(Result.success(result))
-                                _hostReachability.value = snapshot.reachability
-                                _hostStatuses.value = snapshot.legacyOnline
-                            }.onFailure {
-                                // A failed authenticated probe must not leave the
-                                // previous online value looking current. Preserve
-                                // saved hosts, but make their reachability unknown.
-                                clearHostStatus()
-                            }
+                while (isActive && statusRequest === request) {
+                    val result = runCatching {
+                        val byDevice = checker.checkAll(targetIds)
+                        routes.mapNotNull { (hostId, relayId) -> byDevice[relayId]?.let { hostId to it } }.toMap()
                     }
+                    if (statusRequest !== request || !isActive) break
+                    val snapshot = relayPresenceSnapshot(result)
+                    _hostReachability.value = snapshot.reachability
+                    _hostStatuses.value = snapshot.legacyOnline
                     delay(HOST_STATUS_POLL_MS)
                 }
             }
-    }
-
-    /** Supplies the current home-screen host ids to the status poll. */
-    fun refreshStatusPollHostIds(hostIds: List<String>) {
-        statusHostIds = hostIds.distinct()
-        if (statusHostIds.isEmpty()) {
-            clearHostStatus()
-        } else {
-            _hostReachability.value = _hostReachability.value.filterKeys(statusHostIds::contains)
-            _hostStatuses.value = _hostStatuses.value.filterKeys(statusHostIds::contains)
-        }
     }
 
     private fun clearHostStatus() {
@@ -248,9 +244,9 @@ class RelayDevicePresence(
     /** Stops heartbeat + watcher when the relay is cleared or host mode is off. */
     fun clearPresence() {
         stopHeartbeat()
+        statusRequest = null
         statusJob?.cancel()
         statusJob = null
-        statusCreds = null
         clearHostStatus()
     }
 
@@ -261,11 +257,11 @@ class RelayDevicePresence(
         relayHostSessionWatcher.stop()
     }
 
-    private fun startHeartbeat(relayUrl: String, deviceId: String, token: String) {
+    private fun startHeartbeat(relayUrl: String, deviceId: String, token: String, owner: RelayRegistrationOwner) {
         if (token.isBlank()) return
         // Mirrors the statusCreds equality guard: an identical heartbeat is
         // already running, so restarting it would only churn the watcher.
-        val creds = Triple(relayUrl, deviceId, token)
+        val creds = HeartbeatCreds(relayUrl, deviceId, token, owner.revision)
         if (heartbeatJob?.isActive == true && creds == heartbeatCreds) return
         heartbeatCreds = creds
         heartbeatJob?.cancel()
@@ -273,6 +269,7 @@ class RelayDevicePresence(
         heartbeatJob =
             scope.launch {
                 while (isActive) {
+                    if (!owner.ownsHeartbeat(configRepository.getConfig().connectivity)) break
                     runCatching {
                         relayDeviceRegistry.heartbeat(relayUrl, deviceId, token)
                     }
@@ -283,10 +280,25 @@ class RelayDevicePresence(
 }
 
 /** Credentials used to authenticate the relay status poll; a change restarts the poll. */
-private data class StatusCreds(val relayUrl: String, val deviceId: String, val token: String)
+private data class StatusRequest(val relayUrl: String, val deviceId: String, val token: String, val revision: Long, val routes: Map<String, String>)
+
+internal fun relayStatusRoutes(config: LuminaConfig, hostIds: Set<String>): Map<String, String> {
+    val relayUrl = config.connectivity.relayUrl ?: return emptyMap()
+    val origin = relayCredentialOrigin(relayUrl) ?: return emptyMap()
+    return hostIds.mapNotNull { hostId ->
+        if (isRelayDeviceId(hostId)) {
+            val legacyOrigin = config.viewer.relayConnectUrl.takeIf { config.viewer.relayConnectDeviceId == hostId }
+            if (legacyOrigin != null && relayCredentialOrigin(legacyOrigin) != origin) null else hostId to hostId
+        } else {
+            val deviceId = hostId.substringAfterLast('_')
+            if (manualRelayHostId(relayUrl, deviceId) == hostId) hostId to deviceId else null
+        }
+    }.toMap()
+}
 
 /** Identity last successfully registered with the relay. */
 private data class RegistrationCreds(val relayUrl: String, val deviceId: String, val token: String, val hostCertB64: String?)
+private data class HeartbeatCreds(val relayUrl: String, val deviceId: String, val token: String, val revision: Long)
 
 /** How often [RelayDevicePresence.hostStatuses] is refreshed from the relay. */
 private const val HOST_STATUS_POLL_MS: Long = 15_000L

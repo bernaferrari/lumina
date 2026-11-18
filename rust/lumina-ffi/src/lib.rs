@@ -25,6 +25,7 @@ mod rdp;
 #[cfg(feature = "vnc-sftp")]
 mod rdp_sftp;
 mod received_catalog;
+mod received_download;
 mod received_file;
 mod received_folder;
 mod reference_chain;

@@ -8,13 +8,12 @@ license.workspace = true
 [dependencies]
 lumina-core = { path = "../lumina-core" }
 anyhow = { workspace = true }
-ironrdp = { version = "0.17", features = ["connector", "session", "graphics", "input", "cliprdr", "rdpdr", "rdpsnd", "displaycontrol"] }
+ironrdp = { version = "0.17", features = ["connector", "session", "graphics", "input", "cliprdr", "rdpdr", "displaycontrol"] }
 ironrdp-blocking = "0.10"
 ironrdp-graphics = "0.9"
 ironrdp-cliprdr = "0.7"
 ironrdp-cliprdr-native = "0.7"
 ironrdp-rdpdr = "0.7"
-ironrdp-rdpsnd = "0.9"
 ironrdp-displaycontrol = "0.8"
 ironrdp-dvc = "0.8"
 ironrdp-svc = "0.8"

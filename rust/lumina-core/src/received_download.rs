@@ -15,6 +15,17 @@ static NEXT_STAGE: AtomicU64 = AtomicU64::new(0);
 /// A failed read, write or sync leaves the final path untouched; a successful
 /// return means the fully synced file was published with an exclusive hard link.
 pub fn save_received_file(remote: &mut impl Read, local_path: &Path) -> Result<u64> {
+    save_received_file_with_commit(remote, local_path, |staged, destination| {
+        fs::hard_link(staged, destination)
+    })
+}
+
+/// Lets the transfer owner check its lease while publishing the synced file.
+pub fn save_received_file_with_commit(
+    remote: &mut impl Read,
+    local_path: &Path,
+    commit: impl FnOnce(&Path, &Path) -> io::Result<()>,
+) -> Result<u64> {
     match fs::symlink_metadata(local_path) {
         Ok(_) => return Err(io::Error::from(io::ErrorKind::AlreadyExists).into()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -40,7 +51,7 @@ pub fn save_received_file(remote: &mut impl Read, local_path: &Path) -> Result<u
     }
     // Unlike rename or File::create, hard_link fails if the final name appears
     // during the transfer. The final name can only expose complete file bytes.
-    fs::hard_link(&stage.path, local_path)?;
+    commit(&stage.path, local_path)?;
     // Publication is the commit point. Temporary cleanup cannot turn a saved
     // file into a failed transfer; Drop retries without deleting foreign paths.
     if let Err(error) = stage.cleanup() {

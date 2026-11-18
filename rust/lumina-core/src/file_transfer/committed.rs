@@ -461,6 +461,15 @@ impl CommittedReceivedFile {
             ))
         }
     }
+    /// Abandons a completed stream before it has been admitted to any catalog.
+    /// The original destination identity is checked before removing it.
+    #[cfg(unix)]
+    pub fn discard_unpublished(&self) -> io::Result<()> {
+        let result = self.destination.remove_owned();
+        self.revoke();
+        result
+    }
+
     pub fn revoke(&self) {
         self.active.store(false, Ordering::Release);
         let retired = self.file.lock().take();

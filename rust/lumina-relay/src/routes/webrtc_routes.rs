@@ -215,7 +215,7 @@ pub(in crate::routes) async fn webrtc_signal_post(
         let may_advance = body.role == "offer"
             && has_signal
             && room.restart_supported
-            && room.answer.is_some()
+            && room.answered
             && room.generation.checked_add(1) == Some(body.generation);
         if !may_advance {
             return (
@@ -226,7 +226,13 @@ pub(in crate::routes) async fn webrtc_signal_post(
         room.generation = body.generation;
         room.offer = None;
         room.answer = None;
+        room.answered = false;
         room.ice.clear();
+    }
+    if room.answered && room.answer.is_none() && has_signal {
+        // The SDP was retired after its generation completed. It must not
+        // become writable again just because only restart metadata remains.
+        return StatusCode::CONFLICT.into_response();
     }
     if room.generation > 0 && body.role == "ice" {
         // Restart SDPs contain their full candidate sets. Legacy trickle must
@@ -267,8 +273,11 @@ pub(in crate::routes) async fn webrtc_signal_post(
                 }
                 None => {
                     *slot = Some(payload);
-                    if body.role == "answer" && room.generation == 0 {
-                        room.restart_supported = body.restart_supported;
+                    if body.role == "answer" {
+                        room.answered = true;
+                        if room.generation == 0 {
+                            room.restart_supported = body.restart_supported;
+                        }
                     }
                 }
             }

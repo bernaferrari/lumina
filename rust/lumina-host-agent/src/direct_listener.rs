@@ -65,10 +65,10 @@ pub(crate) async fn serve_direct_viewers(listener: DirectListener<'_>) -> anyhow
         let connection = direct_viewers::accept_while_reaping(
             quic_server.accept(),
             &mut direct_sessions,
-            |completed, empty| match completed {
-                Ok((action, true)) if empty => power_action::execute(action),
-                Err(error) => warn!("direct viewer task failed: {error}"),
-                _ => {}
+            |completed, _| {
+                if let Err(error) = completed {
+                    warn!("direct viewer task failed: {error}");
+                }
             },
         )
         .await;
@@ -119,7 +119,6 @@ pub(crate) async fn serve_direct_viewers(listener: DirectListener<'_>) -> anyhow
         let session_live_trust = live_trust.clone();
         let video_factory = video_factory.clone();
         let audio_tx = audio_tx.clone();
-        let on_disconnect = power_action::DisconnectPowerAction::from_cli(&args.on_disconnect);
         let moq_enabled = args.moq_relay.is_some();
         let allow_power_actions = args.allow_power_actions;
         let enable_vpn = args.enable_vpn;
@@ -141,7 +140,6 @@ pub(crate) async fn serve_direct_viewers(listener: DirectListener<'_>) -> anyhow
             session_live_trust,
             video_factory,
             audio_tx,
-            on_disconnect,
             session_limit_policy,
             allow_power_actions,
             enable_vpn,
@@ -168,7 +166,6 @@ struct DirectViewer {
     session_live_trust: Arc<trust_store::LiveTrustState>,
     video_factory: Arc<ViewerVideoFactory>,
     audio_tx: tokio::sync::broadcast::Sender<lumina_encode::EncodedAudioFrame>,
-    on_disconnect: power_action::DisconnectPowerAction,
     session_limit_policy: session_limits::SessionLimitPolicy,
     allow_power_actions: bool,
     enable_vpn: bool,
@@ -179,9 +176,7 @@ struct DirectViewer {
     viewer_slots: Arc<tokio::sync::Semaphore>,
 }
 
-/// Runs one direct viewer to completion and reports the disconnect policy
-/// to apply and whether the session completed cleanly.
-async fn run_direct_viewer(viewer: DirectViewer) -> (power_action::DisconnectPowerAction, bool) {
+async fn run_direct_viewer(viewer: DirectViewer) {
     let DirectViewer {
         host_identity,
         tunnel_policy,
@@ -195,7 +190,6 @@ async fn run_direct_viewer(viewer: DirectViewer) -> (power_action::DisconnectPow
         session_live_trust,
         video_factory,
         audio_tx,
-        on_disconnect,
         session_limit_policy,
         allow_power_actions,
         enable_vpn,
@@ -221,7 +215,8 @@ async fn run_direct_viewer(viewer: DirectViewer) -> (power_action::DisconnectPow
                     viewer_slots,
                     display_index: display_index.clone(),
                     stream_config: stream_config.clone(),
-                    on_disconnect: power_action::DisconnectPowerAction::None,
+                    on_disconnect: video_factory.disconnect_action,
+                    sharing_state: Some(video_factory.state.clone()),
                     session_id: session_id.clone(),
                     audio_rx: audio_tx.subscribe(),
                     limits: session_limit_policy,
@@ -256,7 +251,6 @@ async fn run_direct_viewer(viewer: DirectViewer) -> (power_action::DisconnectPow
         })
         .await
     };
-    let completed = result.is_ok();
     let reason = match result {
         Ok(()) => "completed",
         Err(error) => {
@@ -266,9 +260,4 @@ async fn run_direct_viewer(viewer: DirectViewer) -> (power_action::DisconnectPow
     };
     audit::record_viewer_disconnected(&session_id, reason, started.elapsed());
     device_activity::ended(&session_id);
-    // No synchronous audit query here: it would park this async worker
-    // behind the SQLite writer (up to its query timeout) just to log a count.
-    // The accept loop applies disconnect policy only once all direct viewers
-    // are gone; an expired old session must not lock a reconnected phone out.
-    (on_disconnect, completed)
 }

@@ -1,5 +1,6 @@
 package com.lumina.ui.viewmodel.home
 
+import com.lumina.connectivity.relay.relayCredentialOrigin
 import com.lumina.connectivity.util.parseProtocolComputerAddress
 import com.lumina.domain.model.LuminaConfig
 import com.lumina.ui.res.Res
@@ -35,11 +36,15 @@ object HomeConnectValidation {
      * Device identities and tokens are scoped to the relay that issued them.
      */
     fun withRelayUrl(config: LuminaConfig, normalizedRelayUrl: String): LuminaConfig {
-        val relayChanged = config.connectivity.relayUrl?.trimEnd('/') != normalizedRelayUrl
+        val previousUrl = config.connectivity.relayUrl?.trim()?.trimEnd('/')
+        val previousOrigin = relayCredentialOrigin(previousUrl)
+        val relayChanged = previousOrigin == null || previousOrigin != relayCredentialOrigin(normalizedRelayUrl)
+        val revision = config.connectivity.relayAuthorityRevision
         return config.copy(
             connectivity =
             config.connectivity.copy(
                 relayUrl = normalizedRelayUrl,
+                relayAuthorityRevision = if (previousUrl == normalizedRelayUrl) revision else revision + 1,
                 relayDeviceId = config.connectivity.relayDeviceId.takeUnless { relayChanged },
                 relayDevicePassword = config.connectivity.relayDevicePassword.takeUnless { relayChanged },
                 relayDeviceToken = config.connectivity.relayDeviceToken.takeUnless { relayChanged },
@@ -53,6 +58,7 @@ object HomeConnectValidation {
         connectivity =
         config.connectivity.copy(
             relayUrl = null,
+            relayAuthorityRevision = config.connectivity.relayAuthorityRevision + 1,
             relayDeviceId = null,
             relayDevicePassword = null,
             relayDeviceToken = null,

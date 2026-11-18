@@ -140,6 +140,11 @@ impl MdnsRegistry {
         bind_address: Option<IpAddr>,
     ) -> Result<()> {
         self.stop_advertising()?;
+        if bind_address.is_some_and(|address| address.is_ipv6()) {
+            return Err(LuminaError::Config(
+                "Nearby discovery requires an IPv4 listener".into(),
+            ));
+        }
         let instance_id: String = host_id
             .chars()
             .take(48)
@@ -513,6 +518,24 @@ mod tests {
         assert_eq!(info.get_addresses().len(), 1);
         assert!(info.get_addresses().contains(&address));
         assert_eq!(info.get_port(), 4444);
+    }
+
+    #[test]
+    fn ipv6_listener_is_not_advertised_to_ipv4_nearby_clients() {
+        let registry = MdnsRegistry::new().expect("daemon");
+        assert!(
+            registry
+                .advertise_on_address(
+                    "host",
+                    "Host",
+                    4433,
+                    "linux",
+                    None,
+                    Some("2001:db8::1".parse().unwrap())
+                )
+                .is_err()
+        );
+        assert!(registry.registered.lock().is_none());
     }
 
     #[test]

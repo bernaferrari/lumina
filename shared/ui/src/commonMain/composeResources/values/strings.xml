@@ -305,6 +305,12 @@
 
     <!-- Host mode / sharing -->
     <string name="host_start_sharing">Start sharing</string>
+    <string name="host_share_app_view_only">Let me select a window or screen to share (view only)</string>
+    <string name="host_share_device_audio">Include device audio</string>
+    <string name="host_starting_device_audio">Starting audio sharing…</string>
+    <string name="host_sharing_device_audio">Sharing screen and device audio.</string>
+    <string name="host_sharing_video_only">Device audio is off.</string>
+    <string name="host_device_audio_unavailable">Device audio is unavailable. Your screen is still shared.</string>
     <string name="host_stop_sharing">Stop sharing</string>
 
     <!-- Host onboarding -->
@@ -840,6 +846,9 @@ lumina-host-agent share pair</string>
     <string name="desktop_position_y">Vertical position</string>
     <string name="desktop_position_apply">Move window</string>
     <string name="desktop_minimized_windows">Minimized windows</string>
+    <string name="saved_profile_bad_record">Couldn’t read the saved settings for %1$s.</string>
+    <string name="saved_profile_credential_unavailable">Couldn’t unlock the saved credentials for %1$s.</string>
+    <string name="saved_profile_pair_again">Pair again</string>
     <string name="saved_computer_read_error">Couldn’t load saved %1$s computers.</string>
     <string name="auth_rdp_rejected">The computer rejected these sign-in details. Check the username, password and domain.</string>
     <string name="session_choose_another_file">Choose another file</string>

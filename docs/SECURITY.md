@@ -285,6 +285,9 @@ CSP allows `https:`, `ws:` and `wss:` connections for this arrangement. This
 separates the trusted application server from the routing service; it does not
 authenticate downloaded JavaScript by itself.
 
+OIDC sign-in requires the viewer and relay to share an origin. Open the viewer
+served by the relay to sign in to an enterprise-managed computer.
+
 The local web gateway (`lumina-web-gateway`, optional) is a different trust
 boundary: it authenticates the native host and decrypts media before WebSocket
 delivery, so the gateway and the browser hop must be trusted. Do not expose a

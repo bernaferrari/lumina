@@ -250,6 +250,7 @@ pub struct DeviceRecord {
 pub struct WebRtcRoom {
     pub generation: u32,
     pub restart_supported: bool,
+    pub answered: bool,
     pub offer: Option<Value>,
     pub answer: Option<Value>,
     pub ice: Vec<Value>,

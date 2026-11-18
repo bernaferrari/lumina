@@ -534,7 +534,6 @@ class SessionScreenFileTransferIntegrationTest {
                 },
                 pluginCoordinator = SessionPluginCoordinator(DefaultPluginRegistry(UnusedPlugins, BuiltinPluginLoader(eventBus)), eventBus),
                 configRepository = config,
-                hostPreviewStore = HostPreviewStore(),
                 interactionLogger = logger,
                 rustBridge = RustEngineBridge(),
                 credentialVault = vault,

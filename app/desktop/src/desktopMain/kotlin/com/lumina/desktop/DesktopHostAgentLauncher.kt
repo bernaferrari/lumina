@@ -31,6 +31,7 @@ import org.koin.core.component.inject
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermissions
+import java.nio.file.attribute.FileTime
 
 /**
  * The desktop app's [DesktopHostLauncher]: spawns and supervises the Rust host
@@ -53,7 +54,8 @@ object DesktopHostAgentLauncher : DesktopHostLauncher, KoinComponent {
     override val continuesInBackground: Boolean get() = linux
     private val runtime = if (linux) {
         File(
-            System.getenv("XDG_CONFIG_HOME") ?: File(System.getProperty("user.home"), ".config").path,
+            System.getenv("XDG_CONFIG_HOME")?.let(::File)?.takeIf(File::isAbsolute)
+                ?: File(System.getProperty("user.home"), ".config"),
             "lumina/sharing",
         )
     } else {
@@ -98,15 +100,24 @@ object DesktopHostAgentLauncher : DesktopHostLauncher, KoinComponent {
             Thread({ if (!linux) destroyHostProcessDirectly() }, "LuminaHostAgentShutdown"),
         )
         scope.launch {
+            var observed: List<FileTime?>? = null
             while (isActive) {
-                refreshStatus()
+                if (linux) {
+                    val current = listOf("state.json", "config.json").map { name ->
+                        runCatching { Files.getLastModifiedTime(File(runtime, name).toPath()) }.getOrNull()
+                    }
+                    if (_isRunning.value || starting || current != observed) refreshStatus()
+                    observed = current
+                } else {
+                    refreshStatus()
+                }
                 delay(2000)
             }
         }
     }
 
-    private fun runCommand(arguments: List<String>): String {
-        val process = ProcessBuilder(listOf(HostAgentLauncher.binaryPath().absolutePath) + arguments).redirectErrorStream(true).start()
+    private fun runCommand(arguments: List<String>, executable: File = HostAgentLauncher.binaryPath()): String {
+        val process = ProcessBuilder(listOf(executable.absolutePath) + arguments).redirectErrorStream(true).start()
         val outputBuffer = StringBuilder()
         val reader = Thread {
             process.inputStream.bufferedReader().use { input ->
@@ -133,7 +144,15 @@ object DesktopHostAgentLauncher : DesktopHostLauncher, KoinComponent {
     override suspend fun refreshStatus() = withContext(Dispatchers.IO) {
         runCatching {
             if (linux) {
-                val state = Json.parseToJsonElement(runCommand(listOf("share", "status")).trim()).jsonObject
+                val executable = HostAgentLauncher.statusBinaryPath()
+                if (executable == null) {
+                    check(!File(runtime, "state.json").isFile) { "Couldn’t find the sharing host executable." }
+                    _isRunning.value = false
+                    _nearbyReady.value = false
+                    _fingerprint.value = null
+                    return@runCatching
+                }
+                val state = Json.parseToJsonElement(runCommand(listOf("share", "status"), executable).trim()).jsonObject
                 _port.value = state["port"]?.jsonPrimitive?.intOrNull ?: 4433
                 _isRunning.value = state["running"]?.jsonPrimitive?.booleanOrNull == true
                 _nearbyEnabled.value = state["nearbyEnabled"]?.jsonPrimitive?.booleanOrNull != false

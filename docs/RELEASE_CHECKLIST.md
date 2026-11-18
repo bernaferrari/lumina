@@ -18,6 +18,40 @@ viewer packages actually tested. Other platforms and protocols retain their limi
 - [ ] Confirm CI actually ran. The current GitHub Actions billing block prevents
   jobs starting; resolve it and rerun before claiming CI acceptance.
 
+## Qualify a staged Linux candidate locally
+
+Build from a clean checkout. Pass its full commit to `package-host --release-source`
+and prepare the signed update manifest with `publish-update.py metadata`. Keep the
+archive and signed metadata together in private staging throughout acceptance.
+
+Record each required scenario after exercising that archive. Use the schema below
+and the SHA-256 hashes of the signed manifest and archive.
+
+```json
+{
+  "schema": "lumina.release-acceptance/v1",
+  "source_revision": "<full Git commit>",
+  "manifest_sha256": "<SHA-256 of lumina-update.json>",
+  "results": {
+    "linux-x86_64": {
+      "sha256": "<SHA-256 of the tested archive>",
+      "fresh_install": "passed",
+      "paired_viewer_video": "passed",
+      "interrupted_update": "passed",
+      "update_retry": "passed"
+    }
+  }
+}
+```
+
+Verify the signing key and acceptance against the actual staged bytes immediately
+before promotion. Promote the verified files from that directory.
+
+```bash
+python3 scripts/publish-update.py verify-candidate \
+  --output release-assets --source "$ACCEPTED_COMMIT" --evidence acceptance.json
+```
+
 ## Fresh installation and pairing
 
 - [ ] Install the exact signed archive on a clean supported host without Rust.

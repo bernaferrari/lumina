@@ -66,12 +66,27 @@ interface SavedHostRepository {
     suspend fun deleteByHostId(hostId: String)
 }
 
+data class SavedProfileRead(
+    val profiles: List<ConnectionProfile>,
+    val unreadable: List<UnreadableSavedProfile> = emptyList(),
+)
+
+data class UnreadableSavedProfile(
+    val id: String,
+    val name: String,
+    val reason: SavedProfileFailure,
+)
+
+enum class SavedProfileFailure { InvalidRecord, CredentialUnavailable }
+
 interface SessionRepository {
     fun observeActiveSession(): Flow<NegotiatedSession?>
 
     fun observeMetrics(): Flow<StreamMetrics>
 
     suspend fun getProfiles(): List<ConnectionProfile>
+
+    suspend fun readSavedProfiles(): SavedProfileRead = SavedProfileRead(getProfiles())
 
     suspend fun saveProfile(profile: ConnectionProfile)
 

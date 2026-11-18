@@ -48,7 +48,6 @@ import com.lumina.plugins.PluginLoader
 import com.lumina.plugins.PluginMetadata
 import com.lumina.plugins.SessionPluginCoordinator
 import com.lumina.ui.components.session.sessionControlCapabilities
-import com.lumina.ui.preview.HostPreviewStore
 import com.lumina.ui.res.Res
 import com.lumina.ui.res.msg_delivery_history_is_full_clear_or
 import com.lumina.ui.res.msg_input_couldn_t_reach_the_computer
@@ -314,7 +313,6 @@ class SessionLiteralDispatchTest {
                     eventBus,
                 ),
                 configRepository = configRepository,
-                hostPreviewStore = HostPreviewStore(),
                 interactionLogger =
                 InteractionLogger(
                     JsonlEventLogWriter(logDir.resolve("events.jsonl").toString()),

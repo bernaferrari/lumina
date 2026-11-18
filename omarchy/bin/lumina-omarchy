@@ -113,11 +113,11 @@ open_firewall() {
   port="$(sharing_port)"
   say "Opening port $port (QUIC) and mDNS for private networks and Tailscale…"
   for cidr in "${PRIVATE_CIDRS[@]}"; do
-    sudo ufw allow in proto udp from "$cidr" to any port "$port" comment "$UFW_COMMENT" >/dev/null
-    sudo ufw allow in proto udp from "$cidr" to any port 5353 comment "$UFW_COMMENT" >/dev/null
+    sudo ufw allow in proto udp from "$cidr" to any port "$port" comment "$UFW_COMMENT" >/dev/null || return 1
+    sudo ufw allow in proto udp from "$cidr" to any port 5353 comment "$UFW_COMMENT" >/dev/null || return 1
   done
   # Added whether or not Tailscale is up yet, so install order never matters.
-  sudo ufw allow in on tailscale0 to any port "$port" proto udp comment "$UFW_COMMENT" >/dev/null
+  sudo ufw allow in on tailscale0 to any port "$port" proto udp comment "$UFW_COMMENT" >/dev/null || return 1
   sudo ufw reload >/dev/null
 }
 
@@ -131,13 +131,15 @@ close_firewall() {
 
 install_plugin() {
   [[ -f $SOURCE_DIR/plugin/manifest.json ]] || fail "plugin files not found next to this script ($SOURCE_DIR/plugin)"
-  mkdir -p "$PLUGIN_DIR"
-  rsync -a --delete "$SOURCE_DIR/plugin/" "$PLUGIN_DIR/" 2>/dev/null || cp -rf "$SOURCE_DIR/plugin/." "$PLUGIN_DIR/"
-  chmod +x "$PLUGIN_DIR"/bin/*
-  omarchy-shell -q shell rescanPlugins || true
-  omarchy plugin enable "$PLUGIN_ID" >/dev/null 2>&1 || true
-  # Beside Tailscale when it's in the bar: both answer "how do I reach this machine?"
-  omarchy bar put "$PLUGIN_ID" --before omarchy.tailscale >/dev/null 2>&1 || true
+  if [[ ! "$SOURCE_DIR/plugin" -ef "$PLUGIN_DIR" ]]; then
+    mkdir -p "$PLUGIN_DIR" || fail "could not create the Omarchy plugin directory"
+    rsync -a --delete "$SOURCE_DIR/plugin/" "$PLUGIN_DIR/" 2>/dev/null ||
+      cp -rf "$SOURCE_DIR/plugin/." "$PLUGIN_DIR/" || fail "could not copy Omarchy plugin files"
+    chmod +x "$PLUGIN_DIR"/bin/* || fail "could not make Omarchy plugin commands executable"
+  fi
+  omarchy-shell -q shell rescanPlugins || fail "could not refresh Omarchy plugins. Open the Omarchy desktop and run lumina-omarchy install again."
+  # `bar put` enables the widget and preserves an existing placement on reruns.
+  omarchy bar put "$PLUGIN_ID" --before omarchy.tailscale || fail "could not place Lumina on the bar. Run lumina-omarchy install again after checking the Omarchy shell."
 }
 
 cmd_install() {
@@ -165,7 +167,7 @@ cmd_install() {
   install_plugin
   say "Adding Lumina to the Omarchy menu…"
   install_menu || fail "menu installation failed; your customized menu was kept"
-  open_firewall
+  open_firewall || fail "UFW setup is incomplete. Run lumina-omarchy install again to finish the rules tagged lumina."
   say ""
   say "Lumina is in your bar. Click it to share this computer; right-click turns sharing on or off."
   say "Or: Super+Alt+Space › Trigger › Share › Screen."

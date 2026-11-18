@@ -24,8 +24,7 @@ use sspi::generator::NetworkRequest;
 use sspi::network_client::{NetworkClient, NetworkProtocol};
 
 use crate::channels::{
-    RdpAudioState, RdpClipboardState, build_cliprdr, build_rdpdr, build_rdpsnd, dib_image_format,
-    unicode_text_format,
+    RdpClipboardState, build_cliprdr, build_rdpdr, dib_image_format, unicode_text_format,
 };
 use crate::display_control::{
     LuminaDisplayControl, RdpDisplayControlState, new_display_control_state, populate_displays,
@@ -55,6 +54,7 @@ pub struct RdpDisplayInfo {
 }
 
 pub struct RdpClient {
+    share: crate::share::RdpLocalShare,
     framed: Framed<TlsStream>,
     active_stage: ActiveStage,
     image: DecodedImage,
@@ -62,10 +62,8 @@ pub struct RdpClient {
     pointer_buttons: u8,
     desktop_name: String,
     clipboard: Arc<Mutex<RdpClipboardState>>,
-    audio: Arc<Mutex<RdpAudioState>>,
     display_control: Arc<Mutex<RdpDisplayControlState>>,
     displays: Vec<RdpDisplayInfo>,
-    selected_display: u32,
     display_control_ready: bool,
     /// SHA-256 fingerprint of the TLS peer certificate captured during the
     /// handshake so callers can persist it (trust-on-first-use).
@@ -88,19 +86,15 @@ impl RdpClient {
         options: &RdpConnectOptions,
         cancellation: &RdpConnectCancellation,
     ) -> Result<Self> {
-        let connector_config = build_config(options)?;
         let clipboard = Arc::new(Mutex::new(RdpClipboardState::default()));
-        let audio = Arc::new(Mutex::new(RdpAudioState::default()));
         let display_control = new_display_control_state();
+        let share_root = crate::share::share_root();
 
         let (connection_result, framed, peer_fingerprint) = connect_session(
-            connector_config,
-            options.host.clone(),
-            options.port,
+            options,
             clipboard.clone(),
-            audio.clone(),
             display_control.clone(),
-            options.pinned_fingerprint.as_deref(),
+            share_root.clone(),
             cancellation,
         )
         .map_err(
@@ -131,6 +125,7 @@ impl RdpClient {
         .build();
         let desktop_name = options.host.clone();
         let mut client = Self {
+            share: crate::share::RdpLocalShare::new(share_root),
             framed,
             active_stage,
             image,
@@ -138,10 +133,8 @@ impl RdpClient {
             pointer_buttons: 0,
             desktop_name,
             clipboard,
-            audio,
             display_control,
             displays: Vec::new(),
-            selected_display: 0,
             display_control_ready: false,
             peer_fingerprint: Some(peer_fingerprint),
         };
@@ -154,6 +147,10 @@ impl RdpClient {
     /// handshake so callers can persist it (trust-on-first-use).
     pub fn peer_fingerprint(&self) -> Option<&str> {
         self.peer_fingerprint.as_deref()
+    }
+
+    pub fn local_share(&self) -> crate::share::RdpLocalShare {
+        self.share.clone()
     }
 
     pub fn query_displays(&mut self) -> Result<()> {
@@ -238,14 +235,6 @@ impl RdpClient {
             .and_then(|mut guard| guard.remote_image_png.take())
     }
 
-    pub fn take_audio_pcm(&mut self) -> Vec<Vec<u8>> {
-        self.audio
-            .lock()
-            .ok()
-            .map(|mut guard| std::mem::take(&mut guard.pcm_frames))
-            .unwrap_or_default()
-    }
-
     pub fn send_clipboard_text(&mut self, text: String) -> Result<()> {
         {
             let mut guard = self
@@ -319,14 +308,7 @@ impl RdpClient {
         Ok(())
     }
 
-    pub fn select_display(&mut self, index: u32) -> Result<()> {
-        let display = self
-            .displays
-            .iter()
-            .find(|display| display.index == index)
-            .ok_or_else(|| LuminaError::Other(format!("RDP display {index} not found")))?;
-        let width = display.width;
-        let height = display.height;
+    pub fn resize_desktop(&mut self, width: u32, height: u32) -> Result<()> {
         let Some(encoded) = self.active_stage.encode_resize(width, height, None, None) else {
             return Err(LuminaError::Other(
                 "RDP display control channel unavailable".into(),
@@ -336,7 +318,6 @@ impl RdpClient {
         self.framed
             .write_all(&frame)
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
-        self.selected_display = index;
         Ok(())
     }
 
@@ -569,7 +550,7 @@ fn build_config(options: &RdpConnectOptions) -> Result<connector::Config> {
         enable_server_pointer: false,
         request_data: None,
         autologon: false,
-        enable_audio_playback: true,
+        enable_audio_playback: false,
         compression_type: Some(CompressionType::Rdp61),
         pointer_software_rendering: true,
         multitransport_flags: None,
@@ -741,17 +722,16 @@ impl Drop for TrackedSocket<'_> {
 }
 
 fn connect_session(
-    config: connector::Config,
-    server_name: String,
-    port: u16,
+    options: &RdpConnectOptions,
     clipboard: Arc<Mutex<RdpClipboardState>>,
-    audio: Arc<Mutex<RdpAudioState>>,
     display_control: Arc<Mutex<RdpDisplayControlState>>,
-    pinned_fingerprint: Option<&str>,
+    share_root: std::path::PathBuf,
     cancellation: &RdpConnectCancellation,
 ) -> anyhow::Result<(ConnectionResult, UpgradedFramed, String)> {
+    let config = build_config(options)?;
+    let server_name = options.host.clone();
     let deadline = Instant::now() + Duration::from_secs(15);
-    let tcp_stream = connect_tcp(&server_name, port, deadline, cancellation)?;
+    let tcp_stream = connect_tcp(&server_name, options.port, deadline, cancellation)?;
     let _tracked = cancellation.track(&tcp_stream)?;
     // The deadline covers all the socket-backed negotiation phases, even
     // when a server sends periodic data and socket inactivity never expires.
@@ -779,14 +759,16 @@ fn connect_session(
         DrdynvcClient::new().with_dynamic_channel(LuminaDisplayControl::new(display_control));
     let connector = ClientConnector::new(config, client_addr)
         .with_static_channel(build_cliprdr(clipboard))
-        .with_static_channel(build_rdpdr())
-        .with_static_channel(build_rdpsnd(audio))
+        .with_static_channel(build_rdpdr(share_root))
         .with_static_channel(drdynvc);
     let mut connector = connector;
     let should_upgrade = ironrdp_blocking::connect_begin(&mut framed, &mut connector)?;
     let initial_stream = framed.into_inner_no_leftover();
-    let (upgraded_stream, server_public_key, peer_fingerprint) =
-        tls::upgrade_with_fingerprint(initial_stream, server_name.clone(), pinned_fingerprint)?;
+    let (upgraded_stream, server_public_key, peer_fingerprint) = tls::upgrade_with_fingerprint(
+        initial_stream,
+        server_name.clone(),
+        options.pinned_fingerprint.as_deref(),
+    )?;
     let upgraded = ironrdp_blocking::mark_as_upgraded(should_upgrade, &mut connector);
     let mut upgraded_framed = Framed::new(upgraded_stream);
     let mut network_client = CredSspNetwork {

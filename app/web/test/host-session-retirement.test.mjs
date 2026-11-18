@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { WebHost } from "../src/host.js";
+import { createHostPanel } from "../src/host-panel.js";
 
 const reply = (data = {}, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => data });
 const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; };
@@ -282,8 +283,6 @@ test("all-pending selection requires a room credential and excludes retired alia
 // Execute the production app entry points with UI/media at the fixture boundary;
 // this is not a DOM, WebRTC network or decoded-media acceptance claim.
 async function appJourney(t, fetchImpl) {
-  const { readFile } = await import("node:fs/promises");
-  const { runInNewContext } = await import("node:vm");
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
   const saved = { fetch: globalThis.fetch, rtc: globalThis.RTCPeerConnection, encoder: globalThis.VideoEncoder, media: navigator.mediaDevices, warn: console.warn };
   globalThis.fetch = fetchImpl;
@@ -292,44 +291,43 @@ async function appJourney(t, fetchImpl) {
   const track = { getSettings: () => ({ width: 640, height: 480 }), addEventListener() {}, stop() {} };
   navigator.mediaDevices = { getDisplayMedia: async () => ({ getVideoTracks: () => [track], getTracks: () => [track] }) };
   console.warn = () => {};
-  const statuses = []; const states = []; const cards = [];
-  const context = {
-    WebHost, console, navigator, setStatus() {}, relayBaseUrl: () => "https://relay.example.test",
-    setHostStatus: (...args) => statuses.push(args), updateHostUI: state => states.push(state),
-    showHostQuality() {}, showHostCard: id => cards.push(id),
-    els: { hostCard: { hidden: true }, connectCard: { hidden: false }, btnScreenShare: { disabled: false } },
-  };
-  const appSource = await readFile(new URL("../src/app.js", import.meta.url), "utf8");
-  const start = appSource.indexOf("let webHost = null;");
-  const end = appSource.indexOf("function showHostCard(", start);
-  assert.ok(start >= 0 && end > start);
-  runInNewContext(appSource.slice(start, end) + "\nglobalThis.actions = { startScreenShare, stopScreenShare, getHost: () => webHost };", context);
+  const statuses = [];
+  const cards = [];
+  const hostStatus = { dataset: {} };
+  Object.defineProperty(hostStatus, "textContent", { set: value => statuses.push(value) });
+  const hostDeviceId = {};
+  Object.defineProperty(hostDeviceId, "textContent", { set: value => cards.push(value) });
+  const actions = createHostPanel({
+    setStatus() {},
+    relayBaseUrl: () => "https://relay.example.test",
+    els: { hostCard: { hidden: true }, connectCard: { hidden: false }, btnScreenShare: { disabled: false }, hostStatus, hostDeviceId },
+  });
   t.after(() => {
-    context.actions.stopScreenShare();
+    actions.stopScreenShare();
     globalThis.fetch = saved.fetch; globalThis.RTCPeerConnection = saved.rtc;
     globalThis.VideoEncoder = saved.encoder; navigator.mediaDevices = saved.media; console.warn = saved.warn;
   });
-  return { actions: context.actions, statuses, states, cards };
+  return { actions, statuses, cards, hostStatus };
 }
 
 test("production app sharing remains owned when the first invitation starts and rotates polling", async t => {
   let polls = 0;
-  const { actions, statuses, states, cards } = await appJourney(t, async url => {
+  const { actions, statuses, cards, hostStatus } = await appJourney(t, async url => {
     const path = new URL(url).pathname;
     if (path.endsWith("/register")) return reply({ deviceId: "123456789", token: "owner-token" });
     if (path.endsWith("/pending")) { polls++; return reply({ sessions: [room(`viewer-${polls}`)] }); }
     return reply();
   });
   await actions.startScreenShare();
-  assert.equal(actions.getHost().capturing, false);
+  assert.equal(actions.currentHost().capturing, false);
   const started = actions.startScreenShare();
   await settle();
-  const host = actions.getHost();
+  const host = actions.currentHost();
   assert.equal(host?.capturing, true);
   assert.deepEqual(cards, ["123456789"]);
   assert.equal(polls, 0, "the app must not poll before owner invitation authorization");
   host.createInvitation(30); await settle();
-  assert.equal(actions.getHost(), host, "first invitation cancellation must not stop app sharing");
+  assert.equal(actions.currentHost(), host, "first invitation cancellation must not stop app sharing");
   await started;
   t.mock.timers.tick(1000); await settle();
   assert.equal(host.currentSessionId, "viewer-1");
@@ -339,18 +337,18 @@ test("production app sharing remains owned when the first invitation starts and 
   assert.notEqual(host.endpointCredential, firstCredential);
   t.mock.timers.tick(1000); await settle();
   assert.equal(host.currentSessionId, "viewer-2");
-  assert.equal(actions.getHost(), host);
+  assert.equal(actions.currentHost(), host);
   assert.equal(host.capturing, true);
-  assert.ok(states.includes("waiting"));
-  assert.equal(statuses.some(([, error]) => error), false);
+  assert.ok(statuses.some(message => /waiting/i.test(message)));
+  assert.notEqual(hostStatus.dataset.tone, "error");
   actions.stopScreenShare(); await settle();
-  assert.equal(actions.getHost(), null);
+  assert.equal(actions.currentHost(), null);
   assert.equal(host.capturing, false);
 });
 
 test("late cancelled app start cannot stop or overwrite a newer sharing owner", async t => {
   const old = deferred(); let registrations = 0;
-  const { actions, statuses, cards } = await appJourney(t, async url => {
+  const { actions, cards, hostStatus } = await appJourney(t, async url => {
     if (new URL(url).pathname.endsWith("/register")) {
       if (++registrations === 1) return old.promise;
       return reply({ deviceId: "987654321", token: "new-owner-token" });
@@ -358,54 +356,47 @@ test("late cancelled app start cannot stop or overwrite a newer sharing owner", 
     return reply();
   });
   const oldStart = actions.startScreenShare(); await settle();
-  const oldHost = actions.getHost();
+  const oldHost = actions.currentHost();
   actions.stopScreenShare();
   await actions.startScreenShare();
   const newStart = actions.startScreenShare(); await settle();
-  const newHost = actions.getHost();
+  const newHost = actions.currentHost();
   assert.notEqual(newHost, oldHost);
   assert.equal(newHost?.capturing, true);
   old.resolve(reply({}, 401)); await settle();
   await oldStart;
-  assert.equal(actions.getHost(), newHost, "an obsolete app catch has no stop authority over a replacement host");
+  assert.equal(actions.currentHost(), newHost, "an obsolete app catch has no stop authority over a replacement host");
   assert.equal(newHost.capturing, true);
   assert.deepEqual(cards, ["987654321"]);
-  assert.equal(statuses.some(([, error]) => error), false);
+  assert.notEqual(hostStatus.dataset.tone, "error");
   actions.stopScreenShare(); await newStart;
 });
 
 test("browser discovery keeps the device owner token bound to its original relay", async () => {
-  const { readFile } = await import("node:fs/promises");
-  const { runInNewContext } = await import("node:vm");
-  const source = await readFile(new URL("../src/app.js", import.meta.url), "utf8");
-  const listing = source.match(/^async function loadRelayDeviceList\(\) \{[\s\S]*?^\}/m);
-  assert.ok(listing);
   const relay = "https://relay.example.test";
-  const owner = { relayBaseUrl: relay, deviceId: "123456789", token: "fixture-owner-token" };
+  let currentRelay = relay;
+  const owner = { relayBaseUrl: relay, deviceId: "123456789", token: "fixture-owner-token", async registerDevice() {} };
   const requests = [];
   let rendered = 0;
   const response = deferred();
-  const context = {
-    webHost: owner,
-    relay: "https://other.example.test",
-    relayBaseUrl: () => context.relay,
-    discoveredRelayDevices: [],
-    listRelayDevices: (destination, credentials) => {
+  const panel = createHostPanel({
+    els: { btnScreenShare: { disabled: false } },
+    setStatus() {},
+    relayBaseUrl: () => currentRelay,
+    createHost: () => owner,
+    listDevices: (destination, credentials) => {
       requests.push([destination, credentials.token]);
       return response.promise;
     },
-    renderRelayDevices: () => { rendered += 1; },
-  };
-  runInNewContext(listing[0], context);
-  await context.loadRelayDeviceList();
-  assert.deepEqual(requests, []);
-
-  context.relay = relay;
-  const pending = context.loadRelayDeviceList();
+    onDevicesChanged: () => { rendered++; },
+  });
+  await panel.startScreenShare();
   assert.deepEqual(requests, [[relay, owner.token]]);
-  context.relay = "https://other.example.test";
+  currentRelay = "https://other.example.test";
+  await panel.refreshDevices();
+  assert.deepEqual(requests, [[relay, owner.token]]);
   response.resolve([{ id: "987654321", online: true }]);
-  await pending;
+  await settle();
   assert.equal(rendered, 0);
 });
 

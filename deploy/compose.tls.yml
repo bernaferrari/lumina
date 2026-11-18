@@ -3,8 +3,8 @@
 services:
   coturn:
     ports:
-      - "5349:5349/tcp"
-      - "5349:5349/udp"
+      - "127.0.0.1:5349:5349/tcp"
+      - "127.0.0.1:5349:5349/udp"
     volumes:
       - ./coturn/turnserver.tls.conf:/etc/coturn/turnserver.conf:ro
       - ./certs:/etc/coturn/certs:ro
@@ -14,6 +14,8 @@ services:
       - "8443:8080"
     volumes:
       - ./certs:/certs:ro
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--cacert", "/certs/relay.crt", "https://localhost:8080/health"]
     environment:
       RELAY_TLS_CERT: /certs/relay.crt
       RELAY_TLS_KEY: /certs/relay.key

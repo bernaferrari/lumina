@@ -107,6 +107,20 @@ impl SftpClient {
         download_from_reader(&mut remote, local_path)
     }
 
+    pub fn read_download<T>(
+        &self,
+        remote_path: &str,
+        receive: impl FnOnce(&mut dyn Read, u64) -> Result<T>,
+    ) -> Result<T> {
+        let sftp = self.session.sftp().map_err(sftp_error)?;
+        let mut file = sftp.open(remote_path).map_err(sftp_error)?;
+        let size =
+            file.stat().map_err(sftp_error)?.size.ok_or_else(|| {
+                LuminaError::Other("SFTP server did not report a file size".into())
+            })?;
+        receive(&mut file, size)
+    }
+
     pub fn exec(&self, command: &str) -> Result<(i32, String)> {
         let mut channel = self
             .session
@@ -148,7 +162,6 @@ impl SftpClient {
         let mut local =
             std::io::BufReader::with_capacity(64 * 1024, std::fs::File::open(local_path)?);
         let target = Path::new(remote_path);
-        let sftp_error = |error: ssh2::Error| LuminaError::Transport(error.to_string());
         match sftp.lstat(target) {
             Ok(_) => return Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists).into()),
             Err(error) if error.code() == ssh2::ErrorCode::SFTP(2) => {}
@@ -186,6 +199,10 @@ impl SftpClient {
         }
         result
     }
+}
+
+fn sftp_error(error: ssh2::Error) -> LuminaError {
+    LuminaError::Transport(error.to_string())
 }
 
 fn download_from_reader(remote: &mut impl Read, local_path: &Path) -> Result<u64> {

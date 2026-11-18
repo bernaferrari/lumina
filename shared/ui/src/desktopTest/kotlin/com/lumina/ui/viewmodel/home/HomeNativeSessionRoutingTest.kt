@@ -44,7 +44,6 @@ import com.lumina.engine.rust.RustEngineBridge
 import com.lumina.eventlog.InteractionLogger
 import com.lumina.eventlog.JsonlEventLogWriter
 import com.lumina.plugins.DefaultPluginEventBus
-import com.lumina.ui.preview.HostPreviewStore
 import com.lumina.ui.relay.RelayDevicePresence
 import com.lumina.ui.relay.RelayHostSessionWatcher
 import com.lumina.ui.res.Res
@@ -177,12 +176,32 @@ class HomeNativeSessionRoutingTest {
     private fun supportConnection() = RelaySupportConnection("123456789", "fixture-session", "fixture-token", "wss://relay.example.test")
 
     @Test
+    fun clickingAnOlderPairingReviewCannotConfirmTheNewerRequest() = runBlocking {
+        val harness = harness()
+        try {
+            harness.vm.previewPairing(nativeInvitation()).join()
+            val older = requireNotNull(harness.vm.container.stateFlow.value.pairingRequestId)
+            harness.vm.previewPairing(BROWSER_INVITATION, saveOnly = true).join()
+            val newer = requireNotNull(harness.vm.container.stateFlow.value.pairingRequestId)
+
+            harness.vm.confirmPairing(older).join()
+            harness.vm.dismissPairing(older).join()
+
+            assertTrue(harness.sessions.getProfiles().isEmpty())
+            assertEquals(newer, harness.vm.container.stateFlow.value.pairingRequestId)
+            assertTrue(harness.vm.container.stateFlow.value.pairingSaveOnly)
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test
     fun confirmedNativeInvitationOpensNativeVideoWithoutChangingItsViewGrant() = runBlocking {
         val harness = harness()
         try {
             harness.vm.previewPairing(nativeInvitation()).join()
             assertNotNull(harness.vm.container.stateFlow.value.pairingPreview)
-            harness.vm.confirmPairing().join()
+            harness.vm.confirmPairing(requireNotNull(harness.vm.container.stateFlow.value.pairingRequestId)).join()
             val route = harness.awaitRoute()
             assertTrue(route.hostId.startsWith("cert_"))
             assertEquals(setOf(DeviceTrustPermission.VIEW), harness.trust.list(route.hostId).single().permissions)
@@ -267,7 +286,7 @@ class HomeNativeSessionRoutingTest {
         val harness = harness()
         try {
             harness.vm.previewPairing(BROWSER_INVITATION).join()
-            harness.vm.confirmPairing().join()
+            harness.vm.confirmPairing(requireNotNull(harness.vm.container.stateFlow.value.pairingRequestId)).join()
             val route = harness.awaitRoute()
             val profile = harness.sessions.getProfiles().single { it.hostId == route.hostId }
             assertFalse(route.companionMode)
@@ -422,7 +441,6 @@ class HomeNativeSessionRoutingTest {
             generateInvitation = GenerateInvitationUseCase(),
             relayBootstrapClient = bootstrap,
             relayPresence = presence,
-            hostPreviewStore = HostPreviewStore(),
             interactionLogger = InteractionLogger(
                 JsonlEventLogWriter("unused-home-route-fixture.jsonl"),
                 config,

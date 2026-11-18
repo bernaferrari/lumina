@@ -63,9 +63,8 @@ impl VideoServiceStatus {
 
 /// Atomic writer of the sharing state file (state.json).
 ///
-/// The file is rewritten (private temp file + rename, same as startup) only
-/// when the video status changes, so consumers that poll it never observe a
-/// torn write and never miss a transition. `videoState` reports the honest
+/// The file is rewritten by atomic rename when video status or viewer count
+/// changes. `videoState` reports the honest
 /// capture/encode readiness instead of implying the whole service is sharing
 /// before the first frame could flow.
 #[derive(Clone)]
@@ -79,21 +78,29 @@ struct SharingStateInner {
     /// fingerprint. Kept for compatibility with existing consumers.
     base: serde_json::Value,
     video: Mutex<VideoServiceStatus>,
+    publication: Mutex<()>,
     parent: Option<SharingState>,
-    /// Viewers watching right now; only the root state's count is published.
+    /// Authenticated sessions, including control-only sessions.
     viewers: std::sync::atomic::AtomicUsize,
+    viewer_transition: Mutex<()>,
 }
 
 /// Holds one viewer in the published count; dropping it releases the seat.
-pub(crate) struct ViewerPresence(SharingState);
+pub(crate) struct ViewerPresence(Option<SharingState>);
+
+impl ViewerPresence {
+    pub(crate) fn finish(mut self, on_last_viewer: impl FnOnce()) {
+        if let Some(root) = self.0.take() {
+            root.retire_viewer(on_last_viewer);
+        }
+    }
+}
 
 impl Drop for ViewerPresence {
     fn drop(&mut self) {
-        self.0
-            .inner
-            .viewers
-            .fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
-        self.0.publish();
+        if let Some(root) = self.0.take() {
+            root.retire_viewer(|| {});
+        }
     }
 }
 
@@ -104,8 +111,10 @@ impl SharingState {
                 path,
                 base,
                 video: Mutex::new(VideoServiceStatus::initializing()),
+                publication: Mutex::default(),
                 parent: None,
                 viewers: std::sync::atomic::AtomicUsize::new(0),
+                viewer_transition: Mutex::default(),
             }),
         };
         state.publish();
@@ -128,8 +137,10 @@ impl SharingState {
                 path: None,
                 base: serde_json::json!({}),
                 video: Mutex::new(VideoServiceStatus::initializing()),
+                publication: Mutex::default(),
                 parent: Some(self.clone()),
                 viewers: std::sync::atomic::AtomicUsize::new(0),
+                viewer_transition: Mutex::default(),
             }),
         }
     }
@@ -138,11 +149,29 @@ impl SharingState {
     /// desktop app read the count from state.json to show who is connected.
     pub(crate) fn presence(&self) -> ViewerPresence {
         let root = self.inner.parent.clone().unwrap_or_else(|| self.clone());
-        root.inner
-            .viewers
-            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        {
+            let _transition = root.inner.viewer_transition.lock();
+            root.inner
+                .viewers
+                .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        }
         root.publish();
-        ViewerPresence(root)
+        ViewerPresence(Some(root))
+    }
+
+    fn retire_viewer(&self, on_last_viewer: impl FnOnce()) {
+        {
+            let _transition = self.inner.viewer_transition.lock();
+            if self
+                .inner
+                .viewers
+                .fetch_sub(1, std::sync::atomic::Ordering::AcqRel)
+                == 1
+            {
+                on_last_viewer();
+            }
+        }
+        self.publish();
     }
 
     /// Current video status snapshot (test- and rule-facing).
@@ -180,10 +209,13 @@ impl SharingState {
         self.publish();
     }
 
-    pub(crate) fn publish(&self) {
+    fn publish(&self) {
         let Some(path) = &self.inner.path else {
             return;
         };
+        // Take the snapshot within the publication lock so neither the staged
+        // file nor an older snapshot can replace another writer's result.
+        let _publication = self.inner.publication.lock();
         let mut document = self.inner.base.clone();
         {
             let video = self.inner.video.lock();

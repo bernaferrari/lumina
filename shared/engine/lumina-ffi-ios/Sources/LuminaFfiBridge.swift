@@ -48,9 +48,18 @@ import Security
     @objc public static let shared = LuminaFfiBridge()
     private let viewerLock = NSRecursiveLock()
     private var viewer: NativeViewerSession?
+    private var ownedVnc: NativeVncSession?
     private let decoder = LuminaVideoDecoder()
 
     @objc public static func newViewerBridge() -> LuminaFfiBridge { LuminaFfiBridge() }
+
+    private func withVnc<T>(
+        _ operation: (NativeVncSession) throws -> T,
+        legacy: () throws -> T
+    ) rethrows -> T {
+        if let ownedVnc { return try operation(ownedVnc) }
+        return try legacy()
+    }
 
     private func requireViewer() throws -> NativeViewerSession {
         viewerLock.lock()
@@ -629,7 +638,7 @@ import Security
                 remoteHost: remoteHost,
                 remotePort: remotePort > 0 ? UInt16(remotePort) : nil
             )
-            try LuminaFfi.vncSftpOpen(config: config)
+            try withVnc({ try $0.sftpOpen(config: config) }, legacy: { try LuminaFfi.vncSftpOpen(config: config) })
             return true
         } catch let failure as LuminaFfiError {
             error?.pointee = protocolConfigurationError(failure)
@@ -645,12 +654,12 @@ import Security
     }
 
     @objc public func vncSftpIsOpen() -> Bool {
-        LuminaFfi.vncSftpIsOpen()
+        withVnc({ $0.sftpIsOpen() }, legacy: { LuminaFfi.vncSftpIsOpen() })
     }
 
     @objc public func vncSftpListWithPath(_ path: String, error: NSErrorPointer) -> NSDictionary? {
         do {
-            let listing = try LuminaFfi.vncSftpList(path: path)
+            let listing = try withVnc({ try $0.sftpList(path: path) }, legacy: { try LuminaFfi.vncSftpList(path: path) })
             return [
                 "currentPath": listing.currentPath,
                 "parentPath": listing.parentPath as Any,
@@ -672,13 +681,28 @@ import Security
         }
     }
 
+    @objc public func vncReceiveFileWithRemotePath(
+        _ remotePath: String,
+        fileName: String,
+        localPath: String,
+        error: NSErrorPointer
+    ) -> NSDictionary? {
+        do {
+            guard let ownedVnc else { throw LuminaFfiError.NotInitialized }
+            return downloadReceipt(try ownedVnc.sftpReceive(remotePath: remotePath, fileName: fileName, localPath: localPath))
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return nil
+        }
+    }
+
     @objc public func vncSftpDownloadWithRemotePath(
         _ remotePath: String,
         localPath: String,
         error: NSErrorPointer
     ) -> NSNumber? {
         do {
-            return NSNumber(value: try LuminaFfi.vncSftpDownload(remotePath: remotePath, localPath: localPath))
+            return NSNumber(value: try withVnc({ try $0.sftpDownload(remotePath: remotePath, localPath: localPath) }, legacy: { try LuminaFfi.vncSftpDownload(remotePath: remotePath, localPath: localPath) }))
         } catch let failure as LuminaFfiError {
             error?.pointee = failure as NSError
             return nil
@@ -694,7 +718,7 @@ import Security
         error: NSErrorPointer
     ) -> NSNumber? {
         do {
-            return NSNumber(value: try LuminaFfi.vncSftpUpload(localPath: localPath, remotePath: remotePath))
+            return NSNumber(value: try withVnc({ try $0.sftpUpload(localPath: localPath, remotePath: remotePath) }, legacy: { try LuminaFfi.vncSftpUpload(localPath: localPath, remotePath: remotePath) }))
         } catch let failure as LuminaFfiError {
             error?.pointee = failure as NSError
             return nil
@@ -814,6 +838,7 @@ import Security
         sshRemotePort: UInt32,
         useTls: Bool,
         pinnedFingerprint: String?,
+        owned: Bool,
         error: NSErrorPointer
     ) -> Bool {
         do {
@@ -839,7 +864,11 @@ import Security
                 useTls: useTls,
                 pinnedFingerprint: pinnedFingerprint
             )
-            try LuminaFfi.vncConnectConfig(config: config)
+            if owned {
+                ownedVnc = try NativeVncSession.open(config: config)
+            } else {
+                try LuminaFfi.vncConnectConfig(config: config)
+            }
             return true
         } catch let failure as LuminaFfiError {
             error?.pointee = protocolConfigurationError(failure)
@@ -852,7 +881,7 @@ import Security
 
     @objc public func vncListDisplaysAndReturnError(_ error: NSErrorPointer) -> [NSDictionary]? {
         do {
-            return try LuminaFfi.vncListDisplays().map { display in
+            return try withVnc({ try $0.desktop().displays }, legacy: { try LuminaFfi.vncListDisplays() }).map { display in
                 [
                     "index": display.index,
                     "width": display.width,
@@ -872,7 +901,7 @@ import Security
 
     @objc public func vncSelectDisplayWithIndex(_ index: UInt32, error: NSErrorPointer) -> Bool {
         do {
-            try LuminaFfi.vncSelectDisplay(index: index)
+            try withVnc({ try $0.selectDisplay(index: index) }, legacy: { try LuminaFfi.vncSelectDisplay(index: index) })
             return true
         } catch let failure as LuminaFfiError {
             error?.pointee = failure as NSError
@@ -922,12 +951,16 @@ import Security
     }
 
     @objc public func vncDisconnect() {
-        LuminaFfi.vncDisconnect()
+        if let ownedVnc {
+            ownedVnc.disconnect()
+        } else {
+            LuminaFfi.vncDisconnect()
+        }
     }
 
     @objc public func vncWidthAndReturnError(_ error: NSErrorPointer) -> NSNumber? {
         do {
-            return NSNumber(value: try LuminaFfi.vncWidth())
+            return NSNumber(value: try withVnc({ try $0.desktop().width }, legacy: { try LuminaFfi.vncWidth() }))
         } catch let failure as LuminaFfiError {
             error?.pointee = failure as NSError
             return nil
@@ -939,7 +972,7 @@ import Security
 
     @objc public func vncHeightAndReturnError(_ error: NSErrorPointer) -> NSNumber? {
         do {
-            return NSNumber(value: try LuminaFfi.vncHeight())
+            return NSNumber(value: try withVnc({ try $0.desktop().height }, legacy: { try LuminaFfi.vncHeight() }))
         } catch let failure as LuminaFfiError {
             error?.pointee = failure as NSError
             return nil
@@ -951,7 +984,7 @@ import Security
 
     @objc public func vncDesktopNameAndReturnError(_ error: NSErrorPointer) -> String? {
         do {
-            return try LuminaFfi.vncDesktopName()
+            return try withVnc({ try $0.desktop().name }, legacy: { try LuminaFfi.vncDesktopName() })
         } catch let failure as LuminaFfiError {
             error?.pointee = failure as NSError
             return nil
@@ -978,10 +1011,11 @@ import Security
         _ x: UInt16,
         y: UInt16,
         buttonMask: UInt8,
+        viewportRevision: UInt64,
         error: NSErrorPointer
     ) -> Bool {
         do {
-            try LuminaFfi.vncSendPointer(x: x, y: y, buttonMask: buttonMask)
+            try withVnc({ try $0.sendPointer(x: x, y: y, buttons: buttonMask, viewportRevision: viewportRevision) }, legacy: { try LuminaFfi.vncSendPointer(x: x, y: y, buttonMask: buttonMask) })
             return true
         } catch let failure as LuminaFfiError {
             error?.pointee = failure as NSError
@@ -995,10 +1029,11 @@ import Security
     @objc public func vncSendKeyWithKeySym(
         _ keySym: UInt32,
         pressed: Bool,
+        viewportRevision: UInt64,
         error: NSErrorPointer
     ) -> Bool {
         do {
-            try LuminaFfi.vncSendKey(keySym: keySym, pressed: pressed)
+            try withVnc({ try $0.sendKey(symbol: keySym, pressed: pressed, viewportRevision: viewportRevision) }, legacy: { try LuminaFfi.vncSendKey(keySym: keySym, pressed: pressed) })
             return true
         } catch let failure as LuminaFfiError {
             error?.pointee = failure as NSError
@@ -1011,7 +1046,7 @@ import Security
 
     @objc public func vncSendClipboardWithText(_ text: String, error: NSErrorPointer) -> Bool {
         do {
-            try LuminaFfi.vncSendClipboard(text: text)
+            try withVnc({ try $0.sendClipboard(text: text) }, legacy: { try LuminaFfi.vncSendClipboard(text: text) })
             return true
         } catch let failure as LuminaFfiError {
             error?.pointee = failure as NSError
@@ -1028,15 +1063,24 @@ import Security
     ) -> NSDictionary? {
         do {
             let callback = BridgeVncClipboardCallback(delegate: clipboardDelegate)
-            guard let frame = try LuminaFfi.vncPoll(clipboardCallback: callback) else {
-                return nil
+            let picture: LuminaVideoFrame
+            let viewportRevision: UInt64
+            if let ownedVnc {
+                guard let frame = try ownedVnc.poll(clipboardCallback: callback) else { return nil }
+                picture = frame.picture
+                viewportRevision = frame.viewportRevision
+            } else {
+                guard let frame = try LuminaFfi.vncPoll(clipboardCallback: callback) else { return nil }
+                picture = frame
+                viewportRevision = 0
             }
             return [
-                "width": frame.width,
-                "height": frame.height,
-                "timestampUs": frame.timestampUs,
-                "data": frame.data,
-                "stride": frame.stride,
+                "width": picture.width,
+                "height": picture.height,
+                "timestampUs": picture.timestampUs,
+                "data": picture.data,
+                "stride": picture.stride,
+                "viewportRevision": viewportRevision,
             ] as NSDictionary
         } catch let failure as LuminaFfiError {
             error?.pointee = failure as NSError
@@ -1051,7 +1095,7 @@ import Security
         _ error: NSErrorPointer
     ) -> NSDictionary? {
         do {
-            guard let cursor = try LuminaFfi.vncTakeCursorChange() else {
+            guard let cursor = try withVnc({ try $0.cursorChange() }, legacy: { try LuminaFfi.vncTakeCursorChange() }) else {
                 return nil
             }
             return [
@@ -1076,7 +1120,7 @@ import Security
         error: NSErrorPointer
     ) -> NSNumber? {
         do {
-            return NSNumber(value: try LuminaFfi.vncSftpUploadBytes(data: data, remotePath: remotePath))
+            return NSNumber(value: try withVnc({ try $0.sftpUploadBytes(data: data, remotePath: remotePath) }, legacy: { try LuminaFfi.vncSftpUploadBytes(data: data, remotePath: remotePath) }))
         } catch let failure as LuminaFfiError {
             error?.pointee = failure as NSError
             return nil
@@ -1092,7 +1136,7 @@ import Security
         error: NSErrorPointer
     ) -> Data? {
         do {
-            return try LuminaFfi.vncSftpReadBytes(remotePath: remotePath, maxBytes: maxBytes)
+            return try withVnc({ try $0.sftpReadBytes(remotePath: remotePath, maxBytes: maxBytes) }, legacy: { try LuminaFfi.vncSftpReadBytes(remotePath: remotePath, maxBytes: maxBytes) })
         } catch let failure as LuminaFfiError {
             error?.pointee = failure as NSError
             return nil
@@ -1107,7 +1151,7 @@ import Security
         error: NSErrorPointer
     ) -> NSDictionary? {
         do {
-            let result = try LuminaFfi.vncSshExec(command: command)
+            let result = try withVnc({ try $0.sshExec(command: command) }, legacy: { try LuminaFfi.vncSshExec(command: command) })
             return [
                 "exitCode": result.exitCode,
                 "output": result.output,
@@ -1477,6 +1521,27 @@ import Security
         }
     }
 
+    @objc public func rdpReceiveFileWithGeneration(
+        _ generation: UInt64,
+        path: String,
+        fileName: String,
+        localPath: String,
+        error: NSErrorPointer
+    ) -> NSDictionary? {
+        do {
+            return downloadReceipt(try LuminaFfi.rdpReceiveFile(generation: generation, path: path, fileName: fileName, localPath: localPath))
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return nil
+        }
+    }
+
+    private func downloadReceipt(_ receipt: LuminaDownloadReceipt) -> NSDictionary {
+        var result: [String: Any] = ["bytes": receipt.bytes]
+        if let token = receipt.completionToken { result["completionToken"] = token }
+        return result as NSDictionary
+    }
+
     @objc public func rdpShareDownloadWithRemotePath(
         _ remotePath: String,
         localPath: String,
@@ -1599,7 +1664,7 @@ import Security
         error: NSErrorPointer
     ) -> Bool {
         do {
-            try LuminaFfi.vncSendClipboardImage(data: data, mimeType: mimeType)
+            try withVnc({ try $0.sendClipboardImage(data: data, mime: mimeType) }, legacy: { try LuminaFfi.vncSendClipboardImage(data: data, mimeType: mimeType) })
             return true
         } catch let failure {
             error?.pointee = failure as NSError

@@ -115,10 +115,9 @@ class ProtocolEngineContractTest {
         val vnc = VncProtocolEngine(scope = scope)
         val rdp = RdpProtocolEngine(scope)
         try {
-            // Display selection is implemented by both adapters, so a disconnected
-            // engine must report unavailable state rather than claim success.
+            // VNC selection requires a live connection. RDP shows one composite desktop.
             assertUnavailable(vnc.selectDisplay(0))
-            assertUnavailable(rdp.selectDisplay(0))
+            assertUnsupported(rdp.selectDisplay(0))
             assertUnavailable(vnc.sendClipboard(ClipboardPayload(text = "clipboard")))
             assertUnavailable(rdp.sendClipboard(ClipboardPayload(text = "clipboard")))
             assertUnavailable(vnc.listRemoteDirectory())

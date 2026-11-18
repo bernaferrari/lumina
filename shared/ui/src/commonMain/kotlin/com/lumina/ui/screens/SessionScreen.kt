@@ -238,7 +238,9 @@ fun SessionScreen(
     KeepSessionScreenAwake(connection.connectionStatus == ConnectionStatus.CONNECTED)
 
     ObserveSessionPictureInPicture(
-        active = !privacyLocked && connection.connectionStatus == ConnectionStatus.CONNECTED,
+        active = !privacyLocked &&
+            !com.lumina.ui.security.LocalAppPrivacyLockEnabled.current &&
+            connection.connectionStatus == ConnectionStatus.CONNECTED,
     )
 
     DisposableEffect(hostId) {

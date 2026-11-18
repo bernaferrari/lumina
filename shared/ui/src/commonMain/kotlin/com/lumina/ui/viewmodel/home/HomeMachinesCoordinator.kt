@@ -5,6 +5,7 @@ import com.lumina.connectivity.vnc.toVncMachine
 import com.lumina.domain.model.RdpMachine
 import com.lumina.domain.model.VncMachine
 import com.lumina.domain.repository.SessionRepository
+import com.lumina.domain.repository.UnreadableSavedProfile
 import com.lumina.ui.res.Res
 import com.lumina.ui.res.msg_removed
 import com.lumina.ui.res.msg_removed_from_my_computers
@@ -65,8 +66,16 @@ class HomeMachinesCoordinator(
 
     /** VNC machines are the persisted session profiles that map to one. */
     suspend fun refreshVncMachines() {
-        val machines = loadVncMachines()
-        host.intent { reduce { state.copy(vncMachines = machines, vncReadFailed = false) } }
+        val result = readMachines { loadSavedProfiles() }
+        host.intent {
+            reduce {
+                state.copy(
+                    vncMachines = result?.machines ?: state.vncMachines,
+                    unreadableSavedProfiles = result?.unreadable ?: state.unreadableSavedProfiles,
+                    vncReadFailed = result == null,
+                )
+            }
+        }
     }
 
     suspend fun refreshRdpMachines() {
@@ -79,12 +88,13 @@ class HomeMachinesCoordinator(
      * they've been read, so Home never shows them half loaded or empty when they aren't.
      */
     suspend fun loadAllMachines() {
-        val vnc = readMachines { loadVncMachines() }
+        val vnc = readMachines { loadSavedProfiles() }
         val rdp = readMachines { rdpMachineStore.loadMachines() }
         host.intent {
             reduce {
                 state.copy(
-                    vncMachines = vnc ?: state.vncMachines,
+                    vncMachines = vnc?.machines ?: state.vncMachines,
+                    unreadableSavedProfiles = vnc?.unreadable ?: state.unreadableSavedProfiles,
                     rdpMachines = rdp ?: state.rdpMachines,
                     machinesLoaded = true,
                     vncReadFailed = vnc == null,
@@ -94,7 +104,7 @@ class HomeMachinesCoordinator(
         }
     }
 
-    private suspend fun <T> readMachines(read: suspend () -> List<T>): List<T>? = try {
+    private suspend fun <T> readMachines(read: suspend () -> T): T? = try {
         read()
     } catch (cancelled: kotlinx.coroutines.CancellationException) {
         throw cancelled
@@ -102,8 +112,14 @@ class HomeMachinesCoordinator(
         null
     }
 
-    private suspend fun loadVncMachines() = sessionRepository
-        .getProfiles()
-        .mapNotNull { it.toVncMachine() }
-        .sortedBy { it.name.lowercase() }
+    private suspend fun loadSavedProfiles(): SavedProfiles {
+        val read = sessionRepository.readSavedProfiles()
+        val machines = read.profiles.mapNotNull { it.toVncMachine() }.sortedBy { it.name.lowercase() }
+        return SavedProfiles(machines, read.unreadable)
+    }
+
+    private data class SavedProfiles(
+        val machines: List<VncMachine>,
+        val unreadable: List<UnreadableSavedProfile>,
+    )
 }

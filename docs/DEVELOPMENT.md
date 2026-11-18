@@ -20,7 +20,7 @@ MOBILE_SCOPE=android ./scripts/build-rust-mobile.sh release && ./gradlew :app:an
 
 | Tool | Version | Notes |
 | --- | --- | --- |
-| JDK | 17 | Gradle 9.8.1 comes from the wrapper. Always use `./gradlew`. |
+| JDK | 17 | Use the Gradle version selected by `./gradlew`. |
 | Rust | stable | Tracked in `rust-toolchain.toml` (minimum 1.99). Android also needs `rustup target add aarch64-linux-android x86_64-linux-android` and `cargo install cargo-ndk --locked`. |
 | Android SDK + NDK | compileSdk 37, minSdk 26 | Set `ANDROID_HOME`. The NDK is found in the SDK or through `ANDROID_NDK_HOME`. |
 | Xcode, XcodeGen, CocoaPods | current | Only for iOS, on macOS. |
@@ -66,6 +66,7 @@ Without `-Plumina.nativeProfile=debug`, the desktop app loads the release native
 
 ```bash
 make test        # what CI runs: script checks, web tests, Rust fmt/clippy/deny/test, ktlint, Kotlin suites
+make desktop-test # desktop Kotlin suites with freshly built debug bindings
 make docs-check  # local Markdown links and doc contracts
 # Android changes:
 ./gradlew :app:android:assembleDebug :app:android:lintDebug :app:android:testDebugUnitTest --max-workers=2
@@ -100,7 +101,9 @@ Before capturing, dismiss the computer's notifications. Check every image for pe
 ## Good to know
 
 - **Native identity.** `liblumina_ffi.so` records the source revision, version and ABI it was built
-  from. The app refuses to connect when these differ from its Kotlin code. Every Android build
+  from. Cargo, Gradle, and the packaging scripts resolve the same stamp with
+  `python3 scripts/native-source-identity.py .`. Builds with modified native
+  inputs include a dirty fingerprint. The app refuses to connect when these differ from its Kotlin code. Every Android build
   runs `:app:android:verifyNativeIdentity` first and fails on a stale library. After you pull or
   commit, rebuild with `MOBILE_SCOPE=android ./scripts/build-rust-mobile.sh release`. For UI-only
   work, `-Plumina.android.allowStaleNative=true` turns the failure into a warning, but that build

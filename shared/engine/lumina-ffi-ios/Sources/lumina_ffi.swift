@@ -2646,6 +2646,330 @@ public func FfiConverterTypeNativeViewerSession_lower(_ value: NativeViewerSessi
 
 
 
+/**
+ * A viewer connection and its input queue and SSH sidecar. No owned method
+ * resolves through the legacy active slot, even after another viewer connects.
+ */
+public protocol NativeVncSessionProtocol: AnyObject, Sendable {
+
+    func cursorChange() throws  -> LuminaVncCursor?
+
+    func desktop() throws  -> LuminaVncDesktop
+
+    func disconnect()
+
+    func poll(clipboardCallback: LuminaVncClipboardCallback) throws  -> LuminaVideoFrame?
+
+    func selectDisplay(index: UInt32) throws
+
+    func sendClipboard(text: String) throws
+
+    func sendClipboardImage(data: Data, mime: String?) throws
+
+    func sendKey(symbol: UInt32, pressed: Bool) throws
+
+    func sendPointer(x: UInt16, y: UInt16, buttons: UInt8) throws
+
+    func sftpDownload(remotePath: String, localPath: String) throws  -> UInt64
+
+    func sftpIsOpen()  -> Bool
+
+    func sftpList(path: String) throws  -> LuminaSftpListing
+
+    func sftpOpen(config: LuminaVncSshConfig) throws
+
+    func sftpReadBytes(remotePath: String, maxBytes: UInt64) throws  -> Data
+
+    func sftpUpload(localPath: String, remotePath: String) throws  -> UInt64
+
+    func sftpUploadBytes(data: Data, remotePath: String) throws  -> UInt64
+
+    func sshExec(command: String) throws  -> LuminaSshExecResult
+
+}
+/**
+ * A viewer connection and its input queue and SSH sidecar. No owned method
+ * resolves through the legacy active slot, even after another viewer connects.
+ */
+open class NativeVncSession: NativeVncSessionProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_lumina_ffi_fn_clone_nativevncsession(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_lumina_ffi_fn_free_nativevncsession(handle, $0) }
+    }
+
+
+public static func `open`(config: LuminaVncConnectConfig)throws  -> NativeVncSession  {
+    return try  FfiConverterTypeNativeVncSession_lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_constructor_nativevncsession_open(
+        FfiConverterTypeLuminaVncConnectConfig_lower(config),uniffiCallStatus
+    )
+})
+}
+
+
+
+open func cursorChange()throws  -> LuminaVncCursor?  {
+    return try  FfiConverterOptionTypeLuminaVncCursor.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_method_nativevncsession_cursor_change(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+
+open func desktop()throws  -> LuminaVncDesktop  {
+    return try  FfiConverterTypeLuminaVncDesktop_lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_method_nativevncsession_desktop(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+
+open func disconnect()  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_method_nativevncsession_disconnect(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
+}
+
+open func poll(clipboardCallback: LuminaVncClipboardCallback)throws  -> LuminaVideoFrame?  {
+    return try  FfiConverterOptionTypeLuminaVideoFrame.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_method_nativevncsession_poll(
+            self.uniffiCloneHandle(),
+        FfiConverterCallbackInterfaceLuminaVncClipboardCallback_lower(clipboardCallback),uniffiCallStatus
+    )
+})
+}
+
+open func selectDisplay(index: UInt32)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_method_nativevncsession_select_display(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt32.lower(index),uniffiCallStatus
+    )
+}
+}
+
+open func sendClipboard(text: String)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_method_nativevncsession_send_clipboard(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(text),uniffiCallStatus
+    )
+}
+}
+
+open func sendClipboardImage(data: Data, mime: String?)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_method_nativevncsession_send_clipboard_image(
+            self.uniffiCloneHandle(),
+        FfiConverterData.lower(data),
+        FfiConverterOptionString.lower(mime),uniffiCallStatus
+    )
+}
+}
+
+open func sendKey(symbol: UInt32, pressed: Bool)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_method_nativevncsession_send_key(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt32.lower(symbol),
+        FfiConverterBool.lower(pressed),uniffiCallStatus
+    )
+}
+}
+
+open func sendPointer(x: UInt16, y: UInt16, buttons: UInt8)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_method_nativevncsession_send_pointer(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt16.lower(x),
+        FfiConverterUInt16.lower(y),
+        FfiConverterUInt8.lower(buttons),uniffiCallStatus
+    )
+}
+}
+
+open func sftpDownload(remotePath: String, localPath: String)throws  -> UInt64  {
+    return try  FfiConverterUInt64.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_method_nativevncsession_sftp_download(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(remotePath),
+        FfiConverterString.lower(localPath),uniffiCallStatus
+    )
+})
+}
+
+open func sftpIsOpen() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_method_nativevncsession_sftp_is_open(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+
+open func sftpList(path: String)throws  -> LuminaSftpListing  {
+    return try  FfiConverterTypeLuminaSftpListing_lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_method_nativevncsession_sftp_list(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(path),uniffiCallStatus
+    )
+})
+}
+
+open func sftpOpen(config: LuminaVncSshConfig)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_method_nativevncsession_sftp_open(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeLuminaVncSshConfig_lower(config),uniffiCallStatus
+    )
+}
+}
+
+open func sftpReadBytes(remotePath: String, maxBytes: UInt64)throws  -> Data  {
+    return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_method_nativevncsession_sftp_read_bytes(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(remotePath),
+        FfiConverterUInt64.lower(maxBytes),uniffiCallStatus
+    )
+})
+}
+
+open func sftpUpload(localPath: String, remotePath: String)throws  -> UInt64  {
+    return try  FfiConverterUInt64.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_method_nativevncsession_sftp_upload(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(localPath),
+        FfiConverterString.lower(remotePath),uniffiCallStatus
+    )
+})
+}
+
+open func sftpUploadBytes(data: Data, remotePath: String)throws  -> UInt64  {
+    return try  FfiConverterUInt64.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_method_nativevncsession_sftp_upload_bytes(
+            self.uniffiCloneHandle(),
+        FfiConverterData.lower(data),
+        FfiConverterString.lower(remotePath),uniffiCallStatus
+    )
+})
+}
+
+open func sshExec(command: String)throws  -> LuminaSshExecResult  {
+    return try  FfiConverterTypeLuminaSshExecResult_lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_method_nativevncsession_ssh_exec(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(command),uniffiCallStatus
+    )
+})
+}
+
+
+
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNativeVncSession: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = NativeVncSession
+
+    public static func lift(_ handle: UInt64) throws -> NativeVncSession {
+        return NativeVncSession(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: NativeVncSession) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NativeVncSession {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: NativeVncSession, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNativeVncSession_lift(_ handle: UInt64) throws -> NativeVncSession {
+    return try FfiConverterTypeNativeVncSession.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNativeVncSession_lower(_ value: NativeVncSession) -> UInt64 {
+    return FfiConverterTypeNativeVncSession.lower(value)
+}
+
+
+
+
+
+
 public protocol RdpConnectAttemptProtocol: AnyObject, Sendable {
 
     func cancel()
@@ -5808,6 +6132,68 @@ public func FfiConverterTypeLuminaVncCursor_lift(_ buf: RustBuffer) throws -> Lu
 #endif
 public func FfiConverterTypeLuminaVncCursor_lower(_ value: LuminaVncCursor) -> RustBuffer {
     return FfiConverterTypeLuminaVncCursor.lower(value)
+}
+
+
+public struct LuminaVncDesktop: Equatable, Hashable {
+    public var width: UInt32
+    public var height: UInt32
+    public var name: String
+    public var displays: [LuminaDisplay]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(width: UInt32, height: UInt32, name: String, displays: [LuminaDisplay]) {
+        self.width = width
+        self.height = height
+        self.name = name
+        self.displays = displays
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension LuminaVncDesktop: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLuminaVncDesktop: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LuminaVncDesktop {
+        return
+            try LuminaVncDesktop(
+                width: FfiConverterUInt32.read(from: &buf),
+                height: FfiConverterUInt32.read(from: &buf),
+                name: FfiConverterString.read(from: &buf),
+                displays: FfiConverterSequenceTypeLuminaDisplay.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: LuminaVncDesktop, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.width, into: &buf)
+        FfiConverterUInt32.write(value.height, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterSequenceTypeLuminaDisplay.write(value.displays, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLuminaVncDesktop_lift(_ buf: RustBuffer) throws -> LuminaVncDesktop {
+    return try FfiConverterTypeLuminaVncDesktop.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLuminaVncDesktop_lower(_ value: LuminaVncDesktop) -> RustBuffer {
+    return FfiConverterTypeLuminaVncDesktop.lower(value)
 }
 
 
@@ -10174,6 +10560,15 @@ public func rdpRequestRemoteClipboard()throws   {try rustCallWithError(FfiConver
     )
 }
 }
+public func rdpResizeDesktopForSession(token: LuminaRdpSessionToken, width: UInt32, height: UInt32)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_lumina_ffi_fn_func_rdp_resize_desktop_for_session(
+        FfiConverterTypeLuminaRdpSessionToken_lower(token),
+        FfiConverterUInt32.lower(width),
+        FfiConverterUInt32.lower(height),uniffiCallStatus
+    )
+}
+}
 public func rdpSelectDisplay(index: UInt32)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
         uniffiCallStatus in
     uniffi_lumina_ffi_fn_func_rdp_select_display(
@@ -11208,6 +11603,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_lumina_ffi_checksum_func_rdp_request_remote_clipboard() != 3374) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_lumina_ffi_checksum_func_rdp_resize_desktop_for_session() != 49328) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_lumina_ffi_checksum_func_rdp_select_display() != 44025) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -11829,6 +12227,57 @@ private let initializationResult: InitializationResult = {
     if (uniffi_lumina_ffi_checksum_method_sunshineconnection_sync_contract() != 47325) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_lumina_ffi_checksum_method_nativevncsession_cursor_change() != 39957) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_nativevncsession_desktop() != 50922) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_nativevncsession_disconnect() != 44225) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_nativevncsession_poll() != 20313) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_nativevncsession_select_display() != 45942) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_nativevncsession_send_clipboard() != 29474) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_nativevncsession_send_clipboard_image() != 40549) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_nativevncsession_send_key() != 21723) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_nativevncsession_send_pointer() != 53311) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_nativevncsession_sftp_download() != 8904) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_nativevncsession_sftp_is_open() != 5501) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_nativevncsession_sftp_list() != 29868) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_nativevncsession_sftp_open() != 46121) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_nativevncsession_sftp_read_bytes() != 50407) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_nativevncsession_sftp_upload() != 45475) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_nativevncsession_sftp_upload_bytes() != 10151) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_nativevncsession_ssh_exec() != 34624) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_lumina_ffi_checksum_method_nativemobilevideodecoder_decode() != 22570) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -11857,6 +12306,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_constructor_sunshineconnection_open() != 24059) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_constructor_nativevncsession_open() != 53873) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_method_hostinputcallback_on_input_json() != 18085) {

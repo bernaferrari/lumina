@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { WebHost } from "../src/host.js";
-import { LuminaWebRtcViewer } from "../src/webrtc.js";
+import { LuminaWebRtcViewer, sdpFingerprints } from "../src/webrtc.js";
 
 // Exercise the production host entry point and the viewer constructor. These
 // boundaries prove configuration, not successful physical TURN allocation.
@@ -70,4 +70,45 @@ test("both roles use the same default only when no servers were provided", async
   await assertBothRoles([], expected);
   await assertBothRoles(undefined, expected);
   await assertBothRoles([null, {}], []);
+});
+
+test("the host retries the same ICE offer after gathering finds no candidate", async t => {
+  const host = new WebHost({ relayBaseUrl: "https://relay.example" });
+  const sdp = "a=fingerprint:sha-256 AA:BB\r\n";
+  const signal = {
+    url: "https://relay.example/v1/webrtc/signal",
+    controller: new AbortController(),
+    generation: 0,
+    offerFingerprint: sdpFingerprints(sdp),
+    answer: sdp,
+  };
+  host.signaling = signal;
+  let appliedOffer = 0;
+  let appliedAnswer = 0;
+  const pc = {
+    iceGatheringState: "complete",
+    async setRemoteDescription() { appliedOffer++; },
+    async createAnswer() { return { type: "answer", sdp }; },
+    async setLocalDescription(description) { appliedAnswer++; this.localDescription = description; },
+  };
+  const sent = [];
+  host.signalRequest = async (_current, _url, options) => {
+    if (options.method !== "POST") return Response.json({ generation: 1, sdp });
+    sent.push(JSON.parse(options.body));
+    return new Response(null, { status: 204 });
+  };
+  t.mock.method(globalThis, "fetch", async () => Response.json({ iceServers: [] }));
+  t.mock.method(console, "warn", () => {});
+  await host.pollRestartOffer("session", "token", pc, signal);
+  assert.equal(signal.generation, 0);
+  assert.equal(sent.length, 0);
+
+  pc.localDescription = { type: "answer", sdp: sdp + "a=candidate:fixture\r\n" };
+  await host.pollRestartOffer("session", "token", pc, signal);
+  await host.pollRestartOffer("session", "token", pc, signal);
+  assert.equal(appliedOffer, 1);
+  assert.equal(appliedAnswer, 1);
+  assert.equal(signal.generation, 1);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].sdp, pc.localDescription.sdp);
 });

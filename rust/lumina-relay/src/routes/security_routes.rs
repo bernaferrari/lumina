@@ -11,19 +11,24 @@ use crate::auth::{generate_support_code, generate_totp_secret, totp_provisioning
 use crate::state::{
     AppState, GLOBAL_SUPPORT_FAILURE_BUDGET, MAX_LIVE_SUPPORT_CODES_PER_DEVICE,
     MagicLinkRequestBody, RATE_MAX_CONNECT, RATE_MAX_DEFAULT, RATE_WINDOW, SUPPORT_CODE_TTL_SEC,
-    SessionCredentials, SupportCodeConnectRequest, SupportCodeCreateRequest, TwoFaActionRequest,
-    TwoFaSetupResponse,
+    SessionCredentials, SessionLogEntry, SupportCodeConnectRequest, SupportCodeCreateRequest,
+    TwoFaActionRequest, TwoFaSetupResponse,
 };
 
 /// Limiter scope of the relay-wide failed-redemption budget.
 const SUPPORT_FAILURE_SCOPE: &str = "support-code-failures";
 use crate::store::StoreError;
 use crate::util::{
-    client_ip, device_online, device_token_matches, ice_servers_for_user, now_epoch,
-    persist_session, rate_limited, relay_endpoint, reserve_session,
+    SessionRefusal, client_ip, device_online, device_token_matches, forget_session, hash_viewer_ip,
+    ice_servers_for_user, now_epoch, rate_limited, relay_endpoint, reserve_session,
 };
 
-use super::{PeerAddr, db, try_or_respond};
+use super::{PeerAddr, db};
+
+enum SupportAdmissionRefusal {
+    Offline,
+    Capacity(SessionRefusal),
+}
 
 /// `POST /v1/devices/support-code` — mint a one-time support code for a device
 /// (owner-token gated). A support code lets a helper connect without the device
@@ -127,35 +132,7 @@ pub(in crate::routes) async fn connect_support_code(
         )
             .into_response();
     }
-    // Redemption and the expiry check are one atomic statement: a code can be
-    // redeemed at most once, and never after it expired.
     let code = body.code.trim().to_string();
-    let redeemed = db!(state, |s| {
-        let Some((device_id, _password_hash, _expires)) =
-            s.store.take_support_code(&code, now_epoch())?
-        else {
-            return Ok(None);
-        };
-        s.store.get_device(&device_id)
-    });
-    let Some(device) = redeemed else {
-        super::record_auth_failure(&state, &ip);
-        state
-            .limiter
-            .record_global(SUPPORT_FAILURE_SCOPE, RATE_WINDOW);
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(json!({ "error": "invalid or expired code" })),
-        )
-            .into_response();
-    };
-    if !device_online(device.last_seen) {
-        return (
-            StatusCode::NOT_FOUND,
-            Json(json!({ "error": "device offline" })),
-        )
-            .into_response();
-    }
     let session_id = uuid::Uuid::new_v4().to_string();
     let credentials = SessionCredentials::mint();
     // 32 random bytes, standard base64 — matches password_video_key IKM shape.
@@ -164,25 +141,80 @@ pub(in crate::routes) async fn connect_support_code(
         let bytes: [u8; 32] = rand::rng().random();
         base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes)
     };
-    {
-        // Open the session across every ephemeral map in one transactional write.
-        let mut e = state.ephemeral.write();
+    let admission_id = session_id.clone();
+    let admission_credentials = credentials.clone();
+    let admission_secret = session_secret.clone();
+    let viewer_ip_hash = hash_viewer_ip(&ip);
+    let admission = db!(state, |s| {
+        let Some(device_id) = s.store.support_code_device_id(&code, now_epoch())? else {
+            return Ok(Ok(None));
+        };
+        let Some(device) = s.store.get_device(&device_id)? else {
+            return Ok(Ok(None));
+        };
+        if !device_online(device.last_seen) {
+            return Ok(Err(SupportAdmissionRefusal::Offline));
+        }
+        // Keep the reservation private until the durable redemption has committed.
+        let mut e = s.ephemeral.write();
+        let now = now_epoch();
+        let entry = SessionLogEntry {
+            timestamp: now,
+            device_id,
+            viewer_ip_hash,
+            session_id: admission_id,
+            transport: "WEBRTC".into(),
+            started_at: now,
+            ended_at: None,
+            notes: String::new(),
+            tags: Vec::new(),
+        };
         if let Err(refusal) = reserve_session(
             &mut e,
-            &session_id,
-            &device.id,
-            &credentials,
-            "WEBRTC",
-            now_epoch(),
+            &entry.session_id,
+            &entry.device_id,
+            &admission_credentials,
+            &entry.transport,
+            now,
         ) {
-            return super::session_refused(refusal);
+            return Ok(Err(SupportAdmissionRefusal::Capacity(refusal)));
         }
-        e.session_e2ee_secrets
-            .insert(session_id.clone(), session_secret.clone());
-    }
-    try_or_respond!(
-        persist_session(&state, &session_id, &device.id, &credentials, "WEBRTC", &ip).await
-    );
+        let written = s.store.open_support_session(
+            &code,
+            &admission_credentials.viewer,
+            &admission_credentials.host,
+            &entry,
+        );
+        if matches!(written, Ok(true)) {
+            e.session_e2ee_secrets
+                .insert(entry.session_id, admission_secret);
+            return Ok(Ok(Some(device)));
+        }
+        forget_session(&mut e, &entry.session_id);
+        written.map(|_| Ok(None))
+    });
+    let device = match admission {
+        Ok(Some(device)) => device,
+        Ok(None) => {
+            super::record_auth_failure(&state, &ip);
+            state
+                .limiter
+                .record_global(SUPPORT_FAILURE_SCOPE, RATE_WINDOW);
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({ "error": "invalid or expired code" })),
+            )
+                .into_response();
+        }
+        Err(SupportAdmissionRefusal::Offline) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "error": "device offline" })),
+            )
+                .into_response();
+        }
+        Err(SupportAdmissionRefusal::Capacity(refusal)) => return super::session_refused(refusal),
+    };
     let relay_endpoint = relay_endpoint(&headers, peer.0, &state.public_scheme);
     (
         StatusCode::OK,

@@ -3,6 +3,7 @@
 import argparse
 import base64
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -61,12 +62,16 @@ def initialize_key(private):
     print(f'Public trust anchor saved to {PUBLIC_KEY}.')
 
 
-def package_host(binary, output, release_version, architecture):
+def package_host(binary, output, release_version, architecture, source_revision=None):
     validate_version(release_version)
     if architecture not in ('x86_64', 'aarch64'):
         raise ValueError('Unsupported host architecture.')
     if run(binary, '--version').decode().strip() != f'lumina-host-agent {release_version}':
         raise ValueError('The host version does not match this release.')
+    if source_revision is not None:
+        actual = run('python3', ROOT / 'scripts/native-source-identity.py', ROOT, '--require-clean').decode().strip()
+        if actual != source_revision:
+            raise ValueError('The release source must be the current clean checkout.')
     output.mkdir(parents=True, exist_ok=True)
     archive = output / f'lumina-host-linux-{architecture}-{release_version}.tar.gz'
     with tempfile.TemporaryDirectory() as directory:
@@ -75,7 +80,10 @@ def package_host(binary, output, release_version, architecture):
         shutil.copy2(binary, payload / 'bin/lumina-host-agent')
         shutil.copytree(ROOT / 'omarchy', payload / 'omarchy', ignore=shutil.ignore_patterns('__pycache__'))
         shutil.copy2(PUBLIC_KEY, payload / 'omarchy/update-public.pem')
-        (payload / 'release.json').write_text(json.dumps({'version': release_version, 'architecture': architecture}))
+        identity = {'version': release_version, 'architecture': architecture}
+        if source_revision is not None:
+            identity['source_revision'] = source_revision
+        (payload / 'release.json').write_text(json.dumps(identity))
         with tarfile.open(archive, 'w:gz') as target:
             target.add(payload, arcname='lumina-host')
     return archive
@@ -134,6 +142,50 @@ def release_assets(output, release_version, key, hosts, mac_archive=None, previo
     print(f'Signed release metadata prepared in {output}.')
 
 
+
+ACCEPTANCE_CASES = ('fresh_install', 'paired_viewer_video', 'interrupted_update', 'update_retry')
+
+
+def verify_candidate(output, source_revision, evidence):
+    """Verify exact staged Linux assets and the acceptance record, without network access."""
+    if not re.fullmatch(r'(?:[0-9a-f]{40}|[0-9a-f]{64})', source_revision):
+        raise ValueError('Use the complete accepted Git source commit.')
+    spec = importlib.util.spec_from_file_location('release_verifier', ROOT / 'omarchy' / 'update.py')
+    verifier = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(verifier)
+    manifest = output / 'lumina-update.json'
+    signature = output / 'lumina-update.json.sig'
+    feed = verifier.verify_manifest(manifest.read_bytes(), signature.read_bytes(), PUBLIC_KEY)
+    qualified = json.loads(evidence.read_text())
+    if (not isinstance(qualified, dict) or qualified.get('schema') != 'lumina.release-acceptance/v1'
+            or qualified.get('source_revision') != source_revision
+            or qualified.get('manifest_sha256') != sha(manifest)):
+        raise ValueError('Acceptance evidence does not match the signed release and source commit.')
+    artifacts = feed.get('artifacts')
+    results = qualified.get('results')
+    if not isinstance(artifacts, dict) or not artifacts or not isinstance(results, dict):
+        raise ValueError('The candidate needs signed artifacts and recorded acceptance.')
+    for target in sorted(artifacts):
+        if target not in ('linux-x86_64', 'linux-aarch64'):
+            raise ValueError(f'Unexpected Linux release target {target}.')
+        architecture = target.removeprefix('linux-')
+        artifact = verifier.artifact_for(feed, architecture)
+        archive = output / artifact['name']
+        if archive.stat().st_size != artifact['size'] or sha(archive) != artifact['sha256']:
+            raise ValueError(f'{artifact["name"]} does not match the signed bytes.')
+        record = results.get(target)
+        if (not isinstance(record, dict) or record.get('sha256') != artifact['sha256']
+                or any(record.get(case) != 'passed' for case in ACCEPTANCE_CASES)):
+            raise ValueError(f'{target} is missing passing acceptance for its exact archive.')
+        with tempfile.TemporaryDirectory(prefix='lumina-candidate-') as directory:
+            bundle = verifier.unpack(archive, Path(directory))
+            identity = json.loads((bundle / 'release.json').read_text())
+        if identity != {'version': feed['version'], 'architecture': architecture, 'source_revision': source_revision}:
+            raise ValueError(f'{target} package identity does not match the accepted build.')
+    if set(results) != set(artifacts):
+        raise ValueError('Acceptance records contain artifacts outside the signed manifest.')
+    print(f'Qualified {len(artifacts)} signed Linux archive(s) for {source_revision}.')
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_subparsers(dest='command', required=True)
@@ -144,6 +196,7 @@ def main():
     host.add_argument('--output', type=Path, required=True)
     host.add_argument('--version', required=True)
     host.add_argument('--architecture', required=True)
+    host.add_argument('--release-source')
     release = actions.add_parser('metadata')
     release.add_argument('--output', type=Path, required=True)
     release.add_argument('--version', required=True)
@@ -151,11 +204,17 @@ def main():
     release.add_argument('--host', action='append', type=Path, required=True)
     release.add_argument('--mac-archive', type=Path)
     release.add_argument('--previous-appcast', type=Path)
+    verify = actions.add_parser('verify-candidate')
+    verify.add_argument('--output', type=Path, required=True, help='Directory containing the signed release files')
+    verify.add_argument('--source', required=True, help='Full Git commit accepted by the release owner')
+    verify.add_argument('--evidence', type=Path, required=True)
     args = parser.parse_args()
     if args.command == 'init-key':
         initialize_key(args.private_key)
     elif args.command == 'package-host':
-        print(package_host(args.binary.resolve(), args.output, args.version, args.architecture))
+        print(package_host(args.binary.resolve(), args.output, args.version, args.architecture, args.release_source))
+    elif args.command == 'verify-candidate':
+        verify_candidate(args.output, args.source, args.evidence)
     else:
         release_assets(args.output, args.version, args.private_key, args.host, args.mac_archive, args.previous_appcast)
 

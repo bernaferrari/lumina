@@ -53,7 +53,6 @@ import com.lumina.plugins.LuminaPlugin
 import com.lumina.plugins.PluginLoader
 import com.lumina.plugins.PluginMetadata
 import com.lumina.plugins.SessionPluginCoordinator
-import com.lumina.ui.preview.HostPreviewStore
 import com.lumina.ui.viewmodel.session.FakeConfigRepository
 import com.lumina.ui.viewmodel.session.NoOpHostRepository
 import com.lumina.ui.viewmodel.session.SessionConnectCoordinator
@@ -198,7 +197,6 @@ class SessionVideoHealthWatchTest {
                     eventBus,
                 ),
                 configRepository = configRepository,
-                hostPreviewStore = HostPreviewStore(),
                 interactionLogger =
                 InteractionLogger(
                     JsonlEventLogWriter(logDir.resolve("events.jsonl").toString()),

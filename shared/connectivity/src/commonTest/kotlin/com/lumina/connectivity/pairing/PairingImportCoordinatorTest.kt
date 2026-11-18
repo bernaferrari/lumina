@@ -6,6 +6,7 @@ import com.lumina.domain.model.LuminaConfig
 import com.lumina.domain.model.NegotiatedSession
 import com.lumina.domain.model.RemoteHost
 import com.lumina.domain.model.StreamMetrics
+import com.lumina.domain.model.TransportPreference
 import com.lumina.domain.repository.ConfigRepository
 import com.lumina.domain.repository.DeviceTrustRepository
 import com.lumina.domain.repository.HostRepository
@@ -83,6 +84,27 @@ class PairingImportCoordinatorTest {
         assertEquals("123456789", profile.relayDeviceId)
         assertEquals(parsed.credential, fixture.trust.credentialForHost(parsed.hostId))
         assertTrue(fixture.config.value.security.pairingCertificates.containsKey(parsed.hostId))
+    }
+
+    @Test
+    fun reimportRefreshesRoutingAndCredentialWithoutReplacingTransportChoice() = runBlocking {
+        val fixture = Fixture()
+        val coordinator = fixture.coordinator()
+        val host = coordinator.importPairing(pairingTestLink()).getOrThrow()
+        val original = fixture.sessions.values.values.single()
+        fixture.sessions.saveProfile(original.copy(preferredTransportOverride = TransportPreference.MOQ))
+
+        val reimported = coordinator.importPairing(
+            pairingTestLink(address = "192.0.2.10:4443", credential = "rotated", relayDeviceId = "123456789"),
+        ).getOrThrow()
+
+        assertEquals(host.id, reimported.id)
+        assertEquals("192.0.2.10", reimported.address)
+        assertEquals(4443, reimported.port)
+        val profile = fixture.sessions.values.values.single()
+        assertEquals(TransportPreference.MOQ, profile.preferredTransportOverride)
+        assertEquals("123456789", profile.relayDeviceId)
+        assertEquals("rotated", fixture.trust.credentialForHost(host.id))
     }
 
     @Test

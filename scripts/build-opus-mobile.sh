@@ -4,34 +4,35 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/scripts/native-build-jobs.sh"
+. "$ROOT/scripts/mobile-codec-cache.sh"
 OPUS_VERSION="${OPUS_VERSION:-1.6.1}"
-SRC_DIR="$ROOT/rust/vendor/opus-${OPUS_VERSION}"
+if [[ "$OPUS_VERSION" == 1.6.1 ]]; then
+  OPUS_ARCHIVE_SHA256=6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1
+fi
 INSTALL_ROOT="$ROOT/rust/vendor/opus/$OPUS_VERSION"
-ARCHIVE="$ROOT/rust/vendor/opus-${OPUS_VERSION}.tar.gz"
 URL="https://downloads.xiph.org/releases/opus/opus-${OPUS_VERSION}.tar.gz"
 MOBILE_SCOPE="${MOBILE_SCOPE:-all}"
 
-mkdir -p "$ROOT/rust/vendor"
-if [[ ! -f "$SRC_DIR/package_version" ]]; then
-  echo "==> Downloading opus ${OPUS_VERSION}..."
-  curl -fsSL "$URL" -o "$ARCHIVE"
-  tar -xzf "$ARCHIVE" -C "$ROOT/rust/vendor"
-fi
+prepare_mobile_codec_source opus "$OPUS_VERSION" "${OPUS_ARCHIVE_SHA256:-}" "$URL"
 
 build_for_android_abi() {
   local abi="$1"
   local prefix="$INSTALL_ROOT/$abi"
+
+  . "$ROOT/scripts/android-ndk-env.sh"
+  local toolchain build_key
+  toolchain="$(cat "$ANDROID_NDK_HOME/source.properties")
+$(mobile_codec_sha256 "$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake")
+$(cmake --version)"
+  build_key="$(mobile_codec_build_key "$ROOT/scripts/build-opus-mobile.sh" "$OPUS_ARCHIVE_SHA256" "" "$abi" "$toolchain")"
   if [[ -f "$prefix/lib/libopus.a" ]] &&
-    grep -Fxq "Version: $OPUS_VERSION" "$prefix/lib/pkgconfig/opus.pc" 2>/dev/null; then
+    grep -Fxq "$build_key" "$prefix/.lumina-build-key" 2>/dev/null; then
     echo "==> opus already built for Android $abi"
     return 0
   fi
 
-  . "$ROOT/scripts/android-ndk-env.sh"
-
   echo "==> Building opus ${OPUS_VERSION} for Android $abi..."
-  local build_dir="$ROOT/rust/target/opus-build/$abi"
-  rm -rf "$build_dir"
+  local build_dir="$CODEC_WORK_DIR/build/$abi"
   cmake -S "$SRC_DIR" -B "$build_dir" \
     -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
     -DANDROID_ABI="$abi" \
@@ -44,17 +45,12 @@ build_for_android_abi() {
     -DOPUS_BUILD_PROGRAMS=OFF \
     -DCMAKE_INSTALL_PREFIX="$prefix"
   cmake --build "$build_dir" --target install -j"$LUMINA_BUILD_JOBS"
+  record_mobile_codec_build "$prefix" "$build_key"
 }
 
 build_for_ios() {
   local rust_target="$1"
   local prefix="$INSTALL_ROOT/$rust_target"
-  if [[ -f "$prefix/lib/libopus.a" ]] &&
-    grep -Fxq "Version: $OPUS_VERSION" "$prefix/lib/pkgconfig/opus.pc" 2>/dev/null; then
-    echo "==> opus already built for $rust_target"
-    return 0
-  fi
-
   local sdk
   case "$rust_target" in
     aarch64-apple-ios) sdk=iphoneos ;;
@@ -65,11 +61,19 @@ build_for_ios() {
       ;;
   esac
 
-  echo "==> Building opus ${OPUS_VERSION} for $rust_target..."
-  local build_dir="$ROOT/rust/target/opus-build/$rust_target"
-  local sdkroot
+  local sdkroot toolchain build_key
   sdkroot="$(xcrun --sdk "$sdk" --show-sdk-path)"
-  rm -rf "$build_dir"
+  toolchain="$sdkroot
+$(xcrun --sdk "$sdk" --show-sdk-build-version)
+$(xcrun --sdk "$sdk" clang --version)
+$(cmake --version)"
+  build_key="$(mobile_codec_build_key "$ROOT/scripts/build-opus-mobile.sh" "$OPUS_ARCHIVE_SHA256" "" "$rust_target" "$toolchain")"
+  if [[ -f "$prefix/lib/libopus.a" ]] && grep -Fxq "$build_key" "$prefix/.lumina-build-key" 2>/dev/null; then
+    echo "==> opus already built for $rust_target"
+    return 0
+  fi
+  echo "==> Building opus ${OPUS_VERSION} for $rust_target..."
+  local build_dir="$CODEC_WORK_DIR/build/$rust_target"
   cmake -S "$SRC_DIR" -B "$build_dir" \
     -DCMAKE_SYSTEM_NAME=iOS \
     -DCMAKE_OSX_SYSROOT="$sdkroot" \
@@ -83,6 +87,7 @@ build_for_ios() {
     -DOPUS_BUILD_PROGRAMS=OFF \
     -DCMAKE_INSTALL_PREFIX="$prefix"
   cmake --build "$build_dir" --target install -j"$LUMINA_BUILD_JOBS"
+  record_mobile_codec_build "$prefix" "$build_key"
 }
 
 if [[ "$MOBILE_SCOPE" != "ios" ]]; then

@@ -118,6 +118,18 @@ impl LocalReceivedCatalog {
     fn catalog(&self) -> Result<Arc<ReceivedFileCatalog>, LuminaFfiError> {
         self.state.lock().catalog.clone().ok_or_else(closed)
     }
+    pub(crate) fn reserve_local_download(
+        &self,
+    ) -> Result<(PublicationReservation, std::path::PathBuf), LuminaFfiError> {
+        let catalog = self.state.lock().catalog.clone().ok_or_else(closed)?;
+        let incoming = catalog
+            .incoming_path()
+            .map_err(catalog_failure)?
+            .to_path_buf();
+        let reservation = self.supervisor.reserve(0)?;
+        Ok((reservation, incoming))
+    }
+
     fn resolve(
         &self,
         token: &str,
@@ -358,6 +370,15 @@ pub(crate) fn reserve_download_completion(
     let owner = ACTIVE_CATALOG.lock().clone().ok_or_else(|| LuminaFfiError::InvalidInput("Received files are unavailable. Open Received files and retry recovery before downloading.".into()))?;
     owner.supervisor.reserve(generation)
 }
+#[cfg(unix)]
+pub(crate) fn reserve_local_download()
+-> Result<(PublicationReservation, std::path::PathBuf), LuminaFfiError> {
+    let owner = ACTIVE_CATALOG.lock().clone().ok_or_else(|| LuminaFfiError::InvalidInput(
+        "Received files are unavailable. Open Received files and retry recovery before downloading.".into(),
+    ))?;
+    owner.reserve_local_download()
+}
+
 #[cfg(unix)]
 pub(crate) fn active_catalog_for_token(token: &str) -> Option<Arc<LocalReceivedCatalog>> {
     let owner = ACTIVE_CATALOG.lock().clone()?;

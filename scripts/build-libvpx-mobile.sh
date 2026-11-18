@@ -4,29 +4,19 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/scripts/native-build-jobs.sh"
+. "$ROOT/scripts/mobile-codec-cache.sh"
 VPX_VERSION="${VPX_VERSION:-1.17.0}"
-SRC_DIR="$ROOT/rust/vendor/libvpx-${VPX_VERSION}"
+if [[ "$VPX_VERSION" == 1.17.0 ]]; then
+  VPX_ARCHIVE_SHA256=1020f184046187baa2985dbde38e0691f49c44088bca7a1842b0236c6081dc0a
+fi
 INSTALL_ROOT="$ROOT/rust/vendor/libvpx/$VPX_VERSION"
-ARCHIVE="$ROOT/rust/vendor/libvpx-${VPX_VERSION}.tar.gz"
 URL="https://github.com/webmproject/libvpx/archive/refs/tags/v${VPX_VERSION}.tar.gz"
 MOBILE_SCOPE="${MOBILE_SCOPE:-all}"
 
-mkdir -p "$ROOT/rust/vendor"
-
 PATCH_FILE="$ROOT/scripts/patches/libvpx-arm64-iphonesimulator.patch"
-PATCH_STAMP="$SRC_DIR/.lumina-arm64-sim-patched"
-
-if [[ ! -d "$SRC_DIR" ]]; then
-  echo "==> Downloading libvpx ${VPX_VERSION}..."
-  curl -fsSL "$URL" -o "$ARCHIVE"
-  tar -xzf "$ARCHIVE" -C "$ROOT/rust/vendor"
-fi
-
-if [[ ! -f "$PATCH_STAMP" ]]; then
-  echo "==> Patching libvpx for arm64 iOS simulator..."
-  patch -p1 -d "$SRC_DIR" < "$PATCH_FILE"
-  touch "$PATCH_STAMP"
-fi
+PATCH_SHA="$(mobile_codec_sha256 "$PATCH_FILE")"
+prepare_mobile_codec_source libvpx "$VPX_VERSION" "${VPX_ARCHIVE_SHA256:-}" "$URL"
+patch -p1 -d "$SRC_DIR" < "$PATCH_FILE"
 
 build_for_android_abi() {
   local abi="$1"
@@ -44,13 +34,6 @@ build_for_android_abi() {
   local ndk="$ANDROID_NDK_HOME"
 
   local prefix="$INSTALL_ROOT/$abi"
-  if [[ -f "$prefix/lib/libvpx.a" ]]; then
-    echo "==> libvpx already built for Android $abi"
-    return 0
-  fi
-
-  echo "==> Building libvpx ${VPX_VERSION} for Android $abi ($vpx_target)..."
-  local build_dir="$ROOT/rust/target/libvpx-build/$abi"
   local llvm_root
   llvm_root="$(find "$ndk/toolchains/llvm/prebuilt" -mindepth 1 -maxdepth 1 -type d -print -quit)"
   local tool_bin="$llvm_root/bin"
@@ -70,7 +53,17 @@ build_for_android_abi() {
     echo "error: nasm is required to build Android x86_64 libvpx" >&2
     return 1
   fi
-  rm -rf "$build_dir"
+  local toolchain build_key
+  toolchain="$(cat "$ndk/source.properties")
+$("$tool_bin/${clang_prefix}21-clang" --version)
+$("$assembler" --version)"
+  build_key="$(mobile_codec_build_key "$ROOT/scripts/build-libvpx-mobile.sh" "$VPX_ARCHIVE_SHA256" "$PATCH_SHA" "$abi" "$toolchain")"
+  if [[ -f "$prefix/lib/libvpx.a" ]] && grep -Fxq "$build_key" "$prefix/.lumina-build-key" 2>/dev/null; then
+    echo "==> libvpx already built for Android $abi"
+    return 0
+  fi
+  echo "==> Building libvpx ${VPX_VERSION} for Android $abi ($vpx_target)..."
+  local build_dir="$CODEC_WORK_DIR/build/$abi"
   mkdir -p "$build_dir/tool-shims"
   ln -sf "$tool_bin/llvm-readelf" "$build_dir/tool-shims/readelf"
   pushd "$build_dir" >/dev/null
@@ -99,19 +92,18 @@ build_for_android_abi() {
   make -j"$LUMINA_BUILD_JOBS"
   make install
   popd >/dev/null
+  record_mobile_codec_build "$prefix" "$build_key"
 }
 
 build_for_target() {
   local rust_target="$1"
-  local sdk min_flag
+  local sdk
   case "$rust_target" in
     aarch64-apple-ios)
       sdk=iphoneos
-      min_flag=-miphoneos-version-min=14.0
       ;;
     aarch64-apple-ios-sim)
       sdk=iphonesimulator
-      min_flag=-mios-simulator-version-min=14.0
       ;;
     *)
       echo "unsupported libvpx target: $rust_target" >&2
@@ -120,7 +112,12 @@ build_for_target() {
   esac
 
   local prefix="$INSTALL_ROOT/$rust_target"
-  if [[ -f "$prefix/lib/libvpx.a" ]]; then
+  local toolchain build_key
+  toolchain="$(xcrun --sdk "$sdk" --show-sdk-path)
+$(xcrun --sdk "$sdk" --show-sdk-build-version)
+$(xcrun --sdk "$sdk" clang --version)"
+  build_key="$(mobile_codec_build_key "$ROOT/scripts/build-libvpx-mobile.sh" "$VPX_ARCHIVE_SHA256" "$PATCH_SHA" "$rust_target" "$toolchain")"
+  if [[ -f "$prefix/lib/libvpx.a" ]] && grep -Fxq "$build_key" "$prefix/.lumina-build-key" 2>/dev/null; then
     echo "==> libvpx already built for $rust_target"
     return 0
   fi
@@ -132,8 +129,7 @@ build_for_target() {
   esac
 
   echo "==> Building libvpx ${VPX_VERSION} for $rust_target ($vpx_target)..."
-  local build_dir="$ROOT/rust/target/libvpx-build/$rust_target"
-  rm -rf "$build_dir"
+  local build_dir="$CODEC_WORK_DIR/build/$rust_target"
   mkdir -p "$build_dir"
   pushd "$build_dir" >/dev/null
 
@@ -154,6 +150,7 @@ build_for_target() {
   make -j"$LUMINA_BUILD_JOBS"
   make install
   popd >/dev/null
+  record_mobile_codec_build "$prefix" "$build_key"
 }
 
 if [[ "$MOBILE_SCOPE" != "ios" ]]; then

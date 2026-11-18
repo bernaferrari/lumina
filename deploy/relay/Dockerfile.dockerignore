@@ -1,0 +1,15 @@
+**
+!rust/
+!rust/**
+rust/target/
+rust/fuzz/target/
+rust/vendor/**/target/
+rust/vendor/libvpx*/
+rust/vendor/libvpx*.tar.gz
+rust/vendor/opus*/
+rust/vendor/opus*.tar.gz
+!app/
+!app/web/
+!app/web/**
+app/web/test/
+app/web/__acceptance*
