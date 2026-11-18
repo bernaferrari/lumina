@@ -104,4 +104,7 @@
     <string name="pio_confirm_identity_to_open_lumina">Confirm your identity to open Lumina</string>
     <string name="pio_use_pin">Use PIN</string>
     <string name="pio_scanner_not_ready">The scanner isn’t ready yet. Point your camera app at the code, or try again in a moment.</string>
+    <string name="pio_camera_unavailable">No camera is available. Go back to enter the invitation.</string>
+    <string name="pio_camera_access_denied">Lumina doesn’t have camera access. Allow it in Settings, or go back to enter the invitation.</string>
+    <string name="pio_camera_start_failed">The camera couldn’t start. Try again, or go back to enter the invitation.</string>
 </resources>

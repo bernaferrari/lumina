@@ -109,9 +109,11 @@ Credential setup or notarization failure blocks publication. Linux-only later
 releases carry forward the prior signed macOS feed, preserving its download URL;
 they do not erase or relabel the last macOS update.
 
-For a local release, `scripts/publish-update.py package-host` creates the host
-archive, and `metadata` signs its manifest plus any previously verified/notarized
-macOS DMG and appcast. Only use a macOS package that passed the release gates.
+For a local release, `scripts/publish-update.py package-host --release-source`
+builds the host from the selected clean commit and creates its archive.
+`metadata` signs the manifest and appcast and can include a macOS DMG that
+passed the notarization and release checks. Follow the
+[release checklist](RELEASE_CHECKLIST.md) to qualify and verify the exact archive.
 
 ## Verification
 

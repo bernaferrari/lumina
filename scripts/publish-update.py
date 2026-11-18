@@ -7,16 +7,22 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import shutil
 import subprocess
 import tarfile
 import tempfile
+import urllib.request
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parent.parent
 REPOSITORY = 'bernaferrari/lumina'
 PUBLIC_KEY = ROOT / 'distribution/updates/update-public.pem'
+HOST_TARGETS = {
+    'x86_64': 'x86_64-unknown-linux-gnu',
+    'aarch64': 'aarch64-unknown-linux-gnu',
+}
 SPARKLE = 'http://www.andymatuschak.org/xml-namespaces/sparkle'
 ET.register_namespace('sparkle', SPARKLE)
 
@@ -62,24 +68,20 @@ def initialize_key(private):
     print(f'Public trust anchor saved to {PUBLIC_KEY}.')
 
 
-def package_host(binary, output, release_version, architecture, source_revision=None):
+def package_host(binary, output, release_version, architecture, *, source_root=ROOT, source_revision=None):
     validate_version(release_version)
-    if architecture not in ('x86_64', 'aarch64'):
+    if architecture not in HOST_TARGETS:
         raise ValueError('Unsupported host architecture.')
     if run(binary, '--version').decode().strip() != f'lumina-host-agent {release_version}':
         raise ValueError('The host version does not match this release.')
-    if source_revision is not None:
-        actual = run('python3', ROOT / 'scripts/native-source-identity.py', ROOT, '--require-clean').decode().strip()
-        if actual != source_revision:
-            raise ValueError('The release source must be the current clean checkout.')
     output.mkdir(parents=True, exist_ok=True)
     archive = output / f'lumina-host-linux-{architecture}-{release_version}.tar.gz'
     with tempfile.TemporaryDirectory() as directory:
         payload = Path(directory) / 'lumina-host'
         (payload / 'bin').mkdir(parents=True)
         shutil.copy2(binary, payload / 'bin/lumina-host-agent')
-        shutil.copytree(ROOT / 'omarchy', payload / 'omarchy', ignore=shutil.ignore_patterns('__pycache__'))
-        shutil.copy2(PUBLIC_KEY, payload / 'omarchy/update-public.pem')
+        shutil.copytree(source_root / 'omarchy', payload / 'omarchy', ignore=shutil.ignore_patterns('__pycache__'))
+        shutil.copy2(source_root / 'distribution/updates/update-public.pem', payload / 'omarchy/update-public.pem')
         identity = {'version': release_version, 'architecture': architecture}
         if source_revision is not None:
             identity['source_revision'] = source_revision
@@ -87,6 +89,37 @@ def package_host(binary, output, release_version, architecture, source_revision=
         with tarfile.open(archive, 'w:gz') as target:
             target.add(payload, arcname='lumina-host')
     return archive
+
+
+def build_host_candidate(output, release_version, architecture, source_revision):
+    validate_version(release_version)
+    target = HOST_TARGETS.get(architecture)
+    if target is None or platform.system() != 'Linux' or platform.machine() != architecture:
+        raise ValueError('Build the candidate on Linux with the requested host architecture.')
+    try:
+        actual = run('python3', ROOT / 'scripts/native-source-identity.py', ROOT, '--require-clean').decode().strip()
+    except subprocess.CalledProcessError as error:
+        raise ValueError('Release candidates require a clean Git checkout.') from error
+    if actual != source_revision:
+        raise ValueError('The release source must be the current clean checkout.')
+
+    with tempfile.TemporaryDirectory(prefix='lumina-host-build-') as directory:
+        stage = Path(directory)
+        source = stage / 'source'
+        source.mkdir()
+        snapshot = stage / 'source.tar'
+        subprocess.run(['git', '-C', ROOT, 'archive', f'--output={snapshot}', actual], check=True)
+        with tarfile.open(snapshot) as archive:
+            archive.extractall(source, filter='data')
+        build_dir = stage / 'target'
+        subprocess.run([
+            'cargo', 'build', '--locked', '--release', '--target', target, '--target-dir', build_dir,
+            '-p', 'lumina-host-agent', '--features', 'linux-software-h264,linux-vaapi', '--bin', 'lumina-host-agent',
+        ], cwd=source / 'rust', check=True)
+        return package_host(
+            build_dir / target / 'release/lumina-host-agent', output, release_version, architecture,
+            source_root=source, source_revision=actual,
+        )
 
 
 def release_assets(output, release_version, key, hosts, mac_archive=None, previous_appcast=None):
@@ -141,18 +174,21 @@ def release_assets(output, release_version, key, hosts, mac_archive=None, previo
     (output / 'appcast.xml.sig').write_bytes(sign(appcast, key))
     print(f'Signed release metadata prepared in {output}.')
 
-
-
 ACCEPTANCE_CASES = ('fresh_install', 'paired_viewer_video', 'interrupted_update', 'update_retry')
+
+
+def release_verifier():
+    spec = importlib.util.spec_from_file_location('release_verifier', ROOT / 'omarchy' / 'update.py')
+    verifier = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(verifier)
+    return verifier
 
 
 def verify_candidate(output, source_revision, evidence):
     """Verify exact staged Linux assets and the acceptance record, without network access."""
     if not re.fullmatch(r'(?:[0-9a-f]{40}|[0-9a-f]{64})', source_revision):
         raise ValueError('Use the complete accepted Git source commit.')
-    spec = importlib.util.spec_from_file_location('release_verifier', ROOT / 'omarchy' / 'update.py')
-    verifier = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(verifier)
+    verifier = release_verifier()
     manifest = output / 'lumina-update.json'
     signature = output / 'lumina-update.json.sig'
     feed = verifier.verify_manifest(manifest.read_bytes(), signature.read_bytes(), PUBLIC_KEY)
@@ -185,6 +221,63 @@ def verify_candidate(output, source_revision, evidence):
     if set(results) != set(artifacts):
         raise ValueError('Acceptance records contain artifacts outside the signed manifest.')
     print(f'Qualified {len(artifacts)} signed Linux archive(s) for {source_revision}.')
+    return feed
+
+
+def verify_repository_immutability():
+    try:
+        settings = json.loads(run(
+            'gh', 'api', '--hostname', 'github.com', '--method', 'GET',
+            '-H', 'X-GitHub-Api-Version: 2026-03-10', f'repos/{REPOSITORY}/immutable-releases',
+        ))
+    except subprocess.CalledProcessError as error:
+        message = 'Could not confirm immutable releases. Check the repository setting and GitHub admin read access.'
+        raise ValueError(message) from error
+    if not isinstance(settings, dict) or settings.get('enabled') is not True:
+        raise ValueError('Immutable releases must be enabled before promotion.')
+    print(f'Immutable releases are enabled for {REPOSITORY}.')
+
+
+def latest_public_release():
+    request = urllib.request.Request(
+        f'https://api.github.com/repos/{REPOSITORY}/releases/latest',
+        headers={
+            'Accept': 'application/vnd.github+json',
+            'User-Agent': 'Lumina-Release-Verification/1',
+            'X-GitHub-Api-Version': '2026-03-10',
+        },
+    )
+    with urllib.request.urlopen(request, timeout=30) as response:
+        return json.loads(response.read(512 * 1024))
+
+
+def verify_published(output, source_revision, evidence):
+    feed = verify_candidate(output, source_revision, evidence)
+    published = latest_public_release()
+    tag = f"v{feed['version']}"
+    if (not isinstance(published, dict) or published.get('tag_name') != tag
+            or published.get('immutable') is not True or published.get('draft') is not False
+            or published.get('prerelease') is not False):
+        raise ValueError(f'The latest anonymous release must be stable, immutable, and tagged {tag}.')
+
+    verifier = release_verifier()
+    base = f'https://github.com/{REPOSITORY}/releases/latest/download'
+    for name in ('lumina-update.json', 'lumina-update.json.sig', 'appcast.xml', 'appcast.xml.sig'):
+        staged = output / name
+        if name.startswith('appcast.') and not staged.is_file():
+            continue
+        expected = staged.read_bytes()
+        if verifier.download(f'{base}/{name}', len(expected)) != expected:
+            raise ValueError(f'The public {name} differs from the staged bytes.')
+    with tempfile.TemporaryDirectory(prefix='lumina-published-') as directory:
+        for target in sorted(feed['artifacts']):
+            artifact = verifier.artifact_for(feed, target.removeprefix('linux-'))
+            downloaded = Path(directory) / artifact['name']
+            verifier.download(artifact['url'], artifact['size'], downloaded)
+            if downloaded.stat().st_size != artifact['size'] or sha(downloaded) != artifact['sha256']:
+                raise ValueError(f'The public {artifact["name"]} differs from the accepted archive.')
+    print(f'Verified the anonymous immutable release {tag} against the accepted bytes.')
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -192,11 +285,12 @@ def main():
     initialize = actions.add_parser('init-key')
     initialize.add_argument('--private-key', type=Path, required=True)
     host = actions.add_parser('package-host')
-    host.add_argument('--binary', type=Path, required=True)
+    host_input = host.add_mutually_exclusive_group(required=True)
+    host_input.add_argument('--binary', type=Path, help='Package an existing binary for local use')
+    host_input.add_argument('--release-source', help='Build the candidate from this clean Git commit before packaging')
     host.add_argument('--output', type=Path, required=True)
     host.add_argument('--version', required=True)
     host.add_argument('--architecture', required=True)
-    host.add_argument('--release-source')
     release = actions.add_parser('metadata')
     release.add_argument('--output', type=Path, required=True)
     release.add_argument('--version', required=True)
@@ -204,20 +298,32 @@ def main():
     release.add_argument('--host', action='append', type=Path, required=True)
     release.add_argument('--mac-archive', type=Path)
     release.add_argument('--previous-appcast', type=Path)
-    verify = actions.add_parser('verify-candidate')
-    verify.add_argument('--output', type=Path, required=True, help='Directory containing the signed release files')
-    verify.add_argument('--source', required=True, help='Full Git commit accepted by the release owner')
-    verify.add_argument('--evidence', type=Path, required=True)
+    actions.add_parser('verify-immutability', help='Read the configured repository’s immutable-release setting')
+    for command in ('verify-candidate', 'verify-published'):
+        verify = actions.add_parser(command)
+        verify.add_argument('--output', type=Path, required=True, help='Directory containing the signed release files')
+        verify.add_argument('--source', required=True, help='Full Git commit accepted by the release owner')
+        verify.add_argument('--evidence', type=Path, required=True)
     args = parser.parse_args()
     if args.command == 'init-key':
         initialize_key(args.private_key)
     elif args.command == 'package-host':
-        print(package_host(args.binary.resolve(), args.output, args.version, args.architecture, args.release_source))
+        if args.release_source is None:
+            print(package_host(args.binary.resolve(), args.output, args.version, args.architecture))
+        else:
+            print(build_host_candidate(args.output, args.version, args.architecture, args.release_source))
     elif args.command == 'verify-candidate':
         verify_candidate(args.output, args.source, args.evidence)
+    elif args.command == 'verify-immutability':
+        verify_repository_immutability()
+    elif args.command == 'verify-published':
+        verify_published(args.output, args.source, args.evidence)
     else:
         release_assets(args.output, args.version, args.private_key, args.host, args.mac_archive, args.previous_appcast)
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except (OSError, ValueError) as error:
+        raise SystemExit(f'error: {error}') from None

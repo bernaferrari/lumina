@@ -20,9 +20,11 @@ viewer packages actually tested. Other platforms and protocols retain their limi
 
 ## Qualify a staged Linux candidate locally
 
-Build from a clean checkout. Pass its full commit to `package-host --release-source`
-and prepare the signed update manifest with `publish-update.py metadata`. Keep the
-archive and signed metadata together in private staging throughout acceptance.
+On a Linux build machine that matches the target architecture, pass the clean
+checkout's full commit to `package-host --release-source`. This builds the host
+from an isolated snapshot of that commit and packages its installer files.
+Prepare the signed update manifest with `publish-update.py metadata` and keep
+the archive and signed metadata together in private staging throughout acceptance.
 
 Record each required scenario after exercising that archive. Use the schema below
 and the SHA-256 hashes of the signed manifest and archive.
@@ -49,6 +51,16 @@ before promotion. Promote the verified files from that directory.
 
 ```bash
 python3 scripts/publish-update.py verify-candidate \
+  --output release-assets --source "$ACCEPTED_COMMIT" --evidence acceptance.json
+python3 scripts/publish-update.py verify-immutability
+```
+
+`verify-immutability` uses the existing GitHub CLI login and requires repository
+administration read access. Once the candidate is public, verify the latest
+release and its exact bytes without a GitHub login.
+
+```bash
+python3 scripts/publish-update.py verify-published \
   --output release-assets --source "$ACCEPTED_COMMIT" --evidence acceptance.json
 ```
 
@@ -88,8 +100,7 @@ python3 scripts/publish-update.py verify-candidate \
   then install after the last connection ends.
 - [ ] Confirm certificate, trust store, wrapping key, grants and settings survive.
   Reject tampering/downgrades; exercise rollback and interrupted-update recovery.
-- [ ] Check public update endpoints anonymously after publication. A private
-  repository or draft cannot satisfy that gate.
+- [ ] Run `verify-published` against the approved candidate after publication.
 - [ ] For macOS, require Developer ID, notarization, final package verification
   and a real Sparkle update. Publishing stays gated until the owner supplies
   credentials; ad-hoc/local packaging is not this result.
