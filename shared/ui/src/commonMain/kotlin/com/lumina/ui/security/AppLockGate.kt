@@ -30,6 +30,7 @@ fun AppLockGate(config: LuminaConfig, session: AppLockSession = koinInject(), co
     val l10nUnlockLumina = stringResource(Res.string.app_unlock_lumina)
     val pinHash = config.security.pinHash
     val lockRequired = config.security.requirePin && !pinHash.isNullOrBlank()
+    ProtectAppTaskPreview(lockRequired)
 
     ObserveAppBackground(onBackground = {
         if (lockRequired) session.lock()
@@ -57,12 +58,13 @@ fun AppLockGate(config: LuminaConfig, session: AppLockSession = koinInject(), co
             }
             if (locked) {
                 Box(Modifier.fillMaxSize()) {
+                    val biometricUnlock = rememberBiometricUnlock()
                     AppLockScreen(
-                        biometricAvailable = isBiometricUnlockAvailable(),
+                        biometricAvailable = biometricUnlock != null,
                         biometricEnabled = config.security.biometricUnlock,
                         onUnlock = { pin -> PinHasher.verify(pin, pinHash) },
-                        onBiometricUnlock = if (config.security.biometricUnlock) {
-                            suspend { requestBiometricUnlock(l10nUnlockLumina) }
+                        onBiometricUnlock = if (config.security.biometricUnlock && biometricUnlock != null) {
+                            suspend { biometricUnlock(l10nUnlockLumina) }
                         } else null,
                         onUnlocked = { session.unlock(pinHash) },
                     )

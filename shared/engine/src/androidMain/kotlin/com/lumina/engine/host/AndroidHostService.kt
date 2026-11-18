@@ -57,7 +57,7 @@ class AndroidHostService :
     private var captureThread: HandlerThread? = null
     private var captureHandler: Handler? = null
 
-    private val notificationController = HostNotificationController(this)
+    private lateinit var notificationController: HostNotificationController
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     /**
@@ -89,6 +89,11 @@ class AndroidHostService :
     private var firstInputFrameAfterUs: Long? = null
 
     private data class DisplayExtent(val width: Int, val height: Int, val densityDpi: Int, val rotation: Int)
+
+    override fun onCreate() {
+        super.onCreate()
+        notificationController = HostNotificationController(this)
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -206,7 +211,9 @@ class AndroidHostService :
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        if (!requestedControl || hostServiceOwner !== this) return
+        if (hostServiceOwner !== this) return
+        val capturesOnlyFullDisplay = Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+        if (!requestedControl && !capturesOnlyFullDisplay) return
         if (defaultDisplayExtent() == inputDisplay) return
         AndroidRemoteInputInjector.updateCaptureGeometry(null)
         val handler = captureHandler ?: return
@@ -223,7 +230,7 @@ class AndroidHostService :
             }
             inputDisplay = null
             invalidateInputGeometry()
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE && display != null) {
+            if (capturesOnlyFullDisplay && display != null) {
                 refreshCapturedGeometry(display.width, display.height, startId)
             }
         }
@@ -339,6 +346,7 @@ class AndroidHostService :
         requestedControl = allowControl
         inputDisplay = display.takeIf { allowControl && Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE }
         invalidateInputGeometry()
+        val limits = HostStreamRuntimeConfig(maxWidth, maxHeight, bitrateKbps, fps)
         val (width, height) = hostCaptureSize(sourceWidth, sourceHeight, maxWidth, maxHeight)
         captureWidth = width
         captureHeight = height
@@ -411,7 +419,7 @@ class AndroidHostService :
             bindAddr,
             certPath,
             activeEncoder.activeCodec,
-            HostStreamRuntimeConfig(width, height, bitrateKbps, fps),
+            limits,
             advertise,
             audioSharing,
         )

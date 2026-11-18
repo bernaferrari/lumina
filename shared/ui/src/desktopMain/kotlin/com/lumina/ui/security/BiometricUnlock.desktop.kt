@@ -1,5 +1,6 @@
 package com.lumina.ui.security
 
-actual fun isBiometricUnlockAvailable(): Boolean = false
+import androidx.compose.runtime.Composable
 
-actual suspend fun requestBiometricUnlock(title: String): Boolean = false
+@Composable
+internal actual fun rememberBiometricUnlock(): (suspend (String) -> Boolean)? = null

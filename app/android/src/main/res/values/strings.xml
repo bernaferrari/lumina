@@ -3,6 +3,4 @@
     <string name="app_name">Lumina</string>
     <string name="lumina_remote_input_service_label">Lumina remote input</string>
     <string name="lumina_remote_input_description">Allows Lumina viewers to control this device while screen sharing is active.</string>
-    <string name="lumina_credentials_reset_title">Pair your computers again</string>
-    <string name="lumina_credentials_reset_message">Lumina could not unlock the computers saved on this phone. This happens after restoring from a backup or resetting the phone\'s secure storage. Pair each computer again to reconnect.</string>
 </resources>

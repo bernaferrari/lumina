@@ -16,6 +16,12 @@ class HostCaptureSizeTest {
     }
 
     @Test
+    fun rotationFitsBothOrientationsAgainstTheSameConfiguredLimits() {
+        assertEquals(486 to 1080, hostCaptureSize(1080, 2400, 1920, 1080))
+        assertEquals(1920 to 864, hostCaptureSize(2400, 1080, 1920, 1080))
+    }
+
+    @Test
     fun chromaDimensionsStayEvenWithoutUpscaling() {
         assertEquals(640 to 480, hostCaptureSize(641, 481, 1920, 1080))
         assertFailsWith<IllegalArgumentException> { hostCaptureSize(0, 0, 640, 480) }

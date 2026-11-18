@@ -26,7 +26,6 @@ import com.lumina.ui.res.platform_save_recovery_unavailable
 import com.lumina.ui.res.platform_saving_was_interrupted_check_the_location
 import com.lumina.ui.res.platform_saving_was_interrupted_if_you_chose
 import com.lumina.ui.text.fill
-import com.lumina.ui.theme.LuminaTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
@@ -40,12 +39,7 @@ internal object AndroidReceivedSaveRecoverySession {
 
 /** Cold-start notices are available even if Android does not restore the export Activity. */
 @Composable
-fun InterruptedReceivedSavesRecovery() {
-    LuminaTheme { InterruptedReceivedSavesRecoveryContent() }
-}
-
-@Composable
-private fun InterruptedReceivedSavesRecoveryContent() {
+internal fun InterruptedReceivedSavesRecovery() {
     val l10nCouldnTDismissThis = stringResource(Res.string.platform_couldn_t_dismiss_this_notice_try)
     val l10nSaveRecoveryUnavailable = stringResource(Res.string.platform_save_recovery_unavailable)
     val l10nCouldnTCheckInterrupted = stringResource(Res.string.platform_couldn_t_check_interrupted_saves_try)

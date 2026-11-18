@@ -10,6 +10,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalWindowInfo
 
 @Composable
+internal actual fun ProtectAppTaskPreview(lockRequired: Boolean) = Unit
+
+@Composable
 actual fun ObserveAppBackground(onBackground: () -> Unit, onForeground: () -> Unit) {
     val isWindowFocused = LocalWindowInfo.current.isWindowFocused
     val currentOnBackground = rememberUpdatedState(onBackground)

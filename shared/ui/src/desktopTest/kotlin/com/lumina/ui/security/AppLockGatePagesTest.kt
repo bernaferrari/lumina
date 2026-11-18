@@ -2,6 +2,7 @@ package com.lumina.ui.security
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
@@ -85,11 +86,14 @@ class AppLockGatePagesTest {
         val pinHash = PinHasher.hash("2468")
         val config = LuminaConfig().let { it.copy(security = it.security.copy(requirePin = true, pinHash = pinHash)) }
         val session = AppLockSession().apply { unlock(pinHash) }
+        val paletteOpen = mutableStateOf(true)
         val scene = ImageComposeScene(400, 600, Density(1f)) {
             LuminaTheme {
                 AppLockGate(config = config, session = session) {
-                    LuminaPaletteFrame(onDismiss = {}, footer = "", onKeyEvent = { false }) {
-                        Box(Modifier.testTag("computer-search"))
+                    if (paletteOpen.value) {
+                        LuminaPaletteFrame(onDismiss = { paletteOpen.value = false }, footer = "", onKeyEvent = { false }) {
+                            Box(Modifier.testTag("computer-search"))
+                        }
                     }
                 }
             }
@@ -106,6 +110,9 @@ class AppLockGatePagesTest {
             session.lock()
             frames()
             assertFalse(scene.shows("computer-search"))
+            session.unlock(pinHash)
+            frames()
+            assertFalse(scene.shows("computer-search"), "Unlocking must not reopen the old search")
         } finally {
             scene.close()
         }

@@ -10,16 +10,19 @@ import android.os.SystemClock
 import android.system.Os
 import android.system.OsConstants
 import android.webkit.MimeTypeMap
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.core.content.FileProvider
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
+import com.lumina.domain.repository.ConfigRepository
 import com.lumina.ui.components.OmarchyAlertDialog
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.res.Res
@@ -36,6 +39,9 @@ import com.lumina.ui.res.platform_check_this_save
 import com.lumina.ui.res.platform_couldn_t_dismiss_this_notice_try
 import com.lumina.ui.res.platform_later
 import com.lumina.ui.res.platform_retry
+import com.lumina.ui.res.settings_load_failed
+import com.lumina.ui.security.AppLockGate
+import com.lumina.ui.security.loadedConfiguration
 import com.lumina.ui.text.uiText
 import com.lumina.ui.theme.LuminaTheme
 import kotlinx.coroutines.CancellableContinuation
@@ -47,9 +53,12 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.stringResource
+import org.koin.compose.koinInject
 import java.io.File
 import java.io.FileInputStream
 import java.io.InputStream
@@ -99,7 +108,7 @@ internal class AndroidReceivedExportRequest(
     }
 }
 
-class ReceivedFileExportActivity : ComponentActivity() {
+class ReceivedFileExportActivity : FragmentActivity() {
     internal companion object {
         val requests = mutableMapOf<String, AndroidReceivedExportRequest>()
     }
@@ -179,29 +188,48 @@ class ReceivedFileExportActivity : ComponentActivity() {
         }
         request = pending
         pending.activity = this
-        setContent {
-            LuminaTheme {
-                when (pending.phase) {
-                    AndroidReceivedExportPhase.Choices -> ReceivedFileActionsDialog(
-                        name = pending.file.path.name,
-                        onSave = { launchSave(pending) },
-                        onShare = { if (!pending.done) share(pending) },
-                        onCancel = { pending.complete(Result.success(ReceivedFileExportOutcome.Cancelled)) },
-                    )
-                    AndroidReceivedExportPhase.Copying -> ReceivedFileSaveDialog(
-                        pending.file.path.name,
-                        pending.copyOwner.progress.collectAsState().value,
-                        pending.cancelling,
-                    ) {
-                        if (!pending.cancelling) {
-                            pending.cancelling = true
-                            pending.cancel()
-                        }
+        setProtectedContent {
+            when (pending.phase) {
+                AndroidReceivedExportPhase.Choices -> ReceivedFileActionsDialog(
+                    name = pending.file.path.name,
+                    onSave = { launchSave(pending) },
+                    onShare = { if (!pending.done) share(pending) },
+                    onCancel = { pending.complete(Result.success(ReceivedFileExportOutcome.Cancelled)) },
+                )
+                AndroidReceivedExportPhase.Copying -> ReceivedFileSaveDialog(
+                    pending.file.path.name,
+                    pending.copyOwner.progress.collectAsState().value,
+                    pending.cancelling,
+                ) {
+                    if (!pending.cancelling) {
+                        pending.cancelling = true
+                        pending.cancel()
                     }
-                    // The OS restores its own document/share picker; do not launch duplicates.
-                    AndroidReceivedExportPhase.DestinationPicker, AndroidReceivedExportPhase.Sharing -> Unit
                 }
+                // The OS restores its own document/share picker; do not launch duplicates.
+                AndroidReceivedExportPhase.DestinationPicker, AndroidReceivedExportPhase.Sharing -> Unit
             }
+        }
+    }
+
+    private fun setProtectedContent(content: @Composable () -> Unit) = setContent {
+        val repository = koinInject<ConfigRepository>()
+        val configurations = remember(repository) {
+            repository.loadedConfiguration().map { Result.success(it) }.catch { emit(Result.failure(it)) }
+        }
+        val config by configurations.collectAsState(initial = null)
+        LuminaTheme {
+            config?.fold(
+                onSuccess = { AppLockGate(config = it, content = content) },
+                onFailure = {
+                    OmarchyAlertDialog(
+                        onDismissRequest = { finish() },
+                        title = { Text(stringResource(Res.string.platform_check_this_save)) },
+                        text = { Text(stringResource(Res.string.settings_load_failed)) },
+                        confirmButton = { OmarchyTextButton(onClick = { finish() }) { Text(stringResource(Res.string.done)) } },
+                    )
+                },
+            )
         }
     }
     private fun launchSave(pending: AndroidReceivedExportRequest) {
@@ -246,70 +274,68 @@ class ReceivedFileExportActivity : ComponentActivity() {
         }
         recovering = true
         AndroidReceivedSaveRecoverySession.restoredActivityVisible = true
-        setContent {
-            LuminaTheme {
-                val notice = recoveredNotice
-                if (notice != null) {
-                    InterruptedReceivedSaveNoticeDialog(
-                        notice.name,
-                        notice.destinationChosen,
-                        recoveryBusy,
-                        onLater = {
-                            AndroidReceivedSaveRecoverySession.deferred += notice.id
-                            finish()
-                        },
-                        onDismissNotice = {
-                            if (!recoveryBusy) {
-                                lifecycleScope.launch {
-                                    recoveryBusy = true
-                                    try {
-                                        journal.acknowledge(notice.id)
-                                        finish()
-                                    } catch (cancelled: CancellationException) {
-                                        throw cancelled
-                                    } catch (_: Exception) {
-                                        recoveryFailed = true
-                                    } finally {
-                                        recoveryBusy = false
-                                    }
+        setProtectedContent {
+            val notice = recoveredNotice
+            if (notice != null) {
+                InterruptedReceivedSaveNoticeDialog(
+                    notice.name,
+                    notice.destinationChosen,
+                    recoveryBusy,
+                    onLater = {
+                        AndroidReceivedSaveRecoverySession.deferred += notice.id
+                        finish()
+                    },
+                    onDismissNotice = {
+                        if (!recoveryBusy) {
+                            lifecycleScope.launch {
+                                recoveryBusy = true
+                                try {
+                                    journal.acknowledge(notice.id)
+                                    finish()
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: Exception) {
+                                    recoveryFailed = true
+                                } finally {
+                                    recoveryBusy = false
                                 }
                             }
-                        },
-                        failureMessage = if (recoveryFailed) stringResource(Res.string.platform_couldn_t_dismiss_this_notice_try) else null,
-                    )
-                } else if (recoveryFailed) {
-                    OmarchyAlertDialog(
-                        onDismissRequest = { finish() },
-                        title = { Text(stringResource(Res.string.platform_check_this_save)) },
-                        text = { Text(stringResource(Res.string.pio_couldn_t_check_this_save)) },
-                        dismissButton = { OmarchyTextButton(onClick = { finish() }) { Text(stringResource(Res.string.platform_later)) } },
-                        confirmButton = {
-                            OmarchyTextButton(onClick = { lifecycleScope.launch { reloadRestoredNotice() } }) {
-                                Text(stringResource(Res.string.platform_retry))
-                            }
-                        },
-                    )
-                } else {
-                    // Do not finish on an absent notice before Android delivers its
-                    // registered restored result. The user may close this inspection.
-                    OmarchyAlertDialog(
-                        onDismissRequest = { finish() },
-                        title = { Text(stringResource(Res.string.platform_check_this_save)) },
-                        text = {
-                            Text(
-                                if (recoveryLoaded) {
-                                    stringResource(Res.string.pio_if_you_chose_a_location)
-                                } else {
-                                    stringResource(Res.string.pio_checking_this_save)
-                                },
-                            )
-                        },
-                        confirmButton = { OmarchyTextButton(onClick = { finish() }) { Text(stringResource(Res.string.done)) } },
-                    )
-                }
-                // Registered restored picker results load through the same journal owner.
-                // A new Activity never launches another picker or a document writer.
+                        }
+                    },
+                    failureMessage = if (recoveryFailed) stringResource(Res.string.platform_couldn_t_dismiss_this_notice_try) else null,
+                )
+            } else if (recoveryFailed) {
+                OmarchyAlertDialog(
+                    onDismissRequest = { finish() },
+                    title = { Text(stringResource(Res.string.platform_check_this_save)) },
+                    text = { Text(stringResource(Res.string.pio_couldn_t_check_this_save)) },
+                    dismissButton = { OmarchyTextButton(onClick = { finish() }) { Text(stringResource(Res.string.platform_later)) } },
+                    confirmButton = {
+                        OmarchyTextButton(onClick = { lifecycleScope.launch { reloadRestoredNotice() } }) {
+                            Text(stringResource(Res.string.platform_retry))
+                        }
+                    },
+                )
+            } else {
+                // Do not finish on an absent notice before Android delivers its
+                // registered restored result. The user may close this inspection.
+                OmarchyAlertDialog(
+                    onDismissRequest = { finish() },
+                    title = { Text(stringResource(Res.string.platform_check_this_save)) },
+                    text = {
+                        Text(
+                            if (recoveryLoaded) {
+                                stringResource(Res.string.pio_if_you_chose_a_location)
+                            } else {
+                                stringResource(Res.string.pio_checking_this_save)
+                            },
+                        )
+                    },
+                    confirmButton = { OmarchyTextButton(onClick = { finish() }) { Text(stringResource(Res.string.done)) } },
+                )
             }
+            // Registered restored picker results load through the same journal owner.
+            // A new Activity never launches another picker or a document writer.
         }
         lifecycleScope.launch { reloadRestoredNotice() }
     }

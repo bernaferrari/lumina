@@ -9,6 +9,9 @@ import platform.UIKit.UIApplicationDidBecomeActiveNotification
 import platform.UIKit.UIApplicationDidEnterBackgroundNotification
 
 @Composable
+internal actual fun ProtectAppTaskPreview(lockRequired: Boolean) = Unit
+
+@Composable
 actual fun ObserveAppBackground(onBackground: () -> Unit, onForeground: () -> Unit) {
     val currentOnBackground = rememberUpdatedState(onBackground)
     val currentOnForeground = rememberUpdatedState(onForeground)

@@ -10,6 +10,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
+        android:name=".LuminaApplication"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/lumina_data_extraction_rules"
         android:fullBackupContent="@xml/lumina_backup_rules"

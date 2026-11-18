@@ -684,6 +684,8 @@ lumina-host-agent share pair</string>
     <string name="settings_updates_title">Updates</string>
     <string name="settings_updates_summary">New releases and automatic update checks.</string>
     <string name="settings_load_failed">Saved settings couldn’t be opened. Check the installation, then try again.</string>
+    <string name="credential_recovery_title">Pair your computers again</string>
+    <string name="credential_recovery_message">Lumina could not unlock the computers saved on this phone. This happens after restoring from a backup or resetting the phone’s secure storage. Pair each computer again to reconnect.</string>
     <string name="on_screen_keyboard">On-screen keyboard</string>
     <string name="ui_pick_4_12_digits_you_ll_enter_this_when_you_open_4e1285">Pick 4–12 digits. You’ll enter this when you open Lumina.</string>
     <string name="ui_on_the_other_device_choose_add_computer_address__584132">On the other device, choose Add computer → Address or invitation, then paste the invitation.</string>

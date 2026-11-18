@@ -22,6 +22,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,7 +55,10 @@ internal fun LuminaPaletteFrame(
     onKeyEvent: (KeyEvent) -> Boolean,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    if (LocalAppPrivacyLocked.current) return
+    if (LocalAppPrivacyLocked.current) {
+        LaunchedEffect(Unit) { onDismiss() }
+        return
+    }
     Dialog(onDismissRequest = onDismiss, properties = remember { DialogProperties(usePlatformDefaultWidth = false) }) {
         Box(
             Modifier.fillMaxSize().clickable(

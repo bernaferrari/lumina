@@ -7,5 +7,5 @@
     <application
         android:name="com.lumina.android.capture.StoreCaptureApplication"
         android:label="Lumina Capture"
-        tools:replace="android:label" />
+        tools:replace="android:name,android:label" />
 </manifest>

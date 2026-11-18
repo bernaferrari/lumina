@@ -37,6 +37,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.lumina.ui.platform.reducedMotionRequested
 import com.lumina.ui.res.Res
 import com.lumina.ui.res.session_session_tools
+import com.lumina.ui.security.LocalAppPrivacyLocked
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -53,6 +54,7 @@ internal fun FineControlToolPanel(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
+    if (LocalAppPrivacyLocked.current) return
     val l10nSessionTools = stringResource(Res.string.session_session_tools)
     val reduceMotion = reducedMotionRequested()
     var entered by remember { mutableStateOf(false) }

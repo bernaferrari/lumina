@@ -1,20 +1,15 @@
 package com.lumina.android.capture
 
-import android.app.Application
 import android.net.Uri
 import android.util.Base64
 import android.util.Log
+import com.lumina.android.LuminaApplication
 import com.lumina.connectivity.pairing.PairingImportCoordinator
 import com.lumina.domain.repository.ConfigRepository
-import com.lumina.engine.platform.initPlatformContext
-import com.lumina.eventlog.initEventLogContext
-import com.lumina.ui.di.startLuminaKoin
-import com.lumina.ui.platform.initLuminaConfigStorage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import org.koin.android.ext.koin.androidContext
 import org.koin.core.context.GlobalContext
 import java.io.File
 import java.security.MessageDigest
@@ -24,15 +19,10 @@ import java.security.MessageDigest
  * then on first start saves two fictional computers through the app's own pairing import (the
  * path a scanned QR code takes) so Home has a believable list beside the real, paired Omarchy
  * host the screenshots are taken from. It writes a marker the capture script waits for.
- * MainActivity sees Koin already running and leaves it alone.
  */
-class StoreCaptureApplication : Application() {
+class StoreCaptureApplication : LuminaApplication() {
     override fun onCreate() {
         super.onCreate()
-        initPlatformContext(this)
-        initEventLogContext(this)
-        initLuminaConfigStorage(this)
-        startLuminaKoin { androidContext(this@StoreCaptureApplication) }
         val marker = File(filesDir, "storecapture-seeded")
         if (!marker.exists()) {
             CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {

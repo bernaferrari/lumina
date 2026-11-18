@@ -1,6 +1,7 @@
 package com.lumina.ui.security
 
-/** Platform biometric prompt. Implementations must never block the UI thread. */
-expect fun isBiometricUnlockAvailable(): Boolean
+import androidx.compose.runtime.Composable
 
-expect suspend fun requestBiometricUnlock(title: String): Boolean
+/** Platform biometric prompt. Implementations must never block the UI thread. */
+@Composable
+internal expect fun rememberBiometricUnlock(): (suspend (String) -> Boolean)?
