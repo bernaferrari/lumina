@@ -2,8 +2,8 @@
 use crate::{handshake::HandshakeIo, quic::ControlStream};
 use lumina_core::capabilities::VideoCodec;
 use lumina_core::control::{
-    ControlMessage, MSG_SESSION_OPEN, MSG_SESSION_OPEN_ACK, SESSION_FEATURE_CODEC_REPORT,
-    SESSION_FEATURE_COMPANION_DEFLATE, SESSION_FEATURE_CONTROL_ONLY,
+    ControlMessage, MSG_SESSION_OPEN, MSG_SESSION_OPEN_ACK, SESSION_FEATURE_CLIPBOARD_PARTS,
+    SESSION_FEATURE_CODEC_REPORT, SESSION_FEATURE_COMPANION_DEFLATE, SESSION_FEATURE_CONTROL_ONLY,
     SESSION_FEATURE_FILE_TRANSFER_STATUS, SESSION_FEATURE_REMOTE_CURSOR, SESSION_FEATURE_VIDEO,
     SESSION_FEATURE_VIDEO_DATAGRAMS, SESSION_FEATURE_VIDEO_PROFILE, SESSION_FEATURE_VIDEO_RECEIPTS,
     SESSION_INTENT_MAX_BYTES, SESSION_INTENT_MAX_FEATURE_NAME_LENGTH, SESSION_INTENT_MAX_FEATURES,
@@ -17,6 +17,14 @@ use lumina_core::error::{LuminaError, Result};
 /// Media intent uses one parser/ACK contract across direct and relayed sessions.
 pub trait SessionIntentIo: HandshakeIo {
     fn crypto_enabled(&self) -> bool;
+    fn supports_clipboard_parts(&self) -> bool {
+        false
+    }
+    fn enable_clipboard_parts(&mut self) -> Result<()> {
+        Err(LuminaError::Transport(
+            "transport cannot enable clipboard parts".into(),
+        ))
+    }
     fn supports_file_transfer_status(&self) -> bool {
         false
     }
@@ -83,6 +91,12 @@ impl SessionIntentIo for ControlStream {
 
 #[cfg(feature = "webrtc")]
 impl SessionIntentIo for crate::handshake::WebRtcHandshakeIo<'_> {
+    fn supports_clipboard_parts(&self) -> bool {
+        true
+    }
+    fn enable_clipboard_parts(&mut self) -> Result<()> {
+        self.connection.enable_clipboard_parts()
+    }
     fn supports_file_transfer_status(&self) -> bool {
         true
     }
@@ -239,6 +253,11 @@ pub async fn client_versioned(stream: &mut dyn SessionIntentIo, video: bool) -> 
             .features
             .push(SESSION_FEATURE_FILE_TRANSFER_STATUS.into());
     }
+    if stream.supports_clipboard_parts() {
+        payload
+            .features
+            .push(SESSION_FEATURE_CLIPBOARD_PARTS.into());
+    }
     if video && stream.supports_video_receipts() {
         payload
             .features
@@ -299,6 +318,11 @@ async fn client_with_codec_features(
         payload
             .features
             .push(SESSION_FEATURE_FILE_TRANSFER_STATUS.into());
+    }
+    if stream.supports_clipboard_parts() {
+        payload
+            .features
+            .push(SESSION_FEATURE_CLIPBOARD_PARTS.into());
     }
     if stream.supports_video_datagrams() {
         payload
@@ -411,6 +435,19 @@ async fn client_with_payload_ack(
         return Err(LuminaError::Transport(
             "host acknowledged a different media mode".into(),
         ));
+    }
+    if stream.supports_clipboard_parts()
+        && requested
+            .payload
+            .features
+            .iter()
+            .any(|f| f == SESSION_FEATURE_CLIPBOARD_PARTS)
+        && ack
+            .features
+            .iter()
+            .any(|f| f == SESSION_FEATURE_CLIPBOARD_PARTS)
+    {
+        stream.enable_clipboard_parts()?;
     }
     if requested
         .payload
@@ -613,6 +650,15 @@ async fn server_with_codec_policy(
         ack.features
             .push(SESSION_FEATURE_FILE_TRANSFER_STATUS.into());
     }
+    let clipboard_parts = stream.supports_clipboard_parts()
+        && requested
+            .payload
+            .features
+            .iter()
+            .any(|f| f == SESSION_FEATURE_CLIPBOARD_PARTS);
+    if clipboard_parts {
+        ack.features.push(SESSION_FEATURE_CLIPBOARD_PARTS.into());
+    }
     let companion_deflate = stream.supports_companion_deflate()
         && requested
             .payload
@@ -653,6 +699,9 @@ async fn server_with_codec_policy(
         .await?;
     if file_status {
         stream.enable_file_transfer_status()?;
+    }
+    if clipboard_parts {
+        stream.enable_clipboard_parts()?;
     }
     if companion_deflate {
         stream.enable_companion_deflate()?;

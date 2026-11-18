@@ -18,8 +18,8 @@ use lumina_core::control::{
     ControlMessage, MSG_AUDIO_FRAME, MSG_CHAT, MSG_CLIPBOARD, MSG_COLLAB_CURSOR,
     MSG_COLLAB_PARTICIPANT, MSG_DIR_LIST, MSG_DISPLAY_LIST, MSG_FILE_ACK, MSG_INPUT, MSG_LIST_DIR,
     MSG_LIST_DISPLAYS, MSG_POWER_ACTION, MSG_REQUEST_KEYFRAME, MSG_SELECT_DISPLAY,
-    MSG_SESSION_TRANSFER, MSG_SET_SCROLL_DIR, MSG_STREAM_CONFIG, MSG_VIEWER_VIDEO, MSG_VPN_START,
-    MSG_VPN_STOP, MSG_WHITEBOARD,
+    MSG_SELECT_DISPLAY_PROVEN, MSG_SESSION_TRANSFER, MSG_SET_SCROLL_DIR, MSG_STREAM_CONFIG,
+    MSG_VIEWER_VIDEO, MSG_VPN_START, MSG_VPN_STOP, MSG_WHITEBOARD, SelectDisplayPayload,
 };
 use lumina_core::file_browser::list_directory;
 
@@ -324,6 +324,7 @@ impl Drop for CompanionActionLane {
 /// clipboard worker) happens in the same sequence as when they were locals.
 struct SessionLoop {
     legacy_display_catalog: Vec<lumina_core::control::DisplayInfo>,
+    display_presentation: Option<PendingDisplayPresentation>,
     cursor_logged: bool,
     cursor_initial: bool,
     cursor_tick: time::Interval,
@@ -349,6 +350,12 @@ struct SessionLoop {
     input_status_poll: time::Interval,
     background: tokio::task::JoinSet<ControlMessage>,
     clipboard: Option<ClipboardWorker>,
+}
+
+struct PendingDisplayPresentation {
+    request: SelectDisplayPayload,
+    generation: u64,
+    deadline: time::Instant,
 }
 
 impl SessionLoop {
@@ -416,6 +423,7 @@ impl SessionLoop {
         cursor_tick.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
         Self {
             legacy_display_catalog: Vec::new(),
+            display_presentation: None,
             cursor_logged: false,
             cursor_initial: true,
             cursor_tick,
@@ -754,6 +762,20 @@ impl SessionLoop {
         if let Some(event) = take_input_failure_message(&mut self.input) {
             self.companion_outbound.enqueue_message(event)?;
         }
+        if let Some(pending) = &self.display_presentation {
+            let frame = context.display_index.first_frame_for(pending.generation);
+            if frame.is_some() || time::Instant::now() >= pending.deadline {
+                let pending = self
+                    .display_presentation
+                    .take()
+                    .expect("pending display presentation");
+                if let Some(reply) =
+                    ControlMessage::display_selection_with_frame(&pending.request, true, frame)
+                {
+                    self.companion_outbound.enqueue_message(reply)?;
+                }
+            }
+        }
         Ok(())
     }
 
@@ -765,6 +787,57 @@ impl SessionLoop {
             }
             Some(change) => self.clipboard_relay.publish(change),
         }
+    }
+
+    fn request_display_selection(
+        &mut self,
+        message: &ControlMessage,
+        context: &DispatchContext<'_>,
+    ) -> Result<()> {
+        let request = match message.parse_select_display() {
+            Ok(request) => request,
+            Err(error) => {
+                warn!("invalid display selection: {error}");
+                return Ok(());
+            }
+        };
+        let needs_presentation = message.kind == MSG_SELECT_DISPLAY_PROVEN;
+        let can_confirm = !needs_presentation
+            || (request.request_id.is_some_and(|id| id != 0)
+                && request.display_name.is_some()
+                && self
+                    .media_watch
+                    .as_ref()
+                    .is_some_and(|media| *media.borrow()));
+        let accepted = can_confirm
+            && select_display(
+                &request,
+                context,
+                &self.legacy_display_catalog,
+                needs_presentation,
+            );
+        if accepted {
+            self.cursor_initial = true;
+            self.input.release_owner();
+            context.stream_config.request_keyframe();
+            if let Some(previous) = self.display_presentation.take()
+                && let Some(reply) = ControlMessage::display_selection(&previous.request, false)
+            {
+                self.companion_outbound.enqueue_message(reply)?;
+            }
+            if needs_presentation {
+                self.display_presentation = Some(PendingDisplayPresentation {
+                    request,
+                    generation: context.display_index.request().generation,
+                    deadline: time::Instant::now() + Duration::from_secs(4),
+                });
+                return Ok(());
+            }
+        }
+        if let Some(reply) = ControlMessage::display_selection(&request, accepted) {
+            self.companion_outbound.enqueue_message(reply)?;
+        }
+        Ok(())
     }
 
     fn relay_idle_health(&mut self, desktop_idle_signal: &AtomicU64) {
@@ -1050,16 +1123,8 @@ impl SessionLoop {
             MSG_CLIPBOARD if permissions.clipboard => {
                 apply_viewer_clipboard(&message, self.clipboard.as_ref(), session_id)
             }
-            MSG_SELECT_DISPLAY if permissions.view => {
-                self.cursor_initial = true;
-                if let Some(reply) = select_display(
-                    &message,
-                    context,
-                    &mut self.input,
-                    &self.legacy_display_catalog,
-                ) {
-                    self.companion_outbound.enqueue_message(reply)?;
-                }
+            MSG_SELECT_DISPLAY | MSG_SELECT_DISPLAY_PROVEN if permissions.view => {
+                self.request_display_selection(&message, context)?;
             }
             MSG_REQUEST_KEYFRAME if permissions.view && message.payload.is_empty() => {
                 context.stream_config.request_keyframe();
@@ -1179,45 +1244,42 @@ fn available_displays() -> Vec<lumina_core::control::DisplayInfo> {
 }
 
 fn select_display(
-    message: &ControlMessage,
+    request: &SelectDisplayPayload,
     context: &DispatchContext<'_>,
-    input: &mut input_injection::InputInjector,
     legacy_display_catalog: &[lumina_core::control::DisplayInfo],
-) -> Option<ControlMessage> {
-    match message.parse_select_display() {
-        Ok(request) => {
-            let index = request.index;
-            let catalog = crate::output_metadata::snapshot();
-            let expected_name = request.display_name.as_deref().or_else(|| {
-                legacy_display_catalog
-                    .iter()
-                    .find(|display| display.index == index)
-                    .map(|display| display.name.as_str())
-            });
-            let accepted = request.frame_proof
-                && !lumina_capture::portal_view_only()
-                && expected_name.is_some_and(|name| {
-                    !name.is_empty()
-                        && catalog
-                            .displays
-                            .iter()
-                            .any(|display| display.index == index && display.name == name)
-                })
-                && context.display_index.select_from_catalog(index, &catalog);
-            if accepted {
-                input.release_owner();
-                context.stream_config.request_keyframe();
-                info!("viewer selected display {index}");
+    require_unique_name: bool,
+) -> bool {
+    let index = request.index;
+    let catalog = crate::output_metadata::snapshot();
+    let expected_name = request.display_name.as_deref().or_else(|| {
+        legacy_display_catalog
+            .iter()
+            .find(|display| display.index == index)
+            .map(|display| display.name.as_str())
+    });
+    let accepted = request.frame_proof
+        && !lumina_capture::portal_view_only()
+        && expected_name.is_some_and(|name| {
+            let mut matches = catalog
+                .displays
+                .iter()
+                .filter(|display| display.name == name);
+            if name.is_empty() {
+                false
+            } else if require_unique_name {
+                matches.next().is_some_and(|display| display.index == index)
+                    && matches.next().is_none()
             } else {
-                warn!("rejecting unavailable display selection {index}");
+                matches.any(|display| display.index == index)
             }
-            ControlMessage::display_selection(&request, accepted)
-        }
-        Err(error) => {
-            warn!("invalid display selection: {error}");
-            None
-        }
+        })
+        && context.display_index.select_from_catalog(index, &catalog);
+    if accepted {
+        info!("viewer selected display {index}");
+    } else {
+        warn!("rejecting unavailable display selection {index}");
     }
+    accepted
 }
 
 fn apply_stream_config(message: &ControlMessage, stream_config: &StreamRuntimeConfig) {

@@ -310,6 +310,8 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
         requireViewerSession().selectDisplay(index)
     }
 
+    actual fun selectDisplayConfirmed(index: Int, name: String): Long = requireViewerSession().selectDisplayConfirmed(index, name)
+
     actual fun startAudio() {
         requireViewerSession().startAudio()
     }

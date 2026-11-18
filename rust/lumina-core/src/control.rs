@@ -124,6 +124,11 @@ pub const MSG_DISPLAY_SELECTION: u8 = 61;
 /// One ordered part of a directory result over a size-limited control channel.
 pub const MSG_DIR_LIST_PART: u8 = 62;
 pub const MSG_DIR_LIST_REQUEST_PART: u8 = 63;
+/// Authenticated WebRTC clipboard payload part, after session intent negotiation.
+pub const MSG_CLIPBOARD_PART: u8 = 64;
+pub const SESSION_FEATURE_CLIPBOARD_PARTS: &str = "clipboard_parts_v1";
+/// Display selection that needs a keyframe timestamp in the correlated reply.
+pub const MSG_SELECT_DISPLAY_PROVEN: u8 = 65;
 /// Largest serialized ask, nonce or reveal payload a peer accepts.
 pub const ACCESS_EXCHANGE_MAX_BYTES: usize = 1024;
 /// Largest plaintext payload either side reads before the inner handshake has
@@ -484,6 +489,8 @@ pub struct DisplaySelectionPayload {
     pub index: usize,
     pub request_id: u32,
     pub accepted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_frame_us: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -796,6 +803,7 @@ impl ControlMessage {
             index,
             request_id: 0,
             accepted: true,
+            first_frame_us: None,
         })
     }
 
@@ -830,11 +838,34 @@ impl ControlMessage {
         }
     }
 
+    pub fn select_display_proven(index: usize, name: String, request_id: u32) -> Self {
+        let payload = serde_json::to_vec(&SelectDisplayPayload {
+            index,
+            request_id: Some(request_id),
+            display_name: Some(name),
+            frame_proof: true,
+        })
+        .unwrap_or_default();
+        Self {
+            kind: MSG_SELECT_DISPLAY_PROVEN,
+            payload,
+        }
+    }
+
     pub fn display_selection(request: &SelectDisplayPayload, accepted: bool) -> Option<Self> {
+        Self::display_selection_with_frame(request, accepted, None)
+    }
+
+    pub fn display_selection_with_frame(
+        request: &SelectDisplayPayload,
+        accepted: bool,
+        first_frame_us: Option<u64>,
+    ) -> Option<Self> {
         Some(Self::display_selection_message(DisplaySelectionPayload {
             index: request.index,
             request_id: request.request_id?,
             accepted,
+            first_frame_us,
         }))
     }
 

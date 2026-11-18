@@ -396,6 +396,10 @@ import Security
         try requireViewer().selectDisplay(index: index)
     }
 
+    @objc public func selectDisplayConfirmedWithIndex(_ index: UInt32, name: String) throws -> NSNumber {
+        NSNumber(value: try requireViewer().selectDisplayConfirmed(index: index, displayName: name))
+    }
+
     @objc public func startRemoteAudioPlayback(sampleRate: UInt32, channels: UInt8) {
         pcmPlayer.start(sampleRate: sampleRate, channels: channels)
     }

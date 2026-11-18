@@ -112,6 +112,17 @@ Without a keystore the release APK is unsigned
 an R8 build on a test phone, add `-Plumina.android.signing.debugFallback=true`
 to sign it with the debug key.
 
+For Play, build the current release native libraries and run the signed bundle
+check with your upload key configured.
+
+```bash
+MOBILE_SCOPE=android ./scripts/build-rust-mobile.sh release
+./gradlew :app:android:verifyPlayBundle
+```
+
+The check reads the `.aab` under `app/android/build/outputs/bundle/release/`,
+verifies every payload signature, and checks for both supported native ABIs.
+
 The app targets API 36 (Google Play's 2026 requirement). The behaviour changes
 it implies were reviewed: the app already draws edge to edge with
 `enableEdgeToEdge()` (the API 35 opt-out is gone at 36), back navigation uses
@@ -121,6 +132,14 @@ it implies were reviewed: the app already draws edge to edge with
 `mediaProjection` foreground service started after consent. API 37 is not
 targeted yet because Android 17's behaviour changes, including local-network
 access restrictions relevant to LAN discovery, are unqualified.
+
+## iOS release archive
+
+Set `LUMINA_IOS_DEVELOPMENT_TEAM` to the Apple team ID whose signing identity
+and provisioning profile are available to Xcode. Run `./scripts/build-ios-app.sh
+archive` to build and verify a signed device archive. The default destination is
+`app/ios/build/archives/`. Set `LUMINA_IOS_ARCHIVE_PATH` to use a different, unused
+archive path. Open the archive in Xcode Organizer for distribution.
 
 ## Dependency channels
 

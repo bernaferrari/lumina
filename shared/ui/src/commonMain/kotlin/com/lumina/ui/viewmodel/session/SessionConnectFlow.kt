@@ -90,8 +90,9 @@ internal class SessionConnectFlow(
         launchCredential: SessionLaunchCredential.Value? = null,
         allowFromDisconnected: Boolean = false,
         automaticOwner: SessionConnectionAttempts.AutomaticReconnectOwner? = null,
+        admission: SessionConnectionAttempts.ConnectionAttemptOwner = attempts.owner,
     ): Job = host.intent {
-        if (runtime.closed || !attempts.automaticConnectAllowed(automaticOwner)) return@intent
+        if (!attempts.owns(admission, automaticOwner)) return@intent
         // Manual connect / first connect resets the auto-reconnect budget.
         // Reconnect attempts pass through here too — only clear when not already reconnecting.
         if (state.connection.connectionStatus != ConnectionStatus.RECONNECTING) {
@@ -112,27 +113,30 @@ internal class SessionConnectFlow(
         ) {
             return@intent
         }
+        val attemptOwner = attempts.begin(admission) ?: return@intent
         automaticOwner?.let { attempts.autoReconnectAttempts = it.attempt + 1 }
         val videoAddress = sunshineAddressOf(hostId)
             ?: plainSunshineCandidate(hostId).takeIf { profile == null && launchCredential == null }
         val pairedHost = videoAddress?.let { sessionConnect.pairedHostForSunshine(it) }
+        if (!attempts.owns(attemptOwner, automaticOwner)) return@intent
         if (pairedHost != null) {
             if (credentialVault.sunshineIdentity(pairedHost) == null) {
                 credentialVault.sunshineIdentity(sunshineHostId(videoAddress))?.let {
                     credentialVault.saveSunshineIdentity(pairedHost, pairedHost, it)
                 }
             }
+            if (!attempts.owns(attemptOwner, automaticOwner)) return@intent
             attempts.trackConnectJob(
                 connectInternal(
                     pairedHost,
                     companionMode = true,
                     allowFromDisconnected = allowFromDisconnected,
                     automaticOwner = automaticOwner,
+                    admission = attemptOwner,
                 ),
             )
             return@intent
         }
-        val attemptOwner = attempts.retire()
         val hostChanged = state.connection.hostId != hostId
         if (hostChanged) resetPointer()
         if (state.connection.connectionStatus != ConnectionStatus.RECONNECTING) runtime.companionSession = companionMode
@@ -148,6 +152,7 @@ internal class SessionConnectFlow(
         )
 
         val resolvedProfile = launchCredential?.profile ?: profile ?: sessionConnect.resolveProfile(hostId)
+        if (!attempts.owns(attemptOwner, automaticOwner)) return@intent
         val browserScreenViewOnly = resolvedProfile.pairingAuthority == PairingAuthorityKind.BROWSER_SCREEN
         if (browserScreenViewOnly) runtime.companionSession = false
         companion().invalidateNativeMediaChange()
@@ -162,6 +167,7 @@ internal class SessionConnectFlow(
         interactionLogger.setSessionContext(hostId = hostId)
         interactionLogger.action("screen.session", "session.connect_start", mapOf("host_id" to hostId))
         val config = configRepository.getConfig()
+        if (!attempts.owns(attemptOwner, automaticOwner)) return@intent
         val viewerConfig = config.viewer
         val savedPresetId = viewerConfig.lastViewportPresetId
         val pointerMode = if (viewerConfig.lastPointerMode.isBlank() && !prefersOnScreenKeyboard) {

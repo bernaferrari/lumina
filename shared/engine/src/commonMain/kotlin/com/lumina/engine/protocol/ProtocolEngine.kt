@@ -101,6 +101,9 @@ interface ProtocolEngine {
     suspend fun selectDisplay(index: Int): Result<Unit> =
         unsupportedProtocolOperation("Display selection is unavailable for this transport")
 
+    suspend fun selectDisplay(display: RemoteDisplay): Result<DisplaySelectionOutcome> =
+        selectDisplay(display.index).map { DisplaySelectionOutcome.Changed }
+
     suspend fun sendCollaboratorCursor(participantId: String, name: String, x: Float, y: Float, active: Boolean): Result<Unit> =
         unsupportedProtocolOperation("Collaborator cursors are unavailable for this transport")
 

@@ -70,6 +70,14 @@ impl DisplaySelection {
         frames.latest = frames.latest.max(timestamp);
     }
 
+    pub fn first_frame_for(&self, generation: u64) -> Option<u64> {
+        let selected = self.selected.read().unwrap_or_else(|e| e.into_inner());
+        if selected.generation != generation || !selected.available {
+            return None;
+        }
+        self.frames.lock().unwrap_or_else(|e| e.into_inner()).first
+    }
+
     pub fn permits_input(&self, presented: Option<u64>) -> bool {
         let selected = self.selected.read().unwrap_or_else(|e| e.into_inner());
         if selected.generation == 0 && presented.is_none() {
@@ -271,11 +279,16 @@ mod tests {
         other.record_frame(105, true);
         assert!(viewer.permits_input(Some(100)));
         assert!(viewer.select(1, &catalog));
+        let new_generation = viewer.selected.read().unwrap().generation;
+        assert_eq!(viewer.first_frame_for(new_generation), None);
         assert_eq!(other.resolve(&catalog).unwrap().name, "DP-1");
         assert!(other.permits_input(Some(105)));
         viewer.record_frame(110, false);
         assert!(!viewer.permits_input(Some(110)));
+        assert_eq!(viewer.first_frame_for(new_generation), None);
         viewer.record_frame(120, true);
+        assert_eq!(viewer.first_frame_for(new_generation), Some(120));
+        assert_eq!(viewer.first_frame_for(0), None);
         assert!(!viewer.permits_input(None));
         assert!(!viewer.permits_input(Some(100)));
         assert!(!viewer.permits_input(Some(121)));

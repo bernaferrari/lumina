@@ -117,6 +117,8 @@ expect class RustEngineBridge(expectedRuntimeIdentityProvider: RuntimeIdentityPr
 
     fun selectDisplay(index: Int)
 
+    fun selectDisplayConfirmed(index: Int, name: String): Long
+
     fun startAudio()
 
     fun stopAudio()

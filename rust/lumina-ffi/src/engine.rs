@@ -60,6 +60,7 @@ pub(crate) struct EngineState {
     /// clear requests belonging to a replacement session.
     pub(crate) control_generation: u64,
     pub(crate) pending_display_response: Option<std::sync::mpsc::Sender<Vec<DisplayInfo>>>,
+    pub(crate) display_selection_replies: crate::display_selection_api::DisplaySelectionReplies,
     pub(crate) directory_replies: crate::file_api::DirectoryReplies,
     pub(crate) pending_companion: HashMap<String, std::sync::mpsc::Sender<String>>,
     pub(crate) quic_connection: Option<lumina_transport::quic::QuicConnection>,
@@ -128,6 +129,7 @@ impl Default for EngineState {
             test_upload_worker_joins: None,
             control_generation: 0,
             pending_display_response: None,
+            display_selection_replies: Default::default(),
             directory_replies: Default::default(),
             pending_companion: HashMap::new(),
             quic_connection: None,
@@ -248,6 +250,7 @@ impl EngineState {
 
     pub(crate) fn close_transport(&mut self, lease: &TransportLease) {
         let _ = self.transport_registry.close(lease);
+        self.display_selection_replies.retire(lease.generation());
         self.transport_leases
             .retain(|_, current| current.generation() != lease.generation());
     }
@@ -280,6 +283,7 @@ impl EngineState {
         self.control_transport = None;
         self.control_receiver = None;
         self.pending_display_response = None;
+        self.display_selection_replies = Default::default();
         self.directory_replies = Default::default();
         self.pending_companion.clear();
         if let Some(connection) = self.quic_connection.take() {
@@ -832,6 +836,32 @@ pub(crate) fn dispatch_control_message_for(
             })
             .ok_or(LuminaFfiError::NotInitialized)??
     };
+    send_control_message(&runtime, &control, message)
+}
+
+pub(crate) fn dispatch_control_message_for_transport(
+    transport: &TransportLease,
+    message: ControlMessage,
+) -> Result<(), LuminaFfiError> {
+    #[cfg(feature = "webrtc")]
+    if transport.kind() == NativeTransportKind::WebRtc {
+        return crate::webrtc_transport::send_control_for_transport(transport, message);
+    }
+    let (runtime, control) = ENGINE
+        .lock()
+        .with_session(&transport.session(), |state| {
+            if !state.owns_transport(transport)
+                || state
+                    .control_transport
+                    .as_ref()
+                    .is_none_or(|current| current.generation() != transport.generation())
+            {
+                return None;
+            }
+            Some((state.runtime.clone()?, state.control_stream.clone()?))
+        })
+        .flatten()
+        .ok_or(LuminaFfiError::NotInitialized)?;
     send_control_message(&runtime, &control, message)
 }
 

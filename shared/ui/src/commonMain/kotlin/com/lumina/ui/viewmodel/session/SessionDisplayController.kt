@@ -1,6 +1,7 @@
 package com.lumina.ui.viewmodel.session
 
 import com.lumina.domain.model.RemoteDisplay
+import com.lumina.engine.protocol.DisplaySelectionOutcome
 import com.lumina.engine.protocol.ProtocolEngine
 import com.lumina.ui.platform.canConfirmMonitorPresentation
 import com.lumina.ui.res.Res
@@ -15,6 +16,7 @@ import com.lumina.ui.viewmodel.SessionUiState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
 import org.orbitmvi.orbit.OrbitContainerHost
 import org.orbitmvi.orbit.syntax.Syntax
 
@@ -28,6 +30,7 @@ class SessionDisplayController(
     private val host: OrbitContainerHost<SessionUiState, SessionUiState, SessionSideEffect>,
     private val engineProvider: () -> ProtocolEngine?,
 ) {
+    private val selection = Mutex()
 
     /** Catalog slots may reorder or be reused; only the same named output keeps the selection. */
     fun onDisplays(displays: List<RemoteDisplay>, isCurrent: () -> Boolean = { true }) = host.intent {
@@ -100,6 +103,15 @@ class SessionDisplayController(
     }
 
     private suspend fun Syntax<SessionUiState, SessionSideEffect>.switchDisplay(display: RemoteDisplay, closePicker: Boolean) {
+        if (!selection.tryLock()) return
+        try {
+            completeDisplaySwitch(display, closePicker)
+        } finally {
+            selection.unlock()
+        }
+    }
+
+    private suspend fun Syntax<SessionUiState, SessionSideEffect>.completeDisplaySwitch(display: RemoteDisplay, closePicker: Boolean) {
         val engine = engineProvider()
         val awaitsPresentation = engine is LuminaProtocolEngine || engine is WebRtcProtocolEngine
         if (awaitsPresentation && !canConfirmMonitorPresentation) {
@@ -108,39 +120,38 @@ class SessionDisplayController(
         }
         val hostId = state.connection.hostId
         val generation = engine?.sessionGeneration
-        val accepted = if (engine == null) {
-            false
-        } else {
-            try {
-                engine.selectDisplay(display.index).getOrThrow()
-                true
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                false
-            }
+        val outcome = try {
+            engine?.selectDisplay(display)?.getOrThrow()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
         }
         currentCoroutineContext().ensureActive()
-        if (engine !== engineProvider() ||
-            hostId != state.connection.hostId ||
-            (engine != null && (!engine.isConnected || engine.sessionGeneration != generation))
-        ) {
-            return
-        }
-        if (!accepted) {
+        fun ownsSelection() = engine === engineProvider() && hostId == state.connection.hostId &&
+            (engine == null || (engine.isConnected && engine.sessionGeneration == generation))
+        if (!ownsSelection()) return
+        if (outcome == null) {
             postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.session_display_switch_failed)))
             return
         }
         reduce {
+            if (!ownsSelection()) return@reduce state
+            val shown = if (outcome == DisplaySelectionOutcome.Changed) {
+                state.display.displays.singleOrNull { it.index == display.index && it.name == display.name }
+                    ?: state.display.displays.singleOrNull { it.name == display.name }
+            } else {
+                null
+            }
             state.copy(
                 display = state.display.copy(
-                    selectedDisplayIndex = display.index,
-                    selectedDisplayName = display.name.takeIf { it.isNotBlank() },
+                    selectedDisplayIndex = shown?.index ?: -1,
+                    selectedDisplayName = shown?.name?.takeIf { it.isNotBlank() },
                     displayPickerVisible = if (closePicker) false else state.display.displayPickerVisible,
                 ),
             )
         }
-        if (awaitsPresentation) {
+        if (outcome == DisplaySelectionOutcome.PicturePending && ownsSelection()) {
             postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.session_display_switch_requested, display.name)))
         }
     }

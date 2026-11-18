@@ -318,6 +318,7 @@
     <string name="onb_welcome_title">Share this computer</string>
     <string name="onb_relay_title">Reach your computers from anywhere</string>
     <string name="onb_relay_body">Add a connection server so you can be reached with a 9-digit ID away from home Wi‑Fi.</string>
+    <string name="onb_use_local_network">Use local network</string>
     <string name="onb_pin_title">Protect this device</string>
     <string name="onb_pin_body">Set a PIN so only you can open Lumina on this computer while screen sharing is enabled.</string>
     <string name="onb_pin_set_continue">PIN set — continue</string>

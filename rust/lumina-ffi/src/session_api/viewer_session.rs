@@ -530,6 +530,15 @@ impl NativeViewerSession {
         dispatch_control_message_for(&self.lease, ControlMessage::select_display(display_index))
     }
 
+    /// Host keyframe timestamp, or zero if the host selected the display but could not publish a picture.
+    pub fn select_display_confirmed(
+        &self,
+        index: u32,
+        display_name: String,
+    ) -> Result<u64, LuminaFfiError> {
+        crate::display_selection_api::select_display(&self.lease, index, display_name)
+    }
+
     /// Register and start the decoded frame pump for this exact session.
     ///
     /// The callback is retained by the owning session state and every worker

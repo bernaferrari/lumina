@@ -651,6 +651,13 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
         _displays.value = bridge.getDisplays()
     }
 
+    override suspend fun selectDisplay(display: RemoteDisplay): Result<DisplaySelectionOutcome> {
+        val generation = sessionGeneration
+        return selectNativeDisplay(presentedFrameUs, { isConnected && sessionGeneration == generation }) {
+            bridge.selectDisplayConfirmed(display.index, display.name)
+        }
+    }
+
     override suspend fun startAudio(): Result<Unit> = runCatching {
         requireConnected("Audio")
         bridge.startAudio()

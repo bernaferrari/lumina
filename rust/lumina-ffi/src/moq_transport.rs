@@ -236,9 +236,10 @@ pub(crate) fn connect_moq_viewer_for(session: SessionLease) -> Result<(), Lumina
             // so the keying stage above owns decryption instead.
             session.decryptor = None;
             session.moq_active = true;
-            session
+            let control_transport = session
                 .install_transport(&guard.session, NativeTransportKind::Moq)
                 .ok_or(LuminaFfiError::ConnectionFailed)?;
+            session.control_transport = Some(control_transport);
             session.connection = lumina_core::viewer_lifecycle::ConnectionPhase::Connected;
             Ok::<(), LuminaFfiError>(())
         })

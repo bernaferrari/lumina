@@ -70,6 +70,13 @@ internal class SessionConnectionAttempts(private val runtime: SessionRuntime) {
         attemptState.value = ConnectionAttemptState(it)
     }
 
+    fun begin(expected: ConnectionAttemptOwner): ConnectionAttemptOwner? {
+        val current = attemptState.value
+        if (current.owner !== expected) return null
+        val next = ConnectionAttemptState(ConnectionAttemptOwner())
+        return next.owner.takeIf { attemptState.compareAndSet(current, next) }
+    }
+
     fun retainTerminalOutcome(owner: ConnectionAttemptOwner, hostId: String, engine: ProtocolEngine?, message: String): Boolean {
         val outcome = TerminalConnectionOutcome(hostId, engine, message)
         while (true) {

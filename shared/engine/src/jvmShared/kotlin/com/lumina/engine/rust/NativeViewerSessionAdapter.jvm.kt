@@ -176,6 +176,9 @@ internal class NativeViewerSessionAdapter private constructor(
 
     fun selectDisplay(index: Int) = native.selectDisplay(index.toUInt())
 
+    fun selectDisplayConfirmed(index: Int, name: String): Long =
+        native.selectDisplayConfirmed(index.toUInt(), name).toLong()
+
     fun startFramePump(callback: (RustVideoFrame) -> Unit) {
         native.startFramePump(guardedFrameCallback(native.generation().toLong(), failures, callback))
     }

@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use bytes::BytesMut;
-use lumina_core::control::ControlPhase;
+use lumina_core::control::{ControlMessage, ControlPhase, MSG_CLIPBOARD, MSG_CLIPBOARD_PART};
 use lumina_core::error::{LuminaError, Result};
 use lumina_crypto::{Decryptor, Encryptor};
 use reqwest::Client;
@@ -17,6 +17,8 @@ use webrtc::peer_connection::{
     RTCPeerConnectionState, RTCSessionDescription, Registry, SettingEngineBuilder, StatsSelector,
     register_default_interceptors,
 };
+
+use crate::webrtc_clipboard::{self, ClipboardAssembly};
 
 const VIDEO_LABEL: &str = "lumina-video";
 const CONTROL_LABEL: &str = "lumina-control";
@@ -141,6 +143,9 @@ pub struct WebRtcConnection {
     control_crypto: parking_lot::Mutex<Option<(Encryptor, Decryptor)>>,
     rtt_ms: Arc<AtomicU64>,
     file_transfer_status: AtomicBool,
+    clipboard_parts: AtomicBool,
+    clipboard_rx: parking_lot::Mutex<ClipboardAssembly>,
+    clipboard_tx: Mutex<()>,
     /// Hash of both DTLS fingerprints as this side signalled and received
     /// them; bound into the version 3 session handshake.
     handshake_binding: [u8; 32],
@@ -294,21 +299,50 @@ impl WebRtcConnection {
     pub async fn recv_control(&self) -> Result<Vec<u8>> {
         self.require_open()?;
         let mut guard = self.control_rx.lock().await;
-        self.require_open()?;
-        let payload = guard
-            .recv()
-            .await
-            .ok_or_else(|| LuminaError::Transport("webrtc control channel closed".into()))?;
-        self.require_open()?;
-        let (frame, phase) = match self.control_crypto.lock().as_mut() {
-            Some((_, decryptor)) => (
-                decryptor.decrypt_packet(&payload)?,
-                ControlPhase::Authenticated,
-            ),
-            None => (payload, ControlPhase::PreAuthentication),
-        };
-        phase.check_frame(&frame)?;
-        Ok(frame)
+        loop {
+            self.require_open()?;
+            let payload = guard
+                .recv()
+                .await
+                .ok_or_else(|| LuminaError::Transport("webrtc control channel closed".into()))?;
+            self.require_open()?;
+            self.require_open()?;
+            let (frame, phase) = match self.control_crypto.lock().as_mut() {
+                Some((_, decryptor)) => (
+                    decryptor.decrypt_packet(&payload)?,
+                    ControlPhase::Authenticated,
+                ),
+                None => (payload, ControlPhase::PreAuthentication),
+            };
+            phase.check_frame(&frame)?;
+            if !self.clipboard_parts_enabled() {
+                if frame[4] == MSG_CLIPBOARD_PART {
+                    return Err(LuminaError::Transport(
+                        "WebRTC clipboard parts were not negotiated".into(),
+                    ));
+                }
+                return Ok(frame);
+            }
+            let mut clipboard = self.clipboard_rx.lock();
+            clipboard.expire();
+            match frame[4] {
+                MSG_CLIPBOARD => {
+                    *clipboard = ClipboardAssembly::default();
+                    return Ok(frame);
+                }
+                MSG_CLIPBOARD_PART => {
+                    let part = ControlMessage::decode(&frame)?;
+                    match clipboard.receive(&part.payload) {
+                        Ok(Some(message)) => return Ok(message.encode()),
+                        Ok(None) => (),
+                        Err(error) => {
+                            tracing::debug!(%error, "discarding incomplete WebRTC clipboard")
+                        }
+                    }
+                }
+                _ => return Ok(frame),
+            }
+        }
     }
 
     /// Commit directional endpoint keys exactly once. Reinstalling keys could
@@ -342,6 +376,20 @@ impl WebRtcConnection {
         Ok(())
     }
 
+    pub fn clipboard_parts_enabled(&self) -> bool {
+        self.clipboard_parts.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn enable_clipboard_parts(&self) -> Result<()> {
+        if !self.control_crypto_enabled() {
+            return Err(LuminaError::Auth(
+                "clipboard parts require authenticated control".into(),
+            ));
+        }
+        self.clipboard_parts.store(true, Ordering::Release);
+        Ok(())
+    }
+
     pub fn is_closed(&self) -> bool {
         self._lifetime.tasks.is_cancelled()
     }
@@ -371,6 +419,28 @@ impl WebRtcConnection {
     }
 
     pub async fn send_control(&self, payload: &[u8]) -> Result<()> {
+        if !self.clipboard_parts_enabled() || payload.get(4) != Some(&MSG_CLIPBOARD) {
+            return self.send_control_record(payload).await;
+        }
+        let _clipboard = self.clipboard_tx.lock().await;
+        if payload.len() <= MAX_SCTP_MESSAGE_SIZE - 28 {
+            return self.send_control_record(payload).await;
+        }
+        let clipboard = ControlMessage::decode_in(payload, ControlPhase::Authenticated)?;
+        let started = Instant::now();
+        for part in webrtc_clipboard::parts(&clipboard.payload) {
+            if started.elapsed() >= webrtc_clipboard::TRANSFER_TIMEOUT {
+                return Err(LuminaError::Transport(
+                    "WebRTC clipboard update timed out".into(),
+                ));
+            }
+            // Give commands and heartbeats a chance to write between parts.
+            self.send_control_record(&part.encode()).await?;
+        }
+        Ok(())
+    }
+
+    async fn send_control_record(&self, payload: &[u8]) -> Result<()> {
         self.require_open()?;
         let guard = self.control_tx.lock().await;
         self.require_open()?;
@@ -659,6 +729,9 @@ async fn connect(config: WebRtcConfig, role: &str) -> Result<WebRtcConnection> {
         control_rx: Mutex::new(control_rx),
         control_tx: control_out,
         file_transfer_status: AtomicBool::new(false),
+        clipboard_parts: AtomicBool::new(false),
+        clipboard_rx: parking_lot::Mutex::default(),
+        clipboard_tx: Mutex::new(()),
         control_crypto: parking_lot::Mutex::new(None),
         rtt_ms,
         handshake_binding,
@@ -1411,6 +1484,9 @@ mod tests {
             control_rx: Mutex::new(control_rx),
             control_tx: Arc::new(Mutex::new(None)),
             file_transfer_status: AtomicBool::new(false),
+            clipboard_parts: AtomicBool::new(false),
+            clipboard_rx: parking_lot::Mutex::default(),
+            clipboard_tx: Mutex::new(()),
             control_crypto: parking_lot::Mutex::new(None),
             rtt_ms,
             handshake_binding: [0; 32],

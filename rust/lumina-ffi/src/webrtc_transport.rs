@@ -539,13 +539,25 @@ pub(crate) fn send_control_for(
     session: &crate::engine::SessionLease,
     message: ControlMessage,
 ) -> Result<(), LuminaFfiError> {
+    let transport = WEBRTC
+        .lock()
+        .state_for(session)
+        .and_then(|state| state.transport.clone())
+        .ok_or(LuminaFfiError::NotInitialized)?;
+    send_control_for_transport(&transport, message)
+}
+
+pub(crate) fn send_control_for_transport(
+    transport: &TransportLease,
+    message: ControlMessage,
+) -> Result<(), LuminaFfiError> {
     // Clone the Arcs out under a short lock: holding WEBRTC across block_on
     // serializes every input event and clipboard dispatch behind one send.
     let payload = message.encode();
-    let (connection, runtime, transport) = {
+    let (connection, runtime) = {
         let registry = WEBRTC.lock();
         let state = registry
-            .state_for(session)
+            .state_for_transport(transport)
             .ok_or(LuminaFfiError::NotInitialized)?;
         let connection = state
             .connection
@@ -555,13 +567,9 @@ pub(crate) fn send_control_for(
             .runtime
             .clone()
             .ok_or(LuminaFfiError::NotInitialized)?;
-        let transport = state
-            .transport
-            .clone()
-            .ok_or(LuminaFfiError::NotInitialized)?;
-        (connection, runtime, transport)
+        (connection, runtime)
     };
-    if !crate::engine::transport_is_current(&transport) {
+    if !crate::engine::transport_is_current(transport) {
         return Err(LuminaFfiError::NotInitialized);
     }
     runtime

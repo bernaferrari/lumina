@@ -29,7 +29,7 @@ class SessionAdaptiveQualityTest {
         val host = Host(backgroundScope)
         val runtime = SessionRuntime(backgroundScope, SessionRemoteIo())
         val engine = RecordingEngine()
-        runtime.engine = engine
+        checkNotNull(runtime.claimEngine(engine) { true })
         val quality = SessionAdaptiveQuality(host, runtime, nowMillis = { testScheduler.currentTime }, comparisonBusy = { false })
         try {
             quality.setup(engine, Capability(), adaptiveEnabled = true, lockFrameRate = true)
@@ -55,7 +55,7 @@ class SessionAdaptiveQualityTest {
         val host = Host(backgroundScope)
         val runtime = SessionRuntime(backgroundScope, SessionRemoteIo())
         val engine = RecordingEngine()
-        runtime.engine = engine
+        checkNotNull(runtime.claimEngine(engine) { true })
         val quality = SessionAdaptiveQuality(host, runtime, nowMillis = { testScheduler.currentTime }, comparisonBusy = { false })
         try {
             val ceiling = Capability(maxFps = 60, maxResolution = Resolution.HD_1080P)
@@ -82,7 +82,7 @@ class SessionAdaptiveQualityTest {
         val host = Host(backgroundScope)
         val runtime = SessionRuntime(backgroundScope, SessionRemoteIo())
         val engine = RecordingEngine()
-        runtime.engine = engine
+        checkNotNull(runtime.claimEngine(engine) { true })
         val quality = SessionAdaptiveQuality(host, runtime, nowMillis = { testScheduler.currentTime }, comparisonBusy = { false })
         try {
             val ceiling = Capability(maxFps = 60, maxResolution = Resolution.HD_1080P)
@@ -108,7 +108,7 @@ class SessionAdaptiveQualityTest {
         val host = Host(backgroundScope)
         val runtime = SessionRuntime(backgroundScope, SessionRemoteIo())
         val engine = SessionFeatureTestEngine()
-        runtime.engine = engine
+        checkNotNull(runtime.claimEngine(engine) { true })
         val quality = SessionAdaptiveQuality(host, runtime, nowMillis = { testScheduler.currentTime }, comparisonBusy = { false })
         try {
             quality.setup(engine, Capability(), adaptiveEnabled = true, lockFrameRate = false)

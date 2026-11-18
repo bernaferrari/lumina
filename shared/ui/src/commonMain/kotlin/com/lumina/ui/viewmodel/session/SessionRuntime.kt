@@ -5,6 +5,7 @@ import com.lumina.engine.protocol.ProtocolEngine
 import com.lumina.ui.viewmodel.SessionSideEffect
 import com.lumina.ui.viewmodel.SessionUiState
 import com.lumina.ui.viewmodel.TeardownLane
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -38,37 +39,92 @@ internal class SessionRuntime(parentScope: CoroutineScope, private val sessionRe
      */
     val teardownScope = TeardownLane(parentScope.coroutineContext[Job])
 
-    /**
-     * The live protocol engine. Volatile: the idle-heartbeat collector also
-     * reads it from Default threads to gate stale-generation stamps.
-     */
-    @Volatile
-    var engine: ProtocolEngine? = null
+    class EngineLease(val engine: ProtocolEngine)
 
-    /** An engine whose disconnect is still running; a reused engine must wait for it. */
-    var retiringEngine: Pair<ProtocolEngine, Job>? = null
+    private class EngineRetirement(val lease: EngineLease, val done: CompletableDeferred<Unit> = CompletableDeferred())
 
-    /** Cross-thread flag: set from Main during composition disposal, read by intents. */
-    @Volatile
-    var closed = false
+    private data class Lifecycle(
+        val active: EngineLease? = null,
+        val retiring: List<EngineRetirement> = emptyList(),
+        val closed: Boolean = false,
+        val foreground: Any? = Any(),
+    )
+
+    private val lifecycle = MutableStateFlow(Lifecycle())
+
+    val engineLease: EngineLease? get() = lifecycle.value.active
+    val engine: ProtocolEngine? get() = engineLease?.engine
+    val closed: Boolean get() = lifecycle.value.closed
 
     var lastProfile: ConnectionProfile? = null
 
     /** Preserved across reconnects so a companion session never silently becomes video. */
     var companionSession = false
 
-    private val foreground = MutableStateFlow<Any?>(Any())
-
     var sessionBackgrounded: Boolean
-        get() = foreground.value == null
+        get() = lifecycle.value.foreground == null
         set(backgrounded) {
-            foreground.update { current -> if (backgrounded) null else current ?: Any() }
+            lifecycle.update { current ->
+                if (current.closed) current
+                else current.copy(foreground = if (backgrounded) null else current.foreground ?: Any())
+            }
         }
 
-    fun foregroundLease(): Any? = foreground.value.takeUnless { closed }
+    fun foregroundLease(): Any? = lifecycle.value.foreground
 
-    suspend fun disposeProtocolEngine(owner: ProtocolEngine?) {
-        if (owner == null) return
+    /** Reserve the exact engine instance before any connect or callback uses it. */
+    suspend fun claimEngine(engine: ProtocolEngine, isCurrent: () -> Boolean): EngineLease? {
+        val lease = EngineLease(engine)
+        while (isCurrent()) {
+            val current = lifecycle.value
+            if (current.closed || !isCurrent()) return null
+            val previous = current.active
+            if (previous != null) {
+                retireEngine(previous)
+                continue
+            }
+            val draining = current.retiring.firstOrNull { it.lease.engine === engine }
+            if (draining != null) {
+                draining.done.await()
+                continue
+            }
+            if (lifecycle.compareAndSet(current, current.copy(active = lease))) return lease
+        }
+        return null
+    }
+
+    fun ownsEngine(lease: EngineLease): Boolean = lifecycle.value.let { !it.closed && it.active === lease }
+
+    /** A late cancellation can only dispose the lease it originally acquired. */
+    fun retireEngine(lease: EngineLease?, stopAudio: Boolean = false): Job? {
+        if (lease == null) return null
+        val retirement = EngineRetirement(lease)
+        while (true) {
+            val current = lifecycle.value
+            if (current.active !== lease) return current.retiring.firstOrNull { it.lease === lease }?.done
+            val next = current.copy(active = null, retiring = current.retiring + retirement)
+            if (lifecycle.compareAndSet(current, next)) break
+        }
+        teardownScope.launch {
+            if (stopAudio) runCatching { lease.engine.stopAudio() }
+            runCatching { disposeProtocolEngine(lease.engine) }
+        }.invokeOnCompletion {
+            lifecycle.update { it.copy(retiring = it.retiring - retirement) }
+            retirement.done.complete(Unit)
+        }
+        return retirement.done
+    }
+
+    /** Stop admitting connections and foreground work before scheduling composition cleanup. */
+    fun seal(): Boolean {
+        while (true) {
+            val current = lifecycle.value
+            if (current.closed) return false
+            if (lifecycle.compareAndSet(current, current.copy(closed = true, foreground = null))) return true
+        }
+    }
+
+    private suspend fun disposeProtocolEngine(owner: ProtocolEngine) {
         try {
             sessionRemoteIo.retireEngine(owner)
         } finally {

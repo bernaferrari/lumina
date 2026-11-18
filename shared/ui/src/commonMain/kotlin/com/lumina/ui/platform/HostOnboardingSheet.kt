@@ -13,6 +13,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -68,12 +69,13 @@ fun HostOnboardingSheet(
     var currentStep by remember { mutableStateOf<HostOnboardingStep?>(null) }
     var relayApplyBusy by remember { mutableStateOf(false) }
     var relayApplyError by remember { mutableStateOf<String?>(null) }
+    var relaySetupSkipped by remember { mutableStateOf(false) }
     var startBusy by remember { mutableStateOf(false) }
     var startError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
     val permissionStep = hostOnboardingPermissionStep()
-    val needsRelayUrl = relayUrl.isNullOrBlank() && onApplyRelayUrl != null && onRelayUrlDraftChange != null
+    val needsRelayUrl = !relaySetupSkipped && relayUrl.isNullOrBlank() && onApplyRelayUrl != null && onRelayUrlDraftChange != null
     val needsPin = requirePinSet && !hasPinSet
     val steps =
         HostOnboardingPolicy.steps(
@@ -247,6 +249,16 @@ fun HostOnboardingSheet(
                         },
                         supportingText = fieldError?.let { { FormFieldHint(it, isError = true) } },
                     )
+                }
+                TextButton(
+                    onClick = {
+                        focusManager.clearFocus()
+                        relaySetupSkipped = true
+                    },
+                    enabled = !relayApplyBusy,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text(stringResource(Res.string.onb_use_local_network))
                 }
             }
             HostOnboardingStep.PinSetup -> {

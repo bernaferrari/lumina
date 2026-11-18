@@ -9,7 +9,9 @@ use std::collections::VecDeque;
 use std::future::Future;
 use std::sync::Arc;
 
-use lumina_core::control::{ControlMessage, MSG_DIR_LIST};
+use lumina_core::control::{
+    ControlMessage, MAX_CONTROL_PAYLOAD_BYTES, MSG_CLIPBOARD, MSG_DIR_LIST,
+};
 #[cfg(test)]
 use lumina_core::error::LuminaError;
 use lumina_core::error::Result;
@@ -86,10 +88,15 @@ impl ControlSink {
     /// treating an unsupported local size as a broken connection.
     pub(crate) fn accepts_message(&self, message: &ControlMessage) -> bool {
         let limit = match self {
-            Self::WebRtc(_) => lumina_transport::webrtc::MAX_SCTP_MESSAGE_SIZE - 28 - 5,
+            Self::WebRtc(connection)
+                if message.kind == MSG_CLIPBOARD && connection.clipboard_parts_enabled() =>
+            {
+                MAX_CONTROL_PAYLOAD_BYTES
+            }
+            Self::WebRtc(_) => lumina_transport::webrtc::MAX_SCTP_MESSAGE_SIZE - 28 - 9,
             #[cfg(test)]
-            Self::MemoryBounded(_) => lumina_transport::webrtc::MAX_SCTP_MESSAGE_SIZE - 28 - 5,
-            _ => lumina_core::control::MAX_CONTROL_PAYLOAD_BYTES,
+            Self::MemoryBounded(_) => lumina_transport::webrtc::MAX_SCTP_MESSAGE_SIZE - 28 - 9,
+            _ => MAX_CONTROL_PAYLOAD_BYTES,
         };
         message.payload.len() <= limit
     }

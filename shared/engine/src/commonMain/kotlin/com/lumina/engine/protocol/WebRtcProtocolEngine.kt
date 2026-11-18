@@ -429,6 +429,14 @@ class WebRtcProtocolEngine internal constructor(private val bridge: RustEngineBr
         _displays.value = bridge.getDisplays()
     }
 
+    override suspend fun selectDisplay(display: RemoteDisplay): Result<DisplaySelectionOutcome> {
+        val generation = sessionGeneration
+        return selectNativeDisplay(presentedFrameUs, { isConnected && sessionGeneration == generation }) {
+            requireRemoteControl("Display selection")
+            bridge.selectDisplayConfirmed(display.index, display.name)
+        }
+    }
+
     override suspend fun startAudio(): Result<Unit> = runCatching {
         requireRemoteControl("Audio")
         bridge.startAudio()

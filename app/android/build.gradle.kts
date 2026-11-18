@@ -1,3 +1,6 @@
+import java.security.CodeSigner
+import java.util.jar.JarFile
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.compose.compiler)
@@ -195,10 +198,10 @@ val verifyNativeIdentity = tasks.register<VerifyAndroidNativeIdentity>("verifyNa
     description = "Checks that the bundled liblumina_ffi.so was built from this source revision"
     val gitRevision = providers.exec {
         commandLine(
-                if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) "python" else "python3",
-                rootProject.file("scripts/native-source-identity.py").absolutePath,
-                rootProject.projectDir.absolutePath,
-            )
+            if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) "python" else "python3",
+            rootProject.file("scripts/native-source-identity.py").absolutePath,
+            rootProject.projectDir.absolutePath,
+        )
     }.standardOutput.asText.map { it.trim() }
     sourceRevision.set(providers.environmentVariable("LUMINA_SOURCE_REVISION").orElse(gitRevision))
     buildId.set(
@@ -212,3 +215,56 @@ val verifyNativeIdentity = tasks.register<VerifyAndroidNativeIdentity>("verifyNa
 }
 
 tasks.named("preBuild") { dependsOn(verifyNativeIdentity) }
+
+/** Loads every payload entry so JarFile validates the signed bundle bytes. */
+abstract class VerifyPlayBundle : DefaultTask() {
+    @get:InputDirectory
+    abstract val bundleDirectory: DirectoryProperty
+
+    @get:Input
+    abstract val configuredReleaseSigning: Property<Boolean>
+
+    @TaskAction
+    fun verify() {
+        check(configuredReleaseSigning.get()) { "Configure the Play upload key through the release signing settings." }
+        val bundle = bundleDirectory.get().asFile.listFiles { file -> file.extension == "aab" }
+            ?.singleOrNull() ?: throw GradleException("Expected one Android release bundle.")
+        JarFile(bundle, true).use { signed ->
+            val required = setOf(
+                "BundleConfig.pb",
+                "base/manifest/AndroidManifest.xml",
+                "base/lib/arm64-v8a/liblumina_ffi.so",
+                "base/lib/x86_64/liblumina_ffi.so",
+            )
+            val buffer = ByteArray(64 * 1024)
+            val payload = signed.entries().asSequence().filter { !it.isDirectory && !it.name.startsWith("META-INF/") }
+            val seen = mutableSetOf<String>()
+            var signer: CodeSigner? = null
+            for (entry in payload) {
+                if (!seen.add(entry.name)) throw GradleException("Duplicate AAB entry: ${entry.name}")
+                signed.getInputStream(entry).use { input ->
+                    while (input.read(buffer) != -1) {
+                        // Reading to EOF triggers verification for this entry.
+                    }
+                }
+                val entrySigner = entry.codeSigners?.singleOrNull()
+                    ?: throw GradleException("Release bundle entry is unsigned: ${entry.name}")
+                if (signer != null && signer != entrySigner) {
+                    throw GradleException("The release bundle has more than one signing identity.")
+                }
+                signer = entrySigner
+            }
+            val missing = required - seen
+            if (missing.isNotEmpty()) throw GradleException("Release bundle is missing: ${missing.joinToString()}")
+        }
+        logger.lifecycle("Verified the Play release bundle signature and native ABIs: ${bundle.name}")
+    }
+}
+
+tasks.register<VerifyPlayBundle>("verifyPlayBundle") {
+    group = "verification"
+    description = "Build a release AAB and verify the payload signatures and native libraries"
+    configuredReleaseSigning.set(releaseKeystore != null)
+    bundleDirectory.set(layout.buildDirectory.dir("outputs/bundle/release"))
+    dependsOn("bundleRelease")
+}

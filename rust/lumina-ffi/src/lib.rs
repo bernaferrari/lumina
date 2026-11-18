@@ -6,6 +6,7 @@ mod audio;
 mod companion_api;
 mod control_api;
 mod discovery;
+mod display_selection_api;
 mod engine;
 mod errors;
 mod file_api;

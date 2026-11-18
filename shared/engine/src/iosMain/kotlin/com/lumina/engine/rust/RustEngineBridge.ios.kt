@@ -433,6 +433,10 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
         }
     }
 
+    actual fun selectDisplayConfirmed(index: Int, name: String): Long = IosFfiInterop.runResult("selectDisplayConfirmed") { errorPtr ->
+        bridge.selectDisplayConfirmedWithIndex(index.toUInt(), name, errorPtr)
+    }.unsignedLongLongValue.toLong()
+
     actual fun startAudio() {
         IosFfiInterop.runBool("startAudio") { errorPtr -> bridge.startAudioStreamAndReturnError(errorPtr) }
     }

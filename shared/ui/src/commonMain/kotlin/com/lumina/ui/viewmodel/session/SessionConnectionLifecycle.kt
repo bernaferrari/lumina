@@ -244,9 +244,6 @@ internal class SessionConnectionLifecycle(
                 delay(delayMs)
                 if (superseded()) return@launch
                 if (attempts.autoReconnectJob === currentCoroutineContext()[Job]) attempts.autoReconnectJob = null
-                // The engine teardown + reconnect below must run as an intent: Orbit
-                // serializes intents on its event loop, so this cannot interleave with
-                // connect/retryConnect/disconnect mutating the engine concurrently.
                 completeAutoReconnect(attempt, generation)
             }
     }
@@ -254,7 +251,6 @@ internal class SessionConnectionLifecycle(
     private fun exhaustedReconnectMessage(): UiText =
         uiText(Res.string.msg_couldn_t_reconnect_after_tries_tap_retry, SessionLifecyclePolicy.MAX_AUTO_RECONNECT_ATTEMPTS)
 
-    /** Runs inside an intent — single-writer alongside the other connection intents. */
     private suspend fun SessionSyntax.beginAutoReconnectAttempt(attempt: Int, delayMs: Long, generation: Long) {
         adaptiveQuality.stop()
         channels.retireStream()
@@ -299,24 +295,14 @@ internal class SessionConnectionLifecycle(
         }
         engineObserver().stopObserving()
         channels.publishRemoteCursor(null)
+        runtime.retireEngine(runtime.engineLease)
         retireMediaForEngineReplacement()
-        retireEngine()
+        if (runtime.closed || runtime.sessionBackgrounded || attempts.reconnectGeneration != generation) return@intent
         val owner = SessionConnectionAttempts.AutomaticReconnectOwner(generation, attempt)
         attempts.automaticConnectOwner = owner
         attempts.trackConnectJob(
             connectFlow().connectInternal(state.connection.hostId, profile, allowFromDisconnected = true, automaticOwner = owner),
         )
-    }
-
-    /** Native teardown off the intent loop; the engine is cleared first, so no later intent can act on the old one. */
-    private fun retireEngine() {
-        val previousEngine = runtime.engine
-        runtime.engine = null
-        if (previousEngine != null) {
-            runtime.retiringEngine = previousEngine to runtime.teardownScope.launch {
-                runCatching { runtime.disposeProtocolEngine(previousEngine) }
-            }
-        }
     }
 
     /** A replacement connection starts with fresh media; export only the retired immutable capture. */
@@ -340,7 +326,7 @@ internal class SessionConnectionLifecycle(
     }
 
     fun retryConnect(): Job {
-        attempts.retire()
+        val retryOwner = attempts.retire()
         attempts.reconnectGeneration++
         attempts.automaticConnectOwner = null
         attempts.deferredConnectionEvent = null
@@ -348,6 +334,7 @@ internal class SessionConnectionLifecycle(
         attempts.lastAutoReconnectConfig = null
         adaptiveQuality.retireDelivery()
         return host.intent {
+            if (!attempts.owns(retryOwner, null)) return@intent
             adaptiveQuality.stop()
             performanceComparison.stop()
             attempts.autoReconnectJob?.cancel()
@@ -357,12 +344,13 @@ internal class SessionConnectionLifecycle(
             val profile = runtime.lastProfile ?: return@intent
             engineObserver().stopObserving()
             channels.publishRemoteCursor(null)
-            retireMediaForEngineReplacement()
-            val previousEngine = runtime.engine
-            runtime.engine = null
+            runtime.retireEngine(runtime.engineLease)
             channels.retireStream()
             videoHealth.reset(armNow = false)
+            retireMediaForEngineReplacement()
+            if (!attempts.owns(retryOwner, null)) return@intent
             reduce {
+                if (!attempts.owns(retryOwner, null)) return@reduce state
                 state.copy(
                     connection = state.connection.copy(
                         connectionStatus = if (state.connection.connectionStatus ==
@@ -376,13 +364,7 @@ internal class SessionConnectionLifecycle(
                     ),
                 )
             }
-            if (previousEngine != null) {
-                // Native teardown off the intent loop; the engine field is nulled
-                // above, so no later intent can act on the old engine.
-                runtime.retiringEngine = previousEngine to runtime.teardownScope.launch {
-                    runCatching { runtime.disposeProtocolEngine(previousEngine) }
-                }
-            }
+            if (!attempts.owns(retryOwner, null)) return@intent
             attempts.trackConnectJob(
                 connectFlow().connectInternal(hostId, profile, companionMode = runtime.companionSession, allowFromDisconnected = true),
             )
@@ -391,25 +373,24 @@ internal class SessionConnectionLifecycle(
 
     fun disconnect(): Job {
         adaptiveQuality.retireDelivery()
-        // Cancel before enqueueing cleanup; Orbit serializes intents, so doing
-        // this only inside the cleanup intent would allow a slow negotiate to
-        // keep running and potentially open a late engine.
+        // Invalidate the pending connect before enqueueing cleanup.
         attempts.activeConnectJob?.cancel()
         attempts.activeConnectJob = null
-        // Invalidate any auto-reconnect chain whose completing intent already
-        // sits in the serialized queue: cancelling its job cannot recall it.
-        attempts.retire()
+        val disconnectOwner = attempts.retire()
+        val engineToTeardown = runtime.engineLease
         attempts.reconnectGeneration++
         attempts.automaticConnectOwner = null
         attempts.deferredConnectionEvent = null
         attempts.lastAutoReconnectMessage = null
         attempts.lastAutoReconnectConfig = null
         return host.intent {
+            runtime.retireEngine(engineToTeardown, stopAudio = true)
+            if (!attempts.owns(disconnectOwner, null)) return@intent
             adaptiveQuality.stop()
             performanceComparison.stop()
             // A second back press must not run a second cleanup pass or emit a
             // second Disconnected side effect.
-            if (state.connection.connectionStatus == ConnectionStatus.DISCONNECTED && runtime.engine == null) {
+            if (state.connection.connectionStatus == ConnectionStatus.DISCONNECTED && engineToTeardown == null) {
                 return@intent
             }
             val hostId = state.connection.hostId
@@ -423,10 +404,9 @@ internal class SessionConnectionLifecycle(
             engineObserver().stopObserving()
             channels.publishRemoteCursor(null)
             val stoppedRecording = runCatching { sessionMedia.retireLocalMedia() }.getOrNull()
-            val engineToTeardown = runtime.engine
-            runtime.engine = null
             adaptiveQuality.resetLevel()
             reduce {
+                if (!attempts.owns(disconnectOwner, null)) return@reduce state
                 state.copy(
                     connection = state.connection.copy(
                         connectionStatus = ConnectionStatus.DISCONNECTED,
@@ -448,8 +428,10 @@ internal class SessionConnectionLifecycle(
                     ),
                 )
             }
-            interactionLogger.clearSessionContext()
-            postSideEffect(SessionSideEffect.Disconnected)
+            if (attempts.owns(disconnectOwner, null)) {
+                interactionLogger.clearSessionContext()
+                postSideEffect(SessionSideEffect.Disconnected)
+            }
             if (stoppedRecording != null) {
                 // Export owns an immutable capture; it cannot stop replacement media.
                 runtime.teardownScope.launch {
@@ -463,14 +445,6 @@ internal class SessionConnectionLifecycle(
                     }
                 }
             }
-            if (engineToTeardown != null) {
-                // Same-object factories must await this job before connecting again.
-                // Native cleanup never waits behind a potentially slow recording export.
-                runtime.retiringEngine = engineToTeardown to runtime.teardownScope.launch {
-                    runCatching { engineToTeardown.stopAudio() }
-                    runCatching { runtime.disposeProtocolEngine(engineToTeardown) }
-                }
-            }
         }
     }
 
@@ -479,23 +453,13 @@ internal class SessionConnectionLifecycle(
      * navigation side effect; it closes native/session resources and then
      * cancels every collector owned by this factory-scoped model.
      *
-     * Runs on the composition (Main) thread while intents run on Orbit's event
-     * loop, so the engine snapshot is taken inside an intent first: intents are
-     * serialized, meaning once this cleanup intent has drained no in-flight or
-     * queued intent can assign the engine afterwards, and the closed flag makes later
-     * reconnect paths no-op. The snapshot intent is awaited asynchronously on
-     * the teardown lane — Main never blocks — and the lifecycle job is cancelled
-     * after the capture but before teardown, so the teardown below still runs
-     * to completion outside the cancelled tree. Emergency closure never
-     * blocks on the literal input dispatcher's exclusive transaction: close
-     * and the teardown lane do not acquire that boundary — cancelling
-     * the lifecycle job promptly cancels a dispatch parked mid-delivery, whose
-     * uncommitted batch leaves the ledger untouched while the backend's own
-     * teardown raises whatever it still holds.
+     * Seal the engine and foreground admission on the composition thread.
+     * Closing a window captures its exact engine even if the cleanup intent
+     * times out. Teardown runs outside the cancelled session scope.
      */
     fun close() {
-        if (runtime.closed) return
-        runtime.closed = true
+        if (!runtime.seal()) return
+        val lease = runtime.engineLease
         attempts.retire()
         adaptiveQuality.stop()
         channels.framePublication.retire()
@@ -504,7 +468,6 @@ internal class SessionConnectionLifecycle(
         sunshine().close()
         runtime.teardownScope.launch {
             performanceComparison.stop()
-            var snapshot: ProtocolEngine? = null
             var stoppedRecording: SessionMediaServices.CapturedRecording? = null
             val captured =
                 withTimeoutOrNull(2_000) {
@@ -515,17 +478,14 @@ internal class SessionConnectionLifecycle(
                         attempts.autoReconnectJob?.cancel()
                         attempts.autoReconnectJob = null
                         adaptiveQuality.cancelLevelJob()
-                        snapshot = runtime.engine
                         stoppedRecording = sessionMedia.retireLocalMedia()
-                        runtime.engine = null
                     }.join()
                     true
                 } == true
             if (!captured) interactionLogger.lifecycle("session.teardown_snapshot_timeout")
             runtime.lifecycleJob.cancel()
+            runtime.retireEngine(lease, stopAudio = true)?.join()
             stoppedRecording?.let { runCatching { sessionMedia.exportRecording(it) } }
-            runCatching { snapshot?.stopAudio() }
-            runCatching { runtime.disposeProtocolEngine(snapshot) }
             sessionMedia.close()
         }
     }
@@ -535,7 +495,8 @@ internal class SessionConnectionLifecycle(
         runtime.sessionBackgrounded = true
         visibilityGeneration++
         foregroundResuming = false
-        val owner = runtime.engine
+        val lease = runtime.engineLease
+        val owner = lease?.engine
         owner?.setAppForeground(false)
         attempts.reconnectGeneration++
         attempts.autoReconnectJob?.cancel()
@@ -546,12 +507,18 @@ internal class SessionConnectionLifecycle(
         backgroundCleanupJob = host.intent {
             // Recovery feedback can retire a retry generation while this cleanup
             // is queued. Held input still belongs to the captured engine.
-            if (runtime.closed || !runtime.sessionBackgrounded || runtime.engine !== owner) return@intent
-            releaseHeldInput()
-            sessionInput.flushModifiers(owner)
+            fun ownsBackground() = !runtime.closed && runtime.sessionBackgrounded &&
+                runtime.engineLease?.let { it === lease } != false
+            if (!ownsBackground()) return@intent
+            if (runtime.engineLease === lease) {
+                releaseHeldInput()
+                if (runtime.engineLease === lease) sessionInput.flushModifiers(owner)
+            }
+            if (!ownsBackground()) return@intent
             if (with(attempts) { publishTerminalOutcome() }) return@intent
             if (attempts.lastAutoReconnectMessage != null && state.connection.connectionStatus == ConnectionStatus.CONNECTING) {
                 reduce {
+                    if (!ownsBackground()) return@reduce state
                     state.copy(
                         connection = state.connection.copy(
                             connectionStatus = ConnectionStatus.RECONNECTING,

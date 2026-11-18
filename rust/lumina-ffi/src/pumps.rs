@@ -674,6 +674,9 @@ pub(crate) fn start_control_pump_for(
                             });
                         }
                     }
+                    lumina_core::control::MSG_DISPLAY_SELECTION => {
+                        crate::display_selection_api::complete(&transport, &message);
+                    }
                     MSG_DIR_LIST => {
                         let listing = message.parse_dir_list().unwrap_or_else(|_| lumina_core::file_browser::DirListPayload::unreadable_response());
                         let response = ENGINE.lock().with_session_mut(&pump_session, |state| {

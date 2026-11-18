@@ -20,6 +20,8 @@ mod video_receipts;
 pub mod vpn;
 #[cfg(feature = "webrtc")]
 pub mod webrtc;
+#[cfg(feature = "webrtc")]
+mod webrtc_clipboard;
 
 pub use handshake::{
     AuthenticatedSession, HostIdentity, HostPin, client_handshake, client_handshake_pinned,

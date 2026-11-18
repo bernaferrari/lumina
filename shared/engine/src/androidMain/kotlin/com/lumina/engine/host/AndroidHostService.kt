@@ -207,15 +207,22 @@ class AndroidHostService :
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         if (!requestedControl || hostServiceOwner !== this) return
-        val display = defaultDisplayExtent()
-        if (display == inputDisplay) return
+        if (defaultDisplayExtent() == inputDisplay) return
         AndroidRemoteInputInjector.updateCaptureGeometry(null)
         val handler = captureHandler ?: return
         val startId = desiredStartId
         handler.post {
             if (desiredStartId != startId || captureHandler !== handler || hostServiceOwner !== this) return@post
+            val display = defaultDisplayExtent()
+            if (display != null && display == inputDisplay) {
+                // A resize callback already validated this display. Recover from the
+                // main-thread invalidation with a fresh picture of that same display.
+                invalidateInputGeometry()
+                encoder?.requestKeyframe()
+                return@post
+            }
             inputDisplay = null
-            firstInputFrameAfterUs = null
+            invalidateInputGeometry()
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE && display != null) {
                 refreshCapturedGeometry(display.width, display.height, startId)
             }
@@ -515,7 +522,7 @@ class AndroidHostService :
                     // Apply an authenticated profile before admitting its next encoded picture.
                     applyCaptureProfile(hostManager.streamConfig(), startId)
                 } catch (failure: Exception) {
-                        endCaptureAfterFailure(startId, failure)
+                    endCaptureAfterFailure(startId, failure)
                     return@setOnImageAvailableListener
                 }
                 if (imageReader !== activeReader) return@setOnImageAvailableListener

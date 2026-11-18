@@ -85,7 +85,7 @@ internal class SessionProtocolOpener(
             }
 
             currentCoroutineContext().ensureActive()
-            if (!attempts.automaticConnectAllowed(automaticOwner)) return@intent
+            if (!attempts.owns(attemptOwner, automaticOwner)) return@intent
             val protocolEngine =
                 engineFactory.create(
                     transport = negotiated.agreed.transport,
@@ -93,13 +93,12 @@ internal class SessionProtocolOpener(
                 )
             // Some protocol factories reuse their engine. Its old disconnect
             // must finish before connect can publish a new live session.
-            runtime.retiringEngine?.takeIf { it.first === protocolEngine }?.second?.join()
-            currentCoroutineContext().ensureActive()
-            runtime.engine = protocolEngine
+            val lease = runtime.claimEngine(protocolEngine) { attempts.owns(attemptOwner, automaticOwner) }
+                ?: return@intent
             protocolEngine.setAppForeground(!runtime.sessionBackgrounded)
             currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
                 if (cause is CancellationException) {
-                    runtime.teardownScope.launch { runCatching { runtime.disposeProtocolEngine(protocolEngine) } }
+                    runtime.retireEngine(lease)
                 }
             }
             // Transmission-boundary consent (N06): the host itself omits
@@ -126,8 +125,8 @@ internal class SessionProtocolOpener(
                     ),
                 )
             }
-            if (!attempts.automaticConnectAllowed(automaticOwner)) {
-                runtime.teardownScope.launch { runCatching { runtime.disposeProtocolEngine(protocolEngine) } }
+            if (!attempts.owns(attemptOwner, automaticOwner) || !runtime.ownsEngine(lease)) {
+                runtime.retireEngine(lease)
                 return@intent
             }
             val connectResult =
@@ -137,7 +136,9 @@ internal class SessionProtocolOpener(
                     protocolEngine.connect(negotiated)
                 }
             currentCoroutineContext().ensureActive()
-            fun ownsConnectionAttempt() = attempts.owns(attemptOwner, automaticOwner) && runtime.engine === protocolEngine
+            var retired = false
+            fun ownsConnectionAttempt() = attempts.owns(attemptOwner, automaticOwner) &&
+                (runtime.ownsEngine(lease) || (retired && runtime.engineLease == null))
             if (!ownsConnectionAttempt()) return@intent
             val readyResult = if (connectResult.isSuccess) {
                 // Retained native closure feedback must be observed before optional
@@ -344,7 +345,8 @@ internal class SessionProtocolOpener(
                         if (relayProfile != null) {
                             // No parallel owner: retire the failed QUIC engine before
                             // asking the relay for a separately authenticated session.
-                            runtime.teardownScope.launch { runCatching { runtime.disposeProtocolEngine(protocolEngine) } }.join()
+                            retired = true
+                            runtime.retireEngine(lease)?.join()
                             currentCoroutineContext().ensureActive()
                             if (!ownsConnectionAttempt()) return@intent
                             runtime.lastProfile = relayProfile
@@ -389,18 +391,19 @@ internal class SessionProtocolOpener(
                     }
                     val message = classifyConnectionError(failure, negotiated.agreed.transport)
                     val retryReason = SessionLifecyclePolicy.reconnectReason(failure, message)
-                    if (retryReason == null) {
-                        if (!attempts.retainTerminalOutcome(attemptOwner, hostId, protocolEngine, message)) return@intent
-                        attempts.clearAutomaticChain()
-                    }
                     if (connectResult.isSuccess) {
                         // A failed restoration has already opened an authenticated
                         // connection. Retire that captured owner before publishing
                         // failure or retrying; a replaced attempt cannot stop its observer.
                         engineObserver().stopObserving()
-                        runtime.teardownScope.launch { runCatching { runtime.disposeProtocolEngine(protocolEngine) } }.join()
+                        retired = true
+                        runtime.retireEngine(lease)?.join()
                         currentCoroutineContext().ensureActive()
                         if (!ownsConnectionAttempt()) return@intent
+                    }
+                    if (retryReason == null) {
+                        if (!attempts.retainTerminalOutcome(attemptOwner, hostId, runtime.engine, message)) return@intent
+                        attempts.clearAutomaticChain()
                     }
                     interactionLogger.state(
                         "screen.session",

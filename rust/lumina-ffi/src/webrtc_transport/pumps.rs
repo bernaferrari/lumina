@@ -666,6 +666,9 @@ impl ControlReceiver<'_> {
                 }
             }
             MSG_DISPLAY_LIST => return self.record_display_list(&message),
+            lumina_core::control::MSG_DISPLAY_SELECTION => {
+                crate::display_selection_api::complete(self.transport, &message);
+            }
             MSG_COLLAB_CURSOR => {
                 if let (Some(callback), Ok(payload)) = (collab, message.parse_collab_cursor()) {
                     callback.on_cursor(

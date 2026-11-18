@@ -352,6 +352,49 @@ fn default_webrtc_pair_negotiates_bidirectional_control_and_fragmented_host_vide
 }
 
 #[test]
+fn native_webrtc_negotiates_and_transfers_large_clipboards_in_both_directions() {
+    use lumina_core::control::ClipboardPayload;
+    use lumina_transport::{handshake::WebRtcHandshakeIo, session_intent};
+
+    let _guard = crate::engine::lock_engine_tests();
+    let mut peers = ControlPeers::new();
+    let (session, host) = peers.webrtc_owner("clipboard-parts-contract");
+    let viewer = WEBRTC
+        .lock()
+        .state_for(&session)
+        .unwrap()
+        .connection
+        .clone()
+        .unwrap();
+    peers.runtime.block_on(async {
+        let mut viewer_io = WebRtcHandshakeIo {
+            connection: &viewer,
+        };
+        let mut host_io = WebRtcHandshakeIo { connection: &host };
+        let (_, video) = tokio::try_join!(
+            session_intent::client(&mut viewer_io, true),
+            session_intent::server(&mut host_io)
+        )
+        .unwrap();
+        assert!(video && viewer.clipboard_parts_enabled() && host.clipboard_parts_enabled());
+
+        let png = vec![0x32; 2 * 1024 * 1024];
+        let image =
+            ControlMessage::clipboard_payload(&ClipboardPayload::image("image/png", &png).unwrap())
+                .encode();
+        let text = ControlMessage::clipboard("a subsequent small copy").encode();
+        for (sender, receiver) in [(&viewer, &host), (&host, &viewer)] {
+            let (_, received) =
+                tokio::try_join!(sender.send_control(&image), receiver.recv_control()).unwrap();
+            assert_eq!(received, image);
+            let (_, received) =
+                tokio::try_join!(sender.send_control(&text), receiver.recv_control()).unwrap();
+            assert_eq!(received, text);
+        }
+    });
+}
+
+#[test]
 fn relay_viewer_refuses_a_credential_holder_that_is_not_the_pinned_host() {
     let _guard = crate::engine::lock_engine_tests();
     let room = "relay-impostor-call";
