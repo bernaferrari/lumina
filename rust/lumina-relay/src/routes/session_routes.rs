@@ -58,7 +58,12 @@ pub(in crate::routes) async fn get_session(
     }
     let token = bearer_token(&headers).unwrap_or_default();
     let authed_via_session = try_or_respond!(validate_session_token(&state, &id, token).await);
-    let Some(device_id) = state.ephemeral.read().sessions.get(&id).cloned() else {
+    let Some(device_id) = state
+        .ephemeral
+        .read()
+        .session(&id)
+        .map(|session| session.device_id.clone())
+    else {
         return StatusCode::NOT_FOUND.into_response();
     };
     let authed_via_device = !authed_via_session
@@ -80,13 +85,14 @@ pub(in crate::routes) async fn get_session(
         )
             .into_response();
     }
-    let transport = state
+    let Some(transport) = state
         .ephemeral
         .read()
-        .session_transports
-        .get(&id)
-        .cloned()
-        .unwrap_or_default();
+        .session(&id)
+        .map(|session| session.transport.clone())
+    else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
     // Deliberately omit the bearer token — possession was proven by the
     // Authorization header on this request.
     (
@@ -276,7 +282,11 @@ pub(in crate::routes) async fn transfer_session(
         }
     }
     // Resolve the host device the session is bound to (the controlled machine).
-    let host_device_id = state.ephemeral.read().sessions.get(&id).cloned();
+    let host_device_id = state
+        .ephemeral
+        .read()
+        .session(&id)
+        .map(|session| session.device_id.clone());
     let Some(host_device_id) = host_device_id else {
         return (
             StatusCode::NOT_FOUND,
@@ -320,12 +330,14 @@ pub(in crate::routes) async fn transfer_session(
     let agreed = state
         .ephemeral
         .read()
-        .session_transports
-        .get(&id)
-        .cloned()
+        .session(&id)
+        .map(|session| session.transport.clone())
         .unwrap_or_else(|| "WEBRTC".into());
     {
         let mut e = state.ephemeral.write();
+        if e.session(&id).is_none() {
+            return StatusCode::NOT_FOUND.into_response();
+        }
         if e.pending_transfers
             .values()
             .any(|t| t.session_id == id || t.new_session_id == id)
@@ -697,9 +709,8 @@ pub(in crate::routes) async fn close_session(
     let device_id = state
         .ephemeral
         .read()
-        .sessions
-        .get(&id)
-        .cloned()
+        .session(&id)
+        .map(|session| session.device_id.clone())
         .or_else(|| record.as_ref().map(|row| row.device_id.clone()));
     let Some(device_id) = device_id else {
         return (
@@ -745,14 +756,8 @@ pub(in crate::routes) async fn close_session(
         {
             let mut e = s.ephemeral.write();
             forget_session(&mut e, &closed);
-            e.eviction_revision = e.eviction_revision.wrapping_add(1);
         }
-        let still_active = s
-            .ephemeral
-            .read()
-            .sessions
-            .values()
-            .any(|dev| dev == &owner);
+        let still_active = crate::util::device_session_count(&s.ephemeral.read(), &owner) != 0;
         if !still_active {
             promote_queued_viewer(s, &owner)?;
         }

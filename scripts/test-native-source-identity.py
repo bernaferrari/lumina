@@ -22,6 +22,12 @@ with tempfile.TemporaryDirectory(prefix="lumina-native-identity-") as directory:
     (checkout / "rust/fixture/Cargo.toml").write_text('[package]\nname = "fixture"\n')
     source = checkout / "rust/fixture/src/lib.rs"
     source.write_text("pub const VALUE: usize = 1;\n")
+    ios_sources = checkout / "shared/engine/lumina-ffi-ios/Sources"
+    ios_sources.mkdir(parents=True)
+    generated = ios_sources / "lumina_ffi.swift"
+    generated.write_text("// generated binding\n")
+    bridge = ios_sources / "LuminaFfiBridge.swift"
+    bridge.write_text("// handwritten bridge\n")
     (checkout / ".gitignore").write_text("/rust/target/\n")
     git("add", ".")
     git("-c", "user.name=Fixture", "-c", "user.email=fixture@localhost",
@@ -36,6 +42,12 @@ with tempfile.TemporaryDirectory(prefix="lumina-native-identity-") as directory:
     target.mkdir()
     (target / "ignored.so").write_bytes(b"generated artifact")
     assert identity() == head
+    generated.write_text("// regenerated binding\n")
+    (ios_sources / "lumina_ffiFFI.h").write_text("// generated header\n")
+    assert identity() == head
+    bridge.write_text("// updated handwritten bridge\n")
+    assert identity().startswith(head + b"-dirty-")
+    git("restore", str(bridge.relative_to(checkout)))
 
     source.write_text("pub const VALUE: usize = 2;\n")
     changed = identity()

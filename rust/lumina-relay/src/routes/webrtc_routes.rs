@@ -52,9 +52,8 @@ pub(in crate::routes) async fn webrtc_signal_get(
     let room = state
         .ephemeral
         .read()
-        .webrtc_signals
-        .get(&query.session_id)
-        .cloned();
+        .session(&query.session_id)
+        .and_then(|session| session.room.clone());
     let Some(room) = room else {
         return (
             StatusCode::NOT_FOUND,
@@ -197,20 +196,21 @@ pub(in crate::routes) async fn webrtc_signal_post(
     // Persist the first authenticated signal before acknowledging it. No database
     // work happens while holding the shared signaling lock.
     if has_signal
-        && !state
+        && body.generation == 0
+        && state
             .ephemeral
             .read()
-            .signaled_sessions
-            .contains(&session_id)
+            .session(&session_id)
+            .is_some_and(|session| !session.signaled)
     {
         let durable_id = session_id.clone();
         super::db!(state, |s| s.store.mark_session_signaled(&durable_id));
     }
     let mut e = state.ephemeral.write();
-    if !e.sessions.contains_key(&session_id) {
+    let Some(session) = e.session_mut(&session_id) else {
         return StatusCode::UNAUTHORIZED.into_response();
-    }
-    let room = e.webrtc_signals.entry(session_id.clone()).or_default();
+    };
+    let room = session.room.get_or_insert_with(Default::default);
     if body.generation != room.generation {
         let may_advance = body.role == "offer"
             && has_signal
@@ -282,7 +282,7 @@ pub(in crate::routes) async fn webrtc_signal_post(
                 }
             }
             room.last_activity = now;
-            e.signaled_sessions.insert(session_id.clone());
+            session.signaled = true;
         }
         "ice" if body.candidate.is_some() => {
             room.last_activity = now;
@@ -302,7 +302,7 @@ pub(in crate::routes) async fn webrtc_signal_post(
                 "sdpMLineIndex": body.sdp_mline_index,
                 "ts": now,
             }));
-            e.signaled_sessions.insert(session_id.clone());
+            session.signaled = true;
         }
         _ => room.last_activity = now,
     }

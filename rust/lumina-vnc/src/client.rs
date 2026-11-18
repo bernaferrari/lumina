@@ -1,12 +1,9 @@
 use std::io::{self, Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use lumina_core::error::{LuminaError, Result};
 
-use crate::auth::encrypt_challenge;
-use crate::auth_ard::{SECURITY_ARD, authenticate_ard};
 use crate::encodings::{
     CLIENT_ENCODINGS, ENCODING_COPY_RECT, ENCODING_HEXTILE, ENCODING_RAW, ENCODING_RRE,
     ENCODING_TIGHT, ENCODING_ZRLE, Framebuffer, PSEUDO_CURSOR, PSEUDO_DESKTOP_SIZE,
@@ -16,23 +13,17 @@ use crate::encodings::{
 use crate::extended_clipboard::{
     self, ExtendedClipboardData, encode_image_provide, encode_text_provide,
 };
+use crate::handshake::{MAX_TEXT_BYTES, OpenedVnc, open_rfb};
 use crate::input::{InputEvent, VncInputQueue};
 use crate::protocol::{
-    PixelFormat, RFB_VERSION, SECURITY_NONE, SECURITY_VNC_AUTH, ServerInfo, VncAuthMode,
-    VncConnectOptions, VncEndpoint, decode_cut_text, encode_client_cut_text, parse_server_init,
-    parse_vnc_endpoint, write_u16_be, write_u32_be,
+    PixelFormat, ServerInfo, VncAuthMode, VncConnectOptions, decode_cut_text,
+    encode_client_cut_text, parse_vnc_endpoint, write_u16_be, write_u32_be,
 };
-use crate::tls_stream::TlsVncStream;
-use crate::vencrypt::{CertificateAuth, SECURITY_VENCRYPT, negotiate_vencrypt};
+use crate::transport::{MESSAGE_READ_TIMEOUT, ReadTimeout, VncTransport, open_transport};
 use crate::viewport::ViewportRefresh;
-
-#[cfg(feature = "ssh-tunnel")]
-use crate::tunnel::{SshTunnel, SshTunnelConfig};
 
 pub const DEFAULT_PORT: u16 = 5900;
 
-/// Time allowed to finish an already-started server message.
-const MESSAGE_READ_TIMEOUT: Duration = Duration::from_secs(30);
 /// An incremental update request the server hasn't answered is sent again after this long;
 /// until then a new request would only repeat it.
 const UPDATE_REQUEST_REFRESH: Duration = Duration::from_secs(1);
@@ -49,9 +40,6 @@ pub struct VncDisplay {
     pub flags: u32,
 }
 
-/// Upper bound for server-provided text (desktop name, clipboard, reason
-/// strings) checked before any allocation.
-const MAX_TEXT_BYTES: usize = 64 * 1024 * 1024;
 /// Upper bound for a single ZRLE compressed payload.
 const MAX_ZRLE_BYTES: usize = 512 * 1024 * 1024;
 /// Upper bound for cursor pixel data (pixels plus bitmask).
@@ -70,7 +58,6 @@ pub struct CursorState {
 
 pub struct VncClient {
     stream: VncTransport,
-    tls_host: String,
     server: ServerInfo,
     framebuffer: Framebuffer,
     displays: Vec<VncDisplay>,
@@ -97,18 +84,6 @@ pub struct VncClient {
     /// SHA-256 fingerprint of the TLS peer certificate, set by VeNCrypt TLS
     /// upgrades so callers can persist it (trust-on-first-use).
     peer_fingerprint: Option<String>,
-}
-
-// Intentionally kept flat: boxing the TLS stream would add a heap indirection on every transport read/write.
-#[allow(clippy::large_enum_variant)]
-enum VncTransport {
-    Tcp(TcpStream),
-    Tls(TlsVncStream),
-    #[cfg(feature = "ssh-tunnel")]
-    Ssh(SshTunnel),
-    /// In-memory server bytes for rust/fuzz; never constructed by products.
-    #[cfg(feature = "fuzzing")]
-    Memory(Box<dyn MemoryStream>),
 }
 
 #[derive(Clone, Copy)]
@@ -190,90 +165,6 @@ impl Read for VncMessageReader<'_> {
     }
 }
 
-/// A second handle on the socket under the transport (also under TLS), for changing how long
-/// a read may block.
-enum ReadTimeout {
-    Tcp(TcpStream),
-    #[cfg(feature = "ssh-tunnel")]
-    Ssh(ssh2::Session),
-    /// Reads block for as long as the stream does.
-    Unavailable,
-}
-
-impl ReadTimeout {
-    fn for_transport(transport: &VncTransport) -> Result<Self> {
-        Ok(match transport {
-            VncTransport::Tcp(stream) => Self::Tcp(
-                stream
-                    .try_clone()
-                    .map_err(|error| LuminaError::Transport(error.to_string()))?,
-            ),
-            VncTransport::Tls(_) => Self::Unavailable,
-            #[cfg(feature = "ssh-tunnel")]
-            VncTransport::Ssh(tunnel) => Self::Ssh(tunnel.session()),
-            #[cfg(feature = "fuzzing")]
-            VncTransport::Memory(_) => Self::Unavailable,
-        })
-    }
-
-    /// `None` restores the timeout used inside a message.
-    fn set(&self, wait: Option<Duration>) -> std::io::Result<()> {
-        match self {
-            Self::Tcp(stream) => {
-                stream.set_read_timeout(Some(wait.unwrap_or(MESSAGE_READ_TIMEOUT)))
-            }
-            #[cfg(feature = "ssh-tunnel")]
-            Self::Ssh(session) => {
-                session.set_timeout(wait.unwrap_or(MESSAGE_READ_TIMEOUT).as_millis().max(1) as u32);
-                Ok(())
-            }
-            Self::Unavailable => Ok(()),
-        }
-    }
-}
-
-#[cfg(feature = "fuzzing")]
-trait MemoryStream: Read + Write + Send {}
-#[cfg(feature = "fuzzing")]
-impl<T: Read + Write + Send> MemoryStream for T {}
-
-impl Read for VncTransport {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        match self {
-            Self::Tcp(stream) => stream.read(buf),
-            Self::Tls(stream) => stream.read(buf),
-            #[cfg(feature = "ssh-tunnel")]
-            Self::Ssh(tunnel) => tunnel.read(buf),
-            #[cfg(feature = "fuzzing")]
-            Self::Memory(stream) => stream.read(buf),
-        }
-    }
-}
-
-impl Write for VncTransport {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        match self {
-            Self::Tcp(stream) => stream.write(buf),
-            Self::Tls(stream) => stream.write(buf),
-            #[cfg(feature = "ssh-tunnel")]
-            Self::Ssh(tunnel) => tunnel.write(buf),
-            #[cfg(feature = "fuzzing")]
-            Self::Memory(stream) => stream.write(buf),
-        }
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        match self {
-            Self::Tcp(stream) => stream.flush(),
-            Self::Tls(stream) => stream.flush(),
-            #[cfg(feature = "ssh-tunnel")]
-            Self::Ssh(tunnel) => tunnel.flush(),
-            #[cfg(feature = "fuzzing")]
-            Self::Memory(stream) => stream.flush(),
-        }
-    }
-}
-
 impl VncClient {
     pub fn connect(raw_endpoint: &str, password: Option<&str>) -> Result<Self> {
         let endpoint = parse_vnc_endpoint(raw_endpoint, DEFAULT_PORT)
@@ -306,26 +197,34 @@ impl VncClient {
     }
 
     fn connect_transport(stream: VncTransport, options: &VncConnectOptions) -> Result<Self> {
-        let endpoint = &options.endpoint;
         // Taken before a TLS upgrade wraps the socket out of reach.
         let read_timeout = ReadTimeout::for_transport(&stream)?;
+        let OpenedVnc {
+            stream,
+            server,
+            peer_fingerprint,
+        } = open_rfb(stream, options)?;
+        let framebuffer =
+            Framebuffer::new(server.width, server.height, server.pixel_format.clone())?;
+        let (viewport_w, viewport_h) = (server.width, server.height);
+        tracing::debug!(
+            "VNC server {}x{} '{}' format {:?}",
+            server.width,
+            server.height,
+            server.name,
+            server.pixel_format
+        );
         let mut client = Self {
             stream,
-            tls_host: endpoint.host.clone(),
-            server: ServerInfo {
-                width: 0,
-                height: 0,
-                pixel_format: PixelFormat::RGBA_32,
-                name: String::new(),
-            },
-            framebuffer: Framebuffer::new(0, 0, PixelFormat::RGBA_32)?,
+            server,
+            framebuffer,
             displays: Vec::new(),
             selected_display: None,
             needs_full_update: false,
             viewport_x: 0,
             viewport_y: 0,
-            viewport_w: 0,
-            viewport_h: 0,
+            viewport_w,
+            viewport_h,
             viewport_revision: 0,
             viewport_refresh: None,
             cursor: None,
@@ -336,16 +235,12 @@ impl VncClient {
             logged_rects: 0,
             read_timeout,
             update_requested_at: None,
-            peer_fingerprint: None,
+            peer_fingerprint,
         };
-        let password = options.password.as_deref().or(endpoint.password.as_deref());
-        client.handshake(
-            password,
-            options.username.as_deref(),
-            options.auth_mode,
-            options.use_tls,
-            options.pinned_fingerprint.as_deref(),
-        )?;
+        client.displays = vec![client.whole_desktop(viewport_w, viewport_h)];
+        client.set_pixel_format(PixelFormat::RGBA_32)?;
+        client.set_encodings(CLIENT_ENCODINGS)?;
+        // Extended Clipboard starts when the server announces its capabilities.
         Ok(client)
     }
 
@@ -649,223 +544,6 @@ impl VncClient {
             }
         }
         rgba
-    }
-
-    fn handshake(
-        &mut self,
-        password: Option<&str>,
-        username: Option<&str>,
-        auth_mode: VncAuthMode,
-        use_tls: bool,
-        pinned_fingerprint: Option<&str>,
-    ) -> Result<()> {
-        self.exchange_protocol_version()?;
-        self.negotiate_security(password, username, auth_mode, use_tls, pinned_fingerprint)?;
-        self.stream
-            .write_all(&[1])
-            .map_err(|error| LuminaError::Transport(error.to_string()))?;
-        let mut init = [0u8; 24];
-        self.read_fully(&mut init)?;
-        let name_length = crate::protocol::read_u32_be(&init, 20) as usize;
-        if name_length > MAX_TEXT_BYTES {
-            return Err(LuminaError::Other(format!(
-                "server name length {name_length} exceeds limit"
-            )));
-        }
-        let mut name_bytes = vec![0u8; name_length];
-        self.read_fully(&mut name_bytes)?;
-        let mut payload = init.to_vec();
-        payload.extend_from_slice(&name_bytes);
-        self.server = parse_server_init(&payload)?;
-        tracing::debug!(
-            "VNC server {}x{} '{}' format {:?}",
-            self.server.width,
-            self.server.height,
-            self.server.name,
-            self.server.pixel_format
-        );
-        self.framebuffer = Framebuffer::new(
-            self.server.width,
-            self.server.height,
-            self.server.pixel_format.clone(),
-        )?;
-        self.viewport_w = self.server.width;
-        self.viewport_h = self.server.height;
-        self.displays = vec![self.whole_desktop(self.server.width, self.server.height)];
-        self.set_pixel_format(PixelFormat::RGBA_32)?;
-        self.set_encodings(CLIENT_ENCODINGS)?;
-        // Extended Clipboard starts when the server announces it (its capabilities arrive as a
-        // ServerCutText; see read_server_cut_text). Sending ours unasked is a message servers
-        // without it, Apple's Screen Sharing among them, don't understand, and they hang up.
-        Ok(())
-    }
-
-    fn exchange_protocol_version(&mut self) -> Result<()> {
-        let mut server_version = [0u8; 12];
-        self.read_fully(&mut server_version)?;
-        let version = String::from_utf8_lossy(&server_version);
-        if !version.starts_with("RFB ") {
-            return Err(LuminaError::Other(format!(
-                "invalid RFB version: {version}"
-            )));
-        }
-        self.stream
-            .write_all(RFB_VERSION.as_bytes())
-            .map_err(|error| LuminaError::Transport(error.to_string()))
-    }
-
-    fn negotiate_security(
-        &mut self,
-        password: Option<&str>,
-        username: Option<&str>,
-        auth_mode: VncAuthMode,
-        use_tls: bool,
-        pinned_fingerprint: Option<&str>,
-    ) -> Result<()> {
-        let mut count_buf = [0u8; 1];
-        self.read_fully(&mut count_buf)?;
-        let count = count_buf[0] as usize;
-        if count == 0 {
-            return Err(LuminaError::Other(
-                "server rejected all security types".into(),
-            ));
-        }
-        let mut types = vec![0u8; count];
-        self.read_fully(&mut types)?;
-        let selected = pick_security_type(
-            &types,
-            auth_mode,
-            username,
-            password,
-            use_tls || pinned_fingerprint.is_some(),
-        )?;
-        self.stream
-            .write_all(&[selected])
-            .map_err(|error| LuminaError::Transport(error.to_string()))?;
-        match selected {
-            SECURITY_VENCRYPT => {
-                let methods = match (auth_mode, username.is_some(), password.is_some()) {
-                    (VncAuthMode::None, _, _) => &[CertificateAuth::None][..],
-                    (VncAuthMode::VncPassword, _, _) => &[CertificateAuth::VncPassword],
-                    (VncAuthMode::Auto, true, true) => &[
-                        CertificateAuth::UsernamePassword,
-                        CertificateAuth::VncPassword,
-                        CertificateAuth::None,
-                    ],
-                    (VncAuthMode::Auto, _, true) => {
-                        &[CertificateAuth::VncPassword, CertificateAuth::None]
-                    }
-                    (VncAuthMode::Auto, _, _) => &[CertificateAuth::None],
-                    (VncAuthMode::MacosLogin, _, _) => &[],
-                };
-                let method = negotiate_vencrypt(&mut self.stream, methods)?;
-                self.upgrade_stream_to_tls(pinned_fingerprint)?;
-                match method {
-                    CertificateAuth::None => self.verify_security_result(),
-                    CertificateAuth::VncPassword => self.authenticate_vnc_password(password),
-                    CertificateAuth::UsernamePassword => {
-                        let username = username.unwrap_or_default().as_bytes();
-                        let password = password.unwrap_or_default().as_bytes();
-                        let user_len = u32::try_from(username.len())
-                            .map_err(|_| LuminaError::Config("VNC username is too long".into()))?;
-                        let pass_len = u32::try_from(password.len())
-                            .map_err(|_| LuminaError::Config("VNC password is too long".into()))?;
-                        self.stream.write_all(&user_len.to_be_bytes())?;
-                        self.stream.write_all(&pass_len.to_be_bytes())?;
-                        self.stream.write_all(username)?;
-                        self.stream.write_all(password)?;
-                        self.stream.flush()?;
-                        self.verify_security_result()
-                    }
-                }
-            }
-            SECURITY_NONE => self.verify_security_result(),
-            SECURITY_VNC_AUTH => self.authenticate_vnc_password(password),
-            SECURITY_ARD => {
-                authenticate_ard(
-                    &mut self.stream,
-                    username.unwrap_or(""),
-                    password.unwrap_or(""),
-                )?;
-                self.verify_security_result()
-            }
-            other => Err(LuminaError::Other(format!(
-                "unsupported security type {other}"
-            ))),
-        }
-    }
-
-    fn authenticate_vnc_password(&mut self, password: Option<&str>) -> Result<()> {
-        let mut challenge = [0u8; 16];
-        self.read_fully(&mut challenge)?;
-        let response = encrypt_challenge(password.unwrap_or_default(), &challenge)?;
-        self.stream.write_all(&response)?;
-        self.stream.flush()?;
-        self.verify_security_result()
-    }
-
-    fn upgrade_stream_to_tls(&mut self, pinned_fingerprint: Option<&str>) -> Result<()> {
-        let host = self.tls_host.clone();
-        let transport = std::mem::replace(
-            &mut self.stream,
-            VncTransport::Tcp(placeholder_tcp_stream()?),
-        );
-        self.stream =
-            match transport {
-                VncTransport::Tcp(stream) => VncTransport::Tls(
-                    TlsVncStream::connect_with_fingerprint(&host, stream, pinned_fingerprint)?,
-                ),
-                #[cfg(feature = "ssh-tunnel")]
-                VncTransport::Ssh(tunnel) => VncTransport::Tls(
-                    TlsVncStream::connect_with_fingerprint(&host, tunnel, pinned_fingerprint)?,
-                ),
-                VncTransport::Tls(tls) => {
-                    self.stream = VncTransport::Tls(tls);
-                    return Ok(());
-                }
-                #[cfg(feature = "fuzzing")]
-                VncTransport::Memory(_) => {
-                    return Err(LuminaError::Transport(
-                        "TLS is not available on an in-memory stream".into(),
-                    ));
-                }
-            };
-        if let VncTransport::Tls(tls) = &self.stream {
-            self.peer_fingerprint = tls.peer_fingerprint();
-        }
-        Ok(())
-    }
-
-    fn verify_security_result(&mut self) -> Result<()> {
-        let mut result = [0u8; 4];
-        self.read_fully(&mut result)?;
-        let status = crate::protocol::read_u32_be(&result, 0);
-        if status != 0 {
-            let reason = self.read_security_reason()?;
-            // The server checked the credentials and said no: a sign-in failure, so the
-            // viewer asks again rather than retrying the same credentials.
-            return Err(LuminaError::Auth(format!(
-                "VNC authentication failed: {reason}"
-            )));
-        }
-        Ok(())
-    }
-
-    fn read_security_reason(&mut self) -> Result<String> {
-        let mut len_buf = [0u8; 4];
-        self.read_fully(&mut len_buf)?;
-        let length = crate::protocol::read_u32_be(&len_buf, 0) as usize;
-        if length == 0 {
-            return Ok("unknown".to_string());
-        }
-        if length > MAX_TEXT_BYTES {
-            return Err(LuminaError::Other(format!(
-                "security reason length {length} exceeds limit"
-            )));
-        }
-        let mut bytes = vec![0u8; length];
-        self.read_fully(&mut bytes)?;
-        Ok(String::from_utf8_lossy(&bytes).to_string())
     }
 
     fn set_pixel_format(&mut self, format: PixelFormat) -> Result<()> {
@@ -1321,140 +999,6 @@ fn is_read_retry(error: &std::io::Error) -> bool {
     )
 }
 
-fn pick_security_type(
-    types: &[u8],
-    auth_mode: VncAuthMode,
-    username: Option<&str>,
-    password: Option<&str>,
-    use_tls: bool,
-) -> Result<u8> {
-    let has_vencrypt = types.contains(&SECURITY_VENCRYPT);
-    let has_ard = types.contains(&SECURITY_ARD);
-    let has_vnc = types.contains(&SECURITY_VNC_AUTH);
-    let has_none = types.contains(&SECURITY_NONE);
-    if use_tls {
-        return if has_vencrypt {
-            Ok(SECURITY_VENCRYPT)
-        } else {
-            Err(LuminaError::Config(
-                "This VNC server does not offer the required TLS security type".into(),
-            ))
-        };
-    }
-    match auth_mode {
-        VncAuthMode::None if has_none => Ok(SECURITY_NONE),
-        VncAuthMode::VncPassword if has_vnc => Ok(SECURITY_VNC_AUTH),
-        VncAuthMode::MacosLogin if has_ard => {
-            if username.is_none() || password.is_none() {
-                return Err(LuminaError::Other(
-                    "macOS login requires username and password".into(),
-                ));
-            }
-            Ok(SECURITY_ARD)
-        }
-        VncAuthMode::Auto => {
-            if has_ard && username.is_some() && password.is_some() {
-                Ok(SECURITY_ARD)
-            } else if has_vnc && password.is_some() {
-                Ok(SECURITY_VNC_AUTH)
-            } else if has_none {
-                Ok(SECURITY_NONE)
-            } else if has_vnc {
-                Ok(SECURITY_VNC_AUTH)
-            } else if has_ard {
-                Ok(SECURITY_ARD)
-            } else {
-                Err(LuminaError::Other(format!(
-                    "unsupported security types: {types:?}"
-                )))
-            }
-        }
-        _ => Err(LuminaError::Other(format!(
-            "unsupported security types: {types:?}"
-        ))),
-    }
-}
-
-fn open_transport(
-    endpoint: &VncEndpoint,
-    ssh_tunnel: Option<&crate::protocol::SshTunnelOptions>,
-) -> Result<VncTransport> {
-    if let Some(ssh) = ssh_tunnel {
-        #[cfg(feature = "ssh-tunnel")]
-        {
-            let config = SshTunnelConfig {
-                host: ssh.host.clone(),
-                port: ssh.port,
-                username: ssh.username.clone(),
-                password: ssh.password.clone(),
-                private_key_path: ssh.private_key_path.clone(),
-                host_key_fingerprint: ssh.host_key_fingerprint.clone(),
-                remote_host: ssh
-                    .remote_host
-                    .clone()
-                    .unwrap_or_else(|| endpoint.host.clone()),
-                remote_port: ssh.remote_port.unwrap_or(endpoint.port),
-            };
-            let tunnel = SshTunnel::connect(&config)?;
-            return Ok(VncTransport::Ssh(tunnel));
-        }
-        #[cfg(not(feature = "ssh-tunnel"))]
-        {
-            let _ = ssh;
-            return Err(LuminaError::Other("SSH tunnel support not compiled".into()));
-        }
-    }
-
-    let host = endpoint.host.trim_start_matches('[').trim_end_matches(']');
-    let addresses: Vec<_> = (host, endpoint.port).to_socket_addrs()?.take(8).collect();
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let mut last_error = LuminaError::Transport("VNC host did not resolve to an address".into());
-    let mut connected = None;
-    for (index, address) in addresses.iter().enumerate() {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            break;
-        }
-        let attempt_budget = remaining / (addresses.len() - index) as u32;
-        match TcpStream::connect_timeout(address, attempt_budget) {
-            Ok(stream) => {
-                connected = Some(stream);
-                break;
-            }
-            Err(error) => last_error = LuminaError::Transport(error.to_string()),
-        }
-    }
-    let stream = connected.ok_or(last_error)?;
-    stream
-        .set_read_timeout(Some(Duration::from_secs(30)))
-        .map_err(|error| LuminaError::Transport(error.to_string()))?;
-    stream
-        .set_write_timeout(Some(Duration::from_secs(10)))
-        .map_err(|error| LuminaError::Transport(error.to_string()))?;
-    stream
-        .set_nodelay(true)
-        .map_err(|error| LuminaError::Transport(error.to_string()))?;
-    Ok(VncTransport::Tcp(stream))
-}
-
-fn placeholder_tcp_stream() -> Result<TcpStream> {
-    TcpStream::connect_timeout(
-        &"127.0.0.1:9"
-            .parse()
-            .map_err(|error: std::net::AddrParseError| LuminaError::Transport(error.to_string()))?,
-        Duration::from_millis(1),
-    )
-    .or_else(|_| {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0")
-            .map_err(|error| LuminaError::Transport(error.to_string()))?;
-        let addr = listener
-            .local_addr()
-            .map_err(|error| LuminaError::Transport(error.to_string()))?;
-        TcpStream::connect_timeout(&addr, Duration::from_millis(100))
-            .map_err(|error| LuminaError::Transport(error.to_string()))
-    })
-}
-
 fn write_pixel_format(out: &mut [u8], format: &PixelFormat) {
     out[0] = format.bits_per_pixel;
     out[1] = format.depth;
@@ -1471,7 +1015,11 @@ fn write_pixel_format(out: &mut [u8], format: &PixelFormat) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::handshake::pick_security_type;
+    use crate::protocol::{SECURITY_NONE, SECURITY_VNC_AUTH};
+    use crate::vencrypt::SECURITY_VENCRYPT;
     use std::net::TcpListener;
+    use std::net::TcpStream;
 
     /// Builds a client around a loopback socket pair so rect decoding can be
     /// exercised against crafted server bytes without a real server.
@@ -1483,7 +1031,6 @@ mod tests {
         let read_timeout = ReadTimeout::Tcp(client_end.try_clone().unwrap());
         let client = VncClient {
             stream: VncTransport::Tcp(client_end),
-            tls_host: "test".to_string(),
             server: ServerInfo {
                 width,
                 height,
@@ -1903,113 +1450,5 @@ mod tests {
             received.extend_from_slice(&buffer[..read]);
         }
         assert_eq!(received.len(), 20, "Two requests of 10 bytes, not three");
-    }
-
-    #[test]
-    fn vencrypt_uses_the_selected_auth_after_verifying_the_tls_certificate() {
-        use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
-        let _ = rustls::crypto::ring::default_provider().install_default();
-        let identity = rcgen::generate_simple_self_signed(vec!["test".into()]).unwrap();
-        let pin = crate::tls_stream::cert_fingerprint_hex(identity.cert.der().as_ref());
-        let config = rustls::ServerConfig::builder()
-            .with_no_client_auth()
-            .with_single_cert(
-                vec![identity.cert.der().clone()],
-                PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(
-                    identity.signing_key.serialize_der(),
-                )),
-            )
-            .unwrap();
-        let (mut client, mut server_end) = loopback_client(4, 4);
-        client
-            .read_timeout
-            .set(Some(Duration::from_secs(2)))
-            .unwrap();
-        server_end
-            .set_read_timeout(Some(Duration::from_secs(2)))
-            .unwrap();
-        let challenge = [5; 16];
-        let server = std::thread::spawn(move || {
-            send(&mut server_end, &[1, SECURITY_VENCRYPT, 0, 2]);
-            let mut choice = [0u8; 3];
-            server_end.read_exact(&mut choice).unwrap();
-            assert_eq!(choice, [SECURITY_VENCRYPT, 0, 2]);
-            send(&mut server_end, &[0, 1]);
-            send(
-                &mut server_end,
-                &(CertificateAuth::VncPassword as u32).to_be_bytes(),
-            );
-            let mut subtype = [0; 4];
-            server_end.read_exact(&mut subtype).unwrap();
-            assert_eq!(
-                u32::from_be_bytes(subtype),
-                CertificateAuth::VncPassword as u32
-            );
-            send(&mut server_end, &[1]);
-            let mut tls = rustls::StreamOwned::new(
-                rustls::ServerConnection::new(std::sync::Arc::new(config)).unwrap(),
-                server_end,
-            );
-            tls.write_all(&challenge).unwrap();
-            tls.flush().unwrap();
-            let mut response = [0; 16];
-            tls.read_exact(&mut response).unwrap();
-            assert_eq!(response, encrypt_challenge("fixture", &challenge).unwrap());
-            tls.write_all(&[0; 4]).unwrap();
-            tls.flush().unwrap();
-        });
-        client
-            .negotiate_security(
-                Some("fixture"),
-                None,
-                VncAuthMode::VncPassword,
-                true,
-                Some(&pin),
-            )
-            .unwrap();
-        server.join().unwrap();
-    }
-
-    /// Runs security negotiation for macOS login against a loopback server
-    /// thread that implements the ARD server side and then sends `result`.
-    fn ard_negotiation(result: Vec<u8>) -> (Result<()>, (String, String)) {
-        let (mut client, mut server_end) = loopback_client(4, 4);
-        let server = std::thread::spawn(move || {
-            let ard = crate::auth_ard::tests::TestServer::oakley();
-            send(&mut server_end, &[1, SECURITY_ARD]);
-            let mut selected = [0u8; 1];
-            server_end.read_exact(&mut selected).unwrap();
-            assert_eq!(selected[0], SECURITY_ARD);
-            send(&mut server_end, &ard.challenge());
-            let mut response = vec![0u8; ard.response_len()];
-            server_end.read_exact(&mut response).unwrap();
-            send(&mut server_end, &result);
-            ard.credentials(&response)
-        });
-        let outcome = client.negotiate_security(
-            Some("hunter2"),
-            Some("alice"),
-            VncAuthMode::MacosLogin,
-            false,
-            None,
-        );
-        (outcome, server.join().unwrap())
-    }
-
-    #[test]
-    fn ard_login_sends_credentials_and_reads_security_result() {
-        let (outcome, credentials) = ard_negotiation(vec![0, 0, 0, 0]);
-        outcome.unwrap();
-        assert_eq!(credentials, ("alice".to_string(), "hunter2".to_string()));
-    }
-
-    #[test]
-    fn ard_login_failure_reports_server_reason() {
-        let mut result = vec![0, 0, 0, 1, 0, 0, 0, 13];
-        result.extend_from_slice(b"wrong account");
-        let (outcome, credentials) = ard_negotiation(result);
-        let error = outcome.unwrap_err();
-        assert!(error.to_string().contains("wrong account"), "{error}");
-        assert_eq!(credentials, ("alice".to_string(), "hunter2".to_string()));
     }
 }

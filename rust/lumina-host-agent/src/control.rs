@@ -1,5 +1,8 @@
 #[path = "companion_outbound.rs"]
 mod companion_outbound;
+#[path = "control_displays.rs"]
+mod control_displays;
+use control_displays::{DisplayControl, available_displays};
 
 #[cfg(test)]
 use std::sync::atomic::AtomicBool;
@@ -10,7 +13,9 @@ use std::time::Duration;
 
 use crate::audio_playback;
 use crate::audit;
-use crate::clipboard_sync::{ClipboardWorker, HostClipboardChange, HostClipboardRelay};
+use crate::clipboard_sync::{
+    ClipboardWorker, HostClipboardChange, HostClipboardRelay, apply_viewer_clipboard,
+};
 use crate::input_injection;
 
 use lumina_core::companion::CompanionActionKind;
@@ -19,7 +24,7 @@ use lumina_core::control::{
     MSG_COLLAB_PARTICIPANT, MSG_DIR_LIST, MSG_DISPLAY_LIST, MSG_FILE_ACK, MSG_INPUT, MSG_LIST_DIR,
     MSG_LIST_DISPLAYS, MSG_POWER_ACTION, MSG_REQUEST_KEYFRAME, MSG_SELECT_DISPLAY,
     MSG_SELECT_DISPLAY_PROVEN, MSG_SESSION_TRANSFER, MSG_SET_SCROLL_DIR, MSG_STREAM_CONFIG,
-    MSG_VIEWER_VIDEO, MSG_VPN_START, MSG_VPN_STOP, MSG_WHITEBOARD, SelectDisplayPayload,
+    MSG_VIEWER_VIDEO, MSG_VPN_START, MSG_VPN_STOP, MSG_WHITEBOARD,
 };
 use lumina_core::file_browser::list_directory;
 
@@ -48,64 +53,7 @@ use crate::power_action::{self, DisconnectPowerAction, RemotePowerAction};
 use crate::session_media::companion_lease;
 use crate::stream_runtime::StreamRuntimeConfig;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct HostPermissions {
-    pub view: bool,
-    pub input: bool,
-    pub clipboard: bool,
-    pub files: bool,
-    pub app_launch: bool,
-    pub theme: bool,
-    pub system: bool,
-    pub admin: bool,
-}
-
-/// Map a paired device's scopes to the permission set it requests.
-///
-/// Private to this module on purpose: it is only ever called through
-/// [`effective_permissions`], so no caller can turn device scopes into
-/// session permissions without intersecting them with host policy.
-fn permissions_for_scopes(scopes: &[String]) -> HostPermissions {
-    HostPermissions {
-        view: scopes.iter().any(|scope| scope == "view"),
-        input: scopes.iter().any(|scope| scope == "input"),
-        clipboard: scopes.iter().any(|scope| scope == "clipboard"),
-        files: scopes
-            .iter()
-            .any(|scope| matches!(scope.as_str(), "file_transfer" | "files" | "file_access")),
-        app_launch: scopes.iter().any(|scope| scope == "app_launch"),
-        theme: scopes.iter().any(|scope| scope == "theme"),
-        system: scopes.iter().any(|scope| scope == "system"),
-        admin: scopes.iter().any(|scope| scope == "admin"),
-    }
-}
-
-/// The only constructor of per-session permissions: the bitwise AND of what
-/// the host was started with (CLI flags), what the paired device's scopes
-/// grant, and what the host can currently provide.
-///
-/// A matched device's scopes can never widen a host restriction, and a host
-/// restriction can never silently grant a scope the device was not paired
-/// with. Callers that authenticate without device scopes (anonymous mode,
-/// relay/MOQ sessions) use the host permission set directly, which already
-/// reflects host policy.
-pub(crate) fn effective_permissions(
-    host: &HostPermissions,
-    device_scopes: &[String],
-    available: &HostPermissions,
-) -> HostPermissions {
-    let device = permissions_for_scopes(device_scopes);
-    HostPermissions {
-        view: host.view && device.view && available.view,
-        input: host.input && device.input && available.input,
-        clipboard: host.clipboard && device.clipboard && available.clipboard,
-        files: host.files && device.files && available.files,
-        app_launch: host.app_launch && device.app_launch && available.app_launch,
-        theme: host.theme && device.theme && available.theme,
-        system: host.system && device.system && available.system,
-        admin: host.admin && device.admin && available.admin,
-    }
-}
+pub(crate) use lumina_core::host_authorization::{HostPermissions, effective_permissions};
 
 use crate::control_transport::{ControlTransport, SendNow};
 use crate::session_limits::SessionLimits;
@@ -266,7 +214,9 @@ async fn run_control_loop_with_file_session<T: ControlTransport>(
             &desktop_idle_signal,
             audio_rx,
         );
-        session_loop.legacy_display_catalog = announced_displays;
+        session_loop
+            .displays
+            .remember_initial_catalog(announced_displays);
         let context = DispatchContext {
             display_index: &display_index,
             stream_config: &stream_config,
@@ -323,8 +273,7 @@ impl Drop for CompanionActionLane {
 /// replies, the input owner, the VPN tunnel, background listings, the
 /// clipboard worker) happens in the same sequence as when they were locals.
 struct SessionLoop {
-    legacy_display_catalog: Vec<lumina_core::control::DisplayInfo>,
-    display_presentation: Option<PendingDisplayPresentation>,
+    displays: DisplayControl,
     cursor_logged: bool,
     cursor_initial: bool,
     cursor_tick: time::Interval,
@@ -350,12 +299,6 @@ struct SessionLoop {
     input_status_poll: time::Interval,
     background: tokio::task::JoinSet<ControlMessage>,
     clipboard: Option<ClipboardWorker>,
-}
-
-struct PendingDisplayPresentation {
-    request: SelectDisplayPayload,
-    generation: u64,
-    deadline: time::Instant,
 }
 
 impl SessionLoop {
@@ -422,8 +365,7 @@ impl SessionLoop {
         let mut cursor_tick = time::interval(Duration::from_millis(16));
         cursor_tick.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
         Self {
-            legacy_display_catalog: Vec::new(),
-            display_presentation: None,
+            displays: DisplayControl::default(),
             cursor_logged: false,
             cursor_initial: true,
             cursor_tick,
@@ -762,20 +704,8 @@ impl SessionLoop {
         if let Some(event) = take_input_failure_message(&mut self.input) {
             self.companion_outbound.enqueue_message(event)?;
         }
-        if let Some(pending) = &self.display_presentation {
-            let frame = context.display_index.first_frame_for(pending.generation);
-            if frame.is_some() || time::Instant::now() >= pending.deadline {
-                let pending = self
-                    .display_presentation
-                    .take()
-                    .expect("pending display presentation");
-                if let Some(reply) =
-                    ControlMessage::display_selection_with_frame(&pending.request, true, frame)
-                {
-                    self.companion_outbound.enqueue_message(reply)?;
-                }
-            }
-        }
+        self.displays
+            .poll(context.display_index, &self.companion_outbound)?;
         Ok(())
     }
 
@@ -787,57 +717,6 @@ impl SessionLoop {
             }
             Some(change) => self.clipboard_relay.publish(change),
         }
-    }
-
-    fn request_display_selection(
-        &mut self,
-        message: &ControlMessage,
-        context: &DispatchContext<'_>,
-    ) -> Result<()> {
-        let request = match message.parse_select_display() {
-            Ok(request) => request,
-            Err(error) => {
-                warn!("invalid display selection: {error}");
-                return Ok(());
-            }
-        };
-        let needs_presentation = message.kind == MSG_SELECT_DISPLAY_PROVEN;
-        let can_confirm = !needs_presentation
-            || (request.request_id.is_some_and(|id| id != 0)
-                && request.display_name.is_some()
-                && self
-                    .media_watch
-                    .as_ref()
-                    .is_some_and(|media| *media.borrow()));
-        let accepted = can_confirm
-            && select_display(
-                &request,
-                context,
-                &self.legacy_display_catalog,
-                needs_presentation,
-            );
-        if accepted {
-            self.cursor_initial = true;
-            self.input.release_owner();
-            context.stream_config.request_keyframe();
-            if let Some(previous) = self.display_presentation.take()
-                && let Some(reply) = ControlMessage::display_selection(&previous.request, false)
-            {
-                self.companion_outbound.enqueue_message(reply)?;
-            }
-            if needs_presentation {
-                self.display_presentation = Some(PendingDisplayPresentation {
-                    request,
-                    generation: context.display_index.request().generation,
-                    deadline: time::Instant::now() + Duration::from_secs(4),
-                });
-                return Ok(());
-            }
-        }
-        if let Some(reply) = ControlMessage::display_selection(&request, accepted) {
-            self.companion_outbound.enqueue_message(reply)?;
-        }
-        Ok(())
     }
 
     fn relay_idle_health(&mut self, desktop_idle_signal: &AtomicU64) {
@@ -1124,7 +1003,19 @@ impl SessionLoop {
                 apply_viewer_clipboard(&message, self.clipboard.as_ref(), session_id)
             }
             MSG_SELECT_DISPLAY | MSG_SELECT_DISPLAY_PROVEN if permissions.view => {
-                self.request_display_selection(&message, context)?;
+                let video_subscribed = self
+                    .media_watch
+                    .as_ref()
+                    .is_some_and(|media| *media.borrow());
+                if self.displays.select(
+                    &message,
+                    context,
+                    &mut self.input,
+                    &self.companion_outbound,
+                    video_subscribed,
+                )? {
+                    self.cursor_initial = true;
+                }
             }
             MSG_REQUEST_KEYFRAME if permissions.view && message.payload.is_empty() => {
                 context.stream_config.request_keyframe();
@@ -1206,80 +1097,6 @@ fn stop_vpn(vpn: &mut Option<crate::vpn_tunnel::VpnHandle>, session_id: &str) {
         handle.stop();
         info!("VPN tunnel torn down for {session_id}");
     }
-}
-
-fn apply_viewer_clipboard(
-    message: &ControlMessage,
-    clipboard: Option<&ClipboardWorker>,
-    session_id: &str,
-) {
-    match message.parse_clipboard() {
-        Ok(payload) => {
-            if !payload.text.is_empty() {
-                info!(
-                    "clipboard updated from viewer ({} chars)",
-                    payload.text.len()
-                );
-            }
-            if payload.has_image() {
-                let byte_count = payload.image_bytes().map(|bytes| bytes.len()).unwrap_or(0);
-                info!("clipboard image updated from viewer ({byte_count} bytes)");
-            }
-            // Decoding and the clipboard write happen on the worker,
-            // which also remembers the update so it is not echoed back.
-            if let Some(worker) = clipboard {
-                worker.apply_from_viewer(payload);
-            }
-            audit::record_clipboard_sync(session_id, "to_host");
-        }
-        Err(error) => warn!("invalid clipboard payload: {error}"),
-    }
-}
-
-fn available_displays() -> Vec<lumina_core::control::DisplayInfo> {
-    if lumina_capture::portal_view_only() {
-        return Vec::new();
-    }
-    crate::output_metadata::snapshot().displays.clone()
-}
-
-fn select_display(
-    request: &SelectDisplayPayload,
-    context: &DispatchContext<'_>,
-    legacy_display_catalog: &[lumina_core::control::DisplayInfo],
-    require_unique_name: bool,
-) -> bool {
-    let index = request.index;
-    let catalog = crate::output_metadata::snapshot();
-    let expected_name = request.display_name.as_deref().or_else(|| {
-        legacy_display_catalog
-            .iter()
-            .find(|display| display.index == index)
-            .map(|display| display.name.as_str())
-    });
-    let accepted = request.frame_proof
-        && !lumina_capture::portal_view_only()
-        && expected_name.is_some_and(|name| {
-            let mut matches = catalog
-                .displays
-                .iter()
-                .filter(|display| display.name == name);
-            if name.is_empty() {
-                false
-            } else if require_unique_name {
-                matches.next().is_some_and(|display| display.index == index)
-                    && matches.next().is_none()
-            } else {
-                matches.any(|display| display.index == index)
-            }
-        })
-        && context.display_index.select_from_catalog(index, &catalog);
-    if accepted {
-        info!("viewer selected display {index}");
-    } else {
-        warn!("rejecting unavailable display selection {index}");
-    }
-    accepted
 }
 
 fn apply_stream_config(message: &ControlMessage, stream_config: &StreamRuntimeConfig) {
@@ -1782,8 +1599,11 @@ mod permission_tests {
 
     #[test]
     fn legacy_scopes_do_not_gain_new_privileged_permissions() {
-        let permissions =
-            permissions_for_scopes(&scopes(&["view", "input", "clipboard", "file_transfer"]));
+        let permissions = effective_permissions(
+            &all(),
+            &scopes(&["view", "input", "clipboard", "file_transfer"]),
+            &all(),
+        );
         assert!(permissions.view);
         assert!(permissions.input);
         assert!(permissions.clipboard);
@@ -1796,8 +1616,11 @@ mod permission_tests {
 
     #[test]
     fn privileged_scopes_are_independently_mapped() {
-        let permissions =
-            permissions_for_scopes(&scopes(&["view", "app_launch", "theme", "system", "admin"]));
+        let permissions = effective_permissions(
+            &all(),
+            &scopes(&["view", "app_launch", "theme", "system", "admin"]),
+            &all(),
+        );
         assert!(permissions.view);
         assert!(!permissions.input);
         assert!(!permissions.files);

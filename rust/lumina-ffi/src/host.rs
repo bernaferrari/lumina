@@ -9,10 +9,11 @@ use std::time::Instant;
 
 use lumina_core::control::{
     AudioFramePayload, ControlMessage, DisplayInfo, MSG_AUDIO_FRAME, MSG_CLIPBOARD,
-    MSG_COLLAB_CURSOR, MSG_COLLAB_PARTICIPANT, MSG_DISPLAY_LIST, MSG_FILE_ACK, MSG_FILE_CHUNK,
-    MSG_FILE_START, MSG_INPUT, MSG_LIST_DISPLAYS, MSG_REQUEST_KEYFRAME, MSG_SELECT_DISPLAY,
-    MSG_STREAM_CONFIG, MSG_SWITCH_SIDES, MSG_VIEWER_VIDEO,
+    MSG_COLLAB_CURSOR, MSG_COLLAB_PARTICIPANT, MSG_DISPLAY_LIST, MSG_INPUT, MSG_LIST_DISPLAYS,
+    MSG_REQUEST_KEYFRAME, MSG_SELECT_DISPLAY, MSG_SELECT_DISPLAY_PROVEN, MSG_STREAM_CONFIG,
+    MSG_SWITCH_SIDES, MSG_VIEWER_VIDEO,
 };
+use lumina_core::host_authorization::{EmbeddedControlRoute, embedded_control_scope};
 use lumina_core::protocol::VideoPacket;
 use lumina_crypto::{Encryptor, LABEL_VIDEO_S2C, encrypt_video_packet};
 use lumina_transport::quic::{ControlStream, QuicConfig, QuicServer, VideoStream};
@@ -596,16 +597,8 @@ async fn run_host_control_loop_inner(
             }
             message_result = stream.recv_message() => {
                 let message = message_result?;
-                let scope = match message.kind {
-                    MSG_INPUT | MSG_SWITCH_SIDES => "input",
-                    MSG_CLIPBOARD => "clipboard",
-                    MSG_FILE_START | MSG_FILE_CHUNK | MSG_FILE_ACK | lumina_core::control::MSG_FILE_CANCEL | lumina_core::control::MSG_FILE_DOWNLOAD_REQUEST => "file_transfer",
-                    #[cfg(unix)]
-                    lumina_core::control::MSG_FOLDER_REQUEST => "file_transfer",
-                    lumina_core::control::MSG_LIST_DIR => "file_transfer",
-                    MSG_LIST_DISPLAYS | MSG_SELECT_DISPLAY | MSG_STREAM_CONFIG | MSG_DISPLAY_LIST |
-                    MSG_COLLAB_CURSOR | MSG_COLLAB_PARTICIPANT | MSG_AUDIO_FRAME | MSG_VIEWER_VIDEO | MSG_REQUEST_KEYFRAME => "view",
-                    _ => return Err(lumina_core::error::LuminaError::Auth("Unsupported host control.".into())),
+                let Some(scope) = embedded_control_scope(message.kind, EmbeddedControlRoute::Direct) else {
+                    return Err(lumina_core::error::LuminaError::Auth("Unsupported host control.".into()));
                 };
                 if !host_grant_is_current(grant) || !grant.allows(scope) ||
                     HOST.lock().session_generation.load(Ordering::SeqCst) != session_generation {
@@ -632,6 +625,13 @@ async fn run_host_control_loop_inner(
                             session_lifetime,
                         );
                     }
+            }
+            MSG_SELECT_DISPLAY_PROVEN => {
+                if let Ok(request) = message.parse_select_display()
+                    && let Some(reply) = ControlMessage::display_selection(&request, false)
+                {
+                    stream.send_message(&reply).await?;
+                }
             }
             MSG_SELECT_DISPLAY => match message.parse_select_display() {
                 Ok(request) => {

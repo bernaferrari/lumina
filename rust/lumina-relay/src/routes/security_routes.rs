@@ -156,7 +156,6 @@ pub(in crate::routes) async fn connect_support_code(
             return Ok(Err(SupportAdmissionRefusal::Offline));
         }
         // Keep the reservation private until the durable redemption has committed.
-        let mut e = s.ephemeral.write();
         let now = now_epoch();
         let entry = SessionLogEntry {
             timestamp: now,
@@ -170,7 +169,7 @@ pub(in crate::routes) async fn connect_support_code(
             tags: Vec::new(),
         };
         if let Err(refusal) = reserve_session(
-            &mut e,
+            &mut s.ephemeral.write(),
             &entry.session_id,
             &entry.device_id,
             &admission_credentials,
@@ -185,9 +184,12 @@ pub(in crate::routes) async fn connect_support_code(
             &admission_credentials.host,
             &entry,
         );
+        let mut e = s.ephemeral.write();
         if matches!(written, Ok(true)) {
-            e.session_e2ee_secrets
-                .insert(entry.session_id, admission_secret);
+            e.publish_open(&entry.session_id);
+            if let Some(session) = e.session_mut(&entry.session_id) {
+                session.e2ee_secret = Some(admission_secret);
+            }
             return Ok(Ok(Some(device)));
         }
         forget_session(&mut e, &entry.session_id);

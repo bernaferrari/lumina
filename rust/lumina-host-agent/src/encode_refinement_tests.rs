@@ -16,7 +16,8 @@ fn fixture(codec: VideoCodec) -> (EncodeState, EncodeContext) {
     let shared_capture = Arc::new(CaptureFanout::default());
     let state = EncodeState {
         active,
-        capture: shared_capture.subscribe(),
+        capture: Some(shared_capture.subscribe()),
+        capture_request: None,
         encoder,
         encoder_preference: EncoderPreference::Cpu,
         video_failed: false,
@@ -35,8 +36,9 @@ fn fixture(codec: VideoCodec) -> (EncodeState, EncodeContext) {
         profiled_frames: 0,
     };
     let (packet_tx, _) = tokio::sync::broadcast::channel(8);
+    let display = Arc::new(DisplaySelection::new(0));
     let context = EncodeContext {
-        display_index: Arc::new(DisplaySelection::new(0)),
+        display_index: display.clone(),
         stream_config: Arc::new(StreamRuntimeConfig::new(64, 64, 12000, 60, "SRGB")),
         packet_tx,
         speed_preset: 10,
@@ -45,6 +47,8 @@ fn fixture(codec: VideoCodec) -> (EncodeState, EncodeContext) {
         sharing_state: SharingState::new(None, serde_json::json!({})),
         desktop_idle_signal: Arc::new(AtomicU64::new(0)),
         shared_capture,
+        default_display: display,
+        secondary: None,
     };
     context.stream_config.take_keyframe_request();
     (state, context)

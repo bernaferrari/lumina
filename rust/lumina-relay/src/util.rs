@@ -12,13 +12,13 @@ use serde_json::{Value, json};
 
 use crate::rate_limit::{SourceKey, canonical_ip};
 use crate::state::{
-    AppState, MAX_OPEN_SESSIONS, MAX_SESSIONS_PER_DEVICE, ONLINE_TIMEOUT_SEC,
+    AppState, LiveSession, MAX_OPEN_SESSIONS, MAX_SESSIONS_PER_DEVICE, ONLINE_TIMEOUT_SEC,
     PENDING_TRANSFER_TTL_SEC, PROMOTED_PICKUP_TTL_SEC, PromotedSession, QUEUED_VIEWER_IDLE_TTL_SEC,
     RATE_WINDOW, RelayEphemeralState, SESSION_UNSIGNALED_EVICTION_SEC,
-    SESSION_UNSIGNALED_TOUCH_GRACE_SEC, SessionCredentials, SessionLogEntry, SessionRole,
-    TransferRequest, WEBRTC_SIGNAL_TTL_SEC,
+    SESSION_UNSIGNALED_TOUCH_GRACE_SEC, SessionCredentials, SessionLogEntry, SessionPhase,
+    SessionRole, TransferRequest, WEBRTC_SIGNAL_TTL_SEC,
 };
-use crate::store::StoreResult;
+use crate::store::{SessionRecord, StoreResult};
 
 /// Path of the legacy JSON device file — now only consulted once on startup to
 /// migrate its contents into the SQLite store (see [`RelayStore::migrate_from_json`]).
@@ -268,16 +268,13 @@ pub fn registration_source(ip: &str) -> String {
 pub fn touch_session_unless_ghost(state: &AppState, session_id: &str) -> bool {
     let now = now_epoch();
     let mut e = state.ephemeral.write();
-    let Some(created) = e.session_created.get(session_id).copied() else {
+    let Some(session) = e.session_mut(session_id) else {
         return false;
     };
-    if !e.sessions.contains_key(session_id)
-        || e.signaled_sessions.contains(session_id)
-        || now - created > SESSION_UNSIGNALED_TOUCH_GRACE_SEC
-    {
+    if session.signaled || now - session.created_at > SESSION_UNSIGNALED_TOUCH_GRACE_SEC {
         return false;
     }
-    e.session_activity.insert(session_id.to_string(), now);
+    session.last_activity = now;
     true
 }
 
@@ -291,24 +288,26 @@ enum CachedToken {
 fn check_cached_token(state: &AppState, session_id: &str, token: &str) -> CachedToken {
     // Read lock only: a wrong or unknown token must never take the write lock.
     let e = state.ephemeral.read();
-    if e.pending_evictions.contains_key(session_id) {
+    let Some(session) = e.sessions.get(session_id) else {
+        return CachedToken::Unknown(e.eviction_revision);
+    };
+    if session.phase != SessionPhase::Open {
         return CachedToken::Invalid;
     }
-    let viewer = e.session_tokens.get(session_id);
-    let host = e.session_host_tokens.get(session_id);
-    if viewer.is_none() && host.is_none() {
-        return CachedToken::Unknown(e.eviction_revision);
+    match session_role(&session.credentials, token) {
+        Some(role) => CachedToken::Valid(role),
+        None if session.credentials.host.is_empty() => CachedToken::Unknown(e.eviction_revision),
+        None => CachedToken::Invalid,
     }
-    // Compare against both so the timing does not reveal which one matched.
-    let viewer_ok = viewer.is_some_and(|t| constant_time_eq(t.as_bytes(), token.as_bytes()));
-    let host_ok = host.is_some_and(|t| constant_time_eq(t.as_bytes(), token.as_bytes()));
+}
+
+fn session_role(credentials: &SessionCredentials, token: &str) -> Option<SessionRole> {
+    let viewer_ok = constant_time_eq(credentials.viewer.as_bytes(), token.as_bytes());
+    let host_ok = constant_time_eq(credentials.host.as_bytes(), token.as_bytes());
     match (viewer_ok, host_ok) {
-        (true, false) => CachedToken::Valid(SessionRole::Viewer),
-        (false, true) => CachedToken::Valid(SessionRole::Host),
-        // A session cached without its host token falls back to the durable
-        // ledger, which mints one for pre-role rows.
-        (false, false) if host.is_none() => CachedToken::Unknown(e.eviction_revision),
-        _ => CachedToken::Invalid,
+        (true, false) => Some(SessionRole::Viewer),
+        (false, true) => Some(SessionRole::Host),
+        _ => None,
     }
 }
 
@@ -335,7 +334,7 @@ pub async fn validate_session_token(
 /// refresh activity. A session that is cached with different tokens is
 /// rejected without touching SQLite. Slow path (cache miss, e.g. after a
 /// restart): the durable ledger, read on the blocking pool; on success the
-/// ephemeral maps are re-populated so later signal polls stay hot. A ledger
+/// in-memory session is rehydrated so later signal polls stay hot. A ledger
 /// row that predates host tokens gets one minted here.
 pub async fn validate_session_role(
     state: &AppState,
@@ -349,13 +348,13 @@ pub async fn validate_session_role(
         let revision = match check_cached_token(state, session_id, token) {
             CachedToken::Valid(role) => {
                 let mut e = state.ephemeral.write();
-                if !e.sessions.contains_key(session_id)
-                    || e.pending_evictions.contains_key(session_id)
-                {
+                let Some(session) = e.session_mut(session_id) else {
+                    return Ok(None);
+                };
+                if session_role(&session.credentials, token) != Some(role) {
                     return Ok(None);
                 }
-                e.session_activity
-                    .insert(session_id.to_string(), now_epoch());
+                session.last_activity = now_epoch();
                 return Ok(Some(role));
             }
             CachedToken::Invalid => return Ok(None),
@@ -387,25 +386,31 @@ pub async fn validate_session_role(
         };
         let now = now_epoch();
         let mut e = state.ephemeral.write();
-        if e.pending_evictions.contains_key(session_id) {
+        if e.sessions
+            .get(session_id)
+            .is_some_and(|session| session.phase != SessionPhase::Open)
+        {
             return Ok(None);
         }
-        // A close may have persisted after SQLite returned the row but before we
-        // acquired this lock. Reread it if that happened during our lookup.
+        // A durable close may have committed since the ledger lookup.
         if revision != e.eviction_revision {
             continue;
         }
-        e.sessions
-            .insert(session_id.to_string(), row.device_id.clone());
-        e.session_created
-            .insert(session_id.to_string(), row.started_at.max(0.0).min(now));
-        e.session_tokens
-            .insert(session_id.to_string(), row.token.clone());
-        e.session_host_tokens
-            .insert(session_id.to_string(), row.host_token.clone());
-        e.session_transports
-            .insert(session_id.to_string(), row.transport.clone());
-        e.session_activity.insert(session_id.to_string(), now);
+        match e.sessions.entry(session_id.to_string()) {
+            std::collections::hash_map::Entry::Occupied(mut entry) => {
+                let session = entry.get_mut();
+                if session.credentials.host.is_empty() && session.credentials.viewer == row.token {
+                    session.credentials.host = row.host_token;
+                }
+                if session_role(&session.credentials, token) != Some(role) {
+                    return Ok(None);
+                }
+                session.last_activity = now;
+            }
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert(hydrate_session(row, now, now));
+            }
+        }
         return Ok(Some(role));
     }
 }
@@ -529,15 +534,11 @@ pub async fn resolve_authed_device(
     };
     if let Some(sid) = session_id.map(str::trim).filter(|s| !s.is_empty()) {
         if validate_session_token(state, sid, token).await? {
-            return Ok(Some(
-                state
-                    .ephemeral
-                    .read()
-                    .sessions
-                    .get(sid)
-                    .cloned()
-                    .unwrap_or_else(|| sid.to_string()),
-            ));
+            return Ok(state
+                .ephemeral
+                .read()
+                .session(sid)
+                .map(|session| session.device_id.clone()));
         }
         return Ok(None);
     }
@@ -563,10 +564,13 @@ pub enum SessionRefusal {
 
 /// Open sessions currently bound to `device_id`.
 pub fn device_session_count(e: &RelayEphemeralState, device_id: &str) -> usize {
-    e.sessions.values().filter(|dev| *dev == device_id).count()
+    e.sessions
+        .values()
+        .filter(|session| session.occupies_slot() && session.device_id == device_id)
+        .count()
 }
 
-/// Insert a freshly minted session into every ephemeral map at once, unless
+/// Reserve a freshly minted session without exposing its credentials, unless
 /// the device already has [`MAX_SESSIONS_PER_DEVICE`] open sessions or the
 /// relay [`MAX_OPEN_SESSIONS`]. The caps are checked under the caller's write
 /// guard, so concurrent openers cannot overshoot them.
@@ -584,90 +588,68 @@ pub fn reserve_session(
     if device_session_count(e, device_id) >= MAX_SESSIONS_PER_DEVICE {
         return Err(SessionRefusal::DeviceCap);
     }
-    e.session_transports
-        .insert(session_id.to_string(), transport.to_string());
-    e.sessions
-        .insert(session_id.to_string(), device_id.to_string());
-    e.session_tokens
-        .insert(session_id.to_string(), credentials.viewer.clone());
-    e.session_host_tokens
-        .insert(session_id.to_string(), credentials.host.clone());
-    e.session_activity.insert(session_id.to_string(), now);
-    e.session_created.insert(session_id.to_string(), now);
+    e.sessions.insert(
+        session_id.to_string(),
+        LiveSession {
+            device_id: device_id.to_string(),
+            credentials: credentials.clone(),
+            transport: transport.to_string(),
+            phase: SessionPhase::Opening,
+            created_at: now,
+            last_activity: now,
+            signaled: false,
+            e2ee_secret: None,
+            room: None,
+        },
+    );
     Ok(())
 }
 
-/// Remove a session from every ephemeral map at once.
+/// Remove a retired or failed admission.
 pub fn forget_session(e: &mut RelayEphemeralState, session_id: &str) {
     e.sessions.remove(session_id);
-    e.session_tokens.remove(session_id);
-    e.session_host_tokens.remove(session_id);
-    e.session_transports.remove(session_id);
-    e.session_activity.remove(session_id);
-    e.session_created.remove(session_id);
-    e.signaled_sessions.remove(session_id);
-    e.session_e2ee_secrets.remove(session_id);
-    e.webrtc_signals.remove(session_id);
+    // A ledger lookup that started before this close must read it again.
+    e.eviction_revision = e.eviction_revision.wrapping_add(1);
 }
 
-/// Bound every per-session and queue map: drop entries whose session is no
-/// longer open (a race between a token check and a close can leave one
-/// behind), idle signaling rooms, queued viewers that stopped polling, empty
-/// queues, and promotions nobody collected.
+/// Bound retained signaling and queue entries.
 fn prune_ephemeral_maps(e: &mut RelayEphemeralState, now: f64) {
     let RelayEphemeralState {
         sessions,
-        session_tokens,
-        session_host_tokens,
-        session_activity,
-        session_created,
-        signaled_sessions,
-        pending_evictions: _,
-        eviction_revision: _,
-        webrtc_signals,
-        session_transports,
-        session_e2ee_secrets,
         viewer_queues,
         promoted_viewers,
-        pending_transfers: _,
         totp_last_steps,
+        ..
     } = e;
-    let open = |id: &String| sessions.contains_key(id);
-    session_tokens.retain(|id, _| open(id));
-    session_host_tokens.retain(|id, _| open(id));
-    session_activity.retain(|id, _| open(id));
-    session_created.retain(|id, _| open(id));
-    signaled_sessions.retain(|id| open(id));
-    session_transports.retain(|id, _| open(id));
-    session_e2ee_secrets.retain(|id, _| open(id));
-    webrtc_signals.retain(|id, room| {
-        if !open(id) {
-            return false;
+    for session in sessions.values_mut() {
+        if let Some(room) = &mut session.room
+            && now - room.last_activity >= WEBRTC_SIGNAL_TTL_SEC
+        {
+            if room.restart_supported && room.answered {
+                room.offer = None;
+                room.answer = None;
+                room.ice.clear();
+            } else {
+                session.room = None;
+            }
         }
-        if now - room.last_activity < WEBRTC_SIGNAL_TTL_SEC {
-            return true;
-        }
-        if !room.restart_supported || !room.answered {
-            return false;
-        }
-        room.offer = None;
-        room.answer = None;
-        room.ice = Vec::new();
-        true
-    });
+    }
     for queue in viewer_queues.values_mut() {
         queue.retain(|viewer| now - viewer.last_seen <= QUEUED_VIEWER_IDLE_TTL_SEC);
     }
     viewer_queues.retain(|_, queue| !queue.is_empty());
     promoted_viewers.retain(|_, promoted| {
-        now - promoted.promoted_at <= PROMOTED_PICKUP_TTL_SEC && open(&promoted.session_id)
+        now - promoted.promoted_at <= PROMOTED_PICKUP_TTL_SEC
+            && sessions
+                .get(&promoted.session_id)
+                .is_some_and(|session| session.phase == SessionPhase::Open)
     });
     // A step older than the skew window can no longer be replayed.
     let counter = now as u64 / crate::auth::TOTP_STEP_SEC;
     totp_last_steps.retain(|_, step| step.saturating_add(1) >= counter);
 }
 
-/// Durably record a session that was already reserved in the ephemeral maps:
+/// Durably record a reserved session and publish it after commit:
 /// the ledger row and its session-history entry are written in one
 /// transaction. On failure the reservation is rolled back, so a request whose
 /// write failed never leaves a phantom session behind (and the caller answers
@@ -695,8 +677,16 @@ pub async fn persist_session(
     let creds = credentials.clone();
     let written = state
         .db(move |s| {
-            s.store
-                .insert_session_with_log(&creds.viewer, &creds.host, &entry)
+            let written = s
+                .store
+                .insert_session_with_log(&creds.viewer, &creds.host, &entry);
+            let mut ephemeral = s.ephemeral.write();
+            if written.is_ok() {
+                ephemeral.publish_open(&entry.session_id);
+            } else {
+                forget_session(&mut ephemeral, &entry.session_id);
+            }
+            written
         })
         .await;
     if let Err(error) = &written {
@@ -732,27 +722,33 @@ pub fn hydrate_open_sessions(state: &AppState) -> StoreResult<usize> {
     let mut e = state.ephemeral.write();
     let mut n = 0usize;
     for row in open {
-        e.session_host_tokens
-            .insert(row.session_id.clone(), row.host_token.clone());
-        e.sessions
-            .insert(row.session_id.clone(), row.device_id.clone());
-        e.session_created
-            .insert(row.session_id.clone(), row.started_at.max(0.0).min(now));
-        e.session_tokens
-            .insert(row.session_id.clone(), row.token.clone());
-        e.session_transports
-            .insert(row.session_id.clone(), row.transport.clone());
+        let id = row.session_id.clone();
         let activity = if row.signaled {
-            e.signaled_sessions.insert(row.session_id.clone());
-            // Give surviving viewers one normal liveness window to reconnect to signaling.
             now
         } else {
             row.started_at.max(0.0).min(now)
         };
-        e.session_activity.insert(row.session_id, activity);
+        e.sessions.insert(id, hydrate_session(row, activity, now));
         n += 1;
     }
     Ok(n)
+}
+
+fn hydrate_session(row: SessionRecord, activity: f64, now: f64) -> LiveSession {
+    LiveSession {
+        device_id: row.device_id,
+        credentials: SessionCredentials {
+            viewer: row.token,
+            host: row.host_token,
+        },
+        transport: row.transport,
+        phase: SessionPhase::Open,
+        created_at: row.started_at.max(0.0).min(now),
+        last_activity: activity,
+        signaled: row.signaled,
+        e2ee_secret: None,
+        room: None,
+    }
 }
 
 /// Drop expired support codes, never-used devices, stale sessions/tokens/
@@ -789,21 +785,15 @@ pub fn evict_state(state: &AppState) {
         let e = state.ephemeral.read();
         e.sessions
             .iter()
-            .map(|(id, device_id)| {
-                let act = e.session_activity.get(id).copied().unwrap_or(0.0);
-                let created = e.session_created.get(id).copied().unwrap_or(act);
-                let signaled = e.signaled_sessions.contains(id);
-                let webrtc = e
-                    .session_transports
-                    .get(id)
-                    .is_some_and(|kind| kind.eq_ignore_ascii_case("webrtc"));
+            .filter(|(_, session)| session.phase == SessionPhase::Open)
+            .map(|(id, session)| {
                 (
                     id.clone(),
-                    device_id.clone(),
-                    act,
-                    created,
-                    signaled,
-                    webrtc,
+                    session.device_id.clone(),
+                    session.last_activity,
+                    session.created_at,
+                    session.signaled,
+                    session.transport.eq_ignore_ascii_case("webrtc"),
                 )
             })
             .collect()
@@ -834,22 +824,30 @@ pub fn evict_state(state: &AppState) {
     let pending = {
         let mut e = state.ephemeral.write();
         for (id, device, activity, created, signaled) in stale {
-            let current_activity = e.session_activity.get(&id).copied().unwrap_or(0.0);
-            if e.sessions.get(&id) != Some(&device)
-                || e.session_created
-                    .get(&id)
-                    .copied()
-                    .unwrap_or(current_activity)
-                    != created
-                || current_activity != activity
-                || e.signaled_sessions.contains(&id) != signaled
+            let Some(session) = e.session_mut(&id) else {
+                continue;
+            };
+            if session.device_id != device
+                || session.created_at != created
+                || session.last_activity != activity
+                || session.signaled != signaled
             {
                 continue;
             }
-            forget_session(&mut e, &id);
-            e.pending_evictions.insert(id, (device, now));
+            session.phase = SessionPhase::Closing { ended_at: now };
+            session.room = None;
+            session.e2ee_secret = None;
         }
-        e.pending_evictions.clone()
+        e.sessions
+            .iter()
+            .filter_map(|(id, session)| {
+                if let SessionPhase::Closing { ended_at } = session.phase {
+                    Some((id.clone(), (session.device_id.clone(), ended_at)))
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>()
     };
     let mut stale_devices = HashSet::new();
     for (id, (device, ended_at)) in pending {
@@ -857,8 +855,11 @@ pub fn evict_state(state: &AppState) {
         match state.store.end_session(&id, ended_at) {
             Ok(()) => {
                 let mut e = state.ephemeral.write();
-                if e.pending_evictions.remove(&id).is_some() {
-                    e.eviction_revision = e.eviction_revision.wrapping_add(1);
+                if e.sessions
+                    .get(&id)
+                    .is_some_and(|session| session.phase == (SessionPhase::Closing { ended_at }))
+                {
+                    forget_session(&mut e, &id);
                     stale_devices.insert(device);
                 }
             }
@@ -867,12 +868,7 @@ pub fn evict_state(state: &AppState) {
     }
 
     for device_id in &stale_devices {
-        let still_active = state
-            .ephemeral
-            .read()
-            .sessions
-            .values()
-            .any(|d| d == device_id);
+        let still_active = device_session_count(&state.ephemeral.read(), device_id) != 0;
         if !still_active && let Err(error) = promote_queued_viewer(state, device_id) {
             tracing::error!("failed to promote queued viewer for {device_id}: {error}");
         }
@@ -899,7 +895,9 @@ fn expire_pending_transfers(state: &AppState, now: f64) {
             .iter()
             .filter(|(_, transfer)| {
                 now - transfer.created_at > PENDING_TRANSFER_TTL_SEC
-                    || !e.sessions.contains_key(&transfer.new_session_id)
+                    || e.sessions
+                        .get(&transfer.new_session_id)
+                        .is_none_or(|session| !session.occupies_slot())
             })
             .map(|(id, _)| id.clone())
             .collect();
@@ -941,51 +939,25 @@ fn expire_pending_transfers(state: &AppState, now: f64) {
 /// viewer is put back at the head of its queue and the error is returned.
 pub fn promote_queued_viewer(state: &AppState, device_id: &str) -> StoreResult<()> {
     let now = now_epoch();
-    let viewer = {
-        let mut e = state.ephemeral.write();
-        let Some(queue) = e.viewer_queues.get_mut(device_id) else {
-            return Ok(());
-        };
-        if queue.is_empty() {
-            return Ok(());
-        }
-        queue.remove(0)
-    };
-    let transport = if viewer.transport.is_empty() {
-        "WEBRTC".to_string()
-    } else {
-        viewer.transport.clone()
-    };
     let session_id = uuid::Uuid::new_v4().to_string();
     let credentials = SessionCredentials::mint();
-    let entry = SessionLogEntry {
-        timestamp: now,
-        device_id: device_id.to_string(),
-        viewer_ip_hash: viewer.viewer_ip_hash.clone(),
-        session_id: session_id.clone(),
-        transport: transport.clone(),
-        started_at: now,
-        ended_at: None,
-        notes: String::new(),
-        tags: Vec::new(),
-    };
-    if let Err(error) =
-        state
-            .store
-            .insert_session_with_log(&credentials.viewer, &credentials.host, &entry)
-    {
-        state
-            .ephemeral
-            .write()
-            .viewer_queues
-            .entry(device_id.to_string())
-            .or_default()
-            .insert(0, viewer);
-        return Err(error);
-    }
-    let viewer_id = viewer.viewer_id.clone();
-    {
+    let (viewer, transport) = {
         let mut e = state.ephemeral.write();
+        if device_session_count(&e, device_id) != 0 {
+            return Ok(());
+        }
+        let Some(head) = e
+            .viewer_queues
+            .get(device_id)
+            .and_then(|queue| queue.first())
+        else {
+            return Ok(());
+        };
+        let transport = if head.transport.is_empty() {
+            "WEBRTC".into()
+        } else {
+            head.transport.clone()
+        };
         if reserve_session(
             &mut e,
             &session_id,
@@ -996,25 +968,50 @@ pub fn promote_queued_viewer(state: &AppState, device_id: &str) -> StoreResult<(
         )
         .is_err()
         {
-            // Sessions were opened for the device since the queue head was
-            // taken (promotion only runs once it had none): keep waiting.
-            e.viewer_queues
-                .entry(device_id.to_string())
-                .or_default()
-                .insert(0, viewer);
-            drop(e);
-            return state.store.end_session(&session_id, now);
+            return Ok(());
         }
-        e.promoted_viewers.insert(
-            viewer_id.clone(),
-            PromotedSession {
-                session_id,
-                token: credentials.viewer,
-                viewer_token: viewer.token,
-                promoted_at: now,
-            },
-        );
+        let viewer = e
+            .viewer_queues
+            .get_mut(device_id)
+            .expect("reserved queue owns its head")
+            .remove(0);
+        (viewer, transport)
+    };
+    let entry = SessionLogEntry {
+        timestamp: now,
+        device_id: device_id.to_string(),
+        viewer_ip_hash: viewer.viewer_ip_hash.clone(),
+        session_id: session_id.clone(),
+        transport,
+        started_at: now,
+        ended_at: None,
+        notes: String::new(),
+        tags: Vec::new(),
+    };
+    let written =
+        state
+            .store
+            .insert_session_with_log(&credentials.viewer, &credentials.host, &entry);
+    let mut e = state.ephemeral.write();
+    if let Err(error) = written {
+        forget_session(&mut e, &session_id);
+        e.viewer_queues
+            .entry(device_id.to_string())
+            .or_default()
+            .insert(0, viewer);
+        return Err(error);
     }
+    e.publish_open(&session_id);
+    let viewer_id = viewer.viewer_id;
+    e.promoted_viewers.insert(
+        viewer_id.clone(),
+        PromotedSession {
+            session_id,
+            token: credentials.viewer,
+            viewer_token: viewer.token,
+            promoted_at: now,
+        },
+    );
     tracing::info!("promoted queued viewer {viewer_id} for device {device_id}");
     Ok(())
 }
@@ -1072,9 +1069,8 @@ mod tests {
             state
                 .ephemeral
                 .read()
-                .session_tokens
-                .get("active")
-                .map(String::as_str),
+                .session("active")
+                .map(|session| session.credentials.viewer.as_str()),
             Some("active")
         );
     }
@@ -1114,8 +1110,9 @@ mod tests {
         state
             .ephemeral
             .write()
-            .session_activity
-            .insert("stale".into(), now - ONLINE_TIMEOUT_SEC - 1.0);
+            .session_mut("stale")
+            .unwrap()
+            .last_activity = now - ONLINE_TIMEOUT_SEC - 1.0;
         assert!(!touch_session_unless_ghost(&state, "stale"));
         evict_state(&state);
         assert!(
@@ -1165,8 +1162,9 @@ mod tests {
             state
                 .ephemeral
                 .read()
-                .pending_evictions
-                .contains_key("stale")
+                .sessions
+                .get("stale")
+                .is_some_and(|session| matches!(session.phase, SessionPhase::Closing { .. }))
         );
         assert!(
             state
@@ -1188,7 +1186,7 @@ mod tests {
             .execute_batch_for_tests("DROP TRIGGER fail_close;")
             .unwrap();
         evict_state(&state);
-        assert!(state.ephemeral.read().pending_evictions.is_empty());
+        assert!(!state.ephemeral.read().sessions.contains_key("stale"));
         let ended = state.store.get_session("stale").unwrap().unwrap().ended_at;
         assert!(ended.is_some());
         assert_eq!(

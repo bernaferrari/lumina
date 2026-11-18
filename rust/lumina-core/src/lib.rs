@@ -9,6 +9,7 @@ pub mod file_transfer;
 #[cfg(unix)]
 pub mod folder_transfer;
 pub mod frame_layout;
+pub mod host_authorization;
 pub mod input_wire;
 pub mod pipeline_latency;
 pub mod protocol;

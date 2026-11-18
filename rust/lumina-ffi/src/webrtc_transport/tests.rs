@@ -1,4 +1,4 @@
-use super::host::{host_control_scope, host_session_authorization};
+use super::host::host_session_authorization;
 use super::*;
 
 /// A relay test host's identity and the pin file a paired viewer would hold.
@@ -1448,15 +1448,31 @@ fn malformed_or_relay_created_host_grants_fail_closed() {
 #[test]
 fn owner_host_scope_policy_does_not_authorize_reverse_control_or_unknown_actions() {
     use lumina_core::control::*;
-    assert_eq!(host_control_scope(MSG_INPUT), Some("input"));
-    assert_eq!(host_control_scope(MSG_CLIPBOARD), Some("clipboard"));
+    let route = lumina_core::host_authorization::EmbeddedControlRoute::WebRtc;
     assert_eq!(
-        host_control_scope(MSG_FILE_DOWNLOAD_REQUEST),
+        lumina_core::host_authorization::embedded_control_scope(MSG_INPUT, route),
+        Some("input")
+    );
+    assert_eq!(
+        lumina_core::host_authorization::embedded_control_scope(MSG_CLIPBOARD, route),
+        Some("clipboard")
+    );
+    assert_eq!(
+        lumina_core::host_authorization::embedded_control_scope(MSG_FILE_DOWNLOAD_REQUEST, route),
         Some("file_transfer")
     );
-    assert_eq!(host_control_scope(MSG_LIST_DISPLAYS), Some("view"));
-    assert_eq!(host_control_scope(MSG_SWITCH_SIDES), None);
-    assert_eq!(host_control_scope(MSG_CHAT), None);
+    assert_eq!(
+        lumina_core::host_authorization::embedded_control_scope(MSG_LIST_DISPLAYS, route),
+        Some("view")
+    );
+    assert_eq!(
+        lumina_core::host_authorization::embedded_control_scope(MSG_SWITCH_SIDES, route),
+        None
+    );
+    assert_eq!(
+        lumina_core::host_authorization::embedded_control_scope(MSG_CHAT, route),
+        None
+    );
 }
 
 #[cfg(feature = "software-decode")]

@@ -385,7 +385,7 @@ pub(in crate::routes) async fn connect_device(
     }
     let admission = {
         let mut e = state.ephemeral.write();
-        let has_active = e.sessions.values().any(|dev| dev == &device.id);
+        let has_active = crate::util::device_session_count(&e, &device.id) != 0;
         if wants_queue && has_active {
             let cap = state.max_queue_size;
             let queue = e.viewer_queues.entry(device.id.clone()).or_default();
@@ -417,7 +417,7 @@ pub(in crate::routes) async fn connect_device(
                 estimated,
             }
         } else {
-            // Open the session across every ephemeral map in one transactional write.
+            // Reserve capacity until the durable session is written.
             if let Err(refusal) = reserve_session(
                 &mut e,
                 &session_id,
@@ -652,19 +652,8 @@ pub(in crate::routes) async fn pending_session(
         // (which themselves take a transport read lock) outside it.
         let entries: Vec<(String, String)> = {
             let e = state.ephemeral.read();
-            let session_ids: Vec<String> = e
-                .sessions
-                .iter()
-                .filter(|(_, dev)| *dev == &query.device_id)
-                .map(|(sid, _)| sid.clone())
-                .collect();
-            session_ids
-                .into_iter()
-                .filter_map(|sid| {
-                    e.session_host_tokens
-                        .get(&sid)
-                        .map(|tok| (sid, tok.clone()))
-                })
+            e.pending_sessions(&query.device_id)
+                .map(|(id, session)| (id.clone(), session.credentials.host.clone()))
                 .collect()
         };
         let sessions: Vec<Value> = entries
@@ -678,31 +667,16 @@ pub(in crate::routes) async fn pending_session(
     }
 
     // Backward-compatible single (oldest) pending session.
-    let session_id = state
+    let pending = state
         .ephemeral
         .read()
-        .sessions
-        .iter()
-        .find_map(|(session_id, device_id)| {
-            (device_id == &query.device_id).then(|| session_id.clone())
-        });
-    let Some(session_id) = session_id else {
+        .pending_sessions(&query.device_id)
+        .min_by(|(_, a), (_, b)| a.created_at.total_cmp(&b.created_at))
+        .map(|(id, session)| (id.clone(), session.credentials.host.clone()));
+    let Some((session_id, session_token)) = pending else {
         return (
             StatusCode::NOT_FOUND,
             Json(json!({ "error": "no pending session" })),
-        )
-            .into_response();
-    };
-    let Some(session_token) = state
-        .ephemeral
-        .read()
-        .session_host_tokens
-        .get(&session_id)
-        .cloned()
-    else {
-        return (
-            StatusCode::NOT_FOUND,
-            Json(json!({ "error": "session expired" })),
         )
             .into_response();
     };
@@ -858,16 +832,12 @@ fn pending_session_payload(
     session_token: &str,
     device: &DeviceRecord,
 ) -> Value {
-    let (agreed, e2ee_secret) = {
-        let e = state.ephemeral.read();
-        let agreed = e
-            .session_transports
-            .get(session_id)
-            .cloned()
-            .unwrap_or_else(|| "WEBRTC".into());
-        let secret = e.session_e2ee_secrets.get(session_id).cloned();
-        (agreed, secret)
-    };
+    let (agreed, e2ee_secret) = state
+        .ephemeral
+        .read()
+        .session(session_id)
+        .map(|session| (session.transport.clone(), session.e2ee_secret.clone()))
+        .unwrap_or_else(|| ("WEBRTC".into(), None));
     let relay_endpoint = relay_endpoint(headers, None, &state.public_scheme);
     let mut body = json!({
         "sessionId": session_id,

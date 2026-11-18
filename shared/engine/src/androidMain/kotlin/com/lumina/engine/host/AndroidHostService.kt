@@ -65,8 +65,8 @@ class AndroidHostService :
      * stop, and lets onDestroy tear down without blocking the main thread.
      */
     private val lifecycle = HostSessionLifecycle(serviceScope, processTeardownScope, sessionLock = captureLifecycleLock)
-    private var lastDeliveredStartId = 0
-    @Volatile private var desiredStartId = 0
+    private val starts = HostServiceStarts()
+    private val desiredStartId get() = starts.owner
     private var notificationJob: Job? = null
     private var streamConfigJob: Job? = null
     private var liveNotificationEnabled = true
@@ -93,11 +93,10 @@ class AndroidHostService :
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        lastDeliveredStartId = startId
+        starts.delivered(startId)
         if (intent?.action == ACTION_STOP) {
             val notificationOwner = intent.getIntExtra(EXTRA_STOP_OWNER, desiredStartId)
-            if (notificationOwner != desiredStartId) return START_NOT_STICKY
-            desiredStartId = startId
+            if (!starts.acceptStop(startId, notificationOwner)) return START_NOT_STICKY
             // Drop foreground state and the service itself only after the
             // blocking teardown (capture thread join + host socket shutdown)
             // finished on IO — previously it ran synchronously on main and a
@@ -149,7 +148,7 @@ class AndroidHostService :
                 .orEmpty()
                 .ifBlank { "Android device" }
 
-        desiredStartId = startId
+        starts.accept(startId)
         val initialState =
             HostSessionState(
                 running = true,
@@ -177,6 +176,7 @@ class AndroidHostService :
             // the restart can't race a running teardown, and a destroyed
             // service never starts capture.
             hostServiceOwner?.stopStreamingLocked()
+            if (desiredStartId != startId) return@launchStart
             liveNotificationEnabled = liveNotification
             lockedFps = fps.coerceIn(1, 120)
             frameIntervalNs = 1_000_000_000L / lockedFps
@@ -243,8 +243,7 @@ class AndroidHostService :
     }
 
     private fun finishIfCurrent(startId: Int): Boolean {
-        if (desiredStartId != startId || !stopSelfResult(lastDeliveredStartId)) return false
-        desiredStartId = 0
+        if (!starts.finishIfCurrent(startId, ::stopSelfResult)) return false
         stopForeground(Service.STOP_FOREGROUND_REMOVE)
         return true
     }

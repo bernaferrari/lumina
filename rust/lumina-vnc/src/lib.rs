@@ -3,11 +3,13 @@ mod auth_ard;
 mod client;
 mod encodings;
 mod extended_clipboard;
+mod handshake;
 mod input;
 mod protocol;
 #[cfg(feature = "sftp")]
 mod sftp;
 mod tls_stream;
+mod transport;
 #[cfg(feature = "ssh-tunnel")]
 mod tunnel;
 mod vencrypt;

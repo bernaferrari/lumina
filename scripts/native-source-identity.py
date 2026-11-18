@@ -15,6 +15,11 @@ INPUTS = (
     "gradle.properties",
     "rust",
     "shared/engine/lumina-ffi-ios/Sources",
+    # UniFFI rewrites these from the compiled Rust crate. Hashing its output
+    # would immediately invalidate the binary that generated it.
+    ":(exclude)shared/engine/lumina-ffi-ios/Sources/lumina_ffi.swift",
+    ":(exclude)shared/engine/lumina-ffi-ios/Sources/lumina_ffiFFI.h",
+    ":(exclude)shared/engine/lumina-ffi-ios/Sources/lumina_ffiFFI.modulemap",
     "shared/engine/lumina-ffi-ios/LuminaFfi.podspec",
     "scripts/android-ndk-env.sh",
     "scripts/bindgen-kotlin.sh",

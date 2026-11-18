@@ -383,6 +383,7 @@ async fn a_device_cannot_accumulate_more_open_sessions_than_the_cap() {
                 now_epoch(),
             )
             .expect("below the cap");
+            e.publish_open(&format!("filler-{index}"));
         }
     }
     let (status, json) = post_json(
@@ -745,19 +746,25 @@ async fn eviction_drops_orphans_idle_queue_entries_and_uncollected_promotions() 
             now,
         )
         .unwrap();
-        e.signaled_sessions.insert("live".into());
-        // Leftovers of a session that is no longer open.
-        e.session_tokens.insert("orphan".into(), "t".into());
-        e.session_host_tokens.insert("orphan".into(), "h".into());
-        e.session_activity.insert("orphan".into(), now);
-        e.session_e2ee_secrets.insert("orphan".into(), "s".into());
-        e.webrtc_signals.insert(
-            "orphan".into(),
-            WebRtcRoom {
-                last_activity: now,
-                ..Default::default()
-            },
-        );
+        e.publish_open("live");
+        e.session_mut("live").unwrap().signaled = true;
+        // A closing session retains its one entry until the durable close completes.
+        reserve_session(
+            &mut e,
+            "orphan",
+            "retired-device",
+            &SessionCredentials::mint(),
+            "WEBRTC",
+            now,
+        )
+        .unwrap();
+        let orphan = e.sessions.get_mut("orphan").unwrap();
+        orphan.phase = lumina_relay::state::SessionPhase::Closing { ended_at: now };
+        orphan.e2ee_secret = Some("retired secret".into());
+        orphan.room = Some(WebRtcRoom {
+            last_activity: now,
+            ..Default::default()
+        });
         e.viewer_queues.insert(
             device_id.clone(),
             vec![
@@ -782,13 +789,8 @@ async fn eviction_drops_orphans_idle_queue_entries_and_uncollected_promotions() 
     evict_state(&state);
 
     let e = state.ephemeral.read();
-    assert!(e.sessions.contains_key("live"));
-    assert!(e.session_host_tokens.contains_key("live"));
-    assert!(!e.session_tokens.contains_key("orphan"));
-    assert!(!e.session_host_tokens.contains_key("orphan"));
-    assert!(!e.session_activity.contains_key("orphan"));
-    assert!(!e.session_e2ee_secrets.contains_key("orphan"));
-    assert!(!e.webrtc_signals.contains_key("orphan"));
+    assert!(!e.session("live").unwrap().credentials.host.is_empty());
+    assert!(!e.sessions.contains_key("orphan"));
     let queue = e.viewer_queues.get(&device_id).expect("queue kept");
     assert_eq!(queue.len(), 1);
     assert_eq!(queue[0].viewer_id, "polling");
@@ -805,9 +807,23 @@ fn the_relay_refuses_sessions_beyond_its_total_capacity() {
 
     let state = test_state();
     let mut e = state.ephemeral.write();
+    use lumina_relay::state::{LiveSession, SessionPhase};
+    let credentials = SessionCredentials::mint();
     for index in 0..MAX_OPEN_SESSIONS {
-        e.sessions
-            .insert(format!("s{index}"), format!("device-{index}"));
+        e.sessions.insert(
+            format!("s{index}"),
+            LiveSession {
+                device_id: format!("device-{index}"),
+                credentials: credentials.clone(),
+                transport: "WEBRTC".into(),
+                phase: SessionPhase::Open,
+                created_at: 0.0,
+                last_activity: 0.0,
+                signaled: false,
+                e2ee_secret: None,
+                room: None,
+            },
+        );
     }
     assert_eq!(
         reserve_session(
@@ -985,7 +1001,14 @@ async fn oversized_signal_fields_are_refused_before_they_are_stored() {
     )
     .await;
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
-    assert!(state.ephemeral.read().webrtc_signals.is_empty());
+    assert!(
+        state
+            .ephemeral
+            .read()
+            .sessions
+            .values()
+            .all(|session| session.room.is_none())
+    );
 
     // A large but real-sized offer (browsers send a few KiB) still goes through.
     let real_sdp = format!(

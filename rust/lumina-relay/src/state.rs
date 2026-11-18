@@ -1,6 +1,6 @@
 //! Relay application state and request/response DTOs.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
@@ -107,40 +107,11 @@ impl AppState {
     }
 }
 
-/// All of the relay's in-memory maps, grouped behind one [`RwLock`] on
-/// [`AppState::ephemeral`]. Holding a single guard lets a session open/close
-/// update every related map atomically.
+/// Live relay state shares one lock with admission limits and queue promotion.
 #[derive(Default)]
 pub struct RelayEphemeralState {
-    /// Live session_id -> owning device id (ephemeral hot index).
-    pub sessions: HashMap<String, String>,
-    /// session_id -> viewer-role bearer token (the token `connect` and
-    /// `support-connect` return). Auth cache; the ledger is durable.
-    pub session_tokens: HashMap<String, String>,
-    /// session_id -> host-role bearer token. Handed out only by the
-    /// device-authenticated `GET /v1/devices/pending` poll, so only the host
-    /// may post the SDP answer and host ICE candidates.
-    pub session_host_tokens: HashMap<String, String>,
-    /// session_id -> last activity epoch-seconds (drives eviction).
-    pub session_activity: HashMap<String, f64>,
-    /// session_id -> creation epoch-seconds. Anchors the ghost rules: an
-    /// unsignaled session stops being refreshed by host pending polls after
-    /// [`SESSION_UNSIGNALED_TOUCH_GRACE_SEC`] and is evicted outright once it
-    /// outlives [`SESSION_UNSIGNALED_EVICTION_SEC`].
-    pub session_created: HashMap<String, f64>,
-    /// Sessions that exchanged at least one SDP offer/answer or ICE
-    /// candidate. A session missing from this set is a "ghost" — opened but
-    /// never signaled — and must not be kept alive by host pending polls.
-    pub signaled_sessions: HashSet<String>,
+    pub sessions: HashMap<String, LiveSession>,
     pub eviction_revision: u64,
-    pub pending_evictions: HashMap<String, (String, f64)>,
-    pub webrtc_signals: HashMap<String, WebRtcRoom>,
-    /// session_id -> agreed transport (MOQ, WEBRTC, QUIC) — ephemeral.
-    pub session_transports: HashMap<String, String>,
-    /// session_id -> base64url/random E2EE credential for wormhole/support
-    /// sessions (viewer and host both need the same secret; device password
-    /// is never sent to the helper).
-    pub session_e2ee_secrets: HashMap<String, String>,
     /// device_id -> FIFO queue of viewers waiting for the active session to end.
     pub viewer_queues: HashMap<String, Vec<QueuedViewer>>,
     /// viewer_id -> session credentials minted on promotion; consumed on pickup.
@@ -152,6 +123,60 @@ pub struct RelayEphemeralState {
     /// device_id -> the last TOTP time step accepted on connect, so a code
     /// works once. Pruned once the step is outside the skew window.
     pub totp_last_steps: HashMap<String, u64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SessionPhase {
+    Opening,
+    Open,
+    Closing { ended_at: f64 },
+}
+
+/// All ephemeral data that expires with one signaling and admission lease.
+pub struct LiveSession {
+    pub device_id: String,
+    pub credentials: SessionCredentials,
+    pub transport: String,
+    pub phase: SessionPhase,
+    pub created_at: f64,
+    pub last_activity: f64,
+    pub signaled: bool,
+    pub e2ee_secret: Option<String>,
+    pub room: Option<WebRtcRoom>,
+}
+
+impl LiveSession {
+    pub fn occupies_slot(&self) -> bool {
+        matches!(self.phase, SessionPhase::Opening | SessionPhase::Open)
+    }
+}
+
+impl RelayEphemeralState {
+    pub fn session(&self, id: &str) -> Option<&LiveSession> {
+        self.sessions
+            .get(id)
+            .filter(|session| session.phase == SessionPhase::Open)
+    }
+
+    pub fn session_mut(&mut self, id: &str) -> Option<&mut LiveSession> {
+        self.sessions
+            .get_mut(id)
+            .filter(|session| session.phase == SessionPhase::Open)
+    }
+
+    pub fn publish_open(&mut self, id: &str) {
+        if let Some(session) = self.sessions.get_mut(id)
+            && session.phase == SessionPhase::Opening
+        {
+            session.phase = SessionPhase::Open;
+        }
+    }
+
+    pub fn pending_sessions(&self, device: &str) -> impl Iterator<Item = (&String, &LiveSession)> {
+        self.sessions.iter().filter(move |(_, session)| {
+            session.phase == SessionPhase::Open && session.device_id == device
+        })
+    }
 }
 
 /// Which side of a relay session a session bearer token belongs to.

@@ -180,13 +180,13 @@ fun HostOnboardingSheet(
                             when (step) {
                                 HostOnboardingStep.PinSetup -> stringResource(Res.string.settings_set_pin)
                                 HostOnboardingStep.Relay -> stringResource(Res.string.continue_label)
-                                HostOnboardingStep.Permissions ->
-                                    permissionStep?.actionLabel?.let { stringResource(it) }
-                                        ?: if (onOpenRemoteControlSettings != null) {
+                                HostOnboardingStep.Permissions -> when {
+                                    remoteControlPermissionSatisfied -> stringResource(Res.string.continue_label)
+                                    permissionStep?.actionLabel != null -> stringResource(permissionStep.actionLabel)
+                                    onOpenRemoteControlSettings != null ->
                                             stringResource(Res.string.onb_open_accessibility)
-                                        } else {
-                                            stringResource(Res.string.continue_label)
-                                        }
+                                    else -> stringResource(Res.string.continue_label)
+                                }
                                 HostOnboardingStep.RelayUrlSetup,
                                 HostOnboardingStep.Ready,
                                 -> stringResource(Res.string.continue_label)

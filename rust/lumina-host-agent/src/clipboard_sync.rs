@@ -21,8 +21,8 @@ use std::time::{Duration, Instant};
 
 use arboard::{Clipboard, ImageData};
 use image::{DynamicImage, ImageFormat};
-use lumina_core::control::ClipboardPayload;
-use tracing::warn;
+use lumina_core::control::{ClipboardPayload, ControlMessage};
+use tracing::{info, warn};
 
 /// One in-flight clipboard write plus one newest pending value. A slow image
 /// write must not discard the screenshot (or text) copied immediately after it.
@@ -371,6 +371,34 @@ fn decode_image_for_clipboard(mime_type: &str, bytes: &[u8]) -> Option<ImageData
         height: rgba.height() as usize,
         bytes: Cow::Owned(rgba.into_raw()),
     })
+}
+
+pub(crate) fn apply_viewer_clipboard(
+    message: &ControlMessage,
+    clipboard: Option<&ClipboardWorker>,
+    session_id: &str,
+) {
+    match message.parse_clipboard() {
+        Ok(payload) => {
+            if !payload.text.is_empty() {
+                info!(
+                    "clipboard updated from viewer ({} chars)",
+                    payload.text.len()
+                );
+            }
+            if payload.has_image() {
+                let byte_count = payload.image_bytes().map(|bytes| bytes.len()).unwrap_or(0);
+                info!("clipboard image updated from viewer ({byte_count} bytes)");
+            }
+            // Decoding and the clipboard write happen on the worker,
+            // which also remembers the update so it is not echoed back.
+            if let Some(worker) = clipboard {
+                worker.apply_from_viewer(payload);
+            }
+            crate::audit::record_clipboard_sync(session_id, "to_host");
+        }
+        Err(error) => warn!("invalid clipboard payload: {error}"),
+    }
 }
 
 #[cfg(test)]

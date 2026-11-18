@@ -2,6 +2,7 @@
 //! control loop, and the media the host publishes to its viewer.
 
 use super::*;
+use lumina_core::host_authorization::{EmbeddedControlRoute, embedded_control_scope};
 
 // The caller carries only an opaque handle to independently local capture authority.
 #[derive(serde::Deserialize)]
@@ -174,26 +175,6 @@ impl Drop for GrantMonitor {
     }
 }
 
-pub(super) fn host_control_scope(kind: u8) -> Option<&'static str> {
-    use lumina_core::control::*;
-    match kind {
-        #[cfg(unix)]
-        lumina_core::control::MSG_FOLDER_REQUEST => Some("file_transfer"),
-        MSG_LIST_DISPLAYS | MSG_SELECT_DISPLAY | MSG_STREAM_CONFIG | MSG_REQUEST_KEYFRAME => {
-            Some("view")
-        }
-        MSG_INPUT => Some("input"),
-        MSG_CLIPBOARD => Some("clipboard"),
-        MSG_FILE_START
-        | MSG_FILE_CHUNK
-        | MSG_FILE_ACK
-        | lumina_core::control::MSG_FILE_CANCEL
-        | MSG_LIST_DIR
-        | MSG_FILE_DOWNLOAD_REQUEST => Some("file_transfer"),
-        _ => None,
-    }
-}
-
 pub(super) async fn run_webrtc_host_control_loop(
     connection: Arc<WebRtcConnection>,
     transport: TransportLease,
@@ -225,7 +206,9 @@ pub(super) async fn run_webrtc_host_control_loop(
             Err(_) => continue,
         };
 
-        if !host_control_scope(message.kind).is_some_and(|scope| grant.allows(scope)) {
+        if !embedded_control_scope(message.kind, EmbeddedControlRoute::WebRtc)
+            .is_some_and(|scope| grant.allows(scope))
+        {
             continue;
         }
         // Recheck immediately before dispatch; queued records do not outlive local authority.
@@ -336,6 +319,14 @@ async fn dispatch_host_control(
                 // This route rejects switch-sides. A different direct
                 // peer's direction cannot suppress this admitted input.
                 crate::host::host_forward_granted_transport_input(json, grant, transport.clone());
+            }
+        }
+        lumina_core::control::MSG_SELECT_DISPLAY_PROVEN => {
+            if let Ok(request) = message.parse_select_display()
+                && let Some(reply) = ControlMessage::display_selection(&request, false)
+                && connection.send_control(&reply.encode()).await.is_err()
+            {
+                return ControlFlow::Break(());
             }
         }
         MSG_SELECT_DISPLAY => {

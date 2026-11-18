@@ -104,8 +104,7 @@ pub(in crate::routes) async fn api_create_session(
         .transport
         .filter(|t| !t.is_empty())
         .unwrap_or_else(|| "WEBRTC".into());
-    // Open the session across every ephemeral map in one transactional
-    // write, then persist it (rolled back on failure).
+    // Reserve capacity before writing the durable session.
     if let Err(refusal) = reserve_session(
         &mut state.ephemeral.write(),
         &session_id,
@@ -167,7 +166,7 @@ pub(in crate::routes) async fn api_session_status(
             .into_response();
     };
     let now = now_epoch();
-    let live = state.ephemeral.read().session_tokens.contains_key(&id);
+    let live = state.ephemeral.read().session(&id).is_some();
     let lookup = id.clone();
     let (session_row, entry) = db!(state, |s| Ok((
         s.store.get_session(&lookup)?,

@@ -916,6 +916,24 @@ fn trusted_proxy_cidr_matching() {
     assert_eq!(clean.len(), 1);
 }
 
+fn open_fixture_session(
+    state: &lumina_relay::state::AppState,
+    id: &str,
+    device: &str,
+    viewer_token: &str,
+    created: f64,
+) {
+    use lumina_relay::state::SessionCredentials;
+    use lumina_relay::util::reserve_session;
+    let mut e = state.ephemeral.write();
+    let credentials = SessionCredentials {
+        viewer: viewer_token.into(),
+        host: format!("{id}-host"),
+    };
+    reserve_session(&mut e, id, device, &credentials, "QUIC", created).unwrap();
+    e.publish_open(id);
+}
+
 #[tokio::test]
 async fn eviction_drops_expired_state() {
     use lumina_relay::state::{ONLINE_TIMEOUT_SEC, SUPPORT_CODE_TTL_SEC, WebRtcRoom};
@@ -933,48 +951,20 @@ async fn eviction_drops_expired_state() {
         .insert_support_code("OK", "dev", "hash", now_epoch() + SUPPORT_CODE_TTL_SEC)
         .unwrap();
 
-    // Stale session (no activity within the online window) is pruned everywhere;
-    // a freshly active session survives.
-    state
-        .ephemeral
-        .write()
-        .sessions
-        .insert("stale".into(), "deviceA".into());
-    state
-        .ephemeral
-        .write()
-        .session_tokens
-        .insert("stale".into(), "tok".into());
-    state
-        .ephemeral
-        .write()
-        .session_activity
-        .insert("stale".into(), now_epoch() - (ONLINE_TIMEOUT_SEC + 10.0));
-
-    state
-        .ephemeral
-        .write()
-        .sessions
-        .insert("fresh".into(), "deviceB".into());
-    state
-        .ephemeral
-        .write()
-        .session_tokens
-        .insert("fresh".into(), "tok".into());
-    state
-        .ephemeral
-        .write()
-        .session_activity
-        .insert("fresh".into(), now_epoch());
-
-    // Idle WebRTC room (never written to) is collected.
-    state.ephemeral.write().webrtc_signals.insert(
-        "room".into(),
-        WebRtcRoom {
-            last_activity: 0.0,
-            ..Default::default()
-        },
+    let now = now_epoch();
+    open_fixture_session(
+        &state,
+        "stale",
+        "deviceA",
+        "tok",
+        now - (ONLINE_TIMEOUT_SEC + 10.0),
     );
+    open_fixture_session(&state, "fresh", "deviceB", "tok", now);
+    // The stale signaling room is pruned independently of its live session.
+    state.ephemeral.write().session_mut("fresh").unwrap().room = Some(WebRtcRoom {
+        last_activity: 0.0,
+        ..Default::default()
+    });
 
     evict_state(&state);
 
@@ -982,8 +972,15 @@ async fn eviction_drops_expired_state() {
     assert!(state.store.support_code_exists("OK").unwrap());
     assert!(!state.ephemeral.read().sessions.contains_key("stale"));
     assert!(state.ephemeral.read().sessions.contains_key("fresh"));
-    assert!(!state.ephemeral.read().session_tokens.contains_key("stale"));
-    assert!(!state.ephemeral.read().webrtc_signals.contains_key("room"));
+    assert!(
+        state
+            .ephemeral
+            .read()
+            .session("fresh")
+            .unwrap()
+            .room
+            .is_none()
+    );
 }
 
 #[tokio::test]
@@ -1207,16 +1204,13 @@ async fn eviction_finalizes_session_history() {
         })
         .unwrap();
     // Same id in the live registry but stale activity -> evicted.
-    state
-        .ephemeral
-        .write()
-        .sessions
-        .insert("stale".into(), "dev".into());
-    state
-        .ephemeral
-        .write()
-        .session_activity
-        .insert("stale".into(), now_epoch() - (ONLINE_TIMEOUT_SEC + 10.0));
+    open_fixture_session(
+        &state,
+        "stale",
+        "dev",
+        "tok",
+        now_epoch() - (ONLINE_TIMEOUT_SEC + 10.0),
+    );
 
     evict_state(&state);
 
@@ -1625,8 +1619,6 @@ async fn session_notes_endpoint_persists_notes_and_tags() {
 
 #[tokio::test]
 async fn connection_queue_queues_and_promotes() {
-    use lumina_relay::util::promote_queued_viewer;
-
     let state = test_state();
     let app = build_router(state.clone(), false);
 
@@ -1653,10 +1645,11 @@ async fn connection_queue_queues_and_promotes() {
             r#"{{"deviceId":"{device_id}","password":"{password}"}}"#
         )))
         .unwrap();
-    assert_eq!(
-        app.clone().oneshot(connect).await.unwrap().status(),
-        StatusCode::OK
-    );
+    let first = app.clone().oneshot(connect).await.unwrap();
+    assert_eq!(first.status(), StatusCode::OK);
+    let first = first.into_body().collect().await.unwrap().to_bytes();
+    let first: Value = serde_json::from_slice(&first).unwrap();
+    let first_session = first["sessionId"].as_str().unwrap();
 
     // Second viewer asks to queue -> queued at position 1.
     let connect = Request::builder()
@@ -1710,8 +1703,14 @@ async fn connection_queue_queues_and_promotes() {
     assert_eq!(json["status"].as_str(), Some("queued"));
     assert_eq!(json["position"].as_i64(), Some(1));
 
-    // Promote (as the eviction loop would when the active session ends).
-    promote_queued_viewer(&state, &device_id).unwrap();
+    // Closing the active session commits its retirement and promotes the head.
+    let (status, _) = post_json(
+        app.clone(),
+        &format!("/v1/sessions/{first_session}/close"),
+        serde_json::json!({ "token": token }).to_string(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
 
     // Viewer polls again -> promoted, with session credentials.
     let q = Request::builder()
@@ -2063,13 +2062,6 @@ async fn session_close_tears_down_and_promotes_queue() {
     assert_eq!(status, StatusCode::OK, "close failed: {json}");
     assert_eq!(json["status"].as_str(), Some("closed"));
     assert!(!state.ephemeral.read().sessions.contains_key(&session_id));
-    assert!(
-        !state
-            .ephemeral
-            .read()
-            .session_tokens
-            .contains_key(&session_id)
-    );
     // Durable ledger stamped as ended.
     assert!(
         state
@@ -2172,16 +2164,7 @@ async fn pending_poll_stops_refreshing_unsignaled_ghost_sessions() {
 
     // Inject a ghost: opened 60s ago, never signaled.
     let opened_at = now_epoch() - 60.0;
-    {
-        let mut e = state.ephemeral.write();
-        e.sessions.insert("ghost_sess".into(), device_id.clone());
-        e.session_tokens
-            .insert("ghost_sess".into(), "ghost_tok".into());
-        e.session_host_tokens
-            .insert("ghost_sess".into(), "ghost_host_tok".into());
-        e.session_activity.insert("ghost_sess".into(), opened_at);
-        e.session_created.insert("ghost_sess".into(), opened_at);
-    }
+    open_fixture_session(&state, "ghost_sess", &device_id, "ghost_tok", opened_at);
 
     // Host polls (all=true): the ghost is listed but NOT refreshed.
     let (status, json) = get_json(
@@ -2195,10 +2178,9 @@ async fn pending_poll_stops_refreshing_unsignaled_ghost_sessions() {
     let activity = state
         .ephemeral
         .read()
-        .session_activity
-        .get("ghost_sess")
-        .copied()
-        .unwrap();
+        .session("ghost_sess")
+        .unwrap()
+        .last_activity;
     assert!(
         (activity - opened_at).abs() < 1.0,
         "ghost activity must stay at creation time, got {activity} vs {opened_at}"
@@ -2216,8 +2198,9 @@ async fn pending_poll_stops_refreshing_unsignaled_ghost_sessions() {
         state
             .ephemeral
             .read()
-            .signaled_sessions
-            .contains("ghost_sess")
+            .session("ghost_sess")
+            .unwrap()
+            .signaled
     );
 
     // …and the same poll now refreshes it.
@@ -2230,10 +2213,9 @@ async fn pending_poll_stops_refreshing_unsignaled_ghost_sessions() {
     let activity = state
         .ephemeral
         .read()
-        .session_activity
-        .get("ghost_sess")
-        .copied()
-        .unwrap();
+        .session("ghost_sess")
+        .unwrap()
+        .last_activity;
     assert!(
         activity > opened_at + 30.0,
         "signaled session must be refreshed"
@@ -2246,25 +2228,16 @@ async fn eviction_reaps_unsignaled_ghost_sessions() {
 
     let state = test_state();
     let now = now_epoch();
+    // A long-idle unnegotiated invitation expires even with recent activity.
+    open_fixture_session(&state, "ghost_old", "devGhost", "t", now - 121.0);
+    open_fixture_session(&state, "live_old", "devLive", "t", now - 121.0);
+    open_fixture_session(&state, "ghost_young", "devGhost", "t", now - 10.0);
     {
         let mut e = state.ephemeral.write();
-        // Ghost older than the eviction horizon — but with FRESH activity, the
-        // exact combination a host's pending poll used to keep alive forever.
-        e.sessions.insert("ghost_old".into(), "devGhost".into());
-        e.session_tokens.insert("ghost_old".into(), "t".into());
-        e.session_activity.insert("ghost_old".into(), now);
-        e.session_created.insert("ghost_old".into(), now - 121.0);
-        // Old but signaled (a real exchange happened): survives.
-        e.sessions.insert("live_old".into(), "devLive".into());
-        e.session_tokens.insert("live_old".into(), "t".into());
-        e.session_activity.insert("live_old".into(), now);
-        e.session_created.insert("live_old".into(), now - 121.0);
-        e.signaled_sessions.insert("live_old".into());
-        // Young ghost: still inside the grace horizon, survives.
-        e.sessions.insert("ghost_young".into(), "devGhost".into());
-        e.session_tokens.insert("ghost_young".into(), "t".into());
-        e.session_activity.insert("ghost_young".into(), now);
-        e.session_created.insert("ghost_young".into(), now - 10.0);
+        for session in e.sessions.values_mut() {
+            session.last_activity = now;
+        }
+        e.session_mut("live_old").unwrap().signaled = true;
     }
 
     evict_state(&state);
@@ -2274,7 +2247,6 @@ async fn eviction_reaps_unsignaled_ghost_sessions() {
         !e.sessions.contains_key("ghost_old"),
         "old ghost must be reaped"
     );
-    assert!(!e.signaled_sessions.contains("ghost_old"));
     assert!(
         e.sessions.contains_key("live_old"),
         "signaled session must survive"
@@ -2588,11 +2560,8 @@ fn signal_post(session_id: &str, token: &str) -> Request<Body> {
 async fn failed_signal_tokens_exhaust_a_budget_and_never_touch_session_state() {
     use lumina_relay::state::RATE_MAX_AUTH_FAILURES;
     let state = test_state();
-    state
-        .ephemeral
-        .write()
-        .session_tokens
-        .insert("live".into(), "right".into());
+    let opened_at = lumina_relay::util::now_epoch();
+    open_fixture_session(&state, "live", "host", "right", opened_at);
     let app = build_router(state.clone(), false);
     // Wrong token for a live session: rejected without a database lookup.
     for _ in 0..RATE_MAX_AUTH_FAILURES {
@@ -2608,9 +2577,9 @@ async fn failed_signal_tokens_exhaust_a_budget_and_never_touch_session_state() {
     );
     // Nothing was written for the rejected attempts.
     let e = state.ephemeral.read();
-    assert!(e.webrtc_signals.is_empty());
-    assert!(e.signaled_sessions.is_empty());
-    assert!(!e.session_activity.contains_key("live"));
+    let session = e.session("live").unwrap();
+    assert!(session.room.is_none() && !session.signaled);
+    assert_eq!(session.last_activity, opened_at);
 }
 
 #[tokio::test]
@@ -2686,7 +2655,6 @@ async fn failed_session_write_returns_500_and_leaves_no_phantom_session() {
     // pick up and no token a viewer could signal with.
     let e = state.ephemeral.read();
     assert!(e.sessions.is_empty(), "phantom session left behind");
-    assert!(e.session_tokens.is_empty());
 }
 
 #[tokio::test]
@@ -2863,11 +2831,13 @@ async fn device_owner_credentials_never_consume_the_failed_token_budget() {
     let state = test_state();
     let app = build_router(state.clone(), false);
     let (device_id, _password, token) = register_online(app.clone(), "owner").await;
-    state
-        .ephemeral
-        .write()
-        .sessions
-        .insert("owned".into(), device_id.clone());
+    open_fixture_session(
+        &state,
+        "owned",
+        &device_id,
+        "tok",
+        lumina_relay::util::now_epoch(),
+    );
     // Owner reads via the device token well past the failure budget.
     for _ in 0..(RATE_MAX_AUTH_FAILURES + 5) {
         let request = Request::builder()
@@ -3001,12 +2971,21 @@ async fn idle_signaling_payload_expires_without_losing_restart_admission() {
         state
             .ephemeral
             .write()
-            .webrtc_signals
-            .get_mut("idle-restart")
+            .session_mut("idle-restart")
+            .unwrap()
+            .room
+            .as_mut()
             .unwrap()
             .last_activity = now_epoch() - WEBRTC_SIGNAL_TTL_SEC - 1.0;
         evict_state(&state);
-        let room = state.ephemeral.read().webrtc_signals["idle-restart"].clone();
+        let room = state
+            .ephemeral
+            .read()
+            .session("idle-restart")
+            .unwrap()
+            .room
+            .clone()
+            .unwrap();
         assert_eq!(room.generation, generation);
         assert!(room.answered && room.restart_supported);
         assert!(room.offer.is_none() && room.answer.is_none() && room.ice.is_empty());
