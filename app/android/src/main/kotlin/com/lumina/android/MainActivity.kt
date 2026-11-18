@@ -2,19 +2,24 @@ package com.lumina.android
 
 import android.app.PictureInPictureParams
 import android.content.res.Configuration
+import android.os.Build
 import android.os.Bundle
 import android.util.Rational
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.annotation.RequiresApi
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.fragment.app.FragmentActivity
 import com.lumina.ui.LuminaApp
-import com.lumina.ui.platform.bindSessionPictureInPictureHandler
+import com.lumina.ui.platform.SessionWindowHostPolicy
+import com.lumina.ui.security.AppLockSession
+import org.koin.core.context.GlobalContext
 
-class MainActivity : FragmentActivity() {
+class MainActivity : FragmentActivity(), SessionWindowHostPolicy {
     private val autoPictureInPicture = AutoPictureInPicturePolicy()
+    private var protectedSessionVisible = false
     private var launchLink by mutableStateOf(LaunchLink(link = null, revision = 0))
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -25,8 +30,6 @@ class MainActivity : FragmentActivity() {
             setIntent(intent.setData(null))
         }
         enableEdgeToEdge()
-        bindSessionPictureInPictureHandler { active -> setSessionPictureInPictureActive(active) }
-
         setContent {
             LuminaApp(initialDeepLink = launchLink.link, deepLinkRevision = launchLink.revision)
         }
@@ -38,8 +41,22 @@ class MainActivity : FragmentActivity() {
         setIntent(intent)
     }
 
-    fun setSessionPictureInPictureActive(active: Boolean) {
-        autoPictureInPicture.sessionActive = active
+    override fun updateSessionWindow(connected: Boolean, appLockRequired: Boolean) {
+        autoPictureInPicture.sessionActive = connected && !appLockRequired
+        protectedSessionVisible = connected && appLockRequired
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        if (!isTopResumedActivity && protectedSessionVisible) GlobalContext.get().get<AppLockSession>().lock()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && protectedSessionVisible) {
+            GlobalContext.get().get<AppLockSession>().lock()
+        }
     }
 
     override fun onUserLeaveHint() {

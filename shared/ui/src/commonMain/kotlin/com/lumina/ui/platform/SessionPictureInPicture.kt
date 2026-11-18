@@ -5,7 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 
 @Composable
-expect fun ObserveSessionPictureInPicture(active: Boolean)
+internal expect fun ObserveSessionWindow(connected: Boolean, appLockRequired: Boolean)
 
 /**
  * Whether the app is showing as a picture-in-picture window right now. The session shows

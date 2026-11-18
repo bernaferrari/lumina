@@ -3,4 +3,4 @@ package com.lumina.ui.platform
 import androidx.compose.runtime.Composable
 
 @Composable
-actual fun ObserveSessionPictureInPicture(active: Boolean) = Unit
+internal actual fun ObserveSessionWindow(connected: Boolean, appLockRequired: Boolean) = Unit

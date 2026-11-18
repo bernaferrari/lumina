@@ -50,6 +50,7 @@ import com.lumina.engine.host.HostSessionManager
 import com.lumina.engine.host.HostAudioSharing
 import com.lumina.engine.host.isRemoteControlAccessibilityEnabled
 import com.lumina.engine.host.openAccessibilitySettings
+import com.lumina.engine.platform.thisDeviceName
 import com.lumina.ui.config.collectConfigAsState
 import com.lumina.ui.res.*
 import com.lumina.ui.security.SetPinDialog
@@ -315,7 +316,7 @@ private suspend fun startAndroidHost(
             shareAudio = shareAudio,
             allowControl = allowControl,
             mdnsAdvertise = connectivity.mdnsDiscovery,
-            advertiseHostName = connectivity.relayDeviceName?.takeIf { it.isNotBlank() } ?: "Android device",
+            advertiseHostName = connectivity.relayDeviceName?.takeIf { it.isNotBlank() } ?: thisDeviceName(),
         )
     context.startForegroundService(intent)
 }

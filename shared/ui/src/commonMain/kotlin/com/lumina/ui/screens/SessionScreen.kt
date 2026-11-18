@@ -66,7 +66,7 @@ import com.lumina.ui.platform.CompanionSystemBars
 import com.lumina.ui.platform.FILE_PICKER_UNAVAILABLE
 import com.lumina.ui.platform.FILE_STAGING_FAILED
 import com.lumina.ui.platform.KeepSessionScreenAwake
-import com.lumina.ui.platform.ObserveSessionPictureInPicture
+import com.lumina.ui.platform.ObserveSessionWindow
 import com.lumina.ui.platform.TrackInteractionSurface
 import com.lumina.ui.platform.canExportReceivedFolder
 import com.lumina.ui.platform.luminaSafeDrawingPadding
@@ -237,10 +237,9 @@ fun SessionScreen(
 
     KeepSessionScreenAwake(connection.connectionStatus == ConnectionStatus.CONNECTED)
 
-    ObserveSessionPictureInPicture(
-        active = !privacyLocked &&
-            !com.lumina.ui.security.LocalAppPrivacyLockEnabled.current &&
-            connection.connectionStatus == ConnectionStatus.CONNECTED,
+    ObserveSessionWindow(
+        connected = connection.connectionStatus == ConnectionStatus.CONNECTED,
+        appLockRequired = com.lumina.ui.security.LocalAppPrivacyLockEnabled.current,
     )
 
     DisposableEffect(hostId) {
