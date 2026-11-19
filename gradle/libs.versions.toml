@@ -3,6 +3,7 @@ activity-compose = "1.13.0"
 agp = "9.4.1"
 android-minSdk = "26"
 android-compileSdk = "37"
+# CMP 1.13 requires compileSdk 37.1. Android blocks set minorApiLevel = 1 on this major.
 # Google Play's 2026 target-API requirement is API 36. Targeting 37 opts into Android 17 behaviour
 # changes (including local-network access restrictions) that have not been qualified on devices.
 android-targetSdk = "36"
@@ -10,8 +11,8 @@ androidx-biometric = "1.1.0"
 play-services-code-scanner = "16.1.0"
 androidx-core = "1.19.1"
 androidx-fragment = "1.9.1"
-compose = "1.12.2"
-compose-material3 = "1.12.0-alpha03"
+compose = "1.13.0-rc01"
+compose-material3 = "1.13.0-rc01"
 coroutines = "1.11.0"
 datetime = "0.8.0"
 filekit = "0.16.0"

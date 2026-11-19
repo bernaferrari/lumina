@@ -27,10 +27,11 @@ val releaseDebugFallback =
 
 android {
     namespace = "com.lumina.android"
-    compileSdk =
-        libs.versions.android.compileSdk
-            .get()
-            .toInt()
+    compileSdk {
+        version = release(libs.versions.android.compileSdk.get().toInt()) {
+            minorApiLevel = 1
+        }
+    }
 
     defaultConfig {
         applicationId = "com.lumina.app"
