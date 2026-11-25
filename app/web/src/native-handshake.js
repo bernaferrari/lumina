@@ -49,7 +49,7 @@ export function bytesToBase64(bytes) {
 
 /**
  * @param {string} b64
- * @returns {Uint8Array}
+ * @returns {Uint8Array<ArrayBuffer>}
  */
 export function base64ToBytes(b64) {
   const binary = atob(b64);
@@ -117,7 +117,7 @@ export function buildTranscript(client, server) {
 /**
  * Concatenate Uint8Arrays.
  * @param {...Uint8Array} parts
- * @returns {Uint8Array}
+ * @returns {Uint8Array<ArrayBuffer>}
  */
 function concatBytes(...parts) {
   let len = 0;
@@ -139,13 +139,13 @@ function concatBytes(...parts) {
  * @param {Uint8Array} credential
  * @param {Uint8Array} label
  * @param {Uint8Array} transcript
- * @returns {Promise<Uint8Array>}
+ * @returns {Promise<Uint8Array<ArrayBuffer>>}
  */
 export async function deriveSessionChannelKey(sharedSecret, credential, label, transcript) {
-  const ikm = await crypto.subtle.importKey("raw", credential, "HKDF", false, ["deriveBits"]);
+  const ikm = await crypto.subtle.importKey("raw", /** @type {BufferSource} */ (credential), "HKDF", false, ["deriveBits"]);
   const info = concatBytes(label, transcript);
   const bits = await crypto.subtle.deriveBits(
-    { name: "HKDF", hash: "SHA-256", salt: sharedSecret, info },
+    { name: "HKDF", hash: "SHA-256", salt: /** @type {BufferSource} */ (sharedSecret), info },
     ikm,
     256,
   );
@@ -157,12 +157,12 @@ export async function deriveSessionChannelKey(sharedSecret, credential, label, t
  * @param {Uint8Array} authKey
  * @param {Uint8Array} transcript
  * @param {Uint8Array} role
- * @returns {Promise<Uint8Array>}
+ * @returns {Promise<Uint8Array<ArrayBuffer>>}
  */
 export async function computeAuthProof(authKey, transcript, role) {
   const key = await crypto.subtle.importKey(
     "raw",
-    authKey,
+    /** @type {BufferSource} */ (authKey),
     { name: "HMAC", hash: "SHA-256" },
     false,
     ["sign"],
@@ -184,6 +184,7 @@ function bytesEqual(a, b) {
   return diff === 0;
 }
 
+/** @param {any} hello */
 function validHello(hello) {
   if (hello?.version !== HANDSHAKE_VERSION) {
     const error = new Error("Update Lumina on both devices to establish this secure connection.");
@@ -206,19 +207,20 @@ function validHello(hello) {
  * @param {NativeHandshakeControl} control
  * @param {string} password Device password mixed into HKDF ("" for ECDHE-only).
  * @returns {Promise<{
- *   videoKey: CryptoKey,
- *   videoRaw: Uint8Array,
- *   controlRaw: Uint8Array,
- *   controlSendRaw: Uint8Array,
+ *   videoKey: import("./session-key.js").SessionKeyHandle,
+ *   videoRaw: Uint8Array<ArrayBuffer>,
+ *   controlRaw: Uint8Array<ArrayBuffer>,
+ *   controlSendRaw: Uint8Array<ArrayBuffer>,
  * } | null>}
  */
 export async function performNativeClientHandshake(control, password) {
   try {
     if (!supportsNativeX25519()) return null;
 
+    /** @type {CryptoKeyPair} */
     let keyPair;
     try {
-      keyPair = await crypto.subtle.generateKey({ name: "X25519" }, true, ["deriveBits"]);
+      keyPair = /** @type {CryptoKeyPair} */ (await crypto.subtle.generateKey({ name: "X25519" }, true, ["deriveBits"]));
     } catch {
       return null; // browser lacks X25519
     }
@@ -305,22 +307,27 @@ export async function performNativeClientHandshake(control, password) {
       controlSendRaw,
     };
   } catch (error) {
-    if (error?.name === "ProtocolVersionError") throw error;
+    if (error instanceof Error && error.name === "ProtocolVersionError") throw error;
     console.warn("native X25519 handshake failed", error);
     return null;
   }
 }
 
-/** Host parity with lumina_transport::server_handshake_io. Credentials stay local. */
+/**
+ * Host parity with lumina_transport::server_handshake_io. Credentials stay local.
+ * @param {NativeHandshakeControl} control
+ * @param {string} credential
+ */
 export async function performNativeServerHandshake(control, credential) {
   try {
     if (!credential || !supportsNativeX25519()) return null;
     const clientBuffer = await control.waitForBinary(HELLO_TIMEOUT_MS);
+    if (!clientBuffer) return null;
     const clientEnvelope = parseControlEnvelope(clientBuffer);
     if (clientEnvelope?.kind !== MSG_HANDSHAKE) return null;
     const clientHello = JSON.parse(new TextDecoder().decode(clientEnvelope.payload));
     if (!validHello(clientHello)) return null;
-    const pair = await crypto.subtle.generateKey({ name: "X25519" }, true, ["deriveBits"]);
+    const pair = /** @type {CryptoKeyPair} */ (await crypto.subtle.generateKey({ name: "X25519" }, true, ["deriveBits"]));
     const hello = {
       version: HANDSHAKE_VERSION,
       pubkey: bytesToBase64(await crypto.subtle.exportKey("raw", pair.publicKey)),
@@ -338,6 +345,7 @@ export async function performNativeServerHandshake(control, credential) {
       deriveSessionChannelKey(shared, secret, LABEL_AUTH, transcript),
     ]);
     const proofBuffer = await control.waitForBinary(HELLO_TIMEOUT_MS);
+    if (!proofBuffer) return null;
     const proofEnvelope = parseControlEnvelope(proofBuffer);
     if (proofEnvelope?.kind !== MSG_HANDSHAKE) return null;
     const proof = JSON.parse(new TextDecoder().decode(proofEnvelope.payload));

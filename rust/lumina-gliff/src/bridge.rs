@@ -177,4 +177,168 @@ mod tests {
         assert_eq!(actual, expected);
         worker.join().unwrap();
     }
+
+    struct ScriptedIo {
+        reads: Vec<io::Result<Vec<u8>>>,
+        writes: Vec<io::Result<usize>>,
+        written: Vec<u8>,
+    }
+
+    impl Read for ScriptedIo {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if self.reads.is_empty() {
+                return Ok(0);
+            }
+            match self.reads.remove(0) {
+                Ok(chunk) => {
+                    let n = chunk.len().min(buf.len());
+                    buf[..n].copy_from_slice(&chunk[..n]);
+                    Ok(n)
+                }
+                Err(error) => Err(error),
+            }
+        }
+    }
+
+    impl Write for ScriptedIo {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            if self.writes.is_empty() {
+                self.written.extend_from_slice(buf);
+                return Ok(buf.len());
+            }
+            match self.writes.remove(0) {
+                Ok(n) => {
+                    let n = n.min(buf.len());
+                    self.written.extend_from_slice(&buf[..n]);
+                    Ok(n)
+                }
+                Err(error) => Err(error),
+            }
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn read_some_enforces_buffer_limit_and_handles_transient_errors() {
+        let mut io = ScriptedIo {
+            reads: vec![
+                Err(io::Error::new(io::ErrorKind::WouldBlock, "wait")),
+                Err(io::Error::new(io::ErrorKind::Interrupted, "retry")),
+                Ok(vec![7; 32]),
+                Ok(vec![]),
+            ],
+            writes: vec![],
+            written: vec![],
+        };
+        let mut buf = Vec::new();
+        assert!(read_some(&mut io, &mut buf).unwrap());
+        assert!(buf.is_empty());
+        assert!(read_some(&mut io, &mut buf).unwrap());
+        assert!(buf.is_empty());
+        assert!(read_some(&mut io, &mut buf).unwrap());
+        assert_eq!(buf.len(), 32);
+        // EOF signals closed stream.
+        assert!(!read_some(&mut io, &mut buf).unwrap());
+
+        // Buffer at BUFFER_LIMIT must not read further bytes.
+        let mut full = vec![1u8; BUFFER_LIMIT];
+        let mut err_reader = ScriptedIo {
+            reads: vec![Err(io::Error::new(io::ErrorKind::BrokenPipe, "boom"))],
+            writes: vec![],
+            written: vec![],
+        };
+        assert!(read_some(&mut err_reader, &mut full).unwrap());
+        assert_eq!(full.len(), BUFFER_LIMIT);
+
+        // Buffer near BUFFER_LIMIT caps read slice to remaining capacity.
+        let mut almost_full = vec![1u8; BUFFER_LIMIT - 4];
+        let mut big_reader = ScriptedIo {
+            reads: vec![Ok(vec![9u8; 64])],
+            writes: vec![],
+            written: vec![],
+        };
+        assert!(read_some(&mut big_reader, &mut almost_full).unwrap());
+        assert_eq!(almost_full.len(), BUFFER_LIMIT);
+
+        // Fatal error propagates.
+        let mut fatal = ScriptedIo {
+            reads: vec![Err(io::Error::new(io::ErrorKind::ConnectionReset, "reset"))],
+            writes: vec![],
+            written: vec![],
+        };
+        let mut empty = Vec::new();
+        assert_eq!(
+            read_some(&mut fatal, &mut empty).unwrap_err().kind(),
+            io::ErrorKind::ConnectionReset
+        );
+    }
+
+    #[test]
+    fn write_some_handles_empty_partial_transient_zero_and_fatal_errors() {
+        let mut writer = ScriptedIo {
+            reads: vec![],
+            writes: vec![
+                Err(io::Error::new(io::ErrorKind::WouldBlock, "wait")),
+                Err(io::Error::new(io::ErrorKind::Interrupted, "retry")),
+                Ok(2),
+                Ok(0),
+                Err(io::Error::new(io::ErrorKind::BrokenPipe, "pipe")),
+            ],
+            written: vec![],
+        };
+        let mut empty = Vec::new();
+        write_some(&mut writer, &mut empty).unwrap();
+
+        let mut buf = b"hello".to_vec();
+        write_some(&mut writer, &mut buf).unwrap();
+        assert_eq!(buf, b"hello");
+        write_some(&mut writer, &mut buf).unwrap();
+        assert_eq!(buf, b"hello");
+        write_some(&mut writer, &mut buf).unwrap();
+        assert_eq!(writer.written, b"he");
+        assert_eq!(buf, b"llo");
+        assert_eq!(
+            write_some(&mut writer, &mut buf).unwrap_err().kind(),
+            io::ErrorKind::WriteZero
+        );
+        assert_eq!(
+            write_some(&mut writer, &mut buf).unwrap_err().kind(),
+            io::ErrorKind::BrokenPipe
+        );
+    }
+
+    #[test]
+    fn pump_flushes_remote_to_client_on_remote_eof_and_propagates_channel_error() {
+        let (mut client, local) = pair();
+        let (mut remote, mut channel) = pair();
+        local.set_nonblocking(true).unwrap();
+        channel.set_nonblocking(true).unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let signal = Arc::clone(&stop);
+        let worker = thread::spawn(move || pump(&mut channel, local, &signal).unwrap());
+        let expected = vec![0x5A; 32 * 1024];
+        remote.write_all(&expected).unwrap();
+        remote.shutdown(std::net::Shutdown::Write).unwrap();
+        let mut actual = vec![0; expected.len()];
+        client.read_exact(&mut actual).unwrap();
+        assert_eq!(actual, expected);
+        worker.join().unwrap();
+
+        // Channel error propagates out of pump.
+        let (_client2, local2) = pair();
+        local2.set_nonblocking(true).unwrap();
+        let mut broken = ScriptedIo {
+            reads: vec![Err(io::Error::new(io::ErrorKind::BrokenPipe, "broken"))],
+            writes: vec![],
+            written: vec![],
+        };
+        let err = pump(&mut broken, local2, &AtomicBool::new(false)).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::BrokenPipe);
+    }
 }

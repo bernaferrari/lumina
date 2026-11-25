@@ -1,7 +1,6 @@
 package com.lumina.ui.screens
 
 import androidx.compose.runtime.Composable
-import com.lumina.ui.platform.readClipboardText
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -15,6 +14,7 @@ import com.lumina.ui.components.session.SessionChatSheet
 import com.lumina.ui.components.session.SessionPermissionDialog
 import com.lumina.ui.components.session.SessionTunnelSheet
 import com.lumina.ui.platform.canExportReceivedFolder
+import com.lumina.ui.platform.readClipboardText
 import com.lumina.ui.res.*
 import com.lumina.ui.viewmodel.SessionViewModel
 

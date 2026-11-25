@@ -634,4 +634,50 @@ mod tests {
         ));
         assert!(started.elapsed() < Duration::from_secs(1));
     }
+
+    #[test]
+    fn connect_cancellation_checks_state_deadline_and_pre_cancelled_tracking() {
+        let cancellation = RdpConnectCancellation::default();
+        assert!(cancellation.check().is_ok());
+
+        let past = Instant::now()
+            .checked_sub(Duration::from_millis(1))
+            .unwrap_or_else(Instant::now);
+        assert_eq!(
+            cancellation.check_until(past).unwrap_err().kind(),
+            ErrorKind::TimedOut
+        );
+
+        let future = Instant::now() + Duration::from_secs(10);
+        assert!(cancellation.check_until(future).is_ok());
+
+        cancellation.cancel();
+        assert_eq!(
+            cancellation.check().unwrap_err().kind(),
+            ErrorKind::Interrupted
+        );
+        assert_eq!(
+            cancellation.check_until(future).unwrap_err().kind(),
+            ErrorKind::Interrupted
+        );
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let socket = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        assert_eq!(
+            cancellation.track(&socket).err().unwrap().kind(),
+            ErrorKind::Interrupted
+        );
+    }
+
+    #[test]
+    fn rdp_credentials_rejected_distinguishes_logon_failures_from_other_errors() {
+        let logon_denied = sspi::Error::new(sspi::ErrorKind::LogonDenied, "bad password");
+        assert!(rdp_credentials_rejected(&logon_denied));
+
+        let other_sspi = sspi::Error::new(sspi::ErrorKind::InternalError, "other");
+        assert!(!rdp_credentials_rejected(&other_sspi));
+
+        let io_err = std::io::Error::new(ErrorKind::ConnectionReset, "reset");
+        assert!(!rdp_credentials_rejected(&io_err));
+    }
 }

@@ -7,10 +7,11 @@ import com.lumina.connectivity.relay.manualRelayHostId
 import com.lumina.connectivity.relay.syncRelayBootstrap
 import com.lumina.connectivity.vnc.VncMachineStore
 import com.lumina.connectivity.vnc.connectionProfileForHost
+import com.lumina.domain.coroutines.suspendRunCatching
+import com.lumina.domain.model.ConnectionProfile
 import com.lumina.domain.model.LuminaConfig
 import com.lumina.domain.model.RdpMachine
 import com.lumina.domain.model.RemoteHost
-import com.lumina.domain.model.ConnectionProfile
 import com.lumina.domain.model.SessionInvitation
 import com.lumina.domain.model.TransportPreference
 import com.lumina.domain.model.VncMachine
@@ -210,7 +211,7 @@ class HomeConnectCoordinator(
             config.connectivity.relayDeviceToken
                 ?.trim()
                 ?.takeIf { it.isNotEmpty() } ?: return null
-        return runCatching {
+        return suspendRunCatching {
             relayDeviceRegistry.createSupportCode(relayUrl, deviceId, token).code
         }.getOrNull()
     }
@@ -228,7 +229,8 @@ class HomeConnectCoordinator(
             normalizeRelayUrl(it) ?: throw IllegalArgumentException("This invitation is damaged. Ask for a new one.")
         }
         val normalized = invitation.copy(relayUrl = relayUrl)
-        if (relayUrl != null && relayUrl != configRepository.getConfig().connectivity.relayUrl?.trimEnd('/') &&
+        if (relayUrl != null &&
+            relayUrl != configRepository.getConfig().connectivity.relayUrl?.trimEnd('/') &&
             pairedInvitationProfile(normalized) == null
         ) {
             throw IllegalArgumentException("Use the computer’s pairing link to connect through a different relay.")

@@ -2,14 +2,14 @@ package com.lumina.ui.viewmodel.session
 
 import com.lumina.domain.model.RemoteDisplay
 import com.lumina.engine.protocol.DisplaySelectionOutcome
+import com.lumina.engine.protocol.LuminaProtocolEngine
 import com.lumina.engine.protocol.ProtocolEngine
+import com.lumina.engine.protocol.WebRtcProtocolEngine
 import com.lumina.ui.platform.canConfirmMonitorPresentation
 import com.lumina.ui.res.Res
-import com.lumina.ui.res.session_display_switch_presentation_unavailable
-import com.lumina.engine.protocol.LuminaProtocolEngine
-import com.lumina.engine.protocol.WebRtcProtocolEngine
-import com.lumina.ui.res.session_display_switch_requested
 import com.lumina.ui.res.session_display_switch_failed
+import com.lumina.ui.res.session_display_switch_presentation_unavailable
+import com.lumina.ui.res.session_display_switch_requested
 import com.lumina.ui.text.uiText
 import com.lumina.ui.viewmodel.SessionSideEffect
 import com.lumina.ui.viewmodel.SessionUiState
@@ -128,7 +128,8 @@ class SessionDisplayController(
             null
         }
         currentCoroutineContext().ensureActive()
-        fun ownsSelection() = engine === engineProvider() && hostId == state.connection.hostId &&
+        fun ownsSelection() = engine === engineProvider() &&
+            hostId == state.connection.hostId &&
             (engine == null || (engine.isConnected && engine.sessionGeneration == generation))
         if (!ownsSelection()) return
         if (outcome == null) {

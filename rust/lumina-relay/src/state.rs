@@ -442,11 +442,6 @@ pub struct PinDeviceRequest {
     pub pinned: bool,
 }
 
-#[derive(Deserialize)]
-pub struct MagicLinkRequestBody {
-    pub email: String,
-}
-
 /// One row in the append-only session-history log, written on every successful
 /// session connect. The viewer IP is stored only as a SHA-256 hash for privacy.
 #[derive(Clone, Serialize)]

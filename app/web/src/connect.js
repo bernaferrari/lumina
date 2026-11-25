@@ -63,7 +63,8 @@ function validateHost(host) {
  */
 export function defaultHost() {
   const params = new URLSearchParams(location.search);
-  if (params.get("host")) return params.get("host").trim();
+  const host = params.get("host");
+  if (host) return host.trim();
   return localStorage.getItem("lumina.host") || location.hostname || "127.0.0.1";
 }
 
@@ -203,7 +204,8 @@ export function hostFromWsUrl(wsUrl) {
  * @returns {string | null}
  */
 export function gatewayUrlForHost(host) {
-  return parseHostInput(host)?.wsUrl ?? null;
+  const parsed = parseHostInput(host);
+  return parsed?.mode === "gateway" ? parsed.wsUrl : null;
 }
 
 /**

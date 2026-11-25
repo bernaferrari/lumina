@@ -12,25 +12,35 @@ const SIGNAL_REQUEST_TIMEOUT_MS = 5_000;
 const CONTROL_OPEN_TIMEOUT_MS = 15_000;
 const CONTROL_BUFFER_LOW_THRESHOLD = 1_048_576; // 1 MiB SCTP backpressure threshold
 
+/** @param {string | undefined | null} sdp */
 export function sdpFingerprints(sdp) {
   return [...new Set((sdp ?? "").split(/\r?\n/)
     .filter(line => line.startsWith("a=fingerprint:"))
     .map(line => line.slice("a=fingerprint:".length).trim().toLowerCase()))].sort().join("\n");
 }
 
-/** Export a self-contained SDP so no candidate can cross ICE generations. */
+/**
+ * Export a self-contained SDP so no candidate can cross ICE generations.
+ * @param {RTCPeerConnection} pc
+ * @param {RTCLocalSessionDescriptionInit} description
+ * @param {AbortSignal} owner
+ */
 export async function gatherRestartDescription(pc, description, owner) {
   owner.throwIfAborted();
   await pc.setLocalDescription(description);
   return waitForRestartCandidates(pc, owner);
 }
 
+/**
+ * @param {RTCPeerConnection} pc
+ * @param {AbortSignal} owner
+ */
 export async function waitForRestartCandidates(pc, owner) {
   owner.throwIfAborted();
   if (pc.iceGatheringState !== "complete") {
     const gatherDeadline = AbortSignal.timeout(5_000);
     const waiting = AbortSignal.any([owner, gatherDeadline]);
-    await new Promise(resolve => {
+    await new Promise((resolve) => {
       const stop = () => {
         pc.removeEventListener("icegatheringstatechange", check);
         waiting.removeEventListener("abort", finish);
@@ -38,9 +48,9 @@ export async function waitForRestartCandidates(pc, owner) {
       const check = () => {
         if (pc.iceGatheringState !== "complete") return;
         stop();
-        resolve();
+        resolve(undefined);
       };
-      const finish = () => { stop(); resolve(); };
+      const finish = () => { stop(); resolve(undefined); };
       pc.addEventListener("icegatheringstatechange", check);
       waiting.addEventListener("abort", finish, { once: true });
       if (waiting.aborted) finish();
@@ -53,36 +63,50 @@ export async function waitForRestartCandidates(pc, owner) {
   return sdp;
 }
 
+/**
+ * @param {unknown} iceServers
+ * @returns {RTCIceServer[]}
+ */
 export function normalizeIceServers(iceServers) {
   if (!Array.isArray(iceServers) || iceServers.length === 0) {
     return DEFAULT_ICE_SERVERS;
   }
+  /** @param {unknown} url @returns {url is string} */
   const validUrl = (url) => typeof url === "string" && /^(?:stun|stuns|turn|turns):[^\s]+$/i.test(url);
   return iceServers.flatMap((entry) => {
     if (typeof entry === "string") return validUrl(entry) ? [{ urls: entry }] : [];
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) return [];
-    const urls = entry.urls ?? entry.url;
+    const rec = /** @type {Record<string, any>} */ (entry);
+    const urls = rec.urls ?? rec.url;
     const usableUrls = (Array.isArray(urls) ? urls : [urls]).filter(validUrl);
     if (usableUrls.length === 0) return [];
+    /** @type {RTCIceServer} */
     const normalized = { urls: usableUrls };
-    for (const field of ["username", "credential"]) {
-      if (entry[field] === undefined) continue;
-      if (typeof entry[field] !== "string") return [];
-      normalized[field] = entry[field];
+    for (const field of /** @type {const} */ (["username", "credential"])) {
+      if (rec[field] === undefined) continue;
+      if (typeof rec[field] !== "string") return [];
+      normalized[field] = rec[field];
     }
     return [normalized];
   });
 }
 
+/** @param {string} relayEndpoint */
 function signalingRoot(relayEndpoint) {
   return relayEndpoint.replace(/\/$/, "");
 }
 
+/** @param {AbortSignal} [owner] */
 function relayRequestSignal(owner) {
   const deadline = AbortSignal.timeout(SIGNAL_REQUEST_TIMEOUT_MS);
   return owner ? AbortSignal.any([owner, deadline]) : deadline;
 }
 
+/**
+ * @param {string} signalingUrl
+ * @param {object} envelope
+ * @param {AbortSignal} [owner]
+ */
 async function postSignal(signalingUrl, envelope, owner) {
   const response = await fetch(`${signalingUrl}/v1/webrtc/signal`, {
     method: "POST",
@@ -96,6 +120,14 @@ async function postSignal(signalingUrl, envelope, owner) {
   }
 }
 
+/**
+ * @param {string} signalingUrl
+ * @param {string} sessionId
+ * @param {string} token
+ * @param {string} role
+ * @param {AbortSignal} [owner]
+ * @param {number} [since]
+ */
 async function pollSignal(signalingUrl, sessionId, token, role, owner, since = 0) {
   const url = new URL(`${signalingUrl}/v1/webrtc/signal`);
   url.searchParams.set("sessionId", sessionId);
@@ -118,6 +150,7 @@ async function pollSignal(signalingUrl, sessionId, token, role, owner, since = 0
  *
  * @param {string} relayEndpoint Relay base URL.
  * @param {string} token Relay session token.
+ * @param {AbortSignal} [owner]
  * @returns {Promise<unknown[] | null>} The refreshed ICE server list, or `null`.
  */
 export async function fetchIceServers(relayEndpoint, token, owner) {
@@ -173,12 +206,14 @@ export class LuminaWebRtcViewer {
    * @param {(packet: ArrayBuffer) => void} options.onVideoPacket
    * @param {(text: string) => void} [options.onClipboard]
    * @param {(event: { pcm: Int16Array, sample_rate: number, channels: number }) => void} [options.onAudioPcm]
-   * @param {(displays: object[]) => void} [options.onDisplays]
-   * @param {(event: object) => void} [options.onDisplaySelection]
-   * @param {(cursor: object) => void} [options.onCollabCursor]
-   * @param {(event: object) => void} [options.onFileEvent]
+   * @param {(displays: any[]) => void} [options.onDisplays]
+   * @param {(event: any) => void} [options.onDisplaySelection]
+   * @param {(cursor: any) => void} [options.onCollabCursor]
+   * @param {(event: any) => void} [options.onFileEvent]
    * @param {(state: string) => void} [options.onConnectionState]
-   * @param {(result: { mode: string, videoKey?: CryptoKey }) => void} [options.onE2ee]
+   * @param {(result: { mode: string, videoKey?: import("./session-key.js").SessionKeyHandle, videoCodec?: string, videoProfile?: string }) => void} [options.onE2ee]
+   * @param {typeof DEFAULT_VIDEO_PROFILE} [options.videoProfile]
+   * @param {string[] | null} [options.videoCodecs]
    */
   constructor({
     relayEndpoint,
@@ -214,30 +249,39 @@ export class LuminaWebRtcViewer {
     this.onE2ee = onE2ee;
     this.videoProfile = videoProfile;
     this.videoCodecs = videoCodecs === null ? null : [...videoCodecs];
+    /** @type {ReturnType<typeof createSessionInbox> | null} */
     this.sessionInbox = null;
     this.mediaReady = false;
+    /** @type {RTCPeerConnection | null} */
     this.pc = null;
+    /** @type {RTCDataChannel | null} */
     this.videoChannel = null;
+    /** @type {RTCDataChannel | null} */
     this.controlChannel = null;
+    /** @type {number | null} */
     this.pollTimer = null;
+    /** @type {ReturnType<typeof setTimeout> | null} */
+    this.connectionGrace = null;
     this.signaling = new AbortController();
     this.closed = false;
     this.connected = false;
     this.videoReassembler = new VideoFrameReassembler();
-    /** @type {((buf: ArrayBuffer) => void) | null} */
+    /** @type {((buf: ArrayBuffer | null) => void) | null} */
     this._handshakeWaiter = null;
     /** @type {ArrayBuffer[]} */
     this._earlyControl = [];
-    /** @type {((ch: RTCDataChannel) => void) | null} */
+    /** @type {((ch: RTCDataChannel | null) => void) | null} */
     this._controlOpenResolve = null;
     /** True while native handshake owns the control channel. */
     this._handshakeActive = false;
+    /** @type {ControlRecords | null} */
     this.controlRecords = null;
     /** @type {ReturnType<typeof setTimeout> | null} */
     this._iceRefreshTimer = null;
     /** Last-seen `ts` cursor for incremental ICE polling (`&since=`). */
     this._iceCursor = 0;
     this.iceGeneration = 0;
+    this.remoteFingerprint = "";
     this.restartSupported = false;
     this.restartingIce = false;
   }
@@ -258,7 +302,7 @@ export class LuminaWebRtcViewer {
     this.pc.onconnectionstatechange = () => {
       if (this.closed || this.pc !== pc) return;
       const state = pc.connectionState;
-      clearTimeout(this.connectionGrace);
+      if (this.connectionGrace !== null) clearTimeout(this.connectionGrace);
       this.connectionGrace = null;
       if (state === "disconnected" || (state === "failed" && this.restartSupported && this.mediaReady)) {
         this.connected = false;
@@ -305,7 +349,7 @@ export class LuminaWebRtcViewer {
           if (message.data instanceof ArrayBuffer) {
             const packet = this.videoReassembler.push(message.data);
             const header = packet && parseVideoPacket(packet);
-            if (header?.encrypted && header.payload.byteLength >= 29 && this.mediaReady) this.onVideoPacket(packet);
+            if (packet && header?.encrypted && header.payload.byteLength >= 29 && this.mediaReady) this.onVideoPacket(packet);
           }
         };
       }
@@ -536,6 +580,10 @@ export class LuminaWebRtcViewer {
     }
   }
 
+  /**
+   * @param {RTCPeerConnection} pc
+   * @param {AbortSignal} sessionOwner
+   */
   async restartIce(pc, sessionOwner) {
     if (this.restartingIce || this.pc !== pc || sessionOwner.aborted) return;
     this.restartingIce = true;
@@ -586,6 +634,7 @@ export class LuminaWebRtcViewer {
     }
   }
 
+  /** @param {ArrayBuffer} buffer */
   handleControlMessage(buffer) {
     const pc = this.pc;
     if (this.closed || !pc || !this.controlRecords || !this.mediaReady) return Promise.resolve();
@@ -599,32 +648,33 @@ export class LuminaWebRtcViewer {
     return decodeControlMessage(authenticated)
       .then((event) => {
         if (!event || this.closed || this.pc !== pc) return;
-        switch (event.type) {
+        const ev = /** @type {any} */ (event);
+        switch (ev.type) {
           case "clipboard":
-            if (event.text) this.onClipboard?.(event.text);
+            if (ev.text) this.onClipboard?.(ev.text);
             break;
           case "audio_pcm":
-            if (event.pcm) {
+            if (ev.pcm) {
               this.onAudioPcm?.({
-                pcm: event.pcm,
-                sample_rate: event.sample_rate,
-                channels: event.channels,
+                pcm: ev.pcm,
+                sample_rate: ev.sample_rate,
+                channels: ev.channels,
               });
             }
             break;
           case "displays":
-            if (Array.isArray(event.displays)) this.onDisplays?.(event.displays);
+            if (Array.isArray(ev.displays)) this.onDisplays?.(ev.displays);
             break;
           case "display_selection":
-            this.onDisplaySelection?.(event);
+            this.onDisplaySelection?.(ev);
             break;
           case "collab_cursor":
-            this.onCollabCursor?.(event);
+            this.onCollabCursor?.(ev);
             break;
           case "file_start":
           case "file_chunk":
           case "file_ack":
-            this.onFileEvent?.(event);
+            this.onFileEvent?.(ev);
             break;
           default:
             break;
@@ -636,6 +686,7 @@ export class LuminaWebRtcViewer {
       });
   }
 
+  /** @param {ArrayBuffer} buffer */
   sendControl(buffer) {
     assertControlMessageSize(buffer);
     if (!this.controlRecords || !this.controlChannel || this.controlChannel.readyState !== "open") return false;
@@ -643,6 +694,7 @@ export class LuminaWebRtcViewer {
     return true;
   }
 
+  /** @param {ArrayBuffer} buffer */
   sendHandshake(buffer) {
     if (!this._handshakeActive || this.controlRecords || parseControlEnvelope(buffer)?.kind !== MSG_HANDSHAKE) return false;
     if (!this.controlChannel || this.controlChannel.readyState !== "open") return false;
@@ -671,7 +723,7 @@ export class LuminaWebRtcViewer {
             clearInterval(timer);
             channel.removeEventListener("bufferedamountlow", check);
             channel.removeEventListener("close", check);
-            resolve();
+            resolve(undefined);
           };
           const check = () => {
             if (!stillActive() || this.closed || this.controlChannel !== channel || channel.readyState !== "open"
@@ -779,7 +831,7 @@ export class LuminaWebRtcViewer {
   }
 
   disconnect() {
-    clearTimeout(this.connectionGrace);
+    if (this.connectionGrace !== null) clearTimeout(this.connectionGrace);
     this.connectionGrace = null;
     this.mediaReady = false;
     this.sessionInbox?.close();
@@ -836,7 +888,8 @@ export function earliestTurnExpiry(iceServers) {
   let best = null;
   for (const entry of iceServers) {
     if (!entry || typeof entry !== "object") continue;
-    const user = entry.username ?? entry.userName;
+    const rec = /** @type {Record<string, any>} */ (entry);
+    const user = rec.username ?? rec.userName;
     if (typeof user !== "string" || !user.includes(":")) continue;
     const exp = Number.parseInt(user.split(":")[0], 10);
     if (!Number.isFinite(exp) || exp <= 0) continue;

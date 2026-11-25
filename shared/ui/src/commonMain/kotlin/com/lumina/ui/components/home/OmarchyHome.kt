@@ -270,7 +270,10 @@ internal fun OmarchyHome(
                         Spacer(Modifier.width(6.dp))
                     }
                     if (addPlacement == HomeAddPlacement.Heading) {
-                        AddComputerButton(onAdd, label = stringResource(if (desktopLayout) Res.string.ux_add_computer else Res.string.ux_add))
+                        AddComputerButton(
+                            onAdd,
+                            label = stringResource(if (desktopLayout) Res.string.ux_add_computer else Res.string.ux_add),
+                        )
                     }
                 }
             }
@@ -286,11 +289,18 @@ internal fun OmarchyHome(
                     selected = onSelect != null && host.id == selectedHostId,
                     onRename = { onRename(host) },
                     onRemove = { onRemove(host) },
-                    onOpenCompanion = onOpenCompanion?.takeUnless { host.capabilities.transport == com.lumina.domain.model.TransportType.GLIFF }
+                    onOpenCompanion = onOpenCompanion?.takeUnless {
+                        host.capabilities.transport ==
+                            com.lumina.domain.model.TransportType.GLIFF
+                    }
                         ?.let { open -> { open(host) } },
                     transport = transportOverrides[host.id] ?: defaultTransport,
                     onSetTransport = onSetTransport
-                        ?.takeUnless { isVncHostId(host.id) || isRdpHostId(host.id) || host.capabilities.transport == com.lumina.domain.model.TransportType.GLIFF }
+                        ?.takeUnless {
+                            isVncHostId(host.id) ||
+                                isRdpHostId(host.id) ||
+                                host.capabilities.transport == com.lumina.domain.model.TransportType.GLIFF
+                        }
                         ?.let { set -> { preference: TransportPreference -> set(host, preference) } },
                     modifier = Modifier
                         .fillMaxWidth()

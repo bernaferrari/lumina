@@ -114,8 +114,7 @@ interface ProtocolEngine {
 
     suspend fun sendInputEvent(event: InputEvent): Result<Unit>
 
-    suspend fun sendInputEventForFrame(event: InputEvent, timestampUs: Long?): Result<Unit> =
-        sendInputEvent(event)
+    suspend fun sendInputEventForFrame(event: InputEvent, timestampUs: Long?): Result<Unit> = sendInputEvent(event)
 
     suspend fun fetchDesktopCompanion(): Result<DesktopCompanionSnapshot> =
         unsupportedProtocolOperation("Desktop companion is unavailable for this transport")
@@ -164,9 +163,6 @@ interface ProtocolEngine {
 
     suspend fun captureScreenshot(): Result<VideoFrame> = unsupportedProtocolOperation("Screenshots are unavailable for this transport")
 
-    suspend fun sendWhiteboard(pathsJson: String): Result<Unit> =
-        unsupportedProtocolOperation("Shared drawing is unavailable for this transport")
-
     /** True only when the authenticated peer explicitly advertises this action. */
     val supportsSwitchSides: Boolean get() = false
 
@@ -176,10 +172,6 @@ interface ProtocolEngine {
 
     suspend fun sendSessionTransfer(transferId: String, fromDevice: String, toDevice: String, message: String?): Result<Unit> =
         unsupportedProtocolOperation("Session transfer is unavailable for this transport")
-
-    suspend fun startVpnTunnel(configJson: String): Result<Unit> = unsupportedProtocolOperation("VPN is unavailable for this transport")
-
-    suspend fun stopVpnTunnel(): Result<Unit> = unsupportedProtocolOperation("VPN is unavailable for this transport")
 
     suspend fun openTcpTunnel(localPort: Int): Result<String> = unsupportedProtocolOperation("Tunnels are unavailable for this transport")
 
@@ -449,7 +441,8 @@ enum class TransferDirection { UPLOAD, DOWNLOAD }
 
 data class FileTransferHandle(val id: String, val totalBytes: Long)
 
-
-internal fun attachPresentedFrame(serialized: String, timestampUs: Long?): String =
-    if (timestampUs == null || !serialized.endsWith('}')) serialized
-    else serialized.dropLast(1) + ",\"presented_frame_us\":$timestampUs}"
+internal fun attachPresentedFrame(serialized: String, timestampUs: Long?): String = if (timestampUs == null || !serialized.endsWith('}')) {
+    serialized
+} else {
+    serialized.dropLast(1) + ",\"presented_frame_us\":$timestampUs}"
+}

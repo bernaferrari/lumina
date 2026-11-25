@@ -116,10 +116,6 @@
     <string name="settings_experimental">[Éẋþéŕîɱéñţåļ šéššîöñ ƒéåţûŕéš öñé ţŵö ţĥŕéé]</string>
     <string name="settings_collab">[Çöļļåƀöŕåţîöñ çûŕšöŕš öñé ţŵö]</string>
     <string name="settings_collab_desc">[Šĥöŵ çöļļåƀöŕåţöŕ þöîñţéŕš đûŕîñĝ ñåţîṽé šéššîöñš. öñé ţŵö ţĥŕéé ƒöûŕ]</string>
-    <string name="settings_ai">[ÅÎ åššîšţ ĥööķš öñé ţŵö]</string>
-    <string name="settings_ai_desc">[Ŕéšéŕṽéđ ƒöŕ ƒûţûŕé šéššîöñ åššîšţ ƒéåţûŕéš. öñé ţŵö ţĥŕéé ƒöûŕ]</string>
-    <string name="settings_printing">[ŔĐÞ þŕîñţîñĝ ñéĝöţîåţîöñ öñé ţŵö ţĥŕéé]</string>
-    <string name="settings_printing_desc">[Åđṽéŕţîšé þŕîñţîñĝ öñ çöɱþåţîƀļé Ŵîñđöŵš ŔĐÞ ĥöšţš. öñé ţŵö ţĥŕéé ƒöûŕ]</string>
     <string name="settings_trust_last">[Ţŕûšţ ļåšţ çöññéçţéđ đéṽîçé öñé ţŵö ţĥŕéé]</string>
     <string name="settings_codec">[Çöđéç öñé]</string>
     <string name="settings_resolution_cap">[Ŕéšöļûţîöñ çåþ öñé ţŵö]</string>
@@ -183,8 +179,6 @@
     <string name="session_diagnostic_remedy_update">[Ûþđåţé ţĥé åþþ åñđ ĥöšţ öñé ţŵö]</string>
     <string name="session_diagnostic_retry">[Ţŕý åĝåîñ öñé]</string>
     <string name="session_diagnostic_reconnect">[Ŕéçöññéçţ öñé]</string>
-    <string name="session_done_drawing">[Đöñé đŕåŵîñĝ öñé]</string>
-    <string name="session_annotate">[Åññöţåţé öñé]</string>
     <string name="session_permissions">[Þéŕɱîššîöñš öñé]</string>
     <string name="session_allow_input">[Åļļöŵ îñþûţ öñé]</string>
     <string name="session_allow_file_transfer">[Åļļöŵ ƒîļé ţŕåñšƒéŕ öñé ţŵö]</string>
@@ -287,11 +281,18 @@
     <string name="connecting_error">[Çĥéçķ ţĥåţ ţĥé öţĥéŕ çöɱþûţéŕ îš åŵåķé, Ļûɱîñå îš öþéñ ţĥéŕé, åñđ ýöû’ŕé öñ ţĥé šåɱé ñéţŵöŕķ öŕ ûšîñĝ å Ļûɱîñå ÎĐ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ šéṽéñ éîĝĥţ]</string>
     <string name="connecting_setup">[Šéţţîñĝ ûþ å šéçûŕé çöññéçţîöñ… öñé ţŵö ţĥŕéé]</string>
     <string name="host_start_sharing">[Šţåŕţ šĥåŕîñĝ öñé ţŵö]</string>
+    <string name="host_share_app_view_only">[Ļéţ ɱé šéļéçţ å ŵîñđöŵ öŕ šçŕééñ ţö šĥåŕé (ṽîéŵ öñļý) öñé ţŵö ţĥŕéé ƒöûŕ]</string>
+    <string name="host_share_device_audio">[Îñçļûđé đéṽîçé åûđîö öñé ţŵö]</string>
+    <string name="host_starting_device_audio">[Šţåŕţîñĝ åûđîö šĥåŕîñĝ… öñé ţŵö]</string>
+    <string name="host_sharing_device_audio">[Šĥåŕîñĝ šçŕééñ åñđ đéṽîçé åûđîö. öñé ţŵö ţĥŕéé]</string>
+    <string name="host_sharing_video_only">[Đéṽîçé åûđîö îš öƒƒ. öñé ţŵö]</string>
+    <string name="host_device_audio_unavailable">[Đéṽîçé åûđîö îš ûñåṽåîļåƀļé. Ýöûŕ šçŕééñ îš šţîļļ šĥåŕéđ. öñé ţŵö ţĥŕéé ƒöûŕ]</string>
     <string name="host_stop_sharing">[Šţöþ šĥåŕîñĝ öñé]</string>
     <string name="onb_step_of">[Šţéþ %1$d öƒ %2$d öñé]</string>
     <string name="onb_welcome_title">[Šĥåŕé ţĥîš çöɱþûţéŕ öñé ţŵö]</string>
     <string name="onb_relay_title">[Ŕéåçĥ ýöûŕ çöɱþûţéŕš ƒŕöɱ åñýŵĥéŕé öñé ţŵö ţĥŕéé]</string>
     <string name="onb_relay_body">[Åđđ å çöññéçţîöñ šéŕṽéŕ šö ýöû çåñ ƀé ŕéåçĥéđ ŵîţĥ å 9-đîĝîţ ÎĐ åŵåý ƒŕöɱ ĥöɱé Ŵî‑Ƒî. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ]</string>
+    <string name="onb_use_local_network">[Ûšé ļöçåļ ñéţŵöŕķ öñé ţŵö]</string>
     <string name="onb_pin_title">[Þŕöţéçţ ţĥîš đéṽîçé öñé ţŵö]</string>
     <string name="onb_pin_body">[Šéţ å ÞÎÑ šö öñļý ýöû çåñ öþéñ Ļûɱîñå öñ ţĥîš çöɱþûţéŕ ŵĥîļé šçŕééñ šĥåŕîñĝ îš éñåƀļéđ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ]</string>
     <string name="onb_pin_set_continue">[ÞÎÑ šéţ — çöñţîñûé öñé ţŵö]</string>
@@ -653,6 +654,8 @@
     <string name="settings_updates_title">[Ûþđåţéš öñé]</string>
     <string name="settings_updates_summary">[Ñéŵ ŕéļéåšéš åñđ åûţöɱåţîç ûþđåţé çĥéçķš. öñé ţŵö ţĥŕéé]</string>
     <string name="settings_load_failed">[Šåṽéđ šéţţîñĝš çöûļđñ’ţ ƀé öþéñéđ. Çĥéçķ ţĥé îñšţåļļåţîöñ, ţĥéñ ţŕý åĝåîñ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé]</string>
+    <string name="credential_recovery_title">[Þåîŕ ýöûŕ çöɱþûţéŕš åĝåîñ öñé ţŵö ţĥŕéé]</string>
+    <string name="credential_recovery_message">[Ļûɱîñå çöûļđ ñöţ ûñļöçķ ţĥé çöɱþûţéŕš šåṽéđ öñ ţĥîš þĥöñé. Ţĥîš ĥåþþéñš åƒţéŕ ŕéšţöŕîñĝ ƒŕöɱ å ƀåçķûþ öŕ ŕéšéţţîñĝ ţĥé þĥöñé’š šéçûŕé šţöŕåĝé. Þåîŕ éåçĥ çöɱþûţéŕ åĝåîñ ţö ŕéçöññéçţ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ šéṽéñ éîĝĥţ ñîñé ţéñ öñé ţŵö ţĥŕéé]</string>
     <string name="on_screen_keyboard">[Öñ-šçŕééñ ķéýƀöåŕđ öñé ţŵö]</string>
     <string name="ui_pick_4_12_digits_you_ll_enter_this_when_you_open_4e1285">[Þîçķ 4–12 đîĝîţš. Ýöû’ļļ éñţéŕ ţĥîš ŵĥéñ ýöû öþéñ Ļûɱîñå. öñé ţŵö ţĥŕéé ƒöûŕ]</string>
     <string name="ui_on_the_other_device_choose_add_computer_address__584132">[Öñ ţĥé öţĥéŕ đéṽîçé, çĥööšé Åđđ çöɱþûţéŕ → Åđđŕéšš öŕ îñṽîţåţîöñ, ţĥéñ þåšţé ţĥé îñṽîţåţîöñ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ šéṽéñ]</string>
@@ -812,6 +815,9 @@
     <string name="desktop_position_y">[Ṽéŕţîçåļ þöšîţîöñ öñé ţŵö]</string>
     <string name="desktop_position_apply">[Ṁöṽé ŵîñđöŵ öñé]</string>
     <string name="desktop_minimized_windows">[Ṁîñîɱîžéđ ŵîñđöŵš öñé ţŵö]</string>
+    <string name="saved_profile_bad_record">[Çöûļđñ’ţ ŕéåđ ţĥé šåṽéđ šéţţîñĝš ƒöŕ %1$s. öñé ţŵö ţĥŕéé]</string>
+    <string name="saved_profile_credential_unavailable">[Çöûļđñ’ţ ûñļöçķ ţĥé šåṽéđ çŕéđéñţîåļš ƒöŕ %1$s. öñé ţŵö ţĥŕéé]</string>
+    <string name="saved_profile_pair_again">[Þåîŕ åĝåîñ öñé]</string>
     <string name="saved_computer_read_error">[Çöûļđñ’ţ ļöåđ šåṽéđ %1$s çöɱþûţéŕš. öñé ţŵö ţĥŕéé]</string>
     <string name="auth_rdp_rejected">[Ţĥé çöɱþûţéŕ ŕéĵéçţéđ ţĥéšé šîĝñ-îñ đéţåîļš. Çĥéçķ ţĥé ûšéŕñåɱé, þåššŵöŕđ åñđ đöɱåîñ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ]</string>
     <string name="session_choose_another_file">[Çĥööšé åñöţĥéŕ ƒîļé öñé ţŵö]</string>

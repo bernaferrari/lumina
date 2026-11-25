@@ -40,11 +40,8 @@ internal class NativeSessionFeatures(
 internal interface NativeSessionFeatureBackend {
     fun sendChat(text: String)
     fun captureScreenshot(): VideoFrame
-    fun sendWhiteboard(pathsJson: String)
     fun requestSwitchSides()
     fun sendSessionTransfer(transferId: String, fromDevice: String, toDevice: String, message: String?)
-    fun startVpnTunnel(configJson: String)
-    fun stopVpnTunnel()
     fun openTcpTunnel(localPort: Int): String
     fun closeTcpTunnel(tunnelId: String)
     fun listTcpTunnels(): List<String>
@@ -63,12 +60,9 @@ internal class BridgeNativeSessionFeatureBackend(private val bridge: RustEngineB
             kind = it.kind,
         )
     }
-    override fun sendWhiteboard(pathsJson: String) = bridge.sendWhiteboard(pathsJson)
     override fun requestSwitchSides() = bridge.requestSwitchSides()
     override fun sendSessionTransfer(transferId: String, fromDevice: String, toDevice: String, message: String?) =
         bridge.sendSessionTransfer(transferId, fromDevice, toDevice, message)
-    override fun startVpnTunnel(configJson: String) = bridge.startVpnTunnel(configJson)
-    override fun stopVpnTunnel() = bridge.stopVpnTunnel()
     override fun openTcpTunnel(localPort: Int): String = bridge.tcpTunnelOpen(localPort)
     override fun closeTcpTunnel(tunnelId: String) = bridge.tcpTunnelClose(tunnelId)
     override fun listTcpTunnels(): List<String> = bridge.tcpTunnelList()

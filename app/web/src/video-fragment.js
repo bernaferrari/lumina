@@ -8,13 +8,18 @@ const HEADER_BYTES = 11;
 const CHUNK_PAYLOAD_BYTES = MAX_CHUNK_MESSAGE - HEADER_BYTES;
 const MAGIC = [0x4c, 0x4d, 0x46, 0x31];
 
+/** @param {unknown} buffer */
 function bytesOf(buffer) {
   if (buffer instanceof ArrayBuffer) return new Uint8Array(buffer);
   if (ArrayBuffer.isView(buffer)) return new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
   return null;
 }
 
-/** Split a video frame to the same message boundaries as native send_video. */
+/**
+ * Split a video frame to the same message boundaries as native send_video.
+ * @param {ArrayBuffer | ArrayBufferView} buffer
+ * @returns {Generator<ArrayBuffer | ArrayBufferView, void, unknown>}
+ */
 export function* fragmentVideoFrame(buffer) {
   const bytes = bytesOf(buffer);
   if (!bytes || bytes.length > MAX_REASSEMBLED_BYTES) throw new RangeError("Video frame exceeds the supported size");
@@ -46,6 +51,10 @@ export class VideoFrameReassembler {
     this.offset = 0;
   }
 
+  /**
+   * @param {ArrayBuffer | ArrayBufferView} message
+   * @returns {ArrayBuffer | null}
+   */
   push(message) {
     const bytes = bytesOf(message);
     if (!bytes) { this.reset(); return null; }

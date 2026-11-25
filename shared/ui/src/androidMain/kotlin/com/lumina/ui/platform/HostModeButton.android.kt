@@ -33,8 +33,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -46,8 +46,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.lumina.domain.model.StreamQualityProfiles
 import com.lumina.domain.repository.ConfigRepository
 import com.lumina.engine.host.AndroidHostService
-import com.lumina.engine.host.HostSessionManager
 import com.lumina.engine.host.HostAudioSharing
+import com.lumina.engine.host.HostSessionManager
 import com.lumina.engine.host.isRemoteControlAccessibilityEnabled
 import com.lumina.engine.host.openAccessibilitySettings
 import com.lumina.engine.platform.thisDeviceName
@@ -95,7 +95,13 @@ actual fun HostModeButton(modifier: Modifier) {
             if (result.resultCode == Activity.RESULT_OK && token != null) {
                 scope.launch {
                     startAndroidHost(
-                        context, result.resultCode, token, liveNotification, shareAudio, pendingControl, configRepository,
+                        context,
+                        result.resultCode,
+                        token,
+                        liveNotification,
+                        shareAudio,
+                        pendingControl,
+                        configRepository,
                     )
                 }
             }
@@ -114,7 +120,8 @@ actual fun HostModeButton(modifier: Modifier) {
         }
 
     fun requestNotificationAndCapture() {
-        if (liveNotification && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        if (liveNotification &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -130,7 +137,8 @@ actual fun HostModeButton(modifier: Modifier) {
     fun beginScreenCapture() {
         scope.launch {
             liveNotification = configRepository.getConfig().app.hostLiveNotification
-            if (shareAudio && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            if (shareAudio &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
                 context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
             ) {
                 audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
@@ -249,12 +257,14 @@ actual fun HostModeButton(modifier: Modifier) {
         // invitation, which only exists once sharing is on.
         if (running.running) {
             Text(
-                text = stringResource(when (running.audioSharing) {
-                    HostAudioSharing.Off -> Res.string.host_sharing_video_only
-                    HostAudioSharing.Starting -> Res.string.host_starting_device_audio
-                    HostAudioSharing.Active -> Res.string.host_sharing_device_audio
-                    HostAudioSharing.Unavailable -> Res.string.host_device_audio_unavailable
-                }),
+                text = stringResource(
+                    when (running.audioSharing) {
+                        HostAudioSharing.Off -> Res.string.host_sharing_video_only
+                        HostAudioSharing.Starting -> Res.string.host_starting_device_audio
+                        HostAudioSharing.Active -> Res.string.host_sharing_device_audio
+                        HostAudioSharing.Unavailable -> Res.string.host_device_audio_unavailable
+                    },
+                ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

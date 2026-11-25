@@ -55,11 +55,14 @@ class SqlDelightSessionRepositoryTest {
             updated_at = "2024-01-01T00:00:00Z",
         )
 
+        val lockedJson =
+            """{"id":"locked","name":"Locked","hostId":"host-locked",""" +
+                """"relayRoutingPassword":"${SECRET_CIPHER_RUST_PREFIX}bm9uY2U="}"""
         db.connectionProfilesQueries.upsertProfile(
             id = "locked",
             name = "Locked",
             host_id = "host-locked",
-            profile_json = """{"id":"locked","name":"Locked","hostId":"host-locked","relayRoutingPassword":"${SECRET_CIPHER_RUST_PREFIX}bm9uY2U="}""",
+            profile_json = lockedJson,
             updated_at = "2024-01-01T00:00:00Z",
         )
 
@@ -196,7 +199,9 @@ class SqlDelightSessionRepositoryTest {
         val repository = SqlDelightSessionRepository(db)
         val vault = CredentialVault(db)
         val route = com.lumina.domain.model.SshTunnelConfig(
-            host = "gateway.example", username = "first", port = 22,
+            host = "gateway.example",
+            username = "first",
+            port = 22,
         )
         val original = profile(id = "machine-1", hostId = "computer-1").copy(sshTunnel = route)
         repository.saveMachineAtomic(original, host = null, sshPassword = "first-secret")

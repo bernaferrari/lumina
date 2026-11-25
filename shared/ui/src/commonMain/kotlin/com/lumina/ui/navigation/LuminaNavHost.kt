@@ -16,9 +16,9 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,6 +32,7 @@ import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
 import com.lumina.connectivity.vnc.parseVncDeepLinkHost
+import com.lumina.domain.logging.LuminaLog
 import com.lumina.domain.model.ConnectionProfile
 import com.lumina.ui.components.LuminaRdpPasswordDialog
 import com.lumina.ui.components.LuminaVncPasswordDialog
@@ -111,7 +112,7 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
             },
             onPreflightFailed = { failure ->
                 // Messages/stacks may carry credentials or endpoints; only record the type.
-                println("WARN [SessionLaunchPreflight] ${failure::class.simpleName ?: "Exception"}")
+                LuminaLog.warn("SessionLaunchPreflight", "Session launch preflight failed", failure)
                 homeViewModel.cancelSessionLaunch()
                 snackbarHostState.showSnackbar(l10nCouldnTOpenThis)
             },

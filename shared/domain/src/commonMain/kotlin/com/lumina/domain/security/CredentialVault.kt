@@ -2,8 +2,8 @@ package com.lumina.domain.security
 
 import com.lumina.domain.db.LuminaDatabase
 import com.lumina.domain.model.ConnectionProfile
-import kotlin.time.Clock
 import kotlinx.serialization.json.Json
+import kotlin.time.Clock
 
 class CredentialVault(private val database: LuminaDatabase) {
     private fun nativeCredentialId(profileId: String): String = "$profileId#native-desktop"
@@ -22,11 +22,12 @@ class CredentialVault(private val database: LuminaDatabase) {
                 (if (vnc) profile.vncUsername.isNullOrBlank() else profile.rdpUsername.isNullOrBlank())
         val saved = runCatching { profileJson.decodeFromString<ConnectionProfile>(row.profile_json) }.getOrNull()
             ?: return false
-        return saved.hostId == profile.hostId && if (vnc) {
-            saved.vncAuthMode == profile.vncAuthMode && saved.vncUsername.orEmpty() == profile.vncUsername.orEmpty()
-        } else {
-            saved.rdpUsername.orEmpty() == profile.rdpUsername.orEmpty() && saved.rdpDomain.orEmpty() == profile.rdpDomain.orEmpty()
-        }
+        return saved.hostId == profile.hostId &&
+            if (vnc) {
+                saved.vncAuthMode == profile.vncAuthMode && saved.vncUsername.orEmpty() == profile.vncUsername.orEmpty()
+            } else {
+                saved.rdpUsername.orEmpty() == profile.rdpUsername.orEmpty() && saved.rdpDomain.orEmpty() == profile.rdpDomain.orEmpty()
+            }
     }
 
     fun nativePassword(profile: ConnectionProfile, vnc: Boolean): String? = database.transactionWithResult {
@@ -36,8 +37,11 @@ class CredentialVault(private val database: LuminaDatabase) {
         val expected = if (vnc) "VNC" else "RDP"
         row?.takeIf { it.protocol == expected }?.password_encrypted?.let { SecretCipher.decrypt(it) }
             ?: database.credentialsQueries.selectByHostId(profile.hostId).executeAsOneOrNull()
-                ?.takeIf { it.protocol == expected && profile.id == profile.hostId &&
-                    database.connectionProfilesQueries.selectProfileByHostId(profile.hostId).executeAsList().isEmpty() }
+                ?.takeIf {
+                    it.protocol == expected &&
+                        profile.id == profile.hostId &&
+                        database.connectionProfilesQueries.selectProfileByHostId(profile.hostId).executeAsList().isEmpty()
+                }
                 ?.password_encrypted?.let { SecretCipher.decrypt(it) }
     }
 
@@ -51,7 +55,14 @@ class CredentialVault(private val database: LuminaDatabase) {
         profiles.singleOrNull()?.let { only ->
             val newId = nativeCredentialId(only.id)
             if (queries.selectByHostId(newId).executeAsOneOrNull() == null) {
-                queries.upsert(newId, legacy.display_name, legacy.protocol, legacy.password_encrypted, legacy.vnc_password, legacy.updated_at)
+                queries.upsert(
+                    newId,
+                    legacy.display_name,
+                    legacy.protocol,
+                    legacy.password_encrypted,
+                    legacy.vnc_password,
+                    legacy.updated_at,
+                )
             }
         }
         queries.deleteByHostId(endpoint)
@@ -154,6 +165,7 @@ class CredentialVault(private val database: LuminaDatabase) {
 
     companion object {
         private val profileJson = Json { ignoreUnknownKeys = true }
+
         /** Credential row suffix namespacing the per-host SSH password (see [saveSshPassword]). */
         const val SSH_CREDENTIAL_SUFFIX = "#ssh"
 

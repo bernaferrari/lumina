@@ -3,6 +3,7 @@ package com.lumina.ui.viewmodel.session
 import com.lumina.connectivity.rdp.isRdpSession
 import com.lumina.connectivity.vnc.isMacOsVncTarget
 import com.lumina.connectivity.vnc.isVncSession
+import com.lumina.domain.coroutines.suspendRunCatching
 import com.lumina.domain.model.ConnectionProfile
 import com.lumina.domain.model.ConnectionStatus
 import com.lumina.domain.model.PairingAuthorityKind
@@ -20,7 +21,6 @@ import com.lumina.engine.platform.stageRelayHostCert
 import com.lumina.engine.protocol.DesktopCompanionSnapshot
 import com.lumina.engine.rust.RustEngineBridge
 import com.lumina.eventlog.InteractionLogger
-import com.lumina.plugins.SessionPluginCoordinator
 import com.lumina.ui.platform.prefersOnScreenKeyboard
 import com.lumina.ui.res.Res
 import com.lumina.ui.res.msg_connection_cancelled_credentials_were_not_provid
@@ -30,7 +30,6 @@ import com.lumina.ui.res.msg_quality_profile_resolution
 import com.lumina.ui.res.msg_retry_connection_in_progress
 import com.lumina.ui.res.msg_this_computer_needs_a_paired_host
 import com.lumina.ui.text.uiText
-import com.lumina.ui.text.verbatim
 import com.lumina.ui.viewmodel.ConnectionErrorMessages
 import com.lumina.ui.viewmodel.NOT_PAIRED_MESSAGE
 import com.lumina.ui.viewmodel.PendingCertTrust
@@ -46,7 +45,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.launch
 
 /**
  * Opens a session: resolves the profile, asks for VNC/RDP credentials or
@@ -60,7 +58,6 @@ internal class SessionConnectFlow(
     private val runtime: SessionRuntime,
     private val attempts: SessionConnectionAttempts,
     private val sessionConnect: SessionConnectCoordinator,
-    private val pluginCoordinator: SessionPluginCoordinator,
     private val configRepository: ConfigRepository,
     private val interactionLogger: InteractionLogger,
     private val rustBridge: RustEngineBridge,
@@ -270,13 +267,15 @@ internal class SessionConnectFlow(
             )
         }
         sunshine().resetAutoStartAttempt()
-        pluginCoordinator.ensureBuiltins()
 
         // A computer may run Sunshine, Lumina, or both. One saved as Sunshine opens straight into
         // it; a typed address is asked first, and a Sunshine answer is remembered by its name.
         val sunshineAddress = sunshineAddressOf(hostId)
             ?: plainSunshineCandidate(hostId).takeIf {
-                profile == null && launchCredential == null && !vncCandidate && !rdpCandidate &&
+                profile == null &&
+                    launchCredential == null &&
+                    !vncCandidate &&
+                    !rdpCandidate &&
                     resolvedProfile.preferredTransport != TransportType.GLIFF
             }
                 ?.let { address ->
@@ -395,7 +394,7 @@ internal class SessionConnectFlow(
             negotiated.pairingAuthority != PairingAuthorityKind.BROWSER_SCREEN
         ) {
             val fingerprint =
-                runCatching {
+                suspendRunCatching {
                     val certPath = negotiated.hostCertB64?.let {
                         requireNotNull(stageRelayHostCert(it)) { uiText(Res.string.msg_could_not_stage_paired_host_certificate) }
                     }?.let(::resolveHostCertPath)

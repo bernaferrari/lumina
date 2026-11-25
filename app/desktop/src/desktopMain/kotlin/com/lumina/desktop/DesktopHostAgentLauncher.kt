@@ -1,5 +1,6 @@
 package com.lumina.desktop
 
+import com.lumina.domain.coroutines.suspendRunCatching
 import com.lumina.domain.model.StreamingSettings
 import com.lumina.domain.repository.ConfigRepository
 import com.lumina.engine.platform.resolveHostCertPath
@@ -30,8 +31,8 @@ import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import java.io.File
 import java.nio.file.Files
-import java.nio.file.attribute.PosixFilePermissions
 import java.nio.file.attribute.FileTime
+import java.nio.file.attribute.PosixFilePermissions
 
 /**
  * The desktop app's [DesktopHostLauncher]: spawns and supervises the Rust host
@@ -89,6 +90,7 @@ object DesktopHostAgentLauncher : DesktopHostLauncher, KoinComponent {
     /** SHA-256 of the sharing certificate while sharing runs; viewers compare it on first connect. */
     override val fingerprint = _fingerprint.asStateFlow()
     private val _statusMessage = MutableStateFlow<String?>(null)
+
     @Volatile private var lastPollError: String? = null
     override val statusMessage = _statusMessage.asStateFlow()
     init {
@@ -142,7 +144,7 @@ object DesktopHostAgentLauncher : DesktopHostLauncher, KoinComponent {
         return output
     }
     override suspend fun refreshStatus() = withContext(Dispatchers.IO) {
-        runCatching {
+        suspendRunCatching {
             if (linux) {
                 val executable = HostAgentLauncher.statusBinaryPath()
                 if (executable == null) {
@@ -150,7 +152,7 @@ object DesktopHostAgentLauncher : DesktopHostLauncher, KoinComponent {
                     _isRunning.value = false
                     _nearbyReady.value = false
                     _fingerprint.value = null
-                    return@runCatching
+                    return@suspendRunCatching
                 }
                 val state = Json.parseToJsonElement(runCommand(listOf("share", "status"), executable).trim()).jsonObject
                 _port.value = state["port"]?.jsonPrimitive?.intOrNull ?: 4433
@@ -258,7 +260,7 @@ object DesktopHostAgentLauncher : DesktopHostLauncher, KoinComponent {
                 // the sharing process is still alive.
                 process.onExit().thenRun { updateLease.close() }
                 scope.launch {
-                    runCatching {
+                    suspendRunCatching {
                         process.inputStream.bufferedReader().forEachLine { /* Drain without exposing credentials or user paths. */ }
                     }
                     process.waitFor()
@@ -307,7 +309,7 @@ object DesktopHostAgentLauncher : DesktopHostLauncher, KoinComponent {
         }
     }
     override fun stop() {
-        scope.launch { runCatching { stopSharing() }.onFailure { _statusMessage.value = it.message } }
+        scope.launch { suspendRunCatching { stopSharing() }.onFailure { _statusMessage.value = it.message } }
     }
 
     /**
@@ -318,7 +320,7 @@ object DesktopHostAgentLauncher : DesktopHostLauncher, KoinComponent {
      */
     override fun stopSharingAndWait(timeoutMs: Long) {
         // Timeout or a failed graceful stop still owes the caller a dead child.
-        runBlocking { withTimeoutOrNull(timeoutMs) { runCatching { stopSharing() }.getOrNull() } } ?: destroyHostProcessDirectly()
+        runBlocking { withTimeoutOrNull(timeoutMs) { suspendRunCatching { stopSharing() }.getOrNull() } } ?: destroyHostProcessDirectly()
     }
 
     /** Mutex-free destroy path shared with the JVM shutdown hook. */

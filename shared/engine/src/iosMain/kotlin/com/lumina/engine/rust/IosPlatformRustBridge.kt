@@ -2,13 +2,13 @@
 
 package com.lumina.engine.rust
 
+import com.lumina.engine.platform.OwnedVncFrame
+import com.lumina.engine.platform.OwnedVncSession
 import com.lumina.engine.platform.RdpConnectOptions
 import com.lumina.engine.platform.RustDiscoveredHost
 import com.lumina.engine.platform.RustRdpDisplay
 import com.lumina.engine.platform.RustSshExecResult
 import com.lumina.engine.platform.RustVncDisplay
-import com.lumina.engine.platform.OwnedVncFrame
-import com.lumina.engine.platform.OwnedVncSession
 import com.lumina.engine.platform.VncConnectOptions
 import com.lumina.engine.platform.VncDesktop
 import com.lumina.engine.platform.VncSshConfig
@@ -135,20 +135,21 @@ internal object IosPlatformRustBridge {
         bridge.vncDesktopNameAndReturnError(errorPtr)
     }
 
-    fun vncListDisplays(bridge: LuminaFfiBridge = this.bridge): List<RustVncDisplay> = IosFfiInterop.runResult("vncListDisplays") { errorPtr ->
-        bridge
-            .vncListDisplaysAndReturnError(errorPtr)
-            ?.filterIsInstance<Map<*, *>>()
-            ?.mapIndexed { index, dict ->
-                RustVncDisplay(
-                    index = (dict["index"] as? Number)?.toInt() ?: index,
-                    width = (dict["width"] as? Number)?.toInt() ?: 0,
-                    height = (dict["height"] as? Number)?.toInt() ?: 0,
-                    name = dict["name"] as? String ?: "Display",
-                    primary = dict["primary"] as? Boolean ?: false,
-                )
-            }
-    }
+    fun vncListDisplays(bridge: LuminaFfiBridge = this.bridge): List<RustVncDisplay> =
+        IosFfiInterop.runResult("vncListDisplays") { errorPtr ->
+            bridge
+                .vncListDisplaysAndReturnError(errorPtr)
+                ?.filterIsInstance<Map<*, *>>()
+                ?.mapIndexed { index, dict ->
+                    RustVncDisplay(
+                        index = (dict["index"] as? Number)?.toInt() ?: index,
+                        width = (dict["width"] as? Number)?.toInt() ?: 0,
+                        height = (dict["height"] as? Number)?.toInt() ?: 0,
+                        name = dict["name"] as? String ?: "Display",
+                        primary = dict["primary"] as? Boolean ?: false,
+                    )
+                }
+        }
 
     fun vncSelectDisplay(index: Int, bridge: LuminaFfiBridge = this.bridge) {
         IosFfiInterop.runBool("vncSelectDisplay") { errorPtr ->
@@ -165,11 +166,7 @@ internal object IosPlatformRustBridge {
     fun vncPoll(onClipboard: (String) -> Unit, onClipboardImage: (ByteArray) -> Unit = {}): VideoFrame? =
         readVncFrame(onClipboard, onClipboardImage, bridge)?.let(::toVideoFrame)
 
-    private fun readVncFrame(
-        onClipboard: (String) -> Unit,
-        onClipboardImage: (ByteArray) -> Unit,
-        bridge: LuminaFfiBridge,
-    ): Map<*, *>? =
+    private fun readVncFrame(onClipboard: (String) -> Unit, onClipboardImage: (ByteArray) -> Unit, bridge: LuminaFfiBridge): Map<*, *>? =
         IosFfiInterop.runOptional("vncPoll") { errorPtr ->
             bridge
                 .vncPollWithClipboardDelegateWithClipboardDelegate(
@@ -189,13 +186,12 @@ internal object IosPlatformRustBridge {
                 )
         }
 
-    fun vncCursorRgba(bridge: LuminaFfiBridge = this.bridge): com.lumina.engine.platform.RustVncCursor? = IosFfiInterop.runOptional("vncCursorRgba") { errorPtr ->
-        bridge.vncCursorRgbaAndReturnError(errorPtr)?.let(::toVncCursor)
-    }
+    fun vncCursorRgba(bridge: LuminaFfiBridge = this.bridge): com.lumina.engine.platform.RustVncCursor? =
+        IosFfiInterop.runOptional("vncCursorRgba") { errorPtr ->
+            bridge.vncCursorRgbaAndReturnError(errorPtr)?.let(::toVncCursor)
+        }
 
-    fun vncSendPointer(
-        x: Int, y: Int, buttonMask: Int, bridge: LuminaFfiBridge = this.bridge, viewportRevision: ULong = 0uL,
-    ) {
+    fun vncSendPointer(x: Int, y: Int, buttonMask: Int, bridge: LuminaFfiBridge = this.bridge, viewportRevision: ULong = 0uL) {
         IosFfiInterop.runBool("vncSendPointer") { errorPtr ->
             bridge.vncSendPointerWithX(x.toUShort(), y.toUShort(), buttonMask.toUByte(), viewportRevision, errorPtr)
         }
@@ -241,42 +237,50 @@ internal object IosPlatformRustBridge {
 
     fun vncSftpIsOpen(bridge: LuminaFfiBridge = this.bridge): Boolean = bridge.vncSftpIsOpen()
 
-    fun vncSftpList(path: String, bridge: LuminaFfiBridge = this.bridge): com.lumina.engine.platform.RustSftpListing = IosFfiInterop.runResult("vncSftpList") { errorPtr ->
-        bridge.vncSftpListWithPath(path, errorPtr)?.let(::toSftpListing)
-    }
-
-    fun vncSftpDownload(remotePath: String, localPath: String, bridge: LuminaFfiBridge = this.bridge): Long = IosFfiInterop.runResult("vncSftpDownload") { errorPtr ->
-        bridge.vncSftpDownloadWithRemotePath(remotePath, localPath, errorPtr)?.longValue
-    }
-
-    fun vncSftpUpload(localPath: String, remotePath: String, bridge: LuminaFfiBridge = this.bridge): Long = IosFfiInterop.runResult("vncSftpUpload") { errorPtr ->
-        bridge.vncSftpUploadWithLocalPath(localPath, remotePath, errorPtr)?.longValue
-    }
-
-    fun vncSftpUploadBytes(data: ByteArray, remotePath: String, bridge: LuminaFfiBridge = this.bridge): Long = IosFfiInterop.runResult("vncSftpUploadBytes") { errorPtr ->
-        bridge.vncSftpUploadBytesWithData(data.toNSData(), remotePath, errorPtr)?.longValue
-    }
-
-    fun vncSftpReadBytes(remotePath: String, maxBytes: Long, bridge: LuminaFfiBridge = this.bridge): ByteArray? = IosFfiInterop.runOptional("vncSftpReadBytes") { errorPtr ->
-        bridge.vncSftpReadBytesWithRemotePath(remotePath, maxBytes.toULong(), errorPtr)?.toByteArray()
-    }
-
-    fun vncSshExec(command: String, bridge: LuminaFfiBridge = this.bridge): RustSshExecResult = IosFfiInterop.runResult("vncSshExec") { errorPtr ->
-        bridge.vncSshExecWithCommand(command, errorPtr)?.let { dict ->
-            RustSshExecResult(
-                exitCode = (dict["exitCode"] as? Number)?.toInt() ?: -1,
-                output = dict["output"] as? String ?: "",
-            )
+    fun vncSftpList(path: String, bridge: LuminaFfiBridge = this.bridge): com.lumina.engine.platform.RustSftpListing =
+        IosFfiInterop.runResult("vncSftpList") { errorPtr ->
+            bridge.vncSftpListWithPath(path, errorPtr)?.let(::toSftpListing)
         }
-    }
+
+    fun vncSftpDownload(remotePath: String, localPath: String, bridge: LuminaFfiBridge = this.bridge): Long =
+        IosFfiInterop.runResult("vncSftpDownload") { errorPtr ->
+            bridge.vncSftpDownloadWithRemotePath(remotePath, localPath, errorPtr)?.longValue
+        }
+
+    fun vncSftpUpload(localPath: String, remotePath: String, bridge: LuminaFfiBridge = this.bridge): Long =
+        IosFfiInterop.runResult("vncSftpUpload") { errorPtr ->
+            bridge.vncSftpUploadWithLocalPath(localPath, remotePath, errorPtr)?.longValue
+        }
+
+    fun vncSftpUploadBytes(data: ByteArray, remotePath: String, bridge: LuminaFfiBridge = this.bridge): Long =
+        IosFfiInterop.runResult("vncSftpUploadBytes") { errorPtr ->
+            bridge.vncSftpUploadBytesWithData(data.toNSData(), remotePath, errorPtr)?.longValue
+        }
+
+    fun vncSftpReadBytes(remotePath: String, maxBytes: Long, bridge: LuminaFfiBridge = this.bridge): ByteArray? =
+        IosFfiInterop.runOptional("vncSftpReadBytes") { errorPtr ->
+            bridge.vncSftpReadBytesWithRemotePath(remotePath, maxBytes.toULong(), errorPtr)?.toByteArray()
+        }
+
+    fun vncSshExec(command: String, bridge: LuminaFfiBridge = this.bridge): RustSshExecResult =
+        IosFfiInterop.runResult("vncSshExec") { errorPtr ->
+            bridge.vncSshExecWithCommand(command, errorPtr)?.let { dict ->
+                RustSshExecResult(
+                    exitCode = (dict["exitCode"] as? Number)?.toInt() ?: -1,
+                    output = dict["output"] as? String ?: "",
+                )
+            }
+        }
 
     suspend fun rdpConnectConfig(options: RdpConnectOptions): ULong {
         val attempt = lumina_ffi.LuminaRdpAttempt()
         return runCancellableRdpConnect(attempt::cancel) {
             IosFfiInterop.runResult("rdpConnectConfig") { errorPtr ->
-                attempt.connectWithHost(options.host, options.port.toUShort(), options.username,
+                attempt.connectWithHost(
+                    options.host, options.port.toUShort(), options.username,
                     options.password, options.domain, options.width.toUShort(), options.height.toUShort(),
-                    options.pinnedFingerprint, errorPtr)?.unsignedLongLongValue
+                    options.pinnedFingerprint, errorPtr,
+                )?.unsignedLongLongValue
             }
         }
     }
@@ -447,17 +451,20 @@ internal object IosPlatformRustBridge {
 
     fun rdpSftpIsOpenOwned(generation: ULong): Boolean = bridge.rdpSftpIsOpenOwned(generation)
 
-    fun rdpSftpListOwned(generation: ULong, path: String): com.lumina.engine.platform.RustSftpListing = IosFfiInterop.runResult("rdpSftpList") { errorPtr ->
-        bridge.rdpSftpListWithPath(path, generation, errorPtr)?.let(::toSftpListing)
-    }
+    fun rdpSftpListOwned(generation: ULong, path: String): com.lumina.engine.platform.RustSftpListing =
+        IosFfiInterop.runResult("rdpSftpList") { errorPtr ->
+            bridge.rdpSftpListWithPath(path, generation, errorPtr)?.let(::toSftpListing)
+        }
 
-    fun rdpSftpDownloadOwned(generation: ULong, remotePath: String, localPath: String): Long = IosFfiInterop.runResult("rdpSftpDownload") { errorPtr ->
-        bridge.rdpSftpDownloadWithRemotePath(remotePath, localPath, generation, errorPtr)?.longValue
-    }
+    fun rdpSftpDownloadOwned(generation: ULong, remotePath: String, localPath: String): Long =
+        IosFfiInterop.runResult("rdpSftpDownload") { errorPtr ->
+            bridge.rdpSftpDownloadWithRemotePath(remotePath, localPath, generation, errorPtr)?.longValue
+        }
 
-    fun rdpSftpUploadOwned(generation: ULong, localPath: String, remotePath: String): Long = IosFfiInterop.runResult("rdpSftpUpload") { errorPtr ->
-        bridge.rdpSftpUploadWithLocalPath(localPath, remotePath, generation, errorPtr)?.longValue
-    }
+    fun rdpSftpUploadOwned(generation: ULong, localPath: String, remotePath: String): Long =
+        IosFfiInterop.runResult("rdpSftpUpload") { errorPtr ->
+            bridge.rdpSftpUploadWithLocalPath(localPath, remotePath, generation, errorPtr)?.longValue
+        }
 
     private fun toSftpListing(dict: Map<*, *>): com.lumina.engine.platform.RustSftpListing {
         val entries =

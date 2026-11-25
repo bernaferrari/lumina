@@ -42,7 +42,6 @@ mod viewer_pump;
 mod vnc;
 #[cfg(feature = "vnc-sftp")]
 mod vnc_sftp;
-mod vpn;
 
 #[cfg(any(feature = "mobile-vpx-decode", feature = "software-decode"))]
 mod vpx_decode;
@@ -52,15 +51,12 @@ mod webrtc_transport;
 
 // Re-export public UniFFI surface so sibling modules (`vnc`, `moq_transport`, etc.) and
 // generated bindings keep stable `crate::…` paths.
-pub use companion_api::*;
-pub use control_api::*;
 pub use errors::LuminaFfiError;
 pub use file_api::*;
 pub use host::{
     NativeHostInputAdmission, configure_host_video, create_host_invitation,
     host_relay_authorization, host_take_keyframe_request, revoke_host_invitation,
 };
-pub use pumps::*;
 pub use received_catalog::{
     LocalReceivedCatalog, LuminaReceivedCatalogFile, LuminaReceivedCatalogSnapshot,
     ReceivedCatalogCallback, activate_local_received_catalog, open_local_received_catalog,
@@ -72,7 +68,6 @@ pub use secret::*;
 pub use session_api::*;
 pub use sunshine_api::*;
 pub use types::*;
-pub use vpn::*;
 
 #[cfg(any(feature = "mobile-vpx-decode", feature = "software-decode"))]
 pub use vpx_decode::*;

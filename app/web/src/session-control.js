@@ -5,7 +5,7 @@
 import { encodeControlInput } from "./protocol.js";
 
 /**
- * @param {{ getState: () => object }} deps
+ * @param {{ getState: () => any, presentedFrame?: () => number | null }} deps
  */
 export function createSessionControl({ getState, presentedFrame = () => null }) {
   // Async work must retain its original endpoint. A later connection may use
@@ -22,6 +22,7 @@ export function createSessionControl({ getState, presentedFrame = () => null }) 
     function isCurrent() {
       return ownsEndpoint() && Boolean(getState().connected);
     }
+    /** @param {ArrayBuffer | Uint8Array} buffer */
     function send(buffer) {
       if (!isCurrent()) return false;
       try {
@@ -33,6 +34,10 @@ export function createSessionControl({ getState, presentedFrame = () => null }) 
         return false;
       }
     }
+    /**
+     * @param {ArrayBuffer | Uint8Array} buffer
+     * @param {() => boolean} [stillActive]
+     */
     async function sendDrained(buffer, stillActive = () => true) {
       const allowed = () => isCurrent() && stillActive();
       if (!allowed()) return false;
@@ -50,11 +55,12 @@ export function createSessionControl({ getState, presentedFrame = () => null }) 
         return false;
       }
     }
+    /** @param {string} payload */
     function sendInput(payload) {
       if (!isCurrent()) return false;
       try {
         const stamp = presentedFrame();
-        if (Number.isSafeInteger(stamp) && stamp > 0) {
+        if (stamp !== null && Number.isSafeInteger(stamp) && stamp > 0) {
           payload = payload.trimEnd().slice(0, -1) + `,"presented_frame_us":${stamp}}`;
         }
         if (transport === "relay") return endpoint.sendControl(encodeControlInput(payload));
@@ -66,16 +72,21 @@ export function createSessionControl({ getState, presentedFrame = () => null }) 
     return { ownsEndpoint, isCurrent, send, sendDrained, sendInput };
   }
 
+  /** @param {string} payload */
   function sendInput(payload) {
     if (getState().watchOnly) return false;
     return captureTransport().sendInput(payload);
   }
 
+  /** @param {ArrayBuffer | Uint8Array} buffer */
   function sendControlFrame(buffer) {
     return captureTransport().send(buffer);
   }
 
-  /** Bulk sends keep the endpoint and connection checks across backpressure. */
+  /**
+   * Bulk sends keep the endpoint and connection checks across backpressure.
+   * @param {ArrayBuffer | Uint8Array} buffer
+   */
   function sendControlFrameDrained(buffer) {
     return captureTransport().sendDrained(buffer);
   }
@@ -84,6 +95,7 @@ export function createSessionControl({ getState, presentedFrame = () => null }) 
     return Boolean(getState().watchOnly);
   }
 
+  /** @param {boolean} enabled */
   function setWatchOnly(enabled) {
     getState().watchOnly = Boolean(enabled);
     return getState().watchOnly;

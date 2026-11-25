@@ -1,7 +1,5 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import vm from "node:vm";
 import { createHostPanel } from "../src/host-panel.js";
 import { createSessionControl } from "../src/session-control.js";
 import { createSessionFiles, setupDragDrop } from "../src/session-files.js";
@@ -12,6 +10,8 @@ import { FILE_CHUNK_SIZE, encodeControlFileStart, encodeControlMessage } from ".
 import { parseControlEnvelope } from "../src/control.js";
 import { videoSessionRequest, acceptedVideoSession, acknowledgeVideoSession, readVideoSessionRequest, DEFAULT_VIDEO_PROFILE, MSG_SESSION_OPEN_ACK } from "../src/session-intent.js";
 import { LuminaWebRtcViewer } from "../src/webrtc.js";
+import { screenshotCanvas } from "../src/viewer-shortcuts.js";
+import { createViewerSession } from "../src/viewer-session.js";
 
 function deferred() {
   let resolve;
@@ -405,8 +405,6 @@ test("an already queued callback from a stopped microphone cannot stop its repla
   assert.equal(f.sent[0].name, "A");
 });
 
-const appSource = readFileSync(new URL("../src/app.js", import.meta.url), "utf8");
-
 test("sharing uses the captured host registration issuer even if the viewer relay changes", async () => {
   const issuer = "https://screen-relay.example";
   let relay = issuer;
@@ -439,50 +437,57 @@ test("sharing uses the captured host registration issuer even if the viewer rela
 });
 
 test("screenshot export requires a presented frame from its current connection", () => {
-  const source = appSource.match(/^function screenshotCanvas\(\) \{[\s\S]*?^\}/m)[0];
   let owns = true;
   let pending;
   let downloads = 0;
-  const context = vm.createContext({
-    els: { canvas: { toBlob: callback => { pending = callback; } } },
+  const stream = { presentedFrameUs: null };
+  const capture = () => screenshotCanvas({
+    canvas: { toBlob: callback => { pending = callback; } },
     sessionControl: { captureTransport: () => ({ isCurrent: () => owns }) },
-    stream: { presentedFrameUs: null },
-    URL: { createObjectURL: () => "fixture-image", revokeObjectURL() {} },
-    document: { body: { appendChild() {} }, createElement: () => ({ click() { downloads++; }, remove() {} }) },
-    setStatus() {}, setTimeout: callback => callback(),
+    stream,
+    urlApi: { createObjectURL: () => "fixture-image", revokeObjectURL() {} },
+    doc: { body: { appendChild() {} }, createElement: () => ({ click() { downloads++; }, remove() {} }) },
+    setStatus() {},
+    scheduleTimeout: callback => callback(),
   });
-  vm.runInContext(source, context);
-  context.screenshotCanvas();
+  capture();
   assert.equal(pending, undefined);
-  context.stream.presentedFrameUs = 42;
-  context.screenshotCanvas();
+  stream.presentedFrameUs = 42;
+  capture();
   owns = false;
   pending({});
   assert.equal(downloads, 0);
   owns = true;
-  context.screenshotCanvas();
+  capture();
   pending({});
   assert.equal(downloads, 1);
 });
 
-function appLifecycle(f, mic) {
-  const context = vm.createContext({
-    state: f.state, sessionUi: f.ui, sessionFiles: f.files, connectionAttempt: 0, attempt: 0,
-    resetAudioState: () => mic?.audio.resetAudioState(),
-    stopHealthLoop() {}, setBrowserShareMode() {},
+function appLifecycle(f, mic, overrides = {}) {
+  return createViewerSession({
+    els: { wsUrl: { value: "" }, canvas: {} },
+    state: f.state,
+    sessionUi: f.ui,
+    view: { setStatus() {}, showSession() {}, showOverlay() {}, setPathChip() {} },
+    stream: { dispose() {} },
+    decoder: { close() {} },
+    latestVideoSlot: { clear() {} },
+    remoteAudio: { stop() {} },
+    remoteClipboard: { clear() {} },
+    sessionAudio: mic ? mic.audio : { resetAudioState() {}, enableAudioSupport() {} },
+    sessionCollab: { collabEnabled: false, renderCollabCursors() {} },
+    sessionFiles: f.files,
+    sessionDisplays: { resetDisplays() {} },
+    sendControlFrame() {},
     relayTotpPrompt: { cancel() {} },
-    releaseHeldInput() {}, resetTrackpadPosition() {}, relayConnectAbort: null, cursorFrameSize: "",
-    sessionDisplays: { resetDisplays() {} }, sessionCollab: { collabEnabled: false },
-    renderCollabCursors() {}, renderDisplayPicker() {}, updateDisplayButton() {},
-    latestVideoSlot: { clear() {} }, decoder: { close() {} }, stream: { dispose() {} },
-    remoteAudio: { stop() {} }, remoteClipboard: { clear() {} },
+    health: { start() {}, stop() {}, updateMetrics() {} },
+    getInput: () => ({ releaseHeldInput() {}, resetTrackpadPosition() {} }),
+    setupDragDropFn() {},
+    rememberHostFn() {},
+    readSessionCredentialFn: () => null,
+    storage: { setItem() {} },
+    ...overrides,
   });
-  for (const name of ["resetSessionUi", "teardownTransports"]) {
-    const source = appSource.match(new RegExp(`^function ${name}\\([^)]*\\) \\{[\\s\\S]*?^\\}`, "m"));
-    assert.ok(source, name);
-    vm.runInContext(source[0], context);
-  }
-  return context;
 }
 
 test("the real app reset retires pending file reads even when its transport is retained", async t => {
@@ -521,41 +526,69 @@ test("the real relay terminal callback retires an already closed current transpo
   const capture = mic.audio.toggleMicrophone();
   mic.permission.resolve(mic.stream);
   await capture;
-  const context = appLifecycle(f, mic);
+  let capturedViewer;
+  let onConnectionState;
+  class MockViewer {
+    constructor(opts) {
+      onConnectionState = opts.onConnectionState;
+      this.closed = false;
+      capturedViewer = this;
+    }
+    async connect() {}
+    disconnect() { this.closed = true; }
+    scheduleIceRefresh() {}
+  }
+  f.state.transport = "relay";
+  f.state.lastHostLabel = "123456789";
+  f.state.lastRelayPassword = "pw";
+  const session = appLifecycle(f, mic, {
+    WebRtcViewerClass: MockViewer,
+    probeDecoderSupportFn: async () => ["H264"],
+  });
+  await session.connectRelaySession(
+    { relayEndpoint: "https://relay.example", sessionId: "s1", token: "t1", iceServers: [] },
+    { credential: "cred", deviceId: "123456789" },
+  );
+  f.state.connected = true;
+  capturedViewer.closed = true;
   let retries = 0;
-  context.viewer = f.state.webrtc;
-  context.viewer.closed = true;
-  context.setStatus = () => {};
-  context.scheduleAutoReconnect = () => { retries += 1; };
-  const callback = appSource.match(/onConnectionState: \(connectionState\) => \{\n([\s\S]*?)\n    \},/);
-  assert.ok(callback);
-  const terminal = vm.runInContext(`(connectionState) => {${callback[1]}\n}`, context);
+  session.reconnectScheduler.scheduleAutoReconnect = () => { retries += 1; };
   f.ui.fileTransfers.set("pending", {});
-  terminal("disconnected");
+  onConnectionState("disconnected");
   assert.equal(f.state.connected, false);
   assert.equal(mic.stopped, 1);
   assert.equal(f.ui.fileTransfers.size, 0);
   assert.equal(retries, 1);
-  context.state = { connected: true, webrtc: {} };
-  terminal("disconnected");
-  assert.equal(context.state.connected, true, "a stale peer cannot retire the replacement session");
+  f.state.connected = true;
+  f.state.webrtc = {};
+  onConnectionState("disconnected");
+  assert.equal(f.state.connected, true, "a stale peer cannot retire the replacement session");
   assert.equal(retries, 1);
 });
 
 test("the real gateway close callback retires pending audio permission and file reads", async t => {
   const f = fixture(t);
+  f.state.webrtc.disconnect = () => {};
   const mic = microphone(t, f);
+  const sockets = [];
+  class MockSocket {
+    constructor(url) { this.url = url; this.events = new Map(); sockets.push(this); }
+    addEventListener(name, cb) { this.events.set(name, cb); }
+    close() { this.closed = true; }
+    emit(name, ev) { this.events.get(name)?.(ev); }
+  }
+  const session = appLifecycle(f, mic, {
+    WebSocketClass: MockSocket,
+    probeDecoderSupportFn: async () => ["H264"],
+  });
+  await session.connect("wss://gw.example", "gw");
+  f.state.connected = true;
+  mic.audio.enableAudioSupport();
   const capture = mic.audio.toggleMicrophone();
   const read = deferred();
   const upload = f.files.uploadSelectedFile(pendingFile("private.bin", () => read.promise));
-  const context = appLifecycle(f, mic);
-  const socket = {};
-  f.state.socket = socket;
-  Object.assign(context, { socket, userInitiatedDisconnect: false, suppressAutoReconnect: false,
-    setStatus() {}, showOverlay() {}, scheduleAutoReconnect() {} });
-  const callback = appSource.match(/socket\.addEventListener\("close", \(\) => \{\n([\s\S]*?)\n  \}\);/);
-  assert.ok(callback);
-  vm.runInContext(`(() => {${callback[1]}\n})()`, context);
+  session.reconnectScheduler.scheduleAutoReconnect = () => {};
+  sockets[0].emit("close");
   assert.equal(f.state.connected, false);
   mic.permission.resolve(mic.stream);
   read.resolve(Uint8Array.of(1).buffer);

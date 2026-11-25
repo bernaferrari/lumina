@@ -51,21 +51,10 @@ fn tunnel_id(local_port: u16) -> String {
     format!("socks_{local_port}")
 }
 
-/// Open a SOCKS5 proxy listening on `127.0.0.1:{local_port}`. Each accepted
-/// SOCKS5 CONNECT request is routed over a fresh QUIC bi-stream to the remote
-/// host, which dials the requested target. Returns the tunnel id.
-///
-/// Requires an active viewer session ([`crate::connect`]); returns
-/// [`LuminaFfiError::NotInitialized`] otherwise.
-#[uniffi::export]
-pub fn tcp_tunnel_open(local_port: u16) -> Result<String, LuminaFfiError> {
-    let owner = ENGINE
-        .lock()
-        .current_session()
-        .ok_or(LuminaFfiError::NotInitialized)?;
-    tcp_tunnel_open_for(&owner, local_port)
-}
-
+/// Open a SOCKS5 proxy listening on `127.0.0.1:{local_port}` for the owning
+/// viewer session. Each accepted SOCKS5 CONNECT request is routed over a fresh
+/// QUIC bi-stream to the remote host, which dials the requested target. Returns
+/// the tunnel id.
 pub(crate) fn tcp_tunnel_open_for(
     owner: &SessionLease,
     local_port: u16,
@@ -138,14 +127,6 @@ pub(crate) fn tcp_tunnel_open_for(
     Ok(id)
 }
 
-#[uniffi::export]
-pub fn tcp_tunnel_close(tunnel_id: String) {
-    let owner = ENGINE.lock().current_session();
-    if let Some(owner) = owner {
-        let _ = tcp_tunnel_close_for(&owner, tunnel_id);
-    }
-}
-
 pub(crate) fn tcp_tunnel_close_for(
     owner: &SessionLease,
     tunnel_id: String,
@@ -165,14 +146,6 @@ pub(crate) fn tcp_tunnel_close_for(
         tunnel.task.abort();
     }
     Ok(())
-}
-
-#[uniffi::export]
-pub fn tcp_tunnel_list() -> Vec<String> {
-    let Some(owner) = ENGINE.lock().current_session() else {
-        return Vec::new();
-    };
-    tcp_tunnel_list_for(&owner).unwrap_or_default()
 }
 
 pub(crate) fn tcp_tunnel_list_for(owner: &SessionLease) -> Result<Vec<String>, LuminaFfiError> {
@@ -199,6 +172,7 @@ pub(crate) fn clear_tunnels_for(owner: &SessionLease) {
     });
 }
 
+#[cfg(test)]
 pub(crate) fn clear_all_tunnels() {
     for entry in std::mem::take(&mut *TUNNELS.lock()).into_values() {
         entry.shutdown.store(true, Ordering::SeqCst);

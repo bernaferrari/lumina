@@ -25,6 +25,7 @@ internal const val MAX_CLIPBOARD_IMAGE_BYTES = 8 * 1024 * 1024
 internal const val MAX_CLIPBOARD_IMAGE_PIXELS = 8_388_608L
 
 internal class ClipboardImageTooLargeException : Exception()
+
 /** Reads text or a bounded image using the platform clipboard. */
 internal expect suspend fun readClipboardContentForTransfer(): ClipboardContent?
 

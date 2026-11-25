@@ -13,6 +13,8 @@ import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.WindowInfo
 import androidx.compose.ui.unit.Density
+import java.awt.Canvas
+import java.awt.event.MouseEvent
 import kotlin.test.*
 
 @OptIn(ExperimentalComposeUiApi::class)
@@ -48,7 +50,18 @@ class SunshineMouseInputTest {
         buttons: PointerButtons = PointerButtons(),
         scroll: Offset = Offset.Zero,
     ) {
-        sendPointerEvent(eventType = type, position = point, type = PointerType.Mouse, buttons = buttons, scrollDelta = scroll)
+        sendPointerEvent(
+            eventType = type,
+            position = point,
+            type = PointerType.Mouse,
+            buttons = buttons,
+            scrollDelta = scroll,
+            nativeEvent = if (type == PointerEventType.Move) {
+                MouseEvent(Canvas(), MouseEvent.MOUSE_MOVED, 0L, 0, point.x.toInt(), point.y.toInt(), 0, false)
+            } else {
+                null
+            },
+        )
         render()
     }
 
@@ -124,5 +137,31 @@ class SunshineMouseInputTest {
         Snapshot.sendApplyNotifications()
         scene.render()
         assertEquals(SunshineGestureEvent.Button(0, false), events.last())
+    }
+
+    @Test
+    fun syntheticEnterAndStationaryMoveDoNotMoveRemotePointer() = withScene { scene, events ->
+        scene.sendPointerEvent(
+            eventType = PointerEventType.Enter,
+            position = Offset(100f, 150f),
+            type = PointerType.Mouse,
+            buttons = PointerButtons(),
+        )
+        scene.render()
+        assertTrue(events.isEmpty(), "Synthetic Enter without physical motion must not steer the host")
+        scene.mouse(PointerEventType.Move, Offset(100f, 150f))
+        assertEquals(listOf<SunshineGestureEvent>(SunshineGestureEvent.MoveAbsolute(.25f, .25f)), events)
+        scene.sendPointerEvent(
+            eventType = PointerEventType.Move,
+            position = Offset(100f, 150f),
+            type = PointerType.Mouse,
+            buttons = PointerButtons(),
+        )
+        scene.render()
+        assertEquals(
+            listOf<SunshineGestureEvent>(SunshineGestureEvent.MoveAbsolute(.25f, .25f)),
+            events,
+            "Stationary synthetic Move must not emit a duplicate MoveAbsolute",
+        )
     }
 }

@@ -58,7 +58,7 @@ screen or headless is not validated.
 | Desktop (Linux, macOS, Windows) | `app/desktop`, Compose Desktop on the JVM | Frames are presented through `lumina-ffi`'s native presentation surfaces |
 | Android | `app/android` | Native libraries built with `scripts/build-rust-mobile.sh` |
 | iOS / iPadOS | `app/ios/native`, a SwiftUI app embedding the shared Compose UI (`app/ios`) | On iOS 26 SwiftUI owns navigation and Compose draws each page; earlier versions use Compose navigation |
-| Browser (optional) | `app/web` | Static viewer served by the relay or a local gateway; separate trust boundary (see SECURITY.md) |
+| Browser (optional) | `app/web` | Static viewer served by the relay or a local gateway, type-checked with TypeScript `checkJs` (`app/web/tsconfig.json`); separate trust boundary (see SECURITY.md) |
 
 The desktop app also connects to VNC, RDP and Sunshine hosts. These are separate
 interoperability engines and are not prerequisites for native Omarchy sessions.
@@ -74,7 +74,7 @@ remains in memory, and is invalidated on backgrounding or PIN changes.
 | --- | --- |
 | `shared/domain` | Models, persistent configuration, saved sessions and credential custody |
 | `shared/connectivity` | Discovery, endpoint selection, relay registration and connection policy |
-| `shared/engine` | `ProtocolEngine` implementations (Lumina, WebRTC, VNC, RDP), the Sunshine client, in-app hosting and the Rust bridge |
+| `shared/engine` | `ProtocolEngine` implementations (Lumina, WebRTC, VNC, RDP, Gliff), the Sunshine client, in-app hosting and the Rust bridge |
 | `shared/ui` | Compose navigation, screens, session controls and Orbit ViewModels |
 | `shared/network` | Platform networking helpers |
 | `shared/plugins` | Session extensions and their lifecycle |
@@ -106,6 +106,7 @@ tests every member with `--workspace`.
 | `lumina-host-agent` | Product | Host process: CLI, trust store, capture fanout, viewer admission, control, input, clipboard, files, companion controls, updates |
 | `lumina-relay` | Product | Self-hosted signaling, authenticated enrollment, support codes and durable registry |
 | `lumina-vnc`, `lumina-rdp`, `lumina-sunshine` | Product | Interoperability clients |
+| `lumina-gliff` | Product | Gliff wire client over SSH (linked by `lumina-ffi` for `GliffProtocolEngine`; built with `--workspace` and any `lumina-ffi` build) |
 | `lumina-web-gateway`, `lumina-vnc-gateway` | Optional | Bridges for the browser viewer |
 | `lumina-moq` | Experimental | Media over QUIC transport. Viewers offer and use it only in developer mode (a stored MoQ choice negotiates as Auto otherwise); the host publishes only with an explicit `--moq-relay` |
 
@@ -122,9 +123,9 @@ transport-specific edge. Integration fixtures live in `main_tests.rs`.
 | Module | Role |
 | --- | --- |
 | `lib.rs` | Module index and UniFFI re-exports |
-| `engine.rs` | Registry owning native viewer sessions behind the `ENGINE` compatibility facade |
+| `engine.rs` | Internal registry owning native viewer sessions; legacy free-function `ENGINE` exports were retired in favor of explicit `NativeViewerSession` handles |
 | `types.rs`, `errors.rs` | UniFFI records, callbacks and error type |
-| `session_api.rs` | Session lifecycle: initialize, direct QUIC connect/disconnect, display enumeration |
+| `session_api.rs` | Session lifecycle (`connect.rs`, `viewer_session.rs`): explicit `NativeViewerSession` handles, direct QUIC connect/disconnect, display enumeration |
 | `webrtc_transport.rs` | WebRTC viewer connection and receive pumps (`webrtc` feature) |
 | `moq_transport.rs` | Experimental MoQ viewer with a parallel QUIC control connection |
 | `transport_registry.rs` | Bounded ownership of native transports |
@@ -142,9 +143,9 @@ transport-specific edge. Integration fixtures live in `main_tests.rs`.
 | `secret.rs` | At-rest credential AEAD (ChaCha20-Poly1305) |
 | `host.rs`, `host_packets.rs` | In-app host driven by `HostSessionManager` when an app shares its own screen; bounded packet and input queues |
 | `discovery.rs` | mDNS and VNC host discovery and advertisement |
-| `tunnel.rs`, `vpn.rs` | Viewer-side SOCKS5 proxy and VPN tunnels over an authenticated QUIC session |
+| `tunnel.rs` | Viewer-side SOCKS5 proxy tunnels over an authenticated QUIC session |
 | `sunshine_api.rs` | Sunshine sessions, independent of the Lumina transport |
-| `vnc.rs`, `vnc_sftp.rs`, `rdp.rs`, `rdp_sftp.rs` | VNC and RDP sessions and their SFTP file access |
+| `vnc.rs`, `vnc_sftp.rs`, `rdp.rs`, `rdp_sftp.rs`, `gliff.rs` | VNC, RDP (with SFTP file access) and Gliff-over-SSH sessions |
 | `runtime_identity.rs` | Native build identity checked before the rest of the API is used |
 
 ## Security boundaries
@@ -193,12 +194,12 @@ and [DISTRIBUTION.md](DISTRIBUTION.md).
 | --- | --- | --- |
 | Rust | stable | `rust-toolchain.toml`. Minimum `rust-version` in `rust/Cargo.toml` is 1.99 |
 | Rust edition | 2024 | Product workspace and fuzz harness; vendored dependencies retain their own editions |
-| Gradle | 9.8.1 | `gradle/wrapper/gradle-wrapper.properties` |
+| Gradle | 9.9.1 | `gradle/wrapper/gradle-wrapper.properties` |
 | Android Gradle Plugin | 9.4.1 | `gradle/libs.versions.toml` |
 | Kotlin | 2.4.21 | `gradle/libs.versions.toml` |
-| Compose Multiplatform | 1.12.2 | `gradle/libs.versions.toml` |
+| Compose Multiplatform | 1.13.0-rc01 | `gradle/libs.versions.toml` |
 | JDK | 17 | `jvmToolchain(17)` in the module build files |
-| Android SDK | minSdk 26, compileSdk 37 | `gradle/libs.versions.toml` |
+| Android SDK | minSdk 26, targetSdk 36, compileSdk 37 | `gradle/libs.versions.toml` |
 
 ## Release and verification
 
@@ -214,7 +215,7 @@ tests and lint on Linux, macOS and Windows, a headless end-to-end session loop
 [CONTRIBUTING.md](CONTRIBUTING.md#end-to-end-session-loop)), short runs of every
 fuzz target, a Rust feature matrix, shared Kotlin
 tests, iOS Kotlin and Swift shell tests, Android lint and release assembly, a
-relay smoke test, web viewer tests, a macOS package dry run, dependency scanning
+relay smoke test, web viewer tests and TypeScript `checkJs` verification, a macOS package dry run, dependency scanning
 and installer/packaging regressions.
 Hardware acceptance and sustained-use results are separate evidence: fixture
 scripts cannot prove capture stability, physical-device performance or release

@@ -19,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.lumina.connectivity.util.parseProtocolComputerAddress
+import com.lumina.domain.coroutines.suspendRunCatching
 import com.lumina.domain.repository.ConfigRepository
 import com.lumina.engine.rust.RustEngineBridge
 import com.lumina.ui.components.ConnectionFormField
@@ -119,7 +120,7 @@ internal fun EmbeddedHostInvitationButton(viewOnly: Boolean = false) {
                             if (invitationMayExist && !delivered) {
                                 // Native work can finish just as the composition is cancelled.
                                 // Complete retirement even when coroutine cancellation won delivery.
-                                withContext(NonCancellable + Dispatchers.Default) { runCatching { bridge.revokeHostInvitation() } }
+                                withContext(NonCancellable + Dispatchers.Default) { suspendRunCatching { bridge.revokeHostInvitation() } }
                             }
                             busy = false
                         }
@@ -152,7 +153,7 @@ internal fun EmbeddedHostInvitationButton(viewOnly: Boolean = false) {
         LuminaDialogText(stringResource(Res.string.ui_anyone_with_this_private_invitation_can_connect__14943b))
         OmarchyTextButton(onClick = {
             scope.launch {
-                runCatching { withContext(Dispatchers.Default) { bridge.revokeHostInvitation() } }.fold(
+                suspendRunCatching { withContext(Dispatchers.Default) { bridge.revokeHostInvitation() } }.fold(
                     onSuccess = {
                         copied = false
                         error = null

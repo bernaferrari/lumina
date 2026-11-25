@@ -3,29 +3,33 @@
  */
 
 const els = {
-  connectCard: document.getElementById("connect-card"),
-  connectForm: document.getElementById("connect-form"),
-  hostInput: document.getElementById("host-input"),
-  portInput: document.getElementById("port-input"),
-  passwordInput: document.getElementById("password-input"),
-  gatewayInput: document.getElementById("gateway-input"),
-  vncContainer: document.getElementById("vnc-container"),
-  vncScreen: document.getElementById("vnc-screen"),
-  statusLabel: document.getElementById("status-label"),
-  btnDisconnect: document.getElementById("btn-disconnect"),
-  btnConnect: document.getElementById("btn-connect"),
-  feedback: document.getElementById("connection-feedback"),
+  connectCard: /** @type {HTMLElement} */ (document.getElementById("connect-card")),
+  connectForm: /** @type {HTMLFormElement} */ (document.getElementById("connect-form")),
+  hostInput: /** @type {HTMLInputElement} */ (document.getElementById("host-input")),
+  portInput: /** @type {HTMLInputElement} */ (document.getElementById("port-input")),
+  passwordInput: /** @type {HTMLInputElement} */ (document.getElementById("password-input")),
+  gatewayInput: /** @type {HTMLInputElement} */ (document.getElementById("gateway-input")),
+  vncContainer: /** @type {HTMLElement} */ (document.getElementById("vnc-container")),
+  vncScreen: /** @type {HTMLElement} */ (document.getElementById("vnc-screen")),
+  statusLabel: /** @type {HTMLElement} */ (document.getElementById("status-label")),
+  btnDisconnect: /** @type {HTMLButtonElement} */ (document.getElementById("btn-disconnect")),
+  btnConnect: /** @type {HTMLButtonElement} */ (document.getElementById("btn-connect")),
+  feedback: /** @type {HTMLElement} */ (document.getElementById("connection-feedback")),
 };
 
+/** @type {GatewaySocket | null} */
 let gatewaySocket = null;
+/** @type {import("./vendor/novnc-rfb.js").default | null} */
 let rfb = null;
 let attemptId = 0;
 
+/** @param {string} text @param {boolean} [error] */
 function setStatus(text, error = false) {
   els.statusLabel.textContent = text;
   els.feedback.textContent = text;
   els.feedback.hidden = !error;
 }
+/** @param {boolean} value */
 function setConnecting(value) {
   els.btnConnect.disabled = value;
   els.btnConnect.textContent = value ? "Connecting…" : "Connect";
@@ -47,6 +51,7 @@ function disconnect() {
   setStatus("VNC · Screen Sharing");
 }
 
+/** @param {string} gatewayWs @param {string} host @param {number} port */
 function buildSocketUrl(gatewayWs, host, port) {
   const url = new URL(gatewayWs);
   url.searchParams.set("host", host);
@@ -64,18 +69,26 @@ const gatewayFailureMessages = new Map([
 ]);
 
 class GatewaySocket {
+  /** @param {string} wsUrl @param {string} host @param {number} port @param {string} [token] */
   constructor(wsUrl, host, port, token = "") {
     this.token = token;
     this.host = host;
     this.port = port;
     this.url = wsUrl;
+    /** @type {WebSocket | null} */
     this._ws = null;
+    /** @type {BinaryType} */
     this._binaryType = "arraybuffer";
     this.closeReason = "";
+    /** @type {(() => void) | null} */
     this.onopen = null;
+    /** @type {((event: CloseEvent) => void) | null} */
     this.onclose = null;
+    /** @type {((error: Event) => void) | null} */
     this.onerror = null;
+    /** @type {((event: { data: any }) => void) | null} */
     this.onmessage = null;
+    /** @type {number} */
     this.readyState = WebSocket.CONNECTING;
   }
 
@@ -83,19 +96,21 @@ class GatewaySocket {
 
   get binaryType() { return this._binaryType; }
 
+  /** @param {BinaryType} value */
   set binaryType(value) {
     this._binaryType = value;
     if (this._ws) this._ws.binaryType = value;
   }
 
   open() {
-    this._ws = new WebSocket(this.url);
-    this._ws.binaryType = this._binaryType;
-    this._ws.onopen = () => {
-      if (this.token) this._ws.send(JSON.stringify({ type: "authenticate", token: this.token }));
-      this._ws.send(JSON.stringify({ host: this.host, port: this.port }));
+    const ws = new WebSocket(this.url);
+    this._ws = ws;
+    ws.binaryType = this._binaryType;
+    ws.onopen = () => {
+      if (this.token) ws.send(JSON.stringify({ type: "authenticate", token: this.token }));
+      ws.send(JSON.stringify({ host: this.host, port: this.port }));
     };
-    this._ws.onmessage = (event) => {
+    ws.onmessage = (event) => {
       if (typeof event.data === "string") {
         try {
           const payload = JSON.parse(event.data);
@@ -110,14 +125,15 @@ class GatewaySocket {
       }
       this.onmessage?.({ data: event.data });
     };
-    this._ws.onclose = (event) => {
+    ws.onclose = (event) => {
       this.closeReason = event.reason;
       this.readyState = WebSocket.CLOSED;
       this.onclose?.(event);
     };
-    this._ws.onerror = (error) => this.onerror?.(error);
+    ws.onerror = (error) => this.onerror?.(error);
   }
 
+  /** @param {string | Blob | BufferSource} data */
   send(data) {
     if (this._ws?.readyState === WebSocket.OPEN) {
       this._ws.send(data);
@@ -140,7 +156,8 @@ els.connectForm.addEventListener("submit", async (event) => {
     const url = new URL(gateway);
     if (!["ws:", "wss:"].includes(url.protocol) || url.username || url.password) throw new Error();
   } catch {
-    els.gatewayInput.closest("details").open = true;
+    const details = els.gatewayInput.closest("details");
+    if (details) details.open = true;
     els.gatewayInput.setAttribute("aria-invalid", "true");
     els.gatewayInput.setAttribute("aria-describedby", "connection-feedback");
     setStatus("Enter the ws:// or wss:// gateway address supplied by your administrator.", true);
@@ -167,7 +184,8 @@ els.connectForm.addEventListener("submit", async (event) => {
   if (attempt !== attemptId) return;
   let connection;
   try {
-    gatewaySocket = new GatewaySocket(gateway, host, port, document.getElementById("gateway-token")?.value || "");
+    const tokenEl = /** @type {HTMLInputElement | null} */ (document.getElementById("gateway-token"));
+    gatewaySocket = new GatewaySocket(gateway, host, port, tokenEl?.value || "");
     gatewaySocket.open();
     connection = new RFB(els.vncScreen, gatewaySocket, { credentials: { password } });
   } catch {
@@ -195,12 +213,12 @@ els.connectForm.addEventListener("submit", async (event) => {
 
   rfb.addEventListener("disconnect", () => {
     if (rfb !== connection) return;
-    const reason = gatewaySocket?.closeReason;
+    const reason = gatewaySocket?.closeReason ?? "";
     disconnect();
     setStatus(gatewayFailureMessages.get(reason) ?? "Connection ended. Check that the computer is awake, VNC sharing is on, and your gateway is reachable.", true);
   });
 
-  rfb.addEventListener("securityfailure", (e) => {
+  rfb.addEventListener("securityfailure", (/** @type {any} */ e) => {
     if (rfb !== connection) return;
     disconnect();
     setStatus(`Access was refused. ${e.detail?.reason || "Check the computer password and try again."}`, true);
@@ -211,9 +229,15 @@ els.connectForm.addEventListener("submit", async (event) => {
 els.btnDisconnect.addEventListener("click", disconnect);
 
 const params = new URLSearchParams(window.location.search);
-if (!params.get("gateway")) els.gatewayInput.closest("details").open = true;
-if (params.get("host")) {
-  els.hostInput.value = params.get("host");
-  if (params.get("port")) els.portInput.value = params.get("port");
+if (!params.get("gateway")) {
+  const details = els.gatewayInput.closest("details");
+  if (details) details.open = true;
 }
-if (params.get("gateway")) els.gatewayInput.value = params.get("gateway");
+const hostParam = params.get("host");
+if (hostParam) {
+  els.hostInput.value = hostParam;
+  const portParam = params.get("port");
+  if (portParam) els.portInput.value = portParam;
+}
+const gatewayParam = params.get("gateway");
+if (gatewayParam) els.gatewayInput.value = gatewayParam;

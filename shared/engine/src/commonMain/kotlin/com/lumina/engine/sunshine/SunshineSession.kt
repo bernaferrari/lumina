@@ -1,5 +1,6 @@
 package com.lumina.engine.sunshine
 
+import com.lumina.domain.coroutines.suspendRunCatching
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -210,7 +211,7 @@ class SunshineSession<S>(private val backend: SunshineSessionBackend<S>) {
                     fail(current, error, SunshineFailureContext.STREAM)
                 } finally {
                     active.value?.takeIf { it.intent === current }?.let { active.compareAndSet(it, null) }
-                    withContext(NonCancellable) { runCatching { connection?.close() } }
+                    withContext(NonCancellable) { suspendRunCatching { connection?.close() } }
                 }
             }
         }

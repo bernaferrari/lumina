@@ -3,6 +3,8 @@ package com.lumina.domain.repository
 import com.lumina.domain.config.LuminaBundledConfig
 import com.lumina.domain.config.LuminaConfigDefaults
 import com.lumina.domain.config.LuminaYamlDefaults
+import com.lumina.domain.coroutines.suspendRunCatching
+import com.lumina.domain.logging.LuminaLog
 import com.lumina.domain.model.LuminaConfig
 import com.lumina.domain.security.sealedForStorage
 import com.lumina.domain.security.unsealedForRuntime
@@ -69,11 +71,12 @@ class PersistentConfigRepository(private val storage: ConfigStorage) : ConfigRep
             val stored = storage.read()
             val hadPersisted = !stored.isNullOrBlank()
             stored?.let { raw ->
-                val decoded = runCatching { json.decodeFromString<LuminaConfig>(raw) }
+                val decoded = suspendRunCatching { json.decodeFromString<LuminaConfig>(raw) }
                     .onFailure { error ->
-                        println(
-                            "WARN [PersistentConfigRepository] Failed to decode persisted " +
-                                "config (length=${raw.length}); keeping defaults. ${error::class.simpleName}",
+                        LuminaLog.warn(
+                            "PersistentConfigRepository",
+                            "Failed to decode persisted config (length=${raw.length}); keeping defaults.",
+                            error,
                         )
                         (storage as? CorruptConfigQuarantine)?.quarantineCorrupt()
                     }.getOrNull()

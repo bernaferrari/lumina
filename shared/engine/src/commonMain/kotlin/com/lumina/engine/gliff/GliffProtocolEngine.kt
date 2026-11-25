@@ -9,12 +9,40 @@ import com.lumina.engine.decode.PlatformVideoDecoder
 import com.lumina.engine.decode.createPlatformVideoDecoder
 import com.lumina.engine.platform.GliffNativeConnection
 import com.lumina.engine.platform.GliffPlatform
-import com.lumina.engine.protocol.*
-import kotlinx.coroutines.*
+import com.lumina.engine.protocol.AudioFrame
+import com.lumina.engine.protocol.ClipboardPayload
+import com.lumina.engine.protocol.ConnectionEvent
+import com.lumina.engine.protocol.CursorPresentation
+import com.lumina.engine.protocol.FileTransferHandle
+import com.lumina.engine.protocol.FileTransferRequest
+import com.lumina.engine.protocol.InputEvent
+import com.lumina.engine.protocol.ProtocolEngine
+import com.lumina.engine.protocol.RemoteCursor
+import com.lumina.engine.protocol.RemoteCursorShape
+import com.lumina.engine.protocol.RustStreamChannels
+import com.lumina.engine.protocol.VideoFrame
+import com.lumina.engine.protocol.unsupportedProtocolOperation
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlin.concurrent.Volatile
 import kotlin.random.Random
 import kotlin.time.Clock
@@ -23,6 +51,7 @@ import kotlin.time.TimeSource
 /** Gliff over a verified SSH session; encoded packets stay ordered through the decoder. */
 class GliffProtocolEngine(private val scope: CoroutineScope) : ProtocolEngine {
     override val transport = TransportType.GLIFF
+
     @Volatile override var isConnected = false
         private set
     private var connection: GliffNativeConnection? = null
@@ -83,13 +112,21 @@ class GliffProtocolEngine(private val scope: CoroutineScope) : ProtocolEngine {
                     }
                     // Do not feed more reference frames than the decoder can hold.
                     // The bounded native queue then applies backpressure to SSH.
-                    if (pendingFrames.isFull) { delay(5); continue }
+                    if (pendingFrames.isFull) {
+                        delay(5)
+                        continue
+                    }
                     val event = opened.poll()
-                    if (event == null) { delay(5); continue }
+                    if (event == null) {
+                        delay(5)
+                        continue
+                    }
                     when (event.kind) {
                         "config" -> {
-                            val streamChanged = decoder == null || width != event.width ||
-                                height != event.height || !extradata.contentEquals(event.data)
+                            val streamChanged = decoder == null ||
+                                width != event.width ||
+                                height != event.height ||
+                                !extradata.contentEquals(event.data)
                             width = event.width
                             height = event.height
                             scale = event.scaleMilli / 1000.0
@@ -98,14 +135,17 @@ class GliffProtocolEngine(private val scope: CoroutineScope) : ProtocolEngine {
                             // Those updates do not include a keyframe, so preserve decoder state.
                             if (!streamChanged) continue
                             decoder?.release()
-                            decoder = createPlatformVideoDecoder(VideoCodec.H264, sessionGeneration,
+                            decoder = createPlatformVideoDecoder(
+                                VideoCodec.H264,
+                                sessionGeneration,
                                 onRecoveryNeeded = { runCatching { opened.requestKeyframe() } },
                                 onDecodedFrame = { frame ->
                                     if (isConnected && generation == sessionGeneration) {
                                         presented.trySend(frame.timestampUs)
                                         streams.emitFrame(frame.copy(nativeSessionGeneration = sessionGeneration))
                                     }
-                                })
+                                },
+                            )
                         }
                         "frame" -> {
                             val active = requireNotNull(decoder) { "Gliff sent video before configuration" }
@@ -127,23 +167,40 @@ class GliffProtocolEngine(private val scope: CoroutineScope) : ProtocolEngine {
                         "clipboard-image" -> streams.emitClipboardImage(event.message, event.data)
                         "cursor-shape" -> {
                             val pixels = event.width.toLong() * event.height * 4
-                            if (event.width in 1..256 && event.height in 1..256 && pixels == event.data.size.toLong() &&
-                                event.hotX in 0 until event.width && event.hotY in 0 until event.height
+                            if (event.width in 1..256 &&
+                                event.height in 1..256 &&
+                                pixels == event.data.size.toLong() &&
+                                event.hotX in 0 until event.width &&
+                                event.hotY in 0 until event.height
                             ) {
                                 val rgba = event.data.copyOf()
-                                for (i in rgba.indices step 4) { val blue = rgba[i]; rgba[i] = rgba[i + 2]; rgba[i + 2] = blue }
+                                for (i in rgba.indices step 4) {
+                                    val blue = rgba[i]
+                                    rgba[i] = rgba[i + 2]
+                                    rgba[i + 2] = blue
+                                }
                                 val shape = RemoteCursorShape(event.width, event.height, event.hotX, event.hotY, rgba)
                                 cursor.update { old -> RemoteCursor(0, old?.visible ?: true, old?.x ?: 0f, old?.y ?: 0f, shape) }
                             }
                         }
                         "cursor-position" -> if (width > 0 && height > 0) {
-                            cursor.update { old -> old?.copy(visible = event.visible,
-                                x = (event.x * scale / width).toFloat(), y = (event.y * scale / height).toFloat()) }
+                            cursor.update { old ->
+                                old?.copy(
+                                    visible = event.visible,
+                                    x = (event.x * scale / width).toFloat(),
+                                    y = (event.y * scale / height).toFloat(),
+                                )
+                            }
                         }
                     }
                 }
-            } catch (cancelled: CancellationException) { throw cancelled } catch (error: Exception) {
-                if (isConnected) { isConnected = false; events.trySend(ConnectionEvent.UnrecoverableError(error)) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (isConnected) {
+                    isConnected = false
+                    events.trySend(ConnectionEvent.UnrecoverableError(error))
+                }
             }
         }
         Result.success(Unit)
@@ -157,99 +214,94 @@ class GliffProtocolEngine(private val scope: CoroutineScope) : ProtocolEngine {
 
     override suspend fun disconnect(): Result<Unit> = try {
         isConnected = false
-        pump?.cancelAndJoin(); pump = null
-        withContext(Dispatchers.IO) { decoder?.release(); decoder = null; connection?.close(); connection = null }
+        pump?.cancelAndJoin()
+        pump = null
+        withContext(Dispatchers.IO) {
+            decoder?.release()
+            decoder = null
+            connection?.close()
+            connection = null
+        }
         endpoint = null
         streams.clearVideoFrames()
         cursor.value = null
         Result.success(Unit)
-    } catch (cancelled: CancellationException) { throw cancelled } catch (error: Exception) { Result.failure(error) }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        Result.failure(error)
+    }
 
     override suspend fun sendInputEvent(event: InputEvent): Result<Unit> = try {
         val c = connection.takeIf { isConnected } ?: error("Gliff is disconnected")
-        inputLock.withLock { withContext(Dispatchers.IO) {
-            when (event) {
-                is InputEvent.MouseMove -> {
-                    c.pointer(event.x / scale, event.y / scale)
-                    if (width > 0 && height > 0) cursor.update { old -> old?.copy(
-                        x = event.x.toFloat() / width, y = event.y.toFloat() / height, visible = true) }
+        inputLock.withLock {
+            withContext(Dispatchers.IO) {
+                when (event) {
+                    is InputEvent.MouseMove -> {
+                        c.pointer(event.x / scale, event.y / scale)
+                        if (width > 0 && height > 0) {
+                            cursor.update { old ->
+                                old?.copy(
+                                    x = event.x.toFloat() / width,
+                                    y = event.y.toFloat() / height,
+                                    visible = true,
+                                )
+                            }
+                        }
+                    }
+                    is InputEvent.MouseButton -> c.button(
+                        when (event.button) {
+                            0 -> 0x110
+                            1 -> 0x111
+                            2 -> 0x112
+                            else -> error("Unsupported mouse button")
+                        },
+                        event.pressed,
+                    )
+                    is InputEvent.MouseScroll -> {
+                        if (event.deltaX != 0) c.scroll(true, event.deltaX.toDouble())
+                        if (event.deltaY != 0) c.scroll(false, event.deltaY.toDouble())
+                    }
+                    is InputEvent.Key -> c.key(
+                        requireNotNull(windowsKeyToEvdev(event.keyCode)) { "Unsupported key: 0x${event.keyCode.toString(16)}" },
+                        event.pressed,
+                    )
+                    is InputEvent.Text -> GliffEvdevTyping.typeText(c, event.text)
+                    is InputEvent.PasteText -> GliffEvdevTyping.pasteText(c, event.text)
+                    else -> error("This input needs Gliff clipboard support")
                 }
-                is InputEvent.MouseButton -> c.button(when (event.button) { 0 -> 0x110; 1 -> 0x111; 2 -> 0x112; else -> error("Unsupported mouse button") }, event.pressed)
-                is InputEvent.MouseScroll -> {
-                    if (event.deltaX != 0) c.scroll(true, event.deltaX.toDouble())
-                    if (event.deltaY != 0) c.scroll(false, event.deltaY.toDouble())
-                }
-                is InputEvent.Key -> c.key(requireNotNull(windowsKeyToEvdev(event.keyCode)) { "Unsupported key" }, event.pressed)
-                is InputEvent.Text -> typeText(c, event.text)
-                is InputEvent.PasteText -> pasteText(c, event.text)
-                else -> error("This input needs Gliff clipboard support")
             }
-        } }
+        }
         Result.success(Unit)
-    } catch (cancelled: CancellationException) { throw cancelled } catch (error: Exception) { Result.failure(error) }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        Result.failure(error)
+    }
     override suspend fun sendClipboard(data: ClipboardPayload): Result<Unit> = try {
         val c = connection.takeIf { isConnected } ?: error("Gliff is disconnected")
         val text = data.text
         val image = data.imageBytes
-        inputLock.withLock { withContext(Dispatchers.IO) {
-            when {
-                text != null -> c.clipboardText(text)
-                image != null -> c.clipboardImage(requireNotNull(data.imageMimeType), image)
-                else -> error("This clipboard item is not supported")
+        inputLock.withLock {
+            withContext(Dispatchers.IO) {
+                when {
+                    text != null -> c.clipboardText(text)
+                    image != null -> c.clipboardImage(requireNotNull(data.imageMimeType), image)
+                    else -> error("This clipboard item is not supported")
+                }
             }
-        } }
+        }
         Result.success(Unit)
-    } catch (cancelled: CancellationException) { throw cancelled } catch (error: Exception) { Result.failure(error) }
-    override suspend fun requestFileTransfer(request: FileTransferRequest): Result<FileTransferHandle> = unsupportedProtocolOperation("Gliff file transfer is not available")
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        Result.failure(error)
+    }
+    override suspend fun requestFileTransfer(request: FileTransferRequest): Result<FileTransferHandle> =
+        unsupportedProtocolOperation("Gliff file transfer is not available")
     override suspend fun startAudio(): Result<Unit> = unsupportedProtocolOperation("Gliff audio is not available")
     override suspend fun stopAudio(): Result<Unit> = unsupportedProtocolOperation("Gliff audio is not available")
     override suspend fun sendAudioFrame(frame: AudioFrame): Result<Unit> = unsupportedProtocolOperation("Gliff audio is not available")
-}
-
-private fun pasteText(connection: GliffNativeConnection, text: String) {
-    connection.clipboardText(text)
-    connection.key(29, true)
-    connection.key(47, true)
-    connection.key(47, false)
-    connection.key(29, false)
-}
-
-private fun typeText(connection: GliffNativeConnection, text: String) {
-    // Physical keys work in terminals as well as graphical applications.
-    // Use the clipboard for text that cannot be expressed by this key set.
-    if (text.length > 16 || text.any { it !in 'a'..'z' && it !in 'A'..'Z' && it !in '0'..'9' && it != ' ' && it != '\n' && it != '\t' }) {
-        pasteText(connection, text)
-        return
-    }
-    for (char in text) {
-        val vk = when (char) {
-            in 'a'..'z' -> char.uppercaseChar().code
-            in 'A'..'Z', in '0'..'9' -> char.code
-            ' ' -> 32
-            '\n' -> 13
-            else -> 9
-        }
-        val code = requireNotNull(windowsKeyToEvdev(vk))
-        val shift = char in 'A'..'Z'
-        if (shift) connection.key(42, true)
-        connection.key(code, true)
-        connection.key(code, false)
-        if (shift) connection.key(42, false)
-    }
-}
-
-internal fun windowsKeyToEvdev(code: Int): Int? = when (code) {
-    in 65..90 -> intArrayOf(30,48,46,32,18,33,34,35,23,36,37,38,50,49,24,25,16,19,31,20,22,47,17,45,21,44)[code - 65]
-    in 49..57 -> code - 47
-    48 -> 11
-    in 112..121 -> code - 53
-    122 -> 87; 123 -> 88
-    8 -> 14; 9 -> 15; 13 -> 28; 16,160 -> 42; 161 -> 54; 17,162 -> 29; 163 -> 97
-    18,164 -> 56; 165 -> 100; 27 -> 1; 32 -> 57; 33 -> 104; 34 -> 109; 35 -> 107; 36 -> 102
-    37 -> 105; 38 -> 103; 39 -> 106; 40 -> 108; 45 -> 110; 46 -> 111; 91 -> 125; 92 -> 126
-    186 -> 39; 187 -> 13; 188 -> 51; 189 -> 12; 190 -> 52; 191 -> 53; 192 -> 41; 219 -> 26
-    220 -> 43; 221 -> 27; 222 -> 40
-    else -> null
 }
 
 /** Tracks the ordered frames retained by the decoder; acknowledgements are cumulative. */
@@ -258,7 +310,9 @@ internal class GliffFrameWindow {
     val isEmpty: Boolean get() = pending.isEmpty()
     val isFull: Boolean get() = pending.size >= 4
 
-    fun add(timestampUs: Long, frameId: Long) { pending.addLast(timestampUs to frameId) }
+    fun add(timestampUs: Long, frameId: Long) {
+        pending.addLast(timestampUs to frameId)
+    }
 
     fun presented(timestampUs: Long): Long? {
         var last: Long? = null

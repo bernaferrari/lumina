@@ -1860,8 +1860,6 @@ public protocol NativeViewerSessionProtocol: AnyObject, Sendable {
 
     func sendViewerVideo(width: UInt32, height: UInt32, timestampUs: UInt64, keyframe: Bool, payload: Data) throws
 
-    func sendWhiteboard(pathsJson: String) throws
-
     func setCredential(credential: String?) throws
 
     func setReverseScroll(enabled: Bool) throws
@@ -1896,11 +1894,7 @@ public protocol NativeViewerSessionProtocol: AnyObject, Sendable {
      */
     func startMetricsPump(callback: MetricsCallback) throws
 
-    func startVpnTunnel(configJson: String) throws
-
     func stopAudio() throws
-
-    func stopVpnTunnel() throws
 
     func tcpTunnelClose(tunnelId: String) throws
 
@@ -2356,15 +2350,6 @@ open func sendViewerVideo(width: UInt32, height: UInt32, timestampUs: UInt64, ke
 }
 }
 
-open func sendWhiteboard(pathsJson: String)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_method_nativeviewersession_send_whiteboard(
-            self.uniffiCloneHandle(),
-        FfiConverterString.lower(pathsJson),uniffiCallStatus
-    )
-}
-}
-
 open func setCredential(credential: String?)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
         uniffiCallStatus in
     uniffi_lumina_ffi_fn_method_nativeviewersession_set_credential(
@@ -2468,26 +2453,9 @@ open func startMetricsPump(callback: MetricsCallback)throws   {try rustCallWithE
 }
 }
 
-open func startVpnTunnel(configJson: String)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_method_nativeviewersession_start_vpn_tunnel(
-            self.uniffiCloneHandle(),
-        FfiConverterString.lower(configJson),uniffiCallStatus
-    )
-}
-}
-
 open func stopAudio()throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
         uniffiCallStatus in
     uniffi_lumina_ffi_fn_method_nativeviewersession_stop_audio(
-            self.uniffiCloneHandle(),uniffiCallStatus
-    )
-}
-}
-
-open func stopVpnTunnel()throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_method_nativeviewersession_stop_vpn_tunnel(
             self.uniffiCloneHandle(),uniffiCallStatus
     )
 }
@@ -10220,215 +10188,6 @@ fileprivate struct FfiConverterSequenceTypeLuminaSftpEntry: FfiConverterRustBuff
         return seq
     }
 }
-/**
- * Send one authenticated direct-QUIC companion action and wait for its
- * correlated response. The control pump completes the pending sender.
- */
-public func companionRequest(actionJson: String) -> String  {
-    return try!  FfiConverterString.lift(try! rustCall() {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_companion_request(
-        FfiConverterString.lower(actionJson),uniffiCallStatus
-    )
-})
-}
-/**
- * Capture the most recently decoded video frame as a screenshot.
- *
- * Returns raw RGBA pixels for the existing platform screenshot savers.
- * New viewer callers use the owned NativeViewerSession method.
- */
-public func captureScreenshot()throws  -> LuminaVideoFrame  {
-    return try  FfiConverterTypeLuminaVideoFrame_lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_capture_screenshot(uniffiCallStatus
-    )
-})
-}
-/**
- * Whether reverse control is currently active on this viewer — i.e. whether
- * incoming input is being applied locally. Mirrors the flag flipped by
- * [`request_switch_sides`] / [`MSG_SWITCH_SIDES`].
- */
-public func isSwitchedSides() -> Bool  {
-    return try!  FfiConverterBool.lift(try! rustCall() {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_is_switched_sides(uniffiCallStatus
-    )
-})
-}
-/**
- * Request a switch of sides (reverse control).
- *
- * Sends [`MSG_SWITCH_SIDES`] to the remote peer and, on success, flips this
- * viewer's input-direction flag so subsequent *incoming* input messages are
- * applied locally instead of being ignored. The host flips its own flag on
- * receipt and stops injecting input locally. Calling again flips both back.
- */
-public func requestSwitchSides()throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_request_switch_sides(uniffiCallStatus
-    )
-}
-}
-public func sendAudio(samples: Data)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_send_audio(
-        FfiConverterData.lower(samples),uniffiCallStatus
-    )
-}
-}
-/**
- * Send an in-session chat message to the remote host.
- *
- * `from_host` is `false` because the viewer originates the message; the host
- * flips it when relaying chat back so each side knows the sender.
- */
-public func sendChat(text: String)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_send_chat(
-        FfiConverterString.lower(text),uniffiCallStatus
-    )
-}
-}
-public func sendClipboard(text: String)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_send_clipboard(
-        FfiConverterString.lower(text),uniffiCallStatus
-    )
-}
-}
-public func sendClipboardPayload(text: String?, mimeType: String?, imageData: Data?)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_send_clipboard_payload(
-        FfiConverterOptionString.lower(text),
-        FfiConverterOptionString.lower(mimeType),
-        FfiConverterOptionData.lower(imageData),uniffiCallStatus
-    )
-}
-}
-public func sendCollabCursor(participantId: String, name: String, x: Float, y: Float, active: Bool)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_send_collab_cursor(
-        FfiConverterString.lower(participantId),
-        FfiConverterString.lower(name),
-        FfiConverterFloat.lower(x),
-        FfiConverterFloat.lower(y),
-        FfiConverterBool.lower(active),uniffiCallStatus
-    )
-}
-}
-public func sendInput(serialized: String)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_send_input(
-        FfiConverterString.lower(serialized),uniffiCallStatus
-    )
-}
-}
-/**
- * Request a remote power action on the host. `action` is `"reboot"`,
- * `"shutdown"`, `"lock"`, or `"logoff"`. The host runs the matching system
- * command only when it was started with `--allow-power-actions`; otherwise the
- * request is denied, audited, and a denial is sent back over chat. Unknown
- * actions are dropped by the host.
- */
-public func sendPowerAction(action: String)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_send_power_action(
-        FfiConverterString.lower(action),uniffiCallStatus
-    )
-}
-}
-/**
- * Notify the host that the active session is being transferred (handed off)
- * to another operator. The host surfaces a dialog to the current operator and
- * logs the handoff in its audit trail. The relay coordinates the actual
- * connection handoff via its pending-session mechanism; this message is the
- * in-band notification so the host/operator is aware in real time.
- */
-public func sendSessionTransfer(transferId: String, fromDevice: String, toDevice: String, message: String?)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_send_session_transfer(
-        FfiConverterString.lower(transferId),
-        FfiConverterString.lower(fromDevice),
-        FfiConverterString.lower(toDevice),
-        FfiConverterOptionString.lower(message),uniffiCallStatus
-    )
-}
-}
-public func sendStreamConfig(maxWidth: UInt32, maxHeight: UInt32, bitrateKbps: UInt32, maxFps: UInt32, colorSpace: String)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_send_stream_config(
-        FfiConverterUInt32.lower(maxWidth),
-        FfiConverterUInt32.lower(maxHeight),
-        FfiConverterUInt32.lower(bitrateKbps),
-        FfiConverterUInt32.lower(maxFps),
-        FfiConverterString.lower(colorSpace),uniffiCallStatus
-    )
-}
-}
-/**
- * Send Unicode text to the remote host (virtual keyboard / IME).
- */
-public func sendTextInput(text: String)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_send_text_input(
-        FfiConverterString.lower(text),uniffiCallStatus
-    )
-}
-}
-public func sendViewerVideo(width: UInt32, height: UInt32, timestampUs: UInt64, keyframe: Bool, payload: Data)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_send_viewer_video(
-        FfiConverterUInt32.lower(width),
-        FfiConverterUInt32.lower(height),
-        FfiConverterUInt64.lower(timestampUs),
-        FfiConverterBool.lower(keyframe),
-        FfiConverterData.lower(payload),uniffiCallStatus
-    )
-}
-}
-/**
- * Send whiteboard/annotation strokes to the remote host.
- *
- * `paths_json` is a JSON array of `WhiteboardPath` objects produced by the
- * viewer overlay. It is parsed (validated) here so malformed strokes are
- * dropped at the FFI boundary; on success the host receives the message and
- * relays it to other viewers so annotations stay in sync across participants.
- */
-public func sendWhiteboard(pathsJson: String)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_send_whiteboard(
-        FfiConverterString.lower(pathsJson),uniffiCallStatus
-    )
-}
-}
-/**
- * Toggle reverse (natural) scroll direction on the remote host.
- *
- * When enabled, the host negates vertical scroll delta before injecting, so a
- * viewer with natural scrolling can drive a host set to classic scroll (or
- * vice-versa) without the two feeling inverted.
- */
-public func setReverseScroll(enabled: Bool)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_set_reverse_scroll(
-        FfiConverterBool.lower(enabled),uniffiCallStatus
-    )
-}
-}
-public func startAudio()  {try! rustCall() {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_start_audio(uniffiCallStatus
-    )
-}
-}
-public func stopAudio()  {try! rustCall() {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_stop_audio(uniffiCallStatus
-    )
-}
-}
 public func mdnsAdvertise(hostId: String, name: String, port: UInt16, platform: String)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
         uniffiCallStatus in
     uniffi_lumina_ffi_fn_func_mdns_advertise(
@@ -10590,45 +10349,6 @@ public func configureHostVideo(codec: String, maxWidth: UInt32, maxHeight: UInt3
         FfiConverterUInt32.lower(maxHeight),
         FfiConverterUInt32.lower(bitrateKbps),
         FfiConverterUInt32.lower(maxFps),uniffiCallStatus
-    )
-}
-}
-public func startControlPump(clipboardCallback: ClipboardCallback, fileCallback: FileTransferCallback, collabCallback: CollabCallback, audioCallback: AudioCallback, chatCallback: ChatCallback)  {try! rustCall() {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_start_control_pump(
-        FfiConverterCallbackInterfaceClipboardCallback_lower(clipboardCallback),
-        FfiConverterCallbackInterfaceFileTransferCallback_lower(fileCallback),
-        FfiConverterCallbackInterfaceCollabCallback_lower(collabCallback),
-        FfiConverterCallbackInterfaceAudioCallback_lower(audioCallback),
-        FfiConverterCallbackInterfaceChatCallback_lower(chatCallback),uniffiCallStatus
-    )
-}
-}
-public func startCursorPump(callback: CursorCallback)  {try! rustCall() {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_start_cursor_pump(
-        FfiConverterCallbackInterfaceCursorCallback_lower(callback),uniffiCallStatus
-    )
-}
-}
-public func startEncodedFramePump(callback: EncodedPacketCallback)  {try! rustCall() {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_start_encoded_frame_pump(
-        FfiConverterCallbackInterfaceEncodedPacketCallback_lower(callback),uniffiCallStatus
-    )
-}
-}
-public func startFramePump(callback: FrameCallback)  {try! rustCall() {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_start_frame_pump(
-        FfiConverterCallbackInterfaceFrameCallback_lower(callback),uniffiCallStatus
-    )
-}
-}
-public func startMetricsPump(callback: MetricsCallback)  {try! rustCall() {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_start_metrics_pump(
-        FfiConverterCallbackInterfaceMetricsCallback_lower(callback),uniffiCallStatus
     )
 }
 }
@@ -11131,13 +10851,6 @@ public func certFingerprintFromPath(certPath: String)throws  -> String  {
     )
 })
 }
-public func connectedEndpoint() -> String?  {
-    return try!  FfiConverterOptionString.lift(try! rustCall() {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_connected_endpoint(uniffiCallStatus
-    )
-})
-}
 /**
  * Create a native view and return its registry handle (never its pointer),
  * or `0` when the platform has no native present path.
@@ -11165,53 +10878,6 @@ public func detachPresentSurface()  {try! rustCall() {
     )
 }
 }
-public func disconnect()throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_disconnect(uniffiCallStatus
-    )
-}
-}
-public func fetchDisplays()throws  -> [LuminaDisplay]  {
-    return try  FfiConverterSequenceTypeLuminaDisplay.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_fetch_displays(uniffiCallStatus
-    )
-})
-}
-public func getDisplays() -> [LuminaDisplay]  {
-    return try!  FfiConverterSequenceTypeLuminaDisplay.lift(try! rustCall() {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_get_displays(uniffiCallStatus
-    )
-})
-}
-public func initialize(sessionId: String, relayEndpoint: String?, capabilitiesJson: String)  {try! rustCall() {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_initialize(
-        FfiConverterString.lower(sessionId),
-        FfiConverterOptionString.lower(relayEndpoint),
-        FfiConverterString.lower(capabilitiesJson),uniffiCallStatus
-    )
-}
-}
-public func moqConnect()throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_moq_connect(uniffiCallStatus
-    )
-}
-}
-/**
- * The authenticated host's active encoder codec, available after a QUIC
- * connection completes. Mobile decoders must use this instead of the
- * provisional codec supplied at initialize().
- */
-public func negotiatedVideoCodec() -> String?  {
-    return try!  FfiConverterOptionString.lift(try! rustCall() {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_negotiated_video_codec(uniffiCallStatus
-    )
-})
-}
 /**
  * Snapshot of in-process pipeline stage timings. Not glass-to-glass.
  */
@@ -11221,30 +10887,6 @@ public func pipelineLatencySnapshotJson() -> String  {
     uniffi_lumina_ffi_fn_func_pipeline_latency_snapshot_json(uniffiCallStatus
     )
 })
-}
-public func selectDisplay(index: UInt32)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_select_display(
-        FfiConverterUInt32.lower(index),uniffiCallStatus
-    )
-}
-}
-/**
- * Set the shared E2EE credential (device password / access code) the viewer
- * will prove during the handshake. `None` => ECDHE-only.
- */
-public func setSessionCredential(credential: String?)  {try! rustCall() {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_set_session_credential(
-        FfiConverterOptionString.lower(credential),uniffiCallStatus
-    )
-}
-}
-public func connect()throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_connect(uniffiCallStatus
-    )
-}
 }
 /**
  * Return only Sunshine codecs whose native decoder can be constructed in this build.
@@ -11276,36 +10918,6 @@ public func sunshinePair(host: String, pin: String, identityJson: String)throws 
         FfiConverterString.lower(host),
         FfiConverterString.lower(pin),
         FfiConverterString.lower(identityJson),uniffiCallStatus
-    )
-})
-}
-public func tcpTunnelClose(tunnelId: String)  {try! rustCall() {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_tcp_tunnel_close(
-        FfiConverterString.lower(tunnelId),uniffiCallStatus
-    )
-}
-}
-public func tcpTunnelList() -> [String]  {
-    return try!  FfiConverterSequenceString.lift(try! rustCall() {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_tcp_tunnel_list(uniffiCallStatus
-    )
-})
-}
-/**
- * Open a SOCKS5 proxy listening on `127.0.0.1:{local_port}`. Each accepted
- * SOCKS5 CONNECT request is routed over a fresh QUIC bi-stream to the remote
- * host, which dials the requested target. Returns the tunnel id.
- *
- * Requires an active viewer session ([`crate::connect`]); returns
- * [`LuminaFfiError::NotInitialized`] otherwise.
- */
-public func tcpTunnelOpen(localPort: UInt16)throws  -> String  {
-    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_tcp_tunnel_open(
-        FfiConverterUInt16.lower(localPort),uniffiCallStatus
     )
 })
 }
@@ -11581,19 +11193,6 @@ public func vncSshExec(command: String)throws  -> LuminaSshExecResult  {
     )
 })
 }
-public func startVpnTunnel(configJson: String)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_start_vpn_tunnel(
-        FfiConverterString.lower(configJson),uniffiCallStatus
-    )
-}
-}
-public func stopVpnTunnel()  {try! rustCall() {
-        uniffiCallStatus in
-    uniffi_lumina_ffi_fn_func_stop_vpn_tunnel(uniffiCallStatus
-    )
-}
-}
 
 private enum InitializationResult {
     case ok
@@ -11609,63 +11208,6 @@ private let initializationResult: InitializationResult = {
     let scaffolding_contract_version = ffi_lumina_ffi_uniffi_contract_version()
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_companion_request() != 36713) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_capture_screenshot() != 62179) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_is_switched_sides() != 56186) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_request_switch_sides() != 34257) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_send_audio() != 14395) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_send_chat() != 2914) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_send_clipboard() != 10002) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_send_clipboard_payload() != 53528) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_send_collab_cursor() != 24907) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_send_input() != 37234) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_send_power_action() != 41730) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_send_session_transfer() != 50401) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_send_stream_config() != 51982) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_send_text_input() != 8606) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_send_viewer_video() != 20207) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_send_whiteboard() != 52633) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_set_reverse_scroll() != 21217) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_start_audio() != 37595) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_stop_audio() != 31197) {
-        return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_mdns_advertise() != 34270) {
         return InitializationResult.apiChecksumMismatch
@@ -11725,21 +11267,6 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_configure_host_video() != 39757) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_start_control_pump() != 34975) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_start_cursor_pump() != 38014) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_start_encoded_frame_pump() != 52596) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_start_frame_pump() != 28265) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_start_metrics_pump() != 63936) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_rdp_connect_config() != 61126) {
@@ -11907,9 +11434,6 @@ private let initializationResult: InitializationResult = {
     if (uniffi_lumina_ffi_checksum_func_cert_fingerprint_from_path() != 58242) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_connected_endpoint() != 26792) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_lumina_ffi_checksum_func_create_present_view() != 38327) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -11919,34 +11443,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_lumina_ffi_checksum_func_detach_present_surface() != 1672) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_disconnect() != 17361) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_fetch_displays() != 10168) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_get_displays() != 24535) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_initialize() != 28169) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_moq_connect() != 31997) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_negotiated_video_codec() != 37026) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_lumina_ffi_checksum_func_pipeline_latency_snapshot_json() != 25699) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_select_display() != 58875) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_set_session_credential() != 21602) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_connect() != 12305) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_sunshine_available_codecs() != 235) {
@@ -11956,15 +11453,6 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_sunshine_pair() != 27355) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_tcp_tunnel_close() != 33491) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_tcp_tunnel_list() != 51537) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_tcp_tunnel_open() != 48935) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_ssh_tunnel_close() != 1470) {
@@ -12058,12 +11546,6 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_vnc_ssh_exec() != 29828) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_start_vpn_tunnel() != 3949) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_stop_vpn_tunnel() != 20523) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_method_computeraccessrequest_cancel() != 40884) {
@@ -12288,9 +11770,6 @@ private let initializationResult: InitializationResult = {
     if (uniffi_lumina_ffi_checksum_method_nativeviewersession_send_viewer_video() != 19993) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_method_nativeviewersession_send_whiteboard() != 2974) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_lumina_ffi_checksum_method_nativeviewersession_set_credential() != 13325) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -12318,13 +11797,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_lumina_ffi_checksum_method_nativeviewersession_start_metrics_pump() != 57180) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_method_nativeviewersession_start_vpn_tunnel() != 10398) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_lumina_ffi_checksum_method_nativeviewersession_stop_audio() != 14865) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_method_nativeviewersession_stop_vpn_tunnel() != 30275) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_method_nativeviewersession_tcp_tunnel_close() != 29867) {

@@ -30,7 +30,8 @@ internal fun classifyConnectionError(
     }
     (error as? RouteResolutionException)?.detail?.let { return it }
     if ((transport == TransportType.VNC || transport == TransportType.RDP) &&
-        error is com.lumina.engine.rust.FfiException && error.code == "InvalidInput"
+        error is com.lumina.engine.rust.FfiException &&
+        error.code == "InvalidInput"
     ) {
         error.message?.takeIf(String::isNotBlank)?.let { return it }
     }

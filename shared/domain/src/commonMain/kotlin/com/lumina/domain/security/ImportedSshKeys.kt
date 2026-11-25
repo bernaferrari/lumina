@@ -10,7 +10,7 @@ internal expect fun prepareImportedSshKeyDirectory(path: String)
 
 /** Portable references keep imported keys usable if the OS moves the app container. */
 object ImportedSshKeys {
-    private const val prefix = "lumina-ssh-key:"
+    private const val PREFIX = "lumina-ssh-key:"
     private val keyId = Regex("[a-f0-9]{32}")
     const val MAX_KEY_BYTES = 64 * 1024
 
@@ -18,8 +18,7 @@ object ImportedSshKeys {
 
     fun isImported(reference: String?): Boolean = id(reference) != null
 
-    private fun id(reference: String?): String? =
-        reference?.takeIf { it.startsWith(prefix) }?.removePrefix(prefix)?.takeIf(keyId::matches)
+    private fun id(reference: String?): String? = reference?.takeIf { it.startsWith(PREFIX) }?.removePrefix(PREFIX)?.takeIf(keyId::matches)
 
     @OptIn(ExperimentalUuidApi::class)
     fun importKey(bytes: ByteArray): String {
@@ -44,7 +43,7 @@ object ImportedSshKeys {
             runCatching { fs.delete(file) }
             throw error
         }
-        return prefix + id
+        return PREFIX + id
     }
 
     fun resolve(reference: String?): String? {

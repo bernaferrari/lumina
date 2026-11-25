@@ -6,8 +6,10 @@
  * Prefer WebCrypto when available — this path is the fallback only.
  */
 
+/** @param {number} v @param {number} n */
 const ROTATE = (v, n) => (v << n) | (v >>> (32 - n));
 
+/** @param {Uint8Array} bytes @param {number} [offset] */
 function u8ToU32LE(bytes, offset = 0) {
   return (
     bytes[offset]
@@ -17,6 +19,7 @@ function u8ToU32LE(bytes, offset = 0) {
   ) >>> 0;
 }
 
+/** @param {Uint8Array} out @param {number} offset @param {number} value */
 function u32ToU8LE(out, offset, value) {
   out[offset] = value & 0xff;
   out[offset + 1] = (value >>> 8) & 0xff;
@@ -24,6 +27,7 @@ function u32ToU8LE(out, offset, value) {
   out[offset + 3] = (value >>> 24) & 0xff;
 }
 
+/** @param {Uint32Array} s @param {number} a @param {number} b @param {number} c @param {number} d */
 function quarterRound(s, a, b, c, d) {
   s[a] = (s[a] + s[b]) >>> 0; s[d] = ROTATE(s[d] ^ s[a], 16);
   s[c] = (s[c] + s[d]) >>> 0; s[b] = ROTATE(s[b] ^ s[c], 12);
@@ -97,6 +101,7 @@ export function chacha20Xor(key, nonce, data, counter = 1) {
 
 // --- Poly1305 ---------------------------------------------------------------
 
+/** @param {Uint8Array} r */
 function poly1305ClampR(r) {
   r[3] &= 15;
   r[7] &= 15;
@@ -145,6 +150,7 @@ export function poly1305(key, msg) {
   return tag;
 }
 
+/** @param {Uint8Array} data */
 function pad16(data) {
   const rem = data.length & 15;
   if (rem === 0) return data;
@@ -153,6 +159,7 @@ function pad16(data) {
   return out;
 }
 
+/** @param {number} len */
 function encodeLen(len) {
   const out = new Uint8Array(8);
   let n = len;
@@ -185,6 +192,7 @@ function poly1305Tag(key, nonce, aad, ciphertext) {
   return poly1305(otk, macData);
 }
 
+/** @param {Uint8Array} a @param {Uint8Array} b */
 function constantTimeEqual(a, b) {
   if (a.length !== b.length) return false;
   let diff = 0;
@@ -233,6 +241,7 @@ export function chacha20Poly1305Decrypt(key, nonce, ciphertextAndTag, aad = new 
  * Decrypt a Lumina video record: nonce(12) || ciphertext || tag(16).
  * @param {Uint8Array} key 32 bytes
  * @param {Uint8Array} record
+ * @param {Uint8Array} [aad]
  * @returns {Uint8Array} plaintext
  */
 export function decryptVideoRecordJs(key, record, aad = new Uint8Array(0)) {
@@ -249,6 +258,7 @@ export function decryptVideoRecordJs(key, record, aad = new Uint8Array(0)) {
  * @param {Uint8Array} key
  * @param {Uint8Array} plaintext
  * @param {Uint8Array} [nonce]
+ * @param {Uint8Array} [aad]
  */
 export function encryptVideoRecordJs(key, plaintext, nonce, aad = new Uint8Array(0)) {
   const n = nonce ?? new Uint8Array(12);

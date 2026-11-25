@@ -23,6 +23,7 @@ import com.lumina.ui.res.field_port
 import com.lumina.ui.res.field_username
 import com.lumina.ui.res.protocol_mac_example
 import com.lumina.ui.res.protocol_rdp_host_example
+import com.lumina.ui.res.protocol_tls_fingerprint
 import com.lumina.ui.res.rdp_add_title
 import com.lumina.ui.res.rdp_edit_title
 import com.lumina.ui.res.rdp_editor_description
@@ -35,10 +36,9 @@ import com.lumina.ui.res.rdp_ssh_host_hint
 import com.lumina.ui.res.rdp_ssh_password
 import com.lumina.ui.res.rdp_ssh_port
 import com.lumina.ui.res.rdp_ssh_username
+import com.lumina.ui.res.rdp_tls_fingerprint_hint
 import com.lumina.ui.res.rdp_update
 import com.lumina.ui.res.rdp_wake_mac_optional
-import com.lumina.ui.res.protocol_tls_fingerprint
-import com.lumina.ui.res.rdp_tls_fingerprint_hint
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
@@ -85,15 +85,16 @@ fun LuminaAddRdpMachineSheet(
             filesOnlyTitle = null,
             filesOnlyHint = null,
             canSave = { draft ->
-                !invalidFingerprint && MachineEditorValidation.canSaveRdp(
-                    host = draft.host,
-                    username = username,
-                    portText = draft.portText,
-                    sshEnabled = draft.sshEnabled,
-                    sshHost = draft.sshHost.ifBlank { draft.address?.host.orEmpty() },
-                    sshUsername = draft.sshUsername,
-                    sshPortText = draft.sshPortText,
-                )
+                !invalidFingerprint &&
+                    MachineEditorValidation.canSaveRdp(
+                        host = draft.host,
+                        username = username,
+                        portText = draft.portText,
+                        sshEnabled = draft.sshEnabled,
+                        sshHost = draft.sshHost.ifBlank { draft.address?.host.orEmpty() },
+                        sshUsername = draft.sshUsername,
+                        sshPortText = draft.sshPortText,
+                    )
             },
         ),
         primaryFields = {

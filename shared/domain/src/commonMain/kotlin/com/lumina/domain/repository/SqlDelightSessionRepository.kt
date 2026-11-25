@@ -83,7 +83,9 @@ class SqlDelightSessionRepository(private val database: LuminaDatabase) :
                 database.connectionProfilesQueries.deleteProfileById(id)
                 vault.removeSshPassword(id)
                 vault.removeNativePassword(id)
-                if (native && database.connectionProfilesQueries.selectProfileByHostId(checkNotNull(profile).hostId).executeAsList().isEmpty()) {
+                if (native &&
+                    database.connectionProfilesQueries.selectProfileByHostId(checkNotNull(profile).hostId).executeAsList().isEmpty()
+                ) {
                     database.hostsQueries.deleteById(profile.hostId)
                     vault.removeForHost(profile.hostId)
                 }
@@ -104,8 +106,15 @@ class SqlDelightSessionRepository(private val database: LuminaDatabase) :
             val old = decodeProfileRow(database.connectionProfilesQueries.selectProfileById(profile.id).executeAsOneOrNull())
             old?.hostId?.let(vault::migrateNativePassword)
             vault.migrateNativePassword(profile.hostId)
-            if (old != null && (old.hostId != profile.hostId || old.rdpUsername != profile.rdpUsername ||
-                    old.rdpDomain != profile.rdpDomain || old.vncUsername != profile.vncUsername || old.vncAuthMode != profile.vncAuthMode)) {
+            if (old != null &&
+                (
+                    old.hostId != profile.hostId ||
+                        old.rdpUsername != profile.rdpUsername ||
+                        old.rdpDomain != profile.rdpDomain ||
+                        old.vncUsername != profile.vncUsername ||
+                        old.vncAuthMode != profile.vncAuthMode
+                    )
+            ) {
                 vault.removeNativePassword(profile.id)
             }
             val retiredKey = saveProfileAndRetireOldSshCredential(profile)
@@ -236,9 +245,7 @@ class SqlDelightSessionRepository(private val database: LuminaDatabase) :
         }
         return stored.copy(relayRoutingPassword = credential)
     }
-
 }
-
 
 private fun com.lumina.domain.model.SshTunnelConfig.endpointIdentity(): Triple<String, Int, String> =
     Triple(host.trim().removePrefix("[").removeSuffix("]").lowercase(), port, username.trim())

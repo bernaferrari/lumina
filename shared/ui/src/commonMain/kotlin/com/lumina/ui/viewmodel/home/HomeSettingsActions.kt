@@ -4,9 +4,7 @@ import com.lumina.domain.model.LuminaConfig
 import com.lumina.domain.model.StreamQualityPreset
 import com.lumina.domain.model.TransportPreference
 import com.lumina.domain.model.isImplemented
-import com.lumina.domain.repository.ConfigRepository
 import com.lumina.domain.security.PinHasher
-import com.lumina.eventlog.InteractionLogger
 import com.lumina.ui.res.Res
 import com.lumina.ui.res.msg_pin_saved_lumina_will_lock_on
 import com.lumina.ui.res.msg_this_transport_is_not_available_yet
@@ -22,19 +20,17 @@ import org.orbitmvi.orbit.syntax.Syntax
 /** The Settings pages' actions: each persists through [HomeSettingsCoordinator] and re-derives the settings projection. */
 internal class HomeSettingsActions(
     private val host: OrbitContainerHost<HomeState, HomeState, HomeSideEffect>,
-    private val homeSettings: HomeSettingsCoordinator,
-    private val configRepository: ConfigRepository,
-    private val interactionLogger: InteractionLogger,
+    private val deps: HomeSettingsDeps,
     private val discoverHosts: (showErrors: Boolean) -> Unit,
     private val enableTailscale: () -> Unit,
 ) {
     fun openSettings() = host.intent {
-        interactionLogger.action("screen.home", "settings.open")
+        deps.interactionLogger.action("screen.home", "settings.open")
         reduce { state.copy(settingsVisible = true) }
     }
 
     fun closeSettings() = host.intent {
-        interactionLogger.action("sheet.settings", "settings.close")
+        deps.interactionLogger.action("sheet.settings", "settings.close")
         reduce { state.copy(settingsVisible = false) }
     }
 
@@ -44,13 +40,13 @@ internal class HomeSettingsActions(
      * when the user finishes the wizard and when they tap Skip on any step.
      */
     fun completeOnboarding() = host.intent {
-        interactionLogger.action("screen.home", "onboarding.complete")
+        deps.interactionLogger.action("screen.home", "onboarding.complete")
         persistSetting { it.copy(app = it.app.copy(onboardingCompleted = true)) }
     }
 
     fun exportSettingsYaml() = host.intent {
-        interactionLogger.action("sheet.settings", "config.export_yaml")
-        val yaml = configRepository.exportToYaml()
+        deps.interactionLogger.action("sheet.settings", "config.export_yaml")
+        val yaml = deps.configRepository.exportToYaml()
         postSideEffect(HomeSideEffect.CopyConfigYaml(yaml))
     }
 
@@ -63,7 +59,7 @@ internal class HomeSettingsActions(
         if (enabled) {
             enableTailscale()
         } else {
-            val config = homeSettings.update { it.copy(connectivity = it.connectivity.copy(tailscaleEnabled = false)) }
+            val config = deps.homeSettings.update { it.copy(connectivity = it.connectivity.copy(tailscaleEnabled = false)) }
             reduce {
                 state.copy(
                     tailscaleActive = false,
@@ -149,12 +145,12 @@ internal class HomeSettingsActions(
     }
 
     fun setHighQualityColor(enabled: Boolean) = host.intent {
-        interactionLogger.state("sheet.settings", "high_quality_color", mapOf("enabled" to enabled.toString()))
+        deps.interactionLogger.state("sheet.settings", "high_quality_color", mapOf("enabled" to enabled.toString()))
         persistSetting { current -> current.copy(streaming = current.streaming.copy(wideColorEnabled = enabled)) }
     }
 
     fun setSmoothScaling(enabled: Boolean) = host.intent {
-        interactionLogger.state("sheet.settings", "smooth_scaling", mapOf("enabled" to enabled.toString()))
+        deps.interactionLogger.state("sheet.settings", "smooth_scaling", mapOf("enabled" to enabled.toString()))
         persistSetting { config -> config.copy(viewer = config.viewer.copy(smoothScaling = enabled)) }
     }
 
@@ -165,7 +161,7 @@ internal class HomeSettingsActions(
      * updated [LuminaConfig] in the same intent.
      */
     private suspend fun Syntax<HomeState, HomeSideEffect>.persistSetting(persist: (LuminaConfig) -> LuminaConfig) {
-        val config = homeSettings.update(persist)
+        val config = deps.homeSettings.update(persist)
         reduce { state.copy(settings = config.toHomeSettingsState()) }
     }
 

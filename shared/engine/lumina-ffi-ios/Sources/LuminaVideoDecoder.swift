@@ -21,13 +21,46 @@ import Foundation
     let presentTarget = LuminaPresentTarget()
     private let lock = NSLock()
     private var decoder: NativeMobileVideoDecoder?
+    private weak var configuredOwner: NativeViewerSession?
 
     func configure(owner: NativeViewerSession) throws {
         lock.lock()
         defer { lock.unlock() }
         decoder?.release()
         decoder = nil
+        configuredOwner = nil
         decoder = try owner.createMobileVideoDecoder()
+        configuredOwner = owner
+    }
+
+    func ensureConfigured(owner: NativeViewerSession) throws {
+        lock.lock()
+        let alreadyReady = decoder != nil && configuredOwner === owner
+        lock.unlock()
+        if !alreadyReady {
+            try configure(owner: owner)
+        }
+    }
+
+    func decodeForOwner(
+        _ owner: NativeViewerSession,
+        payload: Data,
+        width: UInt32,
+        height: UInt32,
+        timestampUs: UInt64,
+        keyframe: Bool
+    ) throws -> LuminaDecodedFrame? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard configuredOwner === owner, let decoder else {
+            return nil
+        }
+        guard let frame = try decoder.decode(
+            payload: payload, width: width, height: height, timestampUs: timestampUs, keyframe: keyframe)
+        else {
+            return nil
+        }
+        return materializeFrame(frame)
     }
 
     @objc(decodeWithPayload:width:height:timestampUs:keyframe:)
@@ -42,7 +75,11 @@ import Foundation
         else {
             return nil
         }
-        return withExtendedLifetime(frame) {
+        return materializeFrame(frame)
+    }
+
+    private func materializeFrame(_ frame: NativeMobileVideoFrame) -> LuminaDecodedFrame? {
+        withExtendedLifetime(frame) {
             let info = frame.info()
             let address = frame.pixelBufferAddress()
             if address != 0, let pointer = UnsafeRawPointer(bitPattern: UInt(address)) {
@@ -64,6 +101,7 @@ import Foundation
         lock.lock()
         decoder?.release()
         decoder = nil
+        configuredOwner = nil
         lock.unlock()
         presentTarget.detach()
     }

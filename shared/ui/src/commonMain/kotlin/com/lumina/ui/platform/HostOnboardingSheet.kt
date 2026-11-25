@@ -184,7 +184,7 @@ fun HostOnboardingSheet(
                                     remoteControlPermissionSatisfied -> stringResource(Res.string.continue_label)
                                     permissionStep?.actionLabel != null -> stringResource(permissionStep.actionLabel)
                                     onOpenRemoteControlSettings != null ->
-                                            stringResource(Res.string.onb_open_accessibility)
+                                        stringResource(Res.string.onb_open_accessibility)
                                     else -> stringResource(Res.string.continue_label)
                                 }
                                 HostOnboardingStep.RelayUrlSetup,

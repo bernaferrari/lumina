@@ -11,31 +11,6 @@ import {
   FILE_CHUNK_SIZE,
 } from "./protocol.js";
 
-/**
- * Build the per-session file-transfer controller.
- *
- * The controller owns upload/download bookkeeping and feeds control frames to
- * the supplied `sendControlFrame` sink. Incoming transfers (host → viewer
- * downloads) are buffered in memory and offered as a browser download on EOF.
- *
- * @param {{
- *   getEls: () => object,
- *   getSessionUi: () => object,
- *   captureTransport: () => { ownsEndpoint: () => boolean, isCurrent: () => boolean, sendDrained: (buffer: ArrayBuffer, stillActive: () => boolean) => Promise<boolean> },
- *   setStatus: (text: string, tone?: string) => void,
- * }} deps Injected session dependencies.
- * @returns {{
- *   updateFileStatus: (text: string) => void,
- *   clearFileTransfers: () => void,
- *   handleFileStart: (start: object) => void,
- *   handleFileChunk: (chunk: object) => void,
- *   handleFileAck: (ack: object) => void,
- *   finishIncomingDownload: (transferId: string, incoming: object) => void,
- *   captureFileSelection: () => ((file: File) => Promise<void>) | null,
- *   uploadSelectedFile: (file: File) => Promise<void>,
- *   uploadSelectedFiles: (files: Iterable<File>) => Promise<void>,
- * }}
- */
 export const DOWNLOAD_LIMITS = Object.freeze({
   fileBytes: 64 * 1024 * 1024,
   aggregateBytes: 128 * 1024 * 1024,
@@ -43,6 +18,20 @@ export const DOWNLOAD_LIMITS = Object.freeze({
   queuedWriteBytes: 16 * 1024 * 1024,
 });
 
+/**
+ * Build the per-session file-transfer controller.
+ *
+ * The controller owns upload/download bookkeeping and feeds control frames to
+ * the supplied transport sink. Incoming transfers (host → viewer
+ * downloads) are buffered in memory and offered as a browser download on EOF.
+ *
+ * @param {{
+ *   getEls: () => any,
+ *   getSessionUi: () => any,
+ *   captureTransport: () => { ownsEndpoint: () => boolean, isCurrent: () => boolean, send: (buffer: ArrayBuffer) => boolean, sendDrained: (buffer: ArrayBuffer, stillActive: () => boolean) => Promise<boolean> },
+ *   setStatus: (text: string, tone?: string) => void,
+ * }} deps Injected session dependencies.
+ */
 export function createSessionFiles({
   getEls,
   getSessionUi,
@@ -52,10 +41,14 @@ export function createSessionFiles({
   let nextTransferId = 1;
   let generation = 0;
   let statusRevision = 0;
+  /** @type {{ writer: any, owner: ReturnType<typeof captureTransport> } | null} */
   let preparedDestination = null;
+  /** @type {Map<string, number>} */
   const retainedUrls = new Map();
 
+  /** @param {any} writer */
   function abortWriter(writer) { void writer?.abort().catch(() => {}); }
+  /** @param {string} transferId @param {string} [message] */
   function cancelIncoming(transferId, message) {
     const incoming = getSessionUi().incomingFiles.get(transferId);
     getSessionUi().incomingFiles.delete(transferId);
@@ -69,6 +62,7 @@ export function createSessionFiles({
     preparedDestination = null;
     updateFileStatus("Downloads cancelled.", true);
   }
+  /** @param {((options?: any) => Promise<FileSystemFileHandle>) | undefined} [pickFile] */
   async function prepareDownloadDestination(pickFile = window.showSaveFilePicker?.bind(window)) {
     if (!pickFile) return false;
     const owner = captureTransport();
@@ -83,7 +77,7 @@ export function createSessionFiles({
       updateFileStatus("Destination ready for the next download. Files will be written directly to disk.");
       return true;
     } catch (error) {
-      if (error.name !== "AbortError" && generation === startedGeneration) updateFileStatus("Couldn’t open the download destination. Choose another location.", true);
+      if (!(error instanceof Error && error.name === "AbortError") && generation === startedGeneration) updateFileStatus("Couldn’t open the download destination. Choose another location.", true);
       return false;
     }
   }
@@ -92,6 +86,7 @@ export function createSessionFiles({
    * Show or clear the file-status line (hidden when `text` is empty).
    *
    * @param {string} text Status text (empty hides the element).
+   * @param {boolean} [announce]
    * @returns {void}
    */
   function updateFileStatus(text, announce = false) {
@@ -191,7 +186,7 @@ export function createSessionFiles({
    * download, then clear its bookkeeping and briefly show a "Saved" status.
    *
    * @param {string} transferId       Transfer identifier.
-   * @param {{ fileName: string, chunks: Map<number, Uint8Array> }} incoming Incoming bookkeeping.
+   * @param {{ fileName: string, chunks: Map<number, Uint8Array<ArrayBuffer>> }} incoming Incoming bookkeeping.
    * @returns {void}
    */
   function finishIncomingDownload(transferId, incoming) {
@@ -256,10 +251,11 @@ export function createSessionFiles({
       }
       incoming.queuedBytes += data.length;
       incoming.ending = Boolean(chunk.eof);
+      const id = transferId;
       function keepWriting() {
-        if (getSessionUi().incomingFiles.get(transferId) !== incoming) return false;
+        if (getSessionUi().incomingFiles.get(id) !== incoming) return false;
         if (incoming.owner.ownsEndpoint()) return true;
-        cancelIncoming(transferId);
+        cancelIncoming(id);
         return false;
       }
       incoming.writeQueue = incoming.writeQueue.then(async () => {
@@ -342,7 +338,8 @@ export function createSessionFiles({
   function captureFileSelection() {
     const selection = captureUploadOwner();
     if (!selection.isCurrent()) return null;
-    return async file => {
+    /** @param {File} file */
+    return async (file) => {
       if (selection.ownsTransfer()) await uploadFile(file, selection);
     };
   }
@@ -362,8 +359,11 @@ export function createSessionFiles({
     await uploadFile(file, captureUploadOwner());
   }
 
-  // A multi-file gesture belongs to the computer selected at the time of the
-  // gesture. Never let its remaining files acquire a replacement session.
+  /**
+   * A multi-file gesture belongs to the computer selected at the time of the
+   * gesture. Never let its remaining files acquire a replacement session.
+   * @param {Iterable<File>} files
+   */
   async function uploadSelectedFiles(files) {
     const batch = captureUploadOwner();
     if (!batch.isCurrent()) {
@@ -376,6 +376,10 @@ export function createSessionFiles({
     }
   }
 
+  /**
+   * @param {File} file
+   * @param {ReturnType<typeof captureUploadOwner>} uploadOwner
+   */
   async function uploadFile(file, { owner, ownsTransfer, isCurrent }) {
     if (!file) return;
     if (!isCurrent()) {
@@ -386,7 +390,8 @@ export function createSessionFiles({
     const transferId = `xfer_${nextTransferId}`;
     nextTransferId += 1;
     const size = file.size;
-    const readChunk = async offset => {
+    /** @param {number} offset */
+    const readChunk = async (offset) => {
       const end = Math.min(offset + FILE_CHUNK_SIZE, size);
       const bytes = new Uint8Array(await file.slice(offset, end).arrayBuffer());
       if (bytes.length !== end - offset) throw new Error("File changed while reading");
@@ -469,6 +474,8 @@ export function createSessionFiles({
   };
 }
 
+const dragDropBound = new WeakSet();
+
 /**
  * Wire HTML drag-and-drop onto the session canvas. Dragging files over the
  * canvas highlights the drop zone; dropping uploads each file through the
@@ -480,8 +487,6 @@ export function createSessionFiles({
  * @param {{ uploadSelectedFiles: (files: Iterable<File>) => Promise<void> }} sessionFiles The session-files controller.
  * @returns {void}
  */
-const dragDropBound = new WeakSet();
-
 export function setupDragDrop(canvasEl, sessionFiles) {
   if (!canvasEl || dragDropBound.has(canvasEl)) return;
   dragDropBound.add(canvasEl);

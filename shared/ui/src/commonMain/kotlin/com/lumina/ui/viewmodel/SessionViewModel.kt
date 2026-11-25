@@ -1,14 +1,11 @@
 package com.lumina.ui.viewmodel
 
-import com.lumina.connectivity.ConnectivityManager
 import com.lumina.domain.model.CompanionDeckLayout
 import com.lumina.domain.model.CompanionFavorite
 import com.lumina.domain.model.ConnectionProfile
 import com.lumina.domain.model.ConnectionStatus
 import com.lumina.domain.model.StreamMetrics
 import com.lumina.domain.model.StreamQualityProfiles
-import com.lumina.domain.repository.ConfigRepository
-import com.lumina.domain.security.CredentialVault
 import com.lumina.domain.security.PermissionDecision
 import com.lumina.domain.security.SessionPermissionPolicy
 import com.lumina.domain.security.SessionPermissions
@@ -18,20 +15,15 @@ import com.lumina.engine.protocol.DesktopCompanionAction
 import com.lumina.engine.protocol.DesktopCompanionAsset
 import com.lumina.engine.protocol.InputEvent
 import com.lumina.engine.protocol.PowerAction
-import com.lumina.engine.protocol.ProtocolEngineFactory
 import com.lumina.engine.protocol.RemoteCursor
 import com.lumina.engine.protocol.RemoteFileEntry
 import com.lumina.engine.protocol.VideoFrame
 import com.lumina.engine.quality.AdaptiveQualityLevel
 import com.lumina.engine.quality.QualityPreset
-import com.lumina.engine.rust.RustEngineBridge
 import com.lumina.engine.sunshine.SunshineInputEvent
 import com.lumina.engine.sunshine.SunshineStreamController
-import com.lumina.eventlog.InteractionLogger
-import com.lumina.plugins.SessionPluginCoordinator
 import com.lumina.ui.components.RemoteSpecialKey
 import com.lumina.ui.components.RemoteTextDeliveryMode
-import com.lumina.ui.platform.ReceivedFilesHistory
 import com.lumina.ui.text.UiText
 import com.lumina.ui.text.verbatim
 import com.lumina.ui.viewmodel.session.NativeStreamPerformanceBackend
@@ -39,21 +31,20 @@ import com.lumina.ui.viewmodel.session.SessionAccessAsk
 import com.lumina.ui.viewmodel.session.SessionAdaptiveQuality
 import com.lumina.ui.viewmodel.session.SessionChatController
 import com.lumina.ui.viewmodel.session.SessionCompanionController
-import com.lumina.ui.viewmodel.session.SessionConnectCoordinator
 import com.lumina.ui.viewmodel.session.SessionConnectFlow
 import com.lumina.ui.viewmodel.session.SessionConnectionAttempts
 import com.lumina.ui.viewmodel.session.SessionConnectionLifecycle
 import com.lumina.ui.viewmodel.session.SessionDeckPreferences
 import com.lumina.ui.viewmodel.session.SessionDisplayController
+import com.lumina.ui.viewmodel.session.SessionEnvironment
 import com.lumina.ui.viewmodel.session.SessionFeatureController
 import com.lumina.ui.viewmodel.session.SessionFinderController
-import com.lumina.ui.viewmodel.session.SessionInputActions
 import com.lumina.ui.viewmodel.session.SessionInputController
 import com.lumina.ui.viewmodel.session.SessionLaunchCredential
-import com.lumina.ui.viewmodel.session.SessionMediaServices
+import com.lumina.ui.viewmodel.session.SessionPersistence
 import com.lumina.ui.viewmodel.session.SessionProtocolOpener
-import com.lumina.ui.viewmodel.session.SessionRemoteIo
 import com.lumina.ui.viewmodel.session.SessionRuntime
+import com.lumina.ui.viewmodel.session.SessionServices
 import com.lumina.ui.viewmodel.session.SessionStreamChannels
 import com.lumina.ui.viewmodel.session.SessionTextController
 import com.lumina.ui.viewmodel.session.SessionTransferController
@@ -92,21 +83,12 @@ import org.orbitmvi.orbit.orbitContainer
  */
 @Factory
 class SessionViewModel(
-    private val sessionConnect: SessionConnectCoordinator,
-    private val sessionMedia: SessionMediaServices,
-    private val sessionInput: SessionInputActions,
-    private val sessionRemoteIo: SessionRemoteIo,
-    private val connectivity: ConnectivityManager,
-    private val engineFactory: ProtocolEngineFactory,
-    private val pluginCoordinator: SessionPluginCoordinator,
-    private val configRepository: ConfigRepository,
-    private val interactionLogger: InteractionLogger,
-    private val rustBridge: RustEngineBridge,
-    private val credentialVault: CredentialVault,
+    private val services: SessionServices,
+    private val environment: SessionEnvironment,
+    private val persistence: SessionPersistence,
     @Named("main") parentScope: CoroutineScope,
-    private val receivedFilesHistory: ReceivedFilesHistory,
 ) : OrbitContainerHost<SessionUiState, SessionUiState, SessionSideEffect> {
-    private val runtime = SessionRuntime(parentScope, sessionRemoteIo)
+    private val runtime = SessionRuntime(parentScope, services.remoteIo)
     private val scope = runtime.scope
 
     override val container: OrbitContainer<SessionUiState, SessionUiState, SessionSideEffect> =
@@ -172,28 +154,36 @@ class SessionViewModel(
     // ── Collaborators ───────────────────────────────────────────────────────────
     private val attempts = SessionConnectionAttempts(runtime)
     private val input =
-        SessionInputController(this, runtime, sessionInput, sessionMedia, interactionLogger, sunshineStreamController, channels)
+        SessionInputController(
+            this,
+            runtime,
+            services.input,
+            services.media,
+            persistence.interactionLogger,
+            sunshineStreamController,
+            channels,
+        )
     val trackpadCursorFlow = input.pointerController.position
-    private val transfers = SessionTransferController(this, runtime, sessionRemoteIo, receivedFilesHistory)
+    private val transfers = SessionTransferController(this, runtime, services.remoteIo, persistence.receivedFilesHistory)
     private val companion =
-        SessionCompanionController(this, runtime, attempts, configRepository, sessionConnect, videoHealthWatch) {
+        SessionCompanionController(this, runtime, attempts, persistence.configRepository, services.connect, videoHealthWatch) {
             lifecycle.scheduleAutoReconnect(it)
         }
     private val accessAsk = SessionAccessAsk(this) { connect(it) }
     private val viewportController =
         SessionViewportController(
             host = this,
-            configRepository = configRepository,
-            interactionLogger = interactionLogger,
+            configRepository = persistence.configRepository,
+            interactionLogger = persistence.interactionLogger,
             frameProvider = { channels.currentFrame },
             resetPointer = input.pointerController::reset,
         )
     private val featureController =
         SessionFeatureController(
             host = this,
-            sessionMedia = sessionMedia,
+            sessionMedia = services.media,
             pointerPosition = { trackpadCursorFlow.value },
-            interactionLogger = interactionLogger,
+            interactionLogger = persistence.interactionLogger,
             engineProvider = { runtime.engine },
         )
     private val tunnelController = SessionTunnelController(host = this, engineProvider = { runtime.engine })
@@ -202,8 +192,8 @@ class SessionViewModel(
     private val finderController =
         SessionFinderController(
             host = this,
-            sessionRemoteIo = sessionRemoteIo,
-            interactionLogger = interactionLogger,
+            sessionRemoteIo = services.remoteIo,
+            interactionLogger = persistence.interactionLogger,
             foregroundLease = runtime::foregroundLease,
             engineProvider = { runtime.engine },
         )
@@ -211,29 +201,27 @@ class SessionViewModel(
         SunshineSessionOrchestrator(
             host = this,
             scope = scope,
-            credentialVault = credentialVault,
+            credentialVault = persistence.credentialVault,
             streamController = sunshineStreamController,
             companionSessionProvider = { runtime.companionSession },
-            streamQualityProvider = { StreamQualityProfiles.resolve(configRepository.getConfig().streaming) },
-            onStreamAuthenticated = sessionConnect::recordSuccessfulConnection,
+            streamQualityProvider = { StreamQualityProfiles.resolve(persistence.configRepository.getConfig().streaming) },
+            onStreamAuthenticated = services.connect::recordSuccessfulConnection,
         )
-    private val deckPreferences = SessionDeckPreferences(this, configRepository)
-    private val textController = SessionTextController(this, { runtime.engine }, companion.requests) { events ->
-        input.dispatchLiteralInput(events)
-    }
+    private val deckPreferences = SessionDeckPreferences(this, persistence.configRepository)
+    private val textController = SessionTextController(this, { runtime.engine }, companion.requests, input::dispatchLiteralInput)
     private val engineObserver = sessionEngineObserver()
     private val protocolOpener =
         SessionProtocolOpener(
             host = this,
             runtime = runtime,
             attempts = attempts,
-            connectivity = connectivity,
-            engineFactory = engineFactory,
-            pluginCoordinator = pluginCoordinator,
-            configRepository = configRepository,
-            sessionConnect = sessionConnect,
-            interactionLogger = interactionLogger,
-            credentialVault = credentialVault,
+            connectivity = environment.connectivity,
+            engineFactory = environment.engineFactory,
+            pluginCoordinator = environment.pluginCoordinator,
+            configRepository = persistence.configRepository,
+            sessionConnect = services.connect,
+            interactionLogger = persistence.interactionLogger,
+            credentialVault = persistence.credentialVault,
             engineObserver = { engineObserver },
             adaptiveQuality = adaptiveQuality,
             videoHealth = videoHealthWatch,
@@ -248,12 +236,11 @@ class SessionViewModel(
             host = this,
             runtime = runtime,
             attempts = attempts,
-            sessionConnect = sessionConnect,
-            pluginCoordinator = pluginCoordinator,
-            configRepository = configRepository,
-            interactionLogger = interactionLogger,
-            rustBridge = rustBridge,
-            credentialVault = credentialVault,
+            sessionConnect = services.connect,
+            configRepository = persistence.configRepository,
+            interactionLogger = persistence.interactionLogger,
+            rustBridge = environment.rustBridge,
+            credentialVault = persistence.credentialVault,
             sunshine = { sunshineOrchestrator },
             companion = { companion },
             accessAsk = accessAsk,
@@ -267,17 +254,17 @@ class SessionViewModel(
             runtime = runtime,
             attempts = attempts,
             connectFlow = { connectFlow },
-            configRepository = configRepository,
-            interactionLogger = interactionLogger,
-            sessionMedia = sessionMedia,
-            sessionInput = sessionInput,
+            configRepository = persistence.configRepository,
+            interactionLogger = persistence.interactionLogger,
+            sessionMedia = services.media,
+            sessionInput = services.input,
             channels = channels,
             videoHealth = videoHealthWatch,
             adaptiveQuality = adaptiveQuality,
             performanceComparison = performanceComparison,
             sunshine = { sunshineOrchestrator },
             engineObserver = { engineObserver },
-            releaseHeldInput = { input.releaseHeld() },
+            releaseHeldInput = input::releaseHeld,
         )
 
     init {
@@ -302,7 +289,7 @@ class SessionViewModel(
             channels.publishRemoteCursor(it)
             it?.let(input::followRealPointer)
         },
-        onFrameCaptured = pluginCoordinator::onFrameCaptured,
+        onFrameCaptured = environment.pluginCoordinator::onFrameCaptured,
         onMetrics = { metrics ->
             // Idle heartbeats (statement flag set, zeroed measurements)
             // are receipt-stamped per-event by onHostIdle below — the
@@ -333,7 +320,7 @@ class SessionViewModel(
         onFrame = frameHandler@{ frame, presets, resolved, lease ->
             // Recording may block and must never hold the publication boundary.
             if (frame.isDecodedPicture) {
-                sessionMedia.maybeRecordVideoFrame(frame, isCurrent = {
+                services.media.maybeRecordVideoFrame(frame, isCurrent = {
                     lease.isCurrent
                 })?.let(featureController::finishInterruptedRecording)
             }
@@ -374,15 +361,15 @@ class SessionViewModel(
         onDisplays = { owner, displays, isCurrent ->
             displayController.onDisplays(displays) { isCurrent() && runtime.engine === owner }
         },
-        onClipboardPreview = { preview, showToast -> transfers.onClipboardPreview(preview, showToast) },
+        onClipboardPreview = transfers::onClipboardPreview,
         onFileTransfer = transfers::onFileTransfers,
         onCollabCursor = channels::publishCollaboratorCursor,
-        onClipboardSyncActive = { active -> transfers.onClipboardSyncActive(active) },
+        onClipboardSyncActive = transfers::onClipboardSyncActive,
         onRemoteAudio = audioHandler@{ frame, lease ->
             if (!lease.isCurrent) return@audioHandler
-            sessionMedia.maybeRecordAudioFrame(frame) { lease.isCurrent }?.let(featureController::finishInterruptedRecording)
+            services.media.maybeRecordAudioFrame(frame) { lease.isCurrent }?.let(featureController::finishInterruptedRecording)
             if (!lease.isCurrent) return@audioHandler
-            sessionMedia.playRemoteAudio(frame) { lease.isCurrent }?.let { error ->
+            services.media.playRemoteAudio(frame) { lease.isCurrent }?.let { error ->
                 intent {
                     if (!lease.isCurrent) return@intent
                     reduce {
@@ -531,12 +518,6 @@ class SessionViewModel(
 
     fun toggleWatchOnlyMode() = featureController.toggleWatchOnlyMode()
 
-    /** Send whiteboard/annotation strokes to the host (see [SessionFeatureController]). */
-    fun sendWhiteboard(pathsJson: String) = featureController.sendWhiteboard(pathsJson)
-
-    /** Toggle the transparent annotation overlay over the stream. */
-    fun toggleAnnotationMode() = featureController.toggleAnnotationMode()
-
     fun takeScreenshot(copyToClipboard: Boolean = false) = featureController.takeScreenshot(copyToClipboard)
 
     /** Saves the current decoded Sunshine surface without capturing app chrome. */
@@ -545,8 +526,6 @@ class SessionViewModel(
     fun switchSides() = featureController.switchSides()
 
     fun transferSession(targetDeviceId: String, message: String?) = featureController.transferSession(targetDeviceId, message)
-
-    fun toggleVpn() = featureController.toggleVpn()
 
     fun toggleReverseScroll() = featureController.toggleReverseScroll()
 
@@ -568,11 +547,11 @@ class SessionViewModel(
 
     fun sendRemoteKey(keyCode: Int) = input.sendRemoteKey(keyCode)
 
-    fun sendRemoteKeyDown(keyCode: Int, nowMs: Long = sessionInput.nowMs()) = input.sendRemoteKeyDown(keyCode, nowMs)
+    fun sendRemoteKeyDown(keyCode: Int, nowMs: Long = services.input.nowMs()) = input.sendRemoteKeyDown(keyCode, nowMs)
 
     fun sendRemoteKeyUp(keyCode: Int) = input.sendRemoteKeyUp(keyCode)
 
-    fun pollRemoteKeyRepeat(nowMs: Long = sessionInput.nowMs()) = input.pollRemoteKeyRepeat(nowMs)
+    fun pollRemoteKeyRepeat(nowMs: Long = services.input.nowMs()) = input.pollRemoteKeyRepeat(nowMs)
 
     fun flushRemoteModifiers() = input.flushRemoteModifiers()
 
@@ -580,7 +559,9 @@ class SessionViewModel(
 
     fun reportCursor(x: Float, y: Float, active: Boolean) = input.reportCursor(x, y, active)
 
-    internal fun noteFramePresented(timestampUs: Long?) { runtime.engine?.noteFramePresented(timestampUs) }
+    internal fun noteFramePresented(timestampUs: Long?) {
+        runtime.engine?.noteFramePresented(timestampUs)
+    }
 
     fun sendRemoteInput(event: InputEvent) = input.sendRemoteInput(event)
 
@@ -632,6 +613,7 @@ class SessionViewModel(
     fun setCompanionDeckLayout(layout: CompanionDeckLayout) = deckPreferences.setLayout(layout)
 
     fun undoDesktopMove() = companion.undoDesktopMove()
+
     fun dismissDesktopActionFeedback() {
         companion.dismissActionFeedback()
     }
@@ -717,7 +699,7 @@ class SessionViewModel(
         if (runtime.closed) null else finderController.beginFileUploadSelection()
 
     fun uploadSelectedFile(selection: SessionFinderController.FileUploadSelection?, path: String): Job = if (runtime.closed) {
-        runtime.teardownScope.launch { sessionRemoteIo.discardStagedUpload(path) }
+        runtime.teardownScope.launch { services.remoteIo.discardStagedUpload(path) }
     } else {
         finderController.uploadSelectedFile(selection, path)
     }

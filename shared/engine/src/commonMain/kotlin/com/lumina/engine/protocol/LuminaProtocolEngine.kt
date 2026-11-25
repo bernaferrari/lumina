@@ -1,5 +1,7 @@
 package com.lumina.engine.protocol
 
+import com.lumina.domain.coroutines.suspendRunCatching
+import com.lumina.domain.logging.LuminaLog
 import com.lumina.domain.model.NegotiatedSession
 import com.lumina.domain.model.RemoteDisplay
 import com.lumina.domain.model.StreamMetrics
@@ -15,6 +17,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -112,7 +115,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
         return connectInternal(session, true)
     }
 
-    private suspend fun connectInternal(session: NegotiatedSession, companionMode: Boolean): Result<Unit> = runCatching {
+    private suspend fun connectInternal(session: NegotiatedSession, companionMode: Boolean): Result<Unit> = suspendRunCatching {
         connection.clearConnected()
         _remoteCursor.value = null
         cursorPresentation = CursorPresentation.Unspecified
@@ -307,7 +310,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
                 }
             }
             val displays =
-                runCatching { bridge.fetchDisplays() }
+                suspendRunCatching { bridge.fetchDisplays() }
                     .getOrElse { bridge.getDisplays() }
             connectionGeneration.publishIfCurrent(generation) {
                 _displays.value = displays
@@ -319,8 +322,8 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
             // "Galaxy S25" rather than "Paired device". Hosts that predate it ignore the action.
             if (transport == TransportType.QUIC) {
                 connectionScope.launch(Dispatchers.IO) {
-                    runCatching {
-                        if (!connectionGeneration.isCurrent(generation)) return@runCatching
+                    suspendRunCatching {
+                        if (!connectionGeneration.isCurrent(generation)) return@suspendRunCatching
                         bridge.desktopCompanionRequest(
                             kotlinx.serialization.json.buildJsonObject {
                                 put("type", kotlinx.serialization.json.JsonPrimitive("viewer_name"))
@@ -333,18 +336,13 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
         } catch (cause: Throwable) {
             // A pump failed to register: tear down the half-open session and stay disconnected.
             if (connectionGeneration.isCurrent(generation)) {
-                runCatching { disconnect() }
+                withContext(NonCancellable) { suspendRunCatching { disconnect() } }
             }
             throw cause
         }
-        Unit
-    }.onFailure { error ->
-        // Closing the screen cancels its coroutine; never turn that cancellation
-        // into a connection failure that triggers automatic retry.
-        if (error is CancellationException) throw error
     }
 
-    override suspend fun disconnect(): Result<Unit> = runCatching {
+    override suspend fun disconnect(): Result<Unit> = suspendRunCatching {
         noteFramePresented(null)
         fileTransfers.interruptActive()
         // Retire before monitor cancellation/feedback reset: a racing terminal observation
@@ -357,34 +355,34 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
         // retirement races this disconnect.
         val teardown = connection.beginDisconnect()
         teardown.released.release()
-        if (!teardown.nativeTeardown) return@runCatching
+        if (!teardown.nativeTeardown) return@suspendRunCatching
         streams.clearVideoFrames()
         _remoteCursor.value = null
         cursorPresentation = CursorPresentation.Unspecified
         _displays.value = emptyList()
         streams.metrics.value = StreamMetrics()
         desktopSnapshotCache.reset(connectionGeneration.current())
-        runCatching { bridge.stopAudio() }
-            .onFailure { println("WARN [LuminaProtocolEngine] stopAudio failed during disconnect: ${it.message}") }
-        runCatching { bridge.disconnect() }
-            .onFailure { println("WARN [LuminaProtocolEngine] disconnect failed during disconnect: ${it.message}") }
+        suspendRunCatching { bridge.stopAudio() }
+            .onFailure { LuminaLog.warn("LuminaProtocolEngine", "stopAudio failed during disconnect", it) }
+        suspendRunCatching { bridge.disconnect() }
+            .onFailure { LuminaLog.warn("LuminaProtocolEngine", "disconnect failed during disconnect", it) }
         connection.finishDisconnect()
     }
 
     private fun emitCollabParticipant(participant: CollaboratorParticipant) {
         if (!_collabParticipants.tryEmit(participant)) {
-            println("WARN [LuminaProtocolEngine] Dropped collaborator participant event for ${participant.participantId}")
+            LuminaLog.warn("LuminaProtocolEngine", "Dropped collaborator participant event for ${participant.participantId}")
         }
     }
 
     private fun emitChat(message: ChatMessage) {
         if (!_chat.tryEmit(message)) {
-            println("WARN [LuminaProtocolEngine] Dropped chat message event")
+            LuminaLog.warn("LuminaProtocolEngine", "Dropped chat message event")
         }
     }
 
     override suspend fun sendCollaboratorCursor(participantId: String, name: String, x: Float, y: Float, active: Boolean): Result<Unit> =
-        runCatching {
+        suspendRunCatching {
             requireConnected("Collaborator cursor")
             bridge.sendCollabCursor(participantId, name, x, y, active)
         }
@@ -399,7 +397,6 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
     override val scrollDirectionHandledByHost: Boolean get() = true
     override suspend fun sendChat(text: String): Result<Unit> = features.execute("Chat") { sendChat(text) }
     override suspend fun captureScreenshot(): Result<VideoFrame> = features.execute("Screenshot") { captureScreenshot() }
-    override suspend fun sendWhiteboard(pathsJson: String): Result<Unit> = features.execute("Shared drawing") { sendWhiteboard(pathsJson) }
     override val supportsSwitchSides: Boolean
         get() = isConnected && latestDesktopSnapshot?.supportsSessionAction(SWITCH_SIDES_CAPABILITY) == true
     override val supportsSessionTransfer: Boolean
@@ -416,8 +413,6 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
         } else {
             unsupportedProtocolOperation("This computer does not support session transfer")
         }
-    override suspend fun startVpnTunnel(configJson: String): Result<Unit> = features.execute("VPN") { startVpnTunnel(configJson) }
-    override suspend fun stopVpnTunnel(): Result<Unit> = features.execute("VPN") { stopVpnTunnel() }
     override suspend fun openTcpTunnel(localPort: Int): Result<String> = features.execute("Tunnel") { openTcpTunnel(localPort) }
     override suspend fun closeTcpTunnel(tunnelId: String): Result<Unit> = features.execute("Tunnel") { closeTcpTunnel(tunnelId) }
     override suspend fun listTcpTunnels(): Result<List<String>> = features.execute("Tunnels") { listTcpTunnels() }
@@ -430,20 +425,19 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
 
     override val presentedFrameTimestampUs: Long? get() = presentedFrameUs.value
 
-    override suspend fun sendInputEvent(event: InputEvent): Result<Unit> =
-        sendInputEventForFrame(event, presentedFrameTimestampUs)
+    override suspend fun sendInputEvent(event: InputEvent): Result<Unit> = sendInputEventForFrame(event, presentedFrameTimestampUs)
 
     override suspend fun sendInputEventForFrame(event: InputEvent, timestampUs: Long?): Result<Unit> = controlOperation("Input") {
         bridge.sendInput(attachPresentedFrame(bridge.serializeInput(event), timestampUs))
     }
 
     private val companionJson = Json { ignoreUnknownKeys = true }
-    override suspend fun loadCompanionIcons(hashes: List<String>): Result<List<DesktopCompanionAsset>> = runCatching {
+    override suspend fun loadCompanionIcons(hashes: List<String>): Result<List<DesktopCompanionAsset>> = suspendRunCatching {
         requireConnected("Companion icons")
         if (transport != TransportType.QUIC) throw UnsupportedProtocolOperation("Companion icons require direct QUIC")
         val resolver = connection.companionAssets ?: throw UnavailableProtocolOperation("The session connection is unavailable.")
         resolver.load(hashes)
-    }.onFailure { if (it is CancellationException) throw it }
+    }
 
     private val desktopSnapshotCache = CompanionSnapshotCache()
     private val latestDesktopSnapshot: DesktopCompanionSnapshot? get() = desktopSnapshotCache.current()
@@ -476,7 +470,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
     override suspend fun invokeDesktopActionCorrelated(action: DesktopCompanionAction): Result<DesktopCompanionActionResult> =
         invokeDesktopCompanion(scopeDesktopAction(action))
 
-    override suspend fun setDesktopVideoEnabled(enabled: Boolean): Result<Unit> = runCatching<Unit> {
+    override suspend fun setDesktopVideoEnabled(enabled: Boolean): Result<Unit> = suspendRunCatching<Unit> {
         if (latestDesktopSnapshot?.capabilities?.contains("video_intent") == false) {
             invokeDesktopAction(DesktopCompanionAction("video", enabled.toString())).getOrThrow()
         } else {
@@ -498,9 +492,9 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
             response.requireAppliedVideoIntent()
             desktopSnapshotCache.setVideoEnabled(request, enabled)
         }
-    }.onFailure { error -> if (error is CancellationException) throw error }
+    }
 
-    private suspend fun invokeDesktopCompanion(action: DesktopCompanionAction): Result<DesktopCompanionActionResult> = runCatching {
+    private suspend fun invokeDesktopCompanion(action: DesktopCompanionAction): Result<DesktopCompanionActionResult> = suspendRunCatching {
         if (transport != TransportType.QUIC) {
             throw UnsupportedProtocolOperation("Desktop companion requires direct QUIC")
         }
@@ -535,8 +529,6 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
         // Keep the host's correlation echo alongside the snapshot so callers
         // can match an acknowledgment to the submission that caused it.
         DesktopCompanionActionResult(snapshot = snapshot, operationId = response.operationId)
-    }.onFailure { error ->
-        if (error is CancellationException) throw error
     }
 
     override suspend fun sendTextInput(text: String): Result<Unit> = controlOperation("Text input") {
@@ -551,13 +543,13 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
         bridge.setReverseScroll(enabled)
     }
 
-    override suspend fun sendPowerAction(action: PowerAction): Result<Unit> = runCatching {
+    override suspend fun sendPowerAction(action: PowerAction): Result<Unit> = suspendRunCatching {
         requireConnected("Power action")
         bridge.sendPowerAction(action.wireName)
     }
 
     override suspend fun sendStreamConfig(maxWidth: Int, maxHeight: Int, bitrateKbps: Int, maxFps: Int, colorSpace: String): Result<Unit> =
-        runCatching {
+        suspendRunCatching {
             requireConnected("Stream configuration")
             // Native QUIC quality belongs to this viewer. Shared MoQ publication
             // changes still require the mouse and keyboard owner's lease.
@@ -567,7 +559,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
             }
         }
 
-    override suspend fun sendClipboard(data: ClipboardPayload): Result<Unit> = runCatching {
+    override suspend fun sendClipboard(data: ClipboardPayload): Result<Unit> = suspendRunCatching {
         requireConnected("Clipboard")
         bridge.sendClipboardPayload(
             text = data.text,
@@ -658,17 +650,17 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
         }
     }
 
-    override suspend fun startAudio(): Result<Unit> = runCatching {
+    override suspend fun startAudio(): Result<Unit> = suspendRunCatching {
         requireConnected("Audio")
         bridge.startAudio()
     }
 
-    override suspend fun stopAudio(): Result<Unit> = runCatching {
+    override suspend fun stopAudio(): Result<Unit> = suspendRunCatching {
         requireConnected("Audio")
         bridge.stopAudio()
     }
 
-    override suspend fun sendAudioFrame(frame: AudioFrame): Result<Unit> = runCatching {
+    override suspend fun sendAudioFrame(frame: AudioFrame): Result<Unit> = suspendRunCatching {
         requireConnected("Audio")
         bridge.sendAudio(frame.samples)
     }
@@ -683,11 +675,11 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
         }
     }
 
-    private suspend fun controlOperation(operation: String, send: () -> Unit): Result<Unit> = runCatching {
+    private suspend fun controlOperation(operation: String, send: () -> Unit): Result<Unit> = suspendRunCatching {
         requireConnected(operation)
         requireControl()
         send()
-    }.onFailure { error -> if (error is CancellationException) throw error }
+    }
 }
 
 /**

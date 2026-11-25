@@ -88,8 +88,6 @@ data class SessionInputState(
     val reverseScroll: Boolean = false,
     val keyboardSheetVisible: Boolean = false,
     val touchBarSheetVisible: Boolean = false,
-    /** When true, a transparent drawing overlay covers the stream for annotations. */
-    val annotationMode: Boolean = false,
     /**
      * ONE updatable raw-input interruption line (4c): repeated failed or
      * uncertain literal batches update this state instead of stacking a
@@ -169,7 +167,7 @@ data class SessionMediaState(
     val screenshotBusy: Boolean = false,
 )
 
-/** Chat, TCP tunnels and the host-side VPN. */
+/** Chat and TCP tunnels. */
 data class SessionToolsState(
     /** In-session chat messages exchanged with the host. */
     val chatMessages: List<ChatMessage> = emptyList(),
@@ -179,8 +177,6 @@ data class SessionToolsState(
     val tunnelSheetVisible: Boolean = false,
     /** Ids of currently active SOCKS5 tunnels. */
     val tunnels: List<String> = emptyList(),
-    /** When true, a host-side VPN tunnel is active for this session. */
-    val vpnTunnelActive: Boolean = false,
 )
 
 /** Stream quality and the metrics the diagnostics surfaces render. */

@@ -1,13 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readFileSync } from "node:fs";
-import vm from "node:vm";
-import { createTouchInput } from "../src/touch-input.js";
 import { createHeldInput } from "../src/held-input.js";
 import { createSessionControl } from "../src/session-control.js";
 import { parseControlEnvelope } from "../src/control.js";
 import { keyEvent, mouseButton } from "../src/protocol.js";
-import { hostKeyCode, shouldCaptureKey } from "../src/keyboard.js";
+import { hostKeyCode } from "../src/keyboard.js";
+import { createViewerInput } from "../src/viewer-input.js";
 
 function fixture() {
   const sent = [];
@@ -30,16 +28,20 @@ function surface() {
 test("production canvas and window blur release held keys", () => {
   for (const target of ["canvas", "window", "hidden"]) {
     const f = fixture();
-    const canvas = surface(), window = surface(), document = surface();
-    const source = readFileSync(new URL("../src/app.js", import.meta.url), "utf8");
-    const body = source.slice(source.indexOf("function bindInput()"), source.indexOf("\nfunction bindChrome()"));
-    const context = { createTouchInput, createHeldInput, sessionControl: f.control, keyEvent, mouseButton, hostKeyCode, shouldCaptureKey,
-      els: { canvas, canvasWrap: surface(), inputMode: surface(), btnDrag: surface(), btnFit: surface() }, window, document, state: f.state, sessionCollab: {},
-      releaseHeldInput: null };
-    vm.runInNewContext(`${body}\nbindInput();`, context);
+    const canvas = surface(), win = surface(), doc = surface();
+    const input = createViewerInput({
+      els: { canvas, canvasWrap: surface(), inputMode: surface(), btnDrag: surface(), btnFit: surface() },
+      state: f.state,
+      stream: {},
+      sessionControl: f.control,
+      sessionCollab: {},
+      win,
+      doc,
+    });
+    input.bind();
     canvas.emit("keydown", { type: "keydown", code: "ControlLeft", preventDefault() {} });
-    if (target === "hidden") { document.hidden = true; document.emit("visibilitychange"); }
-    else (target === "canvas" ? canvas : window).emit("blur");
+    if (target === "hidden") { doc.hidden = true; doc.emit("visibilitychange"); }
+    else (target === "canvas" ? canvas : win).emit("blur");
     assert.deepEqual(f.sent.map(({ type, pressed, code }) => ({ type, pressed, code })), [
       { type: "key", pressed: true, code: 17 }, { type: "key", pressed: false, code: 17 },
     ], target);

@@ -1,5 +1,7 @@
 package com.lumina.domain.repository
 
+import com.lumina.domain.coroutines.suspendRunCatching
+import com.lumina.domain.logging.LuminaLog
 import com.lumina.domain.platform.restrictConfigFilePermissions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -44,17 +46,18 @@ class FileConfigStorage(private val absolutePath: String) :
         withContext(Dispatchers.Default) {
             if (!FileSystem.SYSTEM.exists(filePath)) return@withContext
             val moved =
-                runCatching {
+                suspendRunCatching {
                     FileSystem.SYSTEM.delete(quarantinePath, mustExist = false)
                     FileSystem.SYSTEM.atomicMove(filePath, quarantinePath)
                 }.onFailure { error ->
-                    println(
-                        "WARN [FileConfigStorage] Could not quarantine corrupt config at " +
-                            "$absolutePath; leaving it in place. ${error::class.simpleName}: ${error.message}",
+                    LuminaLog.warn(
+                        "FileConfigStorage",
+                        "Could not quarantine corrupt config at $absolutePath; leaving it in place.",
+                        error,
                     )
                 }.isSuccess
             if (moved) {
-                println("WARN [FileConfigStorage] Corrupt config moved to $quarantinePath; keeping defaults.")
+                LuminaLog.warn("FileConfigStorage", "Corrupt config moved to $quarantinePath; keeping defaults.")
             }
         }
     }

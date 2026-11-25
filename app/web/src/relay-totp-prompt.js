@@ -1,12 +1,28 @@
-/** A one-time code prompt whose value and listeners live only while it is open. */
+/**
+ * A one-time code prompt whose value and listeners live only while it is open.
+ * @param {{
+ *   dialog: HTMLDialogElement | null,
+ *   form: HTMLFormElement | null,
+ *   input: HTMLInputElement | null,
+ *   message: HTMLElement | null,
+ *   cancel: HTMLButtonElement | null,
+ * }} els
+ */
 export function createRelayTotpPrompt({ dialog, form, input, message, cancel }) {
-  let pending;
+  /** @type {((code?: string | null) => void) | null} */
+  let pending = null;
   return {
+    /**
+     * @param {string} instruction
+     * @returns {Promise<string | null>}
+     */
     open(instruction) {
       pending?.();
+      if (!dialog || !form || !input || !message || !cancel) return Promise.resolve(null);
       return new Promise((resolve, reject) => {
         const handlers = new AbortController();
         const options = { signal: handlers.signal };
+        /** @param {string | null} [code] */
         const finish = (code = null) => {
           handlers.abort();
           pending = null;

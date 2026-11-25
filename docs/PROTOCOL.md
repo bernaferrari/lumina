@@ -526,7 +526,7 @@ kind it does not know.
 | 17 | `MSG_FILE_DOWNLOAD_REQUEST` | viewer to host | `files` |
 | 18 | `MSG_HANDSHAKE` | both | before authentication only |
 | 20 | `MSG_CHAT` | both | none (size logged) |
-| 21 | `MSG_WHITEBOARD` | both | none (logged) |
+| 21 | retired | | |
 | 22 | `MSG_SWITCH_SIDES` | both | not handled by the dedicated host; `input` on the embedded host |
 | 23 | `MSG_SET_SCROLL_DIR` | viewer to host | `input` and control lease |
 | 24 | `MSG_VIEWER_WAITING` | reserved | nothing emits it |

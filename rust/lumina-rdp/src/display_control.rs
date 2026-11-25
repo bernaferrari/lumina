@@ -164,4 +164,127 @@ mod tests {
         assert!(displays[0].primary);
         assert_eq!((displays[0].width, displays[0].height), (1920, 1080));
     }
+
+    #[test]
+    fn caps_max_monitors_enforces_short_type_and_clamp_bounds() {
+        assert_eq!(caps_max_monitors(&[]), 1);
+        assert_eq!(caps_max_monitors(&[0u8; 11]), 1);
+
+        let make_caps = |pdu_type: u32, count: u32| {
+            let mut payload = Vec::new();
+            payload.extend_from_slice(&pdu_type.to_le_bytes());
+            payload.extend_from_slice(&20u32.to_le_bytes());
+            payload.extend_from_slice(&count.to_le_bytes());
+            payload.extend_from_slice(&1u32.to_le_bytes());
+            payload.extend_from_slice(&1u32.to_le_bytes());
+            payload
+        };
+
+        // Wrong PDU type defaults to 1.
+        assert_eq!(caps_max_monitors(&make_caps(0x0000_0002, 8)), 1);
+        // Zero clamps up to 1; values within 1..=16 pass through; >16 clamps to 16.
+        assert_eq!(
+            caps_max_monitors(&make_caps(DISPLAYCONTROL_PDU_TYPE_CAPS, 0)),
+            1
+        );
+        assert_eq!(
+            caps_max_monitors(&make_caps(DISPLAYCONTROL_PDU_TYPE_CAPS, 1)),
+            1
+        );
+        assert_eq!(
+            caps_max_monitors(&make_caps(DISPLAYCONTROL_PDU_TYPE_CAPS, 16)),
+            16
+        );
+        assert_eq!(
+            caps_max_monitors(&make_caps(DISPLAYCONTROL_PDU_TYPE_CAPS, 17)),
+            16
+        );
+        assert_eq!(
+            caps_max_monitors(&make_caps(DISPLAYCONTROL_PDU_TYPE_CAPS, u32::MAX)),
+            16
+        );
+    }
+
+    #[test]
+    fn processor_handles_caps_and_multi_monitor_layout_pdus() {
+        use ironrdp_core::encode_vec;
+        use ironrdp_displaycontrol::pdu::{
+            DisplayControlCapabilities, DisplayControlMonitorLayout,
+        };
+
+        let state = new_display_control_state();
+        let mut processor = LuminaDisplayControl::new(state.clone());
+        assert_eq!(processor.channel_name(), CHANNEL_NAME);
+        assert!(processor.start(1).unwrap().is_empty());
+
+        // Caps PDU marks channel ready and clamps monitor count.
+        let caps_pdu =
+            DisplayControlPdu::Caps(DisplayControlCapabilities::new(4, 1024, 1024).unwrap());
+        let caps_bytes = encode_vec(&caps_pdu).unwrap();
+        assert!(processor.process(1, &caps_bytes).unwrap().is_empty());
+        {
+            let guard = state.lock().unwrap();
+            assert!(guard.ready);
+            assert_eq!(guard.max_num_monitors, 4);
+            assert!(guard.monitors.is_empty());
+        }
+
+        // MonitorLayout PDU with primary + secondary populates observed displays.
+        let primary = MonitorLayoutEntry::new_primary(1920, 1080).unwrap();
+        let secondary = MonitorLayoutEntry::new_secondary(2560, 1440)
+            .unwrap()
+            .with_position(1920, 0)
+            .unwrap();
+        let layout_pdu = DisplayControlPdu::MonitorLayout(
+            DisplayControlMonitorLayout::new(&[primary, secondary]).unwrap(),
+        );
+        let layout_bytes = encode_vec(&layout_pdu).unwrap();
+        assert!(processor.process(1, &layout_bytes).unwrap().is_empty());
+
+        let snapshot = state.lock().unwrap().clone();
+        assert!(snapshot.ready);
+        assert_eq!(snapshot.max_num_monitors, 2);
+        let displays = populate_displays(&snapshot, 800, 600, "Fallback");
+        assert_eq!(displays.len(), 2);
+        assert_eq!(
+            (displays[0].width, displays[0].height, displays[0].primary),
+            (1920, 1080, true)
+        );
+        assert_eq!(displays[0].name, "Monitor 1");
+        assert_eq!(
+            (displays[1].width, displays[1].height, displays[1].primary),
+            (2560, 1440, false)
+        );
+        assert_eq!(displays[1].name, "Monitor 2");
+    }
+
+    #[test]
+    fn monitor_layout_resize_bounds_enforce_spec_constraints() {
+        use ironrdp_displaycontrol::pdu::DisplayControlMonitorLayout;
+
+        // Spec requires width & height in [200, 8192] and even width.
+        assert!(
+            DisplayControlMonitorLayout::new_single_primary_monitor(199, 600, None, None).is_err()
+        );
+        assert!(
+            DisplayControlMonitorLayout::new_single_primary_monitor(800, 199, None, None).is_err()
+        );
+        assert!(
+            DisplayControlMonitorLayout::new_single_primary_monitor(8194, 600, None, None).is_err()
+        );
+        assert!(
+            DisplayControlMonitorLayout::new_single_primary_monitor(800, 8193, None, None).is_err()
+        );
+
+        let (adj_w, adj_h) = MonitorLayoutEntry::adjust_display_size(199, 9999);
+        assert_eq!((adj_w, adj_h), (200, 8192));
+        let (odd_w, odd_h) = MonitorLayoutEntry::adjust_display_size(1921, 1081);
+        assert_eq!(odd_w % 2, 0);
+        assert!((200..=8192).contains(&odd_w));
+        assert!((200..=8192).contains(&odd_h));
+        assert!(
+            DisplayControlMonitorLayout::new_single_primary_monitor(adj_w, adj_h, None, None)
+                .is_ok()
+        );
+    }
 }

@@ -1,22 +1,50 @@
-/** Touch intent is recognized before a mouse press is sent to the remote. */
+/**
+ * Touch intent is recognized before a mouse press is sent to the remote.
+ * @param {{
+ *   moveTo: (x: number, y: number) => void,
+ *   moveBy: (dx: number, dy: number) => void,
+ *   press: (button: number) => void,
+ *   release: () => void,
+ *   scroll: (dx: number, dy: number) => void,
+ *   zoom: (x: number, y: number, factor: number, dx: number, dy: number) => void,
+ *   now?: () => number,
+ *   schedule?: (fn: () => void, delay: number) => any,
+ *   unschedule?: (id: any) => void,
+ *   scheduleSample?: (fn: () => void) => any,
+ *   cancelSample?: (id: any) => void,
+ * }} deps
+ */
 export function createTouchInput({ moveTo, moveBy, press, release, scroll, zoom,
   now = () => performance.now(), schedule = setTimeout, unschedule = clearTimeout,
-  scheduleSample = fn => globalThis.requestAnimationFrame ? requestAnimationFrame(fn) : setTimeout(fn, 16),
-  cancelSample = id => globalThis.cancelAnimationFrame ? cancelAnimationFrame(id) : clearTimeout(id) }) {
+  scheduleSample = fn => typeof globalThis.requestAnimationFrame === "function" ? requestAnimationFrame(fn) : setTimeout(fn, 16),
+  cancelSample = id => typeof globalThis.cancelAnimationFrame === "function" ? cancelAnimationFrame(id) : clearTimeout(id) }) {
+  /** @type {Map<number, { x: number, y: number }>} */
   const points = new Map();
+  /** @type {any} */
   let pendingSample = null;
-  let mode = "direct", drag = false, timer = null, origin = null;
-  let moved = false, pressed = false, held = false, multi = null, suppressTap = false;
+  let mode = "direct", drag = false;
+  /** @type {any} */
+  let timer = null;
+  /** @type {{ x: number, y: number, time: number } | null} */
+  let origin = null;
+  let moved = false, pressed = false, held = false;
+  /** @type {{ center: { x: number, y: number }, distance: number, intent: "zoom" | "scroll" | null, time: number, moved: boolean } | null} */
+  let multi = null;
+  let suppressTap = false;
+  /** @param {{ x: number, y: number }} a @param {{ x: number, y: number }} b */
   const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  /** @param {{ x: number, y: number }} a @param {{ x: number, y: number }} b */
   const centroid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
   function stopTimer() { if (timer !== null) unschedule(timer); timer = null; }
   function lift() { if (pressed) release(); pressed = false; }
+  /** @param {number} button */
   function click(button) { press(button); release(); }
   function cancel() {
     if (pendingSample !== null) cancelSample(pendingSample);
     pendingSample = null;
     stopTimer(); lift(); points.clear(); origin = null; multi = null; suppressTap = false;
   }
+  /** @param {number} id @param {number} x @param {number} y */
   function down(id, x, y) {
     points.set(id, { x, y });
     if (points.size === 1) {
@@ -54,6 +82,7 @@ export function createTouchInput({ moveTo, moveBy, press, release, scroll, zoom,
       multi.center = center; multi.distance = span;
     }
   }
+  /** @param {number} id @param {number} x @param {number} y */
   function move(id, x, y) {
     const before = points.get(id);
     if (!before) return;
@@ -67,7 +96,7 @@ export function createTouchInput({ moveTo, moveBy, press, release, scroll, zoom,
       }
       return;
     }
-    if (points.size !== 1 || multi || suppressTap || held) return;
+    if (points.size !== 1 || multi || suppressTap || held || !origin) return;
     moved ||= distance(origin, { x, y }) > 8;
     if (!moved && !drag) return;
     stopTimer();
@@ -78,6 +107,7 @@ export function createTouchInput({ moveTo, moveBy, press, release, scroll, zoom,
       moveTo(x, y);
     }
   }
+  /** @param {number} id */
   function up(id) {
     const point = points.get(id);
     if (!point) return;
@@ -102,7 +132,9 @@ export function createTouchInput({ moveTo, moveBy, press, release, scroll, zoom,
   }
   return {
     down, move, up, cancel,
+    /** @param {string} value */
     setMode(value) { cancel(); mode = value === "trackpad" ? "trackpad" : "direct"; },
+    /** @param {boolean} value */
     setDrag(value) { cancel(); drag = Boolean(value); },
   };
 }

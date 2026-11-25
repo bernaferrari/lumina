@@ -13,8 +13,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.lumina.connectivity.vnc.newVncMachineId
 import com.lumina.connectivity.util.parseProtocolComputerAddress
+import com.lumina.connectivity.vnc.newVncMachineId
 import com.lumina.domain.model.SshTunnelConfig
 import com.lumina.domain.model.VncAuthMode
 import com.lumina.domain.model.VncMachine
@@ -31,16 +31,16 @@ import com.lumina.ui.res.protocol_mac_example
 import com.lumina.ui.res.protocol_name
 import com.lumina.ui.res.protocol_port
 import com.lumina.ui.res.protocol_ssh
+import com.lumina.ui.res.protocol_ssh_destination
 import com.lumina.ui.res.protocol_ssh_hint
 import com.lumina.ui.res.protocol_ssh_host
 import com.lumina.ui.res.protocol_ssh_password
 import com.lumina.ui.res.protocol_ssh_port
 import com.lumina.ui.res.protocol_ssh_username
 import com.lumina.ui.res.protocol_tls
-import com.lumina.ui.res.protocol_tls_hint
 import com.lumina.ui.res.protocol_tls_fingerprint
 import com.lumina.ui.res.protocol_tls_fingerprint_hint
-import com.lumina.ui.res.protocol_ssh_destination
+import com.lumina.ui.res.protocol_tls_hint
 import com.lumina.ui.res.protocol_username_optional
 import com.lumina.ui.res.protocol_vnc_add
 import com.lumina.ui.res.protocol_vnc_description
@@ -73,7 +73,14 @@ fun LuminaAddVncMachineSheet(
     val savedDestination = existing?.sshTunnel?.let { tunnel ->
         when {
             tunnel.remotePort != existing.port ->
-                "${if (':' in tunnel.remoteHost) "[${tunnel.remoteHost.removeSurrounding("[", "]")}]" else tunnel.remoteHost}:${tunnel.remotePort}"
+                "${if (':' in tunnel.remoteHost) {
+                    "[${tunnel.remoteHost.removeSurrounding(
+                        "[",
+                        "]",
+                    )}]"
+                } else {
+                    tunnel.remoteHost
+                }}:${tunnel.remotePort}"
             tunnel.remoteHost != "127.0.0.1" -> tunnel.remoteHost
             else -> ""
         }
@@ -113,13 +120,13 @@ fun LuminaAddVncMachineSheet(
                 (!useTls || !badFingerprint) &&
                     (!draft.sshEnabled || draft.sshSidecarOnly || validDestination) &&
                     MachineEditorValidation.canSaveVnc(
-                    host = draft.host,
-                    portText = draft.portText,
-                    sshEnabled = draft.sshEnabled,
-                    sshHost = draft.sshHost,
-                    sshUsername = draft.sshUsername,
-                    sshPortText = draft.sshPortText,
-                )
+                        host = draft.host,
+                        portText = draft.portText,
+                        sshEnabled = draft.sshEnabled,
+                        sshHost = draft.sshHost,
+                        sshUsername = draft.sshUsername,
+                        sshPortText = draft.sshPortText,
+                    )
             },
         ),
         advancedFields = {
@@ -193,8 +200,11 @@ fun LuminaAddVncMachineSheet(
             val normalized = checkNotNull(draft.address)
             val sshTunnel =
                 if (draft.sshEnabled) {
-                    val destination = if (draft.sshSidecarOnly) normalized
-                    else checkNotNull(parseProtocolComputerAddress(destinationText, "vnc", normalized.port))
+                    val destination = if (draft.sshSidecarOnly) {
+                        normalized
+                    } else {
+                        checkNotNull(parseProtocolComputerAddress(destinationText, "vnc", normalized.port))
+                    }
                     SshTunnelConfig(
                         host = draft.sshHost.trim(),
                         port = checkNotNull(draft.sshPort),

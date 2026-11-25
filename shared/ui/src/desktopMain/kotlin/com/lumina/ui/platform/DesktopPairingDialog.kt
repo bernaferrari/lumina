@@ -6,6 +6,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.lumina.domain.coroutines.suspendRunCatching
 import com.lumina.ui.components.ConnectionFormField
 import com.lumina.ui.components.LuminaConnectionDialog
 import com.lumina.ui.components.OmarchyButton
@@ -56,7 +57,7 @@ internal fun DesktopPairingDialog(tailscaleAddress: String?, port: Int, onDismis
     LaunchedEffect(Unit) {
         if (address.isBlank()) {
             val local = withContext(Dispatchers.IO) {
-                runCatching {
+                suspendRunCatching {
                     NetworkInterface.getNetworkInterfaces().toList()
                         .filter { it.isUp && !it.isLoopback && !it.isVirtual }
                         .flatMap { it.inetAddresses.toList() }

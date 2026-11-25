@@ -66,8 +66,9 @@ export function createReconnectScheduler({
   showExhausted,
   onStopped,
   setIntervalFn = (fn) => setInterval(fn, 1000),
-  clearIntervalFn = (id) => clearInterval(id),
+  clearIntervalFn = (id) => clearInterval(/** @type {any} */ (id)),
 }) {
+  /** @type {{ active: boolean, attempt: number, generation: number, countdownTimer: unknown, exhausted: boolean, waitingForFinal: boolean }} */
   const scheduler = { active: false, attempt: 0, generation: 0, countdownTimer: null, exhausted: false, waitingForFinal: false };
 
   /** Internal: drop the armed countdown without touching the attempt budget. */
@@ -102,6 +103,10 @@ export function createReconnectScheduler({
     onStopped?.();
   }
 
+  /**
+   * @param {string} reason
+   * @param {number} generation
+   */
   function armNextReconnect(reason, generation) {
     // A chain from a retired cycle must not re-arm.
     if (generation !== scheduler.generation) return;
@@ -144,7 +149,8 @@ export function createReconnectScheduler({
     scheduler.countdownTimer = timer;
   }
 
-  function scheduleAutoReconnect(reason) {
+  /** @param {string} [reason] */
+  function scheduleAutoReconnect(reason = "") {
     // Intentional disconnect (or exhausted retries) leaves the manual overlay.
     if (isSuppressed() || scheduler.exhausted) return;
     // Already retrying with a live countdown — that chain owns the schedule and

@@ -1,5 +1,6 @@
 package com.lumina.engine.platform
 
+import com.lumina.domain.logging.LuminaLog
 import okio.FileSystem
 import okio.Path.Companion.toPath
 
@@ -8,7 +9,7 @@ internal fun ensureDirectory(path: String): String {
     val okioPath = path.toPath()
     runCatching { FileSystem.SYSTEM.createDirectories(okioPath) }
         .onFailure { error ->
-            System.err.println("Lumina: failed to create directory $path: $error")
+            LuminaLog.warn("LuminaOkioPaths", "Failed to create directory $path", error)
         }
     return path
 }

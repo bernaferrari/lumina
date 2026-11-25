@@ -1,5 +1,6 @@
 package com.lumina.connectivity.relay
 
+import com.lumina.domain.coroutines.suspendRunCatching
 import com.lumina.domain.model.IceServerConfig
 import com.lumina.domain.repository.ConfigRepository
 import io.ktor.client.call.body
@@ -263,7 +264,7 @@ class KtorRelayDeviceRegistry(
                 }.body()
         }
 
-    override suspend fun createInvitation(): Result<com.lumina.domain.model.SessionInvitation> = runCatching {
+    override suspend fun createInvitation(): Result<com.lumina.domain.model.SessionInvitation> = suspendRunCatching {
         val connectivity = configRepository.getConfig().connectivity
         val relayUrl =
             connectivity.relayUrl?.trim()?.takeIf { it.isNotEmpty() }
@@ -324,7 +325,7 @@ class KtorRelayDeviceRegistry(
         response.ok
     }
 
-    override suspend fun fetchPendingSession(relayUrl: String, deviceId: String, token: String): RelayPendingSession? = runCatching {
+    override suspend fun fetchPendingSession(relayUrl: String, deviceId: String, token: String): RelayPendingSession? = suspendRunCatching {
         relayServiceCall("pending-session fetch") {
             client
                 .get("$relayUrl/v1/devices/pending") {

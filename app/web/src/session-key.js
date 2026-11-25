@@ -12,6 +12,7 @@ import { probeChaCha20Poly1305 } from "./crypto-probe.js";
 // two asynchronous decrypts from admitting the same sequence before either commits.
 const receiveStates = new WeakMap();
 
+/** @type {Promise<boolean> | null} */
 let webcryptoChaCha = null;
 
 /**
@@ -31,7 +32,7 @@ export async function hasWebCryptoChaCha() {
  */
 export async function importSessionKeyHandle(rawKey) {
   const bytes = rawKey instanceof Uint8Array
-    ? rawKey
+    ? new Uint8Array(rawKey)
     : new Uint8Array(rawKey);
   if (bytes.length !== 32) {
     throw new Error(`session key must be 32 bytes (got ${bytes.length})`);
@@ -54,6 +55,7 @@ export async function importSessionKeyHandle(rawKey) {
  * Decrypt nonce(12)||ciphertext||tag using the session key handle.
  * @param {SessionKeyHandle | CryptoKey | null | undefined} handle
  * @param {ArrayBuffer | Uint8Array} blob
+ * @param {Uint8Array} [aad]
  * @returns {Promise<Uint8Array>}
  */
 export async function decryptWithSessionKey(handle, blob, aad = new Uint8Array(0)) {
@@ -77,14 +79,19 @@ export async function decryptWithSessionKey(handle, blob, aad = new Uint8Array(0
   return operation;
 }
 
+/**
+ * @param {SessionKeyHandle | CryptoKey} handle
+ * @param {Uint8Array} blob
+ * @param {Uint8Array<ArrayBuffer>} aad
+ */
 async function decryptRecord(handle, blob, aad) {
   if (!handle) {
     throw new Error("missing session key");
   }
   if (!blob || blob.byteLength < 28) throw new Error("Authenticated video record required");
 
-  if (handle.kind === "webcrypto") {
-    const view = blob instanceof ArrayBuffer ? blob : blob.buffer;
+  if ("kind" in handle && handle.kind === "webcrypto") {
+    const view = /** @type {ArrayBuffer} */ (blob.buffer);
     const offset = blob.byteOffset ?? 0;
     const length = blob.byteLength ?? blob.length;
     const nonce = new Uint8Array(view, offset, 12);
@@ -97,11 +104,8 @@ async function decryptRecord(handle, blob, aad) {
     return new Uint8Array(plain);
   }
 
-  if (handle.kind === "raw") {
-    const record = blob instanceof Uint8Array
-      ? blob
-      : new Uint8Array(blob);
-    return decryptVideoRecordJs(handle.key, record, aad);
+  if ("kind" in handle && handle.kind === "raw") {
+    return decryptVideoRecordJs(handle.key, blob, aad);
   }
 
   throw new Error("unknown session key handle");

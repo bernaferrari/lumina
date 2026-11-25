@@ -4,14 +4,27 @@
 
 import { resetControlAudio } from "./control.js";
 
+/**
+ * @param {{
+ *   remoteAudio: { stop: () => void },
+ *   encodeControlAudioFrame: (frame: any) => ArrayBuffer,
+ *   captureTransport: () => { isCurrent: () => boolean, send: (buf: ArrayBuffer) => boolean },
+ *   getEls: () => any,
+ *   getState: () => any,
+ * }} deps
+ */
 export function createSessionAudio({ remoteAudio, encodeControlAudioFrame, captureTransport, getEls, getState }) {
   let audioSupported = false;
   let audioEnabled = false;
   let microphoneEnabled = false;
   let microphonePending = false;
+  /** @type {MediaStream | null} */
   let micStream = null;
+  /** @type {AudioContext | null} */
   let micContext = null;
+  /** @type {ScriptProcessorNode | null} */
   let micProcessor = null;
+  /** @type {MediaStreamAudioSourceNode | null} */
   let micSource = null;
   let captureGeneration = 0;
 
@@ -120,6 +133,10 @@ export function createSessionAudio({ remoteAudio, encodeControlAudioFrame, captu
     updateAudioUi();
   }
 
+  /**
+   * @param {(() => void) | undefined} [startRemoteAudio]
+   * @param {(() => void) | undefined} [stopRemoteAudio]
+   */
   async function toggleAudio(startRemoteAudio, stopRemoteAudio) {
     if (!audioSupported || !getState().connected) return audioEnabled;
     audioEnabled = !audioEnabled;

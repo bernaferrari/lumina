@@ -16,7 +16,9 @@ import {
 const RELAY_URL_KEY = "lumina.ssoRelayUrl";
 const LOGIN_RELAY_URL_KEY = "lumina.ssoLoginRelayUrl";
 
+/** @param {string | null | undefined} value */
 function relayOrigin(value) {
+  if (!value) return null;
   try {
     const url = new URL(value);
     const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
@@ -43,7 +45,7 @@ export function getRelayToken(baseUrl = relayBaseUrl()) {
 /**
  * Verified SSO identity saved at login, or `null`.
  *
- * @returns {object | null}
+ * @returns {{ email?: string, subject?: string, [key: string]: any } | null}
  */
 export function getSsoIdentity() {
   try {

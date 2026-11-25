@@ -1,6 +1,7 @@
 package com.lumina.ui.relay
 
 import com.lumina.connectivity.relay.RelayDeviceRegistry
+import com.lumina.domain.logging.LuminaLog
 import com.lumina.domain.model.StreamQualityProfiles
 import com.lumina.domain.model.iceServersFromConfig
 import com.lumina.domain.repository.ConfigRepository
@@ -144,10 +145,10 @@ class RelayHostSessionWatcher(
             attempts.failures += 1
             val backoff = backoffFor(attempts.failures)
             attempts.retryNotBefore = TimeSource.Monotonic.markNow() + backoff
-            println(
-                "RelayHostSessionWatcher: viewer acceptance failed " +
-                    "(attempt ${attempts.failures}/$MAX_SESSION_ATTEMPTS), retry in ${backoff.inWholeSeconds}s; " +
-                    "category=${failure::class.simpleName}",
+            LuminaLog.warn(
+                "RelayHostSessionWatcher",
+                "Viewer acceptance failed (attempt ${attempts.failures}/$MAX_SESSION_ATTEMPTS), " +
+                    "retry in ${backoff.inWholeSeconds}s; category=${failure::class.simpleName}",
             )
         } finally {
             owner?.let { runCatching { it.disconnect() } }

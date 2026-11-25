@@ -10,7 +10,6 @@ actual val supportsTabletViewportGestures: Boolean = true
 
 actual val supportsPinchZoomViewport: Boolean = true
 
-
 @OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
 actual val canConfirmMonitorPresentation: Boolean
     get() = lumina_ffi.LuminaGpuVideoView.supportsPresentationProof()

@@ -62,18 +62,12 @@ internal class NativeViewerSessionAdapter private constructor(
 
     fun stopWebrtcPumps() = native.webrtcStopPumps()
 
-    fun sendWhiteboard(pathsJson: String) = native.sendWhiteboard(pathsJson)
-
     fun sendChat(text: String) = native.sendChat(text)
 
     fun requestSwitchSides() = native.requestSwitchSides()
 
     fun sendSessionTransfer(transferId: String, fromDevice: String, toDevice: String, message: String?) =
         native.sendSessionTransfer(transferId, fromDevice, toDevice, message)
-
-    fun startVpnTunnel(configJson: String) = native.startVpnTunnel(configJson)
-
-    fun stopVpnTunnel() = native.stopVpnTunnel()
 
     fun tcpTunnelOpen(localPort: Int): String = native.tcpTunnelOpen(localPort.toUShort())
 
@@ -176,8 +170,7 @@ internal class NativeViewerSessionAdapter private constructor(
 
     fun selectDisplay(index: Int) = native.selectDisplay(index.toUInt())
 
-    fun selectDisplayConfirmed(index: Int, name: String): Long =
-        native.selectDisplayConfirmed(index.toUInt(), name).toLong()
+    fun selectDisplayConfirmed(index: Int, name: String): Long = native.selectDisplayConfirmed(index.toUInt(), name).toLong()
 
     fun startFramePump(callback: (RustVideoFrame) -> Unit) {
         native.startFramePump(guardedFrameCallback(native.generation().toLong(), failures, callback))

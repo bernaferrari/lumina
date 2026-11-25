@@ -17,10 +17,7 @@ use lumina_transport::tls;
 use parking_lot::Mutex;
 use serde::Deserialize;
 
-use crate::engine::{
-    DEFAULT_HOST, ENGINE, dispatch_control_message, dispatch_control_message_for,
-    send_control_message, to_lumina_display,
-};
+use crate::engine::{DEFAULT_HOST, ENGINE, dispatch_control_message_for, to_lumina_display};
 use crate::errors::LuminaFfiError;
 use crate::transport_registry::NativeTransportKind;
 use crate::types::{
@@ -31,7 +28,6 @@ use crate::types::{
 mod connect;
 mod viewer_session;
 pub(crate) use connect::begin_connect_for;
-pub use connect::connect;
 use connect::*;
 pub use viewer_session::NativeViewerSession;
 
@@ -63,24 +59,6 @@ fn parse_capabilities(capabilities_json: &str) -> (CapabilitySet, CapabilityJson
     (caps, json)
 }
 
-/// The authenticated host's active encoder codec, available after a QUIC
-/// connection completes. Mobile decoders must use this instead of the
-/// provisional codec supplied at initialize().
-#[uniffi::export]
-pub fn negotiated_video_codec() -> Option<String> {
-    let state = ENGINE.lock();
-    state.connection.is_connected().then(|| {
-        match state.negotiated_caps.video_codec {
-            VideoCodec::Av1 => "AV1",
-            VideoCodec::Vp9 => "VP9",
-            VideoCodec::Vp8 => "VP8",
-            VideoCodec::H265 => "H265",
-            VideoCodec::H264 => "H264",
-        }
-        .to_owned()
-    })
-}
-
 /// Read only a published, authenticated QUIC peer. The requested address and
 /// the winning TLS candidate are not yet proof of a completed session.
 fn authenticated_quic_endpoint(state: &crate::engine::EngineState) -> Option<String> {
@@ -94,8 +72,8 @@ fn authenticated_quic_endpoint(state: &crate::engine::EngineState) -> Option<Str
         .map(|peer| peer.remote_address().to_string())
 }
 
-#[uniffi::export]
-pub fn connected_endpoint() -> Option<String> {
+#[cfg(test)]
+pub(super) fn connected_endpoint() -> Option<String> {
     authenticated_quic_endpoint(&ENGINE.lock())
 }
 
@@ -132,8 +110,12 @@ fn configure_session(
         .ok_or(LuminaFfiError::NotInitialized)
 }
 
-#[uniffi::export]
-pub fn initialize(session_id: String, relay_endpoint: Option<String>, capabilities_json: String) {
+#[cfg(test)]
+pub(super) fn initialize(
+    session_id: String,
+    relay_endpoint: Option<String>,
+    capabilities_json: String,
+) {
     // `capabilities_json` must contain **Kotlin-agreed** caps (see TransportNegotiation + ConnectToHostUseCase).
 
     // Initialization is a session replacement boundary.  Wake old companion
@@ -145,10 +127,6 @@ pub fn initialize(session_id: String, relay_endpoint: Option<String>, capabiliti
         crate::webrtc_transport::disconnect_for_session(&previous);
     }
     let session = ENGINE.lock().replace_session();
-    // The legacy API historically had no fallible initialization result. The
-    // replacement is always registry-owned here, so configuration cannot fail
-    // unless another thread tears it down concurrently; in that case the
-    // subsequent connect correctly reports NotInitialized.
     let _ = configure_session(&session, session_id, relay_endpoint, &capabilities_json);
 }
 
@@ -165,20 +143,6 @@ pub fn cert_fingerprint_from_path(cert_path: String) -> Result<String, LuminaFfi
             .collect());
     }
     Ok(lumina_crypto::cert_fingerprint_hex(cert.as_ref()))
-}
-
-#[uniffi::export]
-pub fn moq_connect() -> Result<(), LuminaFfiError> {
-    crate::moq_transport::connect_moq_viewer()
-}
-
-/// Set the shared E2EE credential (device password / access code) the viewer
-/// will prove during the handshake. `None` => ECDHE-only.
-#[uniffi::export]
-pub fn set_session_credential(credential: Option<String>) {
-    ENGINE
-        .lock()
-        .set_credential(credential.map(String::into_bytes));
 }
 
 /// Snapshot of in-process pipeline stage timings. Not glass-to-glass.
@@ -245,8 +209,8 @@ pub fn attach_present_view_to_parent(view: u64, parent: u64) -> bool {
     unsafe { target.attach_to_parent(parent as *mut std::ffi::c_void) }
 }
 
-#[uniffi::export]
-pub fn disconnect() -> Result<(), LuminaFfiError> {
+#[cfg(test)]
+pub(super) fn disconnect() -> Result<(), LuminaFfiError> {
     crate::companion_api::clear_pending_companion("session disconnected");
     crate::moq_transport::clear_moq_flag();
     #[cfg(feature = "webrtc")]
@@ -258,58 +222,12 @@ pub fn disconnect() -> Result<(), LuminaFfiError> {
     // flight before clearing the resources it may have retained.
     state.invalidate_session();
     crate::tunnel::clear_all_tunnels();
-    crate::vpn::clear_vpn();
     let runtime = state.runtime.take();
     drop(state);
     // Off the ENGINE lock, and never via Runtime::drop (which waits for
     // blocking tasks and would stall disconnect).
     crate::engine::retire_runtime(runtime);
     Ok(())
-}
-
-#[uniffi::export]
-pub fn get_displays() -> Vec<LuminaDisplay> {
-    #[cfg(feature = "webrtc")]
-    if crate::webrtc_transport::is_connected() {
-        return crate::webrtc_transport::get_displays();
-    }
-    ENGINE.lock().displays.clone()
-}
-
-#[uniffi::export]
-pub fn fetch_displays() -> Result<Vec<LuminaDisplay>, LuminaFfiError> {
-    #[cfg(feature = "webrtc")]
-    if crate::webrtc_transport::is_connected() {
-        return crate::webrtc_transport::fetch_displays();
-    }
-    let (runtime, control, response) = {
-        let mut state = ENGINE.lock();
-        let runtime = state
-            .runtime
-            .clone()
-            .ok_or(LuminaFfiError::NotInitialized)?;
-        let control = state
-            .control_stream
-            .clone()
-            .ok_or(LuminaFfiError::NotInitialized)?;
-        let (sender, response) = std::sync::mpsc::channel();
-        state.pending_display_response = Some(sender);
-        (runtime, control, response)
-    };
-
-    if let Err(error) = send_control_message(&runtime, &control, ControlMessage::list_displays()) {
-        ENGINE.lock().pending_display_response = None;
-        return Err(error);
-    }
-    let displays = response
-        .recv_timeout(std::time::Duration::from_secs(3))
-        .map_err(|_| {
-            ENGINE.lock().pending_display_response = None;
-            LuminaFfiError::Transport
-        })?;
-    let converted = displays.iter().map(to_lumina_display).collect::<Vec<_>>();
-    ENGINE.lock().displays = converted.clone();
-    Ok(converted)
 }
 
 fn fetch_displays_for(
@@ -346,12 +264,6 @@ fn fetch_displays_for(
         .with_session_mut(session, |state| state.displays = converted.clone())
         .ok_or(LuminaFfiError::NotInitialized)?;
     Ok(converted)
-}
-
-#[uniffi::export]
-pub fn select_display(index: u32) -> Result<(), LuminaFfiError> {
-    let display_index = usize::try_from(index).map_err(|_| LuminaFfiError::Transport)?;
-    dispatch_control_message(ControlMessage::select_display(display_index))
 }
 
 #[cfg(test)]

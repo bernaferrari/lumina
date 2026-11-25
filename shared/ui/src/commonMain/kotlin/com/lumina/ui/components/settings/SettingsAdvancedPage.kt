@@ -106,25 +106,7 @@ internal fun SettingsAdvancedPage(
                 onCheckedChange = { enabled ->
                     updateSetting { it.copy(features = it.features.copy(collaboration = enabled)) }
                 },
-                shape = settingsGroupShape(index = 0, count = 3),
-            )
-            SettingsToggle(
-                title = stringResource(Res.string.settings_ai),
-                description = stringResource(Res.string.settings_ai_desc),
-                checked = settings.aiAssist,
-                onCheckedChange = { enabled ->
-                    updateSetting { it.copy(features = it.features.copy(aiAssist = enabled)) }
-                },
-                shape = settingsGroupShape(index = 1, count = 3),
-            )
-            SettingsToggle(
-                title = stringResource(Res.string.settings_printing),
-                description = stringResource(Res.string.settings_printing_desc),
-                checked = settings.printing,
-                onCheckedChange = { enabled ->
-                    updateSetting { it.copy(features = it.features.copy(printing = enabled)) }
-                },
-                shape = settingsGroupShape(index = 2, count = 3),
+                shape = settingsGroupShape(index = 0, count = 1),
             )
         }
     }

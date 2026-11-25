@@ -1,7 +1,10 @@
 import { parseHostInput } from "./connect.js";
 import { parseEndpointPairing } from "./pairing.js";
 
-/** Validate user entry before starting transports; field names drive accessible feedback. */
+/**
+ * Validate user entry before starting transports; field names drive accessible feedback.
+ * @param {{ host: string, password?: string, gateway?: string, advanced?: boolean }} params
+ */
 export function connectionRequest({ host, password = "", gateway = "", advanced = false }) {
   let target;
   try {
@@ -31,7 +34,13 @@ export function connectionRequest({ host, password = "", gateway = "", advanced 
   return { target, wsUrl };
 }
 
+/**
+ * @param {HTMLElement | null} input
+ * @param {HTMLElement | null} output
+ * @param {string} message
+ */
 export function showFieldError(input, output, message) {
+  if (!input || !output) return;
   input.setAttribute("aria-invalid", "true");
   const descriptions = new Set((input.getAttribute("aria-describedby") || "").split(/\s+/).filter(Boolean));
   descriptions.add(output.id);
@@ -40,7 +49,12 @@ export function showFieldError(input, output, message) {
   output.hidden = false;
 }
 
+/**
+ * @param {HTMLElement | null} input
+ * @param {HTMLElement | null} output
+ */
 export function clearFieldError(input, output) {
+  if (!input || !output) return;
   input.removeAttribute("aria-invalid");
   const descriptions = (input.getAttribute("aria-describedby") || "").split(/\s+/).filter(id => id && id !== output.id);
   if (descriptions.length) input.setAttribute("aria-describedby", descriptions.join(" "));

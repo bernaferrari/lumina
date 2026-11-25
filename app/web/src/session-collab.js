@@ -7,10 +7,10 @@ import { makeParticipantId } from "./session-state.js";
 
 /**
  * @param {{
- *   getEls: () => object,
- *   getState: () => object,
- *   getSessionUi: () => object,
- *   getStream: () => object,
+ *   getEls: () => any,
+ *   getState: () => any,
+ *   getSessionUi: () => any,
+ *   getStream: () => any,
  *   sendControlFrame: (buffer: ArrayBuffer) => boolean,
  *   participantId?: string,
  *   participantName?: string,
@@ -26,6 +26,7 @@ export function createSessionCollab({
   participantName = "Web viewer",
 }) {
   let collabEnabled = false;
+  /** @type {Map<string, { marker: HTMLDivElement, label: HTMLSpanElement }>} */
   const markers = new Map();
 
   function frameLayout() {
@@ -81,6 +82,7 @@ export function createSessionCollab({
     }
   }
 
+  /** @param {any} event */
   function applyCollabCursorEvent(event) {
     const sessionUi = getSessionUi();
     const id = event.participant_id || "unknown";
@@ -98,6 +100,7 @@ export function createSessionCollab({
     renderCollabCursors();
   }
 
+  /** @param {any} event */
   function applyCollabParticipantEvent(event) {
     if (!event.joined && event.participant_id) {
       getSessionUi().collabCursors.delete(event.participant_id);
@@ -110,6 +113,11 @@ export function createSessionCollab({
     renderCollabCursors();
   }
 
+  /**
+   * @param {number} clientX
+   * @param {number} clientY
+   * @param {boolean} active
+   */
   function reportCollabCursor(clientX, clientY, active) {
     if (!collabEnabled) return;
     const state = getState();
@@ -142,6 +150,7 @@ export function createSessionCollab({
     );
   }
 
+  /** @param {boolean} enabled */
   function setCollabEnabled(enabled) {
     const next = Boolean(enabled);
     if (collabEnabled && !next) reportCollabCursor(0, 0, false);

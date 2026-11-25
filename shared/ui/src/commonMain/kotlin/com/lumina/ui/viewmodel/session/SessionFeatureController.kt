@@ -15,7 +15,6 @@ import com.lumina.ui.res.msg_couldn_t_change_scroll_direction_try
 import com.lumina.ui.res.msg_couldn_t_save_recording_try_again
 import com.lumina.ui.res.msg_couldn_t_start_recording_try_again
 import com.lumina.ui.res.msg_couldn_t_switch_sides_try_again
-import com.lumina.ui.res.msg_drawing_could_not_be_shared_try
 import com.lumina.ui.res.msg_locking_remote_screen
 import com.lumina.ui.res.msg_logging_off_remote_session
 import com.lumina.ui.res.msg_rebooting_remote_host
@@ -32,9 +31,6 @@ import com.lumina.ui.res.msg_together_mode_isn_t_available_for
 import com.lumina.ui.res.msg_together_mode_off
 import com.lumina.ui.res.msg_together_mode_on
 import com.lumina.ui.res.msg_transfer_failed
-import com.lumina.ui.res.msg_vpn_failed_needs_admin_root_privileges
-import com.lumina.ui.res.msg_vpn_tunnel_started
-import com.lumina.ui.res.msg_vpn_tunnel_stopped
 import com.lumina.ui.res.msg_watch_only_your_touches_won_t
 import com.lumina.ui.text.uiText
 import com.lumina.ui.text.verbatim
@@ -47,7 +43,7 @@ import kotlin.random.Random
 
 /**
  * Feature toggles + side-effecting actions (collaboration, audio,
- * recording, switch-sides, reverse scroll, watch-only, annotation, screenshot,
+ * recording, switch-sides, reverse scroll, watch-only, screenshot,
  * whiteboard), extracted from [com.lumina.ui.viewmodel.SessionViewModel].
  * The VM remains the single Orbit source of truth for [SessionUiState]; this
  * controller mutates it through the shared [OrbitContainerHost]; the view model exposes the
@@ -239,37 +235,6 @@ class SessionFeatureController(
         }
     }
 
-    /** Toggle the transparent annotation overlay over the stream. */
-    fun toggleAnnotationMode() = host.intent {
-        reduce {
-            state.copy(
-                input = state.input.copy(
-                    annotationMode = !state.input.annotationMode,
-                ),
-            )
-        }
-    }
-
-    /**
-     * Send whiteboard/annotation strokes to the host for relay to other viewers.
-     * [pathsJson] is a JSON array of WhiteboardPath objects. Annotations are
-     * viewer-local overlays, so this is allowed regardless of input permissions.
-     */
-    fun sendWhiteboard(pathsJson: String) = host.intent {
-        if (state.connection.browserScreenViewOnly) return@intent
-        if (state.connection.connectionStatus != ConnectionStatus.CONNECTED) return@intent
-        val engine = engineProvider()?.takeIf { it.isConnected } ?: return@intent
-        val owner = SessionEngineOwner(engine, state.connection.hostId)
-        try {
-            engine.sendWhiteboard(pathsJson).getOrThrow()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            if (!owner.isCurrent(engineProvider(), state.connection.hostId)) return@intent
-            postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.msg_drawing_could_not_be_shared_try)))
-        }
-    }
-
     private var screenshotRequest = 0L
 
     fun takeScreenshot(copyToClipboard: Boolean = false) = host.intent {
@@ -365,52 +330,6 @@ class SessionFeatureController(
             postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.msg_session_transfer_requested)))
         }.onFailure { error ->
             postSideEffect(SessionSideEffect.ShowToast(error.message?.let(::verbatim) ?: uiText(Res.string.msg_transfer_failed)))
-        }
-    }
-
-    /**
-     * Start or stop the host-side VPN tunnel. Tunnels require admin/root on the
-     * remote host; failures (e.g. insufficient privileges) surface as a toast.
-     */
-    fun toggleVpn() = host.intent {
-        if (state.connection.browserScreenViewOnly) return@intent
-        val permission = SessionPermissionPolicy.checkTunnel(state.input.permissions)
-        if (permission is PermissionDecision.Deny) {
-            postSideEffect(SessionSideEffect.ShowToast(permissionDenialText(permission.reason)))
-            return@intent
-        }
-        if (state.connection.connectionStatus != ConnectionStatus.CONNECTED) return@intent
-        val activating = !state.tools.vpnTunnelActive
-        interactionLogger.action("screen.session", "vpn.toggle", mapOf("active" to activating.toString()))
-        val engine = engineProvider()?.takeIf { it.isConnected } ?: return@intent
-        val owner = SessionEngineOwner(engine, state.connection.hostId)
-        val result = if (activating) {
-            val config = """{"tunnelName":"luminavpn0","mtu":1400,"subnet":"10.8.0.0/24"}"""
-            engine.startVpnTunnel(config)
-        } else {
-            engine.stopVpnTunnel()
-        }
-        (result.exceptionOrNull() as? CancellationException)?.let { throw it }
-        if (!owner.isCurrent(engineProvider(), state.connection.hostId)) return@intent
-        result.onSuccess {
-            reduce {
-                state.copy(
-                    tools = state.tools.copy(
-                        vpnTunnelActive = activating,
-                    ),
-                )
-            }
-            postSideEffect(
-                SessionSideEffect.ShowToast(
-                    if (activating) uiText(Res.string.msg_vpn_tunnel_started) else uiText(Res.string.msg_vpn_tunnel_stopped),
-                ),
-            )
-        }.onFailure { error ->
-            postSideEffect(
-                SessionSideEffect.ShowToast(
-                    error.message?.let(::verbatim) ?: uiText(Res.string.msg_vpn_failed_needs_admin_root_privileges),
-                ),
-            )
         }
     }
 

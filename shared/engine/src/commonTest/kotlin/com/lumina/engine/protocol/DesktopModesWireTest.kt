@@ -17,7 +17,10 @@ class DesktopModesWireTest {
 
     @Test fun monitorLayoutAndMinimizedOriginSurviveWireRoundTrip() {
         val workspace = DesktopCompanionWorkspace(12, "Work", true, 2, "DP-1", "floating", true)
-        assertEquals(workspace, Json.decodeFromString<DesktopCompanionWorkspace>(Json.encodeToString(DesktopCompanionWorkspace.serializer(), workspace)))
+        assertEquals(
+            workspace,
+            Json.decodeFromString<DesktopCompanionWorkspace>(Json.encodeToString(DesktopCompanionWorkspace.serializer(), workspace)),
+        )
         val window = DesktopCompanionWindow("0x42", "Editor", "editor", -99, false, minimized = true, restoreWorkspace = 12)
         val decoded = Json.decodeFromString<DesktopCompanionWindow>(Json.encodeToString(DesktopCompanionWindow.serializer(), window))
         assertTrue(decoded.minimized)

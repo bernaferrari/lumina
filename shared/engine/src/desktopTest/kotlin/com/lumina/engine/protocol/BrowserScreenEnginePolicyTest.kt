@@ -37,11 +37,8 @@ class BrowserScreenEnginePolicyTest {
             engine.sendPermissionRequest("input", "elevate browser role"),
             engine.sendChat("chat"),
             engine.captureScreenshot(),
-            engine.sendWhiteboard("[]"),
             engine.requestSwitchSides(),
             engine.sendSessionTransfer("transfer", "a", "b", null),
-            engine.startVpnTunnel("{}"),
-            engine.stopVpnTunnel(),
             engine.openTcpTunnel(8080),
             engine.closeTcpTunnel("tunnel"),
             engine.listTcpTunnels(),
@@ -59,7 +56,6 @@ class BrowserScreenEnginePolicyTest {
             clipboardFiles = false,
             collaboration = false,
             recording = false,
-            printing = false,
         )
         val session = NegotiatedSession(
             sessionId = "fixture", role = SessionRole.VIEWER, hostCapabilities = viewOnly, clientCapabilities = viewOnly, agreed = viewOnly,
@@ -76,7 +72,6 @@ class BrowserScreenEnginePolicyTest {
             session.copy(agreed = viewOnly.copy(clipboardFiles = true)),
             session.copy(agreed = viewOnly.copy(collaboration = true)),
             session.copy(agreed = viewOnly.copy(recording = true)),
-            session.copy(agreed = viewOnly.copy(printing = true)),
             session.copy(e2eeCredential = session.relayToken),
             session.copy(e2eeCredential = null),
             session.copy(certPath = "native-host.der"),

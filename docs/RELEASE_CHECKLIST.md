@@ -57,7 +57,8 @@ python3 scripts/publish-update.py verify-immutability
 
 `verify-immutability` uses the existing GitHub CLI login and requires repository
 administration read access. Once the candidate is public, verify the latest
-release and its exact bytes without a GitHub login.
+release without a GitHub login. The public tag must resolve to the accepted
+commit and the downloaded files must match the staged bytes.
 
 ```bash
 python3 scripts/publish-update.py verify-published \

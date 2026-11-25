@@ -1,6 +1,9 @@
 package com.lumina.engine.protocol
 
 import com.lumina.engine.rust.RustRemoteCursor
+import kotlinx.serialization.json.Json
+
+private val cursorJson = Json { ignoreUnknownKeys = true }
 
 /** The image is shared across position-only updates. Pixels use straight-alpha RGBA. */
 class RemoteCursorShape(val width: Int, val height: Int, val hotspotX: Int, val hotspotY: Int, val rgba: ByteArray)
@@ -31,7 +34,7 @@ enum class CursorPresentation { Unspecified, Embedded, Metadata }
 
 /** The bounded JSON request used by native connect; old hosts omit the declaration. */
 internal suspend fun queryCursorPresentation(request: suspend (String) -> String): CursorPresentation {
-    val response = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+    val response = cursorJson
         .decodeFromString<CompanionWireResponse>(request("""{"type":"snapshot","target":"cursor_presentation"}"""))
     if (response.error != null) return CursorPresentation.Unspecified
     return when (response.snapshot?.cursorPresentation) {

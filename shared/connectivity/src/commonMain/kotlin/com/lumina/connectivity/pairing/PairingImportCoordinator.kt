@@ -307,15 +307,13 @@ class PairingImportCoordinator(
         )
     }
 
-    private fun restorePairingConfig(
-        current: LuminaConfig,
-        before: LuminaConfig,
-        applied: LuminaConfig,
-        hostId: String,
-    ): LuminaConfig {
+    private fun restorePairingConfig(current: LuminaConfig, before: LuminaConfig, applied: LuminaConfig, hostId: String): LuminaConfig {
         fun restoreEntry(values: Map<String, String>, previous: Map<String, String>, written: Map<String, String>): Map<String, String> =
-            if (values[hostId] != written[hostId]) values
-            else previous[hostId]?.let { values + (hostId to it) } ?: (values - hostId)
+            if (values[hostId] != written[hostId]) {
+                values
+            } else {
+                previous[hostId]?.let { values + (hostId to it) } ?: (values - hostId)
+            }
 
         fun List<String>.forHost() = filter { it.substringBefore('@') == hostId }
         val preconnect = current.connectivity.preconnectHosts

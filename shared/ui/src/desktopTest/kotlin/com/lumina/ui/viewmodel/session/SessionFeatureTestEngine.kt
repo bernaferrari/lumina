@@ -23,7 +23,6 @@ internal open class SessionFeatureTestEngine : ProtocolEngine {
     override var supportsSwitchSides = true
     override var supportsSessionTransfer = true
     var chat: suspend (String) -> Unit = {}
-    var whiteboard: suspend (String) -> Unit = {}
     var switchSides: suspend () -> Unit = {}
     var reverseScroll: suspend (Boolean) -> Unit = {}
     var listTunnels: suspend () -> List<String> = { emptyList() }
@@ -31,10 +30,7 @@ internal open class SessionFeatureTestEngine : ProtocolEngine {
     var closeTunnel: suspend (String) -> Unit = {}
     var screenshot: suspend () -> VideoFrame = { error("No test frame") }
     var transfer: suspend (String, String, String, String?) -> Unit = { _, _, _, _ -> }
-    var vpnStart: suspend (String) -> Unit = {}
-    var vpnStop: suspend () -> Unit = {}
     override suspend fun sendChat(text: String) = runCatching { chat(text) }
-    override suspend fun sendWhiteboard(pathsJson: String) = runCatching { whiteboard(pathsJson) }
     override suspend fun requestSwitchSides() = runCatching { switchSides() }
     override suspend fun setReverseScroll(enabled: Boolean) = runCatching { reverseScroll(enabled) }
     override suspend fun listTcpTunnels() = runCatching { listTunnels() }
@@ -43,8 +39,6 @@ internal open class SessionFeatureTestEngine : ProtocolEngine {
     override suspend fun captureScreenshot() = runCatching { screenshot() }
     override suspend fun sendSessionTransfer(transferId: String, fromDevice: String, toDevice: String, message: String?) =
         runCatching { transfer(transferId, fromDevice, toDevice, message) }
-    override suspend fun startVpnTunnel(configJson: String) = runCatching { vpnStart(configJson) }
-    override suspend fun stopVpnTunnel() = runCatching { vpnStop() }
     override suspend fun connect(session: NegotiatedSession) = Result.success(Unit)
     override suspend fun disconnect() = Result.success(Unit)
     override fun observeVideoFrames() = emptyFlow<VideoFrame>()

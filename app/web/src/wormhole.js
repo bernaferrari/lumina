@@ -56,13 +56,21 @@ export function generateShareUrl(relayUrl, code) {
   return `${base}/#code=${clean}`;
 }
 
-/** The viewer application origin must itself be trusted, independently of relay signaling. */
+/**
+ * The viewer application origin must itself be trusted, independently of relay signaling.
+ * @param {string} applicationUrl
+ * @param {string} code
+ * @param {string} deviceId
+ * @param {string} credential
+ * @param {string} [relayUrl]
+ */
 export function generateEndpointShareUrl(applicationUrl, code, deviceId, credential, relayUrl) {
   const url = new URL(applicationUrl);
   const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
   if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) throw new Error("Use a secure viewer application URL");
   if (!isSupportCode(code) || !/^\d{9}$/.test(deviceId) || !validEndpointCredential(credential)) throw new Error("Invalid screen invitation");
   url.search = "";
+  /** @type {Record<string, string>} */
   const fragment = { code, device: deviceId, key: credential };
   if (relayUrl) {
     const relay = new URL(relayUrl);
@@ -74,12 +82,17 @@ export function generateEndpointShareUrl(applicationUrl, code, deviceId, credent
   return url.href;
 }
 
+/** @param {unknown} value */
 function validEndpointCredential(value) {
   if (typeof value !== "string" || !/^[A-Za-z0-9+/]{43}=$/.test(value)) return false;
   try { return atob(value).length === 32; } catch { return false; }
 }
 
-/** Parse once, then remove the fragment before network activity or navigation. */
+/**
+ * Parse once, then remove the fragment before network activity or navigation.
+ * @param {string} hash
+ * @returns {Readonly<{ code: string, deviceId: string, credential: string, relayUrl?: string }> | null}
+ */
 export function parseEndpointShare(hash) {
   const raw = String(hash || "");
   const params = new URLSearchParams(raw.startsWith("#") ? raw.slice(1) : raw);
@@ -87,9 +100,10 @@ export function parseEndpointShare(hash) {
   const deviceId = params.get("device");
   const credential = params.get("key");
   if (["code", "device", "key"].some(key => params.getAll(key).length !== 1)
-      || !isSupportCode(code) || !/^\d{9}$/.test(deviceId || "") || !validEndpointCredential(credential)) return null;
+      || !code || !isSupportCode(code) || !deviceId || !/^\d{9}$/.test(deviceId) || !credential || !validEndpointCredential(credential)) return null;
   const relayUrl = params.get("relay");
   if (params.getAll("relay").length > 1) return null;
+  /** @type {{ code: string, deviceId: string, credential: string, relayUrl?: string }} */
   const result = { code, deviceId, credential };
   if (relayUrl) {
     try {
@@ -167,6 +181,7 @@ export async function createSupportCode(baseUrl, deviceId, token) {
  *
  * @param {string} baseUrl Relay origin.
  * @param {string} code    6-digit support code.
+ * @param {{ signal?: AbortSignal }} [opts]
  * @returns {Promise<{ deviceId: string, sessionId: string, token: string,
  *                     relayEndpoint: string, hostCertB64?: string,
  *                     iceServers: unknown[], agreedTransport: string }>} The session descriptor.

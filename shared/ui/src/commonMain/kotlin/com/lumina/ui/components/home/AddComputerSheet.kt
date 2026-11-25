@@ -40,8 +40,8 @@ import com.lumina.ui.platform.LuminaBackHandler
 import com.lumina.ui.platform.prefersOnScreenKeyboard
 import com.lumina.ui.platform.readClipboardText
 import com.lumina.ui.platform.rememberCodeScanner
-import com.lumina.ui.platform.supportsMdnsDiscovery
 import com.lumina.ui.platform.supportsGliff
+import com.lumina.ui.platform.supportsMdnsDiscovery
 import com.lumina.ui.platform.writeClipboardText
 import com.lumina.ui.res.*
 import com.lumina.ui.text.fill
@@ -371,7 +371,8 @@ internal fun OmarchySetupSheet(
                     LuminaChoiceGroup {
                         if (supportsGliff) {
                             LuminaChoiceRow(
-                                stringResource(Res.string.add_gliff), onGliff,
+                                stringResource(Res.string.add_gliff),
+                                onGliff,
                                 icon = OmarchyHomeIcons.Monitor,
                                 detail = stringResource(Res.string.add_gliff_detail),
                             )

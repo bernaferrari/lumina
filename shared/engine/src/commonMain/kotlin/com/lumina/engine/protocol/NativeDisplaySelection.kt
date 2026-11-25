@@ -22,9 +22,10 @@ internal suspend fun selectNativeDisplay(
         check(isCurrent()) { "The viewer session ended before the display could switch." }
         request()
     }
-    val presented = publishedFrame > 0L && withTimeoutOrNull(2_500) {
-        presentedFrames.first { timestamp -> timestamp != null && timestamp >= publishedFrame }
-    } != null
+    val presented = publishedFrame > 0L &&
+        withTimeoutOrNull(2_500) {
+            presentedFrames.first { timestamp -> timestamp != null && timestamp >= publishedFrame }
+        } != null
     check(isCurrent()) { "The viewer session ended before the display could switch." }
     Result.success(if (presented) DisplaySelectionOutcome.Changed else DisplaySelectionOutcome.PicturePending)
 } catch (error: CancellationException) {

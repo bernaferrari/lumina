@@ -567,4 +567,38 @@ mod tests {
         assert!(checked_scancode(0x100).is_err());
         assert!(checked_scancode(u32::MAX).is_err());
     }
+
+    #[test]
+    fn wheel_units_saturates_and_clamps_to_rdp_wheel_bounds() {
+        assert_eq!(wheel_units(0), 0);
+        assert_eq!(wheel_units(1), 120);
+        assert_eq!(wheel_units(-1), -120);
+        assert_eq!(wheel_units(2), 127);
+        assert_eq!(wheel_units(-2), -127);
+        assert_eq!(wheel_units(i32::MAX), 127);
+        assert_eq!(wheel_units(i32::MIN), -127);
+    }
+
+    #[test]
+    fn pointer_events_emit_all_simultaneous_button_transitions() {
+        let (events, count) = pointer_events(10, 20, 0, 7);
+        assert_eq!(count, 4);
+        let flags: Vec<PointerFlags> = events
+            .into_iter()
+            .take(count)
+            .map(|event| match event {
+                FastPathInputEvent::MouseEvent(mouse) => mouse.flags,
+                _ => panic!("expected mouse event"),
+            })
+            .collect();
+        assert_eq!(
+            flags,
+            [
+                PointerFlags::MOVE,
+                PointerFlags::LEFT_BUTTON | PointerFlags::DOWN,
+                PointerFlags::RIGHT_BUTTON | PointerFlags::DOWN,
+                PointerFlags::MIDDLE_BUTTON_OR_WHEEL | PointerFlags::DOWN,
+            ]
+        );
+    }
 }

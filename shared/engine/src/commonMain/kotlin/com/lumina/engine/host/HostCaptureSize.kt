@@ -11,7 +11,6 @@ internal fun hostCaptureSize(sourceWidth: Int, sourceHeight: Int, maxWidth: Int,
         (floor(sourceHeight * scale / 2).toInt() * 2).coerceAtLeast(2)
 }
 
-
 /** Coordinates are admitted only after a viewer has presented this capture geometry. */
 internal data class HostCaptureInputGeometry(
     val width: Int,
@@ -22,8 +21,7 @@ internal data class HostCaptureInputGeometry(
 ) {
     fun accepts(timestampUs: Long?): Boolean = timestampUs != null && timestampUs >= firstFrameUs
 
-    fun pointer(x: Int, y: Int): Pair<Int, Int> =
-        mapAxis(x, width, displayWidth) to mapAxis(y, height, displayHeight)
+    fun pointer(x: Int, y: Int): Pair<Int, Int> = mapAxis(x, width, displayWidth) to mapAxis(y, height, displayHeight)
 
     fun touch(x: Float, y: Float): Pair<Int, Int> =
         (x.coerceIn(0f, 1f) * (displayWidth - 1)).toInt() to (y.coerceIn(0f, 1f) * (displayHeight - 1)).toInt()

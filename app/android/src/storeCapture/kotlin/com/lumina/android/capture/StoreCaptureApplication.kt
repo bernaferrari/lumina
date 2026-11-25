@@ -5,6 +5,7 @@ import android.util.Base64
 import android.util.Log
 import com.lumina.android.LuminaApplication
 import com.lumina.connectivity.pairing.PairingImportCoordinator
+import com.lumina.domain.coroutines.suspendRunCatching
 import com.lumina.domain.repository.ConfigRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -26,7 +27,7 @@ class StoreCaptureApplication : LuminaApplication() {
         val marker = File(filesDir, "storecapture-seeded")
         if (!marker.exists()) {
             CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-                runCatching { seed() }
+                suspendRunCatching { seed() }
                     .onSuccess { marker.writeText("ok") }
                     .onFailure { Log.e("StoreCapture", "Seeding failed", it) }
             }
@@ -44,7 +45,9 @@ class StoreCaptureApplication : LuminaApplication() {
             val fingerprint = MessageDigest.getInstance("SHA-256").digest("lumina-store-capture:$name".toByteArray())
             val f = Base64.encodeToString(fingerprint, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
             val credential = "capture-${name.lowercase().replace(' ', '-')}"
-            pairing.importPairing("lumina://pair?n=${Uri.encode(name)}&a=$address&f=$f&c=$credential&d=pixel-studio&p=$scopes").getOrThrow().id
+            pairing.importPairing(
+                "lumina://pair?n=${Uri.encode(name)}&a=$address&f=$f&c=$credential&d=pixel-studio&p=$scopes",
+            ).getOrThrow().id
         }
         val now = System.currentTimeMillis()
         koin.get<ConfigRepository>().updateConfig { config ->

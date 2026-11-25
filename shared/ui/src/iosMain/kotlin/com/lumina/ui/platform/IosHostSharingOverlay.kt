@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import com.lumina.domain.coroutines.suspendRunCatching
 import com.lumina.domain.repository.ConfigRepository
 import com.lumina.ui.config.collectConfigAsState
 import com.lumina.ui.res.Res
@@ -41,7 +42,7 @@ fun IosHostSharingOverlay() {
             scope.launch { homeViewModel.ensureHostReady() }
         },
         onStartSharing = {
-            runCatching {
+            suspendRunCatching {
                 homeViewModel.ensureHostReady().getOrThrow()
                 IosHostLauncher.startFromSettings(appConfig.streaming)
                 if (!IosHostLauncher.isRunning.value) {

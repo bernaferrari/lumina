@@ -13,9 +13,9 @@ import com.lumina.ui.viewmodel.SessionSideEffect
 import com.lumina.ui.viewmodel.SessionUiState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.test.runTest
-import org.orbitmvi.orbit.Container
-import org.orbitmvi.orbit.ContainerHost
-import org.orbitmvi.orbit.container
+import org.orbitmvi.orbit.OrbitContainer
+import org.orbitmvi.orbit.OrbitContainerHost
+import org.orbitmvi.orbit.orbitContainer
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -23,8 +23,10 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class BrowserScreenFeaturePolicyTest {
-    private class Host(scope: CoroutineScope, initial: SessionUiState) : ContainerHost<SessionUiState, SessionSideEffect> {
-        override val container: Container<SessionUiState, SessionSideEffect> = scope.container(initial)
+    private class Host(scope: CoroutineScope, initial: SessionUiState) :
+        OrbitContainerHost<SessionUiState, SessionUiState, SessionSideEffect> {
+        override val container: OrbitContainer<SessionUiState, SessionUiState, SessionSideEffect> =
+            scope.orbitContainer(initial)
     }
 
     @Test
@@ -51,7 +53,6 @@ class BrowserScreenFeaturePolicyTest {
         )
         var sent = 0
         val engine = SessionFeatureTestEngine().apply {
-            whiteboard = { sent++ }
             switchSides = { sent++ }
             reverseScroll = { sent++ }
         }
@@ -70,7 +71,6 @@ class BrowserScreenFeaturePolicyTest {
             controller.toggleRecording().join()
             controller.switchSides().join()
             controller.toggleReverseScroll().join()
-            controller.sendWhiteboard("fixture strokes").join()
             val state = host.container.stateFlow.value
             assertTrue(state.input.watchOnlyMode)
             assertEquals(permissions, state.input.permissions)
@@ -99,7 +99,6 @@ class BrowserScreenFeaturePolicyTest {
         val engine = SessionFeatureTestEngine().apply {
             chat = {
                 sent.add(it)
-                Unit
             }
         }
         val controller = SessionChatController(host) { engine }

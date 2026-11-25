@@ -21,161 +21,161 @@ import org.koin.core.annotation.Singleton
  * Platform actuals load the native .so/.dylib/.dll.
  */
 @Singleton
-expect class RustEngineBridge(expectedRuntimeIdentityProvider: RuntimeIdentityProvider = GeneratedRuntimeIdentity.provider) {
+expect class RustEngineBridge(expectedRuntimeIdentityProvider: RuntimeIdentityProvider = GeneratedRuntimeIdentity.provider) :
+    NativeViewerTransport,
+    NativeWebRtcBridge,
+    NativeHostBridge,
+    NativeFileBridge,
+    NativeTunnelBridge,
+    NativeSecretCipher {
     /** Fresh protocol bridge with the same runtime identity gate. Desktop owns its native viewer handle. */
     fun newViewerBridge(): RustEngineBridge
 
     /** Serialized native identity; validate it before any ABI-dependent call. */
-    fun runtimeIdentity(): String
+    override fun runtimeIdentity(): String
 
-    fun initialize(sessionId: String, relayEndpoint: String?, capabilitiesJson: String)
+    override fun initialize(sessionId: String, relayEndpoint: String?, capabilitiesJson: String)
 
-    fun connect()
+    override fun connect()
 
-    fun connectedEndpoint(): String?
+    override fun connectedEndpoint(): String?
 
-    fun disconnect()
+    override fun disconnect()
 
-    fun startCursorPump(callback: (RustRemoteCursor) -> Unit)
+    override fun startCursorPump(callback: (RustRemoteCursor) -> Unit)
 
-    fun startFramePump(callback: (RustVideoFrame) -> Unit)
+    override fun startFramePump(callback: (RustVideoFrame) -> Unit)
 
-    fun startMetricsPump(callback: (RustStreamMetrics) -> Unit)
+    override fun startMetricsPump(callback: (RustStreamMetrics) -> Unit)
 
-    fun startControlPump(
+    override fun startControlPump(
         clipboardTextCallback: (String) -> Unit,
         clipboardImageCallback: (String, ByteArray) -> Unit,
         fileProgressCallback: (List<FileTransferProgress>) -> Unit,
         collabCursorCallback: (String, String, Float, Float, Boolean) -> Unit,
         collabParticipantCallback: (String, String, Boolean) -> Unit,
         audioCallback: (Long, Int, Int, ByteArray) -> Unit,
-        chatCallback: (String, Boolean, Long) -> Unit = { _, _, _ -> },
+        chatCallback: (String, Boolean, Long) -> Unit,
     )
 
-    fun sendCollabCursor(participantId: String, name: String, x: Float, y: Float, active: Boolean)
+    override fun sendCollabCursor(participantId: String, name: String, x: Float, y: Float, active: Boolean)
 
-    fun sendWhiteboard(pathsJson: String)
+    override fun setSessionCredential(credential: String?)
 
-    fun setSessionCredential(credential: String?)
+    override fun startHost(bindAddr: String, certPath: String, fps: Int)
 
-    fun startHost(bindAddr: String, certPath: String, fps: Int)
+    override fun stopHost()
 
-    fun stopHost()
+    override fun configureHostVideo(codec: String, maxWidth: Int, maxHeight: Int, bitrateKbps: Int, maxFps: Int)
 
-    fun configureHostVideo(codec: String, maxWidth: Int, maxHeight: Int, bitrateKbps: Int, maxFps: Int)
+    override fun createHostInvitation(lifetimeSeconds: Int, permissions: List<String>): String
 
-    fun createHostInvitation(lifetimeSeconds: Int, permissions: List<String>): String
+    override fun hostRelayAuthorization(sessionToken: String): String
 
-    fun hostRelayAuthorization(sessionToken: String): String
+    override fun revokeHostInvitation()
 
-    fun revokeHostInvitation()
+    override fun hostTakeKeyframeRequest(): Boolean
 
-    fun hostTakeKeyframeRequest(): Boolean
+    override fun hostIsViewerConnected(): Boolean
 
-    fun hostIsViewerConnected(): Boolean
+    override fun hostStreamConfig(): com.lumina.engine.host.HostStreamRuntimeConfig
 
-    fun hostStreamConfig(): com.lumina.engine.host.HostStreamRuntimeConfig
+    override fun hostSendEncodedPacket(width: Int, height: Int, timestampUs: Long, keyframe: Boolean, payload: ByteArray)
 
-    fun hostSendEncodedPacket(width: Int, height: Int, timestampUs: Long, keyframe: Boolean, payload: ByteArray)
+    override fun hostSendAudio(samples: ByteArray)
 
-    fun hostSendAudio(samples: ByteArray)
-
-    fun sendInput(serialized: String)
+    override fun sendInput(serialized: String)
 
     /** Direct-QUIC desktop companion request. Returns the wire response JSON. */
-    fun desktopCompanionRequest(actionJson: String): String
+    override fun desktopCompanionRequest(actionJson: String): String
 
-    fun sendPowerAction(action: String)
+    override fun sendPowerAction(action: String)
 
-    fun sendStreamConfig(maxWidth: Int, maxHeight: Int, bitrateKbps: Int, maxFps: Int, colorSpace: String)
+    override fun sendStreamConfig(maxWidth: Int, maxHeight: Int, bitrateKbps: Int, maxFps: Int, colorSpace: String)
 
-    fun sendClipboard(text: String)
+    override fun sendClipboard(text: String)
 
-    fun sendClipboardPayload(text: String?, mimeType: String?, imageData: ByteArray?)
+    override fun sendClipboardPayload(text: String?, mimeType: String?, imageData: ByteArray?)
 
-    fun setIncomingDirectory(path: String)
+    override fun setIncomingDirectory(path: String)
 
-    fun startFileTransfer(path: String, direction: String): String
+    override fun startFileTransfer(path: String, direction: String): String
 
-    fun startFileTransferTo(path: String, direction: String, remotePath: String?): String
+    override fun startFileTransferTo(path: String, direction: String, remotePath: String?): String
 
-    fun fetchRemoteDirectory(path: String): RemoteDirectoryListing
+    override fun fetchRemoteDirectory(path: String): RemoteDirectoryListing
 
-    fun requestRemoteFileDownload(path: String): String
+    override fun requestRemoteFileDownload(path: String): String
 
-    fun requestRemoteFolderDownload(path: String, cacheDirectory: String): String
+    override fun requestRemoteFolderDownload(path: String, cacheDirectory: String): String
 
-    fun uploadFolder(path: String, destination: String): String
+    override fun uploadFolder(path: String, destination: String): String
 
-    fun fileTransfers(): List<FileTransferProgress>
+    override fun fileTransfers(): List<FileTransferProgress>
 
-    fun cancelFileTransfer(transferId: String)
+    override fun cancelFileTransfer(transferId: String)
 
-    fun getDisplays(): List<RemoteDisplay>
+    override fun getDisplays(): List<RemoteDisplay>
 
-    fun fetchDisplays(): List<RemoteDisplay>
+    override fun fetchDisplays(): List<RemoteDisplay>
 
-    fun selectDisplay(index: Int)
+    override fun selectDisplay(index: Int)
 
-    fun selectDisplayConfirmed(index: Int, name: String): Long
+    override fun selectDisplayConfirmed(index: Int, name: String): Long
 
-    fun startAudio()
+    override fun startAudio()
 
-    fun stopAudio()
+    override fun stopAudio()
 
-    fun sendAudio(samples: ByteArray)
+    override fun sendAudio(samples: ByteArray)
 
-    fun serializeCapabilities(capability: Capability, hostAddress: String?, certPath: String?): String
+    override fun serializeCapabilities(capability: Capability, hostAddress: String?, certPath: String?): String
 
-    fun serializeInput(event: InputEvent): String
+    override fun serializeInput(event: InputEvent): String
 
-    fun certFingerprint(certPath: String): String
+    override fun certFingerprint(certPath: String): String
 
-    fun webrtcConnect(signalingUrl: String, sessionId: String, sessionToken: String?, certPath: String, stunUrl: String?)
+    override fun webrtcConnect(signalingUrl: String, sessionId: String, sessionToken: String?, certPath: String, stunUrl: String?)
 
-    fun webrtcConnectHost(signalingUrl: String, sessionId: String, sessionToken: String?, stunUrl: String?)
+    override fun webrtcConnectHost(signalingUrl: String, sessionId: String, sessionToken: String?, stunUrl: String?)
 
-    fun webrtcDisconnect()
+    override fun webrtcDisconnect()
 
-    fun webrtcIsConnected(): Boolean
+    override fun webrtcIsConnected(): Boolean
 
-    fun webrtcSendInput(serialized: String)
+    override fun webrtcSendInput(serialized: String)
 
-    fun startWebrtcFramePump(frameCallback: (RustVideoFrame) -> Unit, metricsCallback: (RustStreamMetrics) -> Unit)
+    override fun startWebrtcFramePump(frameCallback: (RustVideoFrame) -> Unit, metricsCallback: (RustStreamMetrics) -> Unit)
 
-    fun startWebrtcControlPump(
+    override fun startWebrtcControlPump(
         clipboardTextCallback: (String) -> Unit,
         clipboardImageCallback: (String, ByteArray) -> Unit,
         fileProgressCallback: (List<FileTransferProgress>) -> Unit,
         collabCursorCallback: (String, String, Float, Float, Boolean) -> Unit,
         collabParticipantCallback: (String, String, Boolean) -> Unit,
         audioCallback: (Long, Int, Int, ByteArray) -> Unit,
-        chatCallback: (String, Boolean, Long) -> Unit = { _, _, _ -> },
+        chatCallback: (String, Boolean, Long) -> Unit,
     )
 
-    fun sendChat(text: String)
+    override fun sendChat(text: String)
 
-    fun captureScreenshot(): RustVideoFrame
+    override fun captureScreenshot(): RustVideoFrame
 
-    fun requestSwitchSides()
+    override fun requestSwitchSides()
 
-    fun sendSessionTransfer(transferId: String, fromDevice: String, toDevice: String, message: String?)
+    override fun sendSessionTransfer(transferId: String, fromDevice: String, toDevice: String, message: String?)
 
-    fun startVpnTunnel(configJson: String)
+    override fun setReverseScroll(enabled: Boolean)
 
-    fun stopVpnTunnel()
+    override fun tcpTunnelOpen(localPort: Int): String
 
-    fun setReverseScroll(enabled: Boolean)
+    override fun tcpTunnelClose(tunnelId: String)
 
-    fun tcpTunnelOpen(localPort: Int): String
+    override fun tcpTunnelList(): List<String>
 
-    fun tcpTunnelClose(tunnelId: String)
+    override fun secretSeal(key: ByteArray, plaintext: ByteArray): ByteArray
 
-    fun tcpTunnelList(): List<String>
-
-    fun secretSeal(key: ByteArray, plaintext: ByteArray): ByteArray
-
-    fun secretOpen(key: ByteArray, ciphertext: ByteArray): ByteArray
+    override fun secretOpen(key: ByteArray, ciphertext: ByteArray): ByteArray
 }
 
 /** Sends Unicode text to the remote host via the FFI text-input path. */
@@ -238,7 +238,6 @@ class RustBridgeSerializer {
                 put("clipboard_files", JsonPrimitive(capability.clipboardFiles))
                 put("collaboration", JsonPrimitive(capability.collaboration))
                 put("recording", JsonPrimitive(capability.recording))
-                put("printing", JsonPrimitive(capability.printing))
                 put("max_fps", JsonPrimitive(capability.maxFps))
                 put("max_width", JsonPrimitive(capability.maxResolution.width))
                 put("max_height", JsonPrimitive(capability.maxResolution.height))

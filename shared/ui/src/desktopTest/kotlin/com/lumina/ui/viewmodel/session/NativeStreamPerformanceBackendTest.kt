@@ -67,9 +67,10 @@ class NativeStreamPerformanceBackendTest {
         originalEngine.performance = originalEngine.performance.copy(error = "GPU initialization failed")
         assertFailsWith<IllegalStateException> { backend.configure(config.copy(mode = "gpu")) }
         assertEquals("cpu", originalEngine.performance.mode)
-        engine = Engine()
+        val replacement = Engine()
+        engine = replacement
         assertFailsWith<IllegalStateException> { backend.configure(config) }
-        assertEquals(0, (engine as Engine).actions.size)
+        assertEquals(0, replacement.actions.size)
     }
 
     @Test fun missingControlRefusesWithoutAnyMutation() = runTest {

@@ -1,5 +1,4 @@
-//! Security handlers: 2FA setup/disable, one-time support codes, and the
-//! magic-link sign-in stub.
+//! Security handlers: 2FA setup/disable and one-time support codes.
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -9,10 +8,9 @@ use serde_json::json;
 
 use crate::auth::{generate_support_code, generate_totp_secret, totp_provisioning_url};
 use crate::state::{
-    AppState, GLOBAL_SUPPORT_FAILURE_BUDGET, MAX_LIVE_SUPPORT_CODES_PER_DEVICE,
-    MagicLinkRequestBody, RATE_MAX_CONNECT, RATE_MAX_DEFAULT, RATE_WINDOW, SUPPORT_CODE_TTL_SEC,
-    SessionCredentials, SessionLogEntry, SupportCodeConnectRequest, SupportCodeCreateRequest,
-    TwoFaActionRequest, TwoFaSetupResponse,
+    AppState, GLOBAL_SUPPORT_FAILURE_BUDGET, MAX_LIVE_SUPPORT_CODES_PER_DEVICE, RATE_MAX_CONNECT,
+    RATE_MAX_DEFAULT, RATE_WINDOW, SUPPORT_CODE_TTL_SEC, SessionCredentials, SessionLogEntry,
+    SupportCodeConnectRequest, SupportCodeCreateRequest, TwoFaActionRequest, TwoFaSetupResponse,
 };
 
 /// Limiter scope of the relay-wide failed-redemption budget.
@@ -321,32 +319,6 @@ pub(in crate::routes) async fn disable_2fa(
     (
         StatusCode::OK,
         Json(json!({ "ok": true, "enabled": false, "wasEnabled": was_enabled })),
-    )
-        .into_response()
-}
-
-/// `POST /v1/auth/magic-link/request` — account sign-in stub (no outbound email
-/// yet, CRD P1). Validates the email shape and returns a clear "not enabled"
-/// status so clients can fall back to device id + password or a support code.
-pub(in crate::routes) async fn magic_link_request(
-    Json(body): Json<MagicLinkRequestBody>,
-) -> impl IntoResponse {
-    let email = body.email.trim();
-    if email.is_empty() || !email.contains('@') {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "error": "valid email required" })),
-        )
-            .into_response();
-    }
-    (
-        StatusCode::ACCEPTED,
-        Json(json!({
-            "ok": false,
-            "status": "not_implemented",
-            "message": "Magic-link sign-in is not enabled on this relay yet. Use your 9-digit device ID and password, or a one-time support code.",
-            "email": email,
-        })),
     )
         .into_response()
 }

@@ -2,7 +2,9 @@ package com.lumina.domain.repository
 
 import app.cash.sqldelight.coroutines.asFlow
 import app.cash.sqldelight.coroutines.mapToList
+import com.lumina.domain.coroutines.suspendRunCatching
 import com.lumina.domain.db.LuminaDatabase
+import com.lumina.domain.logging.LuminaLog
 import com.lumina.domain.model.Capability
 import com.lumina.domain.model.HostPresence
 import com.lumina.domain.model.Platform
@@ -31,7 +33,7 @@ class SqlDelightHostRepository(private val database: LuminaDatabase) : HostRepos
             .mapToList(luminaDbDispatcher),
         discovered,
     ) { rows, live ->
-        val saved = rows.mapNotNull { row -> runCatching { rowToHost(row) }.getOrNull() }
+        val saved = rows.mapNotNull { row -> suspendRunCatching { rowToHost(row) }.getOrNull() }
         mergeHosts(saved, live)
     }
 
@@ -90,9 +92,9 @@ class SqlDelightHostRepository(private val database: LuminaDatabase) : HostRepos
     private fun rowToHost(row: com.lumina.domain.db.Remote_host): RemoteHost {
         val platform =
             runCatching { Platform.valueOf(row.platform) }.getOrElse {
-                println(
-                    "WARN [SqlDelightHostRepository] Unknown platform '${row.platform}' for host " +
-                        "'${row.id}'; defaulting to MACOS.",
+                LuminaLog.warn(
+                    "SqlDelightHostRepository",
+                    "Unknown platform '${row.platform}' for host '${row.id}'; defaulting to MACOS.",
                 )
                 Platform.MACOS
             }
@@ -102,9 +104,10 @@ class SqlDelightHostRepository(private val database: LuminaDatabase) : HostRepos
         val capabilities =
             runCatching { json.decodeFromString<Capability>(row.capabilities_json) }
                 .getOrElse { error ->
-                    println(
-                        "ERROR [SqlDelightHostRepository] Unreadable capabilities_json for host " +
-                            "'${row.id}'; treating as a connection error. ${error::class.simpleName}: ${error.message}",
+                    LuminaLog.error(
+                        "SqlDelightHostRepository",
+                        "Unreadable capabilities_json for host '${row.id}'; treating as a connection error.",
+                        error,
                     )
                     throw HostCapabilitiesUnreadableException(row.id, error)
                 }

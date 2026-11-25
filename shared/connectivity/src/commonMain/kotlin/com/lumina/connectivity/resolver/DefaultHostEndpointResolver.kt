@@ -595,8 +595,12 @@ private fun requireRelayOrigin(requestedUrl: String, signalingUrl: String) {
         "wss" -> "https"
         else -> signaling.protocol.name
     }
-    require(requested.protocol.name == transport && requested.host.equals(signaling.host, true) &&
-        requested.port == signaling.port && signaling.user.isNullOrEmpty() && signaling.password.isNullOrEmpty()
+    require(
+        requested.protocol.name == transport &&
+            requested.host.equals(signaling.host, true) &&
+            requested.port == signaling.port &&
+            signaling.user.isNullOrEmpty() &&
+            signaling.password.isNullOrEmpty(),
     ) { "The connection returned a different relay" }
 }
 

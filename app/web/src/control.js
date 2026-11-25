@@ -23,6 +23,10 @@ let opusDecoder = null;
 const MAX_PENDING_AUDIO_FRAMES = 64;
 const AUDIO_DECODE_TIMEOUT_MS = 1000;
 
+/**
+ * @param {typeof opusDecoder} state
+ * @param {unknown} error
+ */
 function closeOpusDecoder(state, error) {
   if (!state) return;
   if (opusDecoder === state) opusDecoder = null;
@@ -96,7 +100,9 @@ function decodeOpus(bytes, sampleRate, channels, timestampUs) {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => closeOpusDecoder(state, new Error("Audio decoder timed out")), AUDIO_DECODE_TIMEOUT_MS);
     const waiter = {
+      /** @param {Float32Array[]} value */
       resolve(value) { clearTimeout(timer); resolve(value); },
+      /** @param {unknown} error */
       reject(error) { clearTimeout(timer); reject(error); },
     };
     state.pending.push(waiter);

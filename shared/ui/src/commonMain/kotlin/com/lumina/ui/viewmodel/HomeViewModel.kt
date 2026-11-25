@@ -1,13 +1,9 @@
 package com.lumina.ui.viewmodel
 
 import com.lumina.connectivity.ConnectionMode
-import com.lumina.connectivity.ConnectivityManager
-import com.lumina.connectivity.pairing.PairingImportCoordinator
-import com.lumina.connectivity.rdp.RdpMachineStore
-import com.lumina.connectivity.relay.RelayBootstrapClient
 import com.lumina.connectivity.relay.RelayConnectivityException
-import com.lumina.connectivity.relay.RelayDeviceRegistry
 import com.lumina.connectivity.relay.syncRelayBootstrap
+import com.lumina.domain.coroutines.suspendRunCatching
 import com.lumina.domain.model.ConnectionStatus
 import com.lumina.domain.model.HostOnlineStatus
 import com.lumina.domain.model.LuminaConfig
@@ -17,13 +13,6 @@ import com.lumina.domain.model.SavedHost
 import com.lumina.domain.model.StreamQualityPreset
 import com.lumina.domain.model.TransportPreference
 import com.lumina.domain.model.VncMachine
-import com.lumina.domain.repository.ConfigRepository
-import com.lumina.domain.repository.HostRepository
-import com.lumina.domain.repository.SavedHostRepository
-import com.lumina.domain.repository.SessionRepository
-import com.lumina.domain.security.CredentialVault
-import com.lumina.domain.usecase.GenerateInvitationUseCase
-import com.lumina.eventlog.InteractionLogger
 import com.lumina.ui.relay.RelayDevicePresence
 import com.lumina.ui.relay.relayStatusRoutes
 import com.lumina.ui.res.Res
@@ -62,9 +51,11 @@ import com.lumina.ui.text.resolve
 import com.lumina.ui.text.uiText
 import com.lumina.ui.text.verbatim
 import com.lumina.ui.viewmodel.home.HomeConnectCoordinator
+import com.lumina.ui.viewmodel.home.HomeDiscoveryDeps
 import com.lumina.ui.viewmodel.home.HomeMachinesCoordinator
+import com.lumina.ui.viewmodel.home.HomeRelayDeps
 import com.lumina.ui.viewmodel.home.HomeSettingsActions
-import com.lumina.ui.viewmodel.home.HomeSettingsCoordinator
+import com.lumina.ui.viewmodel.home.HomeSettingsDeps
 import com.lumina.ui.viewmodel.home.HomeSharingActions
 import com.lumina.ui.viewmodel.home.withDiscoveredHosts
 import kotlinx.coroutines.CancellationException
@@ -86,21 +77,10 @@ import org.orbitmvi.orbit.syntax.Syntax
 
 @Factory
 class HomeViewModel(
-    private val connectivity: ConnectivityManager,
-    private val configRepository: ConfigRepository,
-    private val homeSettings: HomeSettingsCoordinator,
+    private val discovery: HomeDiscoveryDeps,
+    private val relay: HomeRelayDeps,
+    private val settings: HomeSettingsDeps,
     private val homeConnect: HomeConnectCoordinator,
-    private val hostRepository: HostRepository,
-    private val savedHostRepository: SavedHostRepository,
-    private val relayDeviceRegistry: RelayDeviceRegistry,
-    private val generateInvitation: GenerateInvitationUseCase,
-    private val relayBootstrapClient: RelayBootstrapClient,
-    private val relayPresence: RelayDevicePresence,
-    private val interactionLogger: InteractionLogger,
-    private val sessionRepository: SessionRepository,
-    rdpMachineStore: RdpMachineStore,
-    private val credentialVault: CredentialVault,
-    private val pairingImport: PairingImportCoordinator,
     @Named("main") parentScope: CoroutineScope,
 ) : OrbitContainerHost<HomeState, HomeState, HomeSideEffect> {
     private val lifecycleJob = SupervisorJob(parentScope.coroutineContext[Job])
@@ -117,8 +97,8 @@ class HomeViewModel(
         HomeMachinesCoordinator(
             host = this,
             homeConnect = homeConnect,
-            sessionRepository = sessionRepository,
-            rdpMachineStore = rdpMachineStore,
+            sessionRepository = discovery.sessionRepository,
+            rdpMachineStore = discovery.rdpMachineStore,
             rediscoverHosts = { discoverHosts(showErrors = false) },
         )
 
@@ -126,9 +106,7 @@ class HomeViewModel(
     private val settingsActions =
         HomeSettingsActions(
             host = this,
-            homeSettings = homeSettings,
-            configRepository = configRepository,
-            interactionLogger = interactionLogger,
+            deps = settings,
             discoverHosts = { showErrors -> discoverHosts(showErrors = showErrors) },
             enableTailscale = { enableTailscale() },
         )
@@ -137,12 +115,9 @@ class HomeViewModel(
     private val sharingActions =
         HomeSharingActions(
             host = this,
-            configRepository = configRepository,
+            configRepository = settings.configRepository,
             homeConnect = homeConnect,
-            relayDeviceRegistry = relayDeviceRegistry,
-            relayPresence = relayPresence,
-            generateInvitation = generateInvitation,
-            pairingImport = pairingImport,
+            relay = relay,
             connectToRelayWithSupportCode = { code -> connectToRelayWithSupportCode(code, inlineFeedback = false) },
             connectToRelayDevice = { deviceId, password -> connectToRelayDevice(deviceId, password) },
             connectToHost = { hostId -> connectToHost(hostId) },
@@ -159,7 +134,7 @@ class HomeViewModel(
     init {
         scope.launch {
             try {
-                val overrides = sessionRepository.getProfiles().distinctBy { it.hostId }.mapNotNull { profile ->
+                val overrides = discovery.sessionRepository.getProfiles().distinctBy { it.hostId }.mapNotNull { profile ->
                     profile.preferredTransportOverride?.let { profile.hostId to it }
                 }.toMap()
                 intent { reduce { state.copy(transportOverrides = overrides + state.transportOverrides) } }
@@ -171,19 +146,19 @@ class HomeViewModel(
         }
         scope.launch { machines.loadAllMachines() }
         scope.launch {
-            hostRepository.observeHosts().collectLatest { hosts ->
+            discovery.hostRepository.observeHosts().collectLatest { hosts ->
                 intent {
                     reduce { state.withDiscoveredHosts(hosts) }
                 }
             }
         }
         scope.launch {
-            savedHostRepository.observeSavedHosts().collectLatest { book ->
+            discovery.savedHostRepository.observeSavedHosts().collectLatest { book ->
                 intent { reduce { state.copy(addressBook = book) } }
             }
         }
         scope.launch {
-            configRepository.observeConfig().collect { config ->
+            settings.configRepository.observeConfig().collect { config ->
                 intent {
                     reduce {
                         state.copy(
@@ -199,8 +174,8 @@ class HomeViewModel(
             }
         }
         scope.launch {
-            configRepository.observeConfig().collect {
-                relayPresence.ensureRegistered()
+            settings.configRepository.observeConfig().collect {
+                relay.relayPresence.ensureRegistered()
                     .onFailure { error ->
                         intent {
                             reduce {
@@ -215,14 +190,17 @@ class HomeViewModel(
         }
         scope.launch {
             val inventory = container.stateFlow.map { current ->
-                (current.savedHosts.asSequence().map { it.id } + current.hosts.asSequence().map { it.id } +
-                    current.addressBook.asSequence().map { it.hostId }).toSet()
+                (
+                    current.savedHosts.asSequence().map { it.id } +
+                        current.hosts.asSequence().map { it.id } +
+                        current.addressBook.asSequence().map { it.hostId }
+                    ).toSet()
             }.distinctUntilChanged()
-            combine(configRepository.observeConfig(), inventory) { config, ids -> config to relayStatusRoutes(config, ids) }
-                .collect { (config, routes) -> relayPresence.updateHostStatusPolling(config, routes) }
+            combine(settings.configRepository.observeConfig(), inventory) { config, ids -> config to relayStatusRoutes(config, ids) }
+                .collect { (config, routes) -> relay.relayPresence.updateHostStatusPolling(config, routes) }
         }
         scope.launch {
-            connectivity.observeConnectionState().collect { connection ->
+            discovery.connectivity.observeConnectionState().collect { connection ->
                 intent {
                     reduce {
                         state.copy(
@@ -234,7 +212,7 @@ class HomeViewModel(
             }
         }
         scope.launch {
-            val config = configRepository.getConfig()
+            val config = settings.configRepository.getConfig()
             intent {
                 reduce {
                     val settings = config.toHomeSettingsState()
@@ -279,15 +257,15 @@ class HomeViewModel(
         force: Boolean = false,
     ) {
         if (!force && state.isDiscovering) return
-        interactionLogger.action("screen.home", "hosts.discover")
+        settings.interactionLogger.action("screen.home", "hosts.discover")
         reduce {
             state.copy(isDiscovering = true, discoveryError = null, statusMessage = uiText(Res.string.msg_looking_for_your_computers))
         }
         try {
             state.relayUrl?.takeUnless { localOnly }?.let { url ->
-                runCatching { syncRelayBootstrap(url, relayBootstrapClient, configRepository) }
+                suspendRunCatching { syncRelayBootstrap(url, relay.relayBootstrapClient, settings.configRepository) }
             }
-            val hosts = connectivity.discoverHosts(forceLocalDiscovery = showErrors || localOnly, localOnly = localOnly)
+            val hosts = discovery.connectivity.discoverHosts(forceLocalDiscovery = showErrors || localOnly, localOnly = localOnly)
             val message =
                 when {
                     hosts.isEmpty() -> uiText(Res.string.msg_nothing_found_yet_open_lumina_on)
@@ -320,10 +298,10 @@ class HomeViewModel(
     }
 
     fun enableTailscale() = intent {
-        connectivity
+        discovery.connectivity
             .enableTailscale()
             .onSuccess {
-                val config = homeSettings.update { it.copy(connectivity = it.connectivity.copy(tailscaleEnabled = true)) }
+                val config = settings.homeSettings.update { it.copy(connectivity = it.connectivity.copy(tailscaleEnabled = true)) }
                 refreshDiscovery(showErrors = false, force = true)
                 reduce {
                     state.copy(
@@ -334,7 +312,7 @@ class HomeViewModel(
                 }
                 postSideEffect(HomeSideEffect.ShowMessage(uiText(Res.string.msg_tailscale_is_ready)))
             }.onFailure { error ->
-                val config = homeSettings.update { it.copy(connectivity = it.connectivity.copy(tailscaleEnabled = false)) }
+                val config = settings.homeSettings.update { it.copy(connectivity = it.connectivity.copy(tailscaleEnabled = false)) }
                 reduce {
                     state.copy(
                         tailscaleActive = false,
@@ -350,7 +328,7 @@ class HomeViewModel(
     }
 
     fun onReturnedFromSession() = intent {
-        interactionLogger.lifecycle("returned_from_session")
+        settings.interactionLogger.lifecycle("returned_from_session")
         reduce {
             state.copy(
                 connectionStatus = ConnectionStatus.DISCONNECTED,
@@ -365,7 +343,7 @@ class HomeViewModel(
     fun configureRelayUrl(url: String) = intent {
         val normalized = homeConnect.normalizeRelayUrl(url) ?: return@intent
         homeConnect.applyRelayUrl(normalized)
-        val current = configRepository.getConfig()
+        val current = settings.configRepository.getConfig()
         reduce {
             state.copy(
                 relayUrl = current.connectivity.relayUrl,
@@ -377,9 +355,9 @@ class HomeViewModel(
 
     fun clearRelayUrl() = intent {
         homeConnect.clearRelay()
-        val current = configRepository.getConfig()
+        val current = settings.configRepository.getConfig()
         if (current.connectivity.relayUrl != null) return@intent
-        relayPresence.clearPresence()
+        relay.relayPresence.clearPresence()
         reduce {
             state.copy(
                 relayUrl = null,
@@ -394,9 +372,9 @@ class HomeViewModel(
     suspend fun configureRelayForHost(url: String): Result<Unit> {
         val normalized = homeConnect.normalizeRelayUrl(url)
             ?: return Result.failure(IllegalArgumentException(uiText(Res.string.aui_relay_url_required).resolve()))
-        return runCatching {
+        return suspendRunCatching {
             homeConnect.applyRelayUrl(normalized)
-            val current = configRepository.getConfig()
+            val current = settings.configRepository.getConfig()
             intent {
                 reduce {
                     state.copy(
@@ -405,9 +383,9 @@ class HomeViewModel(
                     )
                 }
             }
-            relayPresence.ensureRegistered().getOrThrow()
+            relay.relayPresence.ensureRegistered().getOrThrow()
             // The onboarding sheet shows the failure's message, so it carries resolved copy.
-            val registered = configRepository.getConfig().connectivity
+            val registered = settings.configRepository.getConfig().connectivity
             if (registered.relayUrl != normalized || registered.relayDeviceId.isNullOrBlank()) {
                 throw IllegalStateException(uiText(Res.string.msg_the_connection_server_didn_t_accept).resolve())
             }
@@ -425,7 +403,7 @@ class HomeViewModel(
                 if (!inlineFeedback) postSideEffect(HomeSideEffect.ShowMessage(message))
                 return@intent
             }
-            val relayUrl = state.relayUrl ?: configRepository.getConfig().connectivity.relayUrl
+            val relayUrl = state.relayUrl ?: settings.configRepository.getConfig().connectivity.relayUrl
             if (relayUrl.isNullOrBlank()) {
                 val message = uiText(Res.string.msg_add_a_connection_server_in_settings)
                 reduce { state.copy(supportCodeError = message) }
@@ -467,7 +445,7 @@ class HomeViewModel(
 
     fun setSavedHostTransport(hostId: String, preference: TransportPreference) = intent {
         val host =
-            hostRepository.getHost(hostId)
+            discovery.hostRepository.getHost(hostId)
                 ?: state.savedHosts.find { it.id == hostId }
                 ?: state.hosts.find { it.id == hostId }
         val displayName = host?.displayName ?: hostId
@@ -489,9 +467,9 @@ class HomeViewModel(
         val trimmedId = hostId.trim()
         val trimmedName = displayName.trim().ifEmpty { trimmedId }
         if (trimmedId.isEmpty()) return@intent
-        interactionLogger.action("screen.address_book", "address_book.add", mapOf("host_id" to trimmedId))
+        settings.interactionLogger.action("screen.address_book", "address_book.add", mapOf("host_id" to trimmedId))
         val existing = state.addressBook.find { it.hostId == trimmedId }
-        savedHostRepository.upsert(
+        discovery.savedHostRepository.upsert(
             SavedHost(
                 id = existing?.id ?: trimmedId,
                 hostId = trimmedId,
@@ -511,8 +489,9 @@ class HomeViewModel(
      * the address book without connecting to it. Its notes, color and icon survive a re-add.
      */
     fun saveComputer(hostId: String) = intent {
-        val host = (state.nearbyHosts + state.hosts + state.savedHosts).find { it.id == hostId } ?: hostRepository.getHost(hostId)
-        host?.let { hostRepository.upsertHost(it) }
+        val host = (state.nearbyHosts + state.hosts + state.savedHosts).find { it.id == hostId }
+            ?: discovery.hostRepository.getHost(hostId)
+        host?.let { discovery.hostRepository.upsertHost(it) }
         upsertAddressBookEntry(hostId, host?.displayName?.takeIf { it.isNotBlank() } ?: hostId, host?.platform)
     }
 
@@ -545,10 +524,10 @@ class HomeViewModel(
         displayName: String,
         platform: Platform?,
     ) {
-        interactionLogger.action("screen.address_book", "address_book.add", mapOf("host_id" to hostId))
+        settings.interactionLogger.action("screen.address_book", "address_book.add", mapOf("host_id" to hostId))
         val existing = state.addressBook.find { it.hostId == hostId }
         val name = existing?.displayName?.takeIf { it.isNotBlank() && it != hostId } ?: displayName
-        savedHostRepository.upsert(
+        discovery.savedHostRepository.upsert(
             SavedHost(
                 id = existing?.id ?: hostId,
                 hostId = hostId,
@@ -565,14 +544,14 @@ class HomeViewModel(
 
     /** Edit an existing address-book entry (notes / color / display name / platform). */
     fun updateSavedHost(host: SavedHost) = intent {
-        interactionLogger.action("screen.address_book", "address_book.update", mapOf("host_id" to host.hostId))
-        savedHostRepository.upsert(host)
+        settings.interactionLogger.action("screen.address_book", "address_book.update", mapOf("host_id" to host.hostId))
+        discovery.savedHostRepository.upsert(host)
         postSideEffect(HomeSideEffect.ShowMessage(uiText(Res.string.msg_updated, computerDisplayName(host.displayName))))
     }
 
     fun removeFromAddressBook(id: String) = intent {
-        interactionLogger.action("screen.address_book", "address_book.delete", mapOf("id" to id))
-        savedHostRepository.delete(id)
+        settings.interactionLogger.action("screen.address_book", "address_book.delete", mapOf("id" to id))
+        discovery.savedHostRepository.delete(id)
         postSideEffect(HomeSideEffect.ShowMessage(uiText(Res.string.msg_removed_from_address_book)))
     }
 
@@ -597,7 +576,7 @@ class HomeViewModel(
             postSideEffect(HomeSideEffect.ShowMessage(uiText(Res.string.msg_enter_the_device_password)))
             return@intent
         }
-        interactionLogger.action(
+        settings.interactionLogger.action(
             "screen.home",
             "host.connect_relay",
             mapOf("device_id" to trimmedId),
@@ -607,25 +586,18 @@ class HomeViewModel(
                 ?: state.savedHosts.find { it.id == trimmedId }?.displayName
                 ?: trimmedId
         val hostId = saveRelayRoute(trimmedId, trimmedPassword, displayName) ?: return@intent
-        val freshSettings = configRepository.getConfig().toHomeSettingsState()
-        reduce {
-            state.copy(
-                connectionStatus = ConnectionStatus.CONNECTING,
-                settings = freshSettings,
-            )
-        }
-        postSideEffect(HomeSideEffect.NavigateToSession(hostId))
+        launchSession(hostId)
     }
 
-    private suspend fun Syntax<HomeState, HomeSideEffect>.saveRelayRoute(deviceId: String, password: String, name: String): String? =
-        try {
-            homeConnect.saveRelayComputer(deviceId, password, name)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            postSideEffect(HomeSideEffect.ShowMessage(error.message?.let(::verbatim) ?: uiText(Res.string.msg_add_a_connection_server_in_settings)))
-            null
-        }
+    private suspend fun Syntax<HomeState, HomeSideEffect>.saveRelayRoute(deviceId: String, password: String, name: String): String? = try {
+        homeConnect.saveRelayComputer(deviceId, password, name)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        val message = error.message?.let(::verbatim) ?: uiText(Res.string.msg_add_a_connection_server_in_settings)
+        postSideEffect(HomeSideEffect.ShowMessage(message))
+        null
+    }
 
     fun cancelSessionLaunch() = intent {
         reduce { state.copy(connectionStatus = ConnectionStatus.DISCONNECTED) }
@@ -637,19 +609,12 @@ class HomeViewModel(
             postSideEffect(HomeSideEffect.ShowMessage(uiText(Res.string.msg_enter_an_ip_address_or_hostname)))
             return@intent
         }
-        interactionLogger.action("screen.home", "host.connect_manual", mapOf("address" to trimmed))
-        val freshSettings = configRepository.getConfig().toHomeSettingsState()
-        reduce {
-            state.copy(
-                connectionStatus = ConnectionStatus.CONNECTING,
-                settings = freshSettings,
-            )
-        }
-        postSideEffect(HomeSideEffect.NavigateToSession(trimmed))
+        settings.interactionLogger.action("screen.home", "host.connect_manual", mapOf("address" to trimmed))
+        launchSession(trimmed)
     }
 
     /** Relay readiness copy for host/onboarding surfaces (Settings, share sheet). */
-    suspend fun relayOnboardingStatus() = homeConnect.relayOnboardingHint(configRepository.getConfig())
+    suspend fun relayOnboardingStatus() = homeConnect.relayOnboardingHint(settings.configRepository.getConfig())
 
     fun reloadSavedMachines() = scope.launch { machines.loadAllMachines() }
 
@@ -658,19 +623,12 @@ class HomeViewModel(
     fun deleteVncMachine(machine: VncMachine) = machines.deleteVncMachine(machine)
 
     fun connectToVncMachine(machine: VncMachine) = intent {
-        interactionLogger.action(
+        settings.interactionLogger.action(
             "screen.home",
             "vnc.connect",
             mapOf("host_id" to machine.hostEndpointId(), "name" to machine.name),
         )
-        val freshSettings = configRepository.getConfig().toHomeSettingsState()
-        reduce {
-            state.copy(
-                connectionStatus = ConnectionStatus.CONNECTING,
-                settings = freshSettings,
-            )
-        }
-        postSideEffect(HomeSideEffect.NavigateToSession(machine.id))
+        launchSession(machine.id)
     }
 
     suspend fun saveRdpMachine(machine: RdpMachine, password: String? = null) = machines.saveRdpMachine(machine, password)
@@ -715,31 +673,24 @@ class HomeViewModel(
     }
 
     fun connectToRdpMachine(machine: RdpMachine) = intent {
-        interactionLogger.action(
+        settings.interactionLogger.action(
             "screen.home",
             "rdp.connect",
             mapOf("host_id" to machine.hostEndpointId(), "name" to machine.name),
         )
-        val freshSettings = configRepository.getConfig().toHomeSettingsState()
-        reduce {
-            state.copy(
-                connectionStatus = ConnectionStatus.CONNECTING,
-                settings = freshSettings,
-            )
-        }
-        postSideEffect(HomeSideEffect.NavigateToSession(machine.id))
+        launchSession(machine.id)
     }
 
     fun connectToHost(hostId: String, companionMode: Boolean = false, displayNameOverride: String? = null) = intent {
-        val host = (state.hosts + state.savedHosts).find { it.id == hostId } ?: hostRepository.getHost(hostId)
+        val host = (state.hosts + state.savedHosts).find { it.id == hostId } ?: discovery.hostRepository.getHost(hostId)
         val displayName = displayNameOverride?.takeIf { it.isNotBlank() } ?: host?.displayName ?: hostId
-        interactionLogger.setSessionContext(hostId = hostId)
-        interactionLogger.action("screen.home", "host.connect", mapOf("host_id" to hostId, "host_name" to displayName))
+        settings.interactionLogger.setSessionContext(hostId = hostId)
+        settings.interactionLogger.action("screen.home", "host.connect", mapOf("host_id" to hostId, "host_name" to displayName))
         homeConnect.prepareHostConnect(host)
         // Auto-save: every connect adds/refreshes the host in the address book, preserving any
         // user-edited notes / color / icon. Successful connection records history separately.
         val existingEntry = state.addressBook.find { it.hostId == hostId }
-        savedHostRepository.upsert(
+        discovery.savedHostRepository.upsert(
             SavedHost(
                 id = existingEntry?.id ?: hostId,
                 hostId = hostId,
@@ -751,7 +702,11 @@ class HomeViewModel(
                 iconEmoji = existingEntry?.iconEmoji,
             ),
         )
-        val freshSettings = configRepository.getConfig().toHomeSettingsState()
+        launchSession(hostId, companionMode)
+    }
+
+    private suspend fun Syntax<HomeState, HomeSideEffect>.launchSession(hostId: String, companionMode: Boolean = false) {
+        val freshSettings = settings.configRepository.getConfig().toHomeSettingsState()
         reduce {
             state.copy(
                 connectionStatus = ConnectionStatus.CONNECTING,
@@ -829,12 +784,11 @@ class HomeViewModel(
     fun updateSetting(persist: (LuminaConfig) -> LuminaConfig) = settingsActions.updateSetting(persist)
 
     /** Ensures relay registration and heartbeat before starting desktop host sharing. */
-    suspend fun ensureHostReady(): Result<Unit> = relayPresence.ensureRegistered()
+    suspend fun ensureHostReady(): Result<Unit> = relay.relayPresence.ensureRegistered()
 
     /** Relay device online status, owned by the process-wide [RelayDevicePresence] singleton. */
-    val hostStatuses: StateFlow<Map<String, Boolean>> get() = relayPresence.hostStatuses
+    val hostStatuses: StateFlow<Map<String, Boolean>> get() = relay.relayPresence.hostStatuses
 
     /** Authenticated relay reachability, including last-seen metadata. */
-    val hostReachability: StateFlow<Map<String, HostOnlineStatus>> get() = relayPresence.hostReachability
-
+    val hostReachability: StateFlow<Map<String, HostOnlineStatus>> get() = relay.relayPresence.hostReachability
 }

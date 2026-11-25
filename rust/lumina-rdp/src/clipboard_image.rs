@@ -91,3 +91,95 @@ fn dib_to_rgba(dib: &[u8]) -> Result<DynamicImage> {
             .ok_or_else(|| LuminaError::Other("Invalid DIB dimensions".into()))?,
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::{ImageBuffer, Rgba};
+
+    fn make_png(width: u32, height: u32) -> Vec<u8> {
+        let img = ImageBuffer::from_fn(width, height, |x, y| {
+            Rgba([
+                ((x * 53 + 17) % 256) as u8,
+                ((y * 97 + 31) % 256) as u8,
+                (((x + y) * 41 + 7) % 256) as u8,
+                255,
+            ])
+        });
+        let mut out = Vec::new();
+        DynamicImage::ImageRgba8(img)
+            .write_to(&mut std::io::Cursor::new(&mut out), ImageFormat::Png)
+            .unwrap();
+        out
+    }
+
+    #[test]
+    fn png_dib_png_round_trip_preserves_pixels_across_unaligned_and_aligned_widths() {
+        for (width, height) in [(1, 1), (3, 2), (4, 2), (5, 3)] {
+            let original_png = make_png(width, height);
+            let dib = encode_image_as_dib(&original_png, Some("image/png")).unwrap();
+            let row_bytes = (width as usize * 3).next_multiple_of(4);
+            assert_eq!(dib.len(), 40 + row_bytes * height as usize);
+
+            let round_tripped_png = decode_dib_to_png(&dib).unwrap();
+            let before = image::load_from_memory(&original_png).unwrap().to_rgba8();
+            let after = image::load_from_memory(&round_tripped_png)
+                .unwrap()
+                .to_rgba8();
+            assert_eq!(before.dimensions(), after.dimensions());
+            assert_eq!(
+                before.as_raw(),
+                after.as_raw(),
+                "pixel mismatch for {width}x{height} image"
+            );
+        }
+    }
+
+    #[test]
+    fn encodes_png_with_explicit_none_and_fallback_mime_and_rejects_invalid() {
+        let png = make_png(4, 3);
+
+        let dib_png = encode_image_as_dib(&png, Some("image/png")).unwrap();
+        let dib_none = encode_image_as_dib(&png, None).unwrap();
+        let dib_unknown_mime = encode_image_as_dib(&png, Some("application/octet-stream")).unwrap();
+        // Mismatched MIME hint falls back to format sniffing from bytes.
+        let dib_mismatched_mime = encode_image_as_dib(&png, Some("image/jpeg")).unwrap();
+        assert_eq!(dib_png, dib_none);
+        assert_eq!(dib_png, dib_unknown_mime);
+        assert_eq!(dib_png, dib_mismatched_mime);
+        assert!(decode_dib_to_png(&dib_png).is_ok());
+
+        // Corrupt bytes return an error regardless of MIME hint.
+        assert!(encode_image_as_dib(b"not an image", Some("image/png")).is_err());
+        assert!(encode_image_as_dib(b"not an image", Some("image/jpeg")).is_err());
+        assert!(encode_image_as_dib(b"not an image", None).is_err());
+    }
+
+    #[test]
+    fn decode_dib_rejects_short_unsupported_and_truncated_inputs() {
+        assert!(decode_dib_to_png(&[0u8; 39]).is_err());
+
+        let make_header = |width: i32, height: i32, bpp: u16, extra: usize| {
+            let mut dib = vec![0u8; 40 + extra];
+            dib[0..4].copy_from_slice(&40i32.to_le_bytes());
+            dib[4..8].copy_from_slice(&width.to_le_bytes());
+            dib[8..12].copy_from_slice(&height.to_le_bytes());
+            dib[12..14].copy_from_slice(&1u16.to_le_bytes());
+            dib[14..16].copy_from_slice(&bpp.to_le_bytes());
+            dib
+        };
+
+        // Zero or negative width, zero height, unsupported bpp
+        assert!(decode_dib_to_png(&make_header(0, 2, 24, 16)).is_err());
+        assert!(decode_dib_to_png(&make_header(-2, 2, 24, 16)).is_err());
+        assert!(decode_dib_to_png(&make_header(2, 0, 24, 16)).is_err());
+        assert!(decode_dib_to_png(&make_header(2, 2, 32, 32)).is_err());
+        assert!(decode_dib_to_png(&make_header(2, 2, 8, 32)).is_err());
+
+        // 3x2 at 24bpp requires row_bytes = 12, pixel_bytes = 24. 23 bytes is truncated.
+        assert!(decode_dib_to_png(&make_header(3, 2, 24, 23)).is_err());
+        assert!(decode_dib_to_png(&make_header(3, 2, 24, 24)).is_ok());
+        // Negative height (top-down DIB) with valid pixel buffer decodes without panic.
+        assert!(decode_dib_to_png(&make_header(3, -2, 24, 24)).is_ok());
+    }
+}

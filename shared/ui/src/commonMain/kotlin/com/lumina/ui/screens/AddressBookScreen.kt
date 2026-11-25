@@ -553,7 +553,6 @@ internal fun AddressBookEntryDialog(
     }
 }
 
-
 @Composable
 private fun SavedMachineReadError(vncFailed: Boolean, rdpFailed: Boolean, onRetry: () -> Unit) {
     val source = when {
@@ -568,7 +567,6 @@ private fun SavedMachineReadError(vncFailed: Boolean, rdpFailed: Boolean, onRetr
         }
     }
 }
-
 
 @Composable
 private fun UnreadableProfileRow(profile: UnreadableSavedProfile, onPair: () -> Unit) {

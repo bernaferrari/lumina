@@ -45,8 +45,8 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import okio.FileSystem
 import okio.Path.Companion.toPath
-import org.orbitmvi.orbit.ContainerHost
-import org.orbitmvi.orbit.container
+import org.orbitmvi.orbit.OrbitContainerHost
+import org.orbitmvi.orbit.orbitContainer
 import org.orbitmvi.orbit.syntax.Syntax
 import uniffi.lumina_ffi.LuminaFfiException
 import java.nio.file.Files
@@ -58,8 +58,8 @@ import kotlin.test.assertTrue
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class SessionFinderControllerTest {
-    private class Host(scope: CoroutineScope) : ContainerHost<SessionUiState, SessionSideEffect> {
-        override val container = scope.container<SessionUiState, SessionSideEffect>(
+    private class Host(scope: CoroutineScope) : OrbitContainerHost<SessionUiState, SessionUiState, SessionSideEffect> {
+        override val container = scope.orbitContainer<SessionUiState, SessionSideEffect>(
             SessionUiState(
                 connection = SessionConnectionState(
                     hostId = "box",
@@ -532,10 +532,11 @@ class SessionFinderControllerTest {
         controller.uploadSelectedFolder(retiredGeneration, "/chosen/never-delete").join()
         assertTrue(original.folderUploads.isEmpty())
         val retiredComputer = kotlin.test.assertNotNull(controller.beginFolderUploadSelection())
-        current = Engine()
+        val replacement = Engine()
+        current = replacement
         controller.uploadSelectedFolder(retiredComputer, "/chosen/never-delete").join()
         assertTrue(original.folderUploads.isEmpty())
-        assertTrue((current as Engine).folderUploads.isEmpty())
+        assertTrue(replacement.folderUploads.isEmpty())
     }
 
     @Test fun acceptedFolderSelectionUsesCapturedDestinationAndOnlyFolderOwnedEngineCall() = runTest {

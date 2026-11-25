@@ -16,7 +16,6 @@ import androidx.compose.ui.draganddrop.toAndroidDragEvent
 import androidx.compose.ui.platform.LocalContext
 import com.lumina.ui.res.Res
 import com.lumina.ui.res.file_drop_read_failed
-import org.jetbrains.compose.resources.stringResource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -24,6 +23,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.jetbrains.compose.resources.stringResource
 
 /** Streams dropped content in fixed chunks so large drops never load fully into memory. */
 private const val STREAM_COPY_BUFFER_BYTES = 8 * 1024

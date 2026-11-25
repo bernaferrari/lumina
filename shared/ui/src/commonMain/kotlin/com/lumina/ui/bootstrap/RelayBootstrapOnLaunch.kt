@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import com.lumina.connectivity.relay.RelayBootstrapClient
 import com.lumina.connectivity.relay.syncRelayBootstrap
+import com.lumina.domain.coroutines.suspendRunCatching
 import com.lumina.domain.repository.ConfigRepository
 import org.koin.compose.koinInject
 
@@ -20,6 +21,6 @@ fun RelayBootstrapOnLaunch() {
                 ?.trimEnd('/')
                 ?.takeIf { it.isNotEmpty() }
                 ?: return@LaunchedEffect
-        runCatching { syncRelayBootstrap(url, bootstrapClient, configRepository) }
+        suspendRunCatching { syncRelayBootstrap(url, bootstrapClient, configRepository) }
     }
 }

@@ -43,6 +43,7 @@ import UIKit
         let scale = window?.screen.scale ?? contentScaleFactor
         (layer as! CAMetalLayer).drawableSize = CGSize(
             width: max(1, (bounds.width * scale).rounded()), height: max(1, (bounds.height * scale).rounded()))
+        scheduleRenderIfPending()
     }
 
     func beginAttachment() -> UInt64 {
@@ -79,6 +80,14 @@ import UIKit
         return attachmentEpoch == epoch
     }
 
+    private func scheduleRenderIfPending() {
+        pendingLock.lock()
+        let shouldSchedule = pending != nil && !rendering
+        if shouldSchedule { rendering = true }
+        pendingLock.unlock()
+        if shouldSchedule { renderingQueue.async { [weak self] in self?.renderLatest() } }
+    }
+
     func offerDecoded(pixelBuffer: CVPixelBuffer, timestampUs: Int64, epoch: UInt64) -> Bool {
         guard renderer != nil else { return false }
         pendingLock.lock()
@@ -99,15 +108,28 @@ import UIKit
         pendingLock.unlock()
         guard let (pixelBuffer, timestamp, epoch) = next else { return }
 
+        guard isCurrent(epoch) else {
+            renderingQueue.async { [weak self] in self?.renderLatest() }
+            return
+        }
         guard let (metalLayer, context, queue) = renderer,
               let drawable = metalLayer.nextDrawable(),
-              let command = queue.makeCommandBuffer(),
-              isCurrent(epoch) else {
-            renderingQueue.async { [weak self] in self?.renderLatest() }
+              let command = queue.makeCommandBuffer() else {
+            // Preserve the first keyframe when enqueued before layoutSubviews() sizes the layer.
+            pendingLock.lock()
+            if attachmentEpoch == epoch && pending == nil {
+                pending = (pixelBuffer, timestamp, epoch)
+            }
+            rendering = false
+            pendingLock.unlock()
             return
         }
         let image = CIImage(cvPixelBuffer: pixelBuffer)
         let bounds = CGRect(x: 0, y: 0, width: drawable.texture.width, height: drawable.texture.height)
+        guard image.extent.width > 0, image.extent.height > 0, bounds.width > 0, bounds.height > 0 else {
+            renderingQueue.async { [weak self] in self?.renderLatest() }
+            return
+        }
         let scale = min(bounds.width / image.extent.width, bounds.height / image.extent.height)
         let fitted = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         let centered = fitted.transformed(by: CGAffineTransform(

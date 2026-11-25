@@ -62,7 +62,7 @@ class ConnectToHostUseCase(
                 videoCodec = com.lumina.domain.model.VideoCodec.H264,
                 bidirectionalAudio = false, bidirectionalVideo = false,
                 fileTransfer = false, clipboardFiles = false, collaboration = false,
-                recording = false, printing = false, e2ee = false,
+                recording = false, e2ee = false,
             )
             return NegotiatedSession(
                 sessionId = generateSessionId(),
@@ -159,7 +159,6 @@ class ConnectToHostUseCase(
                     clipboardFiles = false,
                     collaboration = false,
                     recording = false,
-                    printing = false,
                 )
                 relayOnly -> hostCaps.copy(transport = relayTransport)
                 else -> hostCaps

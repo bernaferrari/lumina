@@ -12,10 +12,10 @@ val iosDeploymentTarget = providers.gradleProperty("lumina.ios.deploymentTarget"
 
 val checkoutSourceRevision = providers.exec {
     commandLine(
-            if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) "python" else "python3",
-            rootProject.file("scripts/native-source-identity.py").absolutePath,
-            rootProject.projectDir.absolutePath,
-        )
+        if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) "python" else "python3",
+        rootProject.file("scripts/native-source-identity.py").absolutePath,
+        rootProject.projectDir.absolutePath,
+    )
 }.standardOutput.asText.map { it.trim().ifEmpty { "source-unknown" } }.orElse("source-unknown")
 val generatedRuntimeIdentityDir = layout.buildDirectory.dir("generated/lumina-runtime-identity/commonMain")
 val runtimeIdentitySourceRevision = providers.environmentVariable("LUMINA_SOURCE_REVISION")

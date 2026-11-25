@@ -174,10 +174,10 @@ fn rejects_json_shapes_that_exceed_the_collection_budget() {
     }
     payload.push(b']');
     let message = ControlMessage {
-        kind: MSG_WHITEBOARD,
+        kind: MSG_DISPLAY_LIST,
         payload,
     };
-    assert!(message.parse_whiteboard().is_err());
+    assert!(message.parse_display_list().is_err());
 }
 
 #[test]
@@ -201,26 +201,6 @@ fn round_trips_chat() {
     assert_eq!(parsed.text, "hello from viewer");
     assert!(!parsed.from_host);
     assert!(parsed.timestamp_us > 0);
-}
-#[test]
-fn round_trips_whiteboard() {
-    let paths = vec![WhiteboardPath {
-        points: vec![(0.1, 0.2), (0.3, 0.4)],
-        color: 0xFFFF0000,
-        width: 3.0,
-        clear: false,
-    }];
-    let original = ControlMessage::whiteboard(&paths);
-    let encoded = original.encode();
-    let decoded = ControlMessage::decode(&encoded).expect("decode");
-    assert_eq!(decoded.kind, MSG_WHITEBOARD);
-    let parsed = decoded.parse_whiteboard().expect("whiteboard");
-    assert_eq!(parsed.len(), 1);
-    assert!((parsed[0].points[0].0 - 0.1).abs() < 1e-6);
-    assert!((parsed[0].points[0].1 - 0.2).abs() < 1e-6);
-    assert_eq!(parsed[0].color, 0xFFFF0000);
-    assert!((parsed[0].width - 3.0).abs() < 1e-6);
-    assert!(!parsed[0].clear);
 }
 
 #[test]

@@ -42,7 +42,7 @@ export async function probeChaCha20Poly1305() {
     return true;
   } catch (error) {
     // OperationError => algorithm IS supported, the input was just invalid.
-    if (error && error.name === "OperationError") return true;
+    if (error && typeof error === "object" && "name" in error && error.name === "OperationError") return true;
     // NotSupportedError (or anything else) => ChaCha20-Poly1305 unavailable.
     return false;
   }

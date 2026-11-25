@@ -27,8 +27,11 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalComposeUiApi::class)
 class AppLockGatePagesTest {
     private fun descendants(node: SemanticsNode): List<SemanticsNode> =
-        if (!node.layoutInfo.isPlaced || node.config.getOrNull(SemanticsProperties.HideFromAccessibility) != null) emptyList()
-        else listOf(node) + node.children.flatMap(::descendants)
+        if (!node.layoutInfo.isPlaced || node.config.getOrNull(SemanticsProperties.HideFromAccessibility) != null) {
+            emptyList()
+        } else {
+            listOf(node) + node.children.flatMap(::descendants)
+        }
     private fun ImageComposeScene.shows(tag: String) = semanticsOwners
         .flatMap { descendants(it.unmergedRootSemanticsNode) }
         .any { it.config.getOrNull(SemanticsProperties.TestTag) == tag }

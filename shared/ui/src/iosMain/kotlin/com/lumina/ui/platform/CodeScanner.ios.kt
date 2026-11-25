@@ -31,6 +31,7 @@ import platform.AVFoundation.AVMetadataObjectTypeQRCode
 import platform.AVFoundation.authorizationStatusForMediaType
 import platform.AVFoundation.requestAccessForMediaType
 import platform.Foundation.NSSelectorFromString
+import platform.UIKit.NSTextAlignmentCenter
 import platform.UIKit.UIApplication
 import platform.UIKit.UIButton
 import platform.UIKit.UIButtonTypeSystem
@@ -39,7 +40,6 @@ import platform.UIKit.UIControlEventTouchUpInside
 import platform.UIKit.UIControlStateNormal
 import platform.UIKit.UILabel
 import platform.UIKit.UIModalPresentationFullScreen
-import platform.UIKit.NSTextAlignmentCenter
 import platform.UIKit.UIViewController
 import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_main_queue
@@ -53,8 +53,7 @@ private class CodeScannerController(
     private val permissionDeniedLabel: String,
     private val startupFailureLabel: String,
     private val onCode: (String) -> Unit,
-) :
-    UIViewController(nibName = null, bundle = null),
+) : UIViewController(nibName = null, bundle = null),
     AVCaptureMetadataOutputObjectsDelegateProtocol {
     private val session = AVCaptureSession()
     private val cameraQueue = dispatch_queue_create("com.lumina.qr-camera", null)

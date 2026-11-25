@@ -276,7 +276,12 @@ class SessionInputActions {
         sendKeyTap(engine, code, permissions)
     }
 
-    suspend fun sendEvent(engine: ProtocolEngine?, event: InputEvent, permissions: SessionPermissions, presentedFrameUs: Long? = engine?.presentedFrameTimestampUs) {
+    suspend fun sendEvent(
+        engine: ProtocolEngine?,
+        event: InputEvent,
+        permissions: SessionPermissions,
+        presentedFrameUs: Long? = engine?.presentedFrameTimestampUs,
+    ) {
         if (!permissions.allowsInput() || !event.isValidTextInput()) return
         engine?.sendInputEventForFrame(event, presentedFrameUs)
     }

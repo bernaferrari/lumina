@@ -10,9 +10,13 @@ fun relayCredentialOrigin(value: String?): String? {
     if (value.isNullOrBlank() || "://" !in value) return null
     val url = runCatching { Url(value.trim()) }.getOrNull() ?: return null
     val scheme = url.protocol.name
-    if (scheme !in setOf("http", "https") || url.host.isBlank() ||
-        !url.user.isNullOrEmpty() || !url.password.isNullOrEmpty()
-    ) return null
+    if (scheme !in setOf("http", "https") ||
+        url.host.isBlank() ||
+        !url.user.isNullOrEmpty() ||
+        !url.password.isNullOrEmpty()
+    ) {
+        return null
+    }
     val host = url.host.removePrefix("[").removeSuffix("]").lowercase()
     val authority = if (url.port == url.protocol.defaultPort) {
         if (':' in host) "[$host]" else host

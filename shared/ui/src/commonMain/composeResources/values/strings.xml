@@ -124,10 +124,6 @@
     <string name="settings_experimental">Experimental session features</string>
     <string name="settings_collab">Collaboration cursors</string>
     <string name="settings_collab_desc">Show collaborator pointers during native sessions.</string>
-    <string name="settings_ai">AI assist hooks</string>
-    <string name="settings_ai_desc">Reserved for future session assist features.</string>
-    <string name="settings_printing">RDP printing negotiation</string>
-    <string name="settings_printing_desc">Advertise printing on compatible Windows RDP hosts.</string>
     <string name="settings_trust_last">Trust last connected device</string>
     <string name="settings_codec">Codec</string>
     <string name="settings_resolution_cap">Resolution cap</string>
@@ -193,8 +189,6 @@
     <string name="session_diagnostic_remedy_update">Update the app and host</string>
     <string name="session_diagnostic_retry">Try again</string>
     <string name="session_diagnostic_reconnect">Reconnect</string>
-    <string name="session_done_drawing">Done drawing</string>
-    <string name="session_annotate">Annotate</string>
     <string name="session_permissions">Permissions</string>
     <string name="session_allow_input">Allow input</string>
     <string name="session_allow_file_transfer">Allow file transfer</string>

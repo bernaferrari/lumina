@@ -1,10 +1,12 @@
 package com.lumina.network
 
+import com.lumina.domain.coroutines.suspendRunCatching
+
 /**
  * Sends a Wake-on-LAN magic packet to wake a sleeping machine on the LAN.
  */
 object WakeOnLan {
-    suspend fun send(macAddress: String, broadcastAddress: String = "255.255.255.255", port: Int = 9): Result<Unit> = runCatching {
+    suspend fun send(macAddress: String, broadcastAddress: String = "255.255.255.255", port: Int = 9): Result<Unit> = suspendRunCatching {
         val packet = buildMagicPacket(macAddress)
         sendUdp(packet, broadcastAddress, port)
     }

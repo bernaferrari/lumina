@@ -16,15 +16,15 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import org.orbitmvi.orbit.ContainerHost
-import org.orbitmvi.orbit.container
+import org.orbitmvi.orbit.OrbitContainerHost
+import org.orbitmvi.orbit.orbitContainer
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class SunshineStartRecoveryTest {
-    private class Host(scope: CoroutineScope) : ContainerHost<SessionUiState, SessionSideEffect> {
-        override val container = scope.container<SessionUiState, SessionSideEffect>(
+    private class Host(scope: CoroutineScope) : OrbitContainerHost<SessionUiState, SessionUiState, SessionSideEffect> {
+        override val container = scope.orbitContainer<SessionUiState, SessionSideEffect>(
             SessionUiState(
                 connection = SessionConnectionState(
                     hostId = "box",

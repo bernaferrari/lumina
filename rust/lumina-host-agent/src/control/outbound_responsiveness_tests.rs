@@ -1147,6 +1147,240 @@ async fn authenticated_control_release_is_processed_while_real_folder_prepare_is
     );
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn encrypted_controls_stay_responsive_while_clipboard_backend_io_is_held_and_retire_cleanly()
+{
+    struct HeldClipboardGate {
+        entered: AtomicBool,
+        resumed: std::sync::Mutex<bool>,
+        resume: std::sync::Condvar,
+        image_writes: AtomicUsize,
+        text_writes: std::sync::Mutex<Vec<String>>,
+        dropped: AtomicBool,
+    }
+    impl HeldClipboardGate {
+        fn new() -> Self {
+            Self {
+                entered: AtomicBool::new(false),
+                resumed: std::sync::Mutex::new(false),
+                resume: std::sync::Condvar::new(),
+                image_writes: AtomicUsize::new(0),
+                text_writes: std::sync::Mutex::new(Vec::new()),
+                dropped: AtomicBool::new(false),
+            }
+        }
+        fn release(&self) {
+            *self.resumed.lock().unwrap() = true;
+            self.resume.notify_all();
+        }
+    }
+    struct ReleaseClipboard(Arc<HeldClipboardGate>);
+    impl Drop for ReleaseClipboard {
+        fn drop(&mut self) {
+            self.0.release();
+        }
+    }
+    struct HeldClipboardBackend {
+        gate: Arc<HeldClipboardGate>,
+    }
+    impl crate::clipboard_sync::ClipboardBackend for HeldClipboardBackend {
+        fn text(&mut self) -> Option<String> {
+            None
+        }
+        fn image(&mut self) -> Option<arboard::ImageData<'static>> {
+            None
+        }
+        fn set_text(&mut self, text: &str) {
+            self.gate.text_writes.lock().unwrap().push(text.to_owned());
+        }
+        fn set_image(&mut self, _image: arboard::ImageData<'static>) {
+            self.gate.image_writes.fetch_add(1, Ordering::AcqRel);
+            self.gate.entered.store(true, Ordering::Release);
+            let mut resumed = self.gate.resumed.lock().unwrap();
+            while !*resumed {
+                resumed = self.gate.resume.wait(resumed).unwrap();
+            }
+        }
+    }
+    impl Drop for HeldClipboardBackend {
+        fn drop(&mut self) {
+            self.gate.dropped.store(true, Ordering::Release);
+        }
+    }
+
+    let _serial = LIVE_TEST_LOCK.lock().await;
+    let (_server, _endpoint, connection, mut peer, host_connection, host_control) =
+        connected_peer().await;
+    let gate = Arc::new(HeldClipboardGate::new());
+    let release = ReleaseClipboard(gate.clone());
+    let worker = ClipboardWorker::spawn_with(
+        HeldClipboardBackend { gate: gate.clone() },
+        Duration::from_secs(30),
+    );
+    let mut clipboard_permissions = permissions();
+    clipboard_permissions.clipboard = true;
+    let session_id = format!("held-clipboard-control-{}", std::process::id());
+    let limits = SessionLimits::unlimited();
+    let (_audio, audio_rx) = broadcast::channel(1);
+    let mut host = tokio::spawn(run_control_loop_with_workers(
+        QuicControl::new(host_control, host_connection),
+        ControlSession {
+            display_index: unavailable_display(),
+            limits: limits.clone(),
+            ..test_session(
+                &session_id,
+                Arc::new(StreamRuntimeConfig::viewer(1920, 1080, 12000, 60)),
+                audio_rx,
+                clipboard_permissions,
+            )
+        },
+        crate::companion_snapshots::SnapshotReplies::default(),
+        None,
+        Some(worker),
+    ));
+
+    let mut png = Vec::new();
+    image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+        8,
+        8,
+        image::Rgba([12, 34, 56, 255]),
+    ))
+    .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+    .unwrap();
+    let image_clipboard = ControlMessage::clipboard_payload(
+        &lumina_core::control::ClipboardPayload::image("image/png", &png).unwrap(),
+    );
+
+    let observed = async {
+        let display = peer
+            .recv_message()
+            .await
+            .map_err(|_| "fixture display read")?;
+        if display.kind != MSG_DISPLAY_LIST {
+            return Err("fixture display kind");
+        }
+        // Trigger image base64/PNG preparation + native backend write on the worker.
+        peer.send_message(&image_clipboard)
+            .await
+            .map_err(|_| "fixture clipboard image write")?;
+        time::timeout(Duration::from_secs(2), async {
+            while !gate.entered.load(Ordering::Acquire) {
+                time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .map_err(|_| "fixture held clipboard backend was not entered")?;
+
+        // Queue a subsequent text clipboard update while backend IO is held;
+        // it must not stall the dispatcher and must be dropped on retirement.
+        peer.send_message(&ControlMessage::clipboard("stale-after-retire"))
+            .await
+            .map_err(|_| "fixture queued clipboard text write")?;
+
+        // Genuine encrypted acquire, renew, input, and release must all
+        // complete well inside the 500 ms bound while native clipboard IO is held.
+        peer.send_message(&lease_request(
+            COMPANION_LEASE_ACQUIRE_ACTION,
+            "clip-acquire",
+        ))
+        .await
+        .map_err(|_| "fixture acquire write")?;
+        let acquired = time::timeout(RESPONSIVENESS_BUDGET, peer.recv_message())
+            .await
+            .map_err(|_| "acquire exceeded 500 ms responsiveness budget while clipboard IO held")?
+            .map_err(|_| "fixture acquire read")?
+            .parse_companion_response()
+            .map_err(|_| "fixture acquire decode")?;
+        if acquired != CompanionResponse::applied("clip-acquire") {
+            return Err("fixture acquire response mismatch");
+        }
+        if !companion_lease::global_registry().can_mutate(&session_id, now_millis()) {
+            return Err("fixture acquire did not grant lease");
+        }
+
+        peer.send_message(&lease_request(COMPANION_LEASE_RENEW_ACTION, "clip-renew"))
+            .await
+            .map_err(|_| "fixture renew write")?;
+        let renewed = time::timeout(RESPONSIVENESS_BUDGET, peer.recv_message())
+            .await
+            .map_err(|_| "renew exceeded 500 ms responsiveness budget while clipboard IO held")?
+            .map_err(|_| "fixture renew read")?
+            .parse_companion_response()
+            .map_err(|_| "fixture renew decode")?;
+        if renewed != CompanionResponse::applied("clip-renew") {
+            return Err("fixture renew response mismatch");
+        }
+
+        let before_input = limits.last_input_millis();
+        time::sleep(Duration::from_millis(5)).await;
+        peer.send_message(&ControlMessage::input(
+            r#"{"type":"mouse_move","x":0.5,"y":0.5}"#,
+        ))
+        .await
+        .map_err(|_| "fixture input write")?;
+        time::timeout(RESPONSIVENESS_BUDGET, async {
+            while limits.last_input_millis() <= before_input {
+                time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .map_err(|_| "input exceeded 500 ms responsiveness budget while clipboard IO held")?;
+
+        peer.send_message(&lease_request(
+            COMPANION_LEASE_RELEASE_ACTION,
+            "clip-release",
+        ))
+        .await
+        .map_err(|_| "fixture release write")?;
+        let released = time::timeout(RESPONSIVENESS_BUDGET, peer.recv_message())
+            .await
+            .map_err(|_| "release exceeded 500 ms responsiveness budget while clipboard IO held")?
+            .map_err(|_| "fixture release read")?
+            .parse_companion_response()
+            .map_err(|_| "fixture release decode")?;
+        if released != CompanionResponse::applied("clip-release") {
+            return Err("fixture release response mismatch");
+        }
+        Ok::<_, &'static str>(())
+    }
+    .await;
+
+    // Retire the session while native clipboard IO is still held.
+    connection.close(0u32.into(), b"clipboard responsiveness fixture complete");
+    time::sleep(Duration::from_millis(30)).await;
+    let joined_before_release = host.is_finished();
+    assert!(
+        !companion_lease::global_registry().can_mutate(&session_id, now_millis()),
+        "lease must be released on disconnect even while native clipboard IO unwinds"
+    );
+
+    drop(release);
+    let joined = time::timeout(Duration::from_secs(5), &mut host).await;
+    if joined.is_err() {
+        host.abort();
+        let _ = host.await;
+    }
+
+    observed.expect("control operations must succeed within 500 ms while clipboard IO is held");
+    assert!(
+        !joined_before_release,
+        "session retirement must truthfully join the native clipboard worker rather than detaching it"
+    );
+    assert!(
+        matches!(joined, Ok(Ok(Ok(())))),
+        "control loop must exit cleanly once the native clipboard worker unwinds"
+    );
+    assert!(
+        gate.dropped.load(Ordering::Acquire),
+        "native clipboard backend must be dropped on worker thread exit (no leaked thread)"
+    );
+    assert_eq!(gate.image_writes.load(Ordering::Acquire), 1);
+    assert!(
+        gate.text_writes.lock().unwrap().is_empty(),
+        "queued viewer text update must not execute after session retirement"
+    );
+}
+
 include!("file_actor_controls.rs");
 
 include!("dispatch_tests.rs");

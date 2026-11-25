@@ -11,8 +11,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.hideFromAccessibility
 import com.lumina.domain.model.LuminaConfig
@@ -47,7 +47,9 @@ fun AppLockGate(config: LuminaConfig, session: AppLockSession = koinInject(), co
                 val hidden = if (locked) {
                     Modifier.clearAndSetSemantics { hideFromAccessibility() }
                         .onPreviewKeyEvent { true }
-                } else Modifier
+                } else {
+                    Modifier
+                }
                 Box(Modifier.fillMaxSize().then(hidden)) {
                     CompositionLocalProvider(
                         LocalAppPrivacyLocked provides locked,
@@ -65,7 +67,9 @@ fun AppLockGate(config: LuminaConfig, session: AppLockSession = koinInject(), co
                         onUnlock = { pin -> PinHasher.verify(pin, pinHash) },
                         onBiometricUnlock = if (config.security.biometricUnlock && biometricUnlock != null) {
                             suspend { biometricUnlock(l10nUnlockLumina) }
-                        } else null,
+                        } else {
+                            null
+                        },
                         onUnlocked = { session.unlock(pinHash) },
                     )
                 }

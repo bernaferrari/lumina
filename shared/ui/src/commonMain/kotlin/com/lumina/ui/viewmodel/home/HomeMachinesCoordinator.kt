@@ -118,8 +118,5 @@ class HomeMachinesCoordinator(
         return SavedProfiles(machines, read.unreadable)
     }
 
-    private data class SavedProfiles(
-        val machines: List<VncMachine>,
-        val unreadable: List<UnreadableSavedProfile>,
-    )
+    private data class SavedProfiles(val machines: List<VncMachine>, val unreadable: List<UnreadableSavedProfile>)
 }

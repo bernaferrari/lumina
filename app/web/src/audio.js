@@ -3,6 +3,10 @@
 const MAX_BUFFERED_SECONDS = 0.25;
 const MAX_SCHEDULED_SOURCES = 64;
 
+/**
+ * @param {number} sampleRate
+ * @param {number} channels
+ */
 function validFormat(sampleRate, channels) {
   return Number.isInteger(sampleRate) && sampleRate >= 8000 && sampleRate <= 192000
     && Number.isInteger(channels) && channels >= 1 && channels <= 8;
@@ -10,11 +14,14 @@ function validFormat(sampleRate, channels) {
 
 export class RemoteAudioPlayer {
   constructor() {
+    /** @type {AudioContext | null} */
     this.context = null;
+    /** @type {GainNode | null} */
     this.gain = null;
     this.sampleRate = 48_000;
     this.channels = 2;
     this.nextStartTime = 0;
+    /** @type {Set<AudioBufferSourceNode>} */
     this.sources = new Set();
   }
 
@@ -29,6 +36,11 @@ export class RemoteAudioPlayer {
     this.nextStartTime = this.context.currentTime;
   }
 
+  /**
+   * @param {Int16Array} samples
+   * @param {number} sampleRate
+   * @param {number} channels
+   */
   playPcmInt16(samples, sampleRate, channels) {
     if (!(samples instanceof Int16Array) || !samples.length || !validFormat(sampleRate, channels)
       || samples.length % channels !== 0) return;
@@ -38,6 +50,7 @@ export class RemoteAudioPlayer {
     if (!this.context || sampleRate !== this.sampleRate || channels !== this.channels) {
       this.start(sampleRate, channels);
     }
+    if (!this.context || !this.gain) return;
     // A burst after a network stall (or a suspended audio clock) must not
     // become a growing backlog. Retire old scheduled audio and catch up.
     const now = this.context.currentTime;
@@ -66,6 +79,11 @@ export class RemoteAudioPlayer {
     this.nextStartTime = startAt + buffer.duration;
   }
 
+  /**
+   * @param {string} pcmB64
+   * @param {number} sampleRate
+   * @param {number} channels
+   */
   playPcmBase64(pcmB64, sampleRate, channels) {
     if (typeof pcmB64 !== "string" || !pcmB64 || !validFormat(sampleRate, channels)) return;
     const maxBytes = sampleRate * channels * 2 * MAX_BUFFERED_SECONDS;

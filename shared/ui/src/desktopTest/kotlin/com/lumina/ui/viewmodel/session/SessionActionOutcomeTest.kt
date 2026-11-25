@@ -13,7 +13,6 @@ import com.lumina.ui.res.msg_couldn_t_close_tunnel_try_again
 import com.lumina.ui.res.msg_couldn_t_load_tunnels_try_again
 import com.lumina.ui.res.msg_couldn_t_open_tunnel_check_the
 import com.lumina.ui.res.msg_couldn_t_switch_sides_try_again
-import com.lumina.ui.res.msg_drawing_could_not_be_shared_try
 import com.lumina.ui.res.msg_message_could_not_be_sent_try
 import com.lumina.ui.res.msg_session_transfer_not_supported
 import com.lumina.ui.res.msg_switch_sides_not_supported
@@ -35,9 +34,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import org.orbitmvi.orbit.Container
-import org.orbitmvi.orbit.ContainerHost
-import org.orbitmvi.orbit.container
+import org.orbitmvi.orbit.OrbitContainer
+import org.orbitmvi.orbit.OrbitContainerHost
+import org.orbitmvi.orbit.orbitContainer
 import org.orbitmvi.orbit.syntax.Syntax
 import java.nio.file.Files
 import kotlin.test.Test
@@ -48,8 +47,10 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SessionActionOutcomeTest {
-    private class Host(scope: CoroutineScope, initialState: SessionUiState) : ContainerHost<SessionUiState, SessionSideEffect> {
-        override val container: Container<SessionUiState, SessionSideEffect> = scope.container(initialState)
+    private class Host(scope: CoroutineScope, initialState: SessionUiState) :
+        OrbitContainerHost<SessionUiState, SessionUiState, SessionSideEffect> {
+        override val container: OrbitContainer<SessionUiState, SessionUiState, SessionSideEffect> =
+            scope.orbitContainer(initialState)
         val executions = mutableListOf<IntentExecution>()
 
         // Orbit 12 completes its returned tracking Job regardless of the intent's
@@ -101,7 +102,6 @@ class SessionActionOutcomeTest {
         val engine = SessionFeatureTestEngine().apply {
             chat = {
                 accepted.add(it)
-                Unit
             }
         }
         val controller = SessionChatController(host) { engine }
@@ -234,7 +234,6 @@ class SessionActionOutcomeTest {
         val engine = SessionFeatureTestEngine().apply {
             chat = {
                 messages.add(it)
-                Unit
             }
             openTunnel = {
                 ports += it
@@ -252,63 +251,6 @@ class SessionActionOutcomeTest {
 
     // Real Orbit feature-controller admission with injected host adapters. These
     // tests do not claim a native network connection, media, or host execution.
-    @Test
-    fun nativeWhiteboardSuccessForwardsOnceWithoutClaimingAStateChange() = runTest {
-        val payload = "[{\"x\":0.25,\"y\":0.5}]"
-        val sent = mutableListOf<String>()
-        withNativeFeatures(sendWhiteboard = sent::add) { host, controller, effects ->
-            val before = host.container.stateFlow.value
-            controller.sendWhiteboard(payload).join()
-            runCurrent()
-            assertEquals(listOf(payload), sent)
-            assertEquals(before, host.container.stateFlow.value)
-            assertTrue(effects.isEmpty())
-        }
-    }
-
-    @Test
-    fun nativeWhiteboardFailureShowsRecoveryAndKeepsSessionState() = runTest {
-        var attempts = 0
-        withNativeFeatures(sendWhiteboard = {
-            attempts++
-            throw IllegalStateException("host refused drawing")
-        }) { host, controller, effects ->
-            val before = host.container.stateFlow.value
-            controller.sendWhiteboard("fixture drawing").join()
-            runCurrent()
-            assertEquals(1, attempts)
-            assertEquals(before, host.container.stateFlow.value)
-            assertEquals(listOf(SessionSideEffect.ShowToast(uiText(Res.string.msg_drawing_could_not_be_shared_try))), effects)
-        }
-    }
-
-    @Test
-    fun nativeWhiteboardCancellationRetiresTheIntentWithoutAFailureToast() = runTest {
-        var attempts = 0
-        val cancellation = CancellationException("owner retired")
-        withNativeFeatures(sendWhiteboard = {
-            attempts++
-            if (attempts == 1) throw cancellation
-        }) { host, controller, effects ->
-            val before = host.container.stateFlow.value
-            val job = controller.sendWhiteboard("fixture drawing")
-            job.join()
-            runCurrent()
-            assertEquals(1, attempts)
-            val execution = host.executions.single()
-            assertTrue(execution.job.isCancelled, "The actual intent execution must preserve cancellation")
-            assertSame(cancellation, execution.completionCause, "The original cancellation must escape the controller unchanged")
-            assertEquals(before, host.container.stateFlow.value)
-            assertTrue(effects.isEmpty())
-            controller.sendWhiteboard("next fixture drawing").join()
-            runCurrent()
-            assertEquals(2, attempts, "Canceling one request must not poison the next intent")
-            assertFalse(host.executions.last().job.isCancelled)
-            assertEquals(before, host.container.stateFlow.value)
-            assertTrue(effects.isEmpty())
-        }
-    }
-
     @Test
     fun nativeSwitchSidesSuccessRequestsOnceWithoutClaimingTransferCompleted() = runTest {
         var attempts = 0
@@ -496,7 +438,6 @@ class SessionActionOutcomeTest {
                 connectionStatus = ConnectionStatus.CONNECTED,
             ),
         ),
-        sendWhiteboard: (String) -> Unit = {},
         requestSwitchSides: () -> Unit = {},
         transferSession: () -> Unit = {},
         peerActionsSupported: Boolean = true,
@@ -514,7 +455,6 @@ class SessionActionOutcomeTest {
         val ownedEngine = SessionFeatureTestEngine().apply {
             supportsSwitchSides = peerActionsSupported
             supportsSessionTransfer = peerActionsSupported
-            whiteboard = { sendWhiteboard(it) }
             switchSides = { requestSwitchSides() }
             transfer = { _, _, _, _ -> transferSession() }
             reverseScroll = setReverseScroll

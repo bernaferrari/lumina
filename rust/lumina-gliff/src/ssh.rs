@@ -157,3 +157,98 @@ impl Write for Channel {
         self.channel.flush()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    #[test]
+    fn host_key_algorithm_preferences_match_openssh_names() {
+        assert_eq!(HostKeyAlgorithm::Ed25519.preference(), "ssh-ed25519");
+        assert_eq!(
+            HostKeyAlgorithm::Rsa.preference(),
+            "rsa-sha2-512,rsa-sha2-256,ssh-rsa"
+        );
+        assert_eq!(
+            HostKeyAlgorithm::EcdsaP256.preference(),
+            "ecdsa-sha2-nistp256"
+        );
+        assert_eq!(
+            HostKeyAlgorithm::EcdsaP384.preference(),
+            "ecdsa-sha2-nistp384"
+        );
+        assert_eq!(
+            HostKeyAlgorithm::EcdsaP521.preference(),
+            "ecdsa-sha2-nistp521"
+        );
+    }
+
+    #[test]
+    fn error_variants_format_safely() {
+        assert!(Error::MissingHostKey.to_string().contains("SHA-256"));
+        assert!(Error::HostKeyMismatch.to_string().contains("fingerprint"));
+        assert!(Error::Authentication.to_string().contains("authentication"));
+        assert!(
+            Error::UnsupportedHostKey
+                .to_string()
+                .contains("unsupported")
+        );
+    }
+
+    #[test]
+    fn probe_and_connect_reject_closed_loopback_port() {
+        // Bind and drop an ephemeral port so connections are promptly refused.
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+
+        assert!(matches!(probe("127.0.0.1", port), Err(Error::Network(_))));
+
+        let secret = "super-secret-password-never-in-errors";
+        let err = Channel::connect(&Config {
+            host: "127.0.0.1",
+            port,
+            username: "tester",
+            password: secret,
+            host_key_sha256: [0xAB; 32],
+            host_key_algorithm: HostKeyAlgorithm::Ed25519,
+        })
+        .err()
+        .expect("refused port must fail");
+        assert!(matches!(err, Error::Network(_)));
+        assert!(!err.to_string().contains(secret));
+    }
+
+    #[test]
+    fn probe_and_connect_fail_on_non_ssh_peer_without_leaking_password() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            for _ in 0..2 {
+                if let Ok((mut stream, _)) = listener.accept() {
+                    let _ = stream.write_all(b"HTTP/1.1 400 Bad Request\r\n\r\n");
+                }
+            }
+        });
+
+        let probe_err = probe("127.0.0.1", port).unwrap_err();
+        assert!(matches!(probe_err, Error::Ssh(_)), "{probe_err}");
+
+        let secret = "top-secret-ssh-pw-991";
+        let connect_err = Channel::connect(&Config {
+            host: "127.0.0.1",
+            port,
+            username: "tester",
+            password: secret,
+            host_key_sha256: [0x11; 32],
+            host_key_algorithm: HostKeyAlgorithm::Ed25519,
+        })
+        .err()
+        .expect("non-SSH banner must fail handshake");
+        assert!(matches!(connect_err, Error::Ssh(_)), "{connect_err}");
+        assert!(!connect_err.to_string().contains(secret));
+
+        server.join().unwrap();
+    }
+}

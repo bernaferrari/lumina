@@ -24,6 +24,7 @@ import android.util.DisplayMetrics
 import android.util.Log
 import android.view.Display
 import android.widget.Toast
+import com.lumina.domain.coroutines.suspendRunCatching
 import com.lumina.domain.model.VideoCodec
 import com.lumina.engine.encode.AndroidHardwareVideoEncoder
 import com.lumina.engine.platform.resolveHostCertPath
@@ -49,6 +50,7 @@ class AndroidHostService :
     private val hostManager: HostSessionManager by inject()
 
     private var projection: MediaProjection? = null
+
     @Volatile private var virtualDisplay: VirtualDisplay? = null
     private var pendingCapturedExtent: Pair<Int, Int>? = null
     private var imageReader: ImageReader? = null
@@ -84,7 +86,9 @@ class AndroidHostService :
     private var sourceHeight = 0
     private var densityDpi = 0
     private var actualCodec = VideoCodec.H264
+
     @Volatile private var requestedControl = false
+
     @Volatile private var inputDisplay: DisplayExtent? = null
     private var firstInputFrameAfterUs: Long? = null
 
@@ -188,7 +192,7 @@ class AndroidHostService :
             appliedBitrateKbps = bitrateKbps
             hostServiceOwner = this
             startNotificationUpdates(startId)
-            runCatching {
+            suspendRunCatching {
                 startProjection(
                     startId = startId,
                     resultCode = Activity.RESULT_OK,
@@ -746,6 +750,7 @@ class AndroidHostService :
          */
         private val processTeardownScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         private val captureLifecycleLock = Mutex()
+
         // Accessed only under captureLifecycleLock so an earlier Service's
         // asynchronous onDestroy cannot stop a replacement's native listener.
         @Volatile private var hostServiceOwner: AndroidHostService? = null

@@ -31,7 +31,9 @@ internal fun relayFallbackProfile(
     val routingId = profile.relayDeviceId
     val routingPassword = profile.relayRoutingPassword?.takeIf { profile.relayUrl != null } ?: if (relayUrl != null && routingId != null) {
         config.relayRoutingPasswordFor(routingId, relayUrl)
-    } else null
+    } else {
+        null
+    }
     if (routingPassword.isNullOrBlank() ||
         profile.relayDeviceId?.let(::isRelayDeviceId) != true ||
         relayUrl.isNullOrBlank() ||

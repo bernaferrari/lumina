@@ -15,7 +15,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.lumina.domain.model.ConnectionStatus
@@ -30,11 +29,9 @@ import com.lumina.ui.components.LuminaRdpPasswordDialog
 import com.lumina.ui.components.LuminaVncPasswordDialog
 import com.lumina.ui.components.OmarchyAlertDialog
 import com.lumina.ui.components.OmarchyButton
-import com.lumina.ui.components.OmarchyFilledTonalButton
 import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.components.localizedLabel
 import com.lumina.ui.components.sessionStatusHint
-import com.lumina.ui.components.whiteboardClearJson
 import com.lumina.ui.res.*
 import com.lumina.ui.screens.sessionStatusLabel
 import com.lumina.ui.text.asString
@@ -62,16 +59,13 @@ internal fun SessionModeChips(watchOnlyMode: Boolean, modifier: Modifier = Modif
 }
 
 /**
- * Compact permission-profile + annotation controls shown on the session screen.
+ * Compact permission-profile controls shown on the session screen.
  * Fine-grained toggles are disabled while watch-only is active (the watch-only
- * preset owns input/file/clipboard). Annotations are always allowed.
+ * preset owns input/file/clipboard).
  */
 @Composable
 internal fun SessionPermissionControls(
     permissions: SessionPermissions,
-    annotationMode: Boolean,
-    onToggleAnnotation: () -> Unit,
-    onClearAnnotation: () -> Unit,
     onUpdatePermission: ((SessionPermissions) -> SessionPermissions) -> Unit,
 ) {
     val watchOnly = permissions.watchOnly
@@ -81,28 +75,7 @@ internal fun SessionPermissionControls(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                OmarchyFilledTonalButton(onClick = onToggleAnnotation) {
-                    Text(
-                        if (annotationMode) {
-                            stringResource(
-                                Res.string.session_done_drawing,
-                            )
-                        } else {
-                            stringResource(Res.string.session_annotate)
-                        },
-                    )
-                }
-                if (annotationMode) {
-                    OmarchyTextButton(onClick = onClearAnnotation) { Text(stringResource(Res.string.clear)) }
-                }
-                Spacer(modifier = Modifier.weight(1f))
-                Text(stringResource(Res.string.session_permissions), style = MaterialTheme.typography.labelLarge)
-            }
+            Text(stringResource(Res.string.session_permissions), style = MaterialTheme.typography.labelLarge)
             Spacer(modifier = Modifier.height(8.dp))
             PermissionSwitchRow(stringResource(Res.string.session_allow_input), permissions.canInput, enabled = !watchOnly) {
                 onUpdatePermission { it.copy(canInput = !it.canInput) }
@@ -311,12 +284,6 @@ internal fun SessionTopOverlay(
         LuminaConnectionDialog(title = stringResource(Res.string.ui_session_access_bc9424), onDismiss = { accessVisible = false }) {
             SessionPermissionControls(
                 permissions = input.permissions,
-                annotationMode = input.annotationMode,
-                onToggleAnnotation = {
-                    viewModel.toggleAnnotationMode()
-                    accessVisible = false
-                },
-                onClearAnnotation = { viewModel.sendWhiteboard(whiteboardClearJson()) },
                 onUpdatePermission = { transform -> viewModel.updatePermission(transform) },
             )
         }

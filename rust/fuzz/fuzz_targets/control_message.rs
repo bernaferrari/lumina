@@ -56,7 +56,6 @@ fn exercise(message: &ControlMessage) {
     let _ = message.parse_scroll_dir();
     let _ = message.parse_power_action();
     let _ = message.parse_chat();
-    let _ = message.parse_whiteboard();
     let _ = message.parse_list_dir();
     let _ = message.parse_dir_list();
     let _ = message.parse_file_download_request();

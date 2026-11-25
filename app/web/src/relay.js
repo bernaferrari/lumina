@@ -10,7 +10,9 @@ import { ConnectionError, AuthenticationError } from "./errors.js";
 const RELAY_DEVICE_RE = /^\d{9}$/;
 
 export class RelayTotpChallenge extends AuthenticationError {
+  /** @param {"totp_required" | "totp_invalid" | "totp_reused"} code */
   constructor(code) {
+    /** @type {Record<string, string>} */
     const messages = {
       totp_required: "Enter the six-digit code from your authenticator app.",
       totp_invalid: "That code is invalid or has expired. Enter the current code.",
@@ -22,8 +24,16 @@ export class RelayTotpChallenge extends AuthenticationError {
   }
 }
 
-/** Retry a challenged connection while it still belongs to the same attempt. */
+/**
+ * Retry a challenged connection while it still belongs to the same attempt.
+ * @template T
+ * @param {(totpCode: string | undefined) => Promise<T>} request
+ * @param {(instruction: string) => Promise<string | null>} prompt
+ * @param {() => boolean} ownsAttempt
+ * @returns {Promise<T | null>}
+ */
 export async function requestRelaySessionWithTotp(request, prompt, ownsAttempt) {
+  /** @type {string | undefined} */
   let code;
   while (ownsAttempt()) {
     try {
@@ -32,8 +42,9 @@ export async function requestRelaySessionWithTotp(request, prompt, ownsAttempt) 
     } catch (error) {
       if (!ownsAttempt()) return null;
       if (!(error instanceof RelayTotpChallenge)) throw error;
-      code = await prompt(error.message);
-      if (!code) return null;
+      const entered = await prompt(error.message);
+      if (!entered) return null;
+      code = entered;
     }
   }
   return null;
@@ -60,8 +71,12 @@ export function relayBaseUrl() {
   return configuredRelayUrl || location.origin.replace(/\/$/, "");
 }
 
+/** @type {string | null} */
 let configuredRelayUrl = null;
-/** Routing may use an operator independent of the trusted viewer code origin. */
+/**
+ * Routing may use an operator independent of the trusted viewer code origin.
+ * @param {string | null | undefined} raw
+ */
 export function setRelayBaseUrl(raw) {
   if (!raw?.trim()) { configuredRelayUrl = null; return; }
   const url = new URL(raw.trim());
@@ -76,7 +91,8 @@ export function setRelayBaseUrl(raw) {
  * Fetch the list of currently-online relay devices.
  *
  * @param {string} [baseUrl] Relay origin. Defaults to {@link relayBaseUrl}.
- * @returns {Promise<Array<unknown>>} Resolves to the `devices` array (empty if absent).
+ * @param {{ deviceId?: string, token?: string }} [auth]
+ * @returns {Promise<Array<any>>} Resolves to the `devices` array (empty if absent).
  * @throws {ConnectionError} If the request fails or the server returns a non-OK status.
  */
 export async function listRelayDevices(baseUrl = relayBaseUrl(), { deviceId, token } = {}) {
@@ -103,7 +119,8 @@ export async function listRelayDevices(baseUrl = relayBaseUrl(), { deviceId, tok
  * @param {string} deviceId 9-digit relay device identifier.
  * @param {string} password Device password (non-empty).
  * @param {string} [baseUrl] Relay origin. Defaults to {@link relayBaseUrl}.
- * @returns {Promise<object>} Resolves to the session descriptor returned by the relay.
+ * @param {{ oidcToken?: string | null, totpCode?: string | null, signal?: AbortSignal }} [opts]
+ * @returns {Promise<Record<string, any>>} Resolves to the session descriptor returned by the relay.
  * @throws {Error} If `deviceId` is not a valid 9-digit ID or `password` is empty.
  * @throws {AuthenticationError} If the relay rejects the credentials (HTTP 401/403).
  * @throws {ConnectionError} If the request fails transport or returns another non-OK status.

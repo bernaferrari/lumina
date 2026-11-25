@@ -1,5 +1,6 @@
 package com.lumina.domain.config
 
+import com.lumina.domain.logging.LuminaLog
 import com.lumina.domain.model.LuminaConfig
 
 /** Minimal YAML hints from `config/default.yaml` (no full parser). */
@@ -116,7 +117,7 @@ object LuminaYamlDefaults {
         topLevelKeyPattern.findAll(yaml).forEach { match ->
             val key = match.groupValues.getOrNull(1) ?: return@forEach
             if (key !in knownTopLevelKeys) {
-                println("WARN [LuminaYamlDefaults] Unrecognized top-level key '$key' in YAML config; ignoring it.")
+                LuminaLog.warn("LuminaYamlDefaults", "Unrecognized top-level key '$key' in YAML config; ignoring it.")
             }
         }
     }

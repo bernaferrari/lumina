@@ -22,6 +22,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lumina.domain.coroutines.suspendRunCatching
 import com.lumina.ui.components.home.OmarchyHomeIcons
 import com.lumina.ui.res.*
 import org.jetbrains.compose.resources.stringResource
@@ -221,7 +222,7 @@ private inline fun FormFieldFrame(
             // on-screen keyboard doesn't cover the dialog before it's been read.
             if (!com.lumina.ui.platform.prefersOnScreenKeyboard || inputMode.inputMode == androidx.compose.ui.input.InputMode.Keyboard) {
                 withFrameNanos { }
-                runCatching { focus.requestFocus() }
+                suspendRunCatching { focus.requestFocus() }
             }
         }
     }

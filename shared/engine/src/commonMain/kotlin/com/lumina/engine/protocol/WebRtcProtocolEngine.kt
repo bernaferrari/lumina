@@ -1,5 +1,7 @@
 package com.lumina.engine.protocol
 
+import com.lumina.domain.coroutines.suspendRunCatching
+import com.lumina.domain.logging.LuminaLog
 import com.lumina.domain.model.NegotiatedSession
 import com.lumina.domain.model.PairingAuthorityKind
 import com.lumina.domain.model.RemoteDisplay
@@ -13,6 +15,7 @@ import com.lumina.engine.rust.sendTextInput
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -90,7 +93,7 @@ class WebRtcProtocolEngine internal constructor(private val bridge: RustEngineBr
 
     override fun observeChat(): Flow<ChatMessage> = _chat.asSharedFlow()
 
-    override suspend fun connect(session: NegotiatedSession): Result<Unit> = runSuspendCatching {
+    override suspend fun connect(session: NegotiatedSession): Result<Unit> = suspendRunCatching {
         cursorPresentation = CursorPresentation.Unspecified
         if (session.pairingAuthority == PairingAuthorityKind.BROWSER_SCREEN) {
             require(
@@ -103,7 +106,6 @@ class WebRtcProtocolEngine internal constructor(private val bridge: RustEngineBr
                     !session.agreed.clipboardFiles &&
                     !session.agreed.collaboration &&
                     !session.agreed.recording &&
-                    !session.agreed.printing &&
                     !session.e2eeCredential.isNullOrBlank() &&
                     session.e2eeCredential != session.relayToken &&
                     session.certPath == null &&
@@ -206,7 +208,7 @@ class WebRtcProtocolEngine internal constructor(private val bridge: RustEngineBr
             val displays = if (session.pairingAuthority == PairingAuthorityKind.BROWSER_SCREEN) {
                 emptyList()
             } else {
-                runCatching { nativeSession.fetchDisplays() }.getOrElse { nativeSession.getDisplays() }
+                suspendRunCatching { nativeSession.fetchDisplays() }.getOrElse { nativeSession.getDisplays() }
             }
             val presentation = if (session.pairingAuthority == PairingAuthorityKind.BROWSER_SCREEN) {
                 CursorPresentation.Unspecified
@@ -229,18 +231,13 @@ class WebRtcProtocolEngine internal constructor(private val bridge: RustEngineBr
         } catch (cause: Throwable) {
             // A pump failed to register: tear down the half-open session and stay disconnected.
             if (connectionGeneration.isCurrent(generation)) {
-                runSuspendCatching { disconnect() }
+                withContext(NonCancellable) { suspendRunCatching { disconnect() } }
             }
             throw cause
         }
-        Unit
-    }.onFailure { error ->
-        // Closing the screen cancels its coroutine; never turn that cancellation
-        // into a connection failure that triggers automatic retry.
-        if (error is CancellationException) throw error
     }
 
-    override suspend fun disconnect(): Result<Unit> = runCatching {
+    override suspend fun disconnect(): Result<Unit> = suspendRunCatching {
         noteFramePresented(null)
         cursorPresentation = CursorPresentation.Unspecified
         // Retire even a disconnected/half-open owner before cancelling its monitor.
@@ -248,13 +245,13 @@ class WebRtcProtocolEngine internal constructor(private val bridge: RustEngineBr
         connectionLossMonitor.stop()
         connectionScope.cancel()
         fileTransfers.interruptActive()
-        if (!isConnected && !nativeSessionOpen) return@runCatching
+        if (!isConnected && !nativeSessionOpen) return@suspendRunCatching
         // Observable state is cleared FIRST so racing callbacks observe a
         // disconnected engine while the native teardown below runs.
         isConnected = false
         _displays.value = emptyList()
-        runCatching { nativeSession.stopAudio() }
-            .onFailure { println("WARN [WebRtcProtocolEngine] stopAudio failed during disconnect: ${it.message}") }
+        suspendRunCatching { nativeSession.stopAudio() }
+            .onFailure { LuminaLog.warn("WebRtcProtocolEngine", "stopAudio failed during disconnect", it) }
         try {
             nativeSession.disconnectWebRtc()
         } finally {
@@ -268,13 +265,13 @@ class WebRtcProtocolEngine internal constructor(private val bridge: RustEngineBr
 
     private fun emitCollabParticipant(participant: CollaboratorParticipant) {
         if (!_collabParticipants.tryEmit(participant)) {
-            println("WARN [WebRtcProtocolEngine] Dropped collaborator participant event for ${participant.participantId}")
+            LuminaLog.warn("WebRtcProtocolEngine", "Dropped collaborator participant event for ${participant.participantId}")
         }
     }
 
     private fun emitChat(message: ChatMessage) {
         if (!_chat.tryEmit(message)) {
-            println("WARN [WebRtcProtocolEngine] Dropped chat message event")
+            LuminaLog.warn("WebRtcProtocolEngine", "Dropped chat message event")
         }
     }
 
@@ -286,7 +283,7 @@ class WebRtcProtocolEngine internal constructor(private val bridge: RustEngineBr
     }
 
     override suspend fun sendCollaboratorCursor(participantId: String, name: String, x: Float, y: Float, active: Boolean): Result<Unit> =
-        runCatching {
+        suspendRunCatching {
             requireRemoteControl("Collaborator cursor")
             bridge.sendCollabCursor(participantId, name, x, y, active)
         }
@@ -301,12 +298,9 @@ class WebRtcProtocolEngine internal constructor(private val bridge: RustEngineBr
     override val scrollDirectionHandledByHost: Boolean get() = true
     override suspend fun sendChat(text: String): Result<Unit> = features.execute("Chat") { sendChat(text) }
     override suspend fun captureScreenshot(): Result<VideoFrame> = features.execute("Screenshot") { captureScreenshot() }
-    override suspend fun sendWhiteboard(pathsJson: String): Result<Unit> = features.execute("Shared drawing") { sendWhiteboard(pathsJson) }
     override suspend fun requestSwitchSides(): Result<Unit> = unsupportedProtocolOperation("The peer has not advertised switching sides")
     override suspend fun sendSessionTransfer(transferId: String, fromDevice: String, toDevice: String, message: String?): Result<Unit> =
         unsupportedProtocolOperation("The peer has not advertised session transfer")
-    override suspend fun startVpnTunnel(configJson: String): Result<Unit> = features.execute("VPN") { startVpnTunnel(configJson) }
-    override suspend fun stopVpnTunnel(): Result<Unit> = features.execute("VPN") { stopVpnTunnel() }
     override suspend fun openTcpTunnel(localPort: Int): Result<String> = features.execute("Tunnel") { openTcpTunnel(localPort) }
     override suspend fun closeTcpTunnel(tunnelId: String): Result<Unit> = features.execute("Tunnel") { closeTcpTunnel(tunnelId) }
     override suspend fun listTcpTunnels(): Result<List<String>> = features.execute("Tunnels") { listTcpTunnels() }
@@ -319,41 +313,40 @@ class WebRtcProtocolEngine internal constructor(private val bridge: RustEngineBr
 
     override val presentedFrameTimestampUs: Long? get() = presentedFrameUs.value
 
-    override suspend fun sendInputEvent(event: InputEvent): Result<Unit> =
-        sendInputEventForFrame(event, presentedFrameTimestampUs)
+    override suspend fun sendInputEvent(event: InputEvent): Result<Unit> = sendInputEventForFrame(event, presentedFrameTimestampUs)
 
-    override suspend fun sendInputEventForFrame(event: InputEvent, timestampUs: Long?): Result<Unit> = runCatching {
+    override suspend fun sendInputEventForFrame(event: InputEvent, timestampUs: Long?): Result<Unit> = suspendRunCatching {
         requireRemoteControl("Input")
         bridge.sendInput(attachPresentedFrame(bridge.serializeInput(event), timestampUs))
     }
 
-    override suspend fun sendTextInput(text: String): Result<Unit> = runCatching {
+    override suspend fun sendTextInput(text: String): Result<Unit> = suspendRunCatching {
         requireRemoteControl("Text input")
         bridge.sendTextInput(text)
     }
 
-    override suspend fun sendPasteText(text: String): Result<Unit> = runCatching {
+    override suspend fun sendPasteText(text: String): Result<Unit> = suspendRunCatching {
         requireRemoteControl("Paste input")
         bridge.sendInput(attachPresentedFrame(bridge.serializeInput(InputEvent.PasteText(text)), presentedFrameUs.value))
     }
 
-    override suspend fun setReverseScroll(enabled: Boolean): Result<Unit> = runSuspendCatching {
+    override suspend fun setReverseScroll(enabled: Boolean): Result<Unit> = suspendRunCatching {
         requireRemoteControl("Scroll direction")
         bridge.setReverseScroll(enabled)
     }
 
-    override suspend fun sendPowerAction(action: PowerAction): Result<Unit> = runCatching {
+    override suspend fun sendPowerAction(action: PowerAction): Result<Unit> = suspendRunCatching {
         requireRemoteControl("Power action")
         bridge.sendPowerAction(action.wireName)
     }
 
     override suspend fun sendStreamConfig(maxWidth: Int, maxHeight: Int, bitrateKbps: Int, maxFps: Int, colorSpace: String): Result<Unit> =
-        runCatching {
+        suspendRunCatching {
             requireRemoteControl("Stream configuration")
             bridge.sendStreamConfig(maxWidth, maxHeight, bitrateKbps, maxFps, colorSpace)
         }
 
-    override suspend fun sendClipboard(data: ClipboardPayload): Result<Unit> = runCatching {
+    override suspend fun sendClipboard(data: ClipboardPayload): Result<Unit> = suspendRunCatching {
         requireRemoteControl("Clipboard")
         bridge.sendClipboardPayload(
             text = data.text,
@@ -362,7 +355,7 @@ class WebRtcProtocolEngine internal constructor(private val bridge: RustEngineBr
         )
     }
 
-    override suspend fun cancelFileTransfer(transferId: String): Result<Unit> = runSuspendCatching {
+    override suspend fun cancelFileTransfer(transferId: String): Result<Unit> = suspendRunCatching {
         withContext(Dispatchers.IO) { bridge.cancelFileTransfer(transferId) }
     }
 
@@ -385,7 +378,7 @@ class WebRtcProtocolEngine internal constructor(private val bridge: RustEngineBr
         )
     }
 
-    override suspend fun listRemoteDirectory(path: String): Result<RemoteDirectoryListing> = runSuspendCatching {
+    override suspend fun listRemoteDirectory(path: String): Result<RemoteDirectoryListing> = suspendRunCatching {
         requireRemoteControl("Remote directory listing")
         withContext(Dispatchers.IO) { bridge.fetchRemoteDirectory(path) }
     }
@@ -423,7 +416,7 @@ class WebRtcProtocolEngine internal constructor(private val bridge: RustEngineBr
             cancel = bridge::cancelFileTransfer,
         )
 
-    override suspend fun selectDisplay(index: Int): Result<Unit> = runCatching {
+    override suspend fun selectDisplay(index: Int): Result<Unit> = suspendRunCatching {
         requireRemoteControl("Display selection")
         bridge.selectDisplay(index)
         _displays.value = bridge.getDisplays()
@@ -437,29 +430,20 @@ class WebRtcProtocolEngine internal constructor(private val bridge: RustEngineBr
         }
     }
 
-    override suspend fun startAudio(): Result<Unit> = runCatching {
+    override suspend fun startAudio(): Result<Unit> = suspendRunCatching {
         requireRemoteControl("Audio")
         bridge.startAudio()
     }
 
-    override suspend fun stopAudio(): Result<Unit> = runCatching {
+    override suspend fun stopAudio(): Result<Unit> = suspendRunCatching {
         requireRemoteControl("Audio")
         bridge.stopAudio()
     }
 
-    override suspend fun sendAudioFrame(frame: AudioFrame): Result<Unit> = runCatching {
+    override suspend fun sendAudioFrame(frame: AudioFrame): Result<Unit> = suspendRunCatching {
         requireRemoteControl("Audio")
         bridge.sendAudio(frame.samples)
     }
-}
-
-/** [runCatching] for suspend blocks: cancellation propagates instead of becoming a failure. */
-private suspend fun <R> runSuspendCatching(block: suspend () -> R): Result<R> = try {
-    Result.success(block())
-} catch (cancelled: CancellationException) {
-    throw cancelled
-} catch (error: Throwable) {
-    Result.failure(error)
 }
 
 fun RustEngineBridge.sendWebrtcTextInput(text: String) {

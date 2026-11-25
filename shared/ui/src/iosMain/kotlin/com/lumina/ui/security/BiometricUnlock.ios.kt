@@ -9,11 +9,15 @@ import platform.LocalAuthentication.LAPolicyDeviceOwnerAuthenticationWithBiometr
 import kotlin.coroutines.resume
 
 @Composable
-internal actual fun rememberBiometricUnlock(): (suspend (String) -> Boolean)? =
-    if (LAContext().canEvaluatePolicy(
+internal actual fun rememberBiometricUnlock(): (suspend (String) -> Boolean)? = if (LAContext().canEvaluatePolicy(
         LAPolicyDeviceOwnerAuthenticationWithBiometrics,
         error = null,
-    )) ::requestBiometricUnlock else null
+    )
+) {
+    ::requestBiometricUnlock
+} else {
+    null
+}
 
 private suspend fun requestBiometricUnlock(title: String): Boolean {
     val context = LAContext()

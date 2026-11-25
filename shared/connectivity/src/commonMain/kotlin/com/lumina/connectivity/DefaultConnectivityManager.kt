@@ -14,6 +14,7 @@ import com.lumina.connectivity.relay.RelayDeviceRegistry
 import com.lumina.connectivity.tailscale.TailscaleProbe
 import com.lumina.connectivity.util.formatHostPort
 import com.lumina.connectivity.util.parsePreconnectEntry
+import com.lumina.domain.coroutines.suspendRunCatching
 import com.lumina.domain.model.ConnectivityPath
 import com.lumina.domain.model.DiscoverySighting
 import com.lumina.domain.model.HostPresence
@@ -326,7 +327,7 @@ class DefaultConnectivityManager(
         return session
     }
 
-    override suspend fun enableTailscale(): Result<Unit> = runCatching {
+    override suspend fun enableTailscale(): Result<Unit> = suspendRunCatching {
         val tailscale = tailscaleProbe.status()
         check(tailscale.available) { "Tailscale is not running on this device" }
         connectionState.value =
@@ -339,7 +340,7 @@ class DefaultConnectivityManager(
         }
     }
 
-    override suspend fun enableWireGuard(config: String): Result<Unit> = runCatching {
+    override suspend fun enableWireGuard(config: String): Result<Unit> = suspendRunCatching {
         connectionState.value = connectionState.value.copy(mode = ConnectionMode.WIREGUARD)
         configRepository.updateConfig { current ->
             current.copy(connectivity = current.connectivity.copy(wireguardEnabled = true))

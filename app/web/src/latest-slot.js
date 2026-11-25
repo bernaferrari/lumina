@@ -1,11 +1,19 @@
-/** Coalesce bursty video packets — only the newest frame is decoded per turn. */
+/**
+ * Coalesce bursty video packets — only the newest frame is decoded per turn.
+ * @template T
+ */
 export class LatestVideoSlot {
   constructor() {
     this.generation = 0;
+    /** @type {T | null} */
     this.packet = null;
     this.scheduled = false;
   }
 
+  /**
+   * @param {T} packet
+   * @param {(latest: T) => void} onDrain
+   */
   publish(packet, onDrain) {
     this.packet = packet;
     if (this.scheduled) return;

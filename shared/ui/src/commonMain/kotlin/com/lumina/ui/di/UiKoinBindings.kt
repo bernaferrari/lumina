@@ -1,5 +1,6 @@
 package com.lumina.ui.di
 
+import com.lumina.domain.logging.LuminaLog
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -9,7 +10,7 @@ import org.koin.core.annotation.Single
 
 /** Last-resort handler so a failed fire-and-forget launch can't kill the process. */
 private val mainCoroutineExceptionHandler = CoroutineExceptionHandler { _, throwable ->
-    println("Uncaught coroutine failure on Main scope: ${throwable.message ?: throwable::class.simpleName}")
+    LuminaLog.error("UiKoinBindings", "Uncaught coroutine failure on Main scope", throwable)
 }
 
 @Single

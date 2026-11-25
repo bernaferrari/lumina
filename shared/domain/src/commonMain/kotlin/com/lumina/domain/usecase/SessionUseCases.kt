@@ -63,7 +63,6 @@ class NegotiateCapabilitiesUseCase(private val configRepository: ConfigRepositor
             clipboardFiles = hostCaps.clipboardFiles && clientCaps.clipboardFiles,
             collaboration = hostCaps.collaboration && clientCaps.collaboration && config.features.collaboration,
             recording = hostCaps.recording && clientCaps.recording && config.features.sessionRecording,
-            printing = hostCaps.printing && clientCaps.printing && config.features.printing,
             maxFps = negotiatedFps,
             maxResolution = profileResolution,
             targetBitrateKbps = negotiatedBitrate,

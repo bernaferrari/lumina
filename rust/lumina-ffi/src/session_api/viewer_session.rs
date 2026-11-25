@@ -75,7 +75,6 @@ impl NativeViewerSession {
         #[cfg(feature = "webrtc")]
         crate::webrtc_transport::disconnect_for_session(&self.lease);
         crate::tunnel::clear_tunnels_for(&self.lease);
-        crate::vpn::clear_vpn_for(&self.lease);
         let mut registry = ENGINE.lock();
         if !registry.close_session(&self.lease) {
             return Err(LuminaFfiError::NotInitialized);
@@ -157,12 +156,6 @@ impl NativeViewerSession {
         dispatch_control_message_for(&self.lease, ControlMessage::chat(text, false))
     }
 
-    pub fn send_whiteboard(&self, paths_json: String) -> Result<(), LuminaFfiError> {
-        let paths: Vec<lumina_core::control::WhiteboardPath> =
-            serde_json::from_str(&paths_json).map_err(|_| LuminaFfiError::Transport)?;
-        dispatch_control_message_for(&self.lease, ControlMessage::whiteboard(&paths))
-    }
-
     pub fn request_switch_sides(&self) -> Result<(), LuminaFfiError> {
         dispatch_control_message_for(&self.lease, ControlMessage::switch_sides())?;
         ENGINE
@@ -189,14 +182,6 @@ impl NativeViewerSession {
                 message,
             }),
         )
-    }
-
-    pub fn start_vpn_tunnel(&self, config_json: String) -> Result<(), LuminaFfiError> {
-        crate::vpn::start_vpn_tunnel_for(&self.lease, config_json)
-    }
-
-    pub fn stop_vpn_tunnel(&self) -> Result<(), LuminaFfiError> {
-        crate::vpn::stop_vpn_tunnel_for(&self.lease)
     }
 
     pub fn tcp_tunnel_open(&self, local_port: u16) -> Result<String, LuminaFfiError> {
@@ -634,7 +619,6 @@ impl Drop for NativeViewerSession {
         #[cfg(feature = "webrtc")]
         crate::webrtc_transport::disconnect_for_session(&self.lease);
         crate::tunnel::clear_tunnels_for(&self.lease);
-        crate::vpn::clear_vpn_for(&self.lease);
         let _ = ENGINE.lock().close_session(&self.lease);
     }
 }

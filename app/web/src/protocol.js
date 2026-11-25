@@ -22,6 +22,7 @@ export const VIDEO_PACKET_HEADER_BYTES = 25;
 export const MAX_SCTP_MESSAGE_SIZE = 64 * 1024;
 const FILE_CHUNK_SIZE = 60 * 1024;
 
+/** @param {ArrayBuffer | ArrayBufferView} buffer */
 export function assertControlMessageSize(buffer) {
   if (!(buffer instanceof ArrayBuffer || ArrayBuffer.isView(buffer))
       || buffer.byteLength > MAX_SCTP_MESSAGE_SIZE) {
@@ -82,8 +83,12 @@ export function parseVideoPacket(buffer) {
   };
 }
 
-/** Matches VideoPacket::authenticated_header on native peers. */
-export function authenticatedVideoHeader(packet, payloadLength = packet.payload.byteLength) {
+/**
+ * Matches VideoPacket::authenticated_header on native peers.
+ * @param {{ keyframe: boolean, encrypted: boolean, timestampUs: number, width: number, height: number, payload?: ArrayBuffer }} packet
+ * @param {number} [payloadLength]
+ */
+export function authenticatedVideoHeader(packet, payloadLength = packet.payload?.byteLength ?? 0) {
   if (!Number.isSafeInteger(packet.timestampUs) || packet.timestampUs < 0 || payloadLength > MAX_VIDEO_PAYLOAD_BYTES) throw new Error("Invalid authenticated video header");
   const header = new Uint8Array(VIDEO_PACKET_HEADER_BYTES);
   header.set([0x4c, 0x4d, 0x4e, 0x31]);
@@ -120,10 +125,13 @@ export const VIDEO_CODEC_STRINGS = {
  *
  * @param {number} x Pointer X coordinate (host space).
  * @param {number} y Pointer Y coordinate (host space).
+ * @param {number} [refWidth]
+ * @param {number} [refHeight]
  * @returns {string} JSON string for `encodeControlInput`.
  */
 export function mouseMove(x, y, refWidth, refHeight) {
-  const reference = Number.isSafeInteger(refWidth) && refWidth > 0 && Number.isSafeInteger(refHeight) && refHeight > 0
+  const reference = refWidth !== undefined && Number.isSafeInteger(refWidth) && refWidth > 0
+    && refHeight !== undefined && Number.isSafeInteger(refHeight) && refHeight > 0
     ? { ref_width: refWidth, ref_height: refHeight } : {};
   return JSON.stringify({ type: "mouse_move", x, y, ...reference });
 }
@@ -142,7 +150,7 @@ export function mouseButton(button, pressed) {
 /**
  * Encode a keyboard event as a JSON control string.
  *
- * @param {string} code   `KeyboardEvent.code` (e.g. "KeyA", "Enter").
+ * @param {string | number} code `KeyboardEvent.code` or numeric key code.
  * @param {boolean} pressed `true` on keydown, `false` on keyup.
  * @returns {string} JSON string for `encodeControlInput`.
  */
@@ -225,6 +233,8 @@ export function encodeControlListDisplays() {
  * Switch the streamed display (`MSG_SELECT_DISPLAY` / 7).
  *
  * @param {number} index Zero-based display index.
+ * @param {number} [request_id]
+ * @param {string} [display_name]
  * @returns {ArrayBuffer} The framed control message.
  */
 export function encodeControlSelectDisplay(index, request_id, display_name) {
@@ -300,7 +310,10 @@ export function encodeControlFileChunk(transferId, offset, data, eof) {
 
 export { FILE_CHUNK_SIZE };
 
-/** Cancel an authenticated file transfer (matches native MSG_FILE_CANCEL). */
+/**
+ * Cancel an authenticated file transfer (matches native MSG_FILE_CANCEL).
+ * @param {string} transferId
+ */
 export function encodeControlFileCancel(transferId) {
   return encodeControlMessage(56, new TextEncoder().encode(JSON.stringify({ transfer_id: transferId })));
 }

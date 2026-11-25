@@ -210,4 +210,133 @@ mod tests {
         assert!(!verify(Some("00".repeat(32))).0);
         assert!(verify(Some(observed.to_uppercase())).0);
     }
+
+    #[derive(Debug)]
+    struct StubPlatformVerifier {
+        accept: bool,
+    }
+
+    impl ServerCertVerifier for StubPlatformVerifier {
+        fn verify_server_cert(
+            &self,
+            _end_entity: &CertificateDer<'_>,
+            _intermediates: &[CertificateDer<'_>],
+            _server_name: &ServerName<'_>,
+            _ocsp_response: &[u8],
+            _now: UnixTime,
+        ) -> Result<ServerCertVerified, Error> {
+            if self.accept {
+                Ok(ServerCertVerified::assertion())
+            } else {
+                Err(Error::General("platform rejected".into()))
+            }
+        }
+
+        fn verify_tls12_signature(
+            &self,
+            _message: &[u8],
+            _cert: &CertificateDer<'_>,
+            _dss: &DigitallySignedStruct,
+        ) -> Result<HandshakeSignatureValid, Error> {
+            Ok(HandshakeSignatureValid::assertion())
+        }
+
+        fn verify_tls13_signature(
+            &self,
+            _message: &[u8],
+            _cert: &CertificateDer<'_>,
+            _dss: &DigitallySignedStruct,
+        ) -> Result<HandshakeSignatureValid, Error> {
+            Ok(HandshakeSignatureValid::assertion())
+        }
+
+        fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+            vec![SignatureScheme::ED25519]
+        }
+    }
+
+    #[test]
+    fn cert_fingerprint_hex_matches_known_sha256_vectors() {
+        // SHA-256("") = e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+        let empty = cert_fingerprint_hex(b"");
+        assert_eq!(
+            empty,
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(empty.len(), 64);
+        assert!(empty.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f')));
+    }
+
+    #[test]
+    fn mismatched_pin_rejects_even_when_platform_verifier_would_accept() {
+        let certificate = CertificateDer::from(b"rotated server cert".as_slice());
+        let observed = cert_fingerprint_hex(certificate.as_ref());
+        let name = ServerName::try_from("rdp.example.test").unwrap();
+        let rejection = Arc::new(Mutex::new(None));
+        let verifier = RdpCertVerifier {
+            pinned: Some("ff".repeat(32)),
+            platform: Some(Arc::new(StubPlatformVerifier { accept: true })),
+            rejection: rejection.clone(),
+        };
+        let err = verifier
+            .verify_server_cert(&certificate, &[], &name, &[], UnixTime::now())
+            .unwrap_err();
+        assert!(err.to_string().contains("changed"));
+        let recorded = rejection.lock().unwrap().take().expect("rejection message");
+        assert!(recorded.contains(&observed));
+        assert!(recorded.contains("changed"));
+    }
+
+    #[test]
+    fn unpinned_verifier_delegates_to_platform_and_records_rejection_on_failure() {
+        let certificate = CertificateDer::from(b"ca-signed cert".as_slice());
+        let observed = cert_fingerprint_hex(certificate.as_ref());
+        let name = ServerName::try_from("rdp.example.test").unwrap();
+
+        // Platform accepts -> handshake allowed, no rejection recorded.
+        let ok_rejection = Arc::new(Mutex::new(None));
+        let ok_verifier = RdpCertVerifier {
+            pinned: None,
+            platform: Some(Arc::new(StubPlatformVerifier { accept: true })),
+            rejection: ok_rejection.clone(),
+        };
+        assert!(
+            ok_verifier
+                .verify_server_cert(&certificate, &[], &name, &[], UnixTime::now())
+                .is_ok()
+        );
+        assert!(ok_rejection.lock().unwrap().is_none());
+
+        // Platform rejects -> fails with guidance containing observed SHA-256.
+        let fail_rejection = Arc::new(Mutex::new(None));
+        let fail_verifier = RdpCertVerifier {
+            pinned: None,
+            platform: Some(Arc::new(StubPlatformVerifier { accept: false })),
+            rejection: fail_rejection.clone(),
+        };
+        assert!(
+            fail_verifier
+                .verify_server_cert(&certificate, &[], &name, &[], UnixTime::now())
+                .is_err()
+        );
+        let msg = fail_rejection.lock().unwrap().take().unwrap();
+        assert!(msg.contains("could not be verified"));
+        assert!(msg.contains(&observed));
+    }
+
+    #[test]
+    fn extract_public_key_rejects_malformed_der_and_verifier_lists_modern_schemes() {
+        assert!(extract_tls_server_public_key(b"").is_err());
+        assert!(extract_tls_server_public_key(b"not a valid x509 cert").is_err());
+
+        let verifier = RdpCertVerifier {
+            pinned: None,
+            platform: None,
+            rejection: Arc::new(Mutex::new(None)),
+        };
+        let schemes = verifier.supported_verify_schemes();
+        assert!(schemes.contains(&SignatureScheme::ECDSA_NISTP256_SHA256));
+        assert!(schemes.contains(&SignatureScheme::ED25519));
+        assert!(schemes.contains(&SignatureScheme::RSA_PSS_SHA256));
+    }
 }

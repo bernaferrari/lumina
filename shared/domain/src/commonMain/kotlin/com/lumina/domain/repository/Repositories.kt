@@ -66,16 +66,9 @@ interface SavedHostRepository {
     suspend fun deleteByHostId(hostId: String)
 }
 
-data class SavedProfileRead(
-    val profiles: List<ConnectionProfile>,
-    val unreadable: List<UnreadableSavedProfile> = emptyList(),
-)
+data class SavedProfileRead(val profiles: List<ConnectionProfile>, val unreadable: List<UnreadableSavedProfile> = emptyList())
 
-data class UnreadableSavedProfile(
-    val id: String,
-    val name: String,
-    val reason: SavedProfileFailure,
-)
+data class UnreadableSavedProfile(val id: String, val name: String, val reason: SavedProfileFailure)
 
 enum class SavedProfileFailure { InvalidRecord, CredentialUnavailable }
 
@@ -90,10 +83,7 @@ interface SessionRepository {
 
     suspend fun saveProfile(profile: ConnectionProfile)
 
-    suspend fun resolveSshProfile(
-        profile: ConnectionProfile,
-        vault: com.lumina.domain.security.CredentialVault,
-    ): ConnectionProfile {
+    suspend fun resolveSshProfile(profile: ConnectionProfile, vault: com.lumina.domain.security.CredentialVault): ConnectionProfile {
         val ssh = profile.sshTunnel ?: return profile
         ssh.password?.takeIf(String::isNotBlank)?.let { password ->
             vault.saveSshPassword(profile.id, profile.name, password)

@@ -62,8 +62,6 @@ features:
   fileDragDrop: true
   collaboration: true
   sessionRecording: true
-  aiAssist: false
-  printing: false
   usbPassthrough: false
   # Experimental, config-file only (no Settings UI yet); default off:
   #   virtualDisplayLab — the "screen for this device" actions: "Make a screen for

@@ -10,10 +10,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -29,6 +29,19 @@ import com.lumina.domain.model.SshTunnelConfig
 import com.lumina.domain.security.ImportedSshKeys
 import com.lumina.ui.platform.luminaFilePickerType
 import com.lumina.ui.platform.readSshKeyFile
+import com.lumina.ui.res.Res
+import com.lumina.ui.res.protocol_computer_address
+import com.lumina.ui.res.protocol_discard
+import com.lumina.ui.res.protocol_discard_body
+import com.lumina.ui.res.protocol_discard_title
+import com.lumina.ui.res.protocol_hide_options
+import com.lumina.ui.res.protocol_invalid_address
+import com.lumina.ui.res.protocol_invalid_port
+import com.lumina.ui.res.protocol_options
+import com.lumina.ui.res.protocol_save_error
+import com.lumina.ui.res.protocol_ssh_fingerprint
+import com.lumina.ui.res.protocol_ssh_fingerprint_hint
+import com.lumina.ui.res.protocol_ssh_fingerprint_invalid
 import com.lumina.ui.res.protocol_ssh_import_key
 import com.lumina.ui.res.protocol_ssh_key_import_error
 import com.lumina.ui.res.protocol_ssh_key_imported
@@ -40,19 +53,6 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import com.lumina.ui.res.Res
-import com.lumina.ui.res.protocol_save_error
-import com.lumina.ui.res.protocol_computer_address
-import com.lumina.ui.res.protocol_discard
-import com.lumina.ui.res.protocol_discard_body
-import com.lumina.ui.res.protocol_discard_title
-import com.lumina.ui.res.protocol_hide_options
-import com.lumina.ui.res.protocol_invalid_address
-import com.lumina.ui.res.protocol_invalid_port
-import com.lumina.ui.res.protocol_options
-import com.lumina.ui.res.protocol_ssh_fingerprint
-import com.lumina.ui.res.protocol_ssh_fingerprint_hint
-import com.lumina.ui.res.protocol_ssh_fingerprint_invalid
 import org.jetbrains.compose.resources.stringResource
 
 /**

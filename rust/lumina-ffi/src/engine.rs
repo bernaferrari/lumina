@@ -215,6 +215,7 @@ impl EngineState {
         self.control_generation = generation;
     }
 
+    #[cfg(any(test, feature = "software-decode"))]
     pub(crate) fn current_session(&self) -> Option<SessionLease> {
         self.session.is_active().then(|| self.session.clone())
     }
@@ -449,6 +450,7 @@ impl EngineRegistry {
 
     /// Replace only the legacy active session. Other registry-owned sessions
     /// remain alive and retain their callbacks, credentials and requests.
+    #[cfg(test)]
     pub(crate) fn replace_session(&mut self) -> SessionLease {
         if let Some(generation) = self.active_generation {
             if let Some(session) = self
@@ -469,6 +471,7 @@ impl EngineRegistry {
 
     /// Invalidate and remove the active session without disturbing any other
     /// registry-owned session.
+    #[cfg(test)]
     pub(crate) fn invalidate_session(&mut self) {
         if let Some(generation) = self.active_generation {
             if let Some(session) = self
@@ -484,6 +487,7 @@ impl EngineRegistry {
         }
     }
 
+    #[cfg(any(test, feature = "software-decode"))]
     pub(crate) fn current_session(&self) -> Option<SessionLease> {
         self.active_state().current_session()
     }
@@ -495,6 +499,7 @@ impl EngineRegistry {
             .and_then(EngineState::current_session)
     }
 
+    #[cfg(test)]
     pub(crate) fn current_generation(&self) -> u64 {
         self.active_state()
             .current_session()
@@ -553,6 +558,7 @@ impl EngineRegistry {
             .unwrap_or(false)
     }
 
+    #[cfg(test)]
     pub(crate) fn arm_empty_connect(&mut self) -> u64 {
         self.empty_state.connection = lumina_core::viewer_lifecycle::ConnectionPhase::Connecting;
         self.empty_state.disconnect_epoch
@@ -605,10 +611,6 @@ impl EngineRegistry {
         self.sessions
             .get(&lease.generation())
             .and_then(|state| state.credential_for(lease))
-    }
-
-    pub(crate) fn set_credential(&mut self, credential: Option<Vec<u8>>) {
-        self.active_state_mut().set_credential(credential);
     }
 
     #[cfg(feature = "software-decode")]
@@ -786,29 +788,7 @@ pub(crate) fn send_control_message(
     })
 }
 
-pub(crate) fn dispatch_control_message(message: ControlMessage) -> Result<(), LuminaFfiError> {
-    #[cfg(feature = "webrtc")]
-    if crate::webrtc_transport::is_connected() {
-        return crate::webrtc_transport::send_control(message);
-    }
-    let (runtime, control) = {
-        let state = ENGINE.lock();
-        let runtime = state
-            .runtime
-            .clone()
-            .ok_or(LuminaFfiError::NotInitialized)?;
-        let control = state
-            .control_stream
-            .clone()
-            .ok_or(LuminaFfiError::NotInitialized)?;
-        (runtime, control)
-    };
-    send_control_message(&runtime, &control, message)
-}
-
-/// Send a control message through one captured native session. This is the
-/// session-owned counterpart to the legacy active-session helper above; it
-/// intentionally does not fall back to whichever session is currently active.
+/// Send a control message through one captured native session.
 pub(crate) fn dispatch_control_message_for(
     session: &SessionLease,
     message: ControlMessage,

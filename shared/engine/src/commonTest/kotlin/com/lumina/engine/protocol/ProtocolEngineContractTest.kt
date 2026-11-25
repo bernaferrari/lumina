@@ -221,7 +221,6 @@ class ProtocolEngineContractTest {
             assertFalse(capability.clipboardFiles)
             assertFalse(capability.collaboration)
             assertFalse(capability.recording)
-            assertFalse(capability.printing)
             assertFalse(capability.e2ee)
         }
         listOf(native, webRtc).forEach { capability ->

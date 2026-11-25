@@ -2,30 +2,32 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
-import { hostKeyCode, shouldCaptureKey } from '../src/keyboard.js';
-const source = fs.readFileSync(new URL('../src/app.js', import.meta.url), 'utf8');
+import { pasteLocalClipboard } from '../src/viewer-shortcuts.js';
+import { forwardCanvasKey } from '../src/viewer-input.js';
+
 test('pending clipboard paste keeps its initiating connection', async () => {
   let resolve, current = true;
   const sent = [];
-  const context = vm.createContext({ state: { connected: true, watchOnly: false },
-    sessionControl: { captureTransport: () => ({ sendInput: text => { if (current) sent.push(text); } }) },
-    navigator: { clipboard: { readText: () => new Promise(done => { resolve = done; }) } },
-    pasteText: text => text, setStatus() {}, sendInput: () => assert.fail('unowned send'),
+  pasteLocalClipboard({
+    state: { connected: true, watchOnly: false },
+    sessionControl: { captureTransport: () => ({ sendInput: text => { if (current) sent.push(text); return true; } }) },
+    clipboard: { readText: () => new Promise(done => { resolve = done; }) },
+    setStatus() {},
   });
-  vm.runInContext(source.slice(source.indexOf('function pasteLocalClipboard()'), source.indexOf('function handleGlobalKeydown')), context);
-  context.pasteLocalClipboard();
   current = false;
   resolve('fixture clipboard');
   await Promise.resolve();
   assert.deepEqual(sent, []);
 });
+
 test('locally consumed shortcut is not forwarded by canvas', () => {
-  const context = vm.createContext({ state: { connected: true, watchOnly: false }, hostKeyCode, shouldCaptureKey,
-    held: { pressKey: () => assert.fail('forwarded consumed key') },
-  });
-  const start = source.indexOf('  const forwardKey = (event) => {');
-  vm.runInContext(source.slice(start, source.indexOf('  els.canvas.addEventListener("keydown", forwardKey)', start)) + '\nglobalThis.forward = forwardKey;', context);
-  context.forward({ defaultPrevented: true, code: 'F11', key: 'F11', type: 'keydown' });
+  forwardCanvasKey(
+    { defaultPrevented: true, code: 'F11', key: 'F11', type: 'keydown' },
+    {
+      state: { connected: true, watchOnly: false },
+      held: { pressKey: () => assert.fail('forwarded consumed key'), releaseKey: () => assert.fail('forwarded consumed key') },
+    },
+  );
 });
 test('VNC gateway authenticates before requesting its target', () => {
   const messages = [];

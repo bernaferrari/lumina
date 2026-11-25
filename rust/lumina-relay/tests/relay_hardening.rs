@@ -1166,3 +1166,15 @@ async fn a_2fa_code_opens_one_session_only() {
     assert!(!e.totp_last_steps.contains_key("long-ago"));
     assert!(e.totp_last_steps.contains_key(&device_id));
 }
+
+#[tokio::test]
+async fn magic_link_stub_route_is_not_exposed() {
+    let app = build_router(test_state(), false);
+    let (status, _) = post_json(
+        &app,
+        "/v1/auth/magic-link/request",
+        serde_json::json!({ "email": "user@example.com" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}

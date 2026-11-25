@@ -2,9 +2,9 @@ package com.lumina.engine.rust
 
 import com.lumina.domain.model.RemoteDisplay
 import com.lumina.engine.host.HostStreamRuntimeConfig
-import com.lumina.engine.platform.RustDiscoveredHost
 import com.lumina.engine.platform.OwnedVncFrame
 import com.lumina.engine.platform.OwnedVncSession
+import com.lumina.engine.platform.RustDiscoveredHost
 import com.lumina.engine.platform.RustSftpEntry
 import com.lumina.engine.platform.RustSftpListing
 import com.lumina.engine.platform.RustSshExecResult
@@ -191,8 +191,7 @@ internal object UniffiBridgeCore {
     fun rdpReceiveFile(generation: ULong, path: String, fileName: String, localPath: String): NativeDownloadReceipt =
         ffiJvmCall { uniffi.lumina_ffi.rdpReceiveFile(generation, path, fileName, localPath).toDownloadReceipt() }
 
-    private fun uniffi.lumina_ffi.LuminaDownloadReceipt.toDownloadReceipt() =
-        NativeDownloadReceipt(bytes.toLong(), completionToken)
+    private fun uniffi.lumina_ffi.LuminaDownloadReceipt.toDownloadReceipt() = NativeDownloadReceipt(bytes.toLong(), completionToken)
 
     fun rdpShareDownload(remotePath: String, localPath: String): Long =
         ffiJvmCall { uniffi.lumina_ffi.rdpShareDownload(remotePath, localPath).toLong() }
@@ -288,11 +287,17 @@ internal object UniffiBridgeCore {
                 session.sftpReceive(remotePath, fileName, localPath).toDownloadReceipt()
             }
 
-            override fun sftpUpload(localPath: String, remotePath: String): Long = ffiJvmCall { session.sftpUpload(localPath, remotePath).toLong() }
+            override fun sftpUpload(localPath: String, remotePath: String): Long = ffiJvmCall {
+                session.sftpUpload(localPath, remotePath).toLong()
+            }
 
-            override fun sftpUploadBytes(data: ByteArray, remotePath: String): Long = ffiJvmCall { session.sftpUploadBytes(data, remotePath).toLong() }
+            override fun sftpUploadBytes(data: ByteArray, remotePath: String): Long = ffiJvmCall {
+                session.sftpUploadBytes(data, remotePath).toLong()
+            }
 
-            override fun sftpReadBytes(remotePath: String, maxBytes: Long): ByteArray? = ffiJvmCall { session.sftpReadBytes(remotePath, maxBytes.toULong()) }
+            override fun sftpReadBytes(remotePath: String, maxBytes: Long): ByteArray? = ffiJvmCall {
+                session.sftpReadBytes(remotePath, maxBytes.toULong())
+            }
 
             override fun sshExec(command: String): RustSshExecResult = ffiJvmCall {
                 val result = session.sshExec(command)
@@ -303,22 +308,36 @@ internal object UniffiBridgeCore {
 
     private fun LuminaDisplay.toVncDisplay() = RustVncDisplay(index.toInt(), width.toInt(), height.toInt(), name, primary)
 
-    private fun uniffi.lumina_ffi.LuminaVncCursor.toVncCursor() = RustVncCursor(width.toInt(), height.toInt(), hotspotX.toInt(), hotspotY.toInt(), rgba)
+    private fun uniffi.lumina_ffi.LuminaVncCursor.toVncCursor() =
+        RustVncCursor(width.toInt(), height.toInt(), hotspotX.toInt(), hotspotY.toInt(), rgba)
 
     private fun VncSshConfig.toVncSshConfig() = LuminaVncSshConfig(
-        host, port.toUShort(), username, password, privateKeyPath, hostKeyFingerprint, remoteHost, remotePort.toUShort().takeIf { remotePort > 0 },
+        host,
+        port.toUShort(),
+        username,
+        password,
+        privateKeyPath,
+        hostKeyFingerprint,
+        remoteHost,
+        remotePort.toUShort().takeIf {
+            remotePort >
+                0
+        },
     )
 
     private fun uniffi.lumina_ffi.LuminaSftpListing.toVncSftpListing() = RustSftpListing(
-        currentPath, parentPath, entries.map { RustSftpEntry(it.name, it.path, it.isDir, it.sizeBytes.toLong()) },
+        currentPath,
+        parentPath,
+        entries.map { RustSftpEntry(it.name, it.path, it.isDir, it.sizeBytes.toLong()) },
     )
 
     private fun vncClipboardCallback(onText: (String) -> Unit, image: (ByteArray) -> Unit) = object : LuminaVncClipboardCallback {
         override fun onClipboard(text: String) = NativeCallbackFailures.guard("LuminaVncClipboardCallback.onClipboard") { onText(text) }
 
-        override fun onClipboardImage(mimeType: String, data: ByteArray) = NativeCallbackFailures.guard("LuminaVncClipboardCallback.onClipboardImage") {
-            if (data.isNotEmpty()) image(data)
-        }
+        override fun onClipboardImage(mimeType: String, data: ByteArray) =
+            NativeCallbackFailures.guard("LuminaVncClipboardCallback.onClipboardImage") {
+                if (data.isNotEmpty()) image(data)
+            }
     }
 
     fun vncSessionToken(): ULong = ffiJvmCall { uniffi.lumina_ffi.vncSessionToken().generation }

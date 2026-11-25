@@ -222,8 +222,6 @@ data class FeatureFlags(
     val sessionRecording: Boolean = true,
     /** When false, sessions negotiate without bidirectional audio. */
     val sessionAudio: Boolean = true,
-    val aiAssist: Boolean = false,
-    val printing: Boolean = false,
     val usbPassthrough: Boolean = false,
     /**
      * Experimental "screen for this device" actions (the LUMINA-1 headless output):
@@ -250,7 +248,6 @@ data class FeatureFlags(
 
 @Serializable
 data class PluginSettings(val enabled: List<String> = emptyList(), val marketplaceUrl: String? = null, val sandboxed: Boolean = true)
-
 
 /** Passwords without an issuing route are intentionally unusable. */
 fun LuminaConfig.relayRoutingPasswordFor(deviceId: String, relayUrl: String): String? {

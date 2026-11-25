@@ -1,5 +1,7 @@
 package com.lumina.ui.platform
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.awt.Image
 import java.awt.Toolkit
 import java.awt.datatransfer.DataFlavor
@@ -8,8 +10,6 @@ import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import javax.imageio.ImageIO
 import javax.imageio.stream.MemoryCacheImageOutputStream
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 private fun readDesktopClipboardContent(): ClipboardContent? {
     val clipboard = Toolkit.getDefaultToolkit().systemClipboard

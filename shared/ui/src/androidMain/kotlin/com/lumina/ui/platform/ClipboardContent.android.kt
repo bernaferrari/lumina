@@ -3,10 +3,10 @@ package com.lumina.ui.platform
 import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
-import java.io.ByteArrayOutputStream
-import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.IOException
 
 private fun readAndroidClipboardContent(): ClipboardContent? {
     val context = clipboardContext ?: return null
@@ -62,7 +62,6 @@ private fun readImageFromUri(context: Context, uri: Uri): ClipboardContent.Image
         mimeType = mime,
     )
 }
-
 
 internal actual suspend fun readClipboardContentForTransfer(): ClipboardContent? =
     withContext(Dispatchers.IO) { readAndroidClipboardContent() }

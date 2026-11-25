@@ -390,8 +390,6 @@ internal fun SessionFloatingToolbar(
             onScreenshot = { viewModel.takeScreenshot() },
             screenshotEnabled = screenshotReason == null,
             screenshotDisabledReason = screenshotReason,
-            onToggleAnnotation = { viewModel.toggleAnnotationMode() },
-            annotationMode = input.annotationMode,
             onSwitchSides = { viewModel.switchSides() },
             switchSidesSupported = com.lumina.engine.protocol.SWITCH_SIDES_CAPABILITY in peerCapabilities,
             onToggleReverseScroll = { viewModel.toggleReverseScroll() },
@@ -407,8 +405,6 @@ internal fun SessionFloatingToolbar(
             } else {
                 null
             },
-            onToggleVpn = { viewModel.toggleVpn() },
-            vpnActive = tools.vpnTunnelActive,
             developerMode = developerMode,
             placement = placement,
         )
@@ -580,7 +576,11 @@ internal fun SessionFileTransfers(
                             Text(
                                 if (transfer.direction == TransferDirection.UPLOAD &&
                                     transfer.itemKind != com.lumina.engine.protocol.TransferItemKind.Folder
-                                ) l10nChooseAnotherFile else l10nOpenRemoteFiles,
+                                ) {
+                                    l10nChooseAnotherFile
+                                } else {
+                                    l10nOpenRemoteFiles
+                                },
                             )
                         }
                     }

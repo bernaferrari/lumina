@@ -1,5 +1,6 @@
 package com.lumina.engine.decode
 
+import com.lumina.domain.logging.LuminaLog
 import com.lumina.engine.rust.NativeLibraryLoader
 import com.sun.jna.Library
 import com.sun.jna.Native
@@ -25,7 +26,7 @@ object DesktopNativePresent {
                 NativeLibrary.getInstance("lumina_ffi").getFunction("lumina_present_attach_to_awt_surface")
                 lib
             }.onFailure { failure ->
-                System.err.println("Native video presentation unavailable: ${failure.javaClass.simpleName}")
+                LuminaLog.warn("DesktopNativePresent", "Native video presentation unavailable", failure)
             }.getOrNull()
         } else {
             null

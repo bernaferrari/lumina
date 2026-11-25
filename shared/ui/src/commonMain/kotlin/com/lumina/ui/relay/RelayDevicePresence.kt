@@ -4,6 +4,7 @@ import com.lumina.connectivity.relay.RelayDeviceRegistry
 import com.lumina.connectivity.relay.isRelayDeviceId
 import com.lumina.connectivity.relay.manualRelayHostId
 import com.lumina.connectivity.relay.relayCredentialOrigin
+import com.lumina.domain.coroutines.suspendRunCatching
 import com.lumina.domain.model.HostOnlineStatus
 import com.lumina.domain.model.LuminaConfig
 import com.lumina.domain.repository.ConfigRepository
@@ -45,6 +46,7 @@ class RelayDevicePresence(
     private var heartbeatJob: Job? = null
     private var heartbeatCreds: HeartbeatCreds? = null
     private var statusJob: Job? = null
+
     @Volatile private var statusRequest: StatusRequest? = null
 
     /**
@@ -149,9 +151,12 @@ class RelayDevicePresence(
                 )
             }
             val committed = configRepository.getConfig().connectivity
-            if (!owner.sameAuthority(committed) || committed.relayDeviceId != registration.deviceId ||
+            if (!owner.sameAuthority(committed) ||
+                committed.relayDeviceId != registration.deviceId ||
                 committed.relayDeviceToken != registration.token
-            ) return@withLock Result.success(Unit)
+            ) {
+                return@withLock Result.success(Unit)
+            }
             val registeredOwner = RelayRegistrationOwner(committed)
             if (committed.pinMyComputerOnRelay) {
                 try {
@@ -223,7 +228,7 @@ class RelayDevicePresence(
         statusJob =
             scope.launch {
                 while (isActive && statusRequest === request) {
-                    val result = runCatching {
+                    val result = suspendRunCatching {
                         val byDevice = checker.checkAll(targetIds)
                         routes.mapNotNull { (hostId, relayId) -> byDevice[relayId]?.let { hostId to it } }.toMap()
                     }
@@ -270,7 +275,7 @@ class RelayDevicePresence(
             scope.launch {
                 while (isActive) {
                     if (!owner.ownsHeartbeat(configRepository.getConfig().connectivity)) break
-                    runCatching {
+                    suspendRunCatching {
                         relayDeviceRegistry.heartbeat(relayUrl, deviceId, token)
                     }
                     delay(30_000)
@@ -280,7 +285,13 @@ class RelayDevicePresence(
 }
 
 /** Credentials used to authenticate the relay status poll; a change restarts the poll. */
-private data class StatusRequest(val relayUrl: String, val deviceId: String, val token: String, val revision: Long, val routes: Map<String, String>)
+private data class StatusRequest(
+    val relayUrl: String,
+    val deviceId: String,
+    val token: String,
+    val revision: Long,
+    val routes: Map<String, String>,
+)
 
 internal fun relayStatusRoutes(config: LuminaConfig, hostIds: Set<String>): Map<String, String> {
     val relayUrl = config.connectivity.relayUrl ?: return emptyMap()

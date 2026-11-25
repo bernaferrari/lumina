@@ -673,7 +673,7 @@ fn initialize_parses_capabilities_json_and_ignores_unknown_fields() {
     initialize(
         "test-session-parse".into(),
         None,
-        r#"{"transport":"QUIC","video_codec":"H264","audio_codec":"OPUS","bidirectional_audio":false,"bidirectional_video":false,"file_transfer":true,"clipboard_files":false,"collaboration":false,"recording":false,"printing":false,"max_fps":60,"max_width":1920,"max_height":1080,"e2ee":true,"unknown_field":1}"#
+        r#"{"transport":"QUIC","video_codec":"H264","audio_codec":"OPUS","bidirectional_audio":false,"bidirectional_video":false,"file_transfer":true,"clipboard_files":false,"collaboration":false,"recording":false,"max_fps":60,"max_width":1920,"max_height":1080,"e2ee":true,"unknown_field":1}"#
             .into(),
     );
     {

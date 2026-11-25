@@ -69,8 +69,8 @@ internal fun Modifier.remoteCursorPresentation(
     val cache = remember { DrawPhaseCursorCache(::remoteCursorBitmap) }
     this.pointerHoverIcon(
         when {
-            hideLocal -> hiddenIcon!!
-            local -> icon!!
+            hideLocal -> hiddenIcon
+            local -> icon
             else -> PointerIcon.Default
         },
     )

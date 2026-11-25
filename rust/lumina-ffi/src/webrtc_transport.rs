@@ -350,18 +350,10 @@ impl Drop for WebRtcConnectGuard {
     }
 }
 
-/// Registry-owned WebRTC state. Exported functions resolve the active session
-/// for legacy API compatibility; workers retain their own session/transport
+/// Registry-owned WebRTC state. Workers retain their own session/transport
 /// lease and never resolve through whichever session is active later.
 static WEBRTC: std::sync::LazyLock<Mutex<WebRtcEngineRegistry>> =
     std::sync::LazyLock::new(|| Mutex::new(WebRtcEngineRegistry::default()));
-
-fn active_session() -> Result<crate::engine::SessionLease, LuminaFfiError> {
-    crate::engine::ENGINE
-        .lock()
-        .current_session()
-        .ok_or(LuminaFfiError::NotInitialized)
-}
 
 fn begin_connect_for(
     session: crate::engine::SessionLease,
@@ -383,11 +375,10 @@ fn begin_connect_for(
     Ok((session, disconnect_epoch))
 }
 
-pub(crate) fn is_connected() -> bool {
-    let Ok(session) = active_session() else {
-        return false;
-    };
-    is_connected_for(&session)
+#[cfg(test)]
+fn is_connected() -> bool {
+    let session = crate::engine::ENGINE.lock().current_session();
+    session.is_some_and(|session| is_connected_for(&session))
 }
 
 /// Resolve only the captured owner. Release WEBRTC before consulting ENGINE
@@ -414,13 +405,6 @@ pub(crate) fn is_connected_for(session: &crate::engine::SessionLease) -> bool {
     })
 }
 
-pub(crate) fn get_displays() -> Vec<LuminaDisplay> {
-    let Ok(session) = active_session() else {
-        return Vec::new();
-    };
-    get_displays_for(&session).unwrap_or_default()
-}
-
 pub(crate) fn get_displays_for(
     session: &crate::engine::SessionLease,
 ) -> Result<Vec<LuminaDisplay>, LuminaFfiError> {
@@ -429,11 +413,6 @@ pub(crate) fn get_displays_for(
         .state_for(session)
         .map(|state| state.displays.clone())
         .ok_or(LuminaFfiError::NotInitialized)
-}
-
-pub(crate) fn send_control(message: ControlMessage) -> Result<(), LuminaFfiError> {
-    let session = active_session()?;
-    send_control_for(&session, message)
 }
 
 pub(crate) struct WebRtcRecoverySender {
@@ -580,10 +559,6 @@ pub(crate) fn send_control_for_transport(
 /// The control pump is the sole consumer of recv_control(); this registers a
 /// reply slot it fills when the MSG_DISPLAY_LIST response arrives (mirrors
 /// the engine path's pending_display_response design in session_api.rs).
-pub(crate) fn fetch_displays() -> Result<Vec<LuminaDisplay>, LuminaFfiError> {
-    fetch_displays_for(&active_session()?)
-}
-
 pub(crate) fn fetch_displays_for(
     session: &crate::engine::SessionLease,
 ) -> Result<Vec<LuminaDisplay>, LuminaFfiError> {

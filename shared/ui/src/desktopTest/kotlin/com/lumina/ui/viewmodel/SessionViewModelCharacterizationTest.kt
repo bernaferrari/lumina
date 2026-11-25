@@ -46,12 +46,7 @@ import com.lumina.engine.protocol.VideoFrame
 import com.lumina.engine.rust.RustEngineBridge
 import com.lumina.eventlog.InteractionLogger
 import com.lumina.eventlog.JsonlEventLogWriter
-import com.lumina.plugins.BuiltinPluginLoader
 import com.lumina.plugins.DefaultPluginEventBus
-import com.lumina.plugins.DefaultPluginRegistry
-import com.lumina.plugins.LuminaPlugin
-import com.lumina.plugins.PluginLoader
-import com.lumina.plugins.PluginMetadata
 import com.lumina.plugins.SessionPluginCoordinator
 import com.lumina.ui.di.luminaRootModule
 import com.lumina.ui.platform.ReceivedFileExportOutcome
@@ -74,9 +69,12 @@ import com.lumina.ui.viewmodel.connectionErrorText
 import com.lumina.ui.viewmodel.session.FakeConfigRepository
 import com.lumina.ui.viewmodel.session.NoOpHostRepository
 import com.lumina.ui.viewmodel.session.SessionConnectCoordinator
+import com.lumina.ui.viewmodel.session.SessionEnvironment
 import com.lumina.ui.viewmodel.session.SessionInputActions
 import com.lumina.ui.viewmodel.session.SessionMediaServices
+import com.lumina.ui.viewmodel.session.SessionPersistence
 import com.lumina.ui.viewmodel.session.SessionRemoteIo
+import com.lumina.ui.viewmodel.session.SessionServices
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -315,7 +313,7 @@ class SessionViewModelCharacterizationTest {
         val remoteIo = SessionRemoteIo()
         val connectivity = RecordingConnectivityManager()
         val factory = ScriptedEngineFactory(engine, replacementEngine, secondReplacementEngine)
-        val plugins = SessionPluginCoordinator(DefaultPluginRegistry(UnusedPluginLoader, BuiltinPluginLoader(eventBus)), eventBus)
+        val plugins = SessionPluginCoordinator(eventBus)
         val previews = HostPreviewStore()
         val interactionLogger = InteractionLogger(
             JsonlEventLogWriter(logDir.resolve("events.jsonl").toString()),
@@ -352,11 +350,20 @@ class SessionViewModelCharacterizationTest {
             null
         }
         val vm = productionKoin?.koin?.get<SessionViewModel>() ?: SessionViewModel(
-            sessionConnect = coordinator, sessionMedia = media, sessionInput = input, sessionRemoteIo = remoteIo,
-            connectivity = connectivity, engineFactory = factory, pluginCoordinator = plugins,
-            configRepository = configRepository, interactionLogger = interactionLogger,
-            rustBridge = bridge, credentialVault = vault, parentScope = vmScope,
-            receivedFilesHistory = receivedFilesHistory ?: createReceivedFilesHistory(vmScope),
+            services = SessionServices(connect = coordinator, media = media, input = input, remoteIo = remoteIo),
+            environment = SessionEnvironment(
+                connectivity = connectivity,
+                engineFactory = factory,
+                pluginCoordinator = plugins,
+                rustBridge = bridge,
+            ),
+            persistence = SessionPersistence(
+                configRepository = configRepository,
+                credentialVault = vault,
+                interactionLogger = interactionLogger,
+                receivedFilesHistory = receivedFilesHistory ?: createReceivedFilesHistory(vmScope),
+            ),
+            parentScope = vmScope,
         )
         val effects = ConcurrentLinkedQueue<SessionSideEffect>()
         val collectors = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -635,9 +642,17 @@ class SessionViewModelCharacterizationTest {
             assertSame(history, koin.get<ReceivedFilesHistory>(), "The production provider must be a singleton")
             second = koin.get<SessionViewModel>()
             assertNotSame(harness.vm, second, "The production SessionVM registration remains a factory")
-            val field = SessionViewModel::class.java.getDeclaredField("receivedFilesHistory").apply { isAccessible = true }
-            assertSame(history, field.get(harness.vm), "FIR must inject history rather than call a constructor default")
-            assertSame(history, field.get(second), "A replacement session must share the same app owner")
+            val field = SessionViewModel::class.java.getDeclaredField("persistence").apply { isAccessible = true }
+            assertSame(
+                history,
+                (field.get(harness.vm) as SessionPersistence).receivedFilesHistory,
+                "FIR must inject history rather than call a constructor default",
+            )
+            assertSame(
+                history,
+                (field.get(second) as SessionPersistence).receivedFilesHistory,
+                "A replacement session must share the same app owner",
+            )
             harness.vm.close()
             assertTrue(history.entries.value.isEmpty())
         } finally {
@@ -1914,7 +1929,7 @@ class SessionViewModelCharacterizationTest {
             val progress = FileTransferProgress("busy-transfer", 0, 100, state = FileTransferState.Transferring)
             harness.engine.fileTransfers.value = listOf(progress)
             withContext(Dispatchers.Default) {
-                withTimeout(5_000) { while (delivered.receive() != listOf(progress)) Unit }
+                withTimeout(5_000) { while (delivered.receive() != listOf(progress)) {} }
             }
             harness.awaitFinalState { it.transfers.fileTransfers == listOf(progress) }
             harness.vm.container.joinIntents()
@@ -1939,12 +1954,12 @@ class SessionViewModelCharacterizationTest {
                         for (bytes in 1L..40L) {
                             val snapshot = listOf(progress.copy(bytesTransferred = bytes))
                             harness.engine.fileTransfers.value = snapshot
-                            while (delivered.receive() != snapshot) Unit
+                            while (delivered.receive() != snapshot) {}
                         }
                         val finalSnapshot = listOf(completed, next)
                         harness.engine.fileTransfers.value = finalSnapshot
-                        while (delivered.receive() != finalSnapshot) Unit
-                        check(!heldIntent!!.isCompleted) { "Actual Orbit dispatch was not held" }
+                        while (delivered.receive() != finalSnapshot) {}
+                        check(!heldIntent.isCompleted) { "Actual Orbit dispatch was not held" }
                         parent.children.count()
                     }
                 }
@@ -2432,8 +2447,8 @@ class SessionViewModelCharacterizationTest {
         @Volatile
         var cancelGate: CompletableDeferred<Unit>? = null
         val cancelledTransfers = ConcurrentLinkedQueue<String>()
-        override suspend fun cancelFileTransfer(id: String): Result<Unit> {
-            cancelledTransfers.add(id)
+        override suspend fun cancelFileTransfer(transferId: String): Result<Unit> {
+            cancelledTransfers.add(transferId)
             cancelGate?.await()
             return Result.success(Unit)
         }
@@ -2516,7 +2531,13 @@ class SessionViewModelCharacterizationTest {
         override suspend fun deleteProfile(id: String) {
             profiles.removeAll { it.id == id }
         }
-        override suspend fun saveMachineAtomic(profile: ConnectionProfile, host: RemoteHost?, vncPassword: String?, sshPassword: String?, rdpPassword: String?) {
+        override suspend fun saveMachineAtomic(
+            profile: ConnectionProfile,
+            host: RemoteHost?,
+            vncPassword: String?,
+            sshPassword: String?,
+            rdpPassword: String?,
+        ) {
             saveProfile(profile)
         }
 
@@ -2526,13 +2547,5 @@ class SessionViewModelCharacterizationTest {
 
         override suspend fun profileForHostId(hostId: String): ConnectionProfile? =
             profiles.firstOrNull { it.hostId == hostId || it.id == hostId }
-    }
-
-    /** Dynamic (non-builtin) plugin loads never happen in these scenarios. */
-    private object UnusedPluginLoader : PluginLoader {
-        override suspend fun load(metadata: PluginMetadata, bytes: ByteArray): LuminaPlugin =
-            throw IllegalStateException("Dynamic plugin loading is not part of these scenarios")
-        override suspend fun unload(pluginId: String) = Unit
-        override fun loadedPlugins(): List<PluginMetadata> = emptyList()
     }
 }

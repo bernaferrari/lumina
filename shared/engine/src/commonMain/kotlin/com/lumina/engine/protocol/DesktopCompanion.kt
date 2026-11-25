@@ -404,8 +404,13 @@ data class DesktopCompanionTheme(val name: String, val background: String, val f
 
 @Serializable
 data class DesktopCompanionWorkspace(
-    val id: Int, val name: String, val active: Boolean, val windows: Int,
-    val monitor: String? = null, val layout: String? = null, val visible: Boolean = false,
+    val id: Int,
+    val name: String,
+    val active: Boolean,
+    val windows: Int,
+    val monitor: String? = null,
+    val layout: String? = null,
+    val visible: Boolean = false,
 )
 
 @Serializable

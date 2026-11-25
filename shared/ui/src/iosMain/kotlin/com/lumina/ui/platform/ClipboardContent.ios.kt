@@ -2,8 +2,8 @@ package com.lumina.ui.platform
 
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.LongVar
-import kotlinx.cinterop.alloc
 import kotlinx.cinterop.addressOf
+import kotlinx.cinterop.alloc
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.reinterpret

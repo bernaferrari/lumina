@@ -113,7 +113,7 @@ class RelayOnboardingIntegrationTest {
             assertEquals(1, requests.get(), "Resolving must use the minted support session, not ask for a device password")
             val reminted = registry.takeSupportConnection(url, authorized.deviceId)
             assertNotNull(reminted, "A within-window re-resolve re-mints the support session instead of demanding a password")
-            assertEquals(authorized.sessionId, reminted?.sessionId)
+            assertEquals(authorized.sessionId, reminted.sessionId)
             assertEquals(2, requests.get(), "The re-mint re-runs the support-code connect exactly once")
             assertNull(config.getConfig().viewer.relayConnectPassword, "A support session must not invent or persist a device password")
         } finally {
@@ -196,7 +196,8 @@ class RelayOnboardingIntegrationTest {
         server.createContext("/v1/devices/connect") { exchange ->
             requestBody = exchange.requestBody.bufferedReader().readText()
             val bytes =
-                """{"sessionId":"device-session","token":"test-device-token","relayEndpoint":"ws://127.0.0.1/signal"}""".toByteArray()
+                """{"sessionId":"device-session","token":"test-device-token","relayEndpoint":"ws://127.0.0.1:${server.address.port}/signal"}"""
+                    .toByteArray()
             exchange.responseHeaders.add("Content-Type", "application/json")
             exchange.sendResponseHeaders(200, bytes.size.toLong())
             exchange.responseBody.use { it.write(bytes) }

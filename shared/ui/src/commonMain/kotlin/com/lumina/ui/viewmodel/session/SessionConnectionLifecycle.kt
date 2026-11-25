@@ -1,5 +1,6 @@
 package com.lumina.ui.viewmodel.session
 
+import com.lumina.domain.coroutines.suspendRunCatching
 import com.lumina.domain.model.ConnectionStatus
 import com.lumina.domain.repository.ConfigRepository
 import com.lumina.engine.protocol.ConnectionEvent
@@ -307,7 +308,7 @@ internal class SessionConnectionLifecycle(
 
     /** A replacement connection starts with fresh media; export only the retired immutable capture. */
     private suspend fun SessionSyntax.retireMediaForEngineReplacement() {
-        val capture = runCatching { sessionMedia.retireLocalMedia() }.getOrNull()
+        val capture = suspendRunCatching { sessionMedia.retireLocalMedia() }.getOrNull()
         reduce {
             state.copy(
                 media = state.media.copy(
@@ -318,7 +319,7 @@ internal class SessionConnectionLifecycle(
         }
         if (capture != null) {
             runtime.teardownScope.launch {
-                val saved = runCatching { sessionMedia.exportRecording(capture) }.getOrNull()
+                val saved = suspendRunCatching { sessionMedia.exportRecording(capture) }.getOrNull()
                 val path = saved?.exportedPath ?: saved?.path
                 if (path != null) host.intent { postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.msg_session_saved_to, path))) }
             }
@@ -403,7 +404,7 @@ internal class SessionConnectionLifecycle(
             attempts.autoReconnectAttempts = 0
             engineObserver().stopObserving()
             channels.publishRemoteCursor(null)
-            val stoppedRecording = runCatching { sessionMedia.retireLocalMedia() }.getOrNull()
+            val stoppedRecording = suspendRunCatching { sessionMedia.retireLocalMedia() }.getOrNull()
             adaptiveQuality.resetLevel()
             reduce {
                 if (!attempts.owns(disconnectOwner, null)) return@reduce state
@@ -435,7 +436,7 @@ internal class SessionConnectionLifecycle(
             if (stoppedRecording != null) {
                 // Export owns an immutable capture; it cannot stop replacement media.
                 runtime.teardownScope.launch {
-                    val stop = runCatching { sessionMedia.exportRecording(stoppedRecording) }.getOrNull()
+                    val stop = suspendRunCatching { sessionMedia.exportRecording(stoppedRecording) }.getOrNull()
                     val exported = stop?.exportedPath
                     val saved = stop?.path
                     if (exported != null) {
@@ -485,7 +486,7 @@ internal class SessionConnectionLifecycle(
             if (!captured) interactionLogger.lifecycle("session.teardown_snapshot_timeout")
             runtime.lifecycleJob.cancel()
             runtime.retireEngine(lease, stopAudio = true)?.join()
-            stoppedRecording?.let { runCatching { sessionMedia.exportRecording(it) } }
+            stoppedRecording?.let { suspendRunCatching { sessionMedia.exportRecording(it) } }
             sessionMedia.close()
         }
     }
@@ -507,7 +508,8 @@ internal class SessionConnectionLifecycle(
         backgroundCleanupJob = host.intent {
             // Recovery feedback can retire a retry generation while this cleanup
             // is queued. Held input still belongs to the captured engine.
-            fun ownsBackground() = !runtime.closed && runtime.sessionBackgrounded &&
+            fun ownsBackground() = !runtime.closed &&
+                runtime.sessionBackgrounded &&
                 runtime.engineLease?.let { it === lease } != false
             if (!ownsBackground()) return@intent
             if (runtime.engineLease === lease) {

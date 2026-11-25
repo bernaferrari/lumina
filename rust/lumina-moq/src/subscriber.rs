@@ -99,13 +99,148 @@ pub fn default_namespace() -> &'static str {
 }
 #[cfg(test)]
 mod tests {
-    use super::relay_url_for_host;
-    use std::net::{IpAddr, Ipv4Addr};
+    use super::*;
+    use crate::packet::encode_packet;
+    use bytes::Bytes;
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+    fn sample_packet(ts: u64, keyframe: bool) -> VideoPacket {
+        VideoPacket {
+            timestamp_us: ts,
+            width: 1280,
+            height: 720,
+            keyframe,
+            encrypted: false,
+            payload: vec![0x00, 0x00, 0x01, ts as u8],
+        }
+    }
 
     #[test]
     fn relay_url_for_host_builds_https_with_trailing_slash() {
         let url =
             relay_url_for_host(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 10)), 4443).expect("url");
         assert_eq!(url.as_str(), "https://192.168.1.10:4443/");
+
+        let loopback =
+            relay_url_for_host(IpAddr::V4(Ipv4Addr::LOCALHOST), 65535).expect("loopback url");
+        assert_eq!(loopback.as_str(), "https://127.0.0.1:65535/");
+
+        // Unbracketed IPv6 literal fails URL parsing rather than silently constructing a bad host.
+        assert!(relay_url_for_host(IpAddr::V6(Ipv6Addr::LOCALHOST), 4443).is_err());
+    }
+
+    #[tokio::test]
+    async fn recv_video_track_decodes_subgroups_mode_and_stops_when_receiver_drops() {
+        let ns = TrackNamespace::from_utf8_path(DEFAULT_NAMESPACE);
+        let (writer, reader) = serve::Track::new(ns, TRACK_VIDEO.to_string()).produce();
+        let mut subgroups = writer.subgroups().expect("subgroups writer");
+
+        let (tx, mut rx) = mpsc::channel(4);
+        let recv_task = tokio::spawn(recv_video_track(reader, tx));
+
+        let mut g0 = subgroups
+            .create(serve::Subgroup {
+                group_id: 0,
+                subgroup_id: 0,
+                priority: 0,
+            })
+            .expect("group 0");
+        g0.write(encode_packet(&sample_packet(100, true)))
+            .expect("write 0");
+        g0.write(encode_packet(&sample_packet(200, false)))
+            .expect("write 1");
+        drop(g0);
+        drop(subgroups);
+
+        let p0 = rx.recv().await.expect("packet 0");
+        assert_eq!(p0.timestamp_us, 100);
+        assert!(p0.keyframe);
+        let p1 = rx.recv().await.expect("packet 1");
+        assert_eq!(p1.timestamp_us, 200);
+        assert!(!p1.keyframe);
+        assert!(rx.recv().await.is_none());
+        recv_task.await.unwrap().expect("clean finish");
+    }
+
+    #[tokio::test]
+    async fn recv_video_track_decodes_datagrams_mode() {
+        let ns = TrackNamespace::from_utf8_path(DEFAULT_NAMESPACE);
+        let (writer, reader) = serve::Track::new(ns, TRACK_VIDEO.to_string()).produce();
+        let mut datagrams = writer.datagrams().expect("datagrams writer");
+
+        let (tx, mut rx) = mpsc::channel(4);
+        let recv_task = tokio::spawn(recv_video_track(reader, tx));
+
+        datagrams
+            .write(serve::Datagram {
+                group_id: 1,
+                object_id: 0,
+                priority: 0,
+                payload: encode_packet(&sample_packet(777, true)),
+                extension_headers: Default::default(),
+            })
+            .expect("write datagram");
+        drop(datagrams);
+
+        let pkt = rx.recv().await.expect("datagram packet");
+        assert_eq!(pkt.timestamp_us, 777);
+        assert!(pkt.keyframe);
+        recv_task.await.unwrap().expect("clean finish");
+    }
+
+    #[tokio::test]
+    async fn recv_video_track_rejects_malformed_object_bytes() {
+        let ns = TrackNamespace::from_utf8_path(DEFAULT_NAMESPACE);
+        let (writer, reader) = serve::Track::new(ns, TRACK_VIDEO.to_string()).produce();
+        let mut subgroups = writer.subgroups().expect("subgroups writer");
+
+        let (tx, _rx) = mpsc::channel(4);
+        let recv_task = tokio::spawn(recv_video_track(reader, tx));
+
+        let mut g0 = subgroups
+            .create(serve::Subgroup {
+                group_id: 0,
+                subgroup_id: 0,
+                priority: 0,
+            })
+            .expect("group 0");
+        g0.write(Bytes::from_static(b"not-a-lumina-video-packet"))
+            .expect("write corrupt");
+        drop(g0);
+        drop(subgroups);
+
+        let err = recv_task
+            .await
+            .unwrap()
+            .expect_err("corrupt object must fail track receive");
+        assert!(err.to_string().contains("decode lumina packet"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn recv_video_track_exits_ok_when_downstream_receiver_closes() {
+        let ns = TrackNamespace::from_utf8_path(DEFAULT_NAMESPACE);
+        let (writer, reader) = serve::Track::new(ns, TRACK_VIDEO.to_string()).produce();
+        let mut subgroups = writer.subgroups().expect("subgroups writer");
+
+        let (tx, rx) = mpsc::channel(1);
+        drop(rx);
+        let recv_task = tokio::spawn(recv_video_track(reader, tx));
+
+        let mut g0 = subgroups
+            .create(serve::Subgroup {
+                group_id: 0,
+                subgroup_id: 0,
+                priority: 0,
+            })
+            .expect("group 0");
+        g0.write(encode_packet(&sample_packet(1, true)))
+            .expect("write");
+        drop(g0);
+        drop(subgroups);
+
+        recv_task
+            .await
+            .unwrap()
+            .expect("dropped receiver should stop cleanly");
     }
 }

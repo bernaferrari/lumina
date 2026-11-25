@@ -568,8 +568,13 @@ fun HomeScreen(
                                         .take(4),
                                     transport = state.transportOverrides[selected.id] ?: state.settings.transportPreference,
                                     onConnect = { connectFromHome(selected) },
-                                    onOpenCompanion = if (selected.capabilities.transport == com.lumina.domain.model.TransportType.GLIFF) null
-                                        else ({ connectFromHome(selected, companionMode = true) }),
+                                    onOpenCompanion = if (selected.capabilities.transport ==
+                                        com.lumina.domain.model.TransportType.GLIFF
+                                    ) {
+                                        null
+                                    } else {
+                                        ({ connectFromHome(selected, companionMode = true) })
+                                    },
                                     onSelect = { host -> selectedHostId = host.id },
                                     modifier = Modifier.weight(1f).widthIn(max = 600.dp),
                                 )
@@ -603,7 +608,6 @@ fun HomeScreen(
         )
     }
 }
-
 
 @Composable
 internal fun PendingRelayInvitation(state: com.lumina.ui.viewmodel.HomeState, viewModel: HomeViewModel) {

@@ -37,6 +37,7 @@ impl Drop for ConnectGuard {
 /// in flight, then arm the in-flight flag under the same lock hold. Returns the
 /// captured disconnect epoch so the late publish can detect an interleaved
 /// [`disconnect`].
+#[cfg(test)]
 pub(crate) fn begin_connect() -> Result<ConnectGuard, LuminaFfiError> {
     let mut state = ENGINE.lock();
     let Some(session) = state.current_session() else {
@@ -287,15 +288,6 @@ pub(super) async fn connect_quic_candidates(
         },
     )
     .await
-}
-
-#[uniffi::export]
-pub fn connect() -> Result<(), LuminaFfiError> {
-    // Arm the in-flight flag under the lock BEFORE any network work (including
-    // the MoQ delegation, which re-checks via this same flag) so concurrent
-    // connects cannot race past the `connected` check.
-    let guard = begin_connect()?;
-    connect_with_guard(guard)
 }
 
 pub(super) fn connect_for_session(

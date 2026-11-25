@@ -53,12 +53,17 @@ const GF_LOG = new Uint8Array(256);
   for (let i = 255; i < 512; i++) GF_EXP[i] = GF_EXP[i - 255];
 })();
 
+/** @param {number} a @param {number} b */
 function gfMul(a, b) {
   if (a === 0 || b === 0) return 0;
   return GF_EXP[GF_LOG[a] + GF_LOG[b]];
 }
 
-/** Generator polynomial (coeffs, low→high degree) for `degree` EC codewords. */
+/**
+ * Generator polynomial (coeffs, low→high degree) for `degree` EC codewords.
+ * @param {number} degree
+ * @returns {number[]}
+ */
 function rsGenerator(degree) {
   let poly = [1]; // x^0
   for (let i = 0; i < degree; i++) {
@@ -73,7 +78,12 @@ function rsGenerator(degree) {
   return poly;
 }
 
-/** Reed-Solomon: `ecLen` error-correction codewords for `data` (array of bytes). */
+/**
+ * Reed-Solomon: `ecLen` error-correction codewords for `data` (array of bytes).
+ * @param {number[]} data
+ * @param {number} ecLen
+ * @returns {number[]}
+ */
 function rsRemainder(data, ecLen) {
   const gen = rsGenerator(ecLen);
   const buf = data.concat(new Array(ecLen).fill(0));
@@ -91,17 +101,21 @@ function rsRemainder(data, ecLen) {
 
 class BitStream {
   constructor() {
+    /** @type {number[]} */
     this.bits = [];
   }
+  /** @param {number} value @param {number} length */
   put(value, length) {
     for (let i = length - 1; i >= 0; i--) this.bits.push((value >> i) & 1);
   }
+  /** @param {number[]} bytes */
   putBytes(bytes) {
     for (const b of bytes) this.put(b, 8);
   }
   get length() {
     return this.bits.length;
   }
+  /** @returns {number[]} */
   toBytes() {
     const out = [];
     for (let i = 0; i < this.bits.length; i += 8) {
@@ -115,7 +129,11 @@ class BitStream {
 
 const PAD_BYTES = [0xec, 0x11];
 
-/** Smallest version (1-10) that fits `dataLen` byte-mode bytes at `ecIndex`, else 0. */
+/**
+ * Smallest version (1-10) that fits `dataLen` byte-mode bytes at `ecIndex`, else 0.
+ * @param {number} dataLen
+ * @param {number} ecIndex
+ */
 function chooseVersion(dataLen, ecIndex) {
   for (let v = 1; v <= 10; v++) {
     const cfg = EC_BLOCKS[v - 1][ecIndex];
@@ -127,7 +145,13 @@ function chooseVersion(dataLen, ecIndex) {
   return 0;
 }
 
-/** Encode UTF-8 bytes into the interleaved data+EC codeword stream. */
+/**
+ * Encode UTF-8 bytes into the interleaved data+EC codeword stream.
+ * @param {number[]} textBytes
+ * @param {number} version
+ * @param {number} ecIndex
+ * @returns {number[]}
+ */
 function buildCodewords(textBytes, version, ecIndex) {
   const cfg = EC_BLOCKS[version - 1][ecIndex];
   const dataCodewords = cfg[1] * cfg[2] + cfg[3] * cfg[4];
@@ -144,9 +168,12 @@ function buildCodewords(textBytes, version, ecIndex) {
   for (let i = 0; bytes.length < dataCodewords; i++) bytes.push(PAD_BYTES[i % 2]);
 
   const [ecPerBlock, g1Blocks, g1Data, g2Blocks, g2Data] = cfg;
+  /** @type {number[][]} */
   const dataBlocks = [];
+  /** @type {number[][]} */
   const ecBlocks = [];
   let offset = 0;
+  /** @param {number} count @param {number} size */
   const build = (count, size) => {
     for (let i = 0; i < count; i++) {
       const block = bytes.slice(offset, offset + size);
@@ -159,6 +186,7 @@ function buildCodewords(textBytes, version, ecIndex) {
   build(g2Blocks, g2Data);
 
   const maxData = Math.max(g1Data, g2Data);
+  /** @type {number[]} */
   const out = [];
   for (let i = 0; i < maxData; i++) {
     for (let b = 0; b < dataBlocks.length; b++) {
@@ -175,6 +203,7 @@ function buildCodewords(textBytes, version, ecIndex) {
 
 // --- Matrix construction ---------------------------------------------------
 
+/** @param {Uint8Array} matrix @param {Uint8Array} reserved @param {number} size @param {number} r0 @param {number} c0 */
 function placeFinder(matrix, reserved, size, r0, c0) {
   for (let dr = -1; dr <= 7; dr++) {
     for (let dc = -1; dc <= 7; dc++) {
@@ -189,6 +218,7 @@ function placeFinder(matrix, reserved, size, r0, c0) {
   }
 }
 
+/** @param {Uint8Array} matrix @param {Uint8Array} reserved @param {number} size @param {number[]} centers */
 function placeAlignment(matrix, reserved, size, centers) {
   for (const r of centers) {
     for (const c of centers) {
@@ -208,6 +238,7 @@ function placeAlignment(matrix, reserved, size, centers) {
   }
 }
 
+/** @param {Uint8Array} matrix @param {Uint8Array} reserved @param {number} size @param {number} version */
 function reserveFunctionModules(matrix, reserved, size, version) {
   // Timing patterns (alternating dark/light) along row 6 and column 6 — only the
   // stretch between the finders; the finder corners already paint their own cells.
@@ -241,7 +272,9 @@ function reserveFunctionModules(matrix, reserved, size, version) {
   }
 }
 
+/** @param {Uint8Array} matrix @param {Uint8Array} reserved @param {number} size @param {number[]} codewords */
 function placeData(matrix, reserved, size, codewords) {
+  /** @type {number[]} */
   const bits = [];
   for (const b of codewords) {
     for (let i = 7; i >= 0; i--) bits.push((b >> i) & 1);
@@ -264,6 +297,7 @@ function placeData(matrix, reserved, size, codewords) {
   }
 }
 
+/** @type {Array<(r: number, c: number) => boolean>} */
 const MASKS = [
   (r, c) => (r + c) % 2 === 0,
   (r) => r % 2 === 0,
@@ -275,6 +309,7 @@ const MASKS = [
   (r, c) => (((r + c) % 2) + ((r * c) % 3)) % 2 === 0,
 ];
 
+/** @param {Uint8Array} matrix @param {Uint8Array} reserved @param {number} size @param {number} maskIdx */
 function applyMask(matrix, reserved, size, maskIdx) {
   const fn = MASKS[maskIdx];
   const out = matrix.slice();
@@ -287,7 +322,11 @@ function applyMask(matrix, reserved, size, maskIdx) {
   return out;
 }
 
-// 15-bit format info: 5 data bits (2 EC + 3 mask) BCH(15,5), XOR mask 0x5412.
+/**
+ * 15-bit format info: 5 data bits (2 EC + 3 mask) BCH(15,5), XOR mask 0x5412.
+ * @param {number} ecBits
+ * @param {number} maskIdx
+ */
 function formatBits(ecBits, maskIdx) {
   const data = (ecBits << 3) | maskIdx;
   let rem = data << 10;
@@ -297,7 +336,10 @@ function formatBits(ecBits, maskIdx) {
   return ((data << 10) | (rem & 0x3ff)) ^ 0x5412;
 }
 
-// 18-bit version info: BCH(18,6) for v7+.
+/**
+ * 18-bit version info: BCH(18,6) for v7+.
+ * @param {number} version
+ */
 function versionBits(version) {
   let rem = version << 12;
   for (let i = 17; i >= 12; i--) {
@@ -306,10 +348,12 @@ function versionBits(version) {
   return (version << 12) | (rem & 0xfff);
 }
 
+/** @param {number} value @param {number} i */
 function bitOf(value, i) {
   return (value >> i) & 1;
 }
 
+/** @param {Uint8Array} matrix @param {number} size @param {number} bits */
 function placeFormat(matrix, size, bits) {
   // First copy (top-left). Coordinates follow the QR spec: bits 0..6 run down
   // column 8, bit 7 sits at the corner (8,8), bit 8 at (8,7), bits 9..14 back
@@ -326,6 +370,7 @@ function placeFormat(matrix, size, bits) {
   matrix[(size - 8) * size + 8] = 1;
 }
 
+/** @param {Uint8Array} matrix @param {number} size @param {number} version */
 function placeVersion(matrix, size, version) {
   if (version < 7) return;
   const bits = versionBits(version);
@@ -338,6 +383,7 @@ function placeVersion(matrix, size, version) {
 
 // --- Mask-selection penalties (N1-N4) -------------------------------------
 
+/** @param {Uint8Array} matrix @param {number} size */
 function totalPenalty(matrix, size) {
   let total = 0;
   // N1: runs of 5+ same-colour modules in rows then columns.
@@ -372,6 +418,7 @@ function totalPenalty(matrix, size) {
   // N3: 1011101 pattern with a run of four light modules beside it.
   const pattern = [1, 0, 1, 1, 1, 0, 1];
   let n3 = 0;
+  /** @param {number} len @param {(i: number) => number} get */
   const scan = (len, get) => {
     let found = 0;
     for (let i = 0; i <= len - 7; i++) {
@@ -428,7 +475,8 @@ export function encodeQrMatrix(text, opts = {}) {
 
   let bestMask = 0;
   let bestPenalty = Infinity;
-  let bestMatrix = null;
+  /** @type {Uint8Array} */
+  let bestMatrix = matrix;
   for (let m = 0; m < 8; m++) {
     const masked = applyMask(matrix, reserved, size, m);
     const p = totalPenalty(masked, size);
@@ -477,7 +525,11 @@ export function qrMatrixToSvg(qr, opts = {}) {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${total}" height="${total}" viewBox="0 0 ${total} ${total}" shape-rendering="crispEdges">${body}</svg>`;
 }
 
-/** One-shot: encode `text` and return inline SVG. Empty string if it won't fit. */
+/**
+ * One-shot: encode `text` and return inline SVG. Empty string if it won't fit.
+ * @param {string} text
+ * @param {{ ec?: "L"|"M"|"Q"|"H", module?: number, margin?: number, dark?: string, light?: string, transparent?: boolean }} [opts]
+ */
 export function renderQrSvg(text, opts = {}) {
   const qr = encodeQrMatrix(text, { ec: opts.ec });
   if (!qr) return "";

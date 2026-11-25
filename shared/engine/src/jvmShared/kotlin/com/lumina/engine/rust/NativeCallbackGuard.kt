@@ -1,5 +1,6 @@
 package com.lumina.engine.rust
 
+import com.lumina.domain.logging.LuminaLog
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -26,9 +27,10 @@ internal object NativeCallbackFailures : NativeCallbackFailureSink {
         val count = failures.incrementAndGet()
         // A consumer that fails on every frame must not flood the log.
         if (count <= LOGGED_FAILURES || count % LOG_EVERY == 0L) {
-            System.err.println(
-                "ERROR [NativeCallback] $callback threw ${error::class.simpleName}: ${error.message} " +
-                    "(failure #$count); the event was dropped and delivery continues",
+            LuminaLog.error(
+                "NativeCallback",
+                "$callback failed (failure #$count); the event was dropped and delivery continues",
+                error,
             )
         }
     }

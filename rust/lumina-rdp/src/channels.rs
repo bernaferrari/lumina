@@ -206,4 +206,132 @@ mod tests {
         assert_eq!(current.remote_text.as_deref(), Some("a"));
         assert!(current.remote_image_png.is_none());
     }
+
+    #[test]
+    fn remote_copy_tracks_available_text_and_dib_formats() {
+        let state = Arc::new(Mutex::new(RdpClipboardState::default()));
+        let mut backend = LuminaCliprdrBackend::new(state.clone());
+        assert_eq!(backend.temporary_directory(), ".lumina-cliprdr");
+        assert!(
+            backend
+                .client_capabilities()
+                .contains(ClipboardGeneralCapabilityFlags::USE_LONG_FORMAT_NAMES)
+        );
+
+        backend.on_remote_copy(&[unicode_text_format(), dib_image_format()]);
+        {
+            let guard = state.lock().unwrap();
+            assert!(guard.remote_formats_changed);
+            assert_eq!(
+                guard.remote_text_format,
+                Some(ClipboardFormatId::new(CF_UNICODETEXT))
+            );
+            assert_eq!(
+                guard.remote_image_format,
+                Some(ClipboardFormatId::new(CF_DIB))
+            );
+        }
+
+        // Subsequent remote copy with only an unknown format clears both known handles.
+        backend.on_remote_copy(&[ClipboardFormat::new(ClipboardFormatId::new(999))]);
+        let guard = state.lock().unwrap();
+        assert!(guard.remote_formats_changed);
+        assert!(guard.remote_text_format.is_none());
+        assert!(guard.remote_image_format.is_none());
+    }
+
+    #[test]
+    fn format_data_request_encodes_utf16le_with_nul_and_submits_dib_bytes() {
+        let state = Arc::new(Mutex::new(RdpClipboardState {
+            local_text: Some("Hi 🌍".into()),
+            local_image_dib: Some(vec![0xDE, 0xAD, 0xBE, 0xEF]),
+            ..Default::default()
+        }));
+        let mut backend = LuminaCliprdrBackend::new(state.clone());
+
+        backend.on_format_data_request(FormatDataRequest {
+            format: ClipboardFormatId::new(CF_UNICODETEXT),
+        });
+        let submitted = state
+            .lock()
+            .unwrap()
+            .pending_submit
+            .take()
+            .expect("UTF-16LE response");
+        assert_eq!(submitted.to_unicode_string().unwrap(), "Hi 🌍");
+
+        backend.on_format_data_request(FormatDataRequest {
+            format: ClipboardFormatId::new(CF_DIB),
+        });
+        let submitted_dib = state
+            .lock()
+            .unwrap()
+            .pending_submit
+            .take()
+            .expect("DIB response");
+        assert_eq!(submitted_dib.data(), &[0xDE, 0xAD, 0xBE, 0xEF]);
+
+        // Unhandled format leaves pending_submit empty.
+        backend.on_format_data_request(FormatDataRequest {
+            format: ClipboardFormatId::new(42),
+        });
+        assert!(state.lock().unwrap().pending_submit.is_none());
+    }
+
+    #[test]
+    fn stale_format_data_response_is_ignored_and_valid_dib_decodes_to_png() {
+        let state = Arc::new(Mutex::new(RdpClipboardState {
+            pending_paste_format: Some(ClipboardFormatId::new(CF_UNICODETEXT)),
+            remote_formats_changed: true,
+            ..Default::default()
+        }));
+        let mut backend = LuminaCliprdrBackend::new(state.clone());
+
+        // Stale response after newer remote_copy must be discarded.
+        backend.on_format_data_response(FormatDataResponse::new_data([b'x', 0, 0, 0].as_slice()));
+        {
+            let mut guard = state.lock().unwrap();
+            assert!(guard.remote_text.is_none());
+            assert!(guard.pending_paste_format.is_none());
+            guard.remote_formats_changed = false;
+            guard.pending_paste_format = Some(ClipboardFormatId::new(CF_DIB));
+        }
+
+        // Valid 1x1 24bpp DIB decodes into PNG bytes.
+        let mut dib = vec![0u8; 44];
+        dib[0..4].copy_from_slice(&40i32.to_le_bytes());
+        dib[4..8].copy_from_slice(&1i32.to_le_bytes());
+        dib[8..12].copy_from_slice(&1i32.to_le_bytes());
+        dib[12..14].copy_from_slice(&1u16.to_le_bytes());
+        dib[14..16].copy_from_slice(&24u16.to_le_bytes());
+        dib[40..43].copy_from_slice(&[0x10, 0x20, 0x30]);
+
+        backend.on_format_data_response(FormatDataResponse::new_data(dib.as_slice()));
+        let png = state
+            .lock()
+            .unwrap()
+            .remote_image_png
+            .take()
+            .expect("decoded PNG");
+        assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+
+        // Error response for CF_DIB falls back to text when text format is available.
+        {
+            let mut guard = state.lock().unwrap();
+            guard.pending_paste_format = Some(ClipboardFormatId::new(CF_DIB));
+            guard.remote_image_format = Some(ClipboardFormatId::new(CF_DIB));
+            guard.remote_text_format = Some(ClipboardFormatId::new(CF_UNICODETEXT));
+        }
+        backend.on_format_data_response(FormatDataResponse::new_error());
+        let guard = state.lock().unwrap();
+        assert!(guard.remote_image_format.is_none());
+        assert!(guard.remote_formats_changed);
+    }
+
+    #[test]
+    fn channel_builders_initialize_cliprdr_and_rdpdr() {
+        let state = Arc::new(Mutex::new(RdpClipboardState::default()));
+        let _cliprdr = build_cliprdr(state);
+        let _rdpdr = build_rdpdr(std::env::temp_dir());
+    }
 }

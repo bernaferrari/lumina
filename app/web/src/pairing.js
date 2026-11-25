@@ -1,4 +1,7 @@
-/** Parse an owner-provided pairing link locally. Never send its credential to signaling. */
+/**
+ * Parse an owner-provided pairing link locally. Never send its credential to signaling.
+ * @param {string} raw
+ */
 export function parseEndpointPairing(raw) {
   if (typeof raw !== "string" || raw.length > 16_384 || !raw.startsWith("lumina://host?data=")) {
     throw new Error("Use the pairing link from this computer.");

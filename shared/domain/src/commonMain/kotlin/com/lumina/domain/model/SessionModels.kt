@@ -59,7 +59,6 @@ data class Capability(
     val clipboardFiles: Boolean = true,
     val collaboration: Boolean = false,
     val recording: Boolean = false,
-    val printing: Boolean = false,
     val maxFps: Int = 120,
     val maxResolution: Resolution = Resolution.UHD_4K,
     val targetBitrateKbps: Int = 12_000,

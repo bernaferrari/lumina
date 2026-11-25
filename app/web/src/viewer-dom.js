@@ -1,0 +1,277 @@
+/**
+ * DOM element bindings, view helpers, dialogs, and theme state for the web viewer.
+ */
+
+import { clearFieldError } from "./connect-form.js";
+import { gatewayUrlForHost } from "./connect.js";
+
+export const THEME_STORAGE_KEY = "lumina.theme";
+
+/**
+ * Query and return typed DOM references for the web viewer shell.
+ *
+ * @param {Document} [doc]
+ */
+export function queryViewerElements(doc = document) {
+  /** @param {string} id */
+  const byId = (id) => doc.getElementById(id);
+  return {
+    connectCard: /** @type {HTMLElement} */ (byId("connect-card")),
+    canvasWrap: /** @type {HTMLElement} */ (byId("canvas-wrap")),
+    canvas: /** @type {HTMLCanvasElement} */ (byId("stream-canvas")),
+    collabCursors: /** @type {HTMLElement} */ (byId("collab-cursors")),
+    overlay: /** @type {HTMLElement} */ (byId("canvas-overlay")),
+    overlayMessage: /** @type {HTMLElement} */ (byId("overlay-message")),
+    statusLabel: /** @type {HTMLElement} */ (byId("status-label")),
+    metrics: /** @type {HTMLElement} */ (byId("metrics")),
+    healthSummary: /** @type {HTMLButtonElement | null} */ (byId("health-summary")),
+    healthPanel: /** @type {HTMLElement} */ (byId("health-panel")),
+    hdRtt: /** @type {HTMLElement | null} */ (byId("hd-rtt")),
+    hdFps: /** @type {HTMLElement | null} */ (byId("hd-fps")),
+    hdBitrate: /** @type {HTMLElement | null} */ (byId("hd-bitrate")),
+    signalBars: /** @type {HTMLElement | null} */ (byId("signal-bars")),
+    rttSparkline: /** @type {HTMLCanvasElement | null} */ (byId("rtt-sparkline")),
+    displaySelect: /** @type {HTMLSelectElement | null} */ (byId("display-select")),
+    themeToggle: /** @type {HTMLButtonElement | null} */ (byId("theme-toggle")),
+    btnHelp: /** @type {HTMLButtonElement | null} */ (byId("btn-help")),
+    helpDialog: /** @type {HTMLDialogElement | null} */ (byId("help-dialog")),
+    helpClose: /** @type {HTMLButtonElement | null} */ (byId("help-close")),
+    btnDisconnect: /** @type {HTMLButtonElement} */ (byId("btn-disconnect")),
+    bottomBar: /** @type {HTMLElement} */ (byId("bottom-bar")),
+    connectForm: /** @type {HTMLFormElement} */ (byId("connect-form")),
+    hostInput: /** @type {HTMLInputElement} */ (byId("host-input")),
+    recentHosts: /** @type {HTMLUListElement} */ (byId("recent-hosts")),
+    relayDevices: /** @type {HTMLUListElement} */ (byId("relay-devices")),
+    relayPasswordRow: /** @type {HTMLElement} */ (byId("relay-password-row")),
+    relayPassword: /** @type {HTMLInputElement} */ (byId("relay-password")),
+    pathChip: /** @type {HTMLElement | null} */ (byId("path-chip")),
+    wsUrl: /** @type {HTMLInputElement} */ (byId("ws-url")),
+    relayUrl: /** @type {HTMLInputElement | null} */ (byId("relay-url")),
+    advanced: /** @type {HTMLDetailsElement} */ (byId("advanced")),
+    smoothScaling: /** @type {HTMLInputElement} */ (byId("smooth-scaling")),
+    btnPaste: /** @type {HTMLButtonElement} */ (byId("btn-paste")),
+    btnKeyboard: /** @type {HTMLButtonElement} */ (byId("btn-keyboard")),
+    btnAudio: /** @type {HTMLButtonElement} */ (byId("btn-audio")),
+    btnMic: /** @type {HTMLButtonElement} */ (byId("btn-mic")),
+    btnDisplay: /** @type {HTMLButtonElement} */ (byId("btn-display")),
+    btnFiles: /** @type {HTMLButtonElement} */ (byId("btn-files")),
+    btnCollab: /** @type {HTMLButtonElement} */ (byId("btn-collab")),
+    btnWatch: /** @type {HTMLButtonElement} */ (byId("btn-watch")),
+    inputMode: /** @type {HTMLSelectElement} */ (byId("input-mode")),
+    btnDrag: /** @type {HTMLButtonElement} */ (byId("btn-drag")),
+    btnFit: /** @type {HTMLButtonElement} */ (byId("btn-fit")),
+    fileInput: /** @type {HTMLInputElement | null} */ (byId("file-input")),
+    fileStatus: /** @type {HTMLElement} */ (byId("file-status")),
+    fileAnnouncement: /** @type {HTMLElement} */ (byId("file-announcement")),
+    btnSaveDownload: /** @type {HTMLButtonElement} */ (byId("btn-save-download")),
+    btnCancelDownloads: /** @type {HTMLButtonElement} */ (byId("btn-cancel-downloads")),
+    displayDialog: /** @type {HTMLDialogElement} */ (byId("display-dialog")),
+    displayForm: /** @type {HTMLFormElement} */ (byId("display-form")),
+    displayList: /** @type {HTMLUListElement} */ (byId("display-list")),
+    displayCancel: /** @type {HTMLButtonElement} */ (byId("display-cancel")),
+    btnInstall: /** @type {HTMLButtonElement} */ (byId("btn-install")),
+    btnReconnect: /** @type {HTMLButtonElement} */ (byId("btn-reconnect")),
+    btnReconnectCancel: /** @type {HTMLButtonElement} */ (byId("btn-reconnect-cancel")),
+    textDialog: /** @type {HTMLDialogElement} */ (byId("text-dialog")),
+    textForm: /** @type {HTMLFormElement} */ (byId("text-form")),
+    textInput: /** @type {HTMLTextAreaElement} */ (byId("text-input")),
+    textCancel: /** @type {HTMLButtonElement} */ (byId("text-cancel")),
+    textFeedback: /** @type {HTMLElement} */ (byId("text-feedback")),
+    textRebind: /** @type {HTMLButtonElement} */ (byId("text-rebind")),
+    textTarget: /** @type {HTMLElement} */ (byId("text-target")),
+    btnRemoteClipboard: /** @type {HTMLButtonElement} */ (byId("btn-remote-clipboard")),
+    clipboardDialog: /** @type {HTMLDialogElement} */ (byId("clipboard-dialog")),
+    clipboardPreview: /** @type {HTMLTextAreaElement} */ (byId("clipboard-preview")),
+    clipboardStatus: /** @type {HTMLElement} */ (byId("clipboard-status")),
+    clipboardCopy: /** @type {HTMLButtonElement} */ (byId("clipboard-copy")),
+    clipboardClose: /** @type {HTMLButtonElement} */ (byId("clipboard-close")),
+    btnShare: /** @type {HTMLButtonElement} */ (byId("btn-share")),
+    shareDialog: /** @type {HTMLDialogElement} */ (byId("share-dialog")),
+    shareQr: /** @type {HTMLElement} */ (byId("share-qrcode")),
+    shareCodeText: /** @type {HTMLElement} */ (byId("share-code")),
+    shareUrl: /** @type {HTMLInputElement} */ (byId("share-url")),
+    btnShareCopy: /** @type {HTMLButtonElement} */ (byId("btn-share-copy")),
+    shareStatus: /** @type {HTMLElement} */ (byId("share-status")),
+    shareDone: /** @type {HTMLButtonElement} */ (byId("share-done")),
+    btnScreenShare: /** @type {HTMLButtonElement} */ (byId("btn-screen-share")),
+    hostEnrollment: /** @type {HTMLElement} */ (byId("host-enrollment")),
+    hostEnrollmentDestination: /** @type {HTMLElement} */ (byId("host-enrollment-destination")),
+    hostEnrollmentToken: /** @type {HTMLInputElement} */ (byId("host-enrollment-token")),
+    btnHostEnroll: /** @type {HTMLButtonElement} */ (byId("btn-host-enroll")),
+    hostCard: /** @type {HTMLElement} */ (byId("host-card")),
+    hostDeviceId: /** @type {HTMLElement} */ (byId("host-device-id")),
+    hostStatus: /** @type {HTMLElement} */ (byId("host-status")),
+    btnStopShare: /** @type {HTMLButtonElement} */ (byId("btn-stop-share")),
+    btnCopyDeviceId: /** @type {HTMLButtonElement} */ (byId("btn-copy-device-id")),
+    hostQuality: /** @type {HTMLElement} */ (byId("host-quality")),
+    hostConnInfo: /** @type {HTMLElement} */ (byId("host-conn-info")),
+    relayTotpDialog: /** @type {HTMLDialogElement | null} */ (byId("relay-totp-dialog")),
+    relayTotpForm: /** @type {HTMLFormElement | null} */ (byId("relay-totp-form")),
+    relayTotpCode: /** @type {HTMLInputElement | null} */ (byId("relay-totp-code")),
+    relayTotpMessage: /** @type {HTMLElement | null} */ (byId("relay-totp-message")),
+    relayTotpCancel: /** @type {HTMLButtonElement | null} */ (byId("relay-totp-cancel")),
+  };
+}
+
+/** @typedef {ReturnType<typeof queryViewerElements>} ViewerElements */
+
+/**
+ * Check whether an event target is an editable form control.
+ * @param {EventTarget | null} target
+ * @returns {boolean}
+ */
+export function isTypingTarget(target) {
+  if (!target || typeof target !== "object") return false;
+  const el = /** @type {HTMLElement} */ (target);
+  const tag = el.tagName;
+  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || !!el.isContentEditable;
+}
+
+/**
+ * Create view-layer DOM helpers (status, overlay, dialogs, theme) bound to `els`.
+ *
+ * @param {{ els: ViewerElements, doc?: Document, win?: Window }} deps
+ */
+export function createViewerView({ els, doc = document, win = window }) {
+  /** @param {string} id */
+  const byId = (id) => doc.getElementById(id);
+
+  function resolveWsUrl() {
+    const advancedOpen = els.advanced.open;
+    const customWs = els.wsUrl.value.trim();
+    if (advancedOpen && customWs) return customWs;
+    return gatewayUrlForHost(els.hostInput.value.trim());
+  }
+
+  /**
+   * @param {string} text
+   * @param {string} [tone="muted"]
+   */
+  function setStatus(text, tone = "muted") {
+    els.statusLabel.textContent = text;
+    const feedback = byId("connection-feedback");
+    if (feedback && !els.connectCard.hidden) {
+      feedback.hidden = tone !== "error";
+      feedback.textContent = tone === "error" ? text : "";
+    }
+    const dataTone =
+      tone === "ok" || tone === "success"
+        ? "success"
+        : tone === "error"
+          ? "error"
+          : tone === "connecting"
+            ? "connecting"
+            : "";
+    if (dataTone) {
+      els.statusLabel.dataset.tone = dataTone;
+    } else {
+      delete els.statusLabel.dataset.tone;
+    }
+    els.statusLabel.style.color = "";
+  }
+
+  /** @param {boolean} visible */
+  function showSession(visible) {
+    els.connectCard.hidden = visible;
+    els.canvasWrap.hidden = !visible;
+    els.bottomBar.hidden = !visible;
+    els.btnDisconnect.hidden = !visible;
+    els.metrics.hidden = !visible;
+    const scalingControl = byId("scaling-control");
+    if (scalingControl) scalingControl.hidden = !visible;
+  }
+
+  /**
+   * @param {string} message
+   * @param {boolean} [visible=true]
+   * @param {{ showReconnect?: boolean }} [opts]
+   */
+  function showOverlay(message, visible = true, { showReconnect = false } = {}) {
+    els.overlay.hidden = !visible;
+    els.overlayMessage.textContent = message;
+    els.btnReconnect.hidden = !showReconnect;
+  }
+
+  /** @param {string} label */
+  function setPathChip(label) {
+    if (els.pathChip) els.pathChip.textContent = label;
+  }
+
+  function updateRelayPasswordVisibility() {
+    const show = els.hostInput.value.trim().startsWith("lumina://host?");
+    els.relayPasswordRow.hidden = !show;
+    if (!show) clearFieldError(els.relayPassword, byId("relay-password-error"));
+  }
+
+  function anyDialogOpen() {
+    return Array.from(doc.querySelectorAll("dialog")).some((d) => d.open);
+  }
+
+  function openHelp() {
+    if (!els.helpDialog) return;
+    if (typeof els.helpDialog.showModal === "function") els.helpDialog.showModal();
+    else els.helpDialog.setAttribute("open", "");
+  }
+
+  function closeHelp() {
+    if (!els.helpDialog) return;
+    if (typeof els.helpDialog.close === "function") els.helpDialog.close();
+    else els.helpDialog.removeAttribute("open");
+  }
+
+  function toggleFullscreen() {
+    const el = els.canvasWrap || doc.documentElement;
+    try {
+      if (!doc.fullscreenElement) el?.requestFullscreen?.();
+      else doc.exitFullscreen?.();
+    } catch {
+      /* fullscreen may be blocked — ignore */
+    }
+  }
+
+  function resolveInitialTheme() {
+    const stored = localStorage.getItem(THEME_STORAGE_KEY);
+    if (stored === "dark" || stored === "light") return stored;
+    // No pinned choice -> follow the system (light match -> light, else dark).
+    return win.matchMedia?.("(prefers-color-scheme: light)").matches ? "light" : "dark";
+  }
+
+  /** @param {string} theme */
+  function applyTheme(theme) {
+    if (theme !== "dark" && theme !== "light") return;
+    doc.documentElement.dataset.theme = theme;
+    if (els.themeToggle) {
+      els.themeToggle.textContent = theme === "dark" ? "☀" : "☾";
+      els.themeToggle.setAttribute("aria-pressed", String(theme === "dark"));
+    }
+  }
+
+  function initTheme() {
+    applyTheme(resolveInitialTheme());
+  }
+
+  function toggleTheme() {
+    const current = doc.documentElement.dataset.theme || resolveInitialTheme();
+    const next = current === "dark" ? "light" : "dark";
+    applyTheme(next);
+    localStorage.setItem(THEME_STORAGE_KEY, next);
+  }
+
+  return {
+    resolveWsUrl,
+    setStatus,
+    showSession,
+    showOverlay,
+    setPathChip,
+    updateRelayPasswordVisibility,
+    anyDialogOpen,
+    isTypingTarget,
+    openHelp,
+    closeHelp,
+    toggleFullscreen,
+    resolveInitialTheme,
+    applyTheme,
+    initTheme,
+    toggleTheme,
+  };
+}

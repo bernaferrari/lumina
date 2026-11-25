@@ -2,7 +2,6 @@ package com.lumina.ui.viewmodel
 
 import com.lumina.connectivity.ConnectionMode
 import com.lumina.connectivity.pairing.PairingPreview
-import com.lumina.domain.repository.UnreadableSavedProfile
 import com.lumina.domain.model.AuthenticatedReachability
 import com.lumina.domain.model.CodecPreference
 import com.lumina.domain.model.ConnectionStatus
@@ -22,6 +21,7 @@ import com.lumina.domain.model.StreamQualityProfiles
 import com.lumina.domain.model.TransportPreference
 import com.lumina.domain.model.ViewportPreset
 import com.lumina.domain.model.VncMachine
+import com.lumina.domain.repository.UnreadableSavedProfile
 import com.lumina.ui.res.Res
 import com.lumina.ui.res.msg_add_a_connection_server_to_reach
 import com.lumina.ui.res.msg_android_phone
@@ -87,8 +87,6 @@ data class HomeSettingsState(
     val turnUsername: String = "",
     val turnCredential: String = "",
     val collaboration: Boolean = false,
-    val aiAssist: Boolean = false,
-    val printing: Boolean = false,
     val relayUrl: String = "",
     val relayEnrollmentToken: String = "",
     val relayOnboardingHint: UiText = verbatim(""),
@@ -209,8 +207,6 @@ internal fun LuminaConfig.toHomeSettingsState(): HomeSettingsState {
         turnUsername = connectivity.turnUsername.orEmpty(),
         turnCredential = connectivity.turnCredential.orEmpty(),
         collaboration = features.collaboration,
-        aiAssist = features.aiAssist,
-        printing = features.printing,
         relayUrl = connectivity.relayUrl.orEmpty(),
         relayEnrollmentToken = connectivity.relayEnrollmentToken.orEmpty(),
         relayOnboardingHint = relayOnboardingHintLine(this),

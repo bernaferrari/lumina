@@ -27,6 +27,7 @@ use crate::{
     MetricsCallback, to_lumina_display,
 };
 
+#[cfg(test)]
 pub(crate) fn clear_moq_flag() {
     let mut state = ENGINE.lock();
     state.moq_active = false;
@@ -67,14 +68,6 @@ async fn recv_current_packet(
 }
 
 /// MoQT video + QUIC control (viewer opens video+control streams; host accepts control only when `--moq-relay` is set).
-pub fn connect_moq_viewer() -> Result<(), LuminaFfiError> {
-    let session = ENGINE
-        .lock()
-        .current_session()
-        .ok_or(LuminaFfiError::NotInitialized)?;
-    connect_moq_viewer_for(session)
-}
-
 /// Connect an explicitly owned MoQ session without selecting a different
 /// registry entry as the legacy active session.
 pub(crate) fn connect_moq_viewer_for(session: SessionLease) -> Result<(), LuminaFfiError> {

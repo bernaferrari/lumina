@@ -152,7 +152,6 @@
     <string name="msg_recording_couldn_t_be_saved_check">[Ŕéçöŕđîñĝ çöûļđñ’ţ ƀé šåṽéđ. Çĥéçķ åṽåîļåƀļé šţöŕåĝé. öñé ţŵö ţĥŕéé ƒöûŕ]</string>
     <string name="msg_couldn_t_start_recording_try_again">[Çöûļđñ’ţ šţåŕţ ŕéçöŕđîñĝ. Ţŕý åĝåîñ. öñé ţŵö ţĥŕéé]</string>
     <string name="msg_couldn_t_save_recording_try_again">[Çöûļđñ’ţ šåṽé ŕéçöŕđîñĝ. Ţŕý åĝåîñ. öñé ţŵö ţĥŕéé]</string>
-    <string name="msg_drawing_could_not_be_shared_try">[Đŕåŵîñĝ çöûļđ ñöţ ƀé šĥåŕéđ. Ţŕý åĝåîñ. öñé ţŵö ţĥŕéé]</string>
     <string name="msg_screenshot_copied">[Šçŕééñšĥöţ çöþîéđ öñé ţŵö]</string>
     <string name="msg_saved_screenshot_to">[Šåṽéđ šçŕééñšĥöţ ţö %1$s öñé ţŵö]</string>
     <string name="msg_couldn_t_capture_screenshot">[Çöûļđñ’ţ çåþţûŕé šçŕééñšĥöţ öñé ţŵö ţĥŕéé]</string>
@@ -161,9 +160,6 @@
     <string name="msg_session_transfer_not_supported">[Šéššîöñ ţŕåñšƒéŕ îšñ’ţ åṽåîļåƀļé öñ ţĥîš çöɱþûţéŕ. öñé ţŵö ţĥŕéé ƒöûŕ]</string>
     <string name="msg_session_transfer_requested">[Šéššîöñ ţŕåñšƒéŕ ŕéǫûéšţéđ öñé ţŵö ţĥŕéé]</string>
     <string name="msg_transfer_failed">[Ţŕåñšƒéŕ ƒåîļéđ öñé ţŵö]</string>
-    <string name="msg_vpn_tunnel_started">[ṼÞÑ ţûññéļ šţåŕţéđ öñé ţŵö]</string>
-    <string name="msg_vpn_tunnel_stopped">[ṼÞÑ ţûññéļ šţöþþéđ öñé ţŵö]</string>
-    <string name="msg_vpn_failed_needs_admin_root_privileges">[ṼÞÑ ƒåîļéđ — ñééđš åđɱîñ/ŕööţ þŕîṽîļéĝéš öñé ţŵö ţĥŕéé]</string>
     <string name="msg_couldn_t_change_scroll_direction_try">[Çöûļđñ’ţ çĥåñĝé šçŕöļļ đîŕéçţîöñ. Ţŕý åĝåîñ. öñé ţŵö ţĥŕéé]</string>
     <string name="msg_watch_only_your_touches_won_t">[Ŵåţçĥ öñļý — ýöûŕ ţöûçĥéš ŵöñ’ţ ɱöṽé ţĥé ŕéɱöţé ɱöûšé öñé ţŵö ţĥŕéé ƒöûŕ]</string>
     <string name="msg_rebooting_remote_host">[Ŕéƀööţîñĝ ŕéɱöţé ĥöšţ… öñé ţŵö]</string>

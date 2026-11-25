@@ -238,17 +238,28 @@ def verify_repository_immutability():
     print(f'Immutable releases are enabled for {REPOSITORY}.')
 
 
-def latest_public_release():
+def read_public_github(endpoint, media_type, limit):
     request = urllib.request.Request(
-        f'https://api.github.com/repos/{REPOSITORY}/releases/latest',
+        f'https://api.github.com/repos/{REPOSITORY}/{endpoint}',
         headers={
-            'Accept': 'application/vnd.github+json',
+            'Accept': media_type,
             'User-Agent': 'Lumina-Release-Verification/1',
             'X-GitHub-Api-Version': '2026-03-10',
         },
     )
     with urllib.request.urlopen(request, timeout=30) as response:
-        return json.loads(response.read(512 * 1024))
+        payload = response.read(limit + 1)
+    if len(payload) > limit:
+        raise ValueError('The public GitHub response exceeds the expected size.')
+    return payload
+
+
+def latest_public_release():
+    return json.loads(read_public_github('releases/latest', 'application/vnd.github+json', 512 * 1024))
+
+
+def public_tag_commit(tag):
+    return read_public_github(f'commits/refs/tags/{tag}', 'application/vnd.github.sha', 128).decode('ascii').strip()
 
 
 def verify_published(output, source_revision, evidence):
@@ -259,6 +270,8 @@ def verify_published(output, source_revision, evidence):
             or published.get('immutable') is not True or published.get('draft') is not False
             or published.get('prerelease') is not False):
         raise ValueError(f'The latest anonymous release must be stable, immutable, and tagged {tag}.')
+    if public_tag_commit(tag) != source_revision:
+        raise ValueError(f'The public tag {tag} points to a different commit than the accepted build.')
 
     verifier = release_verifier()
     base = f'https://github.com/{REPOSITORY}/releases/latest/download'

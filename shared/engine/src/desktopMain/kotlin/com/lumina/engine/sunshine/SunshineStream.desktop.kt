@@ -1,5 +1,6 @@
 package com.lumina.engine.sunshine
 
+import com.lumina.domain.logging.LuminaLog
 import com.lumina.engine.audio.RemoteAudioPlayer
 import com.lumina.engine.audio.SunshineAudioJitterBuffer
 import com.lumina.engine.audio.SunshineAudioPacket
@@ -23,7 +24,8 @@ actual class SunshineStreamController actual constructor() {
         val comparison = System.getenv("LUMINA_SUNSHINE_COMPARISON")
         val effective = desktopSunshineComparisonRequest(request, comparison)
         if (!comparison.isNullOrEmpty()) {
-            println(
+            LuminaLog.info(
+                "SunshineStream",
                 "LUMINA_SUNSHINE_COMPARISON width=${effective.width} height=${effective.height} " +
                     "fps=${effective.fps} bitrateKbps=${effective.bitrateKbps} codec=${effective.codec}",
             )
@@ -234,7 +236,8 @@ private class DesktopSunshineSessionConnection(
         if (!force && now - lastDiagnosticAt < 1_000_000_000L) return
         lastDiagnosticAt = now
         val stats = runCatching { native.mediaQueueStats() }.getOrNull() ?: return
-        System.err.println(
+        LuminaLog.info(
+            "SunshineStream",
             "LUMINA_SUNSHINE_HEALTH decoded=$decodedFrames " +
                 "received=${stats.videoDatagramsReceived} authFailures=${stats.videoAuthenticationFailures} " +
                 "reassemblyLosses=${stats.videoReassemblyLossEvents} assembled=${stats.videoAssembledFrames} " +

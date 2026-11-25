@@ -1,6 +1,7 @@
 package com.lumina.engine.protocol
 
 import com.lumina.domain.connectivity.TransportRegistry
+import com.lumina.domain.logging.LuminaLog
 import com.lumina.domain.model.Capability
 import com.lumina.domain.model.TransportType
 import com.lumina.engine.rdp.RdpProtocolEngine
@@ -23,7 +24,7 @@ class DefaultProtocolEngineFactory(private val rustBridge: com.lumina.engine.rus
         CoroutineScope(
             SupervisorJob() + Dispatchers.Default +
                 CoroutineExceptionHandler { _, throwable ->
-                    println("lumina-engine: uncaught engine failure: $throwable")
+                    LuminaLog.error("DefaultProtocolEngineFactory", "Uncaught engine failure", throwable)
                 },
         )
 

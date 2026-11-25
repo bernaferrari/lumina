@@ -2,6 +2,7 @@ package com.lumina.engine.protocol
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
@@ -11,6 +12,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class NativeSessionFeaturesTest {
     private class Backend : NativeSessionFeatureBackend {
         val calls = mutableListOf<String>()
@@ -21,21 +23,12 @@ class NativeSessionFeaturesTest {
             calls += "screenshot"
             return VideoFrame(1, 1, 0, ByteArray(4), 4)
         }
-        override fun sendWhiteboard(pathsJson: String) {
-            calls += "drawing:$pathsJson"
-        }
         override fun requestSwitchSides() {
             calls += "switch"
         }
         override fun sendSessionTransfer(transferId: String, fromDevice: String, toDevice: String, message: String?) {
             calls +=
                 "transfer:$toDevice"
-        }
-        override fun startVpnTunnel(configJson: String) {
-            calls += "vpn:$configJson"
-        }
-        override fun stopVpnTunnel() {
-            calls += "vpn-stop"
         }
         override fun openTcpTunnel(localPort: Int): String {
             calls += "tunnel:$localPort"
@@ -56,18 +49,20 @@ class NativeSessionFeaturesTest {
         val features = NativeSessionFeatures(owner, { 1L }, { true }, {}, StandardTestDispatcher(testScheduler))
         features.execute("Chat") { sendChat("hello") }.getOrThrow()
         assertEquals(1, features.execute("Screenshot") { captureScreenshot() }.getOrThrow().width)
-        features.execute("Drawing") { sendWhiteboard("[]") }.getOrThrow()
         features.execute("Switch") { requestSwitchSides() }.getOrThrow()
         features.execute("Transfer") { sendSessionTransfer("id", "a", "b", null) }.getOrThrow()
-        features.execute("VPN") { startVpnTunnel("config") }.getOrThrow()
-        features.execute("VPN") { stopVpnTunnel() }.getOrThrow()
         assertEquals("tunnel-1", features.execute("Tunnel") { openTcpTunnel(8080) }.getOrThrow())
         features.execute("Tunnel") { closeTcpTunnel("tunnel-1") }.getOrThrow()
         assertEquals(listOf("tunnel-1"), features.execute("Tunnel") { listTcpTunnels() }.getOrThrow())
         assertEquals(
             listOf(
-                "chat:hello", "screenshot", "drawing:[]", "switch", "transfer:b", "vpn:config", "vpn-stop",
-                "tunnel:8080", "close:tunnel-1", "list",
+                "chat:hello",
+                "screenshot",
+                "switch",
+                "transfer:b",
+                "tunnel:8080",
+                "close:tunnel-1",
+                "list",
             ),
             owner.calls,
         )

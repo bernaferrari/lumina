@@ -1,7 +1,5 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import vm from "node:vm";
 import { createHostPanel } from "../src/host-panel.js";
 import { createTextDraft } from "../src/text-draft.js";
 import { createRemoteClipboard } from "../src/remote-clipboard.js";
@@ -9,24 +7,25 @@ import { createTouchInput } from "../src/touch-input.js";
 import { hostKeyCode } from "../src/keyboard.js";
 import { mouseMove } from "../src/protocol.js";
 import { StreamCanvas } from "../src/canvas.js";
-const source = fs.readFileSync(new URL("../src/app.js", import.meta.url), "utf8");
+import { handleGlobalKeydown } from "../src/viewer-shortcuts.js";
 
 test("focused desktop owns question marks, save-as, paste and F11; explicit escape releases ownership", () => {
   const actions = [];
-  const ctx = vm.createContext({
+  const deps = {
     els: { helpDialog: {}, btnDisconnect: { focus: () => actions.push("focus") } },
-    anyDialogOpen: () => false, isTypingTarget: () => false, canvasHasFocus: true,
+    anyDialogOpen: () => false, isTypingTarget: () => false, hasCanvasFocus: () => true,
     state: { connected: true }, releaseHeldInput: () => actions.push("release"),
-    openHelp: () => actions.push("help"), screenshotCanvas: () => actions.push("screenshot"),
+    openHelp: () => actions.push("help"), closeHelp: () => actions.push("closeHelp"),
+    screenshotCanvas: () => actions.push("screenshot"),
     pasteLocalClipboard: () => actions.push("paste"), toggleFullscreen: () => actions.push("fullscreen"),
-  });
-  vm.runInContext(source.slice(source.indexOf("function handleGlobalKeydown"), source.indexOf("function bindShortcuts")), ctx);
+    disconnect: () => actions.push("disconnect"),
+  };
   for (const event of [{ key: "?", code: "Slash", shiftKey: true }, { key: "S", code: "KeyS", ctrlKey: true, shiftKey: true },
     { key: "v", code: "KeyV", ctrlKey: true }, { key: "F11", code: "F11" }]) {
-    ctx.handleGlobalKeydown({ ...event, preventDefault: () => actions.push("prevent") });
+    handleGlobalKeydown({ ...event, preventDefault: () => actions.push("prevent") }, deps);
   }
   assert.deepEqual(actions, []);
-  ctx.handleGlobalKeydown({ key: "Escape", ctrlKey: true, altKey: true, preventDefault: () => actions.push("prevent") });
+  handleGlobalKeydown({ key: "Escape", ctrlKey: true, altKey: true, preventDefault: () => actions.push("prevent") }, deps);
   assert.deepEqual(actions, ["prevent", "release", "focus"]);
 });
 

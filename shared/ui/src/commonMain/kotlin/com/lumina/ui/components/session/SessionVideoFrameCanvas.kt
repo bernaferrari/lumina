@@ -126,8 +126,10 @@ internal fun VideoFrameCanvas(
         }
         if (bitmap != null) {
             onFramePresented(frameCache.presentedTimestampUs)
-        } else if (gpuFrameNoticesArePresented && frame?.isDecodedPicture == true &&
-            frame.nativeSessionGeneration > 0L && frame.data.isEmpty()
+        } else if (gpuFrameNoticesArePresented &&
+            frame?.isDecodedPicture == true &&
+            frame.nativeSessionGeneration > 0L &&
+            frame.data.isEmpty()
         ) {
             onFramePresented(frame.timestampUs)
         }

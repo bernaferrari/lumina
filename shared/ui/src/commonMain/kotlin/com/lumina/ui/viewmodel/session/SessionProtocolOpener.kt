@@ -3,6 +3,7 @@ package com.lumina.ui.viewmodel.session
 import com.lumina.connectivity.ConnectivityManager
 import com.lumina.connectivity.rdp.isRdpSession
 import com.lumina.connectivity.vnc.isVncSession
+import com.lumina.domain.coroutines.suspendRunCatching
 import com.lumina.domain.model.ConnectionProfile
 import com.lumina.domain.model.ConnectionStatus
 import com.lumina.domain.model.NegotiatedSession
@@ -205,7 +206,7 @@ internal class SessionProtocolOpener(
                     val vncCredential = negotiated.vncPassword != null
                     (negotiated.vncPassword ?: negotiated.rdpPassword)?.let { savedPassword ->
                         runtime.scope.launch {
-                            runCatching {
+                            suspendRunCatching {
                                 val authenticatedProfile = if (vncCredential) {
                                     profile.copy(vncUsername = negotiated.vncUsername ?: profile.vncUsername)
                                 } else {
@@ -217,10 +218,14 @@ internal class SessionProtocolOpener(
                                 credentialVault.saveNativePassword(authenticatedProfile, savedPassword, vnc = vncCredential)
                             }.onFailure { error ->
                                 currentCoroutineContext().ensureActive()
-                                if (error is CancellationException) throw error
+                                val fallback = if (vncCredential) {
+                                    Res.string.msg_couldn_t_save_the_vnc_password
+                                } else {
+                                    Res.string.msg_couldn_t_save_the_rdp_password
+                                }
                                 postSideEffect(
                                     SessionSideEffect.ShowToast(
-                                        error.message?.let(::verbatim) ?: uiText(if (vncCredential) Res.string.msg_couldn_t_save_the_vnc_password else Res.string.msg_couldn_t_save_the_rdp_password),
+                                        error.message?.let(::verbatim) ?: uiText(fallback),
                                     ),
                                 )
                             }
@@ -265,7 +270,7 @@ internal class SessionProtocolOpener(
                     currentCoroutineContext().ensureActive()
                     // The computer's sound plays here from the start, like every other remote
                     // desktop app; the toolbar's speaker turns it off, Settings for good.
-                    val computerSound = runCatching { configRepository.getConfig().features.sessionAudio }.getOrDefault(true)
+                    val computerSound = suspendRunCatching { configRepository.getConfig().features.sessionAudio }.getOrDefault(true)
                     if (computerSound &&
                         state.media.audioSupported &&
                         !runtime.companionSession &&
@@ -303,17 +308,19 @@ internal class SessionProtocolOpener(
                     if (!ownsConnectionAttempt()) return@intent
                     if (rdpSession && isCredentialRejection(error)) {
                         reduce {
-                            state.copy(connection = state.connection.copy(
-                                connectionStatus = ConnectionStatus.NEGOTIATING,
-                                errorMessage = null,
-                                pendingRdpAuth = com.lumina.ui.viewmodel.PendingRdpAuth(
-                                    hostId,
-                                    state.connection.hostDisplayName,
-                                    negotiated.rdpUsername,
-                                    negotiated.rdpDomain,
-                                    rejected = true,
+                            state.copy(
+                                connection = state.connection.copy(
+                                    connectionStatus = ConnectionStatus.NEGOTIATING,
+                                    errorMessage = null,
+                                    pendingRdpAuth = com.lumina.ui.viewmodel.PendingRdpAuth(
+                                        hostId,
+                                        state.connection.hostDisplayName,
+                                        negotiated.rdpUsername,
+                                        negotiated.rdpDomain,
+                                        rejected = true,
+                                    ),
                                 ),
-                            ))
+                            )
                         }
                         return@intent
                     }

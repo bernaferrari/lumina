@@ -193,8 +193,23 @@ impl HostClipboardWatch {
     /// Establish the existing clipboard as this worker's baseline. Connecting
     /// does not replace the viewer's local clipboard with an old host snapshot.
     /// This runs on the clipboard thread before any queued viewer updates.
+    #[cfg(test)]
     pub(crate) fn prime(&mut self, backend: &mut dyn ClipboardBackend) {
+        self.prime_if_active(backend, || true);
+    }
+
+    pub(crate) fn prime_if_active(
+        &mut self,
+        backend: &mut dyn ClipboardBackend,
+        is_active: impl Fn() -> bool,
+    ) {
+        if !is_active() {
+            return;
+        }
         self.known_text = backend.text().filter(|text| !text.is_empty());
+        if !is_active() {
+            return;
+        }
         self.known_image = if self.known_text.is_none() {
             backend.image().as_ref().map(raw_image_hash)
         } else {
@@ -204,23 +219,43 @@ impl HostClipboardWatch {
 
     /// One poll. Text takes priority over an image, as before; an image is
     /// encoded only after its raw hash proves it changed.
+    #[cfg(test)]
     pub(crate) fn poll(
         &mut self,
         backend: &mut dyn ClipboardBackend,
     ) -> Option<HostClipboardChange> {
+        self.poll_if_active(backend, || true)
+    }
+
+    pub(crate) fn poll_if_active(
+        &mut self,
+        backend: &mut dyn ClipboardBackend,
+        is_active: impl Fn() -> bool,
+    ) -> Option<HostClipboardChange> {
+        if !is_active() {
+            return None;
+        }
         if let Some(text) = backend.text().filter(|text| !text.is_empty()) {
-            if self.known_text.as_deref() == Some(text.as_str()) {
+            if !is_active() || self.known_text.as_deref() == Some(text.as_str()) {
                 return None;
             }
             self.known_text = Some(text.clone());
             self.known_image = None;
             return Some(HostClipboardChange::Text(text));
         }
+        if !is_active() {
+            return None;
+        }
         let Some(image) = backend.image() else {
-            self.known_text = None;
-            self.known_image = None;
+            if is_active() {
+                self.known_text = None;
+                self.known_image = None;
+            }
             return None;
         };
+        if !is_active() {
+            return None;
+        }
         let hash = raw_image_hash(&image);
         if self.known_image == Some(hash) {
             return None;
@@ -229,6 +264,9 @@ impl HostClipboardWatch {
         self.known_text = None;
         self.png_encodes += 1;
         let png = rgba_to_png(&image)?;
+        if !is_active() {
+            return None;
+        }
         match ClipboardPayload::image("image/png", &png) {
             Some(payload) => Some(HostClipboardChange::Image(payload)),
             None => {
@@ -244,14 +282,33 @@ impl HostClipboardWatch {
 
     /// Apply a viewer clipboard update and remember it, so the next poll
     /// does not echo it back to the viewer.
+    #[cfg(test)]
     pub(crate) fn apply_from_viewer(
         &mut self,
         backend: &mut dyn ClipboardBackend,
         payload: &ClipboardPayload,
     ) {
+        self.apply_from_viewer_if_active(backend, payload, || true);
+    }
+
+    pub(crate) fn apply_from_viewer_if_active(
+        &mut self,
+        backend: &mut dyn ClipboardBackend,
+        payload: &ClipboardPayload,
+        is_active: impl Fn() -> bool,
+    ) {
+        if !is_active() {
+            return;
+        }
         if let (Some(bytes), Some(mime)) = (payload.image_bytes(), payload.mime_type.as_deref()) {
+            if !is_active() {
+                return;
+            }
             match decode_image_for_clipboard(mime, &bytes) {
                 Some(image) => {
+                    if !is_active() {
+                        return;
+                    }
                     self.known_image = Some(raw_image_hash(&image));
                     self.known_text = None;
                     backend.set_image(image);
@@ -259,7 +316,7 @@ impl HostClipboardWatch {
                 None => warn!("unsupported clipboard image mime type: {mime}"),
             }
         }
-        if !payload.text.is_empty() {
+        if !payload.text.is_empty() && is_active() {
             self.known_text = Some(payload.text.clone());
             self.known_image = None;
             backend.set_text(&payload.text);
@@ -272,10 +329,125 @@ impl HostClipboardWatch {
     }
 }
 
-/// One session's clipboard thread. Dropping the worker stops the thread.
+/// Bounded per-session inbox for viewer clipboard updates.
+///
+/// Retains at most one pending text update and one pending image update so
+/// bursts of either format coalesce without one format clobbering an
+/// independent pending update of the other. Arrival sequence preserves
+/// chronological ordering between the two slots.
+struct ClipboardMailbox {
+    state: parking_lot::Mutex<MailboxState>,
+    notify: parking_lot::Condvar,
+}
+
+struct MailboxState {
+    latest_text: Option<(u64, String)>,
+    latest_image: Option<(u64, ClipboardPayload)>,
+    next_seq: u64,
+    closed: bool,
+}
+
+impl ClipboardMailbox {
+    fn new() -> Self {
+        Self {
+            state: parking_lot::Mutex::new(MailboxState {
+                latest_text: None,
+                latest_image: None,
+                next_seq: 0,
+                closed: false,
+            }),
+            notify: parking_lot::Condvar::new(),
+        }
+    }
+
+    fn publish(&self, payload: ClipboardPayload) {
+        let mut state = self.state.lock();
+        if state.closed {
+            return;
+        }
+        let mut updated = false;
+        if let (Some(mime_type), Some(image_base64)) = (payload.mime_type, payload.image_base64)
+            && !image_base64.is_empty()
+        {
+            let seq = state.next_seq;
+            state.next_seq += 1;
+            state.latest_image = Some((
+                seq,
+                ClipboardPayload {
+                    text: String::new(),
+                    mime_type: Some(mime_type),
+                    image_base64: Some(image_base64),
+                },
+            ));
+            updated = true;
+        }
+        if !payload.text.is_empty() {
+            let seq = state.next_seq;
+            state.next_seq += 1;
+            state.latest_text = Some((seq, payload.text));
+            updated = true;
+        }
+        if updated {
+            drop(state);
+            self.notify.notify_one();
+        }
+    }
+
+    fn close(&self) {
+        let mut state = self.state.lock();
+        state.closed = true;
+        state.latest_text = None;
+        state.latest_image = None;
+        drop(state);
+        self.notify.notify_all();
+    }
+
+    fn is_closed(&self) -> bool {
+        self.state.lock().closed
+    }
+
+    fn take_next_locked(state: &mut MailboxState) -> Option<ClipboardPayload> {
+        let take_image = match (&state.latest_image, &state.latest_text) {
+            (Some((image_seq, _)), Some((text_seq, _))) => image_seq <= text_seq,
+            (Some(_), None) => true,
+            (None, Some(_)) => false,
+            (None, None) => return None,
+        };
+        if take_image {
+            state.latest_image.take().map(|(_, payload)| payload)
+        } else {
+            state
+                .latest_text
+                .take()
+                .map(|(_, text)| ClipboardPayload::text_only(text))
+        }
+    }
+
+    fn wait_take_timeout(&self, timeout: Duration) -> Option<ClipboardPayload> {
+        let mut state = self.state.lock();
+        let deadline = Instant::now() + timeout;
+        loop {
+            if state.closed {
+                return None;
+            }
+            if let Some(payload) = Self::take_next_locked(&mut state) {
+                return Some(payload);
+            }
+            if Instant::now() >= deadline {
+                return None;
+            }
+            let _ = self.notify.wait_until(&mut state, deadline);
+        }
+    }
+}
+
+/// One session's clipboard thread. Dropping the worker signals immediate
+/// retirement; [`Self::shutdown`] additionally joins the native thread so
+/// session exit observes truthful cleanup with no detached authority.
 pub(crate) struct ClipboardWorker {
-    commands: Arc<lumina_transport::LatestSlot<ClipboardPayload>>,
+    commands: Arc<ClipboardMailbox>,
     changes: tokio::sync::mpsc::Receiver<HostClipboardChange>,
+    worker: Option<std::thread::JoinHandle<()>>,
 }
 
 impl ClipboardWorker {
@@ -284,17 +456,25 @@ impl ClipboardWorker {
     }
 
     pub(crate) fn spawn_with(backend: impl ClipboardBackend, interval: Duration) -> Self {
-        let commands = Arc::new(lumina_transport::LatestSlot::new());
+        let commands = Arc::new(ClipboardMailbox::new());
         let command_rx = commands.clone();
         let (change_tx, changes) = tokio::sync::mpsc::channel(4);
-        if let Err(error) = std::thread::Builder::new()
+        let worker = match std::thread::Builder::new()
             .name("lumina-clipboard".to_owned())
             .spawn(move || run_worker(backend, interval, command_rx, change_tx))
         {
-            // The closed channels make the loop treat sync as unavailable.
-            warn!("clipboard worker could not start: {error}");
+            Ok(handle) => Some(handle),
+            Err(error) => {
+                // The closed channels make the loop treat sync as unavailable.
+                warn!("clipboard worker could not start: {error}");
+                None
+            }
+        };
+        Self {
+            commands,
+            changes,
+            worker,
         }
-        Self { commands, changes }
     }
 
     /// Hand a viewer update to the worker; never blocks the caller.
@@ -306,36 +486,60 @@ impl ClipboardWorker {
     pub(crate) async fn next_change(&mut self) -> Option<HostClipboardChange> {
         self.changes.recv().await
     }
+
+    fn retire(&mut self) {
+        self.commands.close();
+        self.changes.close();
+    }
+
+    /// Retire this worker and join its native OS thread off the async runtime.
+    pub(crate) async fn shutdown(&mut self) {
+        self.retire();
+        if let Some(handle) = self.worker.take() {
+            match tokio::task::spawn_blocking(move || handle.join()).await {
+                Ok(Ok(())) => {}
+                Ok(Err(_)) => warn!("clipboard worker thread panicked during shutdown"),
+                Err(error) => warn!("clipboard worker join task failed: {error}"),
+            }
+        }
+    }
 }
 
 impl Drop for ClipboardWorker {
     fn drop(&mut self) {
-        self.commands.close();
+        self.retire();
+        // Never block a Tokio worker thread on a stalled native backend during
+        // cancellation; orderly session exit joins via `shutdown().await`.
+        self.worker.take();
     }
 }
 
 fn run_worker(
     mut backend: impl ClipboardBackend,
     interval: Duration,
-    commands: Arc<lumina_transport::LatestSlot<ClipboardPayload>>,
+    commands: Arc<ClipboardMailbox>,
     changes: tokio::sync::mpsc::Sender<HostClipboardChange>,
 ) {
+    let is_active = || !commands.is_closed() && !changes.is_closed();
     let mut watch = HostClipboardWatch::default();
-    watch.prime(&mut backend);
+    watch.prime_if_active(&mut backend, is_active);
     let mut next_poll = Instant::now() + interval;
     loop {
+        if !is_active() {
+            return;
+        }
         let pending =
             commands.wait_take_timeout(next_poll.saturating_duration_since(Instant::now()));
-        if commands.is_closed() {
+        if !is_active() {
             return;
         }
         if let Some(payload) = pending {
-            watch.apply_from_viewer(&mut backend, &payload);
+            watch.apply_from_viewer_if_active(&mut backend, &payload, is_active);
             continue;
         }
         next_poll = Instant::now() + interval;
-        if let Some(change) = watch.poll(&mut backend)
-            && changes.blocking_send(change).is_err()
+        if let Some(change) = watch.poll_if_active(&mut backend, is_active)
+            && (!is_active() || changes.blocking_send(change).is_err())
         {
             return;
         }
@@ -387,11 +591,12 @@ pub(crate) fn apply_viewer_clipboard(
                 );
             }
             if payload.has_image() {
-                let byte_count = payload.image_bytes().map(|bytes| bytes.len()).unwrap_or(0);
-                info!("clipboard image updated from viewer ({byte_count} bytes)");
+                let encoded_len = payload.image_base64.as_deref().map_or(0, str::len);
+                info!("clipboard image queued from viewer ({encoded_len} base64 bytes)");
             }
-            // Decoding and the clipboard write happen on the worker,
-            // which also remembers the update so it is not echoed back.
+            // Base64/image decoding and the clipboard write happen on the
+            // native worker, which also remembers the update so it is not
+            // echoed back.
             if let Some(worker) = clipboard {
                 worker.apply_from_viewer(payload);
             }
@@ -880,5 +1085,144 @@ mod tests {
     #[test]
     fn clipboard_decode_rejects_garbage_bytes() {
         assert!(decode_image_for_clipboard("image/png", b"definitely not a png").is_none());
+    }
+
+    #[tokio::test]
+    async fn busy_clipboard_backend_preserves_independent_latest_text_and_image_updates() {
+        #[derive(Debug, PartialEq)]
+        enum WriteOp {
+            Text(String),
+            Image(usize, usize),
+        }
+        struct HeldMixedClipboard {
+            started: std::sync::mpsc::SyncSender<()>,
+            release: std::sync::mpsc::Receiver<()>,
+            writes: Arc<parking_lot::Mutex<Vec<WriteOp>>>,
+        }
+        impl ClipboardBackend for HeldMixedClipboard {
+            fn text(&mut self) -> Option<String> {
+                None
+            }
+            fn image(&mut self) -> Option<ImageData<'static>> {
+                None
+            }
+            fn set_text(&mut self, text: &str) {
+                if text == "held write" {
+                    self.started.send(()).unwrap();
+                    self.release.recv_timeout(Duration::from_secs(5)).unwrap();
+                }
+                self.writes.lock().push(WriteOp::Text(text.into()));
+            }
+            fn set_image(&mut self, image: ImageData<'static>) {
+                self.writes
+                    .lock()
+                    .push(WriteOp::Image(image.width, image.height));
+            }
+        }
+        let (started, observed) = std::sync::mpsc::sync_channel(1);
+        let (release, held) = std::sync::mpsc::sync_channel(1);
+        let writes = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let mut worker = ClipboardWorker::spawn_with(
+            HeldMixedClipboard {
+                started,
+                release: held,
+                writes: writes.clone(),
+            },
+            Duration::from_secs(10),
+        );
+        worker.apply_from_viewer(ClipboardPayload::text_only("held write"));
+        observed.recv_timeout(Duration::from_secs(5)).unwrap();
+
+        let img1 = rgba_to_png(&sample_image(3, 3)).unwrap();
+        let img2 = rgba_to_png(&sample_image(7, 5)).unwrap();
+        worker.apply_from_viewer(ClipboardPayload::image("image/png", &img1).unwrap());
+        worker.apply_from_viewer(ClipboardPayload::text_only("superseded text"));
+        worker.apply_from_viewer(ClipboardPayload::image("image/png", &img2).unwrap());
+        worker.apply_from_viewer(ClipboardPayload::text_only("latest text"));
+
+        release.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while writes.lock().len() < 3 {
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+        })
+        .await
+        .expect("latest image and latest text both apply");
+        worker.shutdown().await;
+        assert_eq!(
+            *writes.lock(),
+            vec![
+                WriteOp::Text("held write".into()),
+                WriteOp::Image(7, 5),
+                WriteOp::Text("latest text".into()),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn retiring_worker_during_held_poll_skips_stale_change_and_joins_cleanly() {
+        struct HeldPollClipboard {
+            primed: bool,
+            entered: std::sync::mpsc::SyncSender<()>,
+            release: std::sync::mpsc::Receiver<()>,
+            dropped: Arc<std::sync::atomic::AtomicBool>,
+        }
+        impl ClipboardBackend for HeldPollClipboard {
+            fn text(&mut self) -> Option<String> {
+                None
+            }
+            fn image(&mut self) -> Option<ImageData<'static>> {
+                if !self.primed {
+                    self.primed = true;
+                    return None;
+                }
+                let _ = self.entered.send(());
+                let _ = self.release.recv_timeout(Duration::from_secs(5));
+                Some(sample_image(16, 16))
+            }
+            fn set_text(&mut self, _: &str) {}
+            fn set_image(&mut self, _: ImageData<'static>) {}
+        }
+        impl Drop for HeldPollClipboard {
+            fn drop(&mut self) {
+                self.dropped
+                    .store(true, std::sync::atomic::Ordering::Release);
+            }
+        }
+        let (entered, observed) = std::sync::mpsc::sync_channel(1);
+        let (release, held) = std::sync::mpsc::sync_channel(1);
+        let dropped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut worker = ClipboardWorker::spawn_with(
+            HeldPollClipboard {
+                primed: false,
+                entered,
+                release: held,
+                dropped: dropped.clone(),
+            },
+            Duration::from_millis(5),
+        );
+        observed.recv_timeout(Duration::from_secs(5)).unwrap();
+
+        let mut shutdown = tokio::spawn(async move {
+            worker.shutdown().await;
+            assert!(
+                worker.next_change().await.is_none(),
+                "retired worker never publishes a stale host update"
+            );
+        });
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(
+            !shutdown.is_finished(),
+            "shutdown truthfully awaits the held native thread instead of detaching it"
+        );
+        release.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), &mut shutdown)
+            .await
+            .expect("shutdown completes after backend unblocks")
+            .unwrap();
+        assert!(
+            dropped.load(std::sync::atomic::Ordering::Acquire),
+            "native backend dropped cleanly on worker exit"
+        );
     }
 }

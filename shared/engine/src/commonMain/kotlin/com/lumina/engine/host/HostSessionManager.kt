@@ -1,5 +1,6 @@
 package com.lumina.engine.host
 
+import com.lumina.domain.logging.LuminaLog
 import com.lumina.domain.model.VideoCodec
 import com.lumina.engine.file.configureFileTransfer
 import com.lumina.engine.platform.PlatformRust
@@ -65,9 +66,9 @@ class HostSessionManager(private val bridge: RustEngineBridge) {
     fun stop() {
         if (!_state.value.running) return
         runCatching { PlatformRust.mdnsStopAdvertising() }
-            .onFailure { println("WARN [HostSessionManager] mDNS stop failed: ${it.message}") }
+            .onFailure { LuminaLog.warn("HostSessionManager", "mDNS stop failed", it) }
         runCatching { bridge.stopHost() }
-            .onFailure { println("WARN [HostSessionManager] stopHost failed: ${it.message}") }
+            .onFailure { LuminaLog.warn("HostSessionManager", "stopHost failed", it) }
         _state.value = HostSessionState()
     }
 

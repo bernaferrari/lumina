@@ -17,7 +17,9 @@ import com.lumina.ui.platform.SessionWindowHostPolicy
 import com.lumina.ui.security.AppLockSession
 import org.koin.core.context.GlobalContext
 
-class MainActivity : FragmentActivity(), SessionWindowHostPolicy {
+class MainActivity :
+    FragmentActivity(),
+    SessionWindowHostPolicy {
     private val autoPictureInPicture = AutoPictureInPicturePolicy()
     private var protectedSessionVisible = false
     private var launchLink by mutableStateOf(LaunchLink(link = null, revision = 0))

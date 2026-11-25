@@ -184,8 +184,11 @@ internal class SessionTransferController(
         val foreground = runtime.foregroundLease() ?: return@intent
         val engine = runtime.engine?.takeIf { it.isConnected } ?: return@intent
         val generation = engine.sessionGeneration
-        fun stillAllowed() = runtime.foregroundLease() === foreground && runtime.engine === engine &&
-            engine.isConnected && engine.sessionGeneration == generation && host.container.stateFlow.value.input.permissions.allowsClipboard()
+        fun stillAllowed() = runtime.foregroundLease() === foreground &&
+            runtime.engine === engine &&
+            engine.isConnected &&
+            engine.sessionGeneration == generation &&
+            host.container.stateFlow.value.input.permissions.allowsClipboard()
         val outcome = sessionRemoteIo.sendClipboardToHost(engine, state.input.permissions, ::stillAllowed)
         if (!stillAllowed()) return@intent
         when (outcome) {

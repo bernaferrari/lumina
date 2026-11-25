@@ -1,5 +1,6 @@
 package com.lumina.engine.rust
 
+import com.lumina.domain.logging.LuminaLog
 import java.io.File
 import java.nio.file.Path
 import java.nio.file.Paths
@@ -16,9 +17,9 @@ object NativeLibraryLoader {
                 )
             }
             // Dev runs may load via java.library.path / DYLD later; warn only.
-            System.err.println(
-                "warning: liblumina_ffi not found under rust/target — UniFFI calls will fail until " +
-                    "./scripts/build-rust.sh is run",
+            LuminaLog.warn(
+                "NativeLibraryLoader",
+                "liblumina_ffi not found under rust/target — UniFFI calls will fail until ./scripts/build-rust.sh is run",
             )
             return
         }

@@ -136,11 +136,10 @@ class AndroidRemoteInputInjector : AccessibilityService() {
             instance?.touchOrigin = null
         }
 
-        internal fun inject(command: RemoteInputCommand, timestampUs: Long?, isCurrent: () -> Boolean) =
-            synchronized(geometryLock) {
-                val current = geometry ?: return@synchronized
-                if (current.accepts(timestampUs) && isCurrent()) instance?.inject(command, current)
-            }
+        internal fun inject(command: RemoteInputCommand, timestampUs: Long?, isCurrent: () -> Boolean) = synchronized(geometryLock) {
+            val current = geometry ?: return@synchronized
+            if (current.accepts(timestampUs) && isCurrent()) instance?.inject(command, current)
+        }
     }
 
     override fun onServiceConnected() {

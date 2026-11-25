@@ -1,5 +1,6 @@
 package com.lumina.domain.platform
 
+import com.lumina.domain.logging.LuminaLog
 import java.io.IOException
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
@@ -133,7 +134,7 @@ internal fun migrateLegacyConfigDirectory(
     if (!Files.exists(currentDir)) {
         try {
             atomicMove(legacyDir, currentDir)
-            println("INFO [LegacyConfigDirMigration] moved $legacyDir to $currentDir")
+            LuminaLog.info("LegacyConfigDirMigration", "moved $legacyDir to $currentDir")
             return
         } catch (_: IOException) {
             // e.g. cross-device home; retry entry by entry below.
@@ -142,9 +143,10 @@ internal fun migrateLegacyConfigDirectory(
     try {
         Files.createDirectories(currentDir)
     } catch (error: IOException) {
-        println(
-            "WARN [LegacyConfigDirMigration] cannot create $currentDir; leaving " +
-                "$legacyDir untouched. ${error::class.simpleName}: ${error.message}",
+        LuminaLog.warn(
+            "LegacyConfigDirMigration",
+            "cannot create $currentDir; leaving $legacyDir untouched.",
+            error,
         )
         return
     }
@@ -205,9 +207,9 @@ private fun migrateEncryptionCohort(
 ) {
     val journalPath = currentDir.resolve(JOURNAL_FILE_NAME)
     if (!writeJournalForced(journalPath, cohort, JOURNAL_STATE_MOVING, emptyList())) {
-        println(
-            "WARN [LegacyConfigDirMigration] cannot write $journalPath; keeping the whole " +
-                "legacy encryption cohort in place for a retried launch.",
+        LuminaLog.warn(
+            "LegacyConfigDirMigration",
+            "cannot write $journalPath; keeping the whole legacy encryption cohort in place for a retried launch.",
         )
         return
     }
@@ -225,9 +227,10 @@ private fun migrateEncryptionCohort(
         try {
             cohortMover(source, target)
         } catch (error: IOException) {
-            println(
-                "WARN [LegacyConfigDirMigration] could not move $source to $target; rolling back the " +
-                    "encryption cohort so neither side keeps half of it. ${error::class.simpleName}: ${error.message}",
+            LuminaLog.warn(
+                "LegacyConfigDirMigration",
+                "could not move $source to $target; rolling back the encryption cohort so neither side keeps half of it.",
+                error,
             )
             // Include the current member: a failed move is harmlessly skipped
             // (rollback filters to members actually away from the origin), but
@@ -236,9 +239,9 @@ private fun migrateEncryptionCohort(
             return
         }
         if (!appendJournalMoveForced(journalPath, name)) {
-            println(
-                "WARN [LegacyConfigDirMigration] cannot journal the move of $name; rolling back the " +
-                    "encryption cohort so neither side keeps half of it.",
+            LuminaLog.warn(
+                "LegacyConfigDirMigration",
+                "cannot journal the move of $name; rolling back the encryption cohort so neither side keeps half of it.",
             )
             // The move SUCCEEDED but its journal record did not: the current
             // member is away from the origin and must roll back with the rest,
@@ -247,9 +250,9 @@ private fun migrateEncryptionCohort(
             return
         }
     }
-    println(
-        "INFO [LegacyConfigDirMigration] moved the encryption cohort (${cohort.joinToString(", ")}) " +
-            "from $legacyDir to $currentDir",
+    LuminaLog.info(
+        "LegacyConfigDirMigration",
+        "moved the encryption cohort (${cohort.joinToString(", ")}) from $legacyDir to $currentDir",
     )
     // The cohort is complete: the journal has served its purpose.
     deleteJournal(journalPath)
@@ -287,9 +290,9 @@ private fun recoverInterruptedCohortMigration(legacyDir: Path, currentDir: Path,
             runCatching { Files.deleteIfExists(journalPath) }
             return
         }
-        println(
-            "INFO [LegacyConfigDirMigration] found a planless migration journal; rolling back " +
-                "${away.size} cohort file(s) before retrying",
+        LuminaLog.info(
+            "LegacyConfigDirMigration",
+            "found a planless migration journal; rolling back ${away.size} cohort file(s) before retrying",
         )
         rollBackMovedCohortMembers(away, legacyDir, currentDir, journalPath, cohortMover)
         return
@@ -302,13 +305,14 @@ private fun recoverInterruptedCohortMigration(legacyDir: Path, currentDir: Path,
     }.keys.toList()
     if (journal.state == JOURNAL_STATE_ROLLING_BACK || ambiguous.isNotEmpty()) {
         if (ambiguous.isNotEmpty()) {
-            println(
-                "WARN [LegacyConfigDirMigration] migration journal is ambiguous for " +
-                    "${ambiguous.joinToString(", ")}; rolling the cohort back to $legacyDir",
+            LuminaLog.warn(
+                "LegacyConfigDirMigration",
+                "migration journal is ambiguous for ${ambiguous.joinToString(", ")}; rolling the cohort back to $legacyDir",
             )
         } else {
-            println(
-                "INFO [LegacyConfigDirMigration] resuming an interrupted rollback of the encryption cohort",
+            LuminaLog.info(
+                "LegacyConfigDirMigration",
+                "resuming an interrupted rollback of the encryption cohort",
             )
         }
         rollBackPlannedMembers(movedMembers, legacyDir, currentDir, journalPath, cohortMover)
@@ -316,9 +320,9 @@ private fun recoverInterruptedCohortMigration(legacyDir: Path, currentDir: Path,
     }
     // A coherent forward journal: record the completed-but-unrecorded moves,
     // then finish the plan deterministically.
-    println(
-        "INFO [LegacyConfigDirMigration] found an interrupted migration journal; " +
-            "completing the planned cohort move deterministically",
+    LuminaLog.info(
+        "LegacyConfigDirMigration",
+        "found an interrupted migration journal; completing the planned cohort move deterministically",
     )
     for (name in plan) {
         when (placements.getValue(name)) {
@@ -331,9 +335,10 @@ private fun recoverInterruptedCohortMigration(legacyDir: Path, currentDir: Path,
                 try {
                     cohortMover(legacyDir.resolve(name), currentDir.resolve(name))
                 } catch (error: IOException) {
-                    println(
-                        "WARN [LegacyConfigDirMigration] could not complete the recovery move of $name; " +
-                            "rolling the cohort back to $legacyDir. ${error::class.simpleName}: ${error.message}",
+                    LuminaLog.warn(
+                        "LegacyConfigDirMigration",
+                        "could not complete the recovery move of $name; rolling the cohort back to $legacyDir.",
+                        error,
                     )
                     rollBackPlannedMembers(
                         (movedMembers + plan.takeWhile { it != name }).distinct(),
@@ -349,7 +354,7 @@ private fun recoverInterruptedCohortMigration(legacyDir: Path, currentDir: Path,
             CohortMemberPlacement.AMBIGUOUS -> return // handled above; unreachable
         }
     }
-    println("INFO [LegacyConfigDirMigration] recovery completed the planned cohort move")
+    LuminaLog.info("LegacyConfigDirMigration", "recovery completed the planned cohort move")
     deleteJournal(journalPath)
 }
 
@@ -410,9 +415,10 @@ private fun rollBackPlannedMembers(
         try {
             cohortMover(target, origin)
         } catch (error: IOException) {
-            println(
-                "ERROR [LegacyConfigDirMigration] could not roll back $name to $legacyDir; it stays at " +
-                    "$target — recover it manually. ${error::class.simpleName}: ${error.message}",
+            LuminaLog.error(
+                "LegacyConfigDirMigration",
+                "could not roll back $name to $legacyDir; it stays at $target — recover it manually.",
+                error,
             )
         }
     }
@@ -442,10 +448,11 @@ private fun recordCohortRefusal(journalPath: Path, legacyDir: Path) {
                 ).toByteArray(),
         )
     }
-    println(
-        "WARN [LegacyConfigDirMigration] legacy .luminaflex kept: this installation already has its " +
-            "own credentials; the legacy set is preserved intact and must be recovered as a unit or the " +
-            "device re-paired — copying individual files into this installation is never safe",
+    LuminaLog.warn(
+        "LegacyConfigDirMigration",
+        "legacy .luminaflex kept: this installation already has its own credentials; the legacy set is " +
+            "preserved intact and must be recovered as a unit or the device re-paired — copying individual " +
+            "files into this installation is never safe",
     )
 }
 
@@ -495,9 +502,10 @@ private fun writeJournalForced(journalPath: Path, plan: List<String>, state: Str
         }
         true
     } catch (error: IOException) {
-        println(
-            "WARN [LegacyConfigDirMigration] cannot write migration journal $journalPath. " +
-                "${error::class.simpleName}: ${error.message}",
+        LuminaLog.warn(
+            "LegacyConfigDirMigration",
+            "cannot write migration journal $journalPath.",
+            error,
         )
         false
     }.also { if (it) forceDirectoryEntry(journalPath.parent) }
@@ -516,9 +524,10 @@ private fun appendJournalMoveForced(journalPath: Path, name: String): Boolean = 
     }
     true
 } catch (error: IOException) {
-    println(
-        "WARN [LegacyConfigDirMigration] cannot append to migration journal $journalPath. " +
-            "${error::class.simpleName}: ${error.message}",
+    LuminaLog.warn(
+        "LegacyConfigDirMigration",
+        "cannot append to migration journal $journalPath.",
+        error,
     )
     false
 }
@@ -566,9 +575,9 @@ private fun readBytesOrNull(path: Path): ByteArray? = try {
 
 private fun migrateEntry(source: Path, target: Path) {
     if (Files.exists(target)) {
-        println(
-            "WARN [LegacyConfigDirMigration] not overwriting existing $target; " +
-                "keeping the legacy copy at $source",
+        LuminaLog.warn(
+            "LegacyConfigDirMigration",
+            "not overwriting existing $target; keeping the legacy copy at $source",
         )
         return
     }
@@ -576,9 +585,10 @@ private fun migrateEntry(source: Path, target: Path) {
         try {
             Files.createDirectories(target)
         } catch (error: IOException) {
-            println(
-                "WARN [LegacyConfigDirMigration] cannot create $target; leaving $source " +
-                    "in place. ${error::class.simpleName}: ${error.message}",
+            LuminaLog.warn(
+                "LegacyConfigDirMigration",
+                "cannot create $target; leaving $source in place.",
+                error,
             )
             return
         }
@@ -592,9 +602,10 @@ private fun migrateEntry(source: Path, target: Path) {
     try {
         atomicMove(source, target)
     } catch (error: IOException) {
-        println(
-            "WARN [LegacyConfigDirMigration] could not move $source to $target; leaving " +
-                "the legacy copy in place. ${error::class.simpleName}: ${error.message}",
+        LuminaLog.warn(
+            "LegacyConfigDirMigration",
+            "could not move $source to $target; leaving the legacy copy in place.",
+            error,
         )
     }
 }
@@ -603,9 +614,10 @@ private fun migrateEntry(source: Path, target: Path) {
 private fun listChildren(dir: Path): List<Path>? = try {
     Files.newDirectoryStream(dir).use { entries -> entries.asSequence().sorted().toList() }
 } catch (error: IOException) {
-    println(
-        "WARN [LegacyConfigDirMigration] cannot list $dir; leaving it in place. " +
-            "${error::class.simpleName}: ${error.message}",
+    LuminaLog.warn(
+        "LegacyConfigDirMigration",
+        "cannot list $dir; leaving it in place.",
+        error,
     )
     null
 }

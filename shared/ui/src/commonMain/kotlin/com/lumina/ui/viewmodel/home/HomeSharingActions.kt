@@ -1,9 +1,6 @@
 package com.lumina.ui.viewmodel.home
 
-import com.lumina.connectivity.pairing.PairingImportCoordinator
-import com.lumina.connectivity.relay.RelayDeviceRegistry
 import com.lumina.domain.repository.ConfigRepository
-import com.lumina.domain.usecase.GenerateInvitationUseCase
 import com.lumina.ui.relay.RelayDevicePresence
 import com.lumina.ui.relay.RelayRegistrationOwner
 import com.lumina.ui.res.Res
@@ -32,10 +29,7 @@ internal class HomeSharingActions(
     private val host: OrbitContainerHost<HomeState, HomeState, HomeSideEffect>,
     private val configRepository: ConfigRepository,
     private val homeConnect: HomeConnectCoordinator,
-    private val relayDeviceRegistry: RelayDeviceRegistry,
-    private val relayPresence: RelayDevicePresence,
-    private val generateInvitation: GenerateInvitationUseCase,
-    private val pairingImport: PairingImportCoordinator,
+    private val relay: HomeRelayDeps,
     private val connectToRelayWithSupportCode: (code: String) -> Unit,
     private val connectToRelayDevice: (deviceId: String, password: String) -> Unit,
     private val connectToHost: (hostId: String) -> Unit,
@@ -61,7 +55,7 @@ internal class HomeSharingActions(
      */
     suspend fun rotateHostPassword(): String? {
         return try {
-            relayPresence.withRegistration {
+            relay.relayPresence.withRegistration {
                 val config = configRepository.getConfig().connectivity
                 val owner = RelayRegistrationOwner(config)
                 val relayUrl = config.relayUrl?.takeIf { it.isNotBlank() }
@@ -71,7 +65,7 @@ internal class HomeSharingActions(
                     host.intent { postSideEffect(HomeSideEffect.ShowMessage(uiText(Res.string.msg_add_a_connection_server_in_settings_3))) }
                     return@withRegistration null
                 }
-                val newPassword = relayDeviceRegistry.rotatePassword(relayUrl, deviceId, password)
+                val newPassword = relay.relayDeviceRegistry.rotatePassword(relayUrl, deviceId, password)
                 if (persistRotatedPassword(owner, newPassword)) return@withRegistration newPassword
                 if (owner.ownsRegistration(configRepository.getConfig().connectivity)) {
                     host.intent {
@@ -135,11 +129,11 @@ internal class HomeSharingActions(
                 invitationWebUrl = null,
             )
         }
-        val result = relayDeviceRegistry.createInvitation()
+        val result = relay.relayDeviceRegistry.createInvitation()
         result.fold(
             onSuccess = { invitation ->
-                val url = generateInvitation(invitation)
-                val webUrl = generateInvitation.webUrl(invitation)
+                val url = relay.generateInvitation(invitation)
+                val webUrl = relay.generateInvitation.webUrl(invitation)
                 reduce {
                     state.copy(
                         invitationUrl = url,
@@ -195,7 +189,8 @@ internal class HomeSharingActions(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: IllegalArgumentException) {
-                postSideEffect(HomeSideEffect.ShowMessage(error.message?.let(::verbatim) ?: uiText(Res.string.msg_this_invitation_didn_t_work_ask)))
+                val message = error.message?.let(::verbatim) ?: uiText(Res.string.msg_this_invitation_didn_t_work_ask)
+                postSideEffect(HomeSideEffect.ShowMessage(message))
                 return@intent
             } catch (_: Exception) {
                 postSideEffect(HomeSideEffect.ShowMessage(uiText(Res.string.msg_this_invitation_didn_t_work_ask)))
@@ -225,10 +220,18 @@ internal class HomeSharingActions(
         val request = pairingGate.withLock {
             PairingRequest(++nextPairingId, raw, saveOnly).also { created ->
                 pendingPairing = created
-                reduce { state.copy(pairingRequestId = created.id, pairingPreview = null, pairingError = null, pairingBusy = true, pairingSaveOnly = saveOnly) }
+                reduce {
+                    state.copy(
+                        pairingRequestId = created.id,
+                        pairingPreview = null,
+                        pairingError = null,
+                        pairingBusy = true,
+                        pairingSaveOnly = saveOnly,
+                    )
+                }
             }
         }
-        val result = pairingImport.previewPairing(request.raw)
+        val result = relay.pairingImport.previewPairing(request.raw)
         pairingGate.withLock {
             if (pendingPairing !== request) return@withLock
             result.fold(
@@ -250,7 +253,7 @@ internal class HomeSharingActions(
             reduce { state.copy(pairingBusy = true, pairingError = null) }
             pending
         } ?: return@intent
-        val result = pairingImport.importPairing(request.raw)
+        val result = relay.pairingImport.importPairing(request.raw)
         pairingGate.withLock {
             if (pendingPairing !== request) {
                 if (request.saveOnly) result.getOrNull()?.let { saveHost(it.id) }
@@ -279,7 +282,15 @@ internal class HomeSharingActions(
         pairingGate.withLock {
             if (pendingPairing?.id != requestId) return@withLock
             pendingPairing = null
-            reduce { state.copy(pairingRequestId = null, pairingPreview = null, pairingError = null, pairingBusy = false, pairingSaveOnly = false) }
+            reduce {
+                state.copy(
+                    pairingRequestId = null,
+                    pairingPreview = null,
+                    pairingError = null,
+                    pairingBusy = false,
+                    pairingSaveOnly = false,
+                )
+            }
         }
     }
 }

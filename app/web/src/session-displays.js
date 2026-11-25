@@ -6,8 +6,8 @@ import { encodeControlSelectDisplay } from "./protocol.js";
 
 /**
  * @param {{
- *   getEls: () => object,
- *   getSessionUi: () => object,
+ *   getEls: () => any,
+ *   getSessionUi: () => any,
  *   sendControlFrame: (buffer: ArrayBuffer) => boolean,
  *   setStatus: (text: string, tone?: string) => void,
  *   releaseInput?: () => void,
@@ -20,8 +20,10 @@ export function createSessionDisplays({
   setStatus,
   releaseInput = () => {},
 }) {
+  /** @type {number | null} */
   let selectedDisplayIndex = null;
   let nextRequestId = 0;
+  /** @type {{ index: number, requestId: number, timeout: ReturnType<typeof setTimeout> } | null} */
   let pending = null;
 
   function clearPending() {
@@ -35,7 +37,7 @@ export function createSessionDisplays({
     const count = sessionUi.displays.length;
     els.btnDisplay.hidden = count <= 1;
     if (count > 1) {
-      const current = sessionUi.displays.find((display) => display.index === selectedDisplayIndex);
+      const current = sessionUi.displays.find((/** @type {any} */ display) => display.index === selectedDisplayIndex);
       els.btnDisplay.textContent = current?.name ? `Display · ${current.name}` : "Display";
     }
   }
@@ -96,9 +98,10 @@ export function createSessionDisplays({
     }
   }
 
+  /** @param {number} index */
   function selectDisplay(index) {
     const sessionUi = getSessionUi();
-    const current = sessionUi.displays.find((display) => display.index === index);
+    const current = sessionUi.displays.find((/** @type {any} */ display) => display.index === index);
     if (!Number.isSafeInteger(index) || index < 0 || !current) {
       renderDisplayDropdown();
       setStatus("That display is no longer available", "error");
@@ -131,6 +134,7 @@ export function createSessionDisplays({
     return true;
   }
 
+  /** @param {{ request_id: number, index: number, accepted: boolean }} event */
   function applyDisplaySelection({ request_id, index, accepted }) {
     const observation = request_id === 0;
     if (observation) {
@@ -139,7 +143,7 @@ export function createSessionDisplays({
       if (!pending || pending.requestId !== request_id || pending.index !== index || typeof accepted !== "boolean") return;
       clearPending();
     }
-    const display = getSessionUi().displays.find(item => item.index === index);
+    const display = getSessionUi().displays.find((/** @type {any} */ item) => item.index === index);
     if (!accepted || !display) {
       setStatus("The host could not select that display.", "error");
       return;
@@ -151,10 +155,11 @@ export function createSessionDisplays({
     if (!observation) setStatus(`Selected ${display.name || `display ${index + 1}`}`, "ok");
   }
 
+  /** @param {any[]} displays */
   function applyDisplaysEvent(displays) {
     const sessionUi = getSessionUi();
     sessionUi.displays = displays;
-    if (!displays.some(display => display.index === selectedDisplayIndex)) {
+    if (!displays.some((/** @type {any} */ display) => display.index === selectedDisplayIndex)) {
       selectedDisplayIndex = null;
     }
     updateDisplayButton();

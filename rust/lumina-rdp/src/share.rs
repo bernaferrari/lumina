@@ -473,4 +473,67 @@ mod download_tests {
         assert!(!scratch.destination.exists());
         assert_eq!(fs::read_dir(&scratch.directory).unwrap().count(), 0);
     }
+
+    #[test]
+    fn resolve_share_path_blocks_traversal_external_paths_and_escaping_symlinks() {
+        let scratch = Scratch::new();
+        let root = scratch.directory.canonicalize().unwrap();
+        let share = RdpLocalShare::new(root.clone());
+
+        assert!(resolve_share_path("../outside", &root).is_err());
+        assert!(resolve_share_path("sub/../../outside", &root).is_err());
+        assert!(resolve_share_path("/etc/passwd", &root).is_err());
+
+        // Valid relative paths (existing root and not-yet-existing child) succeed.
+        assert_eq!(resolve_share_path("", &root).unwrap(), root);
+        assert_eq!(
+            resolve_share_path("nested/new.txt", &root).unwrap(),
+            root.join("nested/new.txt")
+        );
+
+        #[cfg(unix)]
+        {
+            let outside_link = root.join("escape");
+            std::os::unix::fs::symlink(std::env::temp_dir(), &outside_link).unwrap();
+            assert!(resolve_share_path("escape", &root).is_err());
+            assert!(resolve_share_path("escape/child.txt", &root).is_err());
+
+            let dangling = root.join("dangling");
+            std::os::unix::fs::symlink(root.join("does-not-exist"), &dangling).unwrap();
+            assert!(resolve_share_path("dangling", &root).is_err());
+        }
+
+        // Retired share blocks listing, reading, writing, and publishing.
+        share.retire();
+        assert!(share.list_directory("").is_err());
+        assert!(share.write_file_bytes("a.txt", b"hi").is_err());
+        assert!(share.publish_if_active(|| 42).is_err());
+    }
+
+    #[test]
+    fn list_directory_hides_dotfiles_sorts_dirs_first_and_enforces_read_limits() {
+        let scratch = Scratch::new();
+        let root = scratch.directory.canonicalize().unwrap();
+        fs::create_dir(root.join("z_dir")).unwrap();
+        fs::create_dir(root.join("A_dir")).unwrap();
+        fs::write(root.join(".hidden"), b"secret").unwrap();
+        fs::write(root.join("b.txt"), b"12345").unwrap();
+        fs::write(root.join("a.txt"), b"12").unwrap();
+
+        let share = RdpLocalShare::new(root.clone());
+        let listing = share.list_directory("").unwrap();
+        assert_eq!(listing.current_path, "");
+        assert_eq!(listing.parent_path, None);
+        let names: Vec<&str> = listing.entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, vec!["A_dir", "z_dir", "a.txt", "b.txt"]);
+
+        let sub = share.list_directory("A_dir").unwrap();
+        assert_eq!(sub.current_path, "A_dir");
+        assert_eq!(sub.parent_path.as_deref(), Some(""));
+
+        assert_eq!(share.read_file_bytes("b.txt", 5).unwrap(), b"12345");
+        assert!(share.read_file_bytes("b.txt", 4).is_err());
+        assert!(share.read_file_bytes("A_dir", 1024).is_err());
+        assert_eq!(share.publish_if_active(|| "ok").unwrap(), "ok");
+    }
 }

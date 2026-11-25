@@ -11,8 +11,8 @@ import com.lumina.engine.protocol.RemoteDirectoryListing
 import com.lumina.engine.protocol.RemoteFileEntry
 import com.lumina.engine.protocol.TransferDirection
 import com.lumina.ui.platform.ClipboardContent
-import com.lumina.ui.platform.discardUnclaimedStagedTransfer
 import com.lumina.ui.platform.ClipboardImageTooLargeException
+import com.lumina.ui.platform.discardUnclaimedStagedTransfer
 import com.lumina.ui.platform.readClipboardContentForTransfer
 import com.lumina.ui.platform.stageClipboardImageForTransfer
 import org.koin.core.annotation.Factory
@@ -129,12 +129,22 @@ class SessionRemoteIo {
         stillAllowed: () -> Boolean = { true },
     ): Result<FileTransferHandle>? = sendFile(engine, localPath, permissions, remoteDir, stillAllowed)
 
-    suspend fun uploadFile(engine: ProtocolEngine?, path: String, permissions: SessionPermissions, stillAllowed: () -> Boolean = { true }): Result<FileTransferHandle> =
-        sendFile(engine, path, permissions, stillAllowed = stillAllowed)
+    suspend fun uploadFile(
+        engine: ProtocolEngine?,
+        path: String,
+        permissions: SessionPermissions,
+        stillAllowed: () -> Boolean = {
+            true
+        },
+    ): Result<FileTransferHandle> = sendFile(engine, path, permissions, stillAllowed = stillAllowed)
 
     fun fileNameOf(path: String): String = path.substringAfterLast('/').substringAfterLast('\\')
 
-    suspend fun sendClipboardToHost(engine: ProtocolEngine?, permissions: SessionPermissions, stillAllowed: () -> Boolean): ClipboardSendOutcome {
+    suspend fun sendClipboardToHost(
+        engine: ProtocolEngine?,
+        permissions: SessionPermissions,
+        stillAllowed: () -> Boolean,
+    ): ClipboardSendOutcome {
         if (!permissions.allowsClipboard()) return ClipboardSendOutcome.Empty
         val content = try {
             readClipboardContentForTransfer()

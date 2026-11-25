@@ -2,6 +2,7 @@ package com.lumina.ui.theme
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.produceState
+import com.lumina.domain.coroutines.suspendRunCatching
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -33,8 +34,8 @@ internal actual fun rememberLocalOmarchyTheme(): OmarchyWebsiteTheme? = produceS
         // `omarchy-theme-set` swaps the `current/theme` link, so the resolved
         // path changes even when the new file is older than the last one.
         val next = withContext(Dispatchers.IO) {
-            runCatching {
-                val file = omarchyColorFiles().firstOrNull { it.isFile } ?: return@runCatching null to null
+            suspendRunCatching {
+                val file = omarchyColorFiles().firstOrNull { it.isFile } ?: return@suspendRunCatching null to null
                 val stamp = ThemeFileStamp(file.canonicalPath, file.lastModified())
                 stamp to if (stamp == last) value else readLocalTheme(file)
             }.getOrElse { null to null }

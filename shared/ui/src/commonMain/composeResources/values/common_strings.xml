@@ -33,14 +33,12 @@
     <string name="common_screenshot">Screenshot</string>
     <string name="common_record_session">Record session</string>
     <string name="common_sound">Sound</string>
-    <string name="common_whiteboard">Whiteboard</string>
     <string name="common_remote_files">Remote files</string>
     <string name="common_chat">Chat</string>
     <string name="common_share_control">Share control</string>
     <string name="common_switch_sides">Switch sides</string>
     <string name="common_transfer_session">Transfer session</string>
     <string name="common_tunnels">Tunnels</string>
-    <string name="common_vpn_tunnel">VPN tunnel</string>
     <string name="common_power">Power</string>
     <string name="common_disconnect">Disconnect</string>
     <string name="common_more">More</string>

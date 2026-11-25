@@ -1,5 +1,6 @@
 package com.lumina.domain.security
 
+import com.lumina.domain.logging.LuminaLog
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -42,7 +43,7 @@ internal actual object SecretCipher {
     private var cachedKey: Pair<Path, SecretKeySpec>? = null
 
     /** Receives a line for every fallback seal; tests may capture it. */
-    internal var fallbackNotice: (String) -> Unit = { message -> System.err.println(message) }
+    internal var fallbackNotice: (String) -> Unit = { message -> LuminaLog.warn("SecretCipher", message) }
 
     actual fun encrypt(plaintext: String): String {
         val backend = SecretCipherBackend.seal
@@ -54,7 +55,7 @@ internal actual object SecretCipher {
         val keyFile = PlatformCredentialKey.file() ?: throw CredentialCipherUnavailable()
         val sealed = sealWithKey(fallbackKey(keyFile, create = true)!!, plaintext)
         fallbackNotice(
-            "WARN [SecretCipher] Rust credential cipher is not registered; sealed with the JVM " +
+            "Rust credential cipher is not registered; sealed with the JVM " +
                 "AES-256-GCM fallback ($SECRET_CIPHER_PLATFORM_PREFIX) using $keyFile",
         )
         return sealed
@@ -150,9 +151,9 @@ internal actual object SecretCipher {
     private fun quarantineCorruptKey(path: Path, actualBytes: Int) {
         val quarantined = path.resolveSibling("${path.fileName}.corrupt-${System.currentTimeMillis()}")
         val moved = runCatching { Files.move(path, quarantined) }.isSuccess
-        println(
-            "ERROR [SecretCipher] Credential key at $path is malformed (size=$actualBytes, expected " +
-                "$KEY_BYTES bytes). " +
+        LuminaLog.error(
+            "SecretCipher",
+            "Credential key at $path is malformed (size=$actualBytes, expected $KEY_BYTES bytes). " +
                 (if (moved) "Renamed to $quarantined." else "Could not rename it aside.") +
                 " A fresh key is generated on the next fallback seal; credentials sealed with the old key no longer decrypt.",
         )

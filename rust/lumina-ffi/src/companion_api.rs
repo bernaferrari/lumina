@@ -6,7 +6,7 @@ use lumina_core::companion::{
 };
 use lumina_core::control::ControlMessage;
 
-use crate::engine::{ENGINE, SessionLease, dispatch_control_message, dispatch_control_message_for};
+use crate::engine::{ENGINE, SessionLease, dispatch_control_message_for};
 
 static NEXT_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
@@ -16,24 +16,8 @@ fn error_response(request_id: impl Into<String>, error: impl Into<String>) -> St
         .unwrap_or_else(|_| r#"{"request_id":"","error":"companion request failed"}"#.into())
 }
 
-/// Send one authenticated direct-QUIC companion action and wait for its
-/// correlated response. The control pump completes the pending sender.
-#[uniffi::export]
-pub fn companion_request(action_json: String) -> String {
-    companion_request_inner(action_json, None)
-}
-
 /// Send a companion request through the exact session that owns the caller.
-///
-/// The legacy export above intentionally remains active-session based for old
-/// bindings. New handle-based callers must use this path so a response cannot
-/// be inserted into (or sent through) a different viewer that became active
-/// while the request was waiting.
 pub(crate) fn companion_request_for(session: &SessionLease, action_json: String) -> String {
-    companion_request_inner(action_json, Some(session))
-}
-
-fn companion_request_inner(action_json: String, session: Option<&SessionLease>) -> String {
     let action = match serde_json::from_str::<CompanionAction>(&action_json) {
         Ok(action) => action,
         Err(error) => return error_response("", format!("invalid companion action: {error}")),
@@ -51,36 +35,21 @@ fn companion_request_inner(action_json: String, session: Option<&SessionLease>) 
         request_id: request_id.clone(),
         action,
     };
-    #[cfg(feature = "webrtc")]
-    if session.is_none() && crate::webrtc_transport::is_connected() {
-        return error_response(
-            request_id,
-            "desktop companion is supported only over direct QUIC",
-        );
-    }
     let (sender, receiver) = std::sync::mpsc::channel();
     let validation = {
         let mut registry = ENGINE.lock();
-        if let Some(session) = session {
-            registry
-                .with_session_mut(session, |state| {
-                    validate_and_queue_request(state, is_video_action, &request_id, sender)
-                })
-                .unwrap_or_else(|| Err("companion session is not initialized".into()))
-        } else {
-            validate_and_queue_request(&mut registry, is_video_action, &request_id, sender)
-        }
+        registry
+            .with_session_mut(session, |state| {
+                validate_and_queue_request(state, is_video_action, &request_id, sender)
+            })
+            .unwrap_or_else(|| Err("companion session is not initialized".into()))
     };
     if let Err(error) = validation {
         return error_response(request_id, error);
     }
-    let dispatch = match session {
-        Some(session) => {
-            dispatch_control_message_for(session, ControlMessage::companion_request(&request))
-        }
-        None => dispatch_control_message(ControlMessage::companion_request(&request)),
-    };
-    if let Err(error) = dispatch {
+    if let Err(error) =
+        dispatch_control_message_for(session, ControlMessage::companion_request(&request))
+    {
         remove_pending_request(session, &request_id);
         return error_response(request_id, error.to_string());
     }
@@ -117,15 +86,11 @@ fn validate_and_queue_request(
     Ok(())
 }
 
-fn remove_pending_request(session: Option<&SessionLease>, request_id: &str) {
+fn remove_pending_request(session: &SessionLease, request_id: &str) {
     let mut registry = ENGINE.lock();
-    if let Some(session) = session {
-        let _ = registry.with_session_mut(session, |state| {
-            state.pending_companion.remove(request_id);
-        });
-    } else {
-        registry.pending_companion.remove(request_id);
-    }
+    let _ = registry.with_session_mut(session, |state| {
+        state.pending_companion.remove(request_id);
+    });
 }
 
 /// Complete a pending request from the authenticated control receive pump.
@@ -159,6 +124,7 @@ pub(crate) fn complete_companion_response_for(session: &SessionLease, response: 
 }
 
 /// Wake all blocked callers when the transport disconnects.
+#[cfg(test)]
 pub(crate) fn clear_pending_companion(reason: &str) {
     let pending = std::mem::take(&mut ENGINE.lock().pending_companion);
     for (request_id, sender) in pending {
@@ -254,7 +220,7 @@ mod tests {
 
     #[test]
     fn invalid_action_returns_bounded_json_error() {
-        let response = companion_request("{".to_owned());
+        let response = companion_request_for(&SessionLease::new(0), "{".to_owned());
         assert!(response.contains("invalid companion action"));
         assert!(response.len() < 1024);
     }

@@ -1,6 +1,7 @@
 package com.lumina.ui.viewmodel.session
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -10,6 +11,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class SessionRuntimeOwnershipTest {
     @Test
     fun reusedEngineWaitsForRetirementAndIgnoresOldCancellation() = runTest {

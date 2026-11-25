@@ -18,6 +18,11 @@ SOURCE = "b" * 40
 
 
 class ReleaseCandidateTest(unittest.TestCase):
+    def test_public_commit_lookup_uses_the_full_tag_ref(self):
+        with mock.patch.object(release, "read_public_github", return_value=(SOURCE + "\n").encode()) as read:
+            self.assertEqual(release.public_tag_commit("v0.1.1"), SOURCE)
+            read.assert_called_once_with("commits/refs/tags/v0.1.1", "application/vnd.github.sha", 128)
+
     def test_release_packaging_builds_and_packages_the_selected_commit(self):
         with tempfile.TemporaryDirectory(prefix="lumina-source-test-") as directory:
             stage = Path(directory)
@@ -120,13 +125,19 @@ class ReleaseCandidateTest(unittest.TestCase):
 
             verifier = release.release_verifier()
             with (mock.patch.object(release, "latest_public_release", return_value=published),
+                  mock.patch.object(release, "public_tag_commit", return_value=SOURCE) as tag_commit,
                   mock.patch.object(release, "release_verifier", return_value=verifier),
                   mock.patch.object(verifier, "download", side_effect=download)):
                 release.verify_published(root, SOURCE, evidence)
+                tag_commit.assert_called_once_with("v0.1.1")
                 published["immutable"] = False
                 with self.assertRaisesRegex(ValueError, "must be stable, immutable"):
                     release.verify_published(root, SOURCE, evidence)
                 published["immutable"] = True
+                tag_commit.return_value = "a" * 40
+                with self.assertRaisesRegex(ValueError, "points to a different commit"):
+                    release.verify_published(root, SOURCE, evidence)
+                tag_commit.return_value = SOURCE
                 public_assets[archive.name] = b"!" + public_assets[archive.name][1:]
                 with self.assertRaisesRegex(ValueError, "differs from the accepted archive"):
                     release.verify_published(root, SOURCE, evidence)

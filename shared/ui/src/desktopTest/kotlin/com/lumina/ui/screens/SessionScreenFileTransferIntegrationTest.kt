@@ -63,12 +63,7 @@ import com.lumina.engine.protocol.VideoFrame
 import com.lumina.engine.rust.RustEngineBridge
 import com.lumina.eventlog.InteractionLogger
 import com.lumina.eventlog.JsonlEventLogWriter
-import com.lumina.plugins.BuiltinPluginLoader
 import com.lumina.plugins.DefaultPluginEventBus
-import com.lumina.plugins.DefaultPluginRegistry
-import com.lumina.plugins.LuminaPlugin
-import com.lumina.plugins.PluginLoader
-import com.lumina.plugins.PluginMetadata
 import com.lumina.plugins.SessionPluginCoordinator
 import com.lumina.ui.navigation.LuminaNavHost
 import com.lumina.ui.platform.ReceivedFileExportOutcome
@@ -76,7 +71,6 @@ import com.lumina.ui.platform.ReceivedFilesHistory
 import com.lumina.ui.platform.exportReceivedFileSnapshot
 import com.lumina.ui.preview.HostPreviewStore
 import com.lumina.ui.res.Res
-import com.lumina.ui.res.session_choose_another_file
 import com.lumina.ui.res.cancel
 import com.lumina.ui.res.common_disconnect
 import com.lumina.ui.res.common_switch_display
@@ -85,6 +79,7 @@ import com.lumina.ui.res.common_transfer_session
 import com.lumina.ui.res.msg_cancelled
 import com.lumina.ui.res.msg_complete
 import com.lumina.ui.res.pio_file_saved
+import com.lumina.ui.res.session_choose_another_file
 import com.lumina.ui.res.session_diagnostic_reconnect
 import com.lumina.ui.res.session_exit_session
 import com.lumina.ui.res.session_go_back
@@ -113,9 +108,12 @@ import com.lumina.ui.viewmodel.home.HomeNativeSessionRoutingTest
 import com.lumina.ui.viewmodel.session.FakeConfigRepository
 import com.lumina.ui.viewmodel.session.NoOpHostRepository
 import com.lumina.ui.viewmodel.session.SessionConnectCoordinator
+import com.lumina.ui.viewmodel.session.SessionEnvironment
 import com.lumina.ui.viewmodel.session.SessionInputActions
 import com.lumina.ui.viewmodel.session.SessionMediaServices
+import com.lumina.ui.viewmodel.session.SessionPersistence
 import com.lumina.ui.viewmodel.session.SessionRemoteIo
+import com.lumina.ui.viewmodel.session.SessionServices
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -523,22 +521,28 @@ class SessionScreenFileTransferIntegrationTest {
                 savedHostRepository = com.lumina.ui.testing.MemorySavedHostRepository(),
             )
             vm = SessionViewModel(
-                sessionConnect = coordinator,
-                sessionMedia = SessionMediaServices(),
-                sessionInput = SessionInputActions(),
-                sessionRemoteIo = SessionRemoteIo(),
-                connectivity = Connectivity(),
-                engineFactory = object : ProtocolEngineFactory {
-                    override fun create(transport: TransportType, capabilities: Capability): ProtocolEngine = engine
-                    override fun supportedTransports() = listOf(TransportType.VNC)
-                },
-                pluginCoordinator = SessionPluginCoordinator(DefaultPluginRegistry(UnusedPlugins, BuiltinPluginLoader(eventBus)), eventBus),
-                configRepository = config,
-                interactionLogger = logger,
-                rustBridge = RustEngineBridge(),
-                credentialVault = vault,
+                services = SessionServices(
+                    connect = coordinator,
+                    media = SessionMediaServices(),
+                    input = SessionInputActions(),
+                    remoteIo = SessionRemoteIo(),
+                ),
+                environment = SessionEnvironment(
+                    connectivity = Connectivity(),
+                    engineFactory = object : ProtocolEngineFactory {
+                        override fun create(transport: TransportType, capabilities: Capability): ProtocolEngine = engine
+                        override fun supportedTransports() = listOf(TransportType.VNC)
+                    },
+                    pluginCoordinator = SessionPluginCoordinator(eventBus),
+                    rustBridge = RustEngineBridge(),
+                ),
+                persistence = SessionPersistence(
+                    configRepository = config,
+                    credentialVault = vault,
+                    interactionLogger = logger,
+                    receivedFilesHistory = history,
+                ),
                 parentScope = parentScope,
-                receivedFilesHistory = history,
             )
             // This fixture owns its DI context; composition must never register/reuse a process-global test app.
             ownedKoin = koinApplication {
@@ -836,14 +840,14 @@ class SessionScreenFileTransferIntegrationTest {
         override suspend fun getProfiles() = listOf(profile)
         override suspend fun saveProfile(profile: ConnectionProfile) = Unit
         override suspend fun deleteProfile(id: String) = Unit
-        override suspend fun saveMachineAtomic(profile: ConnectionProfile, host: RemoteHost?, vncPassword: String?, sshPassword: String?, rdpPassword: String?) =
-            Unit
+        override suspend fun saveMachineAtomic(
+            profile: ConnectionProfile,
+            host: RemoteHost?,
+            vncPassword: String?,
+            sshPassword: String?,
+            rdpPassword: String?,
+        ) = Unit
         override suspend fun deleteMachineCascade(hostId: String) = Unit
         override suspend fun profileForHostId(hostId: String) = profile.takeIf { it.hostId == hostId }
-    }
-    private object UnusedPlugins : PluginLoader {
-        override suspend fun load(metadata: PluginMetadata, bytes: ByteArray): LuminaPlugin = error("No dynamic plugins in UI fixture")
-        override suspend fun unload(pluginId: String) = Unit
-        override fun loadedPlugins(): List<PluginMetadata> = emptyList()
     }
 }

@@ -108,7 +108,10 @@ private fun AutomaticThemePreview(localTheme: OmarchyWebsiteTheme?, selected: Bo
             if (light != dark) {
                 // The light half takes the lower-right corner, along the diagonal.
                 val corner = Path().apply {
-                    moveTo(size.width, 0f); lineTo(size.width, size.height); lineTo(0f, size.height); close()
+                    moveTo(size.width, 0f)
+                    lineTo(size.width, size.height)
+                    lineTo(0f, size.height)
+                    close()
                 }
                 clipPath(corner) { miniDesktop(light) }
                 drawLine(dark.foreground.copy(alpha = 0.35f), Offset(size.width, 0f), Offset(0f, size.height), 1.dp.toPx())
@@ -186,8 +189,20 @@ private fun DrawScope.miniDesktop(theme: OmarchyWebsiteTheme) {
     val h = size.height
     drawRect(theme.background)
     // The wallpaper: the accent glowing up from one corner, the selection color from the other.
-    drawRect(Brush.radialGradient(listOf(theme.accent.copy(alpha = 0.55f), theme.accent.copy(alpha = 0f)), Offset(w * 0.85f, h * 1.05f), w * 0.85f))
-    drawRect(Brush.radialGradient(listOf(theme.selection.copy(alpha = 0.9f), theme.selection.copy(alpha = 0f)), Offset(0f, h * 0.2f), w * 0.6f))
+    drawRect(
+        Brush.radialGradient(
+            listOf(theme.accent.copy(alpha = 0.55f), theme.accent.copy(alpha = 0f)),
+            Offset(w * 0.85f, h * 1.05f),
+            w * 0.85f,
+        ),
+    )
+    drawRect(
+        Brush.radialGradient(
+            listOf(theme.selection.copy(alpha = 0.9f), theme.selection.copy(alpha = 0f)),
+            Offset(0f, h * 0.2f),
+            w * 0.6f,
+        ),
+    )
     // Waybar.
     val bar = 10 * u
     drawRect(theme.surface.copy(alpha = 0.92f), size = Size(w, bar))
@@ -235,8 +250,18 @@ private fun DrawScope.miniDesktop(theme: OmarchyWebsiteTheme) {
             drawRoundRect(theme.selection, Offset(stackLeft + 4 * u, y + 4 * u), Size(stackW - 8 * u, stackH - 8 * u), CornerRadius(2 * u))
             drawCircle(theme.accent.copy(alpha = 0.8f), 2.5f * u, Offset(stackLeft + stackW - 9 * u, y + 8 * u))
         } else {
-            drawRoundRect(theme.foreground.copy(alpha = 0.4f), Offset(stackLeft + 4 * u, y + 5 * u), Size((stackW - 8 * u) * 0.8f, 2 * u), CornerRadius(u))
-            drawRoundRect(theme.foreground.copy(alpha = 0.25f), Offset(stackLeft + 4 * u, y + 10 * u), Size((stackW - 8 * u) * 0.55f, 2 * u), CornerRadius(u))
+            drawRoundRect(
+                theme.foreground.copy(alpha = 0.4f),
+                Offset(stackLeft + 4 * u, y + 5 * u),
+                Size((stackW - 8 * u) * 0.8f, 2 * u),
+                CornerRadius(u),
+            )
+            drawRoundRect(
+                theme.foreground.copy(alpha = 0.25f),
+                Offset(stackLeft + 4 * u, y + 10 * u),
+                Size((stackW - 8 * u) * 0.55f, 2 * u),
+                CornerRadius(u),
+            )
         }
     }
 }

@@ -264,7 +264,6 @@ pub fn build_router(state: AppState, serve_web: bool) -> Router {
             get(webrtc_routes::webrtc_signal_get).post(webrtc_routes::webrtc_signal_post),
         )
         .route("/v1/webrtc/ice", get(webrtc_routes::webrtc_ice))
-        .route("/v1/auth/magic-link/request", post(security_routes::magic_link_request))
         // SSO / OpenID Connect (env-gated; handlers no-op when SSO disabled).
         .route("/v1/auth/sso/authorize", get(sso_routes::sso_authorize))
         .route("/v1/auth/sso/callback", get(sso_routes::sso_callback))

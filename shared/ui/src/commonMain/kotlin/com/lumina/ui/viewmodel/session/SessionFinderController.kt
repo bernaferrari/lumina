@@ -66,11 +66,19 @@ class SessionFinderController(
         ) {
             return null
         }
-        return FolderUploadSelection(engine, current.connection.hostId, engine.sessionGeneration, foreground, requestGeneration, listing.currentPath)
+        return FolderUploadSelection(
+            engine,
+            current.connection.hostId,
+            engine.sessionGeneration,
+            foreground,
+            requestGeneration,
+            listing.currentPath,
+        )
     }
 
     fun uploadSelectedFolder(selection: FolderUploadSelection, path: String) = host.intent {
-        if (foregroundLease() !== selection.foregroundLease || !state.transfers.finderVisible ||
+        if (foregroundLease() !== selection.foregroundLease ||
+            !state.transfers.finderVisible ||
             state.transfers.finderLoading ||
             selection.hostId != state.connection.hostId ||
             selection.engine !== engineProvider() ||
@@ -86,7 +94,8 @@ class SessionFinderController(
         }
         val result = sessionRemoteIo.uploadFolder(selection.engine, path, selection.destination, state.input.permissions)
         (result.exceptionOrNull() as? CancellationException)?.let { throw it }
-        if (foregroundLease() !== selection.foregroundLease || selection.engine !== engineProvider() ||
+        if (foregroundLease() !== selection.foregroundLease ||
+            selection.engine !== engineProvider() ||
             selection.hostId != state.connection.hostId ||
             selection.sessionGeneration != selection.engine.sessionGeneration
         ) {
@@ -223,7 +232,14 @@ class SessionFinderController(
         ) {
             return null
         }
-        return FileUploadSelection(engine, current.connection.hostId, engine.sessionGeneration, foreground, requestGeneration, listing.currentPath)
+        return FileUploadSelection(
+            engine,
+            current.connection.hostId,
+            engine.sessionGeneration,
+            foreground,
+            requestGeneration,
+            listing.currentPath,
+        )
     }
 
     fun uploadSelectedFile(selection: FileUploadSelection?, localPath: String) = host.intent {
@@ -253,14 +269,19 @@ class SessionFinderController(
         val hostId = selection.hostId
         val result = sessionRemoteIo.uploadToFinder(engine, localPath, remoteDir, state.input.permissions) {
             val current = uiState.value
-            foregroundLease() === selection.foregroundLease && engine === engineProvider() &&
-                current.connection.hostId == hostId && selection.finderGeneration == requestGeneration &&
-                current.transfers.finderVisible && !current.transfers.finderLoading &&
-                current.transfers.finderListing?.currentPath == remoteDir && current.transfers.finderListing?.error == null &&
+            foregroundLease() === selection.foregroundLease &&
+                engine === engineProvider() &&
+                current.connection.hostId == hostId &&
+                selection.finderGeneration == requestGeneration &&
+                current.transfers.finderVisible &&
+                !current.transfers.finderLoading &&
+                current.transfers.finderListing?.currentPath == remoteDir &&
+                current.transfers.finderListing.error == null &&
                 current.input.permissions.allowsFileTransfer()
         }
         (result?.exceptionOrNull() as? CancellationException)?.let { throw it }
-        if (foregroundLease() !== selection.foregroundLease || engine !== engineProvider() ||
+        if (foregroundLease() !== selection.foregroundLease ||
+            engine !== engineProvider() ||
             hostId != state.connection.hostId ||
             selection.sessionGeneration != engine.sessionGeneration
         ) {

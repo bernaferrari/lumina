@@ -52,7 +52,7 @@ mod companion_workspaces;
 
 #[path = "companion_authorization.rs"]
 mod companion_authorization;
-#[path = "companion_dispatch.rs"]
+#[path = "companion_dispatch/mod.rs"]
 mod companion_dispatch;
 #[path = "companion_events.rs"]
 mod companion_events;

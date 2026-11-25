@@ -37,6 +37,7 @@ export async function sessionKeyFromPassword(password) {
   return new Uint8Array(bits);
 }
 
+/** @param {string} certB64 */
 export function certDerFromBase64(certB64) {
   const binary = atob(certB64);
   const bytes = new Uint8Array(binary.length);
@@ -62,6 +63,7 @@ export async function importSessionKey(rawKey) {
  * Uses WebCrypto ChaCha20-Poly1305 when available; otherwise pure-JS fallback.
  * @param {import("./session-key.js").SessionKeyHandle | CryptoKey} cryptoKey
  * @param {ArrayBuffer | Uint8Array} blob
+ * @param {any} [packet]
  * @returns {Promise<Uint8Array>} plaintext (empty for empty/trivial input)
  */
 export async function decryptVideoPayload(cryptoKey, blob, packet) {

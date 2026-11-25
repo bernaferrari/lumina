@@ -128,8 +128,6 @@ fun LuminaSessionFloatingToolbar(
     onScreenshot: () -> Unit = {},
     screenshotEnabled: Boolean = true,
     screenshotDisabledReason: String? = null,
-    onToggleAnnotation: () -> Unit = {},
-    annotationMode: Boolean = false,
     onSwitchSides: () -> Unit = {},
     switchSidesSupported: Boolean = false,
     onToggleReverseScroll: () -> Unit = {},
@@ -138,8 +136,6 @@ fun LuminaSessionFloatingToolbar(
     powerActionsSupported: Boolean = false,
     onPower: () -> Unit = {},
     onTransferSession: (() -> Unit)? = null,
-    onToggleVpn: () -> Unit = {},
-    vpnActive: Boolean = false,
     developerMode: Boolean = false,
     placement: SessionToolbarPlacement = SessionToolbarPlacement.Dock,
     modifier: Modifier = Modifier,
@@ -155,14 +151,12 @@ fun LuminaSessionFloatingToolbar(
     val l10nScreenshot = stringResource(Res.string.common_screenshot)
     val l10nRecordSession = stringResource(Res.string.common_record_session)
     val l10nSound = stringResource(Res.string.common_sound)
-    val l10nWhiteboard = stringResource(Res.string.common_whiteboard)
     val l10nRemoteFiles = stringResource(Res.string.common_remote_files)
     val l10nChat = stringResource(Res.string.common_chat)
     val l10nShareControl = stringResource(Res.string.common_share_control)
     val l10nSwitchSides = stringResource(Res.string.common_switch_sides)
     val l10nTransferSession = stringResource(Res.string.common_transfer_session)
     val l10nTunnels = stringResource(Res.string.common_tunnels)
-    val l10nVpnTunnel = stringResource(Res.string.common_vpn_tunnel)
     val l10nPower = stringResource(Res.string.common_power)
     val l10nDisconnect = stringResource(Res.string.common_disconnect)
     val l10nMore = stringResource(Res.string.common_more)
@@ -274,7 +268,6 @@ fun LuminaSessionFloatingToolbar(
                     ),
                 )
             }
-            add(SessionOverflowAction(l10nWhiteboard, icons.Edit, annotationMode, onToggleAnnotation, group = SessionToolGroup.Screen))
             // Files and sharing
             add(
                 SessionOverflowAction(
@@ -336,7 +329,6 @@ fun LuminaSessionFloatingToolbar(
             }
             if (developerMode) {
                 add(SessionOverflowAction(l10nTunnels, icons.Key, onClick = onTunnels, group = SessionToolGroup.Advanced))
-                add(SessionOverflowAction(l10nVpnTunnel, icons.Lock, vpnActive, onToggleVpn, group = SessionToolGroup.Advanced))
             }
             if (powerActionsSupported) {
                 add(

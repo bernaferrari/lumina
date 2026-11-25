@@ -22,6 +22,7 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.FileProvider
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
+import com.lumina.domain.coroutines.suspendRunCatching
 import com.lumina.domain.repository.ConfigRepository
 import com.lumina.ui.components.OmarchyAlertDialog
 import com.lumina.ui.components.OmarchyTextButton
@@ -249,11 +250,11 @@ class ReceivedFileExportActivity : FragmentActivity() {
                     },
                 )
             } catch (cancelled: CancellationException) {
-                withContext(NonCancellable) { runCatching { journal.cancelUnselected(pending.token) } }
+                withContext(NonCancellable) { suspendRunCatching { journal.cancelUnselected(pending.token) } }
                 pending.complete(Result.success(ReceivedFileExportOutcome.Cancelled))
                 throw cancelled
             } catch (failure: Exception) {
-                withContext(NonCancellable) { runCatching { journal.cancelUnselected(pending.token) } }
+                withContext(NonCancellable) { suspendRunCatching { journal.cancelUnselected(pending.token) } }
                 pending.complete(
                     Result.failure(
                         if (failure is ReceivedFileExportFailure) {

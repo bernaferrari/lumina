@@ -1,5 +1,7 @@
 package com.lumina.engine.rdp
 
+import com.lumina.domain.coroutines.suspendRunCatching
+import com.lumina.domain.logging.LuminaLog
 import com.lumina.domain.model.NegotiatedSession
 import com.lumina.domain.model.RemoteDisplay
 import com.lumina.domain.model.Resolution
@@ -13,6 +15,7 @@ import com.lumina.engine.platform.resolveIncomingDirectory
 import com.lumina.engine.protocol.AudioFrame
 import com.lumina.engine.protocol.ClipboardPayload
 import com.lumina.engine.protocol.ConnectionEvent
+import com.lumina.engine.protocol.ConnectionGenerationGuard
 import com.lumina.engine.protocol.FailedProtocolOperation
 import com.lumina.engine.protocol.FileTransferHandle
 import com.lumina.engine.protocol.FileTransferProgress
@@ -33,7 +36,6 @@ import com.lumina.engine.protocol.unsupportedProtocolOperation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import com.lumina.engine.protocol.ConnectionGenerationGuard
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -90,6 +92,7 @@ class RdpProtocolEngine(
      */
     @Volatile
     private var nativeSessionOpen = false
+
     @Volatile
     private var nativeToken: ULong? = null
 
@@ -136,7 +139,7 @@ class RdpProtocolEngine(
     /** Session lifecycle events (reconnect attempts, unrecoverable failures). */
     override fun observeConnectionEvents(): Flow<ConnectionEvent> = connectionEventsChannel.receiveAsFlow()
 
-    override suspend fun connect(session: NegotiatedSession): Result<Unit> = runSuspendCatching {
+    override suspend fun connect(session: NegotiatedSession): Result<Unit> = suspendRunCatching {
         // Any previous session is torn down first; a teardown failure must not
         // block the fresh attempt.
         disconnect()
@@ -211,7 +214,7 @@ class RdpProtocolEngine(
         sessionJob = scope.launch { pumpFrames() }
     }
 
-    override suspend fun disconnect(): Result<Unit> = runSuspendCatching {
+    override suspend fun disconnect(): Result<Unit> = suspendRunCatching {
         connectionGeneration.retire()
         fileTransfers.interruptActive()
         val hadSession = lastSession != null || sessionJob != null || nativeSessionOpen || isConnected
@@ -234,7 +237,7 @@ class RdpProtocolEngine(
         sshTunnel = null
         // A failed open may already have closed native resources while its pump still owns
         // a delayed or foreground-waiting retry. Retire that owner even when no native close is needed.
-        if (!hadSession) return@runSuspendCatching
+        if (!hadSession) return@suspendRunCatching
         withContext(NonCancellable) {
             retiringJob?.join()
             if (nativeSessionOpen) teardownNativeSession()
@@ -250,8 +253,8 @@ class RdpProtocolEngine(
     private suspend fun teardownNativeSession() = withContext(NonCancellable + Dispatchers.IO) {
         connectionGeneration.retire()
         nativeSessionBackend?.let { backend ->
-            runCatching { backend.close() }
-                .onFailure { println("WARN [RdpProtocolEngine] native close failed: ${it.message}") }
+            suspendRunCatching { backend.close() }
+                .onFailure { LuminaLog.warn("RdpProtocolEngine", "native close failed", it) }
             nativeSessionOpen = false
             return@withContext
         }
@@ -259,7 +262,7 @@ class RdpProtocolEngine(
             val token = nativeToken
             nativeToken = null
             nativeSessionOpen = false
-            if (token != null) runCatching { PlatformRust.rdpDisconnectForSession(token) }
+            if (token != null) suspendRunCatching { PlatformRust.rdpDisconnectForSession(token) }
         }
     }
 
@@ -276,17 +279,16 @@ class RdpProtocolEngine(
     private suspend fun <T> withOwnedNativeCall(block: () -> T): T = withContext(Dispatchers.IO) {
         nativeOwner.withLock {
             val token = nativeToken
-            if (token == null || runCatching { PlatformRust.rdpSessionToken() }.getOrNull() != token) {
+            if (token == null || suspendRunCatching { PlatformRust.rdpSessionToken() }.getOrNull() != token) {
                 throw UnavailableProtocolOperation("The RDP session was replaced")
             }
             block()
         }
     }
 
-    override suspend fun selectDisplay(index: Int): Result<Unit> =
-        unsupportedProtocolOperation("RDP monitor selection is unavailable")
+    override suspend fun selectDisplay(index: Int): Result<Unit> = unsupportedProtocolOperation("RDP monitor selection is unavailable")
 
-    override suspend fun sendInputEvent(event: InputEvent): Result<Unit> = runSuspendCatching {
+    override suspend fun sendInputEvent(event: InputEvent): Result<Unit> = suspendRunCatching {
         requireConnected("Input")
         withOwnedNativeCall {
             when (event) {
@@ -360,7 +362,7 @@ class RdpProtocolEngine(
         }
     }
 
-    override suspend fun sendClipboard(data: ClipboardPayload): Result<Unit> = runSuspendCatching {
+    override suspend fun sendClipboard(data: ClipboardPayload): Result<Unit> = suspendRunCatching {
         requireConnected("Clipboard")
         val text = data.text.orEmpty()
         val imageBytes = data.imageBytes
@@ -378,7 +380,7 @@ class RdpProtocolEngine(
         }
     }
 
-    override suspend fun listRemoteDirectory(path: String): Result<RemoteDirectoryListing> = runSuspendCatching {
+    override suspend fun listRemoteDirectory(path: String): Result<RemoteDirectoryListing> = suspendRunCatching {
         requireConnected("Remote directory listing")
         when {
             path.isEmpty() ->
@@ -424,7 +426,7 @@ class RdpProtocolEngine(
         }
     }
 
-    override suspend fun requestFileTransfer(request: FileTransferRequest): Result<FileTransferHandle> = runSuspendCatching {
+    override suspend fun requestFileTransfer(request: FileTransferRequest): Result<FileTransferHandle> = suspendRunCatching {
         if (request.direction != TransferDirection.UPLOAD) {
             throw UnsupportedProtocolOperation(
                 "RDP generic transfer does not support downloads; use downloadRemoteFile",
@@ -442,7 +444,7 @@ class RdpProtocolEngine(
         }.getOrThrow()
     }
 
-    override suspend fun downloadRemoteFile(remotePath: String): Result<FileTransferHandle> = runSuspendCatching {
+    override suspend fun downloadRemoteFile(remotePath: String): Result<FileTransferHandle> = suspendRunCatching {
         requireConnected("Remote file download")
         val generation = nativeToken
             ?: throw UnavailableProtocolOperation("The RDP session ended.")
@@ -473,7 +475,7 @@ class RdpProtocolEngine(
                 ),
             )
         }
-        return runSuspendCatching {
+        return suspendRunCatching {
             val fileName = localPath.substringAfterLast('/').substringAfterLast('\\')
             fileTransfers.blockingTransfer(fileName, TransferDirection.UPLOAD) {
                 when (target.backend) {
@@ -629,7 +631,7 @@ class RdpProtocolEngine(
                 val backend = nativeSessionBackend
                 val frame = if (backend == null) {
                     nativeOwner.withLock {
-                        if (nativeToken == null || runCatching { PlatformRust.rdpSessionToken() }.getOrNull() != nativeToken) {
+                        if (nativeToken == null || suspendRunCatching { PlatformRust.rdpSessionToken() }.getOrNull() != nativeToken) {
                             isConnected = false
                             _videoFrames.value = null
                             connectionEventsChannel.trySend(
@@ -639,7 +641,9 @@ class RdpProtocolEngine(
                         }
                         pollNativeFrame()
                     }
-                } else backend.poll()
+                } else {
+                    backend.poll()
+                }
                 if (frame != null) {
                     val timestampUs = Clock.System.now().toEpochMilliseconds() * 1_000
                     _videoFrames.value = frame.copy(timestampUs = timestampUs)
@@ -694,7 +698,7 @@ class RdpProtocolEngine(
             // Native cleanup may suspend. Admission inside openSession checks visibility and
             // ownership again before spending a retry or contacting the host.
             teardownNativeSession()
-            if (runSuspendCatching { openSession(session, recoveryOwner = generation) }.isSuccess) return
+            if (suspendRunCatching { openSession(session, recoveryOwner = generation) }.isSuccess) return
         }
         if (!awaitRecoveryForeground(session, generation)) return
         reconnectAttempts = 0
@@ -705,15 +709,6 @@ class RdpProtocolEngine(
         private val nativeOwner = Mutex()
         private const val MAX_RECONNECT_ATTEMPTS = 5
     }
-}
-
-/** [runCatching] for suspend blocks: cancellation propagates instead of becoming a failure. */
-private suspend fun <R> runSuspendCatching(block: suspend () -> R): Result<R> = try {
-    Result.success(block())
-} catch (cancelled: CancellationException) {
-    throw cancelled
-} catch (error: Throwable) {
-    Result.failure(error)
 }
 
 internal data class RdpEndpoint(

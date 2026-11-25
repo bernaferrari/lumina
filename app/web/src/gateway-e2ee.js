@@ -29,9 +29,9 @@ import {
 
 /**
  * Apply gateway_ready / connected E2EE mode signaling.
- * @param {object} data JSON event
+ * @param {Record<string, any>} data JSON event
  * @param {GatewayE2eeState} state
- * @param {{ getPassword: () => string, setStatus: (t: string, tone?: string) => void }} ui
+ * @param {{ getPassword: () => string, setStatus: (t: string, tone?: string) => void, isCurrent?: () => boolean }} ui
  */
 export async function applyGatewayE2eeEvent(data, state, ui) {
   const isCurrent = ui.isCurrent ?? (() => true);

@@ -431,26 +431,31 @@ class HomeNativeSessionRoutingTest {
         )
         val connect = HomeConnectCoordinator(config, hosts, sessions, sessions, book, vault, registry, bootstrap, vnc, rdp)
         val vm = HomeViewModel(
-            connectivity = NoRoutingConnectivity,
-            configRepository = config,
-            homeSettings = HomeSettingsCoordinator(config),
-            homeConnect = connect,
-            hostRepository = hosts,
-            savedHostRepository = book,
-            relayDeviceRegistry = registry,
-            generateInvitation = GenerateInvitationUseCase(),
-            relayBootstrapClient = bootstrap,
-            relayPresence = presence,
-            interactionLogger = InteractionLogger(
-                JsonlEventLogWriter("unused-home-route-fixture.jsonl"),
-                config,
-                DefaultPluginEventBus(),
-                scope,
+            discovery = HomeDiscoveryDeps(
+                connectivity = NoRoutingConnectivity,
+                hostRepository = hosts,
+                savedHostRepository = book,
+                sessionRepository = sessions,
+                rdpMachineStore = rdp,
             ),
-            sessionRepository = sessions,
-            rdpMachineStore = rdp,
-            credentialVault = vault,
-            pairingImport = PairingImportCoordinator(config, hosts, sessions, credentials, trust),
+            relay = HomeRelayDeps(
+                relayDeviceRegistry = registry,
+                relayBootstrapClient = bootstrap,
+                relayPresence = presence,
+                generateInvitation = GenerateInvitationUseCase(),
+                pairingImport = PairingImportCoordinator(config, hosts, sessions, credentials, trust),
+            ),
+            settings = HomeSettingsDeps(
+                configRepository = config,
+                homeSettings = HomeSettingsCoordinator(config),
+                interactionLogger = InteractionLogger(
+                    JsonlEventLogWriter("unused-home-route-fixture.jsonl"),
+                    config,
+                    DefaultPluginEventBus(),
+                    scope,
+                ),
+            ),
+            homeConnect = connect,
             parentScope = scope,
         )
         val effects = Channel<HomeSideEffect.NavigateToSession>(Channel.UNLIMITED)
@@ -513,8 +518,13 @@ private class RoutingSessions :
     override suspend fun deleteProfile(id: String) {
         profiles.remove(id)
     }
-    override suspend fun saveMachineAtomic(profile: ConnectionProfile, host: RemoteHost?, vncPassword: String?, sshPassword: String?, rdpPassword: String?) =
-        saveProfile(profile)
+    override suspend fun saveMachineAtomic(
+        profile: ConnectionProfile,
+        host: RemoteHost?,
+        vncPassword: String?,
+        sshPassword: String?,
+        rdpPassword: String?,
+    ) = saveProfile(profile)
     override suspend fun deleteMachineCascade(hostId: String) {
         profiles.entries.removeIf { it.value.hostId == hostId || it.key == hostId }
     }

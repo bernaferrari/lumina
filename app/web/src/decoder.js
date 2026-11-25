@@ -17,15 +17,22 @@ const DECODE_QUEUE_LIMIT = 4;
 // A browser's WebCodecs decode capabilities are fixed for the page lifetime, so
 // memoise the probe result and reuse it instead of running up to five
 // `VideoDecoder.isConfigSupported()` calls on every connect/reconnect.
+/** @type {string[] | null} */
 let probeCache = null;
 
 /**
  * Probes each codec string for a candidate (in priority order) and returns the first
  * configuration the browser reports as supported via `VideoDecoder.isConfigSupported()`,
  * or `null` if none is. H.265/H.264 may accept one FourCC form but not another, so we try them all.
+ *
+ * @param {string[]} codecs
+ * @param {number} width
+ * @param {number} height
+ * @returns {Promise<{ config: VideoDecoderConfig } | null>}
  */
 async function pickSupportedCodec(codecs, width, height) {
   for (const codec of codecs) {
+    /** @type {VideoDecoderConfig} */
     const config = {
       codec,
       codedWidth: width,
@@ -44,21 +51,31 @@ async function pickSupportedCodec(codecs, width, height) {
 }
 
 export class StreamDecoder {
+  /**
+   * @param {(frame: VideoFrame) => void} onFrame
+   * @param {string | null} [codec]
+   */
   constructor(onFrame, codec = null) {
     this.onFrame = onFrame;
     this.generation = 0;
+    /** @type {{ codec: string, width: number, height: number, promise: Promise<boolean> | null } | null} */
     this.configuring = null;
+    /** @type {string | null} */
     this.selectedCodec = codec;
+    /** @type {VideoDecoder | null} */
     this.decoder = null;
     this.configured = false;
+    /** @type {string | null} */
     this.activeCodec = null;
     this.configuredWidth = 0;
     this.configuredHeight = 0;
+    /** @type {EncodedVideoChunk[]} */
     this.pendingChunks = [];
     this.needsKeyframe = false;
     this.supported = typeof VideoDecoder !== "undefined";
   }
 
+  /** @param {string | null} codec */
   setCodec(codec) {
     if (codec != null && !CODEC_CANDIDATES.some(candidate => candidate.label === codec)) {
       throw new Error("The computer selected an unsupported video codec. Update both devices.");
@@ -68,6 +85,11 @@ export class StreamDecoder {
     this.selectedCodec = codec;
   }
 
+  /**
+   * @param {number} width
+   * @param {number} height
+   * @returns {Promise<boolean>}
+   */
   async ensure(width, height) {
     if (!this.supported || !this.selectedCodec) return false;
     if (
@@ -80,12 +102,13 @@ export class StreamDecoder {
     }
 
     const selected = this.selectedCodec;
-    if (this.configuring?.codec === selected && this.configuring.width === width && this.configuring.height === height) {
+    if (this.configuring?.codec === selected && this.configuring.width === width && this.configuring.height === height && this.configuring.promise) {
       return this.configuring.promise;
     }
     this.close();
     this.selectedCodec = selected;
     const generation = this.generation;
+    /** @type {{ codec: string, width: number, height: number, promise: Promise<boolean> | null }} */
     const setup = { codec: selected, width, height, promise: null };
     this.configuring = setup;
     setup.promise = (async () => {
@@ -136,6 +159,9 @@ export class StreamDecoder {
     }
   }
 
+  /**
+   * @param {{ encrypted: boolean, keyframe: boolean, width: number, height: number, timestampUs: number, payload: ArrayBuffer }} packet
+   */
   async decode(packet) {
     if (!this.supported || packet.encrypted) return false;
     if (this.needsKeyframe && !packet.keyframe) return false;

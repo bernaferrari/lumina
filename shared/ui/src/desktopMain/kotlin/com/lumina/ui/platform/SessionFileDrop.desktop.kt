@@ -8,5 +8,4 @@ actual fun <T : Any> rememberSessionFileDropModifier(
     enabled: Boolean,
     selectOwner: () -> T?,
     onFilesDropped: (T, List<String>) -> Unit,
-): Modifier =
-    Modifier.onFileDrop(enabled) { paths -> selectOwner()?.let { owner -> onFilesDropped(owner, paths) } }
+): Modifier = Modifier.onFileDrop(enabled) { paths -> selectOwner()?.let { owner -> onFilesDropped(owner, paths) } }

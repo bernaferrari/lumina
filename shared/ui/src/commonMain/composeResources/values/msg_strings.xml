@@ -151,7 +151,6 @@
     <string name="msg_recording_couldn_t_be_saved_check">Recording couldn’t be saved. Check available storage.</string>
     <string name="msg_couldn_t_start_recording_try_again">Couldn’t start recording. Try again.</string>
     <string name="msg_couldn_t_save_recording_try_again">Couldn’t save recording. Try again.</string>
-    <string name="msg_drawing_could_not_be_shared_try">Drawing could not be shared. Try again.</string>
     <string name="msg_screenshot_copied">Screenshot copied</string>
     <string name="msg_saved_screenshot_to">Saved screenshot to %1$s</string>
     <string name="msg_couldn_t_capture_screenshot">Couldn’t capture screenshot</string>
@@ -160,9 +159,6 @@
     <string name="msg_session_transfer_not_supported">Session transfer isn’t available on this computer.</string>
     <string name="msg_session_transfer_requested">Session transfer requested</string>
     <string name="msg_transfer_failed">Transfer failed</string>
-    <string name="msg_vpn_tunnel_started">VPN tunnel started</string>
-    <string name="msg_vpn_tunnel_stopped">VPN tunnel stopped</string>
-    <string name="msg_vpn_failed_needs_admin_root_privileges">VPN failed — needs admin/root privileges</string>
     <string name="msg_couldn_t_change_scroll_direction_try">Couldn’t change scroll direction. Try again.</string>
     <string name="msg_watch_only_your_touches_won_t">Watch only — your touches won’t move the remote mouse</string>
     <string name="msg_rebooting_remote_host">Rebooting remote host…</string>

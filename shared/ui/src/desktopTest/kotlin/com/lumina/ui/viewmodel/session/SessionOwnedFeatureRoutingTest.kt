@@ -18,8 +18,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
-import org.orbitmvi.orbit.ContainerHost
-import org.orbitmvi.orbit.container
+import org.orbitmvi.orbit.OrbitContainerHost
+import org.orbitmvi.orbit.orbitContainer
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -27,8 +27,8 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class SessionOwnedFeatureRoutingTest {
-    private class Host(scope: CoroutineScope) : ContainerHost<SessionUiState, SessionSideEffect> {
-        override val container = scope.container<SessionUiState, SessionSideEffect>(
+    private class Host(scope: CoroutineScope) : OrbitContainerHost<SessionUiState, SessionUiState, SessionSideEffect> {
+        override val container = scope.orbitContainer<SessionUiState, SessionSideEffect>(
             SessionUiState(
                 connection = SessionConnectionState(
                     hostId = "box",
@@ -83,15 +83,12 @@ class SessionOwnedFeatureRoutingTest {
         val host = Host(backgroundScope)
         val owned = SessionFeatureTestEngine()
         val calls = mutableListOf<String>()
-        owned.whiteboard = { calls += "drawing:$it" }
         owned.switchSides = { calls += "switch" }
         owned.screenshot = {
             calls += "screenshot"
             error("capture unavailable")
         }
         owned.transfer = { _, from, to, _ -> calls += "transfer:$from:$to" }
-        owned.vpnStart = { calls += "vpn-start" }
-        owned.vpnStop = { calls += "vpn-stop" }
         val log = Files.createTempFile("owned-feature-routing", ".jsonl")
         val media = SessionMediaServices()
         try {
@@ -106,14 +103,10 @@ class SessionOwnedFeatureRoutingTest {
                 ),
                 { owned },
             )
-            controller.sendWhiteboard("[]").join()
             controller.switchSides().join()
             controller.takeScreenshot().join()
             controller.transferSession("tablet", null).join()
-            controller.toggleVpn().join()
-            controller.toggleVpn().join()
-            assertEquals(listOf("drawing:[]", "switch", "screenshot", "transfer:box:tablet", "vpn-start", "vpn-stop"), calls)
-            assertFalse(host.container.stateFlow.value.tools.vpnTunnelActive)
+            assertEquals(listOf("switch", "screenshot", "transfer:box:tablet"), calls)
             assertFalse(host.container.stateFlow.value.media.screenshotBusy)
         } finally {
             media.close()

@@ -37,6 +37,8 @@ jobs:
           pnpm typecheck
           pnpm build
           pnpm test:docs
+      - name: Type-check web viewer (checkJs)
+        run: pnpm exec tsc -p ../app/web/tsconfig.json --noEmit
 
   workflow-regressions:
     name: Installer and packaging regressions (${{ matrix.os }})
@@ -550,8 +552,8 @@ jobs:
       - name: Install cargo-hack
         uses: taiki-e/install-action@cac6346340546319497bf24d4d54239150229f11 # cargo-hack
       # Each optional feature is checked on its own (plus no-default and default), so flags
-      # that ship nowhere by default (vpn, svt-av1-encode, dxgi, e2e-test-hooks,
-      # vaapi-encode/linux-vaapi, software-h264, ...) keep compiling.
+      # that ship nowhere by default (lumina-transport's vpn, svt-av1-encode, dxgi,
+      # e2e-test-hooks, vaapi-encode/linux-vaapi, software-h264, ...) keep compiling.
       # Excluded here because they need another OS's SDK, and covered by that OS's job:
       #   sck, sck-audio, videotoolbox, macos-hw   ScreenCaptureKit/VideoToolbox -> macos-rust
       #   windows-mf, windows-hw                   Media Foundation              -> windows-rust
@@ -639,6 +641,8 @@ jobs:
         with:
           node-version: 26
 
+      # Static TypeScript `checkJs` verification for app/web/tsconfig.json runs in the
+      # `website` job using its locked TypeScript install (zero duplicate pnpm install).
       - name: Web tests (all suites)
         run: |
           for f in app/web/test/*.test.mjs; do

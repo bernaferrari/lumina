@@ -534,4 +534,29 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn reconnect_policy_handles_zero_failures_and_defaults_are_bounded() {
+        let defaults = PublisherOptions::default();
+        assert_eq!(defaults.connect_timeout, DEFAULT_CONNECT_TIMEOUT);
+        assert!(defaults.request_keyframe.is_none());
+        assert_eq!(defaults.reconnect.delay(0), defaults.reconnect.initial);
+        assert_eq!(defaults.reconnect.delay(1), defaults.reconnect.initial);
+        assert!(defaults.reconnect.max >= defaults.reconnect.initial);
+    }
+
+    #[test]
+    fn frame_gate_allows_deltas_after_keyframe_and_resyncs_on_demand() {
+        let (requester, requests) = counting_requester();
+        let mut gate = FrameGate::new(Some(requester));
+        assert!(!gate.accept(false), "initial delta must be dropped");
+        assert!(gate.accept(true), "initial keyframe must be accepted");
+        assert!(gate.accept(false), "delta after keyframe must pass");
+        assert_eq!(requests.load(Ordering::SeqCst), 0);
+
+        gate.resync();
+        assert_eq!(requests.load(Ordering::SeqCst), 1);
+        assert!(!gate.accept(false), "delta after resync must be dropped");
+        assert!(gate.accept(true), "keyframe after resync must pass");
+    }
 }

@@ -75,10 +75,8 @@ internal class FileTransferSnapshots(private val idPrefix: String) {
         operation: suspend () -> Long,
     ): Result<FileTransferHandle> = recordTransfer(fileName, direction) { NativeDownloadReceipt(operation(), null) }
 
-    suspend fun blockingDownload(
-        fileName: String,
-        operation: suspend () -> NativeDownloadReceipt,
-    ): Result<FileTransferHandle> = recordTransfer(fileName, TransferDirection.DOWNLOAD, operation)
+    suspend fun blockingDownload(fileName: String, operation: suspend () -> NativeDownloadReceipt): Result<FileTransferHandle> =
+        recordTransfer(fileName, TransferDirection.DOWNLOAD, operation)
 
     private suspend fun recordTransfer(
         fileName: String,
@@ -92,13 +90,17 @@ internal class FileTransferSnapshots(private val idPrefix: String) {
         publish(FileTransferProgress(id, 0, 0, state = FileTransferState.Pending, fileName = fileName, direction = direction))
         return try {
             val receipt = operation()
-            publish(FileTransferProgress(
-                id, receipt.bytes, receipt.bytes,
-                state = FileTransferState.Completed,
-                fileName = fileName,
-                direction = direction,
-                receivedFileToken = receipt.token,
-            ))
+            publish(
+                FileTransferProgress(
+                    id,
+                    receipt.bytes,
+                    receipt.bytes,
+                    state = FileTransferState.Completed,
+                    fileName = fileName,
+                    direction = direction,
+                    receivedFileToken = receipt.token,
+                ),
+            )
             Result.success(FileTransferHandle(id, receipt.bytes))
         } catch (cancelled: CancellationException) {
             // The underlying blocking API has no cancellation primitive. Do not claim remote cancellation.

@@ -40,12 +40,7 @@ import com.lumina.engine.rust.RustEngineBridge
 import com.lumina.engine.sunshine.SunshineInputEvent
 import com.lumina.eventlog.InteractionLogger
 import com.lumina.eventlog.JsonlEventLogWriter
-import com.lumina.plugins.BuiltinPluginLoader
 import com.lumina.plugins.DefaultPluginEventBus
-import com.lumina.plugins.DefaultPluginRegistry
-import com.lumina.plugins.LuminaPlugin
-import com.lumina.plugins.PluginLoader
-import com.lumina.plugins.PluginMetadata
 import com.lumina.plugins.SessionPluginCoordinator
 import com.lumina.ui.components.session.sessionControlCapabilities
 import com.lumina.ui.res.Res
@@ -69,9 +64,12 @@ import com.lumina.ui.viewmodel.session.NoOpHostRepository
 import com.lumina.ui.viewmodel.session.SESSION_INPUT_REFERENCE_HEIGHT
 import com.lumina.ui.viewmodel.session.SESSION_INPUT_REFERENCE_WIDTH
 import com.lumina.ui.viewmodel.session.SessionConnectCoordinator
+import com.lumina.ui.viewmodel.session.SessionEnvironment
 import com.lumina.ui.viewmodel.session.SessionInputActions
 import com.lumina.ui.viewmodel.session.SessionMediaServices
+import com.lumina.ui.viewmodel.session.SessionPersistence
 import com.lumina.ui.viewmodel.session.SessionRemoteIo
+import com.lumina.ui.viewmodel.session.SessionServices
 import com.lumina.ui.viewmodel.session.SessionTextDeliveryState
 import com.lumina.ui.viewmodel.session.SessionTextRoute
 import kotlinx.coroutines.CompletableDeferred
@@ -301,30 +299,32 @@ class SessionLiteralDispatchTest {
         val logDir = Files.createTempDirectory("lumina-literal-dispatch-test")
         val vm =
             SessionViewModel(
-                sessionConnect = coordinator,
-                sessionMedia = SessionMediaServices(),
-                sessionInput = SessionInputActions(),
-                sessionRemoteIo = SessionRemoteIo(),
-                connectivity = RecordingConnectivityManager(),
-                engineFactory = StaticEngineFactory(engine),
-                pluginCoordinator =
-                SessionPluginCoordinator(
-                    DefaultPluginRegistry(UnusedPluginLoader, BuiltinPluginLoader(eventBus)),
-                    eventBus,
+                services = SessionServices(
+                    connect = coordinator,
+                    media = SessionMediaServices(),
+                    input = SessionInputActions(),
+                    remoteIo = SessionRemoteIo(),
                 ),
-                configRepository = configRepository,
-                interactionLogger =
-                InteractionLogger(
-                    JsonlEventLogWriter(logDir.resolve("events.jsonl").toString()),
-                    configRepository,
-                    eventBus,
-                    vmScope,
+                environment = SessionEnvironment(
+                    connectivity = RecordingConnectivityManager(),
+                    engineFactory = StaticEngineFactory(engine),
+                    pluginCoordinator = SessionPluginCoordinator(eventBus),
+                    // Real bridge instance; the e2ee=false VNC fixture never reaches its FFI methods.
+                    rustBridge = RustEngineBridge(),
                 ),
-                // Real bridge instance; the e2ee=false VNC fixture never reaches its FFI methods.
-                rustBridge = RustEngineBridge(),
-                credentialVault = vault,
+                persistence = SessionPersistence(
+                    configRepository = configRepository,
+                    credentialVault = vault,
+                    interactionLogger =
+                    InteractionLogger(
+                        JsonlEventLogWriter(logDir.resolve("events.jsonl").toString()),
+                        configRepository,
+                        eventBus,
+                        vmScope,
+                    ),
+                    receivedFilesHistory = com.lumina.ui.platform.createReceivedFilesHistory(vmScope),
+                ),
                 parentScope = vmScope,
-                receivedFilesHistory = com.lumina.ui.platform.createReceivedFilesHistory(vmScope),
             )
         val effects = ConcurrentLinkedQueue<SessionSideEffect>()
         val collectors = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -1265,7 +1265,13 @@ class SessionLiteralDispatchTest {
             profiles.removeAll { it.id == id }
         }
 
-        override suspend fun saveMachineAtomic(profile: ConnectionProfile, host: RemoteHost?, vncPassword: String?, sshPassword: String?, rdpPassword: String?) {
+        override suspend fun saveMachineAtomic(
+            profile: ConnectionProfile,
+            host: RemoteHost?,
+            vncPassword: String?,
+            sshPassword: String?,
+            rdpPassword: String?,
+        ) {
             saveProfile(profile)
         }
 
@@ -1275,13 +1281,5 @@ class SessionLiteralDispatchTest {
 
         override suspend fun profileForHostId(hostId: String): ConnectionProfile? =
             profiles.firstOrNull { it.hostId == hostId || it.id == hostId }
-    }
-
-    /** Dynamic (non-builtin) plugin loads never happen in these scenarios. */
-    private object UnusedPluginLoader : PluginLoader {
-        override suspend fun load(metadata: PluginMetadata, bytes: ByteArray): LuminaPlugin =
-            throw IllegalStateException("Dynamic plugin loading is not part of these scenarios")
-        override suspend fun unload(pluginId: String) = Unit
-        override fun loadedPlugins(): List<PluginMetadata> = emptyList()
     }
 }

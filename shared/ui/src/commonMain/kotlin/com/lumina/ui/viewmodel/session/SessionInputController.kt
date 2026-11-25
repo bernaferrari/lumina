@@ -1,5 +1,6 @@
 package com.lumina.ui.viewmodel.session
 
+import com.lumina.domain.coroutines.suspendRunCatching
 import com.lumina.domain.model.ConnectionStatus
 import com.lumina.domain.security.SessionPermissions
 import com.lumina.domain.security.allowsInput
@@ -205,7 +206,7 @@ internal class SessionInputController(
         if (pending != null) {
             val action = pending.action
             runtime.scope.launch {
-                runCatching {
+                suspendRunCatching {
                     runtime.engine?.sendPermissionResponse(
                         action = action,
                         granted = granted,
@@ -232,7 +233,7 @@ internal class SessionInputController(
     fun requestPermission(action: String, reason: String) {
         if (host.container.stateFlow.value.connection.browserScreenViewOnly) return
         runtime.scope.launch {
-            runCatching { runtime.engine?.sendPermissionRequest(action, reason) }
+            suspendRunCatching { runtime.engine?.sendPermissionRequest(action, reason) }
         }
     }
 
@@ -378,7 +379,12 @@ internal class SessionInputController(
         if (moved) pointerController.moveLocally(x.coerceIn(0f, 1f), y.coerceIn(0f, 1f))
     }
 
-    private suspend fun SessionSyntax.sendVideoPointerBatch(x: Float, y: Float, stamp: Long?, edges: List<SunshineInputEvent> = emptyList()) {
+    private suspend fun SessionSyntax.sendVideoPointerBatch(
+        x: Float,
+        y: Float,
+        stamp: Long?,
+        edges: List<SunshineInputEvent> = emptyList(),
+    ) {
         if (state.connection.connectionStatus != ConnectionStatus.CONNECTED ||
             state.input.watchOnlyMode ||
             !state.input.permissions.allowsInput()
@@ -395,7 +401,12 @@ internal class SessionInputController(
     }
 
     fun sendAbsoluteTap(normalizedX: Float, normalizedY: Float) = inputIntent { stamp ->
-        sendVideoPointerBatch(normalizedX, normalizedY, stamp, listOf(SunshineInputEvent.Button(0, true), SunshineInputEvent.Button(0, false)))
+        sendVideoPointerBatch(
+            normalizedX,
+            normalizedY,
+            stamp,
+            listOf(SunshineInputEvent.Button(0, true), SunshineInputEvent.Button(0, false)),
+        )
     }
 
     fun sendTrackpadTap() = inputIntent { stamp ->
@@ -450,7 +461,12 @@ internal class SessionInputController(
     }
 
     fun sendRightClick(normalizedX: Float, normalizedY: Float) = inputIntent { stamp ->
-        sendVideoPointerBatch(normalizedX, normalizedY, stamp, listOf(SunshineInputEvent.Button(1, true), SunshineInputEvent.Button(1, false)))
+        sendVideoPointerBatch(
+            normalizedX,
+            normalizedY,
+            stamp,
+            listOf(SunshineInputEvent.Button(1, true), SunshineInputEvent.Button(1, false)),
+        )
     }
 
     fun sendMouseScroll(deltaX: Float, deltaY: Float) = inputIntent { stamp ->

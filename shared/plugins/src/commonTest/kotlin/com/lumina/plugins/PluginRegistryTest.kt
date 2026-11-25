@@ -17,7 +17,6 @@ class PluginRegistryTest {
         verifier: PluginSignatureVerifier = AlwaysTrustedVerifier,
     ) = DefaultPluginRegistry(
         loader = loader,
-        builtins = BuiltinPluginLoader(DefaultPluginEventBus()),
         signatureVerifier = verifier,
         permissionGrant = grant,
     )
@@ -81,16 +80,6 @@ class PluginRegistryTest {
     }
 
     @Test
-    fun builtins_bypassAdmissionGate() {
-        runBlocking {
-            // registerBuiltin requires no user confirmation/grants.
-            val registry = registry()
-            val metadata = registry.registerBuiltin(meta("builtin.metrics")).getOrThrow()
-            assertEquals("builtin.metrics", metadata.id)
-        }
-    }
-
-    @Test
     fun uninstall_revokesGrants() {
         runBlocking {
             val grant =
@@ -111,11 +100,17 @@ class PluginRegistryTest {
     @Test
     fun registry_isSafeUnderConcurrentMutation() {
         runBlocking {
-            val registry = registry()
-            val builtinIds = listOf("builtin.metrics", "builtin.collaboration", "builtin.ai_assist", "builtin.printing")
-            builtinIds.forEach { registry.registerBuiltin(meta(it)).getOrThrow() }
+            val registry =
+                registry(
+                    loader = StatelessPluginLoader,
+                    grant = ApproveAllPermissionGrant,
+                )
+            val pluginIds = listOf("plugin.alpha", "plugin.beta")
+            pluginIds.forEach { id ->
+                registry.install(id, dynamicBundle(id, emptyList())).getOrThrow()
+            }
 
-            // Hammer enable/disable/uninstall/re-register/observe from many coroutines on the
+            // Hammer enable/disable/uninstall/re-install/observe from many coroutines on the
             // multi-threaded Default dispatcher. runBlocking alone is single-threaded, so without
             // Dispatchers.Default this would not actually contend on the backing Map/Set. Without a
             // mutex the concurrent mutations corrupt state (ConcurrentModificationException); reaching
@@ -123,13 +118,13 @@ class PluginRegistryTest {
             coroutineScope {
                 repeat(1_000) { i ->
                     launch(Dispatchers.Default) {
-                        val id = builtinIds[i % builtinIds.size]
+                        val id = pluginIds[i % pluginIds.size]
                         when (i % 5) {
                             0 -> registry.enable(id)
                             1 -> registry.disable(id)
                             2 -> {
                                 registry.uninstall(id)
-                                registry.registerBuiltin(meta(id))
+                                registry.install(id, dynamicBundle(id, emptyList()))
                             }
                             3 -> registry.enable(id)
                             else -> registry.observePlugins() // concurrent read of shared state
@@ -139,10 +134,30 @@ class PluginRegistryTest {
             }
 
             // The registry still responds cleanly after the storm and mutations stay consistent.
-            builtinIds.forEach { registry.registerBuiltin(meta(it)) } // ensure all installed (idempotent)
+            pluginIds.forEach { id ->
+                registry.install(id, dynamicBundle(id, emptyList())).getOrThrow()
+            }
             val published = registry.observePlugins().first()
             assertTrue(published.distinctBy { it.id }.size == published.size)
-            builtinIds.forEach { assertTrue(registry.enable(it).isSuccess) }
+            pluginIds.forEach { assertTrue(registry.enable(it).isSuccess) }
         }
+    }
+
+    private object StatelessPluginLoader : PluginLoader {
+        override suspend fun load(metadata: PluginMetadata, bytes: ByteArray): LuminaPlugin = FakePlugin(metadata)
+
+        override suspend fun unload(pluginId: String) = Unit
+
+        override fun loadedPlugins(): List<PluginMetadata> = emptyList()
+    }
+
+    private object ApproveAllPermissionGrant : PluginPermissionGrant {
+        override fun isInstallConfirmed(pluginId: String): Boolean = true
+
+        override fun isPermissionGranted(pluginId: String, permission: PluginPermission): Boolean = true
+
+        override fun approve(pluginId: String, permissions: Set<PluginPermission>) = Unit
+
+        override fun revoke(pluginId: String) = Unit
     }
 }

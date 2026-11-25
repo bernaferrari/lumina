@@ -1,5 +1,6 @@
 /** Map browser KeyboardEvent.code → Lumina host key codes (see input_injection.rs). */
 
+/** @type {Record<string, number>} */
 const NAMED_CODES = {
   Backspace: 8,
   Tab: 9,
@@ -63,6 +64,7 @@ const NAMED_CODES = {
   Slash: 191, // VK_OEM_2 (/ ?)
 };
 
+/** @param {{ code: string }} event */
 export function hostKeyCode(event) {
   if (NAMED_CODES[event.code] != null) return NAMED_CODES[event.code];
   if (/^Numpad[0-9]$/.test(event.code)) return 96 + Number(event.code.slice(-1));
@@ -75,7 +77,10 @@ export function hostKeyCode(event) {
   return null;
 }
 
-/** Keys we forward to the remote — block browser defaults while the canvas is focused. */
+/**
+ * Keys we forward to the remote — block browser defaults while the canvas is focused.
+ * @param {{ code: string, key: string, repeat?: boolean, type?: string, ctrlKey?: boolean, metaKey?: boolean, altKey?: boolean }} event
+ */
 export function shouldCaptureKey(event) {
   if (event.repeat && event.type === "keydown") {
     const code = hostKeyCode(event);

@@ -110,8 +110,6 @@ interface PluginLoader {
 interface PluginRegistry {
     suspend fun install(id: String, source: ByteArray): Result<PluginMetadata>
 
-    suspend fun registerBuiltin(metadata: PluginMetadata): Result<PluginMetadata>
-
     suspend fun uninstall(id: String): Result<Unit>
 
     suspend fun enable(id: String): Result<Unit>

@@ -35,7 +35,13 @@ import platform.posix.memcpy
 
 @OptIn(ExperimentalForeignApi::class)
 @Singleton
-actual class RustEngineBridge actual constructor(private val expectedRuntimeIdentityProvider: RuntimeIdentityProvider) {
+actual class RustEngineBridge actual constructor(private val expectedRuntimeIdentityProvider: RuntimeIdentityProvider) :
+    NativeViewerTransport,
+    NativeWebRtcBridge,
+    NativeHostBridge,
+    NativeFileBridge,
+    NativeTunnelBridge,
+    NativeSecretCipher {
     actual fun newViewerBridge(): RustEngineBridge = RustEngineBridge(expectedRuntimeIdentityProvider)
 
     private val serializer = RustBridgeSerializer()
@@ -50,11 +56,11 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
         bindSecretCipherBackend(this::secretSeal, this::secretOpen)
     }
 
-    actual fun runtimeIdentity(): String = bridge.runtimeIdentity()
+    actual override fun runtimeIdentity(): String = bridge.runtimeIdentity()
 
-    actual fun connectedEndpoint(): String? = bridge.connectedEndpoint()
+    actual override fun connectedEndpoint(): String? = bridge.connectedEndpoint()
 
-    actual fun initialize(sessionId: String, relayEndpoint: String?, capabilitiesJson: String) = lifecycleLock.withLock {
+    actual override fun initialize(sessionId: String, relayEndpoint: String?, capabilitiesJson: String) = lifecycleLock.withLock {
         RuntimeIdentityGate.initialize(
             provider = expectedRuntimeIdentityProvider,
             nativeIdentity = { runtimeIdentity() },
@@ -73,13 +79,13 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
         )
     }
 
-    actual fun connect() {
+    actual override fun connect() {
         IosFfiInterop.runBool("connect") { errorPtr ->
             bridge.connectViewerAndReturnError(errorPtr)
         }
     }
 
-    actual fun disconnect() = lifecycleLock.withLock {
+    actual override fun disconnect() = lifecycleLock.withLock {
         presentation?.close()
         presentation = null
         IosFfiInterop.runBool("disconnect") { errorPtr ->
@@ -87,7 +93,7 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
         }
     }
 
-    actual fun startCursorPump(callback: (RustRemoteCursor) -> Unit) {
+    actual override fun startCursorPump(callback: (RustRemoteCursor) -> Unit) {
         IosFfiInterop.runBool("startCursorPump") { errorPtr ->
             bridge.startCursorPumpWithDelegate(
                 object : NSObject(), lumina_ffi.LuminaCursorDelegateProtocol {
@@ -116,7 +122,7 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
         }
     }
 
-    actual fun startFramePump(callback: (RustVideoFrame) -> Unit) {
+    actual override fun startFramePump(callback: (RustVideoFrame) -> Unit) {
         val nativeGeneration = bridge.nativeGeneration().toLong()
         IosFfiInterop.runBool("startFramePump") { errorPtr ->
             bridge.startDecodedFramePumpWithDelegate(
@@ -156,7 +162,7 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
      */
     private val frameStaging = ReusableFrameStaging()
 
-    actual fun startMetricsPump(callback: (RustStreamMetrics) -> Unit) {
+    actual override fun startMetricsPump(callback: (RustStreamMetrics) -> Unit) {
         IosFfiInterop.runBool("startMetricsPump") { errorPtr ->
             bridge.startMetricsPumpWithDelegate(
                 object : NSObject(), LuminaMetricsDelegateProtocol {
@@ -183,7 +189,7 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
         }
     }
 
-    actual fun startControlPump(
+    actual override fun startControlPump(
         clipboardTextCallback: (String) -> Unit,
         clipboardImageCallback: (String, ByteArray) -> Unit,
         fileProgressCallback: (List<FileTransferProgress>) -> Unit,
@@ -242,25 +248,19 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
         }
     }
 
-    actual fun sendCollabCursor(participantId: String, name: String, x: Float, y: Float, active: Boolean) {
+    actual override fun sendCollabCursor(participantId: String, name: String, x: Float, y: Float, active: Boolean) {
         IosFfiInterop.runBool("sendCollabCursor") { errorPtr ->
             bridge.sendCollabCursorWithParticipantId(participantId, name, x, y, active, errorPtr)
         }
     }
 
-    actual fun sendWhiteboard(pathsJson: String) {
-        IosFfiInterop.runBool("sendWhiteboard") { errorPtr ->
-            bridge.sendWhiteboardWithPathsJson(pathsJson, errorPtr)
-        }
-    }
-
-    actual fun sendChat(text: String) {
+    actual override fun sendChat(text: String) {
         IosFfiInterop.runBool("sendChat") { errorPtr ->
             bridge.sendChatWithText(text, errorPtr)
         }
     }
 
-    actual fun captureScreenshot(): RustVideoFrame {
+    actual override fun captureScreenshot(): RustVideoFrame {
         val dict =
             IosFfiInterop.runResult("captureScreenshot") { errorPtr ->
                 bridge.captureScreenshotAndReturnError(errorPtr) as NSDictionary
@@ -274,77 +274,66 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
         )
     }
 
-    actual fun secretSeal(key: ByteArray, plaintext: ByteArray): ByteArray = IosFfiInterop
+    actual override fun secretSeal(key: ByteArray, plaintext: ByteArray): ByteArray = IosFfiInterop
         .runResult("secretSeal") { errorPtr ->
             bridge.secretSealKey(key.toNSData(), plaintext.toNSData(), errorPtr)
         }.toByteArray()
 
-    actual fun secretOpen(key: ByteArray, ciphertext: ByteArray): ByteArray = IosFfiInterop
+    actual override fun secretOpen(key: ByteArray, ciphertext: ByteArray): ByteArray = IosFfiInterop
         .runResult("secretOpen") { errorPtr ->
             bridge.secretOpenKey(key.toNSData(), ciphertext.toNSData(), errorPtr)
         }.toByteArray()
 
-    actual fun requestSwitchSides() {
+    actual override fun requestSwitchSides() {
         IosFfiInterop.runBool("requestSwitchSides") { errorPtr ->
             bridge.requestSwitchSidesAndReturnError(errorPtr)
         }
     }
 
-    actual fun sendSessionTransfer(transferId: String, fromDevice: String, toDevice: String, message: String?) {
+    actual override fun sendSessionTransfer(transferId: String, fromDevice: String, toDevice: String, message: String?) {
         IosFfiInterop.runBool("sendSessionTransfer") { errorPtr ->
             bridge.sendSessionTransferWithTransferId(transferId, fromDevice, toDevice, message, errorPtr)
         }
     }
 
-    actual fun startVpnTunnel(configJson: String) {
-        IosFfiInterop.runBool("startVpnTunnel") { errorPtr ->
-            bridge.startVpnTunnelWithConfigJson(configJson, errorPtr)
-        }
-    }
-
-    actual fun stopVpnTunnel() {
-        IosFfiInterop.runBool("stopVpnTunnel") { errorPtr ->
-            bridge.stopVpnTunnelAndReturnError(errorPtr)
-        }
-    }
-
-    actual fun setReverseScroll(enabled: Boolean) {
+    actual override fun setReverseScroll(enabled: Boolean) {
         IosFfiInterop.runBool("setReverseScroll") { errorPtr ->
             bridge.setReverseScrollWithEnabled(enabled, errorPtr)
         }
     }
 
-    actual fun tcpTunnelOpen(localPort: Int): String = IosFfiInterop.runResult("tcpTunnelOpen") { errorPtr ->
+    actual override fun tcpTunnelOpen(localPort: Int): String = IosFfiInterop.runResult("tcpTunnelOpen") { errorPtr ->
         bridge.tcpTunnelOpenWithLocalPort(localPort.toUShort(), errorPtr)
     }
 
-    actual fun tcpTunnelClose(tunnelId: String) {
+    actual override fun tcpTunnelClose(tunnelId: String) {
         IosFfiInterop.runBool("tcpTunnelClose") { errorPtr ->
             bridge.tcpTunnelCloseWithTunnelId(tunnelId, errorPtr)
         }
     }
 
-    actual fun tcpTunnelList(): List<String> = IosFfiInterop.runResult("tcpTunnelList") { errorPtr ->
+    actual override fun tcpTunnelList(): List<String> = IosFfiInterop.runResult("tcpTunnelList") { errorPtr ->
         bridge.tcpTunnelListAndReturnError(errorPtr).filterIsInstance<String>()
     }
 
-    actual fun sendInput(serialized: String) {
+    actual override fun sendInput(serialized: String) {
         IosFfiInterop.runBool("sendInput") { errorPtr ->
             bridge.sendInputWithSerialized(serialized, errorPtr)
         }
     }
 
-    actual fun desktopCompanionRequest(actionJson: String): String = IosFfiInterop.runResult("desktopCompanionRequest") { errorPtr ->
-        bridge.companionRequestWithActionJson(actionJson, errorPtr)
-    }
+    actual override fun desktopCompanionRequest(actionJson: String): String =
+        IosFfiInterop.runResult("desktopCompanionRequest") { errorPtr ->
+            bridge.companionRequestWithActionJson(actionJson, errorPtr)
+        }
 
-    actual fun sendPowerAction(action: String) {
+    actual override fun sendPowerAction(action: String) {
         IosFfiInterop.runBool("sendPowerAction") { errorPtr ->
             bridge.sendPowerActionWithAction(action, errorPtr)
         }
     }
 
-    actual fun sendStreamConfig(maxWidth: Int, maxHeight: Int, bitrateKbps: Int, maxFps: Int, colorSpace: String) {
+    actual override fun sendStreamConfig(maxWidth: Int, maxHeight: Int, bitrateKbps: Int, maxFps: Int, colorSpace: String) {
         IosFfiInterop.runBool("sendStreamConfig") { errorPtr ->
             bridge.sendStreamConfigWithMaxWidth(
                 maxWidth.toUInt(),
@@ -357,13 +346,13 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
         }
     }
 
-    actual fun sendClipboard(text: String) {
+    actual override fun sendClipboard(text: String) {
         IosFfiInterop.runBool("sendClipboard") { errorPtr ->
             bridge.sendClipboardWithText(text, errorPtr)
         }
     }
 
-    actual fun sendClipboardPayload(text: String?, mimeType: String?, imageData: ByteArray?) {
+    actual override fun sendClipboardPayload(text: String?, mimeType: String?, imageData: ByteArray?) {
         val data =
             imageData?.let { bytes ->
                 bytes.usePinned { pinned ->
@@ -375,83 +364,85 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
         }
     }
 
-    actual fun setIncomingDirectory(path: String) {
+    actual override fun setIncomingDirectory(path: String) {
         bridge.setIncomingDirectoryWithPath(path)
     }
 
-    actual fun startFileTransfer(path: String, direction: String): String = IosFfiInterop.runResult("startFileTransfer") { errorPtr ->
-        bridge.startFileTransferWithPath(path, direction, errorPtr)
-    }
+    actual override fun startFileTransfer(path: String, direction: String): String =
+        IosFfiInterop.runResult("startFileTransfer") { errorPtr ->
+            bridge.startFileTransferWithPath(path, direction, errorPtr)
+        }
 
-    actual fun startFileTransferTo(path: String, direction: String, remotePath: String?): String =
+    actual override fun startFileTransferTo(path: String, direction: String, remotePath: String?): String =
         IosFfiInterop.runResult("startFileTransferTo") { errorPtr ->
             bridge.startFileTransferToWithPath(path, direction, remotePath, errorPtr)
         }
 
-    actual fun fetchRemoteDirectory(path: String): RemoteDirectoryListing = toRemoteDirectoryListing(
+    actual override fun fetchRemoteDirectory(path: String): RemoteDirectoryListing = toRemoteDirectoryListing(
         IosFfiInterop.runResult("fetchRemoteDirectory") { errorPtr ->
             bridge.fetchRemoteDirectoryWithPath(path, errorPtr) as NSDictionary
         },
     )
 
-    actual fun requestRemoteFileDownload(path: String): String = IosFfiInterop.runResult("requestRemoteFileDownload") { errorPtr ->
+    actual override fun requestRemoteFileDownload(path: String): String = IosFfiInterop.runResult("requestRemoteFileDownload") { errorPtr ->
         bridge.requestRemoteFileDownloadWithPath(path, errorPtr)
     }
 
-    actual fun requestRemoteFolderDownload(path: String, cacheDirectory: String): String =
+    actual override fun requestRemoteFolderDownload(path: String, cacheDirectory: String): String =
         IosFfiInterop.runResult("requestRemoteFolderDownload") { errorPtr ->
             bridge.requestRemoteFolderDownloadWithPath(path, cacheDirectory, errorPtr)
         }
 
-    actual fun uploadFolder(path: String, destination: String): String = IosFfiInterop.runResult("uploadFolder") { errorPtr ->
+    actual override fun uploadFolder(path: String, destination: String): String = IosFfiInterop.runResult("uploadFolder") { errorPtr ->
         bridge.uploadFolderWithPath(path, destination, errorPtr)
     }
 
-    actual fun fileTransfers(): List<FileTransferProgress> = IosFfiInterop
+    actual override fun fileTransfers(): List<FileTransferProgress> = IosFfiInterop
         .runResult("fileTransfers") { errorPtr -> bridge.fileTransfersAndReturnError(errorPtr) }.orEmpty()
         .filterIsInstance<NSDictionary>().map(::toFileTransferProgress)
 
-    actual fun cancelFileTransfer(transferId: String) {
+    actual override fun cancelFileTransfer(transferId: String) {
         IosFfiInterop.runBool("cancelFileTransfer") { errorPtr -> bridge.cancelFileTransferWithId(transferId, errorPtr) }
     }
 
-    actual fun getDisplays(): List<RemoteDisplay> = IosFfiInterop
+    actual override fun getDisplays(): List<RemoteDisplay> = IosFfiInterop
         .runResult("getDisplays") { errorPtr -> bridge.getDisplayListAndReturnError(errorPtr) }.orEmpty()
         .filterIsInstance<NSDictionary>()
         .map(::toRemoteDisplay)
 
-    actual fun fetchDisplays(): List<RemoteDisplay> = IosFfiInterop
+    actual override fun fetchDisplays(): List<RemoteDisplay> = IosFfiInterop
         .runResult("fetchDisplays") { errorPtr ->
             bridge.fetchDisplayListAndReturnError(errorPtr)
         }.orEmpty()
         .filterIsInstance<NSDictionary>()
         .map(::toRemoteDisplay)
 
-    actual fun selectDisplay(index: Int) {
+    actual override fun selectDisplay(index: Int) {
         IosFfiInterop.runBool("selectDisplay") { errorPtr ->
             bridge.selectDisplayWithIndex(index.toUInt(), errorPtr)
         }
     }
 
-    actual fun selectDisplayConfirmed(index: Int, name: String): Long = IosFfiInterop.runResult("selectDisplayConfirmed") { errorPtr ->
-        bridge.selectDisplayConfirmedWithIndex(index.toUInt(), name, errorPtr)
-    }.unsignedLongLongValue.toLong()
+    actual override fun selectDisplayConfirmed(index: Int, name: String): Long =
+        IosFfiInterop.runResult("selectDisplayConfirmed") { errorPtr ->
+            bridge.selectDisplayConfirmedWithIndex(index.toUInt(), name, errorPtr)
+        }.unsignedLongLongValue.toLong()
 
-    actual fun startAudio() {
+    actual override fun startAudio() {
         IosFfiInterop.runBool("startAudio") { errorPtr -> bridge.startAudioStreamAndReturnError(errorPtr) }
     }
 
-    actual fun stopAudio() {
+    actual override fun stopAudio() {
         IosFfiInterop.runBool("stopAudio") { errorPtr -> bridge.stopAudioStreamAndReturnError(errorPtr) }
     }
 
-    actual fun sendAudio(samples: ByteArray) {
+    actual override fun sendAudio(samples: ByteArray) {
         IosFfiInterop.runBool("sendAudio") { errorPtr ->
             bridge.sendAudioWithSamples(samples.toNSData(), errorPtr)
         }
     }
 
-    actual fun configureHostVideo(codec: String, maxWidth: Int, maxHeight: Int, bitrateKbps: Int, maxFps: Int) {
+    actual override fun configureHostVideo(codec: String, maxWidth: Int, maxHeight: Int, bitrateKbps: Int, maxFps: Int) {
         require(maxWidth > 0 && maxHeight > 0 && bitrateKbps > 0 && maxFps > 0)
         IosFfiInterop.runBool("configureHostVideo") { errorPtr ->
             bridge.configureHostVideoWithCodec(
@@ -465,42 +456,43 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
         }
     }
 
-    actual fun createHostInvitation(lifetimeSeconds: Int, permissions: List<String>): String {
+    actual override fun createHostInvitation(lifetimeSeconds: Int, permissions: List<String>): String {
         require(lifetimeSeconds in 1..3600)
         return IosFfiInterop.runResult("createHostInvitation") { errorPtr ->
             bridge.createHostInvitationWithLifetimeSeconds(lifetimeSeconds.toUInt(), permissions, errorPtr)
         }
     }
 
-    actual fun hostRelayAuthorization(sessionToken: String): String = IosFfiInterop.runResult("hostRelayAuthorization") { errorPtr ->
-        bridge.hostRelayAuthorizationWithSessionToken(sessionToken, errorPtr)
-    }
+    actual override fun hostRelayAuthorization(sessionToken: String): String =
+        IosFfiInterop.runResult("hostRelayAuthorization") { errorPtr ->
+            bridge.hostRelayAuthorizationWithSessionToken(sessionToken, errorPtr)
+        }
 
-    actual fun revokeHostInvitation() {
+    actual override fun revokeHostInvitation() {
         IosFfiInterop.runBool("revokeHostInvitation") { errorPtr -> bridge.revokeHostInvitationAndReturnError(errorPtr) }
     }
 
-    actual fun setSessionCredential(credential: String?) {
+    actual override fun setSessionCredential(credential: String?) {
         IosFfiInterop.runBool("setSessionCredential") { errorPtr -> bridge.setSessionCredential(credential, errorPtr) }
     }
 
-    actual fun startHost(bindAddr: String, certPath: String, fps: Int) {
+    actual override fun startHost(bindAddr: String, certPath: String, fps: Int) {
         IosFfiInterop.runBool("startHost") { errorPtr ->
             bridge.startHostWithBindAddr(bindAddr, certPath, fps.toUInt(), errorPtr)
         }
     }
 
-    actual fun stopHost() {
+    actual override fun stopHost() {
         IosFfiInterop.runBool("stopHost") { errorPtr ->
             bridge.stopHostAndReturnError(errorPtr)
         }
     }
 
-    actual fun hostTakeKeyframeRequest(): Boolean = bridge.hostTakeKeyframeRequest()
+    actual override fun hostTakeKeyframeRequest(): Boolean = bridge.hostTakeKeyframeRequest()
 
-    actual fun hostIsViewerConnected(): Boolean = bridge.hostIsViewerConnected()
+    actual override fun hostIsViewerConnected(): Boolean = bridge.hostIsViewerConnected()
 
-    actual fun hostStreamConfig(): HostStreamRuntimeConfig {
+    actual override fun hostStreamConfig(): HostStreamRuntimeConfig {
         val config = bridge.hostStreamConfigDictionary() as Map<*, *>
         return HostStreamRuntimeConfig(
             maxWidth = (config["maxWidth"] as? Number)?.toInt() ?: 0,
@@ -510,7 +502,7 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
         )
     }
 
-    actual fun hostSendEncodedPacket(width: Int, height: Int, timestampUs: Long, keyframe: Boolean, payload: ByteArray) {
+    actual override fun hostSendEncodedPacket(width: Int, height: Int, timestampUs: Long, keyframe: Boolean, payload: ByteArray) {
         IosFfiInterop.runBool("hostSendVideoPacket") { errorPtr ->
             bridge.hostSendVideoPacketWithWidth(
                 width.toUInt(),
@@ -523,22 +515,22 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
         }
     }
 
-    actual fun hostSendAudio(samples: ByteArray) {
+    actual override fun hostSendAudio(samples: ByteArray) {
         IosFfiInterop.runBool("hostSendAudio") { errorPtr ->
             bridge.hostSendAudioWithSamples(samples.toNSData(), errorPtr)
         }
     }
 
-    actual fun serializeCapabilities(capability: Capability, hostAddress: String?, certPath: String?): String =
+    actual override fun serializeCapabilities(capability: Capability, hostAddress: String?, certPath: String?): String =
         serializer.capabilities(capability, hostAddress, certPath)
 
-    actual fun serializeInput(event: InputEvent): String = serializer.input(event)
+    actual override fun serializeInput(event: InputEvent): String = serializer.input(event)
 
-    actual fun certFingerprint(certPath: String): String = IosFfiInterop.runResult("certFingerprint") { errorPtr ->
+    actual override fun certFingerprint(certPath: String): String = IosFfiInterop.runResult("certFingerprint") { errorPtr ->
         bridge.certFingerprintFromPath(certPath, errorPtr)
     }
 
-    actual fun webrtcConnect(signalingUrl: String, sessionId: String, sessionToken: String?, certPath: String, stunUrl: String?) {
+    actual override fun webrtcConnect(signalingUrl: String, sessionId: String, sessionToken: String?, certPath: String, stunUrl: String?) {
         IosFfiInterop.runBool("webrtcConnect") { errorPtr ->
             bridge.webrtcConnectViewerWithSignalingUrl(
                 signalingUrl,
@@ -551,7 +543,7 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
         }
     }
 
-    actual fun webrtcConnectHost(signalingUrl: String, sessionId: String, sessionToken: String?, stunUrl: String?) {
+    actual override fun webrtcConnectHost(signalingUrl: String, sessionId: String, sessionToken: String?, stunUrl: String?) {
         IosFfiInterop.runBool("webrtcConnectHost") { errorPtr ->
             bridge.webrtcConnectHostWithSignalingUrl(
                 signalingUrl,
@@ -563,21 +555,21 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
         }
     }
 
-    actual fun webrtcDisconnect() {
+    actual override fun webrtcDisconnect() {
         IosFfiInterop.runBool("webrtcDisconnect") { errorPtr ->
             bridge.webrtcDisconnectViewerAndReturnError(errorPtr)
         }
     }
 
-    actual fun webrtcIsConnected(): Boolean = bridge.webrtcIsConnected()
+    actual override fun webrtcIsConnected(): Boolean = bridge.webrtcIsConnected()
 
-    actual fun webrtcSendInput(serialized: String) {
+    actual override fun webrtcSendInput(serialized: String) {
         IosFfiInterop.runBool("webrtcSendInput") { errorPtr ->
             bridge.webrtcSendInputWithSerialized(serialized, errorPtr)
         }
     }
 
-    actual fun startWebrtcFramePump(frameCallback: (RustVideoFrame) -> Unit, metricsCallback: (RustStreamMetrics) -> Unit) {
+    actual override fun startWebrtcFramePump(frameCallback: (RustVideoFrame) -> Unit, metricsCallback: (RustStreamMetrics) -> Unit) {
         val nativeGeneration = bridge.nativeGeneration().toLong()
         IosFfiInterop.runBool("startWebrtcFramePump") { errorPtr ->
             bridge.startWebrtcFramePumpWithFrameDelegate(
@@ -622,7 +614,7 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
 
     private val webrtcFrameStaging = ReusableFrameStaging()
 
-    actual fun startWebrtcControlPump(
+    actual override fun startWebrtcControlPump(
         clipboardTextCallback: (String) -> Unit,
         clipboardImageCallback: (String, ByteArray) -> Unit,
         fileProgressCallback: (List<FileTransferProgress>) -> Unit,
@@ -746,7 +738,7 @@ private class ReusableFrameStaging {
         if (length == 0) return ByteArray(0)
         val slot = next
         next = next xor 1
-        val buffer = buffers[slot]?.takeIf { it.size >= length } ?: ByteArray(length).also { buffers[slot] = it }
+        val buffer = buffers[slot]?.takeIf { it.size == length } ?: ByteArray(length).also { buffers[slot] = it }
         buffer.usePinned { pinned ->
             memcpy(pinned.addressOf(0), source.bytes, length.toULong())
         }

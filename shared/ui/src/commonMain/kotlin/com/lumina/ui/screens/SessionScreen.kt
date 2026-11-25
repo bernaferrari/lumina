@@ -44,7 +44,6 @@ import com.lumina.domain.security.allowsInput
 import com.lumina.engine.sunshine.SunshineStreamState
 import com.lumina.ui.components.HotCornerOverlay
 import com.lumina.ui.components.LuminaAmbientBackground
-import com.lumina.ui.components.WhiteboardOverlay
 import com.lumina.ui.components.session.NativeDeckVideo
 import com.lumina.ui.components.session.SessionBottomBar
 import com.lumina.ui.components.session.SessionConnectionPresentation
@@ -151,7 +150,9 @@ fun SessionScreen(
         remember(connection, performance, video, sunshineState) {
             sessionDiagnosticReportFor(connection, performance, video, sunshineState)
         }
-    } else null
+    } else {
+        null
+    }
     val diagnosticRetry: () -> Unit = {
         when {
             video.sunshineErrorMessage != null && video.sunshineIdentityAvailable -> {
@@ -175,8 +176,11 @@ fun SessionScreen(
         onForeground = { appForeground = true },
     )
     LaunchedEffect(privacyLocked, appForeground) {
-        if (privacyLocked || !appForeground) viewModel.onSessionBackground()
-        else viewModel.onSessionForeground()
+        if (privacyLocked || !appForeground) {
+            viewModel.onSessionBackground()
+        } else {
+            viewModel.onSessionForeground()
+        }
     }
     TrackInteractionSurface(
         surface = "screen.session",
@@ -264,11 +268,13 @@ fun SessionScreen(
             paths.forEach { path -> viewModel.uploadToolbarFile(owner, path) }
         }
 
-    if (!privacyLocked) SessionSheets(
-        viewModel = viewModel,
-        pickFileForFinder = pickFileForFinder,
-        chooseFolderForFinder = chooseFolderForFinder,
-    )
+    if (!privacyLocked) {
+        SessionSheets(
+            viewModel = viewModel,
+            pickFileForFinder = pickFileForFinder,
+            chooseFolderForFinder = chooseFolderForFinder,
+        )
+    }
 
     LaunchedEffect(hostId) {
         val updateLease = com.lumina.ui.platform.acquireUpdateSession()
@@ -676,12 +682,6 @@ fun SessionScreen(
                                 },
                             )
                         }
-
-                        WhiteboardOverlay(
-                            active = input.annotationMode,
-                            onSendPaths = { json -> viewModel.sendWhiteboard(json) },
-                            modifier = if (sharedDeck) Modifier.fillMaxSize() else desktopViewport,
-                        )
 
                         if (!sharedDeck) {
                             SessionTopOverlay(

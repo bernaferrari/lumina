@@ -27,8 +27,7 @@ actual object PlatformRust {
         IosPlatformRustBridge.vncConnectConfig(options)
     }
 
-    internal actual fun openVncSession(options: VncConnectOptions): OwnedVncSession =
-        IosPlatformRustBridge.openVncSession(options)
+    internal actual fun openVncSession(options: VncConnectOptions): OwnedVncSession = IosPlatformRustBridge.openVncSession(options)
 
     actual fun vncSessionToken(): ULong = IosPlatformRustBridge.vncSessionToken()
 
@@ -98,8 +97,7 @@ actual object PlatformRust {
 
     actual fun vncSshExec(command: String): RustSshExecResult = IosPlatformRustBridge.vncSshExec(command)
 
-    actual suspend fun rdpConnectConfig(options: RdpConnectOptions): ULong =
-        IosPlatformRustBridge.rdpConnectConfig(options)
+    actual suspend fun rdpConnectConfig(options: RdpConnectOptions): ULong = IosPlatformRustBridge.rdpConnectConfig(options)
 
     actual fun rdpSessionToken(): ULong = IosPlatformRustBridge.rdpSessionToken()
 
@@ -182,7 +180,9 @@ actual object PlatformRust {
 
     actual fun rdpSftpListOwned(generation: ULong, path: String): RustSftpListing = IosPlatformRustBridge.rdpSftpListOwned(generation, path)
 
-    actual fun rdpSftpDownloadOwned(generation: ULong, remotePath: String, localPath: String): Long = IosPlatformRustBridge.rdpSftpDownloadOwned(generation, remotePath, localPath)
+    actual fun rdpSftpDownloadOwned(generation: ULong, remotePath: String, localPath: String): Long =
+        IosPlatformRustBridge.rdpSftpDownloadOwned(generation, remotePath, localPath)
 
-    actual fun rdpSftpUploadOwned(generation: ULong, localPath: String, remotePath: String): Long = IosPlatformRustBridge.rdpSftpUploadOwned(generation, localPath, remotePath)
+    actual fun rdpSftpUploadOwned(generation: ULong, localPath: String, remotePath: String): Long =
+        IosPlatformRustBridge.rdpSftpUploadOwned(generation, localPath, remotePath)
 }

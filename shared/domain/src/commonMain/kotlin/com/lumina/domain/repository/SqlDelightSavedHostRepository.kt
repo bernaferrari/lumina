@@ -2,7 +2,9 @@ package com.lumina.domain.repository
 
 import app.cash.sqldelight.coroutines.asFlow
 import app.cash.sqldelight.coroutines.mapToList
+import com.lumina.domain.coroutines.suspendRunCatching
 import com.lumina.domain.db.LuminaDatabase
+import com.lumina.domain.logging.LuminaLog
 import com.lumina.domain.model.Platform
 import com.lumina.domain.model.SavedHost
 import com.lumina.domain.platform.luminaDbDispatcher
@@ -18,13 +20,13 @@ class SqlDelightSavedHostRepository(private val database: LuminaDatabase) : Save
         .selectAllSavedHosts()
         .asFlow()
         .mapToList(luminaDbDispatcher)
-        .map { rows -> rows.mapNotNull { row -> runCatching { rowToSavedHost(row) }.getOrNull() } }
+        .map { rows -> rows.mapNotNull { row -> suspendRunCatching { rowToSavedHost(row) }.getOrNull() } }
 
     override suspend fun getAll(): List<SavedHost> = withContext(luminaDbDispatcher) {
         database.savedHostsQueries
             .selectAllSavedHosts()
             .executeAsList()
-            .mapNotNull { runCatching { rowToSavedHost(it) }.getOrNull() }
+            .mapNotNull { suspendRunCatching { rowToSavedHost(it) }.getOrNull() }
     }
 
     override suspend fun getById(id: String): SavedHost? = withContext(luminaDbDispatcher) {
@@ -72,9 +74,9 @@ class SqlDelightSavedHostRepository(private val database: LuminaDatabase) : Save
     private fun rowToSavedHost(row: com.lumina.domain.db.Saved_host): SavedHost {
         val platform =
             runCatching { Platform.valueOf(row.platform) }.getOrElse {
-                println(
-                    "WARN [SqlDelightSavedHostRepository] Unknown platform '${row.platform}' for " +
-                        "saved host '${row.id}'; defaulting to WEB.",
+                LuminaLog.warn(
+                    "SqlDelightSavedHostRepository",
+                    "Unknown platform '${row.platform}' for saved host '${row.id}'; defaulting to WEB.",
                 )
                 Platform.WEB
             }

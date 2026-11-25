@@ -90,4 +90,7 @@
     <string name="pio_confirm_identity_to_open_lumina">[Çöñƒîŕɱ ýöûŕ îđéñţîţý ţö öþéñ Ļûɱîñå öñé ţŵö ţĥŕéé]</string>
     <string name="pio_use_pin">[Ûšé ÞÎÑ öñé]</string>
     <string name="pio_scanner_not_ready">[Ţĥé šçåññéŕ îšñ’ţ ŕéåđý ýéţ. Þöîñţ ýöûŕ çåɱéŕå åþþ åţ ţĥé çöđé, öŕ ţŕý åĝåîñ îñ å ɱöɱéñţ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ]</string>
+    <string name="pio_camera_unavailable">[Ñö çåɱéŕå îš åṽåîļåƀļé. Ĝö ƀåçķ ţö éñţéŕ ţĥé îñṽîţåţîöñ. öñé ţŵö ţĥŕéé ƒöûŕ]</string>
+    <string name="pio_camera_access_denied">[Ļûɱîñå đöéšñ’ţ ĥåṽé çåɱéŕå åççéšš. Åļļöŵ îţ îñ Šéţţîñĝš, öŕ ĝö ƀåçķ ţö éñţéŕ ţĥé îñṽîţåţîöñ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé šîẋ šéṽéñ]</string>
+    <string name="pio_camera_start_failed">[Ţĥé çåɱéŕå çöûļđñ’ţ šţåŕţ. Ţŕý åĝåîñ, öŕ ĝö ƀåçķ ţö éñţéŕ ţĥé îñṽîţåţîöñ. öñé ţŵö ţĥŕéé ƒöûŕ ƒîṽé]</string>
 </resources>

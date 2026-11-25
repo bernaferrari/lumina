@@ -1,5 +1,12 @@
-/** Received clipboard is kept in memory for an explicit, permission-bearing copy. */
+/**
+ * Received clipboard is kept in memory for an explicit, permission-bearing copy.
+ * @param {{
+ *   write: (content: { text?: string, image_b64?: string, mime_type?: string }) => Promise<void>,
+ *   changed: (content: { text?: string, image_b64?: string, mime_type?: string } | null, message: string) => void,
+ * }} deps
+ */
 export function createRemoteClipboard({ write, changed }) {
+  /** @type {{ text?: string, image_b64?: string, mime_type?: string } | null} */
   let content = null;
   let revision = 0;
   async function copy() {
@@ -15,6 +22,7 @@ export function createRemoteClipboard({ write, changed }) {
     }
   }
   return {
+    /** @param {{ text?: string, image_b64?: string, mime_type?: string }} value */
     receive(value) {
       revision += 1;
       content = value;

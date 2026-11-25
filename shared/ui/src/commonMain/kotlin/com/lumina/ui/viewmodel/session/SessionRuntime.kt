@@ -1,5 +1,6 @@
 package com.lumina.ui.viewmodel.session
 
+import com.lumina.domain.coroutines.suspendRunCatching
 import com.lumina.domain.model.ConnectionProfile
 import com.lumina.engine.protocol.ProtocolEngine
 import com.lumina.ui.viewmodel.SessionSideEffect
@@ -13,7 +14,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import org.orbitmvi.orbit.OrbitContainerHost
 import org.orbitmvi.orbit.syntax.Syntax
-import kotlin.concurrent.Volatile
 
 /** The session's single Orbit host: every collaborator reduces its slice through it. */
 internal typealias SessionHost = OrbitContainerHost<SessionUiState, SessionUiState, SessionSideEffect>
@@ -65,8 +65,11 @@ internal class SessionRuntime(parentScope: CoroutineScope, private val sessionRe
         get() = lifecycle.value.foreground == null
         set(backgrounded) {
             lifecycle.update { current ->
-                if (current.closed) current
-                else current.copy(foreground = if (backgrounded) null else current.foreground ?: Any())
+                if (current.closed) {
+                    current
+                } else {
+                    current.copy(foreground = if (backgrounded) null else current.foreground ?: Any())
+                }
             }
         }
 
@@ -106,8 +109,8 @@ internal class SessionRuntime(parentScope: CoroutineScope, private val sessionRe
             if (lifecycle.compareAndSet(current, next)) break
         }
         teardownScope.launch {
-            if (stopAudio) runCatching { lease.engine.stopAudio() }
-            runCatching { disposeProtocolEngine(lease.engine) }
+            if (stopAudio) suspendRunCatching { lease.engine.stopAudio() }
+            suspendRunCatching { disposeProtocolEngine(lease.engine) }
         }.invokeOnCompletion {
             lifecycle.update { it.copy(retiring = it.retiring - retirement) }
             retirement.done.complete(Unit)

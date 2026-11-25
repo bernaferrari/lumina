@@ -1,9 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import vm from "node:vm";
-import { acknowledgeVideoSession, acceptedVideoSession, DEFAULT_VIDEO_PROFILE, incompatibleVideoCodec } from "../src/session-intent.js";
+import { acknowledgeVideoSession, acceptedVideoSession, DEFAULT_VIDEO_PROFILE } from "../src/session-intent.js";
 import { StreamDecoder } from "../src/decoder.js";
+import { createViewerSession } from "../src/viewer-session.js";
 
 function browserWithAllDecoders(t) {
   const previous = globalThis.VideoDecoder;
@@ -42,18 +41,34 @@ test("a fixed native host codec outside the viewer offer fails before media read
 });
 
 test("gateway codec mismatch closes the session before enabling controls", () => {
-  const source = fs.readFileSync(new URL("../src/app.js", import.meta.url), "utf8");
-  const first = source.indexOf("function handleJsonMessage(");
-  const next = source.indexOf("\nasync function prepareE2ee(", first + 1);
   let closed = false;
   let status;
   const state = { connected: false };
-  const handle = vm.runInNewContext(`(${source.slice(first, next).trim()})`, {
-    state, incompatibleVideoCodec,
-    disconnect: () => { closed = true; },
-    setStatus: (text, tone) => { status = { text, tone }; },
+  const session = createViewerSession({
+    els: {},
+    state,
+    sessionUi: { collabCursors: new Map() },
+    view: {
+      setStatus: (text, tone) => { status = { text, tone }; },
+      showSession: (visible) => { if (!visible) closed = true; },
+      showOverlay() {},
+      setPathChip() {},
+    },
+    stream: { dispose() {} },
+    decoder: { close() {}, setCodec() {} },
+    latestVideoSlot: { clear() {} },
+    remoteAudio: { stop() {} },
+    remoteClipboard: { clear() {} },
+    sessionAudio: { resetAudioState() {}, enableAudioSupport() {} },
+    sessionCollab: { collabEnabled: false, renderCollabCursors() {} },
+    sessionFiles: { clearFileTransfers() {} },
+    sessionDisplays: { resetDisplays() {} },
+    sendControlFrame() {},
+    relayTotpPrompt: { cancel() {} },
+    health: { start() {}, stop() {}, updateMetrics() {} },
+    getInput: () => ({ releaseHeldInput() {}, resetTrackpadPosition() {} }),
   });
-  handle({ type: "connected", video_codec: "AV1" }, () => true, ["VP8"]);
+  session.handleJsonMessage({ type: "connected", video_codec: "AV1" }, () => true, ["VP8"]);
   assert.equal(closed, true);
   assert.equal(state.connected, false);
   assert.equal(status.tone, "error");

@@ -1,18 +1,27 @@
 export class StreamCanvas {
+  /**
+   * @param {HTMLCanvasElement} canvas
+   * @param {{ smoothScaling?: boolean }} [opts]
+   */
   constructor(canvas, { smoothScaling = true } = {}) {
+    /** @type {HTMLCanvasElement & { requestVideoFrameCallback?: (cb: () => void) => number, cancelVideoFrameCallback?: (id: number) => void }} */
     this.canvas = canvas;
-    this.ctx = canvas.getContext("2d", { alpha: false, desynchronized: true });
+    this.ctx = /** @type {CanvasRenderingContext2D} */ (canvas.getContext("2d", { alpha: false, desynchronized: true }));
     this.smoothScaling = smoothScaling;
     this.frameWidth = 0;
     this.frameHeight = 0;
+    /** @type {VideoFrame | null} */
     this.bitmap = null;
+    /** @type {VideoFrame | null} */
     this.pendingFrame = null;
     this.rafId = 0;
     this.zoom = 1;
     this.panX = 0;
     this.panY = 0;
     this.framesPresented = 0;
+    /** @type {number | null} */
     this.presentedFrameUs = null;
+    /** @type {DOMRect | null} */
     this.viewport = null;
     if (typeof ResizeObserver === "function") {
       this.resizeObserver = new ResizeObserver(() => this.resizeToDisplay());
@@ -20,6 +29,7 @@ export class StreamCanvas {
     }
   }
 
+  /** @param {boolean} enabled */
   setSmoothScaling(enabled) {
     this.smoothScaling = enabled;
     this.redraw();
@@ -39,6 +49,7 @@ export class StreamCanvas {
     }
   }
 
+  /** @param {VideoFrame} videoFrame */
   present(videoFrame) {
     if (this.pendingFrame && this.pendingFrame !== videoFrame) {
       this.pendingFrame.close?.();
@@ -46,7 +57,7 @@ export class StreamCanvas {
     this.pendingFrame = videoFrame;
     if (this.rafId) return;
 
-    if ("requestVideoFrameCallback" in this.canvas) {
+    if (typeof this.canvas.requestVideoFrameCallback === "function") {
       this.rafId = this.canvas.requestVideoFrameCallback(() => {
         this.rafId = 0;
         this.drawPendingFrame();
@@ -123,6 +134,13 @@ export class StreamCanvas {
     this.redraw();
   }
 
+  /**
+   * @param {number} clientX
+   * @param {number} clientY
+   * @param {number} factor
+   * @param {number} [dx]
+   * @param {number} [dy]
+   */
   zoomAt(clientX, clientY, factor, dx = 0, dy = 0) {
     if (!Number.isFinite(factor) || factor <= 0) return;
     const rect = this.canvas.getBoundingClientRect();
@@ -137,6 +155,11 @@ export class StreamCanvas {
     this.redraw();
   }
 
+  /**
+   * @param {number} width
+   * @param {number} height
+   * @param {DOMRect} [rect]
+   */
   layout(width, height, rect = this.canvas.getBoundingClientRect()) {
     const scale = Math.min(rect.width / this.frameWidth, rect.height / this.frameHeight) * this.zoom;
     const drawW = this.frameWidth * scale, drawH = this.frameHeight * scale;
@@ -173,6 +196,10 @@ export class StreamCanvas {
     return true;
   }
 
+  /**
+   * @param {number} clientX
+   * @param {number} clientY
+   */
   mapEvent(clientX, clientY) {
     const normalized = this.mapEventNormalized(clientX, clientY);
     if (!normalized) return null;
@@ -182,6 +209,10 @@ export class StreamCanvas {
     };
   }
 
+  /**
+   * @param {number} clientX
+   * @param {number} clientY
+   */
   mapEventNormalized(clientX, clientY) {
     if (!this.frameWidth || !this.frameHeight) return null;
     const rect = this.canvas.getBoundingClientRect();

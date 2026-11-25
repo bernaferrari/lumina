@@ -115,19 +115,18 @@ actual object PlatformRust {
 
     actual fun vncSshExec(command: String): RustSshExecResult = UniffiBridgeCore.vncSshExec(command)
 
-    actual suspend fun rdpConnectConfig(options: RdpConnectOptions): ULong =
-        UniffiBridgeCore.rdpConnectConfig(
-            uniffi.lumina_ffi.LuminaRdpConnectConfig(
-                host = options.host,
-                port = options.port.toUShort(),
-                username = options.username,
-                password = options.password,
-                domain = options.domain,
-                width = options.width.toUShort(),
-                height = options.height.toUShort(),
-                pinnedFingerprint = options.pinnedFingerprint,
-            ),
-        )
+    actual suspend fun rdpConnectConfig(options: RdpConnectOptions): ULong = UniffiBridgeCore.rdpConnectConfig(
+        uniffi.lumina_ffi.LuminaRdpConnectConfig(
+            host = options.host,
+            port = options.port.toUShort(),
+            username = options.username,
+            password = options.password,
+            domain = options.domain,
+            width = options.width.toUShort(),
+            height = options.height.toUShort(),
+            pinnedFingerprint = options.pinnedFingerprint,
+        ),
+    )
 
     actual fun rdpSessionToken(): ULong = UniffiBridgeCore.rdpSessionToken()
 
@@ -209,7 +208,9 @@ actual object PlatformRust {
 
     actual fun rdpSftpListOwned(generation: ULong, path: String): RustSftpListing = UniffiBridgeCore.rdpSftpListOwned(generation, path)
 
-    actual fun rdpSftpDownloadOwned(generation: ULong, remotePath: String, localPath: String): Long = UniffiBridgeCore.rdpSftpDownloadOwned(generation, remotePath, localPath)
+    actual fun rdpSftpDownloadOwned(generation: ULong, remotePath: String, localPath: String): Long =
+        UniffiBridgeCore.rdpSftpDownloadOwned(generation, remotePath, localPath)
 
-    actual fun rdpSftpUploadOwned(generation: ULong, localPath: String, remotePath: String): Long = UniffiBridgeCore.rdpSftpUploadOwned(generation, localPath, remotePath)
+    actual fun rdpSftpUploadOwned(generation: ULong, localPath: String, remotePath: String): Long =
+        UniffiBridgeCore.rdpSftpUploadOwned(generation, localPath, remotePath)
 }
