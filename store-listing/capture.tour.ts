@@ -16,6 +16,7 @@
 // the end; --light-theme "Flexoki Light" is the Omarchy theme for the two "wears your theme" shots ("" skips them; the
 // original theme always comes back); --keep-desktop leaves the fictional desktop open. Dismiss the computer's desktop
 // notifications before capturing, and look at every image for personal data before keeping it.
+import type {Tour, TourDevice} from 'screenshot-studio';
 import {spawnSync} from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -24,13 +25,13 @@ import {fileURLToPath} from 'node:url';
 const listing = path.dirname(fileURLToPath(import.meta.url));
 const app = 'com.lumina.app.storecapture';
 
-const options = d => {
-  const {host, address, lightTheme = 'Flexoki Light', fresh = false, forget = false, keepDesktop = false} = d.options;
+const options = (d: TourDevice) => {
+  const {host, address, lightTheme = 'Flexoki Light', fresh = false, forget = false, keepDesktop = false} = d.options as {host?: string; address?: string; lightTheme?: string; fresh?: boolean; forget?: boolean; keepDesktop?: boolean};
   if (!host || !address) throw new Error('Lumina captures need the computer: --host user@omarchy.example --address 100.64.0.7:4435 (or LUMINA_HOST and LUMINA_ADDRESS with recapture)');
   return {host, address, lightTheme, fresh, forget, keepDesktop};
 };
-const quote = text => `'${String(text).replace(/'/g, `'\\''`)}'`;
-function ssh(d, command) {
+const quote = (text: unknown) => `'${String(text).replace(/'/g, `'\\''`)}'`;
+function ssh(d: TourDevice, command: string) {
   const run = spawnSync('ssh', ['-o', 'BatchMode=yes', options(d).host, command], {encoding: 'utf8', timeout: 120_000});
   if (run.status !== 0) throw new Error(`ssh failed: ${(run.stderr || '').trim()}`);
   return run.stdout;
@@ -38,16 +39,16 @@ function ssh(d, command) {
 
 // The app shows the computer's live picture, so screens never fully settle: each action waits its few seconds, and the
 // slower steps (pairing, opening a window on the computer) give the picture time to arrive.
-const capture = (d, name) => d.shot(name, {settle: 2000});
+const capture = (d: TourDevice, name: string) => d.shot(name, {settle: 2000});
 
 /** Remove every pairing this emulator made on the computer (they carry the emulator's model name). */
-function forgetPairings(d) {
+function forgetPairings(d: TourDevice) {
   const model = d.shell('getprop', 'ro.product.model').trim();
   for (const [, name, id] of ssh(d, 'lumina-host-agent share devices').matchAll(/^(.+?)\s+\(.*\)\n\s+id: (\S+)/gm))
     if (name.trim() === model) ssh(d, `lumina-host-agent share forget ${quote(id)}`);
 }
 
-async function launch(d) {
+async function launch(d: TourDevice) {
   const seeded = d.appFiles().includes('storecapture-seeded');
   await d.launch();
   if (!seeded) {
@@ -59,7 +60,7 @@ async function launch(d) {
 }
 
 /** Pair with the real computer once; the pairing survives app restarts. */
-async function pair(d) {
+async function pair(d: TourDevice) {
   if (await d.isVisible('Omarchy')) return;
   const link = ssh(d, `lumina-host-agent share pair --plain --address ${quote(options(d).address)}`).trim();
   if (!link.startsWith('lumina://')) throw new Error('The host did not return a pairing link');
@@ -70,7 +71,7 @@ async function pair(d) {
   await d.launch();
 }
 
-async function connect(d) {
+async function connect(d: TourDevice) {
   await d.tap('Omarchy', {wait: 2000});
   for (let i = 0; i < 4; i++) {
     await d.waitFor('Remote desktop video|Reconnect', {timeout: 60_000});
@@ -81,27 +82,27 @@ async function connect(d) {
   throw new Error('No picture from the computer');
 }
 
-async function disconnect(d) {
+async function disconnect(d: TourDevice) {
   if (await d.isVisible('More')) { await d.tap('More'); await d.tap('Disconnect'); }
 }
 
 /** Switch the computer's workspace from the app (the phone's header tile opens a picker). */
-async function workspace(d, n) {
+async function workspace(d: TourDevice, n: number) {
   if (await d.isVisible(`Workspace ${n}`)) return d.tap(`Workspace ${n}`);
   await d.tap('.*, open windows');
   await d.tap(`Workspace ${n},.*`);
   await closeWindows(d);
 }
 
-async function closeWindows(d) { if (await d.isVisible('Close windows')) await d.tap('Close windows'); }
+async function closeWindows(d: TourDevice) { if (await d.isVisible('Close windows')) await d.tap('Close windows'); }
 
-async function luminaKeyboard(d) {
+async function luminaKeyboard(d: TourDevice) {
   await d.tap('Keyboard');
   if (await d.isVisible('Use Lumina’s keyboard')) await d.tap('Use Lumina’s keyboard');
 }
-const hideKeyboard = d => d.tap('Hide keyboard|Close keyboard');
+const hideKeyboard = (d: TourDevice) => d.tap('Hide keyboard|Close keyboard');
 
-async function phoneScenes(d) {
+async function phoneScenes(d: TourDevice) {
   await d.tap('.*, open windows');
   await d.tap('Open forecast.py — trailhead.*', {wait: 2000});
   await capture(d, '02-session');
@@ -122,7 +123,7 @@ async function phoneScenes(d) {
   await hideKeyboard(d);
 }
 
-async function tabletScenes(d) {
+async function tabletScenes(d: TourDevice) {
   await workspace(d, 2);
   if (d.profile === 'tablet10') {
     // The window list pinned beside the whole desktop.
@@ -143,7 +144,7 @@ async function tabletScenes(d) {
 }
 
 /** The same session after the computer switches to a light Omarchy theme: Lumina follows it. */
-async function lightScenes(d) {
+async function lightScenes(d: TourDevice) {
   const {lightTheme} = options(d);
   if (!lightTheme || d.profile === 'tablet7') return;
   ssh(d, `~/lumina-shots/theme.sh set ${quote(lightTheme)}`);
@@ -168,14 +169,13 @@ async function lightScenes(d) {
 }
 
 /** The Add computer sheet for a fictional computer (no host involved), with its identity shown. */
-async function showFictionalPairing(d) {
+async function showFictionalPairing(d: TourDevice) {
   const fingerprint = 'q3pV0Wm8cXr2T6yLhN4aBdE7fGs9JkZ1uIoP5vR3wYk';
   const link = `lumina://pair?n=Studio%20Desk&a=192.168.1.40:4435&f=${fingerprint}&c=capture-studio-desk&d=pixel-studio&p=view,input,clipboard`;
   d.shell(`am start -a android.intent.action.VIEW -d '${link}' ${app}`);
   await d.tap('Verify computer identity');
 }
 
-/** @type {import('screenshot-studio').Tour} */
 export default {
   app,
   activity: 'com.lumina.android.MainActivity',
@@ -221,4 +221,4 @@ export default {
     if (!keepDesktop) ssh(d, '~/lumina-shots/cleanup.sh');
     if (forget) forgetPairings(d);
   },
-};
+} satisfies Tour;

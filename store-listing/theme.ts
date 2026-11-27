@@ -1,9 +1,13 @@
 // Lumina: the strip is one Hyprland desktop. A Waybar spans every card (workspace numbers on the
 // left, this card's lit; the clock in the middle), over a Tokyo Night wallpaper glow laid out in
 // panorama coordinates so cards join exactly in the store carousel.
-import {panoramaGradient, panoramaLights} from './studio/shapes.js';
+import type {Theme, ThemeContext} from 'screenshot-studio';
 
-function art(ctx) {
+/** What a card can set in gallery.json: the command its prompt line shows, and whether a README image keeps the Waybar. */
+type Fields = {prompt?: string; strip?: boolean};
+import {panoramaGradient, panoramaLights} from 'screenshot-studio/shapes';
+
+function art(ctx: ThemeContext<Fields>) {
   const {W, H, slides, index, kind} = ctx;
   const landscape = W > H;
   let defs = panoramaGradient(ctx, 'field', ['#13141c', '#191a26', '#14151d', '#1b1c2a', '#15161e', '#1a1b27']);
@@ -60,6 +64,6 @@ export default {
 
   /** The focused window's border grows with the frame. */
   layout({main}) {
-    for (const node of main.querySelectorAll('.device:not(.device-frame-none)')) node.style.setProperty('--ring', `${Math.max(4, Math.round(node.clientWidth * .0065))}px`);
+    for (const node of main.querySelectorAll<HTMLElement>('.device:not(.device-frame-none)')) node.style.setProperty('--ring', `${Math.max(4, Math.round(node.clientWidth * .0065))}px`);
   },
-};
+} satisfies Theme<Fields>;

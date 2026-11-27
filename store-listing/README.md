@@ -6,9 +6,9 @@ Built with [Screenshot Studio](https://github.com/bernaferrari/screenshot-studio
 | --- | --- |
 | Cards, order, captures | `gallery.json` |
 | Words per language | `<locale>/copy.json`, `<locale>/listing.json` |
-| Look | `theme.css`, `theme.js` |
+| Look | `theme.css`, `theme.ts` |
 | Canvas and capture sizes | `profiles.json` |
-| Scene tour and host desktop | `capture.tour.mjs`, `host/` (build and runs: `studio.json` → `capture`) |
+| Scene tour and host desktop | `capture.tour.ts`, `host/` (build and runs: `studio.json` → `capture`) |
 
 ```sh
 LUMINA_HOST=user@omarchy LUMINA_ADDRESS=100.64.0.7:4435 npx screenshot-studio recapture   # build, capture, export

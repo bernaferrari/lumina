@@ -1,0 +1,647 @@
+{
+  "ok": true,
+  "cards": [
+    {
+      "locale": "en-US",
+      "kind": "phone",
+      "index": 0,
+      "feature": "hero",
+      "file": "en-US/phone/phone-01-session.jpg",
+      "width": 1080,
+      "height": 1920,
+      "bytes": 243712,
+      "notes": [],
+      "layout": {
+        "width": 1080,
+        "height": 1920,
+        "devices": [
+          {
+            "raw": "phone/06-keyboard.png",
+            "left": 126,
+            "top": 592,
+            "width": 828,
+            "height": 1747
+          }
+        ],
+        "header": {
+          "left": 86,
+          "top": 112,
+          "width": 908,
+          "height": 430
+        },
+        "callouts": []
+      }
+    },
+    {
+      "locale": "en-US",
+      "kind": "phone",
+      "index": 1,
+      "feature": "windows",
+      "file": "en-US/phone/phone-02-windows.jpg",
+      "width": 1080,
+      "height": 1920,
+      "bytes": 194829,
+      "notes": [],
+      "layout": {
+        "width": 1080,
+        "height": 1920,
+        "devices": [
+          {
+            "raw": "phone/03-windows.png",
+            "left": 126,
+            "top": -560,
+            "width": 828,
+            "height": 1747
+          }
+        ],
+        "header": {
+          "left": 86,
+          "top": 1394,
+          "width": 908,
+          "height": 430
+        },
+        "callouts": []
+      }
+    },
+    {
+      "locale": "en-US",
+      "kind": "phone",
+      "index": 2,
+      "feature": "hyprland",
+      "file": "en-US/phone/phone-03-hyprland.jpg",
+      "width": 1080,
+      "height": 1920,
+      "bytes": 241488,
+      "notes": [],
+      "layout": {
+        "width": 1080,
+        "height": 1920,
+        "devices": [
+          {
+            "raw": "phone/07-editor-keyboard.png",
+            "left": 126,
+            "top": 592,
+            "width": 828,
+            "height": 1747
+          }
+        ],
+        "header": {
+          "left": 86,
+          "top": 112,
+          "width": 908,
+          "height": 430
+        },
+        "callouts": []
+      }
+    },
+    {
+      "locale": "en-US",
+      "kind": "phone",
+      "index": 3,
+      "feature": "menu",
+      "file": "en-US/phone/phone-04-menu.jpg",
+      "width": 1080,
+      "height": 1920,
+      "bytes": 165871,
+      "notes": [
+        "copy shrunk to 96%"
+      ],
+      "layout": {
+        "width": 1080,
+        "height": 1920,
+        "devices": [
+          {
+            "raw": "phone/05-menu.png",
+            "left": 126,
+            "top": -560,
+            "width": 828,
+            "height": 1747
+          }
+        ],
+        "header": {
+          "left": 86,
+          "top": 1405,
+          "width": 908,
+          "height": 419
+        },
+        "callouts": []
+      }
+    },
+    {
+      "locale": "en-US",
+      "kind": "phone",
+      "index": 4,
+      "feature": "computers",
+      "file": "en-US/phone/phone-05-computers.jpg",
+      "width": 1080,
+      "height": 1920,
+      "bytes": 178486,
+      "notes": [],
+      "layout": {
+        "width": 1080,
+        "height": 1920,
+        "devices": [
+          {
+            "raw": "phone/01-home.png",
+            "left": 126,
+            "top": 592,
+            "width": 828,
+            "height": 1747
+          }
+        ],
+        "header": {
+          "left": 86,
+          "top": 112,
+          "width": 908,
+          "height": 430
+        },
+        "callouts": []
+      }
+    },
+    {
+      "locale": "en-US",
+      "kind": "phone",
+      "index": 5,
+      "feature": "pair",
+      "file": "en-US/phone/phone-06-pair.jpg",
+      "width": 1080,
+      "height": 1920,
+      "bytes": 194758,
+      "notes": [],
+      "layout": {
+        "width": 1080,
+        "height": 1920,
+        "devices": [
+          {
+            "raw": "phone/08-pair.png",
+            "left": 250,
+            "top": 600,
+            "width": 580,
+            "height": 1224
+          }
+        ],
+        "header": {
+          "left": 86,
+          "top": 112,
+          "width": 908,
+          "height": 430
+        },
+        "callouts": []
+      }
+    },
+    {
+      "locale": "en-US",
+      "kind": "tablet7",
+      "index": 0,
+      "feature": "hero",
+      "file": "en-US/tablet7/tablet7-01-session.jpg",
+      "width": 1200,
+      "height": 1920,
+      "bytes": 248168,
+      "notes": [],
+      "layout": {
+        "width": 1200,
+        "height": 1920,
+        "devices": [
+          {
+            "raw": "tablet7/02-session.png",
+            "left": 150,
+            "top": 640,
+            "width": 900,
+            "height": 1416
+          }
+        ],
+        "header": {
+          "left": 110,
+          "top": 116,
+          "width": 980,
+          "height": 455
+        },
+        "callouts": []
+      }
+    },
+    {
+      "locale": "en-US",
+      "kind": "tablet7",
+      "index": 1,
+      "feature": "hyprland",
+      "file": "en-US/tablet7/tablet7-02-hyprland.jpg",
+      "width": 1200,
+      "height": 1920,
+      "bytes": 242469,
+      "notes": [],
+      "layout": {
+        "width": 1200,
+        "height": 1920,
+        "devices": [
+          {
+            "raw": "tablet7/03-desktop.png",
+            "left": 150,
+            "top": 640,
+            "width": 900,
+            "height": 1416
+          }
+        ],
+        "header": {
+          "left": 110,
+          "top": 116,
+          "width": 980,
+          "height": 455
+        },
+        "callouts": []
+      }
+    },
+    {
+      "locale": "en-US",
+      "kind": "tablet7",
+      "index": 2,
+      "feature": "menu",
+      "file": "en-US/tablet7/tablet7-03-menu.jpg",
+      "width": 1200,
+      "height": 1920,
+      "bytes": 173104,
+      "notes": [
+        "copy shrunk to 96%"
+      ],
+      "layout": {
+        "width": 1200,
+        "height": 1920,
+        "devices": [
+          {
+            "raw": "tablet7/05-menu.png",
+            "left": 150,
+            "top": -500,
+            "width": 900,
+            "height": 1416
+          }
+        ],
+        "header": {
+          "left": 110,
+          "top": 1377,
+          "width": 980,
+          "height": 443
+        },
+        "callouts": []
+      }
+    },
+    {
+      "locale": "en-US",
+      "kind": "tablet7",
+      "index": 3,
+      "feature": "keyboard",
+      "file": "en-US/tablet7/tablet7-04-keyboard.jpg",
+      "width": 1200,
+      "height": 1920,
+      "bytes": 248394,
+      "notes": [],
+      "layout": {
+        "width": 1200,
+        "height": 1920,
+        "devices": [
+          {
+            "raw": "tablet7/06-keyboard.png",
+            "left": 150,
+            "top": 640,
+            "width": 900,
+            "height": 1416
+          }
+        ],
+        "header": {
+          "left": 110,
+          "top": 116,
+          "width": 980,
+          "height": 455
+        },
+        "callouts": []
+      }
+    },
+    {
+      "locale": "en-US",
+      "kind": "tablet7",
+      "index": 4,
+      "feature": "pair",
+      "file": "en-US/tablet7/tablet7-05-pair.jpg",
+      "width": 1200,
+      "height": 1920,
+      "bytes": 192727,
+      "notes": [],
+      "layout": {
+        "width": 1200,
+        "height": 1920,
+        "devices": [
+          {
+            "raw": "tablet7/08-pair.png",
+            "left": 250,
+            "top": 640,
+            "width": 700,
+            "height": 1102
+          }
+        ],
+        "header": {
+          "left": 110,
+          "top": 116,
+          "width": 980,
+          "height": 455
+        },
+        "callouts": []
+      }
+    },
+    {
+      "locale": "en-US",
+      "kind": "tablet10",
+      "index": 0,
+      "feature": "hero",
+      "file": "en-US/tablet10/tablet10-01-session.jpg",
+      "width": 1920,
+      "height": 1200,
+      "bytes": 223577,
+      "notes": [],
+      "layout": {
+        "width": 1920,
+        "height": 1200,
+        "devices": [
+          {
+            "raw": "tablet10/02-session.png",
+            "left": 690,
+            "top": 180,
+            "width": 1170,
+            "height": 746
+          }
+        ],
+        "header": {
+          "left": 72,
+          "top": 150,
+          "width": 560,
+          "height": 940
+        },
+        "callouts": []
+      }
+    },
+    {
+      "locale": "en-US",
+      "kind": "tablet10",
+      "index": 1,
+      "feature": "hyprland",
+      "file": "en-US/tablet10/tablet10-02-hyprland.jpg",
+      "width": 1920,
+      "height": 1200,
+      "bytes": 207130,
+      "notes": [],
+      "layout": {
+        "width": 1920,
+        "height": 1200,
+        "devices": [
+          {
+            "raw": "tablet10/03-desktop.png",
+            "left": 690,
+            "top": 180,
+            "width": 1170,
+            "height": 746
+          }
+        ],
+        "header": {
+          "left": 72,
+          "top": 150,
+          "width": 560,
+          "height": 940
+        },
+        "callouts": []
+      }
+    },
+    {
+      "locale": "en-US",
+      "kind": "tablet10",
+      "index": 2,
+      "feature": "menu",
+      "file": "en-US/tablet10/tablet10-03-menu.jpg",
+      "width": 1920,
+      "height": 1200,
+      "bytes": 190320,
+      "notes": [],
+      "layout": {
+        "width": 1920,
+        "height": 1200,
+        "devices": [
+          {
+            "raw": "tablet10/05-menu.png",
+            "left": 690,
+            "top": 180,
+            "width": 1170,
+            "height": 746
+          }
+        ],
+        "header": {
+          "left": 72,
+          "top": 150,
+          "width": 560,
+          "height": 940
+        },
+        "callouts": []
+      }
+    },
+    {
+      "locale": "en-US",
+      "kind": "tablet10",
+      "index": 3,
+      "feature": "computers",
+      "file": "en-US/tablet10/tablet10-04-computers.jpg",
+      "width": 1920,
+      "height": 1200,
+      "bytes": 178166,
+      "notes": [],
+      "layout": {
+        "width": 1920,
+        "height": 1200,
+        "devices": [
+          {
+            "raw": "tablet10/01-home.png",
+            "left": 690,
+            "top": 180,
+            "width": 1170,
+            "height": 746
+          }
+        ],
+        "header": {
+          "left": 72,
+          "top": 150,
+          "width": 560,
+          "height": 940
+        },
+        "callouts": []
+      }
+    },
+    {
+      "locale": "en-US",
+      "kind": "tablet10",
+      "index": 4,
+      "feature": "pair",
+      "file": "en-US/tablet10/tablet10-05-pair.jpg",
+      "width": 1920,
+      "height": 1200,
+      "bytes": 160879,
+      "notes": [],
+      "layout": {
+        "width": 1920,
+        "height": 1200,
+        "devices": [
+          {
+            "raw": "tablet10/08-pair.png",
+            "left": 690,
+            "top": 110,
+            "width": 900,
+            "height": 574
+          }
+        ],
+        "header": {
+          "left": 72,
+          "top": 150,
+          "width": 560,
+          "height": 940
+        },
+        "callouts": []
+      }
+    },
+    {
+      "locale": "en-US",
+      "kind": "readme",
+      "index": 0,
+      "feature": "readme-identity",
+      "file": "en-US/readme/hero.jpg",
+      "width": 2400,
+      "height": 1260,
+      "bytes": 286471,
+      "notes": [],
+      "layout": {
+        "width": 2400,
+        "height": 1260,
+        "devices": [
+          {
+            "raw": "phone/01-home.png",
+            "role": "left",
+            "left": 330,
+            "top": 440,
+            "width": 520,
+            "height": 1096
+          },
+          {
+            "raw": "phone/06-keyboard.png",
+            "role": "center",
+            "left": 930,
+            "top": 360,
+            "width": 560,
+            "height": 1181
+          },
+          {
+            "raw": "phone/09-themes.png",
+            "role": "right",
+            "left": 1570,
+            "top": 440,
+            "width": 520,
+            "height": 1096
+          }
+        ],
+        "callouts": []
+      }
+    },
+    {
+      "locale": "en-US",
+      "kind": "readme",
+      "index": 1,
+      "feature": "readme-tools",
+      "file": "en-US/readme/tools.jpg",
+      "width": 2400,
+      "height": 1260,
+      "bytes": 257154,
+      "notes": [],
+      "layout": {
+        "width": 2400,
+        "height": 1260,
+        "devices": [
+          {
+            "raw": "phone/08-pair.png",
+            "role": "one",
+            "left": 170,
+            "top": 200,
+            "width": 560,
+            "height": 1181
+          },
+          {
+            "raw": "phone/03-windows.png",
+            "role": "two",
+            "left": 920,
+            "top": 200,
+            "width": 560,
+            "height": 1181
+          },
+          {
+            "raw": "phone/05-menu.png",
+            "role": "three",
+            "left": 1670,
+            "top": 200,
+            "width": 560,
+            "height": 1181
+          }
+        ],
+        "callouts": []
+      }
+    },
+    {
+      "locale": "en-US",
+      "kind": "readme",
+      "index": 2,
+      "feature": "readme-big-screen",
+      "file": "en-US/readme/big-screen.jpg",
+      "width": 2400,
+      "height": 1260,
+      "bytes": 301939,
+      "notes": [
+        "copy shrunk to 98%"
+      ],
+      "layout": {
+        "width": 2400,
+        "height": 1260,
+        "devices": [
+          {
+            "raw": "tablet10/02-session.png",
+            "role": "primary",
+            "left": 900,
+            "top": 190,
+            "width": 1420,
+            "height": 905
+          },
+          {
+            "raw": "phone/06-keyboard.png",
+            "role": "secondary",
+            "left": 820,
+            "top": 560,
+            "width": 380,
+            "height": 798
+          }
+        ],
+        "header": {
+          "left": 90,
+          "top": 438,
+          "width": 719,
+          "height": 384
+        },
+        "callouts": []
+      }
+    }
+  ],
+  "warnings": [],
+  "locales": [
+    {
+      "locale": "en-US",
+      "cards": 19,
+      "untranslated": 0,
+      "borrowedCaptures": 0,
+      "movedCallouts": 0,
+      "fixedCallouts": 0,
+      "shrunk": 3
+    }
+  ],
+  "finishedAt": "2026-11-27T07:54:08.418Z",
+  "options": {
+    "strict": false
+  }
+}
