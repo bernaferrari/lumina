@@ -640,8 +640,12 @@
       "shrunk": 3
     }
   ],
-  "finishedAt": "2026-11-27T07:54:08.418Z",
+  "partial": true,
+  "finishedAt": "2026-11-27T19:20:38.923Z",
   "options": {
+    "locales": [
+      "en-US"
+    ],
     "strict": false
   }
 }

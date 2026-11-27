@@ -46,10 +46,6 @@
     "body": "Ctrl, Alt, Esc and arrows\nare one tap away.",
     "alt": "A web page on the Omarchy desktop with Lumina's compact keyboard panel"
   },
-  "tablet10/keyboard": {
-    "body": "Ctrl, Alt, Esc and arrows\nare one tap away.",
-    "alt": "A web page on the Omarchy desktop with Lumina's compact keyboard panel"
-  },
   "tablet10/computers": {
     "body": "How each one is reached, its security code and when you last connected.",
     "alt": "Home on a tablet: the computer list beside the selected computer's details and recent connections"
