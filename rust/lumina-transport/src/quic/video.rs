@@ -344,7 +344,10 @@ impl VideoStream {
         let result = recv.read_exact(&mut header).await;
         header_span
             .source_pts(if result.is_ok() {
-                u64::from_le_bytes(header[5..13].try_into().unwrap())
+                u64::from_le_bytes([
+                    header[5], header[6], header[7], header[8], header[9], header[10], header[11],
+                    header[12],
+                ])
             } else {
                 0
             })
@@ -356,7 +359,10 @@ impl VideoStream {
                 },
                 [
                     if result.is_ok() {
-                        u64::from_le_bytes(header[5..13].try_into().unwrap())
+                        u64::from_le_bytes([
+                            header[5], header[6], header[7], header[8], header[9], header[10],
+                            header[11], header[12],
+                        ])
                     } else {
                         0
                     },
@@ -366,7 +372,8 @@ impl VideoStream {
                 ],
             );
         result.map_err(|error| LuminaError::Transport(error.to_string()))?;
-        let payload_len = u32::from_le_bytes(header[21..25].try_into().unwrap()) as usize;
+        let payload_len =
+            u32::from_le_bytes([header[21], header[22], header[23], header[24]]) as usize;
         if payload_len > lumina_core::protocol::MAX_VIDEO_PAYLOAD_BYTES {
             return Err(LuminaError::Transport(format!(
                 "video payload exceeds {} byte limit",
@@ -379,7 +386,10 @@ impl VideoStream {
         let body_span = Span::start(
             Stage::VideoBodyRead,
             self.trace_owner,
-            u64::from_le_bytes(header[5..13].try_into().unwrap()),
+            u64::from_le_bytes([
+                header[5], header[6], header[7], header[8], header[9], header[10], header[11],
+                header[12],
+            ]),
         );
         let result = recv.read_exact(&mut frame[25..]).await;
         body_span.finish(
@@ -389,7 +399,10 @@ impl VideoStream {
                 Outcome::Error
             },
             [
-                u64::from_le_bytes(header[5..13].try_into().unwrap()),
+                u64::from_le_bytes([
+                    header[5], header[6], header[7], header[8], header[9], header[10], header[11],
+                    header[12],
+                ]),
                 payload_len as u64,
                 0,
                 0,

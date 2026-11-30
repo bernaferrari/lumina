@@ -93,14 +93,37 @@ pub(crate) struct AudioTiming {
     pub decision: AvSyncDecision,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct MediaAnchor {
+    start_us: u64,
+    latest: u32,
+    ticks: i64,
+}
+
+impl MediaAnchor {
+    fn observe(slot: &mut Option<Self>, raw: u32, now: u64) -> (u64, i64, bool) {
+        let first = slot.is_none();
+        let anchor = slot.get_or_insert(Self {
+            start_us: now,
+            latest: raw,
+            ticks: 0,
+        });
+        let delta = serial_delta_u32(raw, anchor.latest);
+        let ticks = anchor.ticks.saturating_add(i64::from(delta));
+        if delta > 0 {
+            anchor.latest = raw;
+            anchor.ticks = ticks;
+        }
+        (anchor.start_us, ticks, first || delta > 0)
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct SessionMediaClock {
     origin: Instant,
-    frame_period_us: u64,
-    video_anchor: Option<(u32, u64)>,
-    audio_anchor: Option<(u32, u64)>,
-    latest_video_frame: Option<u32>,
-    latest_audio_timestamp: Option<u32>,
+    video_anchor: Option<MediaAnchor>,
+    audio_anchor: Option<MediaAnchor>,
+    fps: u32,
     latest_video_capture_us: Option<i64>,
     latest_audio_capture_us: Option<i64>,
 }
@@ -109,11 +132,9 @@ impl SessionMediaClock {
     pub(crate) fn new(fps: u32) -> Self {
         Self {
             origin: Instant::now(),
-            frame_period_us: 1_000_000 / u64::from(fps.max(1)),
             video_anchor: None,
             audio_anchor: None,
-            latest_video_frame: None,
-            latest_audio_timestamp: None,
+            fps: fps.max(1),
             latest_video_capture_us: None,
             latest_audio_capture_us: None,
         }
@@ -129,24 +150,18 @@ impl SessionMediaClock {
         host_latency_tenths_ms: u16,
         local_timestamp_us: u64,
     ) -> Option<VideoTiming> {
-        let anchor = *self
-            .video_anchor
-            .get_or_insert((frame_index, local_timestamp_us));
-        let frame_delta = i64::from(serial_delta_u32(frame_index, anchor.0));
-        if frame_delta < 0
-            || self
-                .latest_video_frame
-                .is_some_and(|latest| serial_delta_u32(frame_index, latest) <= 0)
-        {
+        let (start_us, ticks, is_new) =
+            MediaAnchor::observe(&mut self.video_anchor, frame_index, local_timestamp_us);
+        if !is_new {
             return None;
         }
-        let frame_timestamp_us = frame_delta.saturating_mul(self.frame_period_us as i64);
+        let frame_timestamp_us =
+            i64::try_from(i128::from(ticks) * 1_000_000 / i128::from(self.fps)).unwrap_or(i64::MAX);
         let host_latency_us = u64::from(host_latency_tenths_ms).saturating_mul(100);
-        let capture_timestamp_us = i64::try_from(anchor.1)
+        let capture_timestamp_us = i64::try_from(start_us)
             .unwrap_or(i64::MAX)
             .saturating_add(frame_timestamp_us)
             .saturating_sub(i64::try_from(host_latency_us).unwrap_or(i64::MAX));
-        self.latest_video_frame = Some(frame_index);
         self.latest_video_capture_us = Some(capture_timestamp_us);
         let decision = self.decision(local_timestamp_us, capture_timestamp_us);
         Some(VideoTiming {
@@ -163,21 +178,13 @@ impl SessionMediaClock {
         rtp_timestamp: u32,
         local_timestamp_us: u64,
     ) -> AudioTiming {
-        let anchor = *self
-            .audio_anchor
-            .get_or_insert((rtp_timestamp, local_timestamp_us));
-        let timestamp_delta = i64::from(serial_delta_u32(rtp_timestamp, anchor.0));
-        let media_timestamp_us = timestamp_delta
-            .saturating_mul(1_000_000)
-            .saturating_div(i64::from(AUDIO_CLOCK_RATE_HZ));
-        let capture_timestamp_us = i64::try_from(anchor.1)
+        let (start_us, ticks, is_newest) =
+            MediaAnchor::observe(&mut self.audio_anchor, rtp_timestamp, local_timestamp_us);
+        let media_timestamp_us = ticks.saturating_mul(1_000_000 / i64::from(AUDIO_CLOCK_RATE_HZ));
+        let capture_timestamp_us = i64::try_from(start_us)
             .unwrap_or(i64::MAX)
             .saturating_add(media_timestamp_us);
-        let is_newest = self
-            .latest_audio_timestamp
-            .is_none_or(|latest| serial_delta_u32(rtp_timestamp, latest) > 0);
         if is_newest {
-            self.latest_audio_timestamp = Some(rtp_timestamp);
             self.latest_audio_capture_us = Some(capture_timestamp_us);
         }
         let presentation_timestamp_us =
@@ -194,7 +201,11 @@ impl SessionMediaClock {
         let Some(audio_anchor) = self.audio_anchor else {
             return AvSyncDecision::await_other_stream();
         };
-        if now_us < audio_anchor.1.saturating_add(AUDIO_STARTUP_LATENCY_US) {
+        if now_us
+            < audio_anchor
+                .start_us
+                .saturating_add(AUDIO_STARTUP_LATENCY_US)
+        {
             return AvSyncDecision::await_other_stream();
         }
         let Some(other) = self.latest_audio_capture_us else {
@@ -212,8 +223,9 @@ impl SessionMediaClock {
 
     #[cfg(test)]
     pub(crate) fn startup_ready(&self, now_us: u64) -> bool {
-        self.audio_anchor
-            .is_some_and(|(_, started)| now_us >= started.saturating_add(AUDIO_STARTUP_LATENCY_US))
+        self.audio_anchor.is_some_and(|anchor| {
+            now_us >= anchor.start_us.saturating_add(AUDIO_STARTUP_LATENCY_US)
+        })
     }
 }
 
@@ -287,7 +299,7 @@ mod tests {
         clock.observe_audio(1_000, 0);
         clock.observe_audio(900, 1_000);
         assert_eq!(clock.latest_audio_capture_us, Some(0));
-        assert_eq!(clock.latest_audio_timestamp, Some(1_000));
+        assert_eq!(clock.audio_anchor.unwrap().latest, 1_000);
     }
 
     #[test]
@@ -303,7 +315,7 @@ mod tests {
         let mut clock = SessionMediaClock::new(60);
         clock.observe_video(1_000, 0, 0).unwrap();
         assert!(clock.observe_video(900, 0, 1_000).is_none());
-        assert_eq!(clock.latest_video_frame, Some(1_000));
+        assert_eq!(clock.video_anchor.unwrap().latest, 1_000);
         assert_eq!(clock.latest_video_capture_us, Some(0));
     }
 
@@ -325,5 +337,71 @@ mod tests {
                 .action,
             SyncAction::DropVideo
         );
+    }
+
+    #[test]
+    fn rolling_video_and_audio_clocks_reach_one_hour_exactly() {
+        let mut clock = SessionMediaClock::new(60);
+        clock.observe_audio(0, 0);
+        clock.observe_video(0, 0, 0).unwrap();
+        let audio = clock.observe_audio(3_600_000, 3_600_000_000);
+        let video = clock.observe_video(216_000, 0, 3_600_020_000).unwrap();
+        assert_eq!(video.frame_timestamp_us, 3_600_000_000);
+        assert_eq!(audio.media_timestamp_us, 3_600_000_000);
+        assert_eq!(video.capture_timestamp_us, 3_600_000_000);
+        assert_eq!(video.decision.action, SyncAction::Present);
+        assert_eq!(
+            clock.decision_for_audio(3_600_000_000).action,
+            SyncAction::Present
+        );
+    }
+
+    #[test]
+    fn rolling_serials_progress_through_quarter_wrap_points() {
+        let mut clock = SessionMediaClock::new(60);
+        let serials = [0, 0x4000_0000, 0x8000_0000, 0xc000_0000, 0];
+        let mut video_ticks = Vec::new();
+        let mut audio_ticks = Vec::new();
+        for raw in serials {
+            video_ticks.push(clock.observe_video(raw, 0, 0).unwrap().frame_timestamp_us);
+            audio_ticks.push(clock.observe_audio(raw, 0).media_timestamp_us);
+        }
+        assert_eq!(
+            video_ticks,
+            serials
+                .iter()
+                .enumerate()
+                .map(|(index, _)| (index as i64) * 0x4000_0000i64 * 1_000_000 / 60)
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            audio_ticks,
+            serials
+                .iter()
+                .enumerate()
+                .map(|(index, _)| (index as i64) * 0x4000_0000i64 * 1_000)
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn late_and_duplicate_serials_do_not_rewind_or_consume_progress() {
+        let mut clock = SessionMediaClock::new(60);
+        clock.observe_video(u32::MAX - 1, 0, 0).unwrap();
+        assert!(clock.observe_video(u32::MAX - 1, 0, 1).is_none());
+        assert!(clock.observe_video(u32::MAX - 2, 0, 2).is_none());
+        assert_eq!(
+            clock.observe_video(0, 0, 3).unwrap().frame_timestamp_us,
+            33_333
+        );
+
+        clock.observe_audio(u32::MAX - 1, 0);
+        let duplicate = clock.observe_audio(u32::MAX - 1, 1);
+        let late = clock.observe_audio(u32::MAX - 2, 2);
+        let next = clock.observe_audio(0, 3);
+        assert_eq!(duplicate.media_timestamp_us, 0);
+        assert_eq!(late.media_timestamp_us, -1_000);
+        assert_eq!(next.media_timestamp_us, 2_000);
+        assert_eq!(clock.latest_audio_capture_us, Some(2_000));
     }
 }

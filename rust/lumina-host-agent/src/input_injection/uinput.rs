@@ -165,16 +165,11 @@ impl UInputBackend {
                 super::StaleOutputTarget,
             ));
         }
-        if self.wayland_pointer.is_none() {
-            self.wayland_pointer = Some(WaylandPointer::new()?);
-        }
-        self.wayland_pointer.as_mut().unwrap().move_on_output(
-            output,
-            point.x,
-            point.y,
-            point.width,
-            point.height,
-        )
+        let pointer = match self.wayland_pointer.as_mut() {
+            Some(pointer) => pointer,
+            None => self.wayland_pointer.insert(WaylandPointer::new()?),
+        };
+        pointer.move_on_output(output, point.x, point.y, point.width, point.height)
     }
 
     pub fn cancel_gesture(&mut self) -> io::Result<()> {

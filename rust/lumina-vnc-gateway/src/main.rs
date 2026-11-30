@@ -348,12 +348,14 @@ where
     Si: Sink<Message, Error = WsError> + Unpin,
     St: Stream<Item = Result<Message, WsError>> + Unpin,
 {
-    let (mut vnc, target, banner) = tokio::time::timeout(CONNECT_TIMEOUT, async {
+    let (mut vnc, target, banner, major, minor) = tokio::time::timeout(CONNECT_TIMEOUT, async {
         let mut failure = refusal(CloseCode::Error, UNREACHABLE, "no reachable address");
         for &target in targets {
             match tokio::time::timeout(Duration::from_secs(3), TcpStream::connect(target)).await {
                 Ok(Ok(mut stream)) => match read_rfb_banner(&mut stream).await {
-                    Ok(banner) => return Ok((stream, target, banner)),
+                    Ok((banner, major, minor)) => {
+                        return Ok((stream, target, banner, major, minor));
+                    }
                     Err(detail) => failure = refusal(CloseCode::Policy, NOT_RFB, detail),
                 },
                 Ok(Err(error)) => {
@@ -366,7 +368,6 @@ where
     })
     .await
     .map_err(|_| refusal(CloseCode::Error, UNREACHABLE, "connection timed out"))??;
-    let (major, minor) = parse_rfb_banner(&banner).expect("read_rfb_banner validated");
 
     let sink = Mutex::new(sink);
     {
@@ -436,7 +437,7 @@ where
 
 /// Reads exactly the 12-byte server `ProtocolVersion` message and validates
 /// it, within [`BANNER_TIMEOUT`].
-async fn read_rfb_banner<R>(stream: &mut R) -> Result<[u8; RFB_BANNER_LEN], String>
+async fn read_rfb_banner<R>(stream: &mut R) -> Result<([u8; RFB_BANNER_LEN], u16, u16), String>
 where
     R: AsyncRead + Unpin,
 {
@@ -446,13 +447,13 @@ where
         Ok(Err(error)) => return Err(format!("failed reading RFB banner: {error}")),
         Ok(Ok(_)) => {}
     }
-    if parse_rfb_banner(&banner).is_none() {
+    let Some((major, minor)) = parse_rfb_banner(&banner) else {
         return Err(format!(
             "unexpected banner {:?}",
             String::from_utf8_lossy(&banner)
         ));
-    }
-    Ok(banner)
+    };
+    Ok((banner, major, minor))
 }
 
 /// Resolve `host:port`, validate the port, and require **every** resolved
@@ -517,17 +518,29 @@ fn validate_origin(
     allowed_origins: &[String],
     bind: SocketAddr,
 ) -> Result<Response, ErrorResponse> {
-    let origin = request
+    let mut origins = request
         .headers()
-        .get("origin")
-        .and_then(|value| value.to_str().ok());
-    if origin.is_none_or(|value| origin_allowed(value, allowed_origins, bind)) {
+        .get_all(tokio_tungstenite::tungstenite::http::header::ORIGIN)
+        .iter();
+    let forbidden = |message: &str| {
+        tokio_tungstenite::tungstenite::http::Response::builder()
+            .status(tokio_tungstenite::tungstenite::http::StatusCode::FORBIDDEN)
+            .body(Some(message.into()))
+            .expect("static rejection response")
+    };
+    let Some(origin) = origins.next() else {
+        return Ok(response);
+    };
+    if origins.next().is_some() {
+        return Err(forbidden("duplicate origin header"));
+    }
+    let Ok(origin) = origin.to_str() else {
+        return Err(forbidden("invalid origin header"));
+    };
+    if origin_allowed(origin, allowed_origins, bind) {
         Ok(response)
     } else {
-        Err(tokio_tungstenite::tungstenite::http::Response::builder()
-            .status(tokio_tungstenite::tungstenite::http::StatusCode::FORBIDDEN)
-            .body(Some("origin not allowed".into()))
-            .expect("static rejection response"))
+        Err(forbidden("origin not allowed"))
     }
 }
 
@@ -743,7 +756,7 @@ mod tests {
         assert!(read_rfb_banner(&mut short).await.is_err());
         let mut valid: &[u8] = b"RFB 003.008\nextra";
         assert_eq!(
-            &read_rfb_banner(&mut valid).await.unwrap(),
+            &read_rfb_banner(&mut valid).await.unwrap().0,
             b"RFB 003.008\n"
         );
         // Only the banner is consumed.
@@ -961,5 +974,29 @@ mod tests {
         assert!(!constant_time_eq("token", "toke"));
         assert!(!constant_time_eq("token", "tokens"));
         assert!(!constant_time_eq("", "token"));
+    }
+
+    #[test]
+    fn duplicate_and_non_utf8_origins_are_rejected() {
+        use tokio_tungstenite::tungstenite::http::{
+            HeaderValue, Request, Response, header::ORIGIN,
+        };
+        let bind: SocketAddr = "127.0.0.1:8080".parse().unwrap();
+        let response = Response::new(());
+        let mut request = Request::builder().body(()).unwrap();
+        request
+            .headers_mut()
+            .append(ORIGIN, HeaderValue::from_static("http://127.0.0.1:8080"));
+        request
+            .headers_mut()
+            .append(ORIGIN, HeaderValue::from_static("http://127.0.0.1:8080"));
+        assert!(validate_origin(&request, response, &[], bind).is_err());
+
+        let response = Response::new(());
+        let mut request = Request::builder().body(()).unwrap();
+        request
+            .headers_mut()
+            .insert(ORIGIN, HeaderValue::from_bytes(&[0xff]).unwrap());
+        assert!(validate_origin(&request, response, &[], bind).is_err());
     }
 }

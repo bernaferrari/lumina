@@ -32,14 +32,15 @@ VtEncoder *vt_encoder_create(
     int32_t codec_type);
 void vt_encoder_destroy(VtEncoder *encoder);
 
-/// Encodes one BGRA frame. `out_data` is malloc'd; caller must free with
-/// vt_encoder_free_buffer.
+/// Encodes one packed CPU frame. `format` is 0 for BGRA and 1 for RGBA.
+/// `out_data` is malloc'd; caller must free with vt_encoder_free_buffer.
 int vt_encoder_encode(
     VtEncoder *encoder,
-    const uint8_t *bgra,
+    const uint8_t *pixels,
     int32_t width,
     int32_t height,
     int32_t stride,
+    int format,
     int64_t pts_us,
     int force_keyframe,
     uint8_t **out_data,
@@ -59,6 +60,7 @@ int vt_encoder_encode_pixel_buffer(
     int *is_keyframe);
 
 void vt_encoder_free_buffer(uint8_t *data);
+
 
 #ifdef __cplusplus
 }

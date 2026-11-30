@@ -214,6 +214,9 @@ function validHello(hello) {
  * } | null>}
  */
 export async function performNativeClientHandshake(control, password) {
+  let sharedSecret;
+  let authKey;
+  let credential;
   try {
     if (!supportsNativeX25519()) return null;
 
@@ -266,16 +269,18 @@ export async function performNativeClientHandshake(control, password) {
       keyPair.privateKey,
       256,
     );
-    const sharedSecret = new Uint8Array(sharedBits);
+    sharedSecret = new Uint8Array(sharedBits);
+    if (sharedSecret.every(byte => byte === 0)) return null;
     const transcript = buildTranscript(clientHello, serverHello);
-    const credential = new TextEncoder().encode(password ?? "");
+    credential = new TextEncoder().encode(password ?? "");
 
-    const [videoRaw, controlRaw, controlSendRaw, authKey] = await Promise.all([
+    const [videoRaw, controlRaw, controlSendRaw, derivedAuthKey] = await Promise.all([
       deriveSessionChannelKey(sharedSecret, credential, LABEL_VIDEO_S2C, transcript),
       deriveSessionChannelKey(sharedSecret, credential, LABEL_CTRL_S2C, transcript),
       deriveSessionChannelKey(sharedSecret, credential, LABEL_CTRL_C2S, transcript),
       deriveSessionChannelKey(sharedSecret, credential, LABEL_AUTH, transcript),
     ]);
+    authKey = derivedAuthKey;
 
     const clientProof = await computeAuthProof(authKey, transcript, ROLE_CLIENT);
     if (control.send(encodeHandshakeFrame({ proof: bytesToBase64(clientProof) })) === false) {
@@ -310,6 +315,10 @@ export async function performNativeClientHandshake(control, password) {
     if (error instanceof Error && error.name === "ProtocolVersionError") throw error;
     console.warn("native X25519 handshake failed", error);
     return null;
+  } finally {
+    sharedSecret?.fill(0);
+    authKey?.fill(0);
+    credential?.fill(0);
   }
 }
 
@@ -319,6 +328,9 @@ export async function performNativeClientHandshake(control, password) {
  * @param {string} credential
  */
 export async function performNativeServerHandshake(control, credential) {
+  let shared;
+  let authKey;
+  let secret;
   try {
     if (!credential || !supportsNativeX25519()) return null;
     const clientBuffer = await control.waitForBinary(HELLO_TIMEOUT_MS);
@@ -335,24 +347,31 @@ export async function performNativeServerHandshake(control, credential) {
     };
     if (control.send(encodeHandshakeFrame(hello)) === false) return null;
     const clientPublic = await crypto.subtle.importKey("raw", base64ToBytes(clientHello.pubkey), { name: "X25519" }, false, []);
-    const shared = new Uint8Array(await crypto.subtle.deriveBits({ name: "X25519", public: clientPublic }, pair.privateKey, 256));
+    shared = new Uint8Array(await crypto.subtle.deriveBits({ name: "X25519", public: clientPublic }, pair.privateKey, 256));
+    if (shared.every(byte => byte === 0)) return null;
     const transcript = buildTranscript(clientHello, hello);
-    const secret = new TextEncoder().encode(credential);
-    const [videoRaw, controlSendRaw, controlRaw, authKey] = await Promise.all([
+    secret = new TextEncoder().encode(credential);
+    const [videoRaw, controlSendRaw, controlRaw, derivedAuthKey] = await Promise.all([
       deriveSessionChannelKey(shared, secret, LABEL_VIDEO_S2C, transcript),
       deriveSessionChannelKey(shared, secret, LABEL_CTRL_S2C, transcript),
       deriveSessionChannelKey(shared, secret, LABEL_CTRL_C2S, transcript),
       deriveSessionChannelKey(shared, secret, LABEL_AUTH, transcript),
     ]);
+    authKey = derivedAuthKey;
     const proofBuffer = await control.waitForBinary(HELLO_TIMEOUT_MS);
     if (!proofBuffer) return null;
     const proofEnvelope = parseControlEnvelope(proofBuffer);
     if (proofEnvelope?.kind !== MSG_HANDSHAKE) return null;
     const proof = JSON.parse(new TextDecoder().decode(proofEnvelope.payload));
+    if (typeof proof?.proof !== "string") return null;
     if (!bytesEqual(base64ToBytes(proof.proof), await computeAuthProof(authKey, transcript, ROLE_CLIENT))) return null;
     if (control.send(encodeHandshakeFrame({ proof: bytesToBase64(await computeAuthProof(authKey, transcript, ROLE_SERVER)) })) === false) return null;
     return { videoRaw, controlSendRaw, controlRaw };
   } catch {
     return null;
+  } finally {
+    shared?.fill(0);
+    authKey?.fill(0);
+    secret?.fill(0);
   }
 }

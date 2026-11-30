@@ -103,7 +103,10 @@ impl CompanionAssetBatch {
         for asset in &self.assets {
             super::validate_optional_asset(Some(asset))?;
             validate_reference(asset)?;
-            if asset.data_base64.is_empty() || !seen.insert(asset.hash.as_deref().unwrap()) {
+            let Some(hash) = asset.hash.as_deref() else {
+                return Err("icon reply contains an empty or repeated asset".into());
+            };
+            if asset.data_base64.is_empty() || !seen.insert(hash) {
                 return Err("icon reply contains an empty or repeated asset".into());
             }
             bytes += asset.data_base64.len();

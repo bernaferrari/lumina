@@ -27,10 +27,8 @@ echo "==> Source and hermetic script checks (includes check-docs.sh)"
 bash scripts/check-source-artifacts.sh
 python3 scripts/test-workflows.py
 
-echo "==> Web tests"
-for test_file in app/web/test/*.test.mjs; do
-  node "$test_file"
-done
+echo "==> Web checks"
+make web-check
 
 echo "==> Rust build + bindgen"
 ./scripts/build-rust.sh
@@ -42,12 +40,7 @@ cargo deny --manifest-path rust/Cargo.toml check
 cargo test --workspace --manifest-path rust/Cargo.toml
 
 echo "==> Kotlin style"
-if ./gradlew tasks --all --no-daemon 2>/dev/null | grep -q ktlintCheck; then
-  ./gradlew ktlintCheck --no-daemon
-else
-  echo "ktlintCheck is not configured; refusing an incomplete release gate" >&2
-  exit 1
-fi
+./gradlew ktlintCheck --no-daemon
 
 echo "==> Kotlin desktop tests + compile"
 ./scripts/check-android-jni.sh

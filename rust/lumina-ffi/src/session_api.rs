@@ -27,8 +27,8 @@ use crate::types::{
 
 mod connect;
 mod viewer_session;
-pub(crate) use connect::begin_connect_for;
 use connect::*;
+pub(crate) use connect::{ConnectGuard, connection_step};
 pub use viewer_session::NativeViewerSession;
 
 #[derive(Deserialize)]
@@ -157,9 +157,7 @@ pub fn pipeline_latency_snapshot_json() -> String {
 pub fn attach_present_surface(handle: u64) {
     #[cfg(feature = "software-decode")]
     {
-        if crate::present_views::resolve(handle).is_some() {
-            crate::presentation::attach_current(handle);
-        }
+        crate::presentation::attach_current(handle);
     }
     #[cfg(not(feature = "software-decode"))]
     {

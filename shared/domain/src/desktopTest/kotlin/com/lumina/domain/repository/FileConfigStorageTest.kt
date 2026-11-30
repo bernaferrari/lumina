@@ -1,5 +1,7 @@
 package com.lumina.domain.repository
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import okio.FileSystem
 import okio.Path
@@ -73,6 +75,30 @@ class FileConfigStorageTest {
 
             assertNull(storage.read())
             assertFalse(FileSystem.SYSTEM.exists(("$path.corrupt.bak").toPath()))
+        } finally {
+            FileSystem.SYSTEM.deleteRecursively(path.parent!!, mustExist = false)
+        }
+    }
+
+    @Test
+    fun concurrentWritesAreSerializedAndLeaveValidContent() = runBlocking {
+        val path = newStoragePath()
+        val storage = FileConfigStorage(path.toString())
+        try {
+            coroutineScope {
+                val writes = (0 until 16).map { worker ->
+                    async {
+                        repeat(10) { iteration ->
+                            storage.write("worker-$worker-iteration-$iteration")
+                        }
+                    }
+                }
+                writes.forEach { it.await() }
+            }
+
+            val finalContent = storage.read()
+            assertTrue(finalContent?.matches(Regex("""worker-\d+-iteration-9""")) == true)
+            assertFalse(FileSystem.SYSTEM.exists(("$path.tmp").toPath()))
         } finally {
             FileSystem.SYSTEM.deleteRecursively(path.parent!!, mustExist = false)
         }

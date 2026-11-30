@@ -6,7 +6,6 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-base64 = "0.23"
 anyhow = { workspace = true }
 bytes = "1"
 futures = "0.3"
@@ -16,7 +15,6 @@ rustls = { workspace = true }
 tracing = { workspace = true }
 moq-native-ietf = "0.10"
 moq-transport = "0.16"
-rustls-pemfile = "2"
 tokio = { workspace = true }
 url = "2"
 

@@ -4,7 +4,7 @@ use lumina_core::error::{LuminaError, Result};
 use rav1e::config::EncoderConfig;
 use rav1e::prelude::{
     ChromaSampling, ColorDescription, ColorPrimaries, Config, Context, EncoderStatus, Frame,
-    FrameParameters, FrameType, FrameTypeOverride, MatrixCoefficients, Packet, PixelRange,
+    FrameParameters, FrameType, FrameTypeOverride, MatrixCoefficients, Opaque, Packet, PixelRange,
     SceneDetectionSpeed, TransferCharacteristics,
 };
 
@@ -125,7 +125,7 @@ impl VideoEncoder {
                 self.width,
                 self.height,
                 self.config.codec,
-            ));
+            )?);
         }
         Ok(packets)
     }
@@ -226,28 +226,27 @@ impl VideoEncoder {
             .as_mut()
             .ok_or_else(|| LuminaError::Codec("encoder not initialized".into()))?;
 
-        if force_keyframe {
-            let params = FrameParameters {
-                frame_type_override: FrameTypeOverride::Key,
-                ..Default::default()
-            };
-            context
-                .send_frame((rav1e_frame, params))
-                .map_err(|error| LuminaError::Codec(error.to_string()))?;
-        } else {
-            context
-                .send_frame(rav1e_frame)
-                .map_err(|error| LuminaError::Codec(error.to_string()))?;
-        }
+        let params = FrameParameters {
+            frame_type_override: if force_keyframe {
+                FrameTypeOverride::Key
+            } else {
+                FrameTypeOverride::No
+            },
+            opaque: Some(Opaque::new(frame.timestamp_us)),
+            ..Default::default()
+        };
+        context
+            .send_frame((rav1e_frame, params))
+            .map_err(|error| LuminaError::Codec(error.to_string()))?;
 
         out.clear();
         while let Some(packet) = receive_packet(context)? {
             out.push(packet_to_frame(
                 packet,
-                frame.width,
-                frame.height,
+                self.width,
+                self.height,
                 self.config.codec,
-            ));
+            )?);
         }
         self.pending_output = PendingOutput::Flushable {
             remaining: MAX_PENDING_DUPLICATE_FRAMES,
@@ -396,15 +395,19 @@ fn packet_to_frame(
     width: u32,
     height: u32,
     codec: VideoCodec,
-) -> EncodedVideoFrame {
-    EncodedVideoFrame {
+) -> Result<EncodedVideoFrame> {
+    let timestamp_us = *packet
+        .opaque
+        .and_then(|value| value.downcast::<u64>().ok())
+        .ok_or_else(|| LuminaError::Codec("rav1e packet missing capture timestamp".into()))?;
+    Ok(EncodedVideoFrame {
         data: packet.data,
         is_keyframe: matches!(packet.frame_type, FrameType::KEY | FrameType::INTRA_ONLY),
-        timestamp_us: 0,
+        timestamp_us,
         width,
         height,
         codec,
-    }
+    })
 }
 
 fn receive_packet(context: &mut Context<u8>) -> Result<Option<Packet<u8>>> {
@@ -493,6 +496,23 @@ pub enum VideoEncoderBackend {
     MfH264(crate::mf_h264::MfH264Encoder),
     #[cfg(all(feature = "vaapi-encode", target_os = "linux"))]
     Vaapi(Box<crate::vaapi::VaapiEncoder>),
+}
+
+#[cfg(any(feature = "vpx", all(feature = "windows-mf", target_os = "windows")))]
+fn fill_missing_capture_timestamp(
+    packets: Vec<EncodedVideoFrame>,
+    timestamp_us: u64,
+) -> Vec<EncodedVideoFrame> {
+    // Older backends may leave zero unset rather than as a real capture PTS.
+    packets
+        .into_iter()
+        .map(|mut packet| {
+            if packet.timestamp_us == 0 {
+                packet.timestamp_us = timestamp_us;
+            }
+            packet
+        })
+        .collect()
 }
 
 /// Pure backend-selection logic: given the negotiated codec and the compiled-in
@@ -853,15 +873,7 @@ impl VideoEncoderBackend {
                 // for now this uses the SCC-enabled SVT-AV1 directly.
                 let yuv =
                     crate::yuv::rgba_to_yuv420_with_matrix(frame, crate::yuv::ColorMatrix::Bt709)?;
-                let packets = encoder.encode(&yuv)?;
-                out.extend(packets.into_iter().map(|data| EncodedVideoFrame {
-                    data,
-                    is_keyframe: false,
-                    timestamp_us: 0,
-                    width: frame.width,
-                    height: frame.height,
-                    codec: VideoCodec::Av1,
-                }));
+                out.push(encoder.encode_packet(&yuv, frame.timestamp_us, force_keyframe)?);
                 Ok(PendingOutput::None)
             }
             #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
@@ -871,12 +883,18 @@ impl VideoEncoderBackend {
             }
             #[cfg(feature = "vpx")]
             Self::Vpx(encoder) => {
-                out.extend(encoder.encode(frame, force_keyframe, motion)?);
+                out.extend(fill_missing_capture_timestamp(
+                    encoder.encode(frame, force_keyframe, motion)?,
+                    frame.timestamp_us,
+                ));
                 Ok(PendingOutput::None)
             }
             #[cfg(all(feature = "windows-mf", target_os = "windows"))]
             Self::MfH264(encoder) => {
-                out.extend(encoder.encode(frame, force_keyframe, motion)?);
+                out.extend(fill_missing_capture_timestamp(
+                    encoder.encode(frame, force_keyframe, motion)?,
+                    frame.timestamp_us,
+                ));
                 Ok(PendingOutput::None)
             }
             #[cfg(all(feature = "vaapi-encode", target_os = "linux"))]

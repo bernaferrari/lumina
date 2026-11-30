@@ -9,9 +9,10 @@ use ironrdp::rdpdr::pdu::efs::{
     DeviceCreateRequest, DeviceIoRequest, DeviceReadRequest, DeviceWriteRequest,
     FileAllocationInformation, FileAttributes, FileBasicInformation, FileDispositionInformation,
     FileEndOfFileInformation, FileInformationClass, FileInformationClassLevel,
-    FileRenameInformation, FileSystemInformationClassLevel, MajorFunction, MinorFunction, NtStatus,
-    ServerDriveIoRequest, ServerDriveQueryDirectoryRequest, ServerDriveQueryInformationRequest,
-    ServerDriveQueryVolumeInformationRequest, ServerDriveSetInformationRequest, SharedAccess,
+    FileRenameInformation, FileSystemInformationClassLevel, Information, MajorFunction,
+    MinorFunction, NtStatus, ServerDriveIoRequest, ServerDriveQueryDirectoryRequest,
+    ServerDriveQueryInformationRequest, ServerDriveQueryVolumeInformationRequest,
+    ServerDriveSetInformationRequest, SharedAccess,
 };
 use ironrdp_svc::SvcMessage;
 
@@ -626,4 +627,317 @@ fn unsupported_scard_and_query_on_non_directory_return_expected_statuses() {
 
     // Pending scard messages start empty.
     assert!(backend.take_pending_scard_messages().is_empty());
+}
+
+#[test]
+fn resolve_path_denies_posix_traversal_absolute_paths_nul_and_drive_smuggling() {
+    let drive = TempDrive::new("posix-traversal");
+
+    for path in [
+        "x/../../outside/evil.txt",
+        "/etc/passwd",
+        "x\0evil.txt",
+        "C:/Windows/system32",
+    ] {
+        assert_eq!(
+            resolve_path(&drive.root, path).unwrap_err(),
+            NtStatus::ACCESS_DENIED,
+            "{path:?} must be denied"
+        );
+
+        let response = create_req(
+            1,
+            path,
+            DesiredAccess::GENERIC_READ,
+            CreateDisposition::FILE_OPEN,
+            CreateOptions::FILE_NON_DIRECTORY_FILE,
+        );
+        let mut backend = LuminaRdpdrBackend::new(vec![(1, drive.root.clone())]);
+        let response = backend.handle_drive_io_request(response).unwrap();
+        assert_eq!(decode_io_status(&response).2, NtStatus::ACCESS_DENIED);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn dangling_symlink_escape_is_denied_by_resolve_path_and_create() {
+    let drive = TempDrive::new("dangling");
+    let outside = TempDrive::new("dangling-outside");
+    let missing_target = outside.root.join("missing-target");
+    let link = drive.root.join("dangling-link");
+    std::os::unix::fs::symlink(&missing_target, &link).unwrap();
+
+    assert_eq!(
+        resolve_path(&drive.root, "\\dangling-link").unwrap_err(),
+        NtStatus::ACCESS_DENIED
+    );
+
+    let mut backend = LuminaRdpdrBackend::new(vec![(1, drive.root.clone())]);
+    let response = backend
+        .handle_drive_io_request(create_req(
+            1,
+            "\\dangling-link",
+            DesiredAccess::GENERIC_READ,
+            CreateDisposition::FILE_OPEN,
+            CreateOptions::FILE_NON_DIRECTORY_FILE,
+        ))
+        .unwrap();
+    assert_eq!(decode_io_status(&response).2, NtStatus::ACCESS_DENIED);
+}
+
+#[test]
+fn huge_read_length_is_bounded() {
+    let drive = TempDrive::new("bounded-read");
+    fs::write(drive.root.join("file.txt"), vec![b'x'; 4096]).unwrap();
+    let mut backend = LuminaRdpdrBackend::new(vec![(1, drive.root.clone())]);
+    let response = backend
+        .handle_drive_io_request(create_req(
+            1,
+            "\\file.txt",
+            DesiredAccess::GENERIC_READ,
+            CreateDisposition::FILE_OPEN,
+            CreateOptions::FILE_NON_DIRECTORY_FILE,
+        ))
+        .unwrap();
+    let (_, _, status, body) = decode_io_status(&response);
+    assert_eq!(status, NtStatus::SUCCESS);
+    let file_id = u32::from_le_bytes(body[0..4].try_into().unwrap());
+
+    let response = backend
+        .handle_drive_io_request(ServerDriveIoRequest::DeviceReadRequest(DeviceReadRequest {
+            device_io_request: io_req(1, file_id, 99),
+            length: u32::MAX,
+            offset: 0,
+        }))
+        .unwrap();
+    let (_, _, status, body) = decode_io_status(&response);
+    assert_eq!(status, NtStatus::SUCCESS);
+    let read_len = u32::from_le_bytes(body[0..4].try_into().unwrap()) as usize;
+    assert_eq!(read_len, 4096);
+    assert_eq!(body.len(), 4 + read_len);
+}
+
+#[cfg(unix)]
+#[test]
+fn rename_succeeds_when_backend_root_was_symlinked() {
+    let actual = TempDrive::new("rename-actual");
+    let link_parent = TempDrive::new("rename-link-parent");
+    let symlink_root = link_parent.root.join("linked-root");
+    std::os::unix::fs::symlink(&actual.root, &symlink_root).unwrap();
+    fs::write(actual.root.join("before.txt"), b"payload").unwrap();
+
+    let mut backend = LuminaRdpdrBackend::new(vec![(1, symlink_root)]);
+    let response = backend
+        .handle_drive_io_request(create_req(
+            1,
+            "\\before.txt",
+            DesiredAccess::GENERIC_READ,
+            CreateDisposition::FILE_OPEN,
+            CreateOptions::FILE_NON_DIRECTORY_FILE,
+        ))
+        .unwrap();
+    let (_, _, status, body) = decode_io_status(&response);
+    assert_eq!(status, NtStatus::SUCCESS);
+    let file_id = u32::from_le_bytes(body[0..4].try_into().unwrap());
+
+    let response = backend
+        .handle_drive_io_request(ServerDriveIoRequest::ServerDriveSetInformationRequest(
+            ServerDriveSetInformationRequest {
+                device_io_request: io_req(1, file_id, 100),
+                set_buffer: FileInformationClass::Rename(FileRenameInformation {
+                    replace_if_exists: Boolean::False,
+                    file_name: "\\after.txt".into(),
+                }),
+            },
+        ))
+        .unwrap();
+    assert_eq!(decode_io_status(&response).2, NtStatus::SUCCESS);
+    assert!(!actual.root.join("before.txt").exists());
+    assert_eq!(fs::read(actual.root.join("after.txt")).unwrap(), b"payload");
+}
+
+#[test]
+fn open_handle_cap_rejects_the_513th_handle() {
+    let drive = TempDrive::new("handle-cap");
+    fs::write(drive.root.join("file.txt"), b"x").unwrap();
+    let mut backend = LuminaRdpdrBackend::new(vec![(1, drive.root.clone())]);
+
+    for index in 0..512 {
+        let response = backend
+            .handle_drive_io_request(create_req(
+                1,
+                "\\file.txt",
+                DesiredAccess::GENERIC_READ,
+                CreateDisposition::FILE_OPEN,
+                CreateOptions::FILE_NON_DIRECTORY_FILE,
+            ))
+            .unwrap();
+        assert_eq!(
+            decode_io_status(&response).2,
+            NtStatus::SUCCESS,
+            "open {index} should fit in the cap"
+        );
+    }
+    assert_eq!(backend.handles.len(), 512);
+
+    let response = backend
+        .handle_drive_io_request(create_req(
+            1,
+            "\\file.txt",
+            DesiredAccess::GENERIC_READ,
+            CreateDisposition::FILE_OPEN,
+            CreateOptions::FILE_NON_DIRECTORY_FILE,
+        ))
+        .unwrap();
+    assert_eq!(decode_io_status(&response).2, NtStatus::UNSUCCESSFUL);
+    assert_eq!(backend.handles.len(), 512);
+}
+
+fn create_information(body: &[u8]) -> Information {
+    Information::from_bits_retain(body[4])
+}
+
+#[test]
+fn create_new_reports_creation_and_overwrite_reports_overwritten() {
+    let drive = TempDrive::new("create-information");
+    fs::write(drive.root.join("existing.txt"), b"original").unwrap();
+    let mut backend = LuminaRdpdrBackend::new(vec![(1, drive.root.clone())]);
+
+    let response = backend
+        .handle_drive_io_request(create_req(
+            1,
+            "\\new.txt",
+            DesiredAccess::GENERIC_READ | DesiredAccess::GENERIC_WRITE,
+            CreateDisposition::FILE_CREATE,
+            CreateOptions::FILE_NON_DIRECTORY_FILE,
+        ))
+        .unwrap();
+    let (_, _, status, body) = decode_io_status(&response);
+    assert_eq!(status, NtStatus::SUCCESS);
+    assert_eq!(create_information(&body), Information::FILE_SUPERSEDED);
+    assert!(drive.root.join("new.txt").exists());
+
+    let response = backend
+        .handle_drive_io_request(create_req(
+            1,
+            "\\existing.txt",
+            DesiredAccess::GENERIC_READ | DesiredAccess::GENERIC_WRITE,
+            CreateDisposition::FILE_OVERWRITE,
+            CreateOptions::FILE_NON_DIRECTORY_FILE,
+        ))
+        .unwrap();
+    let (_, _, status, body) = decode_io_status(&response);
+    assert_eq!(status, NtStatus::SUCCESS);
+    assert_eq!(create_information(&body), Information::FILE_OVERWRITTEN);
+    assert_eq!(fs::read(drive.root.join("existing.txt")).unwrap(), b"");
+
+    fs::write(drive.root.join("open.txt"), b"existing").unwrap();
+    let response = backend
+        .handle_drive_io_request(create_req(
+            1,
+            "\\open.txt",
+            DesiredAccess::GENERIC_READ | DesiredAccess::GENERIC_WRITE,
+            CreateDisposition::FILE_OVERWRITE_IF,
+            CreateOptions::FILE_NON_DIRECTORY_FILE,
+        ))
+        .unwrap();
+    let (_, _, status, body) = decode_io_status(&response);
+    assert_eq!(status, NtStatus::SUCCESS);
+    assert_eq!(create_information(&body), Information::FILE_OVERWRITTEN);
+    assert_eq!(fs::read(drive.root.join("open.txt")).unwrap(), b"");
+
+    let response = backend
+        .handle_drive_io_request(create_req(
+            1,
+            "\\created-by-overwrite-if.txt",
+            DesiredAccess::GENERIC_READ | DesiredAccess::GENERIC_WRITE,
+            CreateDisposition::FILE_OVERWRITE_IF,
+            CreateOptions::FILE_NON_DIRECTORY_FILE,
+        ))
+        .unwrap();
+    let (_, _, status, body) = decode_io_status(&response);
+    assert_eq!(status, NtStatus::SUCCESS);
+    assert_ne!(u32::from_le_bytes(body[0..4].try_into().unwrap()), 0);
+    assert_eq!(create_information(&body), Information::FILE_SUPERSEDED);
+    assert!(drive.root.join("created-by-overwrite-if.txt").exists());
+}
+
+#[test]
+fn missing_overwrite_does_not_create_parent_directories() {
+    let drive = TempDrive::new("overwrite-no-parent");
+    let mut backend = LuminaRdpdrBackend::new(vec![(1, drive.root.clone())]);
+    let response = backend
+        .handle_drive_io_request(create_req(
+            1,
+            "\\missing-parent\\file.txt",
+            DesiredAccess::GENERIC_READ | DesiredAccess::GENERIC_WRITE,
+            CreateDisposition::FILE_OVERWRITE,
+            CreateOptions::FILE_NON_DIRECTORY_FILE,
+        ))
+        .unwrap();
+    assert_eq!(decode_io_status(&response).2, NtStatus::NO_SUCH_FILE);
+    assert!(!drive.root.join("missing-parent").exists());
+}
+
+#[test]
+fn allocation_growth_is_rejected_without_changing_eof_while_eof_can_grow() {
+    let drive = TempDrive::new("allocation-eof");
+    fs::write(drive.root.join("file.txt"), [7u8; 100]).unwrap();
+    let mut backend = LuminaRdpdrBackend::new(vec![(1, drive.root.clone())]);
+    let response = backend
+        .handle_drive_io_request(create_req(
+            1,
+            "\\file.txt",
+            DesiredAccess::GENERIC_READ | DesiredAccess::GENERIC_WRITE,
+            CreateDisposition::FILE_OPEN,
+            CreateOptions::FILE_NON_DIRECTORY_FILE,
+        ))
+        .unwrap();
+    let (_, _, status, body) = decode_io_status(&response);
+    assert_eq!(status, NtStatus::SUCCESS);
+    let file_id = u32::from_le_bytes(body[0..4].try_into().unwrap());
+
+    for (completion, allocation, status, expected_len) in [
+        (101u32, 128i64, NtStatus::NOT_SUPPORTED, 100u64),
+        (102, 100, NtStatus::SUCCESS, 100),
+        (103, 40, NtStatus::SUCCESS, 40),
+    ] {
+        let response = backend
+            .handle_drive_io_request(ServerDriveIoRequest::ServerDriveSetInformationRequest(
+                ServerDriveSetInformationRequest {
+                    device_io_request: io_req(1, file_id, completion),
+                    set_buffer: FileInformationClass::Allocation(FileAllocationInformation {
+                        allocation_size: allocation,
+                    }),
+                },
+            ))
+            .unwrap();
+        assert_eq!(decode_io_status(&response).2, status);
+        assert_eq!(
+            fs::metadata(drive.root.join("file.txt")).unwrap().len(),
+            expected_len
+        );
+    }
+    assert!(
+        fs::read(drive.root.join("file.txt"))
+            .unwrap()
+            .iter()
+            .all(|byte| *byte == 7)
+    );
+
+    let response = backend
+        .handle_drive_io_request(ServerDriveIoRequest::ServerDriveSetInformationRequest(
+            ServerDriveSetInformationRequest {
+                device_io_request: io_req(1, file_id, 104),
+                set_buffer: FileInformationClass::EndOfFile(FileEndOfFileInformation {
+                    end_of_file: 128,
+                }),
+            },
+        ))
+        .unwrap();
+    assert_eq!(decode_io_status(&response).2, NtStatus::SUCCESS);
+    assert_eq!(
+        fs::metadata(drive.root.join("file.txt")).unwrap().len(),
+        128
+    );
 }

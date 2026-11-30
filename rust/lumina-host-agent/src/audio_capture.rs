@@ -109,6 +109,12 @@ pub fn spawn_audio_capture(
     enabled
 }
 
+#[cfg(any(not(target_os = "linux"), test))]
+fn capture_frame_samples(rate: u32, channels: u8) -> Option<usize> {
+    ((8_000..=192_000).contains(&rate) && (1..=32).contains(&channels))
+        .then(|| (rate as usize / 50) * usize::from(channels))
+}
+
 #[cfg(not(target_os = "linux"))]
 fn run_capture_loop(
     sender: broadcast::Sender<EncodedAudioFrame>,
@@ -127,13 +133,15 @@ fn run_capture_loop(
         .ok_or_else(|| anyhow::anyhow!("audio config unavailable"))?;
     let sample_format = supported.sample_format();
     let sample_rate = supported.sample_rate();
-    let channels = u8::try_from(supported.channels().min(2)).unwrap_or(TARGET_CHANNELS);
-    let mut config = supported.config();
-    config.channels = channels as u16;
+    let channels = u8::try_from(supported.channels())
+        .map_err(|_| anyhow::anyhow!("unsupported audio channel count"))?;
+    let frame_samples = capture_frame_samples(sample_rate, channels).ok_or_else(|| {
+        anyhow::anyhow!("unsupported audio input format: {sample_rate} Hz, {channels} ch")
+    })?;
+    let config = supported.config();
     let mut encoder = AudioEncoder::new(TARGET_SAMPLE_RATE, TARGET_CHANNELS)?;
     let mut pcm_buffer: Vec<i16> = Vec::new();
     let mut started = Instant::now();
-    let frame_samples = usize::from(channels.max(1)) * 960;
 
     let err_fn = |error| warn!("audio stream error: {error}");
     let enabled_clone = enabled.clone();
@@ -253,11 +261,42 @@ fn append_samples_f32(data: &[f32], channels: u8, out: &mut Vec<i16>) {
 
 #[cfg(test)]
 mod tests {
+    use super::capture_frame_samples;
     use lumina_capture::audio::pcm::{TARGET_SAMPLE_RATE, resample_to_stereo_48k};
     #[test]
     fn resample_to_stereo_48k_duplicates_mono() {
         let mono = vec![100i16, -100, 200];
         let stereo = resample_to_stereo_48k(&mono, TARGET_SAMPLE_RATE, 1);
         assert_eq!(stereo, vec![100, 100, -100, -100, 200, 200]);
+    }
+
+    #[test]
+    fn forty_four_point_one_khz_six_channel_chunks_resample_to_expected_stereo() {
+        let actual_chunk_samples = capture_frame_samples(44_100, 6);
+        assert_eq!(actual_chunk_samples, Some(5_292));
+        let actual_chunk_samples = actual_chunk_samples.unwrap();
+        let mut input = Vec::new();
+        for chunk_index in 0..10usize {
+            for frame in 0..882usize {
+                let left = (chunk_index * 882 + frame) as i16;
+                input.extend_from_slice(&[left, left + 10_000, 3, 4, 5, 6]);
+            }
+        }
+        assert_eq!(input.len(), actual_chunk_samples * 10);
+        let stereo: Vec<i16> = input
+            .chunks_exact(actual_chunk_samples)
+            .flat_map(|chunk| resample_to_stereo_48k(chunk, 44_100, 6))
+            .collect();
+        assert_eq!(stereo.len() / 2, 9_600);
+        assert_eq!(stereo[0], 0);
+        assert_eq!(stereo[1], 10_000);
+        assert!(
+            stereo
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .all(|[left, right]| *right == *left + 10_000),
+            "resampling must preserve the source left/right channel order"
+        );
     }
 }

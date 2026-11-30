@@ -389,7 +389,7 @@ pub(crate) fn start_shared_video(
         ));
         encoder_runtime::register(runtime.clone());
         moq_publish::spawn_if_enabled(
-            args.moq_relay.as_deref(),
+            args.moq_relay.as_ref(),
             &args.cert_out,
             packet_tx,
             &[], // Shared publication is restricted above to explicit loopback development.

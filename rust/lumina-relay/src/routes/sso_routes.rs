@@ -21,8 +21,10 @@ use super::PeerAddr;
 /// Query params for `GET /v1/auth/sso/callback` (the IdP redirect target).
 #[derive(Deserialize)]
 pub(in crate::routes) struct SsoCallbackQuery {
-    pub code: String,
-    pub state: String,
+    #[serde(default)]
+    pub code: Option<String>,
+    #[serde(default)]
+    pub state: Option<String>,
     /// Some IdPs echo back an error here instead of `code`/`state`.
     #[serde(default)]
     pub error: Option<String>,
@@ -68,7 +70,7 @@ pub(in crate::routes) async fn sso_authorize(
             tracing::warn!("SSO authorize failed: {e}");
             (
                 StatusCode::BAD_GATEWAY,
-                Json(json!({ "error": "SSO authorization endpoint unavailable", "detail": e })),
+                Json(json!({ "error": "SSO authorization endpoint unavailable" })),
             )
                 .into_response()
         }
@@ -81,15 +83,26 @@ pub(in crate::routes) async fn sso_authorize(
 /// to servers, so the token never appears in relay logs or `Referer` headers).
 pub(in crate::routes) async fn sso_callback(
     State(state): State<AppState>,
+    headers: HeaderMap,
+    peer: PeerAddr,
     Query(q): Query<SsoCallbackQuery>,
 ) -> impl IntoResponse {
     let Some(provider) = state.oidc.as_ref() else {
         return sso_disabled();
     };
+    if rate_limited(&state, &client_ip(&headers, peer.0), RATE_MAX_DEFAULT) {
+        return super::too_many_requests();
+    }
     if q.error.is_some() {
         return Redirect::to("/?sso_error=provider").into_response();
     }
-    match provider.exchange_code(q.code, q.state).await {
+    let (Some(code), Some(state)) = (
+        q.code.filter(|value| !value.is_empty()),
+        q.state.filter(|value| !value.is_empty()),
+    ) else {
+        return Redirect::to("/?sso_error=exchange").into_response();
+    };
+    match provider.exchange_code(code, state).await {
         Ok((_bundle, _claims, relay_token)) => {
             Redirect::to(&format!("/#sso_token={relay_token}")).into_response()
         }

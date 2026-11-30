@@ -22,7 +22,7 @@ async fn interrupted_control_record_reset_prevents_envelope_reuse() {
     let viewer = viewer.unwrap();
     viewer.set_send_buffer_limit(16);
     let control = viewer.open_control_stream().await.unwrap();
-    let (mut writer, _) = control.into_split();
+    let (mut writer, _) = control.into_split().unwrap();
     let mut peer = host.accept_control_stream().await.unwrap();
     // Plaintext before authentication, so only a handshake kind may be written.
     let record = ControlMessage {
@@ -66,6 +66,31 @@ async fn interrupted_control_record_reset_prevents_envelope_reuse() {
             .is_err(),
         "peer must observe terminal reset rather than malformed record reuse"
     );
+}
+
+#[tokio::test]
+async fn shared_control_sender_prevents_exclusive_split_and_is_reused() {
+    let server = QuicServer::new(QuicConfig {
+        bind_addr: "127.0.0.1:0".parse().unwrap(),
+        ..QuicConfig::default()
+    })
+    .unwrap();
+    let address = server.local_addr().unwrap();
+    let client = QuicClient::new(QuicConfig::client_for(address), server.identity()).unwrap();
+    let (host, viewer) = tokio::join!(server.accept(), client.connect(address));
+    let _host = host.unwrap();
+    let viewer = viewer.unwrap();
+    let mut control = viewer.open_control_stream().await.unwrap();
+    let first = control.split_sender();
+    let second = control.split_sender();
+    assert!(
+        Arc::ptr_eq(&first.0, &second.0),
+        "repeated split_sender calls must share the same outbound writer"
+    );
+    assert!(matches!(
+        control.into_split(),
+        Err(LuminaError::Transport(_))
+    ));
 }
 
 #[tokio::test]

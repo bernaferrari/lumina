@@ -48,7 +48,7 @@ impl ControlPeer {
             let connection = client.connect(address).await.unwrap();
             let mut control = connection.open_control_stream().await.unwrap();
             control.enable_crypto(&[0x11; 32], &[0x22; 32]);
-            let (control, _) = control.into_split();
+            let (control, _) = control.into_split().unwrap();
             (connection, control, received, peer)
         });
         let transport = {

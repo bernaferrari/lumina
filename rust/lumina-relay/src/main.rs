@@ -134,7 +134,11 @@ async fn main() -> anyhow::Result<()> {
             .ok()
             .filter(|v| !v.trim().is_empty()),
         open_registration: std::env::var("RELAY_ALLOW_OPEN_REGISTRATION").as_deref() == Ok("1"),
-        oidc: oidc_config.map(|c| Arc::new(OidcProvider::new(c))),
+        oidc: oidc_config
+            .map(OidcProvider::new)
+            .transpose()
+            .context("initialize OIDC HTTP client")?
+            .map(Arc::new),
         sso_store,
         sso_required_groups,
         db_slots: Arc::new(tokio::sync::Semaphore::new(db_connections)),

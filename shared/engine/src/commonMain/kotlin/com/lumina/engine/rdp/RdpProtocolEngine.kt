@@ -1,17 +1,19 @@
 package com.lumina.engine.rdp
 
 import com.lumina.domain.coroutines.suspendRunCatching
-import com.lumina.domain.logging.LuminaLog
 import com.lumina.domain.model.NegotiatedSession
 import com.lumina.domain.model.RemoteDisplay
 import com.lumina.domain.model.Resolution
 import com.lumina.domain.model.SshTunnelConfig
 import com.lumina.domain.model.StreamMetrics
 import com.lumina.domain.model.TransportType
+import com.lumina.engine.platform.OwnedRdpSession
 import com.lumina.engine.platform.PlatformRust
 import com.lumina.engine.platform.RdpConnectOptions
+import com.lumina.engine.platform.RdpDesktop
 import com.lumina.engine.platform.RustSftpListing
 import com.lumina.engine.platform.resolveIncomingDirectory
+import com.lumina.engine.platform.toRemoteDisplay
 import com.lumina.engine.protocol.AudioFrame
 import com.lumina.engine.protocol.ClipboardPayload
 import com.lumina.engine.protocol.ConnectionEvent
@@ -85,16 +87,9 @@ class RdpProtocolEngine(
         this.nativeSessionBackend = nativeSessionBackend
     }
 
-    /**
-     * True between a successful [PlatformRust.rdpConnectConfig] and the matching teardown in
-     * [disconnect]. Distinct from [isConnected] (which is set only after a full open) so a
-     * half-open session is still torn down while [disconnect] stays idempotent for callers.
-     */
     @Volatile
-    private var nativeSessionOpen = false
-
-    @Volatile
-    private var nativeToken: ULong? = null
+    private var nativeConnection: RdpConnection? = null
+    private var backendOpen = false
 
     // Mid-session transport failures retry openSession like the VNC engine;
     // exhaustion is reported through connectionEvents instead of crashing.
@@ -112,13 +107,6 @@ class RdpProtocolEngine(
     private val _clipboard = MutableSharedFlow<ClipboardPayload>(extraBufferCapacity = 4)
     private val _metrics = MutableStateFlow(StreamMetrics())
     private val _displays = MutableStateFlow<List<RemoteDisplay>>(emptyList())
-
-    @Volatile
-    private var sshTunnel: SshTunnelConfig? = null
-
-    private var pointerX = 0
-    private var pointerY = 0
-    private var buttonMask = 0
 
     override fun setAppForeground(foreground: Boolean) {
         appForeground.value = foreground
@@ -158,112 +146,101 @@ class RdpProtocolEngine(
             // Count a retry only when it is admitted to native contact, after all visibility waits.
             reconnectAttempts++
         }
-        connectionGeneration.begin()
+        val generation = connectionGeneration.begin()
         nativeSessionBackend?.let { backend ->
             backend.open(session)
-            nativeSessionOpen = true
+            backendOpen = true
             currentCoroutineContext().ensureActive()
             isConnected = true
             if (recoveryOwner != null) connectionEventsChannel.trySend(ConnectionEvent.Reconnected)
-            sessionJob?.cancel()
-            sessionJob = scope.launch { pumpFrames() }
+            sessionJob = scope.launch { pumpFrames(generation) }
             return@withContext
         }
         val endpoint =
             parseRdpEndpoint(session.hostAddress)
                 ?: error("RDP host address missing (expected rdp://host:3389)")
-        val attempt = recoveryGeneration
-        nativeOwner.withLock {
+        val owner = checkNotNull(currentCoroutineContext()[Job])
+        check(pendingNativeConnect.compareAndSet(null, owner))
+        val native = try {
             currentCoroutineContext().ensureActive()
-            if (attempt != recoveryGeneration) throw CancellationException("RDP attempt retired")
-            val owner = checkNotNull(currentCoroutineContext()[Job])
-            check(pendingNativeConnect.compareAndSet(null, owner))
-            val token = try {
-                currentCoroutineContext().ensureActive()
-                if (attempt != recoveryGeneration) throw CancellationException("RDP attempt retired")
-                PlatformRust.rdpConnectConfig(
-                    RdpConnectOptions(
-                        host = endpoint.host,
-                        port = endpoint.port,
-                        username = session.rdpUsername ?: endpoint.username.orEmpty(),
-                        password = session.rdpPassword ?: endpoint.password.orEmpty(),
-                        domain = session.rdpDomain ?: endpoint.domain,
-                        pinnedFingerprint = session.rdpTlsFingerprint,
-                    ),
-                )
-            } finally {
-                pendingNativeConnect.compareAndSet(owner, null)
-            }
-            try {
-                currentCoroutineContext().ensureActive()
-                if (attempt != recoveryGeneration) throw CancellationException("RDP attempt retired")
-                refreshDisplays()
-                currentCoroutineContext().ensureActive()
-                nativeToken = token
-                nativeSessionOpen = true
-                sshTunnel = session.sshTunnel
-            } catch (error: Throwable) {
-                runCatching { PlatformRust.rdpDisconnectForSession(token) }
-                throw error
-            }
+            PlatformRust.openRdpSession(
+                RdpConnectOptions(
+                    host = endpoint.host,
+                    port = endpoint.port,
+                    username = session.rdpUsername ?: endpoint.username.orEmpty(),
+                    password = session.rdpPassword ?: endpoint.password.orEmpty(),
+                    domain = session.rdpDomain ?: endpoint.domain,
+                    pinnedFingerprint = session.rdpTlsFingerprint,
+                ),
+            )
+        } finally {
+            pendingNativeConnect.compareAndSet(owner, null)
         }
-        isConnected = true
-        if (recoveryOwner != null) connectionEventsChannel.trySend(ConnectionEvent.Reconnected)
-        // A previous pump from an earlier attempt must never race this session.
-        sessionJob?.cancel()
-        sessionJob = scope.launch { pumpFrames() }
+        var installed = false
+        try {
+            val connection = RdpConnection(native = native, generation = generation, tunnel = session.sshTunnel)
+            val desktop = native.desktop()
+            currentCoroutineContext().ensureActive()
+            installed = connectionGeneration.publishIfCurrent(generation) {
+                nativeConnection = connection
+                publishDesktop(desktop)
+                _metrics.value = _metrics.value.copy(resolution = Resolution(desktop.width, desktop.height))
+                isConnected = true
+                if (recoveryOwner != null) connectionEventsChannel.trySend(ConnectionEvent.Reconnected)
+                sessionJob = scope.launch(Dispatchers.IO) { pumpFrames(generation, connection) }
+            }
+            if (!installed) throw CancellationException("RDP connection retired during open")
+        } finally {
+            if (!installed) native.close()
+        }
     }
 
     override suspend fun disconnect(): Result<Unit> = suspendRunCatching {
-        connectionGeneration.retire()
-        fileTransfers.interruptActive()
-        val hadSession = lastSession != null || sessionJob != null || nativeSessionOpen || isConnected
-        recoveryGeneration++
-        pendingNativeConnect.value?.cancel()
-        lastSession = null
-        reconnectAttempts = 0
-        val retiringJob = sessionJob
-        sessionJob = null
+        var retiringJob: Job? = null
+        var retiringConnection: RdpConnection? = null
+        connectionGeneration.retire {
+            val hadSession = lastSession != null || sessionJob != null || nativeConnection != null || backendOpen
+            fileTransfers.interruptActive()
+            recoveryGeneration++
+            pendingNativeConnect.value?.cancel()
+            lastSession = null
+            reconnectAttempts = 0
+            retiringJob = sessionJob
+            sessionJob = null
+            retiringConnection = nativeConnection
+            nativeConnection = null
+            isConnected = false
+            _videoFrames.value = null
+            _displays.value = emptyList()
+            _metrics.value = StreamMetrics()
+            if (hadSession) closeConnectionEvents()
+        }
         retiringJob?.cancel()
-        // Observable/session state is cleared FIRST so racing pumps observe a
-        // disconnected engine while the native teardown below runs.
-        isConnected = false
-        _videoFrames.value = null
-        pointerX = 0
-        pointerY = 0
-        buttonMask = 0
-        _displays.value = emptyList()
-        _metrics.value = StreamMetrics()
-        sshTunnel = null
-        // A failed open may already have closed native resources while its pump still owns
-        // a delayed or foreground-waiting retry. Retire that owner even when no native close is needed.
-        if (!hadSession) return@suspendRunCatching
         withContext(NonCancellable) {
+            withContext(Dispatchers.IO) { retiringConnection?.native?.close() }
             retiringJob?.join()
-            if (nativeSessionOpen) teardownNativeSession()
-            closeConnectionEvents()
+            closeBackend()
         }
     }
 
-    /**
-     * Native half of teardown, isolated so [attemptReconnect] can reuse it before reopening.
-     * Runs non-cancellable so a cancelled caller still completes native cleanup; individual
-     * native failures are logged and never abort the remaining teardown steps.
-     */
-    private suspend fun teardownNativeSession() = withContext(NonCancellable + Dispatchers.IO) {
-        connectionGeneration.retire()
-        nativeSessionBackend?.let { backend ->
-            suspendRunCatching { backend.close() }
-                .onFailure { LuminaLog.warn("RdpProtocolEngine", "native close failed", it) }
-            nativeSessionOpen = false
-            return@withContext
+    private suspend fun closeBackend() {
+        if (!backendOpen) return
+        backendOpen = false
+        withContext(NonCancellable + Dispatchers.IO) {
+            nativeSessionBackend?.close()
         }
-        nativeOwner.withLock {
-            val token = nativeToken
-            nativeToken = null
-            nativeSessionOpen = false
-            if (token != null) suspendRunCatching { PlatformRust.rdpDisconnectForSession(token) }
+    }
+
+    private suspend fun retireForRecovery(generation: Long, connection: RdpConnection?): Boolean {
+        val retired = connectionGeneration.retireIfCurrent(generation) {
+            nativeConnection = null
         }
+        if (!retired) return false
+        withContext(NonCancellable + Dispatchers.IO) {
+            connection?.native?.close()
+            closeBackend()
+        }
+        return true
     }
 
     /**
@@ -276,26 +253,16 @@ class RdpProtocolEngine(
         channel.close()
     }
 
-    private suspend fun <T> withOwnedNativeCall(block: () -> T): T = withContext(Dispatchers.IO) {
-        nativeOwner.withLock {
-            val token = nativeToken
-            if (token == null || suspendRunCatching { PlatformRust.rdpSessionToken() }.getOrNull() != token) {
-                throw UnavailableProtocolOperation("The RDP session was replaced")
-            }
-            block()
-        }
-    }
-
     override suspend fun selectDisplay(index: Int): Result<Unit> = unsupportedProtocolOperation("RDP monitor selection is unavailable")
 
     override suspend fun sendInputEvent(event: InputEvent): Result<Unit> = suspendRunCatching {
-        requireConnected("Input")
-        withOwnedNativeCall {
+        val connection = requireNativeConnection("Input")
+        withContext(Dispatchers.IO) {
             when (event) {
                 is InputEvent.MouseMove -> {
-                    pointerX = event.x
-                    pointerY = event.y
-                    PlatformRust.rdpSendPointer(pointerX, pointerY, buttonMask)
+                    connection.pointerX = event.x
+                    connection.pointerY = event.y
+                    connection.native.sendPointer(connection.pointerX, connection.pointerY, connection.buttonMask)
                 }
                 is InputEvent.MouseButton -> {
                     val bit =
@@ -305,83 +272,83 @@ class RdpProtocolEngine(
                             2 -> 2
                             else -> 1 shl event.button.coerceAtMost(7)
                         }
-                    buttonMask = if (event.pressed) buttonMask or bit else buttonMask and bit.inv()
-                    PlatformRust.rdpSendPointer(pointerX, pointerY, buttonMask)
+                    connection.buttonMask = if (event.pressed) connection.buttonMask or bit else connection.buttonMask and bit.inv()
+                    connection.native.sendPointer(connection.pointerX, connection.pointerY, connection.buttonMask)
                 }
                 is InputEvent.MouseScroll ->
-                    PlatformRust.rdpSendWheel(pointerX, pointerY, event.deltaX, event.deltaY)
+                    connection.native.sendWheel(connection.pointerX, connection.pointerY, event.deltaX, event.deltaY)
                 is InputEvent.Key -> {
-                    rdpScanCode(event.keyCode)?.let { PlatformRust.rdpSendKey(it, event.pressed) }
+                    rdpScanCode(event.keyCode)?.let { connection.native.sendKey(it, event.pressed) }
                 }
-                is InputEvent.Text -> PlatformRust.rdpSendText(event.text)
-                is InputEvent.PasteText -> pasteViaClipboard(event.text)
+                is InputEvent.Text -> connection.native.sendText(event.text)
+                is InputEvent.PasteText -> pasteViaClipboard(connection, event.text)
                 is InputEvent.Touch -> {
                     when (event.action) {
                         com.lumina.engine.protocol.TouchAction.DOWN,
                         com.lumina.engine.protocol.TouchAction.MOVE,
                         -> {
-                            pointerX = event.x.toInt()
-                            pointerY = event.y.toInt()
-                            PlatformRust.rdpSendPointer(pointerX, pointerY, buttonMask)
+                            connection.pointerX = event.x.toInt()
+                            connection.pointerY = event.y.toInt()
+                            connection.native.sendPointer(connection.pointerX, connection.pointerY, connection.buttonMask)
                         }
                         com.lumina.engine.protocol.TouchAction.UP -> {
-                            pointerX = event.x.toInt()
-                            pointerY = event.y.toInt()
-                            buttonMask = 0
-                            PlatformRust.rdpSendPointer(pointerX, pointerY, 0)
+                            connection.pointerX = event.x.toInt()
+                            connection.pointerY = event.y.toInt()
+                            connection.buttonMask = 0
+                            connection.native.sendPointer(connection.pointerX, connection.pointerY, 0)
                         }
                         com.lumina.engine.protocol.TouchAction.CANCEL -> {
-                            buttonMask = 0
-                            PlatformRust.rdpSendPointer(pointerX, pointerY, 0)
+                            connection.buttonMask = 0
+                            connection.native.sendPointer(connection.pointerX, connection.pointerY, 0)
                         }
                     }
                 }
                 is InputEvent.Stylus -> {
-                    pointerX = event.x.toInt()
-                    pointerY = event.y.toInt()
+                    connection.pointerX = event.x.toInt()
+                    connection.pointerY = event.y.toInt()
                     val pressed =
                         event.action != com.lumina.engine.protocol.TouchAction.UP &&
                             event.action != com.lumina.engine.protocol.TouchAction.CANCEL
-                    buttonMask = if (pressed) 1 else 0
-                    PlatformRust.rdpSendPointer(pointerX, pointerY, buttonMask)
+                    connection.buttonMask = if (pressed) 1 else 0
+                    connection.native.sendPointer(connection.pointerX, connection.pointerY, connection.buttonMask)
                 }
             }
         }
     }
 
-    private fun pasteViaClipboard(text: String) {
+    private fun pasteViaClipboard(connection: RdpConnection, text: String) {
         val controlScancode = 0x1D
         val vScancode = 0x2F
-        PlatformRust.rdpSendClipboardText(text)
-        PlatformRust.rdpSendKey(controlScancode, true)
+        connection.native.sendClipboardText(text)
+        connection.native.sendKey(controlScancode, true)
         try {
-            PlatformRust.rdpSendKey(vScancode, true)
-            PlatformRust.rdpSendKey(vScancode, false)
+            connection.native.sendKey(vScancode, true)
+            connection.native.sendKey(vScancode, false)
         } finally {
-            PlatformRust.rdpSendKey(controlScancode, false)
+            connection.native.sendKey(controlScancode, false)
         }
     }
 
     override suspend fun sendClipboard(data: ClipboardPayload): Result<Unit> = suspendRunCatching {
-        requireConnected("Clipboard")
+        val connection = requireNativeConnection("Clipboard")
         val text = data.text.orEmpty()
         val imageBytes = data.imageBytes
         if (text.isEmpty() && (imageBytes == null || imageBytes.isEmpty())) {
             throw FailedProtocolOperation("Clipboard payload is empty")
         }
-        withOwnedNativeCall {
+        withContext(Dispatchers.IO) {
             when {
                 imageBytes != null && imageBytes.isNotEmpty() ->
-                    PlatformRust.rdpSendClipboardImage(imageBytes, data.imageMimeType)
+                    connection.native.sendClipboardImage(imageBytes, data.imageMimeType)
                 text.isNotEmpty() ->
-                    PlatformRust.rdpSendClipboardText(text)
+                    connection.native.sendClipboardText(text)
                 else -> Unit
             }
         }
     }
 
     override suspend fun listRemoteDirectory(path: String): Result<RemoteDirectoryListing> = suspendRunCatching {
-        requireConnected("Remote directory listing")
+        val connection = requireNativeConnection("Remote directory listing")
         when {
             path.isEmpty() ->
                 RemoteDirectoryListing(
@@ -395,7 +362,7 @@ class RdpProtocolEngine(
                                 path = SHARE_ROOT,
                             ),
                         )
-                        if (sshTunnel != null) {
+                        if (connection.tunnel != null) {
                             add(
                                 RemoteDirShortcut(
                                     id = "windows",
@@ -408,19 +375,19 @@ class RdpProtocolEngine(
                 )
             path == SHARE_ROOT || path.startsWith("$SHARE_ROOT/") -> {
                 val subpath = path.removePrefix(SHARE_ROOT).trimStart('/')
-                val listing = withContext(Dispatchers.IO) { PlatformRust.rdpShareListDirectory(subpath) }
+                val listing = withContext(Dispatchers.IO) { connection.native.shareListDirectory(subpath) }
                 mapShareListing(listing, prefix = SHARE_ROOT)
             }
             path == WINDOWS_ROOT || path.startsWith("$WINDOWS_ROOT/") -> {
                 val subpath = path.removePrefix(WINDOWS_ROOT).removePrefix("/")
                 val listing = withContext(Dispatchers.IO) {
-                    val owner = ensureSftpOpen()
-                    PlatformRust.rdpSftpListOwned(owner, subpath.ifEmpty { "." })
+                    ensureSftpOpen(connection)
+                    connection.native.sftpList(subpath.ifEmpty { "." })
                 }
                 mapSftpListing(listing, prefix = WINDOWS_ROOT)
             }
             else -> {
-                val listing = withContext(Dispatchers.IO) { PlatformRust.rdpShareListDirectory(path) }
+                val listing = withContext(Dispatchers.IO) { connection.native.shareListDirectory(path) }
                 mapShareListing(listing, prefix = SHARE_ROOT)
             }
         }
@@ -432,23 +399,21 @@ class RdpProtocolEngine(
                 "RDP generic transfer does not support downloads; use downloadRemoteFile",
             )
         }
-        requireConnected("File transfer")
+        val connection = requireNativeConnection("File transfer")
         val fileName = request.path.substringAfterLast('/').substringAfterLast('\\')
         fileTransfers.blockingTransfer(fileName, TransferDirection.UPLOAD) {
-            if (sshTunnel != null) {
-                val owner = ensureSftpOpen()
-                withContext(Dispatchers.IO) { PlatformRust.rdpSftpUploadOwned(owner, request.path, fileName) }
+            if (connection.tunnel != null) {
+                ensureSftpOpen(connection)
+                withContext(Dispatchers.IO) { connection.native.sftpUpload(request.path, fileName) }
             } else {
-                PlatformRust.rdpShareUploadLocal(request.path, fileName)
+                withContext(Dispatchers.IO) { connection.native.shareUploadLocal(request.path, fileName) }
             }
         }.getOrThrow()
     }
 
     override suspend fun downloadRemoteFile(remotePath: String): Result<FileTransferHandle> = suspendRunCatching {
-        requireConnected("Remote file download")
-        val generation = nativeToken
-            ?: throw UnavailableProtocolOperation("The RDP session ended.")
-        val fileName = remotePath.substringAfterLast('/').substringAfterLast('\\')
+        val connection = requireNativeConnection("Remote file download")
+        val fileName = rdpDownloadFileName(remotePath)
         val windows = remotePath == WINDOWS_ROOT || remotePath.startsWith("$WINDOWS_ROOT/")
         val share = remotePath == SHARE_ROOT || remotePath.startsWith("$SHARE_ROOT/")
         if (!windows && !share) {
@@ -456,8 +421,8 @@ class RdpProtocolEngine(
         }
         fileTransfers.blockingDownload(fileName) {
             withContext(Dispatchers.IO) {
-                if (windows) ensureSftpOpen(generation)
-                PlatformRust.rdpReceiveFile(generation, remotePath, fileName, "${resolveIncomingDirectory()}/$fileName")
+                if (windows) ensureSftpOpen(connection)
+                connection.native.receiveFile(remotePath, fileName, "${resolveIncomingDirectory()}/$fileName")
             }
         }.getOrThrow()
     }
@@ -468,36 +433,26 @@ class RdpProtocolEngine(
                 ?: return unsupportedProtocolOperation(
                     "RDP upload target must be a listed share: or windows: directory",
                 )
-        if (!isConnected) {
-            return Result.failure(
-                UnavailableProtocolOperation(
-                    "File upload requires an active ${transport.name} connection",
-                ),
-            )
+        val connection = try {
+            requireNativeConnection("File upload")
+        } catch (error: Throwable) {
+            return Result.failure(error)
         }
         return suspendRunCatching {
             val fileName = localPath.substringAfterLast('/').substringAfterLast('\\')
             fileTransfers.blockingTransfer(fileName, TransferDirection.UPLOAD) {
+                val remotePath =
+                    if (target.directory.isBlank()) {
+                        fileName
+                    } else {
+                        "${target.directory.trimEnd('/')}/$fileName"
+                    }
                 when (target.backend) {
                     RdpUploadBackend.WINDOWS_SFTP -> {
-                        val owner = ensureSftpOpen()
-                        val remotePath =
-                            if (target.directory.isBlank()) {
-                                fileName
-                            } else {
-                                "${target.directory.trimEnd('/')}/$fileName"
-                            }
-                        withContext(Dispatchers.IO) { PlatformRust.rdpSftpUploadOwned(owner, localPath, remotePath) }
+                        ensureSftpOpen(connection)
+                        withContext(Dispatchers.IO) { connection.native.sftpUpload(localPath, remotePath) }
                     }
-                    RdpUploadBackend.SHARE -> {
-                        val remotePath =
-                            if (target.directory.isBlank()) {
-                                fileName
-                            } else {
-                                "${target.directory.trimEnd('/')}/$fileName"
-                            }
-                        PlatformRust.rdpShareUploadLocal(localPath, remotePath)
-                    }
+                    RdpUploadBackend.SHARE -> withContext(Dispatchers.IO) { connection.native.shareUploadLocal(localPath, remotePath) }
                 }
             }.getOrThrow()
         }
@@ -509,39 +464,41 @@ class RdpProtocolEngine(
 
     override suspend fun sendAudioFrame(frame: AudioFrame): Result<Unit> = unsupportedProtocolOperation("Audio is not available over RDP")
 
-    private fun refreshDisplays(updateMetrics: Boolean = true) {
-        // IronRDP renders one composite desktop and cannot select an individual monitor.
-        val width = PlatformRust.rdpWidth()
-        val height = PlatformRust.rdpHeight()
-        val name = PlatformRust.rdpDesktopName()
-        _displays.value =
+    private fun requireNativeConnection(operation: String, connection: RdpConnection? = nativeConnection): RdpConnection {
+        requireConnected(operation)
+        if (connection == null || !connectionGeneration.isCurrent(connection.generation)) {
+            throw UnavailableProtocolOperation("$operation requires an active RDP connection")
+        }
+        return connection
+    }
+
+    private fun publishDesktop(desktop: RdpDesktop) {
+        _displays.value = desktop.displays.map { it.toRemoteDisplay() }.ifEmpty {
             listOf(
                 RemoteDisplay(
                     index = 0,
-                    width = width,
-                    height = height,
-                    name = name.ifBlank { "RDP Desktop" },
+                    width = desktop.width,
+                    height = desktop.height,
+                    name = desktop.name.ifBlank { "RDP Desktop" },
                     primary = true,
                 ),
             )
-        if (updateMetrics) _metrics.value = _metrics.value.copy(resolution = Resolution(width, height))
+        }
     }
 
-    private suspend fun ensureSftpOpen(generation: ULong? = nativeToken): ULong {
-        if (generation == null) throw UnavailableProtocolOperation("The RDP session was replaced")
-        val tunnel = nativeOwner.withLock {
-            if (nativeToken != generation) throw UnavailableProtocolOperation("The RDP session was replaced")
-            sshTunnel ?: throw UnsupportedProtocolOperation("Windows RDP directories require an OpenSSH tunnel")
-        }
+    private suspend fun ensureSftpOpen(connection: RdpConnection) {
+        val tunnel = connection.tunnel
+            ?: throw UnsupportedProtocolOperation("Windows RDP directories require an OpenSSH tunnel")
         withContext(Dispatchers.IO) {
-            if (!PlatformRust.rdpSftpIsOpenOwned(generation)) {
-                PlatformRust.rdpSftpOpenOwned(generation, tunnel.toRust())
-            }
-            check(PlatformRust.rdpSftpIsOpenOwned(generation)) {
-                throw FailedProtocolOperation("Windows RDP SFTP session could not be opened")
+            connection.sftpOpenMutex.withLock {
+                if (!connection.native.sftpIsOpen()) {
+                    connection.native.sftpOpen(tunnel.toRust())
+                }
+                if (!connection.native.sftpIsOpen()) {
+                    throw FailedProtocolOperation("Windows RDP SFTP session could not be opened")
+                }
             }
         }
-        return generation
     }
 
     private fun mapShareListing(listing: RustSftpListing, prefix: String): RemoteDirectoryListing {
@@ -604,74 +561,69 @@ class RdpProtocolEngine(
         )
     }
 
-    private fun pollNativeFrame(): VideoFrame? {
-        val frame = PlatformRust.rdpPoll()
-        PlatformRust.rdpRequestRemoteClipboard()
-        PlatformRust.rdpPollClipboardText()?.let { text ->
+    private fun pollNativeFrame(connection: RdpConnection): VideoFrame? {
+        val frame = connection.native.poll()
+        connection.native.requestRemoteClipboard()
+        connection.native.pollClipboardText()?.let { text ->
             if (text.isNotEmpty()) {
-                _clipboard.tryEmit(ClipboardPayload(text = text))
+                connectionGeneration.publishIfCurrent(connection.generation) {
+                    _clipboard.tryEmit(ClipboardPayload(text = text))
+                }
             }
         }
-        PlatformRust.rdpPollClipboardImage()?.let { png ->
+        connection.native.pollClipboardImage()?.let { png ->
             if (png.isNotEmpty()) {
-                _clipboard.tryEmit(
-                    ClipboardPayload(imageBytes = png, imageMimeType = "image/png"),
-                )
+                connectionGeneration.publishIfCurrent(connection.generation) {
+                    _clipboard.tryEmit(ClipboardPayload(imageBytes = png, imageMimeType = "image/png"))
+                }
             }
         }
         return frame
     }
 
-    private suspend fun pumpFrames() {
+    private suspend fun pumpFrames(generation: Long, connection: RdpConnection? = null) {
         var frames = 0
         var windowStart = Clock.System.now().toEpochMilliseconds()
         var nextDisplayRefresh = windowStart + 1_000
         try {
-            while (scope.isActive && isConnected) {
+            while (currentCoroutineContext().isActive && connectionGeneration.isCurrent(generation)) {
                 val backend = nativeSessionBackend
-                val frame = if (backend == null) {
-                    nativeOwner.withLock {
-                        if (nativeToken == null || suspendRunCatching { PlatformRust.rdpSessionToken() }.getOrNull() != nativeToken) {
-                            isConnected = false
-                            _videoFrames.value = null
-                            connectionEventsChannel.trySend(
-                                ConnectionEvent.UnrecoverableError(UnavailableProtocolOperation("The RDP session was replaced")),
-                            )
-                            throw CancellationException("RDP session replaced")
-                        }
-                        pollNativeFrame()
-                    }
-                } else {
-                    backend.poll()
-                }
-                if (frame != null) {
-                    val timestampUs = Clock.System.now().toEpochMilliseconds() * 1_000
-                    _videoFrames.value = frame.copy(timestampUs = timestampUs)
-                    frames++
-                    val now = Clock.System.now().toEpochMilliseconds()
-                    if (now - windowStart >= 1_000) {
-                        _metrics.value =
-                            _metrics.value.copy(
-                                fps = frames.toDouble(),
-                                resolution = Resolution(frame.width, frame.height),
-                            )
-                        frames = 0
-                        windowStart = now
-                    }
-                }
+                val frame = if (connection == null) backend?.poll() else pollNativeFrame(connection)
                 val now = Clock.System.now().toEpochMilliseconds()
-                if (backend == null && now >= nextDisplayRefresh) {
-                    refreshDisplays(updateMetrics = false)
-                    nextDisplayRefresh = now + 1_000
+                val desktop = if (connection != null && now >= nextDisplayRefresh) connection.native.desktop() else null
+                val reportFps = now - windowStart >= 1_000
+                if (!connectionGeneration.publishIfCurrent(generation) {
+                        if (frame != null) {
+                            val timestampUs = now * 1_000
+                            _videoFrames.value = frame.copy(timestampUs = timestampUs)
+                            frames++
+                            _metrics.value = _metrics.value.copy(resolution = Resolution(frame.width, frame.height))
+                        }
+                        if (desktop != null) publishDesktop(desktop)
+                        if (reportFps) _metrics.value = _metrics.value.copy(fps = frames.toDouble())
+                    }
+                ) {
+                    return
                 }
-                if (backend != null) delay(16) else kotlinx.coroutines.yield()
+                if (reportFps) {
+                    frames = 0
+                    windowStart = now
+                }
+                if (desktop != null) nextDisplayRefresh = now + 1_000
+                if (connection == null) delay(16) else kotlinx.coroutines.yield()
             }
         } catch (_: CancellationException) {
-            // expected on disconnect
+            // Expected on disconnect.
         } catch (error: Throwable) {
-            isConnected = false
-            _metrics.value = _metrics.value.copy(fps = 0.0)
-            attemptReconnect(error)
+            if (!connectionGeneration.publishIfCurrent(generation) {
+                    isConnected = false
+                    _metrics.value = _metrics.value.copy(fps = 0.0)
+                }
+            ) {
+                return
+            }
+            val recoveryOwner = recoveryGeneration
+            if (retireForRecovery(generation, connection)) attemptReconnect(error, recoveryOwner)
         }
     }
 
@@ -686,9 +638,8 @@ class RdpProtocolEngine(
         return recoveryGeneration == generation && lastSession === session
     }
 
-    private suspend fun attemptReconnect(cause: Throwable) {
+    private suspend fun attemptReconnect(cause: Throwable, generation: Long) {
         val session = lastSession ?: return
-        val generation = recoveryGeneration
         while (reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
             if (!awaitRecoveryForeground(session, generation)) return
             val nextAttempt = reconnectAttempts + 1
@@ -697,7 +648,6 @@ class RdpProtocolEngine(
             if (!awaitRecoveryForeground(session, generation)) return
             // Native cleanup may suspend. Admission inside openSession checks visibility and
             // ownership again before spending a retry or contacting the host.
-            teardownNativeSession()
             if (suspendRunCatching { openSession(session, recoveryOwner = generation) }.isSuccess) return
         }
         if (!awaitRecoveryForeground(session, generation)) return
@@ -705,8 +655,18 @@ class RdpProtocolEngine(
         connectionEventsChannel.trySend(ConnectionEvent.UnrecoverableError(cause))
     }
 
+    private data class RdpConnection(
+        val native: OwnedRdpSession,
+        val generation: Long,
+        val tunnel: SshTunnelConfig?,
+        var pointerX: Int = 0,
+        var pointerY: Int = 0,
+        var buttonMask: Int = 0,
+    ) {
+        val sftpOpenMutex = Mutex()
+    }
+
     companion object {
-        private val nativeOwner = Mutex()
         private const val MAX_RECONNECT_ATTEMPTS = 5
     }
 }
@@ -732,6 +692,23 @@ private fun SshTunnelConfig.toRust() = com.lumina.engine.platform.VncSshConfig(
 
 private const val SHARE_ROOT = "share:"
 private const val WINDOWS_ROOT = "windows:"
+
+internal fun rdpDownloadFileName(remotePath: String): String {
+    val unprefixed = when {
+        remotePath.startsWith(WINDOWS_ROOT) -> remotePath.removePrefix(WINDOWS_ROOT)
+        remotePath.startsWith(SHARE_ROOT) -> remotePath.removePrefix(SHARE_ROOT)
+        else -> remotePath
+    }
+    val fileName = unprefixed.substringAfterLast('/').substringAfterLast('\\')
+    require(
+        fileName.isNotBlank() &&
+            fileName != "." &&
+            fileName != ".." &&
+            !fileName.contains(':') &&
+            fileName.none { it.isISOControl() },
+    ) { "Choose a file with a valid name to download." }
+    return fileName
+}
 
 internal enum class RdpUploadBackend { SHARE, WINDOWS_SFTP }
 

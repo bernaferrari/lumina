@@ -380,7 +380,7 @@ async fn negotiated_bulk_replies_survive_split_ownership_and_following_records()
             .await
             .unwrap();
         }
-        let (mut sender, mut receiver) = control.into_split();
+        let (mut sender, mut receiver) = control.into_split().unwrap();
         let receive = async {
             assert_eq!(receiver.recv_message().await.unwrap(), expected);
             assert_eq!(

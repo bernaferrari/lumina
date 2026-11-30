@@ -9,6 +9,19 @@ import { ConnectionError, AuthenticationError } from "./errors.js";
 /** Matches a 9-digit relay device identifier. */
 const RELAY_DEVICE_RE = /^\d{9}$/;
 
+const RELAY_REQUEST_TIMEOUT_MS = 10_000;
+
+/**
+ * Bound every relay request even when the caller does not provide cancellation.
+ * @param {AbortSignal | null | undefined} callerSignal
+ * @returns {AbortSignal}
+ */
+function requestSignal(callerSignal) {
+  return callerSignal
+    ? AbortSignal.any([callerSignal, AbortSignal.timeout(RELAY_REQUEST_TIMEOUT_MS)])
+    : AbortSignal.timeout(RELAY_REQUEST_TIMEOUT_MS);
+}
+
 export class RelayTotpChallenge extends AuthenticationError {
   /** @param {"totp_required" | "totp_invalid" | "totp_reused"} code */
   constructor(code) {
@@ -91,16 +104,16 @@ export function setRelayBaseUrl(raw) {
  * Fetch the list of currently-online relay devices.
  *
  * @param {string} [baseUrl] Relay origin. Defaults to {@link relayBaseUrl}.
- * @param {{ deviceId?: string, token?: string }} [auth]
+ * @param {{ deviceId?: string, token?: string, signal?: AbortSignal }} [auth]
  * @returns {Promise<Array<any>>} Resolves to the `devices` array (empty if absent).
  * @throws {ConnectionError} If the request fails or the server returns a non-OK status.
  */
-export async function listRelayDevices(baseUrl = relayBaseUrl(), { deviceId, token } = {}) {
+export async function listRelayDevices(baseUrl = relayBaseUrl(), { deviceId, token, signal } = {}) {
   if (!deviceId || !token) return [];
   const url = `${baseUrl}/v1/devices?deviceId=${encodeURIComponent(deviceId)}`;
   let response;
   try {
-    response = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, redirect: "error" });
+    response = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, redirect: "error", signal: requestSignal(signal) });
   } catch (e) {
     throw new ConnectionError(`Device list failed: cannot reach ${url}`, { url, cause: e });
   }
@@ -146,7 +159,7 @@ export async function connectToRelayDevice(deviceId, password, baseUrl = relayBa
   try {
     response = await fetch(url, {
       method: "POST",
-      signal,
+      signal: requestSignal(signal),
       redirect: "error",
       headers: {
         "Content-Type": "application/json",

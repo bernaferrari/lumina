@@ -337,7 +337,7 @@ pub(super) fn browse(
             libc::poll(
                 fds.as_mut_ptr(),
                 fds.len() as libc::nfds_t,
-                remaining.as_millis().min(100) as i32,
+                remaining.as_millis().clamp(1, 100) as i32,
             )
         };
         if ready < 0 {

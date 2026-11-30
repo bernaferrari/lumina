@@ -185,7 +185,7 @@ pub(super) const CONNECT_CANCEL_POLL: std::time::Duration = std::time::Duration:
 
 /// One budget covers every network stage, including peers that establish TLS
 /// but never authenticate, acknowledge the session intent, or open video.
-pub(super) async fn connection_step<T, E>(
+pub(crate) async fn connection_step<T, E>(
     deadline: tokio::time::Instant,
     mut cancelled: impl FnMut() -> bool,
     operation: impl std::future::Future<Output = Result<T, E>>,
@@ -322,12 +322,7 @@ pub(super) fn connect_with_guard(guard: ConnectGuard) -> Result<(), LuminaFfiErr
     record_first_route(&session, guard.disconnect_epoch, &host_candidates)?;
 
     if negotiated_caps.transport == TransportKind::Moq {
-        // connect_moq_viewer() arms this same in-flight gate itself, so our
-        // guard must be dropped before delegating or its begin_connect()
-        // deterministically fails with AlreadyConnected. Dropping early loses
-        // nothing: `disconnect_epoch` is only consumed by the QUIC path below.
-        drop(guard);
-        return crate::moq_transport::connect_moq_viewer_for(session);
+        return crate::moq_transport::connect_moq_viewer_for(guard, Arc::clone(&runtime), deadline);
     }
 
     // A disconnect that raced the handshake must win: never publish into a
@@ -517,7 +512,7 @@ fn establish_quic_session<F: FnMut() -> bool>(
     // a viewer must not silently change the host during read-only connection.
 
     let displays = receive_display_list(runtime, deadline, cancelled, &mut control_stream)?;
-    let (control_sender, control_receiver) = control_stream.into_split();
+    let (control_sender, control_receiver) = control_stream.into_split()?;
     // The async-mutex seam: legacy dispatch sends through
     // engine::send_control_message, which queues on this mutex as a runtime
     // task under a bounded timeout instead of blocking FFI threads.

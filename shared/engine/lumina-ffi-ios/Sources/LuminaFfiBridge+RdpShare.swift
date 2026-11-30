@@ -3,7 +3,7 @@ import Foundation
 extension LuminaFfiBridge {
     @objc public func rdpShareListDirectoryWithPath(_ path: String, error: NSErrorPointer) -> NSDictionary? {
         do {
-            let listing = try LuminaFfi.rdpShareListDirectory(path: path)
+            let listing = try requireRdp().shareListDirectory(path: path)
             return [
                 "currentPath": listing.currentPath,
                 "parentPath": listing.parentPath as Any,
@@ -16,9 +16,6 @@ extension LuminaFfiBridge {
                     ] as NSDictionary
                 },
             ] as NSDictionary
-        } catch let failure as LuminaFfiError {
-            error?.pointee = failure as NSError
-            return nil
         } catch let failure {
             error?.pointee = failure as NSError
             return nil
@@ -31,10 +28,7 @@ extension LuminaFfiBridge {
         error: NSErrorPointer
     ) -> Data? {
         do {
-            return Data(try LuminaFfi.rdpShareReadBytes(remotePath: remotePath, maxBytes: maxBytes))
-        } catch let failure as LuminaFfiError {
-            error?.pointee = failure as NSError
-            return nil
+            return Data(try requireRdp().shareReadBytes(remotePath: remotePath, maxBytes: maxBytes))
         } catch let failure {
             error?.pointee = failure as NSError
             return nil
@@ -47,10 +41,7 @@ extension LuminaFfiBridge {
         error: NSErrorPointer
     ) -> NSNumber? {
         do {
-            return NSNumber(value: try LuminaFfi.rdpShareWriteBytes(data: data, remotePath: remotePath))
-        } catch let failure as LuminaFfiError {
-            error?.pointee = failure as NSError
-            return nil
+            return NSNumber(value: try requireRdp().shareWriteBytes(data: data, remotePath: remotePath))
         } catch let failure {
             error?.pointee = failure as NSError
             return nil
@@ -63,30 +54,7 @@ extension LuminaFfiBridge {
         error: NSErrorPointer
     ) -> NSNumber? {
         do {
-            return NSNumber(value: try LuminaFfi.rdpShareUploadLocal(localPath: localPath, remotePath: remotePath))
-        } catch let failure as LuminaFfiError {
-            error?.pointee = failure as NSError
-            return nil
-        } catch let failure {
-            error?.pointee = failure as NSError
-            return nil
-        }
-    }
-
-    @objc public func rdpReceiveFileWithGeneration(
-        _ generation: UInt64,
-        path: String,
-        fileName: String,
-        localPath: String,
-        error: NSErrorPointer
-    ) -> NSDictionary? {
-        do {
-            return downloadReceipt(try LuminaFfi.rdpReceiveFile(
-                generation: generation,
-                path: path,
-                fileName: fileName,
-                localPath: localPath
-            ))
+            return NSNumber(value: try requireRdp().shareUploadLocal(localPath: localPath, remotePath: remotePath))
         } catch let failure {
             error?.pointee = failure as NSError
             return nil
@@ -99,10 +67,21 @@ extension LuminaFfiBridge {
         error: NSErrorPointer
     ) -> NSNumber? {
         do {
-            return NSNumber(value: try LuminaFfi.rdpShareDownload(remotePath: remotePath, localPath: localPath))
-        } catch let failure as LuminaFfiError {
+            return NSNumber(value: try requireRdp().shareDownload(remotePath: remotePath, localPath: localPath))
+        } catch let failure {
             error?.pointee = failure as NSError
             return nil
+        }
+    }
+
+    @objc public func rdpReceiveFileWithPath(
+        _ path: String,
+        fileName: String,
+        localPath: String,
+        error: NSErrorPointer
+    ) -> NSDictionary? {
+        do {
+            return downloadReceipt(try requireRdp().receiveFile(path: path, fileName: fileName, localPath: localPath))
         } catch let failure {
             error?.pointee = failure as NSError
             return nil
@@ -118,21 +97,21 @@ extension LuminaFfiBridge {
         hostKeyFingerprint: String?,
         remoteHost: String?,
         remotePort: UInt32,
-        generation: UInt64,
         error: NSErrorPointer
     ) -> Bool {
         do {
-            let config = LuminaVncSshConfig(
-                host: host,
-                port: UInt16(port),
-                username: username,
-                password: password,
-                privateKeyPath: privateKeyPath,
-                hostKeyFingerprint: hostKeyFingerprint,
-                remoteHost: remoteHost,
-                remotePort: remotePort > 0 ? UInt16(remotePort) : nil
+            try requireRdp().sftpOpen(
+                config: LuminaVncSshConfig(
+                    host: host,
+                    port: UInt16(port),
+                    username: username,
+                    password: password,
+                    privateKeyPath: privateKeyPath,
+                    hostKeyFingerprint: hostKeyFingerprint,
+                    remoteHost: remoteHost,
+                    remotePort: remotePort > 0 ? UInt16(remotePort) : nil
+                )
             )
-            try LuminaFfi.rdpSftpOpenOwned(generation: generation, config: config)
             return true
         } catch let failure as LuminaFfiError {
             error?.pointee = protocolConfigurationError(failure)
@@ -144,31 +123,16 @@ extension LuminaFfiBridge {
     }
 
     @objc public func rdpSftpClose() {
-        LuminaFfi.rdpSftpClose()
+        ownedRdp?.sftpClose()
     }
 
-    @objc public func rdpSftpIsOpenOwned(_ generation: UInt64) -> Bool {
-        LuminaFfi.rdpSftpIsOpenOwned(generation: generation)
+    @objc public func rdpSftpIsOpen() -> Bool {
+        ownedRdp?.sftpIsOpen() ?? false
     }
 
-    @objc public func rdpSftpListWithPath(_ path: String, generation: UInt64, error: NSErrorPointer) -> NSDictionary? {
+    @objc public func rdpSftpListWithPath(_ path: String, error: NSErrorPointer) -> NSDictionary? {
         do {
-            let listing = try LuminaFfi.rdpSftpListOwned(generation: generation, path: path)
-            return [
-                "currentPath": listing.currentPath,
-                "parentPath": listing.parentPath as Any,
-                "entries": listing.entries.map { entry in
-                    [
-                        "name": entry.name,
-                        "path": entry.path,
-                        "isDirectory": entry.isDir,
-                        "sizeBytes": entry.sizeBytes,
-                    ] as NSDictionary
-                },
-            ] as NSDictionary
-        } catch let failure as LuminaFfiError {
-            error?.pointee = failure as NSError
-            return nil
+            return sftpListing(try requireRdp().sftpList(path: path))
         } catch let failure {
             error?.pointee = failure as NSError
             return nil
@@ -178,18 +142,10 @@ extension LuminaFfiBridge {
     @objc public func rdpSftpDownloadWithRemotePath(
         _ remotePath: String,
         localPath: String,
-        generation: UInt64,
         error: NSErrorPointer
     ) -> NSNumber? {
         do {
-            return NSNumber(value: try LuminaFfi.rdpSftpDownloadOwned(
-                generation: generation,
-                remotePath: remotePath,
-                localPath: localPath
-            ))
-        } catch let failure as LuminaFfiError {
-            error?.pointee = failure as NSError
-            return nil
+            return NSNumber(value: try requireRdp().sftpDownload(remotePath: remotePath, localPath: localPath))
         } catch let failure {
             error?.pointee = failure as NSError
             return nil
@@ -199,18 +155,10 @@ extension LuminaFfiBridge {
     @objc public func rdpSftpUploadWithLocalPath(
         _ localPath: String,
         remotePath: String,
-        generation: UInt64,
         error: NSErrorPointer
     ) -> NSNumber? {
         do {
-            return NSNumber(value: try LuminaFfi.rdpSftpUploadOwned(
-                generation: generation,
-                localPath: localPath,
-                remotePath: remotePath
-            ))
-        } catch let failure as LuminaFfiError {
-            error?.pointee = failure as NSError
-            return nil
+            return NSNumber(value: try requireRdp().sftpUpload(localPath: localPath, remotePath: remotePath))
         } catch let failure {
             error?.pointee = failure as NSError
             return nil

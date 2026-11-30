@@ -23,35 +23,65 @@ pub fn decode_dib_to_png(dib: &[u8]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
+fn dib_dimensions(width: u32, height: u32) -> Result<(usize, usize, usize)> {
+    if width == 0 || height == 0 || width > 16_384 || height > 16_384 {
+        return Err(LuminaError::Other("Unsupported DIB dimensions".into()));
+    }
+    let w = usize::try_from(width).map_err(|_| LuminaError::Other("DIB width overflow".into()))?;
+    let h =
+        usize::try_from(height).map_err(|_| LuminaError::Other("DIB height overflow".into()))?;
+    let rgba_bytes = w
+        .checked_mul(h)
+        .and_then(|pixels| pixels.checked_mul(4))
+        .ok_or_else(|| LuminaError::Other("DIB pixel size overflow".into()))?;
+    if rgba_bytes > 64 * 1024 * 1024 {
+        return Err(LuminaError::Other("DIB exceeds 64 MiB RGBA limit".into()));
+    }
+    let row_bytes = w
+        .checked_mul(3)
+        .and_then(|row| row.checked_add(3))
+        .map(|row| row / 4 * 4)
+        .ok_or_else(|| LuminaError::Other("DIB row size overflow".into()))?;
+    Ok((w, h, row_bytes))
+}
+
 fn rgba_to_dib(img: &DynamicImage) -> Result<Vec<u8>> {
     let rgba = img.to_rgba8();
-    let width = rgba.width() as i32;
-    let height = rgba.height() as i32;
-    let row_bytes = ((width * 3 + 3) / 4) * 4;
-    let pixel_bytes = (row_bytes * height) as usize;
+    let (w, h, row_bytes) = dib_dimensions(rgba.width(), rgba.height())?;
+    let width = i32::try_from(w).map_err(|_| LuminaError::Other("DIB width overflow".into()))?;
+    let height = i32::try_from(h).map_err(|_| LuminaError::Other("DIB height overflow".into()))?;
+    let pixel_bytes = row_bytes
+        .checked_mul(h)
+        .ok_or_else(|| LuminaError::Other("DIB pixel size overflow".into()))?;
     let header_size = 40usize;
-    let mut dib = vec![0u8; header_size + pixel_bytes];
+    let total = header_size
+        .checked_add(pixel_bytes)
+        .ok_or_else(|| LuminaError::Other("DIB size overflow".into()))?;
+    let mut dib = vec![0u8; total];
 
     dib[0..4].copy_from_slice(&40i32.to_le_bytes());
     dib[4..8].copy_from_slice(&width.to_le_bytes());
     dib[8..12].copy_from_slice(&height.to_le_bytes());
     dib[12..14].copy_from_slice(&1u16.to_le_bytes());
     dib[14..16].copy_from_slice(&24u16.to_le_bytes());
-    dib[20..24].copy_from_slice(&(pixel_bytes as i32).to_le_bytes());
+    dib[20..24].copy_from_slice(
+        &i32::try_from(pixel_bytes)
+            .map_err(|_| LuminaError::Other("DIB pixel byte count overflow".into()))?
+            .to_le_bytes(),
+    );
 
     let pixels = rgba.as_raw();
     let mut offset = header_size;
-    for y in (0..height as usize).rev() {
-        let row_start = y * width as usize * 4;
-        for x in 0..width as usize {
+    for y in (0..h).rev() {
+        let row_start = y * w * 4;
+        for x in 0..w {
             let i = row_start + x * 4;
             dib[offset] = pixels[i + 2];
             dib[offset + 1] = pixels[i + 1];
             dib[offset + 2] = pixels[i];
             offset += 3;
         }
-        let pad = row_bytes as usize - width as usize * 3;
-        offset += pad;
+        offset += row_bytes - w * 3;
     }
     Ok(dib)
 }
@@ -60,30 +90,46 @@ fn dib_to_rgba(dib: &[u8]) -> Result<DynamicImage> {
     if dib.len() < 40 {
         return Err(LuminaError::Other("DIB too small".into()));
     }
-    let width = i32::from_le_bytes(dib[4..8].try_into().unwrap());
-    let height = i32::from_le_bytes(dib[8..12].try_into().unwrap()).unsigned_abs();
-    let bpp = u16::from_le_bytes(dib[14..16].try_into().unwrap());
-    if width <= 0 || height == 0 || bpp != 24 {
+    let header = u32::from_le_bytes([dib[0], dib[1], dib[2], dib[3]]) as usize;
+    if !(40..=dib.len()).contains(&header) {
+        return Err(LuminaError::Other("Invalid DIB header size".into()));
+    }
+    let width = i32::from_le_bytes([dib[4], dib[5], dib[6], dib[7]]);
+    let raw_height = i32::from_le_bytes([dib[8], dib[9], dib[10], dib[11]]);
+    let planes = u16::from_le_bytes([dib[12], dib[13]]);
+    let bpp = u16::from_le_bytes([dib[14], dib[15]]);
+    let compression = u32::from_le_bytes([dib[16], dib[17], dib[18], dib[19]]);
+    if width <= 0 || raw_height == 0 || raw_height == i32::MIN {
+        return Err(LuminaError::Other("Unsupported DIB dimensions".into()));
+    }
+    if planes != 1 || compression != 0 || bpp != 24 {
         return Err(LuminaError::Other("Unsupported DIB format".into()));
     }
-    let row_bytes = ((width * 3 + 3) / 4) * 4;
-    let header = 40usize;
-    let needed = header + row_bytes as usize * height as usize;
+    let top_down = raw_height < 0;
+    let height = raw_height.unsigned_abs();
+    let (w, h, row_bytes) = dib_dimensions(width as u32, height)?;
+    let needed = header
+        .checked_add(
+            row_bytes
+                .checked_mul(h)
+                .ok_or_else(|| LuminaError::Other("DIB pixel size overflow".into()))?,
+        )
+        .ok_or_else(|| LuminaError::Other("DIB size overflow".into()))?;
     if dib.len() < needed {
         return Err(LuminaError::Other("Truncated DIB".into()));
     }
-    let mut rgba = vec![255u8; width as usize * height as usize * 4];
-    for y in 0..height as usize {
-        let src_y = height as usize - 1 - y;
-        let src_row = header + src_y * row_bytes as usize;
-        let dst_row = y * width as usize * 4;
-        for x in 0..width as usize {
-            let si = src_row + x * 3;
-            let di = dst_row + x * 4;
-            rgba[di] = dib[si + 2];
-            rgba[di + 1] = dib[si + 1];
-            rgba[di + 2] = dib[si];
-            rgba[di + 3] = 255;
+    let mut rgba = vec![0u8; w * h * 4];
+    for y in 0..h {
+        let src_y = if top_down { y } else { h - 1 - y };
+        let src_row = header + src_y * row_bytes;
+        let dst_row = y * w * 4;
+        for x in 0..w {
+            let src = src_row + x * 3;
+            let dst = dst_row + x * 4;
+            rgba[dst] = dib[src + 2];
+            rgba[dst + 1] = dib[src + 1];
+            rgba[dst + 2] = dib[src];
+            rgba[dst + 3] = 255;
         }
     }
     Ok(DynamicImage::ImageRgba8(
@@ -181,5 +227,49 @@ mod tests {
         assert!(decode_dib_to_png(&make_header(3, 2, 24, 24)).is_ok());
         // Negative height (top-down DIB) with valid pixel buffer decodes without panic.
         assert!(decode_dib_to_png(&make_header(3, -2, 24, 24)).is_ok());
+    }
+    fn regression_dib(width: i32, raw_height: i32, header_size: u32, compression: u32) -> Vec<u8> {
+        let mut dib = vec![0u8; header_size as usize + 8];
+        dib[0..4].copy_from_slice(&header_size.to_le_bytes());
+        dib[4..8].copy_from_slice(&width.to_le_bytes());
+        dib[8..12].copy_from_slice(&raw_height.to_le_bytes());
+        dib[12..14].copy_from_slice(&1u16.to_le_bytes());
+        dib[14..16].copy_from_slice(&24u16.to_le_bytes());
+        dib[16..20].copy_from_slice(&compression.to_le_bytes());
+        dib
+    }
+
+    #[test]
+    fn dib_rejects_overflow_dimensions_without_panicking() {
+        let dib = regression_dib(715_827_883, i32::MIN, 40, 0);
+        assert!(decode_dib_to_png(&dib).is_err());
+    }
+
+    #[test]
+    fn dib_rejects_nonzero_compression() {
+        let dib = regression_dib(1, 1, 40, 1);
+        assert!(decode_dib_to_png(&dib).is_err());
+    }
+
+    #[test]
+    fn top_down_dib_preserves_row_order() {
+        let mut dib = regression_dib(1, -2, 40, 0);
+        dib.truncate(48);
+        dib[40..43].copy_from_slice(&[0, 0, 255]);
+        dib[44..47].copy_from_slice(&[255, 0, 0]);
+        let png = decode_dib_to_png(&dib).unwrap();
+        let image = image::load_from_memory(&png).unwrap().to_rgba8();
+        assert_eq!(image.get_pixel(0, 0).0, [255, 0, 0, 255]);
+        assert_eq!(image.get_pixel(0, 1).0, [0, 0, 255, 255]);
+    }
+
+    #[test]
+    fn bitmap_v4_header_uses_header_size_as_pixel_offset() {
+        let mut dib = regression_dib(1, 1, 108, 0);
+        dib.truncate(112);
+        dib[108..111].copy_from_slice(&[3, 2, 1]);
+        let png = decode_dib_to_png(&dib).unwrap();
+        let image = image::load_from_memory(&png).unwrap().to_rgba8();
+        assert_eq!(image.get_pixel(0, 0).0, [1, 2, 3, 255]);
     }
 }

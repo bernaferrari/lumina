@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# LAN MoQT smoke — relay + host publisher; viewer step is manual (desktop app).
+# Loopback MoQT smoke — relay + host publisher; viewer step is manual (desktop app).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -7,7 +7,7 @@ cd "$ROOT"
 
 WITH_RELAY="${WITH_RELAY:-1}"
 MOQ_RELAY_URL="${MOQ_RELAY_URL:-https://127.0.0.1:4443/}"
-HOST_BIND="${HOST_BIND:-0.0.0.0:4433}"
+HOST_BIND="${HOST_BIND:-127.0.0.1:4433}"
 CERT_PATH="${CERT_PATH:-config/host-cert.der}"
 HOST_ID="${HOST_ID:-$(hostname -s 2>/dev/null || hostname)}"
 
@@ -25,7 +25,7 @@ echo "    Cert:       ${CERT_PATH}"
 echo ""
 echo "Viewer (manual):"
 echo "  1. Settings → Transport → MOQ"
-echo "  2. Connect to host LAN IP:${HOST_BIND##*:} (trust cert on first connect)"
+echo "  2. Connect the local viewer to ${HOST_BIND} (trust cert on first connect)"
 echo "  3. Expect: video via MoQT; mouse/keyboard via QUIC side channel"
 echo "  4. Record row 7 in docs/CRD_SMOKE.md"
 echo ""
@@ -38,9 +38,8 @@ else
   HOST_BIN="rust/target/debug/lumina-host-agent"
 fi
 
-LAN_IP="$(ipconfig getifaddr en0 2>/dev/null || hostname -I 2>/dev/null | awk '{print $1}' || echo "127.0.0.1")"
 echo "==> Starting host (id=${HOST_ID}, Ctrl+C to stop)"
-echo "    Viewer target: ${LAN_IP}:${HOST_BIND##*:}"
+echo "    Viewer target: ${HOST_BIND}"
 exec "$HOST_BIN" \
   --bind "$HOST_BIND" \
   --host-id "$HOST_ID" \

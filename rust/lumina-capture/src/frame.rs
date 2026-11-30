@@ -34,13 +34,13 @@ pub enum PixelFormat {
 
 /// Core Video `420v` — bi-planar NV12 video range.
 #[cfg(all(feature = "sck", target_os = "macos"))]
-const CV_PIXEL_FORMAT_420V: u32 = u32::from_le_bytes(*b"420v");
+const CV_PIXEL_FORMAT_420V: u32 = u32::from_be_bytes(*b"420v");
 /// Core Video `420f` — bi-planar NV12 full range.
 #[cfg(all(feature = "sck", target_os = "macos"))]
-const CV_PIXEL_FORMAT_420F: u32 = u32::from_le_bytes(*b"420f");
+const CV_PIXEL_FORMAT_420F: u32 = u32::from_be_bytes(*b"420f");
 /// Core Video packed BGRA.
 #[cfg(all(feature = "sck", target_os = "macos"))]
-const CV_PIXEL_FORMAT_BGRA: u32 = u32::from_le_bytes(*b"BGRA");
+const CV_PIXEL_FORMAT_BGRA: u32 = u32::from_be_bytes(*b"BGRA");
 
 impl CapturedFrame {
     /// Construct a CPU-backed frame without exposing optional capture backends
@@ -79,6 +79,10 @@ impl CapturedFrame {
             let _ = (max_width, max_height);
             false
         }
+    }
+
+    pub fn has_valid_dimensions(&self) -> bool {
+        (1..=16_384).contains(&self.width) && (1..=16_384).contains(&self.height)
     }
 
     pub fn byte_size(&self) -> usize {
@@ -128,31 +132,21 @@ impl CapturedFrame {
                 return;
             };
             if pixel_buffer.is_planar() && pixel_buffer.plane_count() >= 2 {
-                self.format = PixelFormat::Nv12;
-                self.stride =
-                    u32::try_from(pixel_buffer.bytes_per_row_of_plane(0)).unwrap_or(self.stride);
-                let y_rows = pixel_buffer.height_of_plane(0);
                 let y_stride = pixel_buffer.bytes_per_row_of_plane(0);
-                let uv_rows = pixel_buffer.height_of_plane(1);
                 let uv_stride = pixel_buffer.bytes_per_row_of_plane(1);
-                let mut data = Vec::with_capacity(y_stride * y_rows + uv_stride * uv_rows);
-                if let Some(y_base) = guard.base_address_of_plane(0) {
-                    for row in 0..y_rows {
-                        let start = row * y_stride;
-                        let row_slice =
-                            unsafe { std::slice::from_raw_parts(y_base.add(start), y_stride) };
-                        data.extend_from_slice(row_slice);
-                    }
+                // SAFETY: the READ_ONLY lock guard keeps the pixel buffer alive and
+                // plane_data validates that each returned plane lies inside it.
+                let y = unsafe { guard.plane_data(0) };
+                // SAFETY: same locked-buffer lifetime and bounds guarantee as plane 0.
+                let uv = unsafe { guard.plane_data(1) };
+                if let (Some(y), Some(uv)) = (y, uv)
+                    && let Some((stride, data)) =
+                        pack_nv12(self.width, self.height, y, y_stride, uv, uv_stride)
+                {
+                    self.format = PixelFormat::Nv12;
+                    self.stride = stride;
+                    self.data = data;
                 }
-                if let Some(uv_base) = guard.base_address_of_plane(1) {
-                    for row in 0..uv_rows {
-                        let start = row * uv_stride;
-                        let row_slice =
-                            unsafe { std::slice::from_raw_parts(uv_base.add(start), uv_stride) };
-                        data.extend_from_slice(row_slice);
-                    }
-                }
-                self.data = data;
                 return;
             }
             self.stride = u32::try_from(guard.bytes_per_row()).unwrap_or(self.stride);
@@ -173,10 +167,110 @@ impl CapturedFrame {
 }
 
 #[cfg(all(feature = "sck", target_os = "macos"))]
-pub fn pixel_format_from_cv(value: u32) -> PixelFormat {
+pub fn pixel_format_from_cv(value: u32) -> Option<PixelFormat> {
     match value {
-        CV_PIXEL_FORMAT_420V | CV_PIXEL_FORMAT_420F => PixelFormat::Nv12,
-        CV_PIXEL_FORMAT_BGRA => PixelFormat::Bgra,
-        _ => PixelFormat::Bgra,
+        CV_PIXEL_FORMAT_420V | CV_PIXEL_FORMAT_420F => Some(PixelFormat::Nv12),
+        CV_PIXEL_FORMAT_BGRA => Some(PixelFormat::Bgra),
+        _ => None,
+    }
+}
+
+#[cfg(any(test, all(feature = "sck", target_os = "macos")))]
+fn pack_nv12(
+    width: u32,
+    height: u32,
+    y: &[u8],
+    y_stride: usize,
+    uv: &[u8],
+    uv_stride: usize,
+) -> Option<(u32, Vec<u8>)> {
+    if !(1..=16_384).contains(&width) || !(1..=16_384).contains(&height) {
+        return None;
+    }
+    let dest_stride = width.checked_next_multiple_of(2)? as usize;
+    if y_stride < width as usize || uv_stride < dest_stride {
+        return None;
+    }
+    let y_rows = height as usize;
+    let uv_rows = (height as usize).div_ceil(2);
+    let y_len = y_stride.checked_mul(y_rows)?;
+    let uv_len = uv_stride.checked_mul(uv_rows)?;
+    let y = y.get(..y_len)?;
+    let uv = uv.get(..uv_len)?;
+    let packed_y_len = dest_stride.checked_mul(y_rows)?;
+    let packed_uv_len = dest_stride.checked_mul(uv_rows)?;
+    let total = packed_y_len.checked_add(packed_uv_len)?;
+    if total > lumina_core::frame_layout::MAX_FRAME_BYTES {
+        return None;
+    }
+
+    let mut data = Vec::with_capacity(total);
+    if width as usize == dest_stride && y_stride == dest_stride && uv_stride == dest_stride {
+        data.extend_from_slice(y.get(..packed_y_len)?);
+        data.extend_from_slice(uv.get(..packed_uv_len)?);
+    } else {
+        for row in 0..y_rows {
+            let start = row.checked_mul(y_stride)?;
+            data.extend_from_slice(y.get(start..start + width as usize)?);
+            if dest_stride > width as usize {
+                data.push(0);
+            }
+        }
+        for row in 0..uv_rows {
+            let start = row.checked_mul(uv_stride)?;
+            data.extend_from_slice(uv.get(start..start + dest_stride)?);
+        }
+    }
+    Some((u32::try_from(dest_stride).ok()?, data))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pack_nv12_removes_padding_and_preserves_odd_edges() {
+        let width = 3u32;
+        let height = 3u32;
+        let y_stride = 5usize;
+        let uv_stride = 6usize;
+        let mut y = vec![0xEE; y_stride * height as usize];
+        for row in 0..height as usize {
+            for col in 0..width as usize {
+                y[row * y_stride + col] = (row * 10 + col) as u8;
+            }
+        }
+        let uv_rows = 2usize;
+        let mut uv = vec![0xDD; uv_stride * uv_rows];
+        for row in 0..uv_rows {
+            for col in 0..4 {
+                uv[row * uv_stride + col] = 0x40 + (row * 10 + col) as u8;
+            }
+        }
+        let (stride, packed) = pack_nv12(width, height, &y, y_stride, &uv, uv_stride).unwrap();
+        assert_eq!(stride, 4);
+        assert_eq!(
+            packed,
+            vec![
+                0, 1, 2, 0, 10, 11, 12, 0, 20, 21, 22, 0, 0x40, 0x41, 0x42, 0x43, 0x4A, 0x4B, 0x4C,
+                0x4D,
+            ]
+        );
+    }
+
+    #[test]
+    fn pack_nv12_rejects_truncated_uv() {
+        let y = vec![0; 3 * 3];
+        let uv = vec![0; 5];
+        assert!(pack_nv12(3, 3, &y, 3, &uv, 4).is_none());
+    }
+
+    #[cfg(all(feature = "sck", target_os = "macos"))]
+    #[test]
+    fn core_video_fourcc_uses_big_endian_numeric_constants() {
+        assert_eq!(pixel_format_from_cv(0x34323076), Some(PixelFormat::Nv12));
+        assert_eq!(pixel_format_from_cv(0x34323066), Some(PixelFormat::Nv12));
+        assert_eq!(pixel_format_from_cv(0x42475241), Some(PixelFormat::Bgra));
+        assert_eq!(pixel_format_from_cv(0xdeadbeef), None);
     }
 }

@@ -111,7 +111,7 @@ pub(crate) async fn serve_direct_viewers(listener: DirectListener<'_>) -> anyhow
         // Pairing/revocation is managed by a separate CLI process. Refresh
         // the live trust view at admission so new handshakes consult the
         // CURRENT store: a revoked device fails immediately.
-        if let Err(error) = live_trust.refresh() {
+        if let Err(error) = live_trust.refresh_async().await {
             warn!("Cannot read device trust: {error}");
             connection.close(0, b"device trust unavailable");
             continue;

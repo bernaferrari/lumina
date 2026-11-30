@@ -181,7 +181,7 @@ impl UploadPeer {
                     connection.file_transfer_status_enabled(),
                     "fixture negotiated typed file status"
                 );
-                let (send, mut receive) = control.into_split();
+                let (send, mut receive) = control.into_split().unwrap();
                 let mut send = Some(send);
                 loop {
                     tokio::select! {
@@ -220,7 +220,7 @@ impl UploadPeer {
             );
             (connection, control, peer)
         });
-        let (send, receive) = control.into_split();
+        let (send, receive) = control.into_split().unwrap();
         {
             let mut registry = ENGINE.lock();
             let lease = registry.session_by_generation(owner.generation()).unwrap();

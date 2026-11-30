@@ -11,6 +11,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -57,6 +58,21 @@ class NativeStreamPerformanceBackendTest {
         advanceTimeBy(100)
         runCurrent()
         assertEquals(4L, request.await())
+    }
+
+    @Test fun configureFailsCleanlyWhenHostNeverAppliesTheRequestedEncoder() = runTest {
+        val engine = Engine()
+        val backend = NativeStreamPerformanceBackend({ engine }, { true }, configureTimeoutMs = 300)
+        val config = backend.capabilities().config.copy(mode = "gpu")
+
+        val request = async { runCatching { backend.configure(config) } }
+        advanceUntilIdle()
+
+        val failure = request.await().exceptionOrNull()
+        assertEquals(
+            "Timed out waiting for the computer to apply the GPU encoder.",
+            failure?.message,
+        )
     }
 
     @Test fun failurePreservesOriginalModeAndConnectionReplacementCannotReceiveRestore() = runTest {

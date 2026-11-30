@@ -59,25 +59,44 @@ internal fun companionWindowDropTarget(
 
 internal data class CompanionWindowTile(val address: String, val left: Float, val top: Float, val width: Float, val height: Float)
 
+internal data class PositionedCompanionWindow(
+    val window: DesktopCompanionWindow,
+    val x: Double,
+    val y: Double,
+    val width: Double,
+    val height: Double,
+)
+
+internal fun positionedCompanionWindows(windows: List<DesktopCompanionWindow>): List<PositionedCompanionWindow> =
+    windows.mapNotNull { window ->
+        val x = window.x ?: return@mapNotNull null
+        val y = window.y ?: return@mapNotNull null
+        val width = window.width ?: return@mapNotNull null
+        val height = window.height ?: return@mapNotNull null
+        if (width <= 0 || height <= 0) {
+            null
+        } else {
+            PositionedCompanionWindow(window, x.toDouble(), y.toDouble(), width.toDouble(), height.toDouble())
+        }
+    }
+
 /** Fit compositor bounds without assuming one monitor, positive coordinates, or a particular scale. */
 internal fun companionWindowLayout(windows: List<DesktopCompanionWindow>): List<CompanionWindowTile> {
-    val valid = windows.take(256).filter { it.x != null && it.y != null && (it.width ?: 0) > 0 && (it.height ?: 0) > 0 }
+    val valid = positionedCompanionWindows(windows.take(256))
     if (valid.isEmpty()) return emptyList()
-    val left = valid.minOf { it.x!!.toDouble() }
-    val top = valid.minOf { it.y!!.toDouble() }
-    val width = valid.maxOf { it.x!!.toDouble() + it.width!! } - left
-    val height = valid.maxOf { it.y!!.toDouble() + it.height!! } - top
+    val left = valid.minOf { it.x }
+    val top = valid.minOf { it.y }
+    val width = valid.maxOf { it.x + it.width } - left
+    val height = valid.maxOf { it.y + it.height } - top
     val extent = maxOf(width, height)
+    if (!extent.isFinite() || extent <= 0.0) return emptyList()
     return valid.map {
         CompanionWindowTile(
-            it.address,
-            ((it.x!!.toDouble() - left) / extent).toFloat(),
-            ((it.y!!.toDouble() - top) / extent).toFloat(),
-            (
-                it.width!! /
-                    extent
-                ).toFloat(),
-            (it.height!! / extent).toFloat(),
+            it.window.address,
+            ((it.x - left) / extent).toFloat(),
+            ((it.y - top) / extent).toFloat(),
+            (it.width / extent).toFloat(),
+            (it.height / extent).toFloat(),
         )
     }
 }
@@ -87,6 +106,7 @@ internal fun companionWindowAt(tiles: List<CompanionWindowTile>, width: Float, h
     if (tiles.isEmpty() || width <= inset * 2 || height <= inset * 2) return null
     val extentX = tiles.maxOf { it.left + it.width }
     val extentY = tiles.maxOf { it.top + it.height }
+    if (!extentX.isFinite() || !extentY.isFinite() || extentX <= 0f || extentY <= 0f) return null
     val scale = minOf((width - inset * 2) / extentX, (height - inset * 2) / extentY)
     val origin = Offset((width - extentX * scale) / 2, (height - extentY * scale) / 2)
     return tiles.asReversed().firstOrNull { tile ->

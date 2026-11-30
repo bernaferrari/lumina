@@ -55,7 +55,8 @@ export function createViewerTransport({
   setupDragDropFn = setupDragDrop,
   rememberRelayDeviceFn = rememberRelayDevice,
   readSessionCredentialFn = readSessionCredential,
-  storage = typeof localStorage !== "undefined" ? localStorage : null,
+  storage,
+  connectTimeoutMs,
 }) {
   const gateway = createGatewayConnector({
     els,
@@ -75,6 +76,7 @@ export function createViewerTransport({
     setupDragDropFn,
     readSessionCredentialFn,
     storage,
+    connectTimeoutMs,
   });
 
   /**

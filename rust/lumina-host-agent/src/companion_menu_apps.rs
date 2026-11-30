@@ -5,6 +5,7 @@
 use std::{
     collections::{HashMap, HashSet},
     fmt::Write,
+    io::Read,
     path::{Path, PathBuf},
 };
 
@@ -72,6 +73,18 @@ fn data_roots() -> Vec<PathBuf> {
     roots
 }
 
+fn read_entry_bounded(path: &Path, max_bytes: usize) -> Option<String> {
+    let file = std::fs::File::open(path).ok()?;
+    let mut bytes = Vec::new();
+    file.take((max_bytes as u64).saturating_add(1))
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() > max_bytes {
+        return None;
+    }
+    String::from_utf8(bytes).ok()
+}
+
 fn discover<F>(
     roots: &[PathBuf],
     hides: &str,
@@ -102,12 +115,9 @@ where
             if !seen.insert(desktop_id.clone()) || hidden.contains(&desktop_id) {
                 continue;
             }
-            let Ok(raw) = std::fs::read_to_string(path) else {
+            let Some(raw) = read_entry_bounded(&path, MAX_ENTRY_BYTES) else {
                 continue;
             };
-            if raw.len() > MAX_ENTRY_BYTES {
-                continue;
-            }
             let Some((label, icon)) = entry_fields_with(&raw, desktop, locale, try_exec_available)
             else {
                 continue;
@@ -479,6 +489,31 @@ mod tests {
             "example.desktop",
             &application("Hidden now", "Hidden=true\n"),
         );
+        assert!(
+            discover(
+                std::slice::from_ref(&fixture.root),
+                "",
+                "Hyprland",
+                "",
+                |_| true,
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn oversized_desktop_entry_is_rejected_by_bounded_read() {
+        let fixture = Fixture::new("oversized");
+        let oversized = application(
+            "Oversized",
+            &"X-padding=abcdefghijklmnopqrstuvwxyz
+"
+            .repeat(MAX_ENTRY_BYTES / 32),
+        );
+        assert!(oversized.len() > MAX_ENTRY_BYTES);
+        fixture.write("oversized.desktop", &oversized);
+        let path = fixture.root.join("applications/oversized.desktop");
+        assert!(read_entry_bounded(&path, MAX_ENTRY_BYTES).is_none());
         assert!(
             discover(
                 std::slice::from_ref(&fixture.root),

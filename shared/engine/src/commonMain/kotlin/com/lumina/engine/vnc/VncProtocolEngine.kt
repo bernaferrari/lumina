@@ -403,13 +403,13 @@ class VncProtocolEngine(
             throw FailedProtocolOperation("Clipboard payload is empty")
         }
         if (text.isNotEmpty()) {
-            native.sendClipboard(text)
+            withContext(Dispatchers.IO) { native.sendClipboard(text) }
         }
         val imageBytes = data.imageBytes
         if (imageBytes != null && imageBytes.isNotEmpty()) {
             val sentNatively =
                 suspendRunCatching {
-                    native.sendClipboardImage(imageBytes, data.imageMimeType)
+                    withContext(Dispatchers.IO) { native.sendClipboardImage(imageBytes, data.imageMimeType) }
                 }.isSuccess
             if (!sentNatively) {
                 openSftpIfConfigured(connection)
@@ -428,14 +428,14 @@ class VncProtocolEngine(
                     } else {
                         "C:/Windows/Temp/lumina-clipboard-${Clock.System.now().toEpochMilliseconds()}.$ext"
                     }
-                native.sftpUploadBytes(imageBytes, remotePath)
+                withContext(Dispatchers.IO) { native.sftpUploadBytes(imageBytes, remotePath) }
                 val script =
                     if (connection.useMacClipboardScripts) {
                         VncSshClipboardImage.sendScript(remotePath, ext)
                     } else {
                         VncWindowsClipboardImage.sendScript(remotePath)
                     }
-                native.sshExec(script)
+                withContext(Dispatchers.IO) { native.sshExec(script) }
             } else if (!sentNatively) {
                 error(
                     "VNC image clipboard requires Extended Clipboard (macOS Screen Sharing / TightVNC) " +
@@ -502,7 +502,7 @@ class VncProtocolEngine(
         return fileTransfers.blockingTransfer(fileName, TransferDirection.UPLOAD) {
             ensureSftpOpen(connection)
             val remotePath = if (remoteDirectory.isBlank()) fileName else "${remoteDirectory.trimEnd('/')}/$fileName"
-            connection.native.sftpUpload(localPath, remotePath)
+            withContext(Dispatchers.IO) { connection.native.sftpUpload(localPath, remotePath) }
         }
     }
 
@@ -568,9 +568,12 @@ class VncProtocolEngine(
         native.sendClipboard(text)
         val modifier = connection.pasteModifier
         native.sendKey(modifier, true, revision)
-        native.sendKey(KEY_V, true, revision)
-        native.sendKey(KEY_V, false, revision)
-        native.sendKey(modifier, false, revision)
+        try {
+            native.sendKey(KEY_V, true, revision)
+            native.sendKey(KEY_V, false, revision)
+        } finally {
+            native.sendKey(modifier, false, revision)
+        }
     }
 
     private fun publishDesktop(desktop: VncDesktop) {

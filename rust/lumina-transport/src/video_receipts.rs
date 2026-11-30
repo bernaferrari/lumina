@@ -87,7 +87,10 @@ impl Window {
         if record[..4] != MAGIC {
             return Err(LuminaError::Transport("invalid video receipt".into()));
         }
-        let sequence = u64::from_le_bytes(record[4..].try_into().unwrap());
+        let sequence = u64::from_le_bytes([
+            record[4], record[5], record[6], record[7], record[8], record[9], record[10],
+            record[11],
+        ]);
         if sequence == 0 || sequence > self.sent {
             return Err(LuminaError::Transport(
                 "receipt acknowledges unsent video".into(),

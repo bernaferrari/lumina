@@ -1,4 +1,9 @@
+use super::storage::V3_PREFIX;
 use super::*;
+use crate::trust_key::{KeySource, KeyStores};
+use std::fs;
+use std::path::Path;
+use std::time::Instant;
 
 fn identity() -> Vec<u8> {
     b"host-certificate".to_vec()
@@ -574,6 +579,27 @@ fn live_view_sees_revocation_between_auth_and_next_tick() {
     let mut cli = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
     cli.revoke("phone-a").unwrap();
     live.refresh().unwrap();
+    assert!(live.session_revoked("phone-a"));
+    assert!(live.active_credentials().is_empty());
+
+    let _ = fs::remove_dir_all(root);
+}
+
+#[tokio::test]
+async fn refresh_async_sees_revocation_without_blocking_admission() {
+    let root = std::env::temp_dir().join(format!("lumina-trust-live-async-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    let path = root.join("device-trust.json");
+    let mut store = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+    store.enroll("phone-a", "A", "secret-a", &scopes()).unwrap();
+    let live = std::sync::Arc::new(LiveTrustState::new(store, None));
+
+    live.refresh_async().await.unwrap();
+    assert!(!live.session_revoked("phone-a"));
+    let mut cli = DeviceTrustStore::load_or_migrate(&path, &identity(), None).unwrap();
+    cli.revoke("phone-a").unwrap();
+    live.refresh_async().await.unwrap();
     assert!(live.session_revoked("phone-a"));
     assert!(live.active_credentials().is_empty());
 

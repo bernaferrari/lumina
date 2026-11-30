@@ -161,29 +161,59 @@ fn quote(value: &str) -> Result<String> {
             .replace('$', "$$")
     ))
 }
-fn private_write(path: &Path, bytes: &[u8]) -> Result<()> {
+fn atomic_write(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
     use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    let parent = path.parent().context("private path has no parent")?;
+    let file_name = path
+        .file_name()
+        .context("private path has no file name")?
+        .to_string_lossy();
+    for _ in 0..32 {
+        let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let temporary = parent.join(format!(
+            ".{file_name}.tmp-{}-{sequence}",
+            std::process::id()
+        ));
+        let mut options = fs::OpenOptions::new();
+        options.create_new(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(mode);
+        }
+        let mut file = match options.open(&temporary) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error.into()),
+        };
+        let written = file.write_all(bytes).and_then(|()| file.sync_all());
+        drop(file);
+        if let Err(error) = written {
+            let _ = fs::remove_file(&temporary);
+            return Err(error.into());
+        }
+        match fs::rename(&temporary, path) {
+            Ok(()) => return Ok(()),
+            Err(error) => {
+                let _ = fs::remove_file(&temporary);
+                return Err(error.into());
+            }
+        }
+    }
+    bail!("could not allocate a temporary private-file name")
+}
+
+fn private_write(path: &Path, bytes: &[u8]) -> Result<()> {
     if fs::symlink_metadata(path)
         .map(|m| m.file_type().is_symlink())
         .unwrap_or(false)
     {
         bail!("Refusing a symbolic link for private sharing data");
     }
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options.open(path)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        file.set_permissions(fs::Permissions::from_mode(0o600))?;
-    }
-    file.write_all(bytes)?;
-    Ok(())
+    atomic_write(path, bytes, 0o600)
 }
 
 #[cfg(test)]
@@ -262,6 +292,15 @@ fn pairing_permission_arguments(arguments: &[String]) -> Vec<String> {
     exported
 }
 
+fn systemd_unit_contents(command: &str, working_directory: &str) -> Result<String> {
+    if working_directory.contains(['\n', '\r', '\0']) {
+        bail!("Service working directory cannot contain control characters");
+    }
+    Ok(format!(
+        "[Unit]\nDescription=Lumina desktop sharing\nAfter=graphical-session.target\nPartOf=graphical-session.target\nStartLimitIntervalSec=0\n\n[Service]\nExecStart={command}\nRestart=on-failure\nRestartSec=5\nWorkingDirectory={working_directory}\n\n[Install]\nWantedBy=graphical-session.target\n"
+    ))
+}
+
 fn install(base: &Path, config: &Config) -> Result<()> {
     let binary = std::env::current_exe()?;
     let arguments = host_arguments(config, base);
@@ -277,12 +316,8 @@ fn install(base: &Path, config: &Config) -> Result<()> {
     // WorkingDirectory is a path directive, not an ExecStart argument. systemd
     // treats surrounding quotes as part of the path and rejects it as relative.
     let working_directory = base.to_string_lossy().replace('%', "%%");
-    fs::write(
-        unit_dir.join(UNIT),
-        format!(
-            "[Unit]\nDescription=Lumina desktop sharing\nAfter=graphical-session.target\nPartOf=graphical-session.target\nStartLimitIntervalSec=0\n\n[Service]\nExecStart={command}\nRestart=on-failure\nRestartSec=5\nWorkingDirectory={working_directory}\n\n[Install]\nWantedBy=graphical-session.target\n"
-        ),
-    )?;
+    let unit = systemd_unit_contents(&command, &working_directory)?;
+    atomic_write(&unit_dir.join(UNIT), unit.as_bytes(), 0o644)?;
     systemctl(&["daemon-reload"])
 }
 
@@ -495,8 +530,14 @@ pub fn dispatch() -> Result<bool> {
             let temporary = printed
                 .then(|| PrintedPairingOutput::new(&base))
                 .transpose()?;
-            let output =
-                output.unwrap_or_else(|| temporary.as_ref().expect("printed output").0.clone());
+            let (output, _temporary) = match output {
+                Some(path) => (path, None),
+                None => {
+                    let temporary =
+                        temporary.context("printed pairing output was not allocated")?;
+                    (temporary.0.clone(), Some(temporary))
+                }
+            };
             if ![
                 "identity/host-cert.der",
                 "identity/host-key.der",
@@ -978,5 +1019,37 @@ mod tests {
         drop(b);
         assert!(!b_path.exists());
         fs::remove_dir(&base).unwrap();
+    }
+    #[test]
+    fn systemd_working_directory_rejects_control_characters() {
+        assert!(systemd_unit_contents("/bin/true", "/tmp/lumina").is_ok());
+        for directory in ["/tmp/lu\nmina", "/tmp/lu\rmina", "/tmp/lu\0mina"] {
+            assert!(systemd_unit_contents("/bin/true", directory).is_err());
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn private_write_replaces_atomically_with_private_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir =
+            std::env::temp_dir().join(format!("lumina-sharing-atomic-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.json");
+        private_write(&path, b"first").unwrap();
+        private_write(&path, b"second").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"second");
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert!(fs::read_dir(&dir).unwrap().all(|entry| {
+            !entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .contains(".tmp-")
+        }));
+        fs::remove_dir_all(dir).unwrap();
     }
 }

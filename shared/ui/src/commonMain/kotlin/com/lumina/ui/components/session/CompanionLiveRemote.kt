@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
 import androidx.compose.runtime.getValue
@@ -38,20 +37,13 @@ import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.lumina.engine.protocol.*
 import com.lumina.engine.sunshine.*
-import com.lumina.ui.components.OmarchyAlertDialog
-import com.lumina.ui.components.OmarchyButton
-import com.lumina.ui.components.OmarchyTextButton
 import com.lumina.ui.platform.LuminaBackHandler
 import com.lumina.ui.platform.NativeVideoOverlay
 import com.lumina.ui.platform.prefersOnScreenKeyboard
@@ -394,224 +386,45 @@ internal fun CompanionLiveRemote(
                     }
                 }
                 if (nativeVideo != null && (!nativeVideo.enabled || !nativeVideo.connected || videoStalled)) {
-                    Surface(color = colors.background, modifier = Modifier.fillMaxSize()) {
-                        Column(
-                            Modifier.fillMaxSize().padding(24.dp).semantics { liveRegion = LiveRegionMode.Polite },
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
-                        ) {
-                            Text(
-                                when {
-                                    !nativeVideo.connected -> nativeVideo.status(videoStalled)?.asString() ?: l10nConnectionInterrupted
-                                    !nativeVideo.enabled -> l10nVideoIsTurnedOff2
-                                    else -> l10nVideoInterrupted
-                                },
-                                modifier = Modifier.widthIn(max = EmptyStateBodyWidth),
-                                textAlign = TextAlign.Center,
-                                style = MaterialTheme.typography.titleMedium,
-                            )
-                            if (nativeVideo.connected && !nativeVideo.enabled) {
-                                Text(
-                                    stringResource(Res.string.ui_keyboard_and_desktop_controls_remain_availabl_6968f5),
-                                    modifier = Modifier.widthIn(max = EmptyStateBodyWidth),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    textAlign = TextAlign.Center,
-                                    color = colors.onSurfaceVariant,
-                                )
-                                OmarchyButton(onClick = onEnableVideo, enabled = !nativeVideo.changing) {
-                                    Text(if (nativeVideo.changing) l10nUpdatingVideo else l10nTurnVideoOn)
-                                }
-                            } else {
-                                if (nativeVideo.connectionStatus == com.lumina.domain.model.ConnectionStatus.CONNECTING ||
-                                    nativeVideo.connectionStatus == com.lumina.domain.model.ConnectionStatus.NEGOTIATING ||
-                                    nativeVideo.connectionStatus == com.lumina.domain.model.ConnectionStatus.RECONNECTING
-                                ) {
-                                    CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
-                                } else {
-                                    OmarchyButton(onClick = onRetryVideo ?: onRetry) {
-                                        Text(stringResource(Res.string.session_diagnostic_reconnect))
-                                    }
-                                }
-                                if (!nativeVideo.connected && onLeave != null) {
-                                    OmarchyTextButton(onClick = onLeave) {
-                                        Text(stringResource(Res.string.session_exit_session))
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    NativeVideoInterruptionOverlay(
+                        nativeVideo = nativeVideo,
+                        videoStalled = videoStalled,
+                        onEnableVideo = onEnableVideo,
+                        onRetryVideo = onRetryVideo,
+                        onRetry = onRetry,
+                        onLeave = onLeave,
+                    )
                 }
                 if (nativeVideo == null && videoSurface == null && (!live || videoStalled)) {
-                    Surface(color = colors.background.copy(alpha = .94f), modifier = Modifier.fillMaxSize()) {
-                        Column(
-                            Modifier.fillMaxSize().padding(24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
-                        ) {
-                            val failure = error ?: stream.error
-                            when {
-                                videoStalled -> {
-                                    Icon(com.lumina.ui.components.home.OmarchyHomeIcons.WifiOff, null, Modifier.size(28.dp))
-                                    Text(
-                                        stringResource(Res.string.ui_video_interrupted_7a669f),
-                                        style = MaterialTheme.typography.titleMedium,
-                                        textAlign = TextAlign.Center,
-                                    )
-                                    Text(
-                                        if (retryVideoReconnectsSession) {
-                                            l10nThePictureStoppedUpdating
-                                        } else {
-                                            l10nThePictureStoppedUpdating2
-                                        },
-                                        modifier = Modifier.widthIn(max = EmptyStateBodyWidth),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        textAlign = TextAlign.Center,
-                                        color = colors.onSurfaceVariant,
-                                    )
-                                    onRetryVideo?.let { retry ->
-                                        OmarchyButton(onClick = retry) {
-                                            Text(if (retryVideoReconnectsSession) l10nReconnect else l10nRetryVideo)
-                                        }
-                                    }
-                                    if (videoOnly && onLeave != null) {
-                                        OmarchyTextButton(onClick = onLeave) {
-                                            Text(stringResource(Res.string.session_exit_session))
-                                        }
-                                    }
-                                }
-                                !videoWanted -> {
-                                    Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Monitor, null, Modifier.size(28.dp))
-                                    Text(stringResource(Res.string.ui_video_is_off_78d58e), style = MaterialTheme.typography.titleMedium)
-                                    Text(
-                                        stringResource(videoOffEmptyStateBody(snapshot.supported)),
-                                        modifier = Modifier.widthIn(max = EmptyStateBodyWidth),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        textAlign = TextAlign.Center,
-                                        color = colors.onSurfaceVariant,
-                                    )
-                                    OmarchyButton(onClick = onEnableVideo) { Text(stringResource(Res.string.ui_turn_on_video_ccdbfc)) }
-                                }
-                                pairing -> {
-                                    com.lumina.ui.components.LuminaLoadingIndicator(size = 24.dp)
-                                    Text(stringResource(Res.string.ui_waiting_for_pairing_ddef1c))
-                                }
-                                failure != null || stream.phase == SunshineStreamPhase.FAILED -> {
-                                    Icon(com.lumina.ui.components.home.OmarchyHomeIcons.WifiOff, null, Modifier.size(28.dp))
-                                    Text(
-                                        if (videoOnly) l10nScreenConnectionUnavailable else l10nVideoInterrupted,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        textAlign = TextAlign.Center,
-                                    )
-                                    Text(
-                                        failure ?: l10nTheStreamStopped,
-                                        modifier = Modifier.widthIn(max = EmptyStateBodyWidth),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        textAlign = TextAlign.Center,
-                                        color = colors.onSurfaceVariant,
-                                    )
-                                    // Retry is the way out, so it is the filled button, unless setting up
-                                    // screen viewing is (then that one is, and Retry steps back to text).
-                                    val needsSetup = !paired && failure?.contains("pair", ignoreCase = true) == true
-                                    if (needsSetup) {
-                                        OmarchyTextButton(onClick = onRetry) { Text(stringResource(Res.string.ui_retry_connection_eccee4)) }
-                                    } else {
-                                        OmarchyButton(onClick = onRetry) { Text(stringResource(Res.string.ui_retry_connection_eccee4)) }
-                                    }
-                                    if (needsSetup) {
-                                        OmarchyButton(onClick = {
-                                            pairingDialog = true
-                                        }) { Text(stringResource(Res.string.ux_screen_setup)) }
-                                    }
-                                    if (videoOnly && onLeave != null) {
-                                        OmarchyTextButton(onClick = onLeave) {
-                                            Text(stringResource(Res.string.session_exit_session))
-                                        }
-                                    }
-                                }
-                                // Not paired yet is a step to take, not a failure.
-                                !paired -> {
-                                    Icon(com.lumina.ui.components.home.OmarchyHomeIcons.ScreenShare, null, Modifier.size(28.dp))
-                                    Text(
-                                        if (videoOnly) l10nPairWithSunshine else stringResource(Res.string.ux_screen_setup),
-                                        style = MaterialTheme.typography.titleMedium,
-                                    )
-                                    Text(
-                                        if (videoOnly) {
-                                            l10nOnceSoThisDevice
-                                        } else {
-                                            stringResource(
-                                                Res.string.ux_screen_setup_body,
-                                            )
-                                        },
-                                        modifier = Modifier.widthIn(max = EmptyStateBodyWidth),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        textAlign = TextAlign.Center,
-                                        color = colors.onSurfaceVariant,
-                                    )
-                                    OmarchyButton(onClick = { pairingDialog = true }) { Text(stringResource(Res.string.ux_screen_setup)) }
-                                }
-                                else -> {
-                                    com.lumina.ui.components.LuminaLoadingIndicator(size = 24.dp)
-                                    Text(stringResource(Res.string.ui_connecting_video_96cddc), style = MaterialTheme.typography.bodyMedium)
-                                }
-                            }
-                        }
-                    }
+                    SoftwareVideoPlaceholderOverlay(
+                        videoStalled = videoStalled,
+                        retryVideoReconnectsSession = retryVideoReconnectsSession,
+                        onRetryVideo = onRetryVideo,
+                        videoOnly = videoOnly,
+                        onLeave = onLeave,
+                        videoWanted = videoWanted,
+                        companionSupported = snapshot.supported,
+                        onEnableVideo = onEnableVideo,
+                        pairing = pairing,
+                        error = error,
+                        stream = stream,
+                        paired = paired,
+                        onRetry = onRetry,
+                        onShowPairingSetup = { pairingDialog = true },
+                    )
                 }
                 if (!phoneBar && !controlsExpanded && !keyboard && !modalToolsOpen) {
-                    Surface(
-                        onClick = ::openKeyboard,
-                        enabled = keyboardGate.enabled,
-                        shape = RoundedCornerShape(4.dp),
-                        color = colors.surface.copy(alpha = .94f),
-                        border = BorderStroke(1.dp, colors.outlineVariant),
-                        modifier = Modifier.align(Alignment.BottomStart).padding(12.dp).size(48.dp).semantics {
-                            if (!keyboardGate.enabled) stateDescription = keyboardStateDescription
-                        },
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(com.lumina.ui.components.home.OmarchyHomeIcons.Keyboard, localizedKeyboard, Modifier.size(22.dp))
-                        }
-                    }
-                    // Controls open OVER the picture (RVW-T): immersive survives them,
-                    // and leaving full screen stays its own explicit action.
-                    Row(
-                        Modifier.align(Alignment.BottomEnd).padding(12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Surface(
-                            onClick = { controlsExpanded = true },
-                            shape = RoundedCornerShape(4.dp),
-                            color = colors.surface.copy(alpha = .94f),
-                            border = BorderStroke(1.dp, colors.outlineVariant),
-                            modifier = Modifier.size(48.dp),
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    com.lumina.ui.components.home.OmarchyHomeIcons.ChevronUp,
-                                    l10nShowWindowControls,
-                                    Modifier.size(22.dp),
-                                )
-                            }
-                        }
-                        if (immersive) {
-                            Surface(
-                                onClick = onExitImmersive,
-                                shape = RoundedCornerShape(4.dp),
-                                color = colors.surface.copy(alpha = .94f),
-                                border = BorderStroke(1.dp, colors.outlineVariant),
-                                modifier = Modifier.size(48.dp),
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        com.lumina.ui.components.home.OmarchyHomeIcons.FullscreenExit,
-                                        l10nExitFullScreen,
-                                        Modifier.size(22.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    CollapsedRemoteControlsOverlay(
+                        keyboardGate = keyboardGate,
+                        keyboardStateDescription = keyboardStateDescription,
+                        localizedKeyboard = localizedKeyboard,
+                        l10nShowWindowControls = l10nShowWindowControls,
+                        l10nExitFullScreen = l10nExitFullScreen,
+                        immersive = immersive,
+                        onOpenKeyboard = ::openKeyboard,
+                        onExpandControls = { controlsExpanded = true },
+                        onExitImmersive = onExitImmersive,
+                    )
                 }
             }
         }
@@ -792,69 +605,25 @@ internal fun CompanionLiveRemote(
             }
         }
         if (stream.audioHealth.error != null || inputInterruption != null) {
-            Box(Modifier.align(Alignment.TopCenter)) {
-                NativeVideoOverlay(Alignment.TopCenter) {
-                    Column(Modifier.widthIn(max = 480.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        stream.audioHealth.error?.let { message ->
-                            Text(
-                                message,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.onErrorContainer,
-                                modifier = Modifier.background(colors.errorContainer).padding(12.dp),
-                            )
-                        }
-                        inputInterruption?.let { interruption ->
-                            LiteralInputInterruptionLine(interruption = interruption, onDismiss = onDismissInputInterruption)
-                        }
-                    }
-                }
-            }
+            StreamStatusOverlay(
+                audioError = stream.audioHealth.error,
+                inputInterruption = inputInterruption,
+                onDismissInputInterruption = onDismissInputInterruption,
+            )
         }
     }
     if (pairingDialog) {
-        OmarchyAlertDialog(
-            onDismissRequest = { if (!pairing) pairingDialog = false },
-            title = { Text(stringResource(Res.string.ux_screen_setup)) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (pairingPin == null) {
-                        Text(stringResource(Res.string.ux_screen_pair_body, host ?: stringResource(Res.string.sui_your_computer)))
-                    } else {
-                        // Say exactly where the PIN goes: Sunshine's own web page, on the other computer.
-                        Text(
-                            if (host != null) {
-                                stringResource(Res.string.sui_sunshine_pin_where_host, host)
-                            } else {
-                                stringResource(Res.string.sui_sunshine_pin_where)
-                            },
-                        )
-                        Text(pairingPin, style = MaterialTheme.typography.displaySmall.copy(letterSpacing = 6.sp))
-                        com.lumina.ui.components.home.MonoBlock("https://localhost:47990/pin")
-                        Text(
-                            stringResource(Res.string.ui_lumina_continues_by_itself_once_the_pin_is_ac_19d67b),
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                    error?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                }
-            },
-            confirmButton = {
-                OmarchyTextButton(onClick = onPair, enabled = !pairing && pairingPin == null) {
-                    Text(stringResource(if (pairing) Res.string.ux_pairing_busy else Res.string.ux_start_pairing))
-                }
-            },
-            dismissButton = {
-                OmarchyTextButton(onClick = {
-                    onCancelPair()
-                    pairingDialog = false
-                }) { Text(stringResource(Res.string.cancel)) }
-            },
+        SunshinePairingDialog(
+            pairing = pairing,
+            pairingPin = pairingPin,
+            host = host,
+            error = error,
+            onDismiss = { pairingDialog = false },
+            onPair = onPair,
+            onCancelPair = onCancelPair,
         )
     }
 }
-
-/** Centered empty-state copy wraps at a reading width instead of running across a wide window. */
-private val EmptyStateBodyWidth = 360.dp
 
 /** What docks under the picture on a phone. */
 private enum class PhoneDock { None, Trackpad, Typing }

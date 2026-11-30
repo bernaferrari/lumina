@@ -81,6 +81,19 @@ fn durable_credentials_are_aead_sealed_and_open_transparently() {
 }
 
 #[test]
+fn truncated_sealed_records_fail_cleanly() {
+    let cipher = SecretCipher::random();
+    for len in 0..(SECRET_NONCE_LEN + 16) {
+        let record = vec![0u8; len];
+        let sealed = format!(
+            "{SEALED_PREFIX}{}",
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(record)
+        );
+        assert!(cipher.open(&sealed).is_err(), "len {len}");
+    }
+}
+
+#[test]
 fn plaintext_migration_seals_multiple_batches_and_records_completion() {
     let path = temp_db("migration");
     let store = RelayStore::open(&path).unwrap();

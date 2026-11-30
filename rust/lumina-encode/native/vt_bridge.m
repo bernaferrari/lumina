@@ -279,8 +279,41 @@ void vt_encoder_destroy(VtEncoder *encoder) {
     free(encoder);
 }
 
-static CVPixelBufferRef create_pixel_buffer_from_bgra(
-    const uint8_t *bgra, int32_t width, int32_t height, int32_t stride) {
+static void copy_cpu_pixels_to_bgra_rows(
+    const uint8_t *pixels,
+    int32_t stride,
+    int32_t width,
+    int32_t height,
+    int format,
+    uint8_t *dst,
+    size_t dst_stride) {
+    size_t row_bytes = (size_t)width * 4;
+    for (int32_t y = 0; y < height; y++) {
+        const uint8_t *src_row = pixels + (size_t)y * (size_t)stride;
+        uint8_t *dst_row = dst + (size_t)y * dst_stride;
+        if (format == 0) {
+            memcpy(dst_row, src_row, row_bytes);
+        } else {
+            for (size_t x = 0; x < (size_t)width; x++) {
+                uint8_t r = src_row[x * 4];
+                uint8_t g = src_row[x * 4 + 1];
+                uint8_t b = src_row[x * 4 + 2];
+                uint8_t a = src_row[x * 4 + 3];
+                dst_row[x * 4] = b;
+                dst_row[x * 4 + 1] = g;
+                dst_row[x * 4 + 2] = r;
+                dst_row[x * 4 + 3] = a;
+            }
+        }
+    }
+}
+
+static CVPixelBufferRef create_pixel_buffer_from_cpu(
+    const uint8_t *pixels, int32_t width, int32_t height, int32_t stride, int format) {
+    if (!pixels || width <= 0 || height <= 0 || stride < 0 ||
+        (size_t)stride < (size_t)width * 4 || (format != 0 && format != 1)) {
+        return NULL;
+    }
     CVPixelBufferRef pixel_buffer = NULL;
     NSDictionary *attrs = @{
         (NSString *)kCVPixelBufferIOSurfacePropertiesKey : @{},
@@ -296,13 +329,19 @@ static CVPixelBufferRef create_pixel_buffer_from_bgra(
         return NULL;
     }
 
-    CVPixelBufferLockBaseAddress(pixel_buffer, 0);
+    if (CVPixelBufferLockBaseAddress(pixel_buffer, 0) != kCVReturnSuccess) {
+        CVPixelBufferRelease(pixel_buffer);
+        return NULL;
+    }
     uint8_t *dst = (uint8_t *)CVPixelBufferGetBaseAddress(pixel_buffer);
     size_t dst_stride = CVPixelBufferGetBytesPerRow(pixel_buffer);
     size_t row_bytes = (size_t)width * 4;
-    for (int32_t y = 0; y < height; y++) {
-        memcpy(dst + y * dst_stride, bgra + (size_t)y * (size_t)stride, row_bytes);
+    if (dst == NULL || dst_stride < row_bytes) {
+        CVPixelBufferUnlockBaseAddress(pixel_buffer, 0);
+        CVPixelBufferRelease(pixel_buffer);
+        return NULL;
     }
+    copy_cpu_pixels_to_bgra_rows(pixels, stride, width, height, format, dst, dst_stride);
     CVPixelBufferUnlockBaseAddress(pixel_buffer, 0);
     return pixel_buffer;
 }
@@ -339,8 +378,8 @@ static int vt_encode_pixel_buffer_internal(
     }
 
     encoder->has_packet = 0;
-    // pts_us counts frames; at the frame rate's timescale rate control sees real time.
-    CMTime pts = CMTimeMake(pts_us, encoder->fps > 0 ? encoder->fps : 60);
+    // pts_us is microseconds; CoreMedia therefore uses a 1 MHz timescale.
+    CMTime pts = CMTimeMake(pts_us, 1000000);
     CFDictionaryRef frame_props = NULL;
     if (force_keyframe) {
         frame_props = CFDictionaryCreate(
@@ -388,22 +427,23 @@ static int vt_encode_pixel_buffer_internal(
 
 int vt_encoder_encode(
     VtEncoder *encoder,
-    const uint8_t *bgra,
+    const uint8_t *pixels,
     int32_t width,
     int32_t height,
     int32_t stride,
+    int format,
     int64_t pts_us,
     int force_keyframe,
     uint8_t **out_data,
     size_t *out_len,
     int *is_keyframe) {
-    if (bgra == NULL) {
+    if (pixels == NULL) {
         return 0;
     }
 
     int32_t w = even_dim(width);
     int32_t h = even_dim(height);
-    CVPixelBufferRef pixel_buffer = create_pixel_buffer_from_bgra(bgra, w, h, stride);
+    CVPixelBufferRef pixel_buffer = create_pixel_buffer_from_cpu(pixels, w, h, stride, format);
     if (pixel_buffer == NULL) {
         return 0;
     }

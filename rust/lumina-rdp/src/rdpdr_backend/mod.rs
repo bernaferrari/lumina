@@ -25,6 +25,8 @@ use ironrdp_pdu::PduResult;
 use ironrdp_svc::SvcMessage;
 use tracing::{debug, warn};
 
+const MAX_OPEN_HANDLES: usize = 512;
+
 #[derive(Debug)]
 struct DirEntry {
     name: String,
@@ -60,7 +62,13 @@ pub struct LuminaRdpdrBackend {
 impl LuminaRdpdrBackend {
     pub fn new(drives: Vec<(u32, PathBuf)>) -> Self {
         Self {
-            drives: drives.into_iter().collect(),
+            drives: drives
+                .into_iter()
+                .map(|(id, root)| {
+                    let canonical = root.canonicalize().unwrap_or(root);
+                    (id, canonical)
+                })
+                .collect(),
             handles: HashMap::new(),
             next_file_id: 1,
             pending_scard_messages: Vec::new(),
@@ -75,10 +83,16 @@ impl LuminaRdpdrBackend {
         self.drives.get(&device_id).map(PathBuf::as_path)
     }
 
-    fn alloc_file_id(&mut self) -> u32 {
-        let id = self.next_file_id;
-        self.next_file_id = self.next_file_id.wrapping_add(1).max(1);
-        id
+    fn alloc_file_id(&mut self) -> Option<u32> {
+        if self.handles.len() >= MAX_OPEN_HANDLES {
+            return None;
+        }
+        let mut id = self.next_file_id;
+        while id == 0 || self.handles.contains_key(&id) {
+            id = id.wrapping_add(1);
+        }
+        self.next_file_id = id.wrapping_add(1);
+        Some(id)
     }
 
     fn respond(pdu: RdpdrPdu) -> Vec<SvcMessage> {

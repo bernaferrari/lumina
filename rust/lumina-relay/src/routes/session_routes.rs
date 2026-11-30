@@ -176,8 +176,12 @@ pub(in crate::routes) async fn update_session_notes(
     Path(id): Path<String>,
     Json(body): Json<NotesUpdateRequest>,
 ) -> impl IntoResponse {
-    if rate_limited(&state, &client_ip(&headers, peer.0), RATE_MAX_DEFAULT) {
+    let ip = client_ip(&headers, peer.0);
+    if rate_limited(&state, &ip, RATE_MAX_DEFAULT) {
         return super::too_many_requests();
+    }
+    if let Err(refusal) = refuse_exhausted_auth(&state, &ip) {
+        return refusal;
     }
     let lookup = id.clone();
     let found = db!(state, |s| {
@@ -201,6 +205,7 @@ pub(in crate::routes) async fn update_session_notes(
             .into_response();
     };
     if !device_token_matches(&device.token, &body.token) {
+        record_auth_failure(&state, &ip);
         return (
             StatusCode::UNAUTHORIZED,
             Json(json!({ "error": "invalid token" })),
@@ -451,11 +456,16 @@ pub(in crate::routes) async fn transfer_incoming(
     peer: PeerAddr,
     Query(query): Query<TransferIncomingQuery>,
 ) -> impl IntoResponse {
-    if rate_limited(&state, &client_ip(&headers, peer.0), RATE_MAX_DEFAULT) {
+    let ip = client_ip(&headers, peer.0);
+    if rate_limited(&state, &ip, RATE_MAX_DEFAULT) {
         return super::too_many_requests();
+    }
+    if let Err(refusal) = refuse_exhausted_auth(&state, &ip) {
+        return refusal;
     }
     let lookup = query.device_id.clone();
     let Some(device) = db!(state, |s| s.store.get_device(&lookup)) else {
+        record_auth_failure(&state, &ip);
         return (
             StatusCode::UNAUTHORIZED,
             Json(json!({ "error": "invalid device token" })),
@@ -463,6 +473,7 @@ pub(in crate::routes) async fn transfer_incoming(
             .into_response();
     };
     if !device_token_matches(&device.token, bearer_token(&headers).unwrap_or_default()) {
+        record_auth_failure(&state, &ip);
         return (
             StatusCode::UNAUTHORIZED,
             Json(json!({ "error": "invalid device token" })),
@@ -557,12 +568,26 @@ async fn load_transfer_for_target(
 /// the target can connect.
 pub(in crate::routes) async fn accept_transfer(
     State(state): State<AppState>,
+    headers: HeaderMap,
+    peer: PeerAddr,
     Path(transfer_id): Path<String>,
     Json(body): Json<TransferActionRequest>,
 ) -> impl IntoResponse {
+    let ip = client_ip(&headers, peer.0);
+    if rate_limited(&state, &ip, RATE_MAX_DEFAULT) {
+        return super::too_many_requests();
+    }
+    if let Err(refusal) = refuse_exhausted_auth(&state, &ip) {
+        return refusal;
+    }
     let req = match load_transfer_for_target(&state, &transfer_id, &body.token).await {
         Ok(req) => req,
-        Err(response) => return response,
+        Err(response) => {
+            if response.status() == StatusCode::UNAUTHORIZED {
+                record_auth_failure(&state, &ip);
+            }
+            return response;
+        }
     };
     let session_id = req.new_session_id.clone();
     let token = req.new_session_token.clone().unwrap_or_default();
@@ -632,12 +657,26 @@ pub(in crate::routes) async fn accept_transfer(
 /// minted session is torn down so it never lingers as a phantom pending connection.
 pub(in crate::routes) async fn decline_transfer(
     State(state): State<AppState>,
+    headers: HeaderMap,
+    peer: PeerAddr,
     Path(transfer_id): Path<String>,
     Json(body): Json<TransferActionRequest>,
 ) -> impl IntoResponse {
+    let ip = client_ip(&headers, peer.0);
+    if rate_limited(&state, &ip, RATE_MAX_DEFAULT) {
+        return super::too_many_requests();
+    }
+    if let Err(refusal) = refuse_exhausted_auth(&state, &ip) {
+        return refusal;
+    }
     let req = match load_transfer_for_target(&state, &transfer_id, &body.token).await {
         Ok(req) => req,
-        Err(response) => return response,
+        Err(response) => {
+            if response.status() == StatusCode::UNAUTHORIZED {
+                record_auth_failure(&state, &ip);
+            }
+            return response;
+        }
     };
     let lookup = transfer_id.clone();
     if !db!(state, |s| s
@@ -694,6 +733,9 @@ pub(in crate::routes) async fn close_session(
     if rate_limited(&state, &ip, RATE_MAX_DEFAULT) {
         return super::too_many_requests();
     }
+    if let Err(refusal) = refuse_exhausted_auth(&state, &ip) {
+        return refusal;
+    }
     let supplied = body.token.trim().to_string();
     if supplied.is_empty() {
         return (
@@ -724,9 +766,6 @@ pub(in crate::routes) async fn close_session(
     // down by the first close).
     // Viewer OR device-owner token: failures are charged only when neither
     // matched, so owner closes are never counted against the source.
-    if let Err(refusal) = refuse_exhausted_auth(&state, &ip) {
-        return refusal;
-    }
     let viewer_ok = try_or_respond!(validate_session_token(&state, &id, &supplied).await)
         || record.as_ref().is_some_and(|row| {
             // Either session token keeps an already-ended close idempotent.

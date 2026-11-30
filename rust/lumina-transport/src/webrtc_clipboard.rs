@@ -49,10 +49,8 @@ impl ClipboardAssembly {
         let (header, bytes) = part
             .split_at_checked(PART_HEADER_BYTES)
             .ok_or_else(invalid_part)?;
-        let total =
-            u32::from_le_bytes(header[..4].try_into().expect("fixed clipboard header")) as usize;
-        let offset =
-            u32::from_le_bytes(header[4..].try_into().expect("fixed clipboard header")) as usize;
+        let total = u32::from_le_bytes([header[0], header[1], header[2], header[3]]) as usize;
+        let offset = u32::from_le_bytes([header[4], header[5], header[6], header[7]]) as usize;
         if total == 0
             || total > MAX_CONTROL_PAYLOAD_BYTES
             || offset >= total

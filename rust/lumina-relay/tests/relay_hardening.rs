@@ -575,6 +575,7 @@ async fn a_viewer_that_knows_the_password_cannot_rotate_it() {
     let device = state.store.get_device(&device_id).unwrap().unwrap();
     assert!(verify_password(fresh, &device.password_hash));
     assert!(!verify_password(&password, &device.password_hash));
+    let (_rotated_session, _rotated_viewer_token) = connect(&app, &device_id, fresh).await;
 }
 
 // ── E. Support-code guessing ────────────────────────────────────────────────
@@ -838,6 +839,95 @@ fn the_relay_refuses_sessions_beyond_its_total_capacity() {
     );
 }
 
+#[tokio::test]
+async fn offline_admission_does_not_consume_a_totp_step() {
+    let state = test_state();
+    let app = build_router(state.clone(), false);
+    let (device_id, password, device_token) = register_online(&app, "totp-offline-host").await;
+    let secret = lumina_relay::auth::generate_totp_secret();
+    state
+        .store
+        .set_device_totp(&device_id, Some(&secret))
+        .unwrap();
+    let now = lumina_relay::util::now_epoch() as u64;
+    let code = lumina_relay::auth::totp_code(&secret, now).unwrap();
+    let request =
+        serde_json::json!({ "deviceId": device_id, "password": password, "totpCode": code });
+
+    state
+        .store
+        .set_device_last_seen(&device_id, lumina_relay::util::now_epoch() - 120.0)
+        .unwrap();
+    let (status, _) = post_json(&app, "/v1/devices/connect", request.clone()).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(
+        !state
+            .ephemeral
+            .read()
+            .totp_last_steps
+            .contains_key(&device_id)
+    );
+
+    let (status, _) = post_json(
+        &app,
+        "/v1/devices/heartbeat",
+        serde_json::json!({ "deviceId": device_id, "token": device_token }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, json) = post_json(&app, "/v1/devices/connect", request.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+
+    let (status, json) = post_json(&app, "/v1/devices/connect", request).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(json["code"], "totp_reused");
+}
+
+async fn get_response(app: &axum::Router, uri: &str) -> axum::response::Response {
+    app.clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri(uri)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn sso_callback_provider_and_missing_code_errors_redirect_instead_of_failing_extraction() {
+    let app = build_router(sso_state(), false);
+
+    let response = get_response(&app, "/v1/auth/sso/callback?error=access_denied").await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(
+        response.headers().get("location").unwrap(),
+        "/?sso_error=provider"
+    );
+
+    let response = get_response(&app, "/v1/auth/sso/callback").await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(
+        response.headers().get("location").unwrap(),
+        "/?sso_error=exchange"
+    );
+}
+
+#[tokio::test]
+async fn sso_callback_is_rate_limited() {
+    use lumina_relay::state::RATE_MAX_DEFAULT;
+
+    let app = build_router(sso_state(), false);
+    for _ in 0..RATE_MAX_DEFAULT {
+        let response = get_response(&app, "/v1/auth/sso/callback").await;
+        assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    }
+    let response = get_response(&app, "/v1/auth/sso/callback").await;
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+}
+
 // ── G. SSO /verify binds a single-use relay nonce ───────────────────────────
 
 const IDP: &str = "https://idp.example.com";
@@ -851,7 +941,8 @@ fn sso_state() -> lumina_relay::state::AppState {
         client_id: CLIENT_ID.into(),
         client_secret: CLIENT_SECRET.into(),
         redirect_url: "https://relay.example.com/v1/auth/sso/callback".into(),
-    });
+    })
+    .unwrap();
     // HS256 ID tokens are verified with the client secret, so the test needs
     // no JWKS and no network.
     provider.install_discovery_for_tests(serde_json::json!({
@@ -1177,4 +1268,117 @@ async fn magic_link_stub_route_is_not_exposed() {
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+// ── Round 3: transfer/API authentication budgets ────────────────────────────
+
+async fn open_transfer(
+    app: &axum::Router,
+    session_id: &str,
+    viewer_token: &str,
+    target_id: &str,
+) -> String {
+    let (status, json) = post_json(
+        app,
+        &format!("/v1/sessions/{session_id}/transfer"),
+        serde_json::json!({ "token": viewer_token, "targetDeviceId": target_id }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    json["transferId"].as_str().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn transfer_accept_and_decline_apply_default_rate_limits() {
+    for (action, peer) in [("accept", "198.51.100.201"), ("decline", "198.51.100.202")] {
+        let state = test_state();
+        let app = build_router(state, false);
+        let uri = format!("/v1/sessions/transfer/no-such-transfer/{action}");
+        for index in 0..60 {
+            let (status, _) = post_json_from(
+                &app,
+                &uri,
+                peer,
+                serde_json::json!({ "token": "irrelevant" }),
+            )
+            .await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{action} request {index}");
+        }
+        let (status, _) = post_json_from(
+            &app,
+            &uri,
+            peer,
+            serde_json::json!({ "token": "irrelevant" }),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::TOO_MANY_REQUESTS,
+            "{action} must rate-limit"
+        );
+    }
+}
+
+#[tokio::test]
+async fn transfer_accept_and_decline_charge_invalid_tokens_to_auth_budget() {
+    use lumina_relay::state::{RATE_MAX_AUTH_FAILURES, RATE_WINDOW};
+
+    for action in ["accept", "decline"] {
+        let state = test_state();
+        let app = build_router(state.clone(), false);
+        let (device_id, password, _) = register_online(&app, "budget-transfer-host").await;
+        let (target_id, _, target_token) = register_online(&app, "budget-transfer-target").await;
+        let (session_id, viewer) = connect(&app, &device_id, &password).await;
+        let transfer_id = open_transfer(&app, &session_id, &viewer, &target_id).await;
+        for _ in 0..RATE_MAX_AUTH_FAILURES - 1 {
+            state.limiter.record(
+                "auth-fail",
+                "127.0.0.1",
+                RATE_MAX_AUTH_FAILURES as u64,
+                RATE_WINDOW,
+            );
+        }
+
+        let uri = format!("/v1/sessions/transfer/{transfer_id}/{action}");
+        let (status, _) = post_json(&app, &uri, serde_json::json!({ "token": "wrong" })).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{action} wrong token");
+        let (status, _) = post_json(&app, &uri, serde_json::json!({ "token": target_token })).await;
+        assert_eq!(
+            status,
+            StatusCode::TOO_MANY_REQUESTS,
+            "{action} must refuse an exhausted source before looking up the transfer"
+        );
+    }
+}
+
+#[tokio::test]
+async fn api_create_session_charges_invalid_tokens_to_auth_budget() {
+    use lumina_relay::state::{RATE_MAX_AUTH_FAILURES, RATE_WINDOW};
+
+    let state = test_state();
+    let app = build_router(state.clone(), false);
+    let (device_id, _, device_token) = register_online(&app, "api-budget-host").await;
+    for _ in 0..RATE_MAX_AUTH_FAILURES - 1 {
+        state.limiter.record(
+            "auth-fail",
+            "127.0.0.1",
+            RATE_MAX_AUTH_FAILURES as u64,
+            RATE_WINDOW,
+        );
+    }
+
+    let (status, _) = post_json(
+        &app,
+        "/v1/api/sessions/create",
+        serde_json::json!({ "deviceId": device_id, "token": "wrong" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _) = post_json(
+        &app,
+        "/v1/api/sessions/create",
+        serde_json::json!({ "deviceId": device_id, "token": device_token }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
 }

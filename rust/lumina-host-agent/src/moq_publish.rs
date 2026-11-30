@@ -15,7 +15,7 @@ use lumina_crypto::{
     salted_password_video_key,
 };
 use lumina_encode::video::EncodedVideoFrame;
-use lumina_moq::{DEFAULT_NAMESPACE, DEFAULT_RELAY_PORT, KeyframeRequester, spawn_moq_publisher};
+use lumina_moq::{DEFAULT_NAMESPACE, KeyframeRequester, spawn_moq_publisher};
 use lumina_transport::latest::accept_encoded_frame;
 use std::path::Path;
 use tokio::sync::broadcast;
@@ -84,8 +84,41 @@ fn publication_encryptor_with(
     moq_encryptor_from_salt(credential, salt).map(Some)
 }
 
+pub(crate) fn loopback_relay_url(value: &str) -> Result<Url, String> {
+    let with_scheme;
+    let raw = if value.contains("://") {
+        value
+    } else {
+        with_scheme = format!("https://{value}");
+        &with_scheme
+    };
+    let mut url = Url::parse(raw).map_err(|_| "Invalid MoQ relay URL".to_owned())?;
+    let local = match url.host() {
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        Some(url::Host::Domain("localhost")) => {
+            url.set_host(Some("127.0.0.1"))
+                .map_err(|_| "Invalid MoQ relay host".to_owned())?;
+            true
+        }
+        Some(url::Host::Domain(host)) => host
+            .parse::<std::net::Ipv4Addr>()
+            .is_ok_and(|ip| ip.is_loopback()),
+        _ => false,
+    };
+    if !local
+        || !matches!(url.scheme(), "https" | "moqt")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port() == Some(0)
+    {
+        return Err("Shared MoQ video requires a loopback HTTPS or moqt relay".into());
+    }
+    Ok(url)
+}
+
 pub fn spawn_if_enabled(
-    moq_relay: Option<&str>,
+    moq_relay: Option<&Url>,
     cert_out: &Path,
     packet_tx: &broadcast::Sender<EncodedVideoFrame>,
     e2ee_credential: &[u8],
@@ -105,58 +138,59 @@ pub fn spawn_if_enabled(
             return;
         }
     };
-    let relay_url = parse_relay_url(relay).unwrap_or_else(|| {
-        Url::parse(&format!("https://127.0.0.1:{DEFAULT_RELAY_PORT}/")).expect("valid")
-    });
+    let relay_url = relay.clone();
     let (video_tx, video_rx) = broadcast::channel::<VideoPacket>(32);
     let mut encoded_rx = packet_tx.subscribe();
     let bridge_keyframe = request_keyframe.clone();
 
-    std::thread::spawn(move || {
-        let rt = tokio::runtime::Runtime::new().expect("tokio");
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+        tracing::error!("MoQ publication requires the host runtime");
+        return;
+    };
+    runtime.spawn(async move {
         let mut encryptor = encryptor;
         // A broadcast lag or a failed payload transform can lose a decoder
         // reference. Keep the stream silent until a keyframe re-establishes
         // a decodable chain.
         let mut needs_keyframe = true;
-        rt.block_on(async move {
-            loop {
-                match encoded_rx.recv().await {
-                    Ok(encoded) => {
-                        if !accept_encoded_frame(&mut needs_keyframe, encoded.is_keyframe) {
-                            continue;
-                        }
-                        let mut packet = VideoPacket {
-                            timestamp_us: encoded.timestamp_us,
-                            width: encoded.width,
-                            height: encoded.height,
-                            keyframe: encoded.is_keyframe,
-                            encrypted: false,
-                            payload: encoded.data,
-                        };
-                        if let Some(moq) = encryptor.as_mut()
-                            && let Err(error) = encrypt_video_packet(
-                                &mut moq.encryptor,
-                                &mut packet,
-                                &moq_salt_prefix(&moq.salt),
-                            )
-                        {
-                            tracing::warn!("MOQ video authentication failed: {error}");
-                            needs_keyframe = true;
-                            bridge_keyframe();
-                            continue;
-                        }
-                        let _ = video_tx.send(packet);
+        loop {
+            match encoded_rx.recv().await {
+                Ok(encoded) => {
+                    if !accept_encoded_frame(&mut needs_keyframe, encoded.is_keyframe) {
+                        continue;
                     }
-                    Err(broadcast::error::RecvError::Lagged(_)) => {
-                        // Ask the encoder for the keyframe this gate now needs.
+                    let mut packet = VideoPacket {
+                        timestamp_us: encoded.timestamp_us,
+                        width: encoded.width,
+                        height: encoded.height,
+                        keyframe: encoded.is_keyframe,
+                        encrypted: false,
+                        payload: encoded.data,
+                    };
+                    if let Some(moq) = encryptor.as_mut()
+                        && let Err(error) = encrypt_video_packet(
+                            &mut moq.encryptor,
+                            &mut packet,
+                            &moq_salt_prefix(&moq.salt),
+                        )
+                    {
+                        tracing::warn!("MOQ video authentication failed: {error}");
                         needs_keyframe = true;
                         bridge_keyframe();
+                        continue;
                     }
-                    Err(broadcast::error::RecvError::Closed) => break,
+                    if video_tx.send(packet).is_err() {
+                        break;
+                    }
                 }
+                Err(broadcast::error::RecvError::Lagged(_)) => {
+                    // Ask the encoder for the keyframe this gate now needs.
+                    needs_keyframe = true;
+                    bridge_keyframe();
+                }
+                Err(broadcast::error::RecvError::Closed) => break,
             }
-        });
+        }
     });
     spawn_moq_publisher(
         relay_url,
@@ -169,14 +203,6 @@ pub fn spawn_if_enabled(
         "MOQ publisher started (namespace={DEFAULT_NAMESPACE}, relay={relay}, e2ee={})",
         !e2ee_credential.is_empty()
     );
-}
-
-fn parse_relay_url(relay: &str) -> Option<Url> {
-    if relay.starts_with("http://") || relay.starts_with("https://") {
-        Url::parse(relay).ok()
-    } else {
-        Url::parse(&format!("https://{relay}/")).ok()
-    }
 }
 
 #[cfg(test)]

@@ -39,8 +39,9 @@ class MainActivity :
 
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
-        launchLink = launchLink.onNewIntent(intent.dataString)
-        setIntent(intent)
+        val incoming = intent.dataString
+        launchLink = launchLink.onNewIntent(incoming)
+        setIntent(if (incoming != null) android.content.Intent(intent).setData(null) else intent)
     }
 
     override fun updateSessionWindow(connected: Boolean, appLockRequired: Boolean) {
@@ -51,25 +52,28 @@ class MainActivity :
     @RequiresApi(Build.VERSION_CODES.Q)
     override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
         super.onTopResumedActivityChanged(isTopResumedActivity)
-        if (!isTopResumedActivity && protectedSessionVisible) GlobalContext.get().get<AppLockSession>().lock()
+        if (!isTopResumedActivity && protectedSessionVisible) GlobalContext.getOrNull()?.getOrNull<AppLockSession>()?.lock()
     }
 
     override fun onPause() {
         super.onPause()
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && protectedSessionVisible) {
-            GlobalContext.get().get<AppLockSession>().lock()
+            GlobalContext.getOrNull()?.getOrNull<AppLockSession>()?.lock()
         }
     }
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (autoPictureInPicture.onUserLeaveHint()) {
+        if (autoPictureInPicture.onUserLeaveHint() &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)
+        ) {
             val params =
                 PictureInPictureParams
                     .Builder()
                     .setAspectRatio(Rational(16, 9))
                     .build()
-            enterPictureInPictureMode(params)
+            runCatching { enterPictureInPictureMode(params) }
         }
     }
 

@@ -185,7 +185,7 @@ impl Fixture {
             // buffer makes that setup race the product's 3-second inner send
             // deadline on busy CI machines, before the deadline under test.
             connection.set_send_buffer_limit(128 * 1024);
-            let (writer, _) = stream.into_split();
+            let (writer, _) = stream.into_split().unwrap();
             (connection, Arc::new(tokio::sync::Mutex::new(writer)))
         });
         Self {

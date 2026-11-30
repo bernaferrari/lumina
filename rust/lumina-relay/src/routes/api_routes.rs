@@ -76,8 +76,12 @@ pub(in crate::routes) async fn api_create_session(
     if rate_limited(&state, &ip, RATE_MAX_CONNECT) {
         return super::too_many_requests();
     }
+    if let Err(refusal) = super::refuse_exhausted_auth(&state, &ip) {
+        return refusal;
+    }
     let lookup = body.device_id.clone();
     let Some(device) = db!(state, |s| s.store.get_device(&lookup)) else {
+        super::record_auth_failure(&state, &ip);
         return (
             StatusCode::UNAUTHORIZED,
             Json(json!({ "error": "invalid device credentials" })),
@@ -85,6 +89,7 @@ pub(in crate::routes) async fn api_create_session(
             .into_response();
     };
     if !device_token_matches(&device.token, &body.token) {
+        super::record_auth_failure(&state, &ip);
         return (
             StatusCode::UNAUTHORIZED,
             Json(json!({ "error": "invalid device credentials" })),

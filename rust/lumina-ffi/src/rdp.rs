@@ -1,5 +1,5 @@
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use lumina_rdp::{RdpClient, RdpConnectCancellation, RdpConnectOptions};
@@ -12,7 +12,7 @@ struct RdpSessionState {
     height: u16,
     desktop_name: String,
     #[cfg(feature = "vnc-sftp")]
-    sftp: std::sync::Arc<crate::vnc_sftp::SftpOwner>,
+    sftp: Arc<crate::vnc_sftp::SftpOwner>,
 }
 
 impl Drop for RdpSessionState {
@@ -21,44 +21,6 @@ impl Drop for RdpSessionState {
         #[cfg(feature = "vnc-sftp")]
         self.sftp.retire();
     }
-}
-
-#[cfg(feature = "vnc-sftp")]
-pub(crate) fn sftp_owner() -> Result<std::sync::Arc<crate::vnc_sftp::SftpOwner>, LuminaFfiError> {
-    with_rdp(|state| Ok(state.sftp.clone()))
-}
-
-#[cfg(feature = "vnc-sftp")]
-pub(crate) fn sftp_owner_for(
-    generation: u64,
-) -> Result<std::sync::Arc<crate::vnc_sftp::SftpOwner>, LuminaFfiError> {
-    let guard = RDP.lock().map_err(|_| LuminaFfiError::Transport)?;
-    let slot = guard
-        .as_ref()
-        .filter(|slot| slot.generation == generation)
-        .ok_or(LuminaFfiError::NotInitialized)?;
-    Ok(slot.state.sftp.clone())
-}
-
-/// The legacy RDP surface predates native session handles and therefore still
-/// exposes one active session.  Keep a monotonically increasing generation
-/// beside it so a caller that captures a token cannot later tear down a
-/// replacement session.  The old `rdp_disconnect` remains an intentionally
-/// unguarded compatibility facade; new callers should use the tokenized pair
-/// below until the whole RDP API can accept an owned handle.
-struct SessionSlot<T> {
-    generation: u64,
-    state: T,
-}
-
-type RdpSessionSlot = SessionSlot<RdpSessionState>;
-
-static RDP: Mutex<Option<RdpSessionSlot>> = Mutex::new(None);
-static RDP_NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
-
-#[derive(uniffi::Record, Clone)]
-pub struct LuminaRdpSessionToken {
-    pub generation: u64,
 }
 
 #[derive(uniffi::Record, Clone)]
@@ -75,6 +37,483 @@ pub struct LuminaRdpConnectConfig {
     pub pinned_fingerprint: Option<String>,
 }
 
+#[derive(uniffi::Record, Clone)]
+pub struct LuminaRdpDisplay {
+    pub index: u32,
+    pub width: u32,
+    pub height: u32,
+    pub name: String,
+    pub primary: bool,
+}
+
+#[derive(uniffi::Record)]
+pub struct LuminaRdpDesktop {
+    pub width: u32,
+    pub height: u32,
+    pub name: String,
+    pub displays: Vec<LuminaRdpDisplay>,
+}
+
+#[derive(uniffi::Record, Clone)]
+pub struct LuminaRdpShareEntry {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    pub size_bytes: u64,
+}
+
+#[derive(uniffi::Record, Clone)]
+pub struct LuminaRdpShareListing {
+    pub current_path: String,
+    pub parent_path: Option<String>,
+    pub entries: Vec<LuminaRdpShareEntry>,
+}
+
+#[derive(uniffi::Object)]
+pub struct NativeRdpSession {
+    state: Mutex<Option<RdpSessionState>>,
+    share: lumina_rdp::RdpLocalShare,
+    closed: AtomicBool,
+    #[cfg(feature = "vnc-sftp")]
+    sftp: Arc<crate::vnc_sftp::SftpOwner>,
+}
+
+impl NativeRdpSession {
+    fn new(state: RdpSessionState) -> Self {
+        Self {
+            share: state.client.local_share(),
+            #[cfg(feature = "vnc-sftp")]
+            sftp: state.sftp.clone(),
+            state: Mutex::new(Some(state)),
+            closed: AtomicBool::new(false),
+        }
+    }
+
+    fn with_state<T>(
+        &self,
+        operation: impl FnOnce(&mut RdpSessionState) -> Result<T, LuminaFfiError>,
+    ) -> Result<T, LuminaFfiError> {
+        let mut guard = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        operation(guard.as_mut().ok_or(LuminaFfiError::NotInitialized)?)
+    }
+
+    fn ensure_open(&self) -> Result<(), LuminaFfiError> {
+        if self.closed.load(Ordering::Acquire) {
+            Err(LuminaFfiError::NotInitialized)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn share_transport_error(&self, error: lumina_core::error::LuminaError) -> LuminaFfiError {
+        if self.closed.load(Ordering::Acquire) || share_retired(&error) {
+            LuminaFfiError::NotInitialized
+        } else {
+            LuminaFfiError::Transport
+        }
+    }
+
+    fn share_download_error(&self, error: lumina_core::error::LuminaError) -> LuminaFfiError {
+        if self.closed.load(Ordering::Acquire) || share_retired(&error) {
+            LuminaFfiError::NotInitialized
+        } else {
+            crate::errors::received_download_error(error)
+        }
+    }
+}
+
+fn share_retired(error: &lumina_core::error::LuminaError) -> bool {
+    match error {
+        lumina_core::error::LuminaError::Io(error) => {
+            error.to_string().contains("RDP share session ended")
+        }
+        _ => false,
+    }
+}
+
+#[uniffi::export]
+impl NativeRdpSession {
+    pub fn disconnect(&self) {
+        self.closed.store(true, Ordering::Release);
+        self.share.retire();
+        #[cfg(feature = "vnc-sftp")]
+        self.sftp.retire();
+        self.state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .take();
+    }
+
+    pub fn desktop(&self) -> Result<LuminaRdpDesktop, LuminaFfiError> {
+        self.with_state(|state| {
+            Ok(LuminaRdpDesktop {
+                width: u32::from(state.width),
+                height: u32::from(state.height),
+                name: state.desktop_name.clone(),
+                displays: displays_for(&state.client),
+            })
+        })
+    }
+
+    pub fn peer_fingerprint(&self) -> Result<Option<String>, LuminaFfiError> {
+        self.with_state(|state| Ok(state.client.peer_fingerprint().map(str::to_string)))
+    }
+
+    pub fn request_frame(&self) -> Result<(), LuminaFfiError> {
+        self.with_state(|state| {
+            state
+                .client
+                .refresh_updates()
+                .map_err(|_| LuminaFfiError::Transport)?;
+            state.width = state.client.width();
+            state.height = state.client.height();
+            Ok(())
+        })
+    }
+
+    pub fn poll(&self) -> Result<Option<LuminaVideoFrame>, LuminaFfiError> {
+        self.with_state(|state| {
+            let updated = state
+                .client
+                .poll_updates()
+                .map_err(|_| LuminaFfiError::Transport)?;
+            if !updated {
+                return Ok(None);
+            }
+            state.width = state.client.width();
+            state.height = state.client.height();
+            let rgba = state.client.copy_framebuffer_rgba();
+            Ok(Some(LuminaVideoFrame {
+                width: u32::from(state.width),
+                height: u32::from(state.height),
+                timestamp_us: 0,
+                data: rgba,
+                stride: u32::from(state.width) * 4,
+            }))
+        })
+    }
+
+    pub fn send_pointer(&self, x: u16, y: u16, button_mask: u8) -> Result<(), LuminaFfiError> {
+        self.with_state(|state| {
+            state
+                .client
+                .send_pointer_event(x, y, button_mask)
+                .map_err(|_| LuminaFfiError::Transport)
+        })
+    }
+
+    pub fn send_wheel(
+        &self,
+        x: u16,
+        y: u16,
+        delta_x: i32,
+        delta_y: i32,
+    ) -> Result<(), LuminaFfiError> {
+        self.with_state(|state| {
+            state
+                .client
+                .send_wheel_event(x, y, delta_x, delta_y)
+                .map_err(|_| LuminaFfiError::Transport)
+        })
+    }
+
+    pub fn send_key(&self, key_code: u32, pressed: bool) -> Result<(), LuminaFfiError> {
+        self.with_state(|state| {
+            state
+                .client
+                .send_key_event(key_code, pressed)
+                .map_err(|_| LuminaFfiError::Transport)
+        })
+    }
+
+    pub fn send_text(&self, text: String) -> Result<(), LuminaFfiError> {
+        self.with_state(|state| {
+            state
+                .client
+                .send_text(&text)
+                .map_err(|_| LuminaFfiError::Transport)
+        })
+    }
+
+    pub fn resize_desktop(&self, width: u32, height: u32) -> Result<(), LuminaFfiError> {
+        self.with_state(|state| {
+            state
+                .client
+                .resize_desktop(width, height)
+                .map_err(|_| LuminaFfiError::Transport)
+        })
+    }
+
+    pub fn send_clipboard_text(&self, text: String) -> Result<(), LuminaFfiError> {
+        self.with_state(|state| {
+            state
+                .client
+                .send_clipboard_text(text)
+                .map_err(|_| LuminaFfiError::Transport)
+        })
+    }
+
+    pub fn send_clipboard_image(
+        &self,
+        data: Vec<u8>,
+        mime_type: Option<String>,
+    ) -> Result<(), LuminaFfiError> {
+        self.with_state(|state| {
+            state
+                .client
+                .send_clipboard_image(data, mime_type.as_deref())
+                .map_err(|_| LuminaFfiError::Transport)
+        })
+    }
+
+    pub fn request_remote_clipboard(&self) -> Result<(), LuminaFfiError> {
+        self.with_state(|state| {
+            state
+                .client
+                .request_remote_clipboard()
+                .map_err(|_| LuminaFfiError::Transport)
+        })
+    }
+
+    pub fn poll_clipboard_text(&self) -> Result<Option<String>, LuminaFfiError> {
+        self.with_state(|state| Ok(state.client.take_remote_clipboard_text()))
+    }
+
+    pub fn poll_clipboard_image(&self) -> Result<Option<Vec<u8>>, LuminaFfiError> {
+        self.with_state(|state| Ok(state.client.take_remote_clipboard_image()))
+    }
+
+    pub fn share_list_directory(
+        &self,
+        path: String,
+    ) -> Result<LuminaRdpShareListing, LuminaFfiError> {
+        self.ensure_open()?;
+        let listing = self
+            .share
+            .list_directory(&path)
+            .map_err(|error| self.share_transport_error(error))?;
+        Ok(LuminaRdpShareListing {
+            current_path: listing.current_path,
+            parent_path: listing.parent_path,
+            entries: listing
+                .entries
+                .into_iter()
+                .map(|entry| LuminaRdpShareEntry {
+                    name: entry.name,
+                    path: entry.path,
+                    is_dir: entry.is_dir,
+                    size_bytes: entry.size_bytes,
+                })
+                .collect(),
+        })
+    }
+
+    pub fn share_read_bytes(
+        &self,
+        remote_path: String,
+        max_bytes: u64,
+    ) -> Result<Vec<u8>, LuminaFfiError> {
+        self.ensure_open()?;
+        self.share
+            .read_file_bytes(&remote_path, max_bytes.max(1))
+            .map_err(|error| self.share_transport_error(error))
+    }
+
+    pub fn share_write_bytes(
+        &self,
+        data: Vec<u8>,
+        remote_path: String,
+    ) -> Result<u64, LuminaFfiError> {
+        self.ensure_open()?;
+        self.share
+            .write_file_bytes(&remote_path, &data)
+            .map_err(|error| self.share_download_error(error))
+    }
+
+    pub fn share_upload_local(
+        &self,
+        local_path: String,
+        remote_path: String,
+    ) -> Result<u64, LuminaFfiError> {
+        self.ensure_open()?;
+        self.share
+            .upload_local_file(Path::new(&local_path), &remote_path)
+            .map_err(|error| self.share_download_error(error))
+    }
+
+    pub fn share_download(
+        &self,
+        remote_path: String,
+        local_path: String,
+    ) -> Result<u64, LuminaFfiError> {
+        self.ensure_open()?;
+        self.share
+            .download_to_local(&remote_path, Path::new(&local_path))
+            .map_err(|error| self.share_download_error(error))
+    }
+
+    pub fn receive_file(
+        &self,
+        path: String,
+        file_name: String,
+        local_path: String,
+    ) -> Result<crate::received_download::LuminaDownloadReceipt, LuminaFfiError> {
+        self.ensure_open()?;
+        if let Some(remote_path) = path.strip_prefix("windows:") {
+            #[cfg(feature = "vnc-sftp")]
+            {
+                let remote_path = remote_path.trim_start_matches('/');
+                #[cfg(unix)]
+                {
+                    let _ = local_path;
+                    return self.sftp.receive(remote_path, file_name);
+                }
+                #[cfg(not(unix))]
+                {
+                    let _ = file_name;
+                    return self
+                        .sftp_download(remote_path.into(), local_path)
+                        .map(crate::received_download::saved_directly);
+                }
+            }
+            #[cfg(not(feature = "vnc-sftp"))]
+            {
+                let _ = (remote_path, file_name, local_path);
+                return Err(LuminaFfiError::FileTransfer);
+            }
+        }
+        let remote_path = path
+            .strip_prefix("share:")
+            .ok_or(LuminaFfiError::FileTransfer)?
+            .trim_start_matches('/');
+        #[cfg(unix)]
+        {
+            let _ = local_path;
+            let download = crate::received_download::LocalDownload::reserve(file_name)?;
+            let mut staged = self
+                .share
+                .read_download(remote_path, |reader, size| {
+                    download.read(reader, size, || {
+                        !self.closed.load(Ordering::Acquire) && !share_is_retired(&self.share)
+                    })
+                })
+                .map_err(|error| self.share_download_error(error))?;
+            let accepted = self
+                .share
+                .publish_if_active(|| staged.admit())
+                .map_err(|error| self.share_download_error(error))??;
+            crate::received_download::await_publication(accepted)
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = file_name;
+            self.share
+                .download_to_local(remote_path, Path::new(&local_path))
+                .map(crate::received_download::saved_directly)
+                .map_err(|error| self.share_download_error(error))
+        }
+    }
+}
+
+#[cfg(unix)]
+fn share_is_retired(share: &lumina_rdp::RdpLocalShare) -> bool {
+    share.publish_if_active(|| ()).is_err()
+}
+
+#[cfg(feature = "vnc-sftp")]
+#[uniffi::export]
+impl NativeRdpSession {
+    pub fn sftp_open(&self, config: crate::vnc::LuminaVncSshConfig) -> Result<(), LuminaFfiError> {
+        self.sftp.open(config)
+    }
+
+    pub fn sftp_close(&self) {
+        self.sftp.close();
+    }
+
+    pub fn sftp_is_open(&self) -> bool {
+        self.sftp.client().is_ok()
+    }
+
+    pub fn sftp_list(
+        &self,
+        path: String,
+    ) -> Result<crate::vnc_sftp::LuminaSftpListing, LuminaFfiError> {
+        self.sftp
+            .with_client(|client| crate::vnc_sftp::list_at(client, path))
+    }
+
+    pub fn sftp_download(
+        &self,
+        remote_path: String,
+        local_path: String,
+    ) -> Result<u64, LuminaFfiError> {
+        self.sftp.with_client(|client| {
+            client
+                .download(&remote_path, Path::new(&local_path))
+                .map_err(crate::errors::received_download_error)
+        })
+    }
+
+    pub fn sftp_upload(
+        &self,
+        local_path: String,
+        remote_path: String,
+    ) -> Result<u64, LuminaFfiError> {
+        self.sftp.with_client(|client| {
+            client
+                .upload(Path::new(&local_path), &remote_path)
+                .map_err(crate::errors::received_download_error)
+        })
+    }
+
+    pub fn sftp_read_bytes(
+        &self,
+        remote_path: String,
+        max_bytes: u64,
+    ) -> Result<Vec<u8>, LuminaFfiError> {
+        self.sftp.with_client(|client| {
+            client
+                .read_bytes(&remote_path, max_bytes.max(1))
+                .map_err(LuminaFfiError::from)
+        })
+    }
+
+    pub fn sftp_upload_bytes(
+        &self,
+        data: Vec<u8>,
+        remote_path: String,
+    ) -> Result<u64, LuminaFfiError> {
+        self.sftp.with_client(|client| {
+            client
+                .upload_bytes(&data, &remote_path)
+                .map_err(LuminaFfiError::from)
+        })
+    }
+
+    pub fn ssh_exec(
+        &self,
+        command: String,
+    ) -> Result<crate::vnc_sftp::LuminaSshExecResult, LuminaFfiError> {
+        self.sftp
+            .with_client(|client| crate::vnc_sftp::exec_on(client, command))
+    }
+}
+
+fn displays_for(client: &RdpClient) -> Vec<LuminaRdpDisplay> {
+    client
+        .displays()
+        .iter()
+        .map(|display| LuminaRdpDisplay {
+            index: display.index,
+            width: display.width,
+            height: display.height,
+            name: display.name.clone(),
+            primary: display.primary,
+        })
+        .collect()
+}
+
 #[derive(uniffi::Object)]
 pub struct RdpConnectAttempt {
     cancellation: RdpConnectCancellation,
@@ -84,7 +523,7 @@ pub struct RdpConnectAttempt {
 #[derive(Default)]
 struct AttemptAdmission {
     started: bool,
-    generation: Option<u64>,
+    session: Option<Arc<NativeRdpSession>>,
 }
 
 #[uniffi::export]
@@ -97,7 +536,10 @@ impl RdpConnectAttempt {
         })
     }
 
-    pub fn connect(&self, config: LuminaRdpConnectConfig) -> Result<u64, LuminaFfiError> {
+    pub fn connect(
+        &self,
+        config: LuminaRdpConnectConfig,
+    ) -> Result<Arc<NativeRdpSession>, LuminaFfiError> {
         {
             let mut admission = self
                 .admission
@@ -114,13 +556,13 @@ impl RdpConnectAttempt {
         let mut admission = self
             .admission
             .lock()
-            .map_err(|_| LuminaFfiError::Transport)?;
+            .unwrap_or_else(|error| error.into_inner());
         self.cancellation
             .check()
             .map_err(|_| LuminaFfiError::ConnectionFailed)?;
-        let generation = install_rdp(state)?;
-        admission.generation = Some(generation);
-        Ok(generation)
+        let session = Arc::new(NativeRdpSession::new(state));
+        admission.session = Some(Arc::clone(&session));
+        Ok(session)
     }
 
     pub fn cancel(&self) {
@@ -129,16 +571,10 @@ impl RdpConnectAttempt {
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         self.cancellation.cancel();
-        if let Some(generation) = admission.generation.take() {
-            let _ = rdp_disconnect_for_session(LuminaRdpSessionToken { generation });
+        if let Some(session) = admission.session.take() {
+            session.disconnect();
         }
     }
-}
-
-#[uniffi::export]
-pub fn rdp_connect_config(config: LuminaRdpConnectConfig) -> Result<(), LuminaFfiError> {
-    let state = dial_rdp(config, &RdpConnectCancellation::default())?;
-    install_rdp(state).map(|_| ())
 }
 
 fn dial_rdp(
@@ -163,449 +599,54 @@ fn dial_rdp(
             lumina_core::error::LuminaError::Auth(_) => LuminaFfiError::AuthFailed,
             _ => LuminaFfiError::ConnectionFailed,
         })?;
-    let state = RdpSessionState {
+    Ok(RdpSessionState {
         width: client.width(),
         height: client.height(),
         desktop_name: client.desktop_name().to_string(),
         client,
         #[cfg(feature = "vnc-sftp")]
-        sftp: std::sync::Arc::new(crate::vnc_sftp::SftpOwner::default()),
-    };
-    Ok(state)
-}
-
-fn install_rdp(state: RdpSessionState) -> Result<u64, LuminaFfiError> {
-    let generation = next_rdp_generation();
-    *RDP.lock().map_err(|_| LuminaFfiError::Transport)? =
-        Some(RdpSessionSlot { generation, state });
-    Ok(generation)
-}
-
-/// Return the generation of the current legacy RDP session.
-///
-/// This is an additive ownership seam for callers that may reconnect
-/// concurrently.  A token is only valid for the exact active generation and
-/// is rejected after replacement or disconnect.
-#[uniffi::export]
-pub fn rdp_session_token() -> Result<LuminaRdpSessionToken, LuminaFfiError> {
-    let guard = RDP.lock().map_err(|_| LuminaFfiError::Transport)?;
-    let slot = guard.as_ref().ok_or(LuminaFfiError::NotInitialized)?;
-    Ok(LuminaRdpSessionToken {
-        generation: slot.generation,
+        sftp: Arc::new(crate::vnc_sftp::SftpOwner::default()),
     })
-}
-
-#[uniffi::export]
-pub fn rdp_peer_fingerprint() -> Result<Option<String>, LuminaFfiError> {
-    with_rdp(|state| Ok(state.client.peer_fingerprint().map(str::to_string)))
-}
-
-#[uniffi::export]
-pub fn rdp_disconnect() {
-    if let Ok(mut guard) = RDP.lock() {
-        *guard = None;
-    }
-}
-
-/// Disconnect only the RDP session identified by `token`.
-///
-/// A stale token is deliberately reported as `NotInitialized` and leaves the
-/// current session untouched.  This is the only safe close operation available
-/// without changing every legacy RDP operation to accept an owned handle.
-#[uniffi::export]
-pub fn rdp_disconnect_for_session(token: LuminaRdpSessionToken) -> Result<(), LuminaFfiError> {
-    let mut guard = RDP.lock().map_err(|_| LuminaFfiError::Transport)?;
-    take_if_generation(&mut guard, token.generation)
-        .map(|_| ())
-        .ok_or(LuminaFfiError::NotInitialized)
-}
-
-#[uniffi::export]
-pub fn rdp_width() -> Result<u32, LuminaFfiError> {
-    with_rdp(|state| Ok(state.width as u32))
-}
-
-#[uniffi::export]
-pub fn rdp_height() -> Result<u32, LuminaFfiError> {
-    with_rdp(|state| Ok(state.height as u32))
-}
-
-#[uniffi::export]
-pub fn rdp_desktop_name() -> Result<String, LuminaFfiError> {
-    with_rdp(|state| Ok(state.desktop_name.clone()))
-}
-
-#[uniffi::export]
-pub fn rdp_request_frame() -> Result<(), LuminaFfiError> {
-    with_rdp_mut(|state| {
-        state
-            .client
-            .refresh_updates()
-            .map_err(|_| LuminaFfiError::Transport)?;
-        state.width = state.client.width();
-        state.height = state.client.height();
-        Ok(())
-    })
-}
-
-#[uniffi::export]
-pub fn rdp_poll() -> Result<Option<LuminaVideoFrame>, LuminaFfiError> {
-    let mut guard = RDP.lock().map_err(|_| LuminaFfiError::Transport)?;
-    let slot = guard.as_mut().ok_or(LuminaFfiError::NotInitialized)?;
-    let updated = slot
-        .state
-        .client
-        .poll_updates()
-        .map_err(|_| LuminaFfiError::Transport)?;
-    if !updated {
-        return Ok(None);
-    }
-    slot.state.width = slot.state.client.width();
-    slot.state.height = slot.state.client.height();
-    let rgba = slot.state.client.copy_framebuffer_rgba();
-    Ok(Some(LuminaVideoFrame {
-        width: slot.state.width as u32,
-        height: slot.state.height as u32,
-        timestamp_us: 0,
-        data: rgba,
-        stride: (slot.state.width as u32) * 4,
-    }))
-}
-
-#[uniffi::export]
-pub fn rdp_send_pointer(x: u16, y: u16, button_mask: u8) -> Result<(), LuminaFfiError> {
-    with_rdp_mut(|state| {
-        state
-            .client
-            .send_pointer_event(x, y, button_mask)
-            .map_err(|_| LuminaFfiError::Transport)
-    })
-}
-
-#[uniffi::export]
-pub fn rdp_send_wheel(x: u16, y: u16, delta_x: i32, delta_y: i32) -> Result<(), LuminaFfiError> {
-    with_rdp_mut(|state| {
-        state
-            .client
-            .send_wheel_event(x, y, delta_x, delta_y)
-            .map_err(|_| LuminaFfiError::Transport)
-    })
-}
-
-#[uniffi::export]
-pub fn rdp_send_key(key_code: u32, pressed: bool) -> Result<(), LuminaFfiError> {
-    with_rdp_mut(|state| {
-        state
-            .client
-            .send_key_event(key_code, pressed)
-            .map_err(|_| LuminaFfiError::Transport)
-    })
-}
-
-#[uniffi::export]
-pub fn rdp_send_text(text: String) -> Result<(), LuminaFfiError> {
-    with_rdp_mut(|state| {
-        state
-            .client
-            .send_text(&text)
-            .map_err(|_| LuminaFfiError::Transport)
-    })
-}
-
-#[derive(uniffi::Record, Clone)]
-pub struct LuminaRdpDisplay {
-    pub index: u32,
-    pub width: u32,
-    pub height: u32,
-    pub name: String,
-    pub primary: bool,
-}
-
-#[uniffi::export]
-pub fn rdp_list_displays() -> Result<Vec<LuminaRdpDisplay>, LuminaFfiError> {
-    with_rdp(|state| {
-        Ok(state
-            .client
-            .displays()
-            .iter()
-            .map(|display| LuminaRdpDisplay {
-                index: display.index,
-                width: display.width,
-                height: display.height,
-                name: display.name.clone(),
-                primary: display.primary,
-            })
-            .collect())
-    })
-}
-
-#[uniffi::export]
-pub fn rdp_select_display(index: u32) -> Result<(), LuminaFfiError> {
-    with_rdp(|_| {
-        Err(LuminaFfiError::InvalidInput(format!(
-            "RDP monitor {index} cannot be selected"
-        )))
-    })
-}
-
-#[uniffi::export]
-pub fn rdp_resize_desktop_for_session(
-    token: LuminaRdpSessionToken,
-    width: u32,
-    height: u32,
-) -> Result<(), LuminaFfiError> {
-    let mut guard = RDP.lock().map_err(|_| LuminaFfiError::Transport)?;
-    let slot = guard
-        .as_mut()
-        .filter(|slot| slot.generation == token.generation)
-        .ok_or(LuminaFfiError::NotInitialized)?;
-    slot.state
-        .client
-        .resize_desktop(width, height)
-        .map_err(|_| LuminaFfiError::Transport)
-}
-
-#[uniffi::export]
-pub fn rdp_send_clipboard_text(text: String) -> Result<(), LuminaFfiError> {
-    with_rdp_mut(|state| {
-        state
-            .client
-            .send_clipboard_text(text)
-            .map_err(|_| LuminaFfiError::Transport)
-    })
-}
-
-#[uniffi::export]
-pub fn rdp_send_clipboard_image(
-    data: Vec<u8>,
-    mime_type: Option<String>,
-) -> Result<(), LuminaFfiError> {
-    with_rdp_mut(|state| {
-        state
-            .client
-            .send_clipboard_image(data, mime_type.as_deref())
-            .map_err(|_| LuminaFfiError::Transport)
-    })
-}
-
-#[uniffi::export]
-pub fn rdp_request_remote_clipboard() -> Result<(), LuminaFfiError> {
-    with_rdp_mut(|state| {
-        state
-            .client
-            .request_remote_clipboard()
-            .map_err(|_| LuminaFfiError::Transport)
-    })
-}
-
-#[uniffi::export]
-pub fn rdp_poll_clipboard_text() -> Result<Option<String>, LuminaFfiError> {
-    with_rdp_mut(|state| Ok(state.client.take_remote_clipboard_text()))
-}
-
-#[uniffi::export]
-pub fn rdp_poll_clipboard_image() -> Result<Option<Vec<u8>>, LuminaFfiError> {
-    with_rdp_mut(|state| Ok(state.client.take_remote_clipboard_image()))
-}
-
-#[uniffi::export]
-pub fn rdp_poll_audio_pcm() -> Result<Vec<Vec<u8>>, LuminaFfiError> {
-    with_rdp(|_| Ok(Vec::new()))
-}
-
-#[derive(uniffi::Record, Clone)]
-pub struct LuminaRdpShareEntry {
-    pub name: String,
-    pub path: String,
-    pub is_dir: bool,
-    pub size_bytes: u64,
-}
-
-#[derive(uniffi::Record, Clone)]
-pub struct LuminaRdpShareListing {
-    pub current_path: String,
-    pub parent_path: Option<String>,
-    pub entries: Vec<LuminaRdpShareEntry>,
-}
-
-#[uniffi::export]
-pub fn rdp_share_list_directory(path: String) -> Result<LuminaRdpShareListing, LuminaFfiError> {
-    let share = with_rdp(|state| Ok(state.client.local_share()))?;
-    let listing = share
-        .list_directory(&path)
-        .map_err(|_| LuminaFfiError::Transport)?;
-    Ok(LuminaRdpShareListing {
-        current_path: listing.current_path,
-        parent_path: listing.parent_path,
-        entries: listing
-            .entries
-            .into_iter()
-            .map(|entry| LuminaRdpShareEntry {
-                name: entry.name,
-                path: entry.path,
-                is_dir: entry.is_dir,
-                size_bytes: entry.size_bytes,
-            })
-            .collect(),
-    })
-}
-
-#[uniffi::export]
-pub fn rdp_share_read_bytes(
-    remote_path: String,
-    max_bytes: u64,
-) -> Result<Vec<u8>, LuminaFfiError> {
-    let share = with_rdp(|state| Ok(state.client.local_share()))?;
-    share
-        .read_file_bytes(&remote_path, max_bytes.max(1))
-        .map_err(|_| LuminaFfiError::Transport)
-}
-
-#[uniffi::export]
-pub fn rdp_share_write_bytes(data: Vec<u8>, remote_path: String) -> Result<u64, LuminaFfiError> {
-    let share = with_rdp(|state| Ok(state.client.local_share()))?;
-    share
-        .write_file_bytes(&remote_path, &data)
-        .map_err(crate::errors::received_download_error)
-}
-
-#[uniffi::export]
-pub fn rdp_share_upload_local(
-    local_path: String,
-    remote_path: String,
-) -> Result<u64, LuminaFfiError> {
-    let share = with_rdp(|state| Ok(state.client.local_share()))?;
-    share
-        .upload_local_file(Path::new(&local_path), &remote_path)
-        .map_err(crate::errors::received_download_error)
-}
-
-#[uniffi::export]
-pub fn rdp_share_download(remote_path: String, local_path: String) -> Result<u64, LuminaFfiError> {
-    let share = with_rdp(|state| Ok(state.client.local_share()))?;
-    share
-        .download_to_local(&remote_path, Path::new(&local_path))
-        .map_err(crate::errors::received_download_error)
-}
-
-#[uniffi::export]
-pub fn rdp_receive_file(
-    generation: u64,
-    path: String,
-    file_name: String,
-    local_path: String,
-) -> Result<crate::received_download::LuminaDownloadReceipt, LuminaFfiError> {
-    if let Some(remote_path) = path.strip_prefix("windows:") {
-        #[cfg(feature = "vnc-sftp")]
-        return {
-            #[cfg(unix)]
-            {
-                let _ = local_path;
-                sftp_owner_for(generation)?.receive(remote_path.trim_start_matches('/'), file_name)
-            }
-            #[cfg(not(unix))]
-            {
-                let _ = file_name;
-                crate::rdp_sftp::rdp_sftp_download_owned(
-                    generation,
-                    remote_path.trim_start_matches('/').into(),
-                    local_path,
-                )
-                .map(crate::received_download::saved_directly)
-            }
-        };
-        #[cfg(not(feature = "vnc-sftp"))]
-        {
-            let _ = remote_path;
-            return Err(LuminaFfiError::FileTransfer);
-        }
-    }
-    let remote_path = path
-        .strip_prefix("share:")
-        .ok_or(LuminaFfiError::FileTransfer)?
-        .trim_start_matches('/');
-    let share = {
-        let guard = RDP.lock().map_err(|_| LuminaFfiError::Transport)?;
-        let active = guard
-            .as_ref()
-            .filter(|slot| slot.generation == generation)
-            .ok_or(LuminaFfiError::NotInitialized)?;
-        active.state.client.local_share()
-    };
-    #[cfg(unix)]
-    {
-        let _ = local_path;
-        let download = crate::received_download::LocalDownload::reserve(file_name)?;
-        let mut staged = share
-            .read_download(remote_path, |reader, size| {
-                download.read(reader, size, || true)
-            })
-            .map_err(crate::errors::received_download_error)?;
-        let accepted = share
-            .publish_if_active(|| staged.admit())
-            .map_err(crate::errors::received_download_error)??;
-        crate::received_download::await_publication(accepted)
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = file_name;
-        share
-            .download_to_local(remote_path, Path::new(&local_path))
-            .map(crate::received_download::saved_directly)
-            .map_err(crate::errors::received_download_error)
-    }
-}
-
-fn with_rdp<T>(
-    f: impl FnOnce(&RdpSessionState) -> Result<T, LuminaFfiError>,
-) -> Result<T, LuminaFfiError> {
-    let guard = RDP.lock().map_err(|_| LuminaFfiError::Transport)?;
-    let slot = guard.as_ref().ok_or(LuminaFfiError::NotInitialized)?;
-    f(&slot.state)
-}
-
-fn with_rdp_mut<T>(
-    f: impl FnOnce(&mut RdpSessionState) -> Result<T, LuminaFfiError>,
-) -> Result<T, LuminaFfiError> {
-    let mut guard = RDP.lock().map_err(|_| LuminaFfiError::Transport)?;
-    let slot = guard.as_mut().ok_or(LuminaFfiError::NotInitialized)?;
-    f(&mut slot.state)
-}
-
-fn next_rdp_generation() -> u64 {
-    RDP_NEXT_GENERATION
-        .try_update(Ordering::Relaxed, Ordering::Relaxed, |generation| {
-            Some(generation.wrapping_add(1).max(1))
-        })
-        .expect("generation update always returns a value")
-}
-
-fn take_if_generation<T>(slot: &mut Option<SessionSlot<T>>, generation: u64) -> Option<T> {
-    if slot
-        .as_ref()
-        .is_some_and(|current| current.generation == generation)
-    {
-        slot.take().map(|current| current.state)
-    } else {
-        None
-    }
 }
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn stale_generation_cannot_clear_replacement() {
-        let mut slot = Some(super::SessionSlot {
-            generation: 2,
-            state: "replacement",
-        });
+    use super::*;
 
-        assert_eq!(super::take_if_generation(&mut slot, 1), None);
-        assert_eq!(
-            slot.as_ref().map(|current| current.state),
-            Some("replacement")
-        );
-        assert_eq!(super::take_if_generation(&mut slot, 2), Some("replacement"));
-        assert!(slot.is_none());
+    fn config() -> LuminaRdpConnectConfig {
+        LuminaRdpConnectConfig {
+            host: "127.0.0.1".into(),
+            port: 1,
+            username: "fixture".into(),
+            password: String::new(),
+            domain: None,
+            width: 800,
+            height: 600,
+            pinned_fingerprint: None,
+        }
+    }
+
+    #[test]
+    fn connect_attempt_rejects_a_second_start_even_after_failure() {
+        let attempt = RdpConnectAttempt::new();
+        assert!(attempt.connect(config()).is_err());
+        let Err(LuminaFfiError::InvalidInput(message)) = attempt.connect(config()) else {
+            panic!("second connection start must be rejected");
+        };
+        assert_eq!(message, "RDP connection was already started");
+    }
+
+    #[test]
+    fn cancel_before_connect_makes_the_attempt_fail() {
+        let attempt = RdpConnectAttempt::new();
+        attempt.cancel();
+        assert!(attempt.connect(config()).is_err());
+    }
+
+    #[test]
+    fn retired_share_errors_are_reported_as_session_ownership_loss() {
+        let error =
+            lumina_core::error::LuminaError::Io(std::io::Error::other("RDP share session ended"));
+        assert!(share_retired(&error));
     }
 }

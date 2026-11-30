@@ -272,7 +272,7 @@ pub(in crate::routes) async fn connect_device(
     // 2FA: when the device has a stored TOTP secret, an additional one-time code
     // is required (RFC 6238). Checked after the password so a valid password
     // without the code still reveals nothing beyond "invalid credentials".
-    if let Some(secret) = &device.totp_secret {
+    let totp_step = if let Some(secret) = &device.totp_secret {
         let Some(code) = body.totp_code.as_deref() else {
             return (
                 StatusCode::UNAUTHORIZED,
@@ -289,16 +289,14 @@ pub(in crate::routes) async fn connect_device(
                 .into_response();
         };
         // Each code works once: a step at or before the last accepted one is
-        // a replay, even inside the skew window.
-        let fresh = {
-            let mut e = state.ephemeral.write();
-            let last = e.totp_last_steps.entry(device.id.clone()).or_insert(0);
-            let fresh = step > *last;
-            if fresh {
-                *last = step;
-            }
-            fresh
-        };
+        // a replay, even inside the skew window. This is deliberately a
+        // read-only freshness check; the step is committed only after admission.
+        let fresh = state
+            .ephemeral
+            .read()
+            .totp_last_steps
+            .get(&device.id)
+            .is_none_or(|last| step > *last);
         if !fresh {
             super::record_auth_failure(&state, &ip);
             return (
@@ -310,7 +308,10 @@ pub(in crate::routes) async fn connect_device(
             )
                 .into_response();
         }
-    }
+        Some(step)
+    } else {
+        None
+    };
     if !device_online(device.last_seen) {
         return (
             StatusCode::NOT_FOUND,
@@ -329,6 +330,7 @@ pub(in crate::routes) async fn connect_device(
             Some(claims) => {
                 // Global allowlist (RELAY_SSO_REQUIRED_GROUPS).
                 if !groups_allow_access(&claims.groups, &state.sso_required_groups) {
+                    super::record_auth_failure(&state, &ip);
                     return (
                         StatusCode::FORBIDDEN,
                         Json(json!({ "error": "viewer is not in a required SSO group" })),
@@ -340,6 +342,7 @@ pub(in crate::routes) async fn connect_device(
                 if !host_sso.groups.is_empty()
                     && !groups_allow_access(&claims.groups, &host_sso.groups)
                 {
+                    super::record_auth_failure(&state, &ip);
                     return (
                         StatusCode::FORBIDDEN,
                         Json(json!({ "error": "viewer is not in the host's allowed SSO groups" })),
@@ -348,6 +351,7 @@ pub(in crate::routes) async fn connect_device(
                 }
             }
             None => {
+                super::record_auth_failure(&state, &ip);
                 return (
                     StatusCode::FORBIDDEN,
                     Json(json!({ "error": "SSO authentication is required to connect to this device" })),
@@ -385,6 +389,24 @@ pub(in crate::routes) async fn connect_device(
     }
     let admission = {
         let mut e = state.ephemeral.write();
+        if let Some(step) = totp_step {
+            let fresh = e
+                .totp_last_steps
+                .get(&device.id)
+                .is_none_or(|last| step > *last);
+            if !fresh {
+                drop(e);
+                super::record_auth_failure(&state, &ip);
+                return (
+                    StatusCode::UNAUTHORIZED,
+                    Json(json!({
+                        "error": "this 2FA code was already used; wait for the next one",
+                        "code": "totp_reused",
+                    })),
+                )
+                    .into_response();
+            }
+        }
         let has_active = crate::util::device_session_count(&e, &device.id) != 0;
         if wants_queue && has_active {
             let cap = state.max_queue_size;
@@ -409,6 +431,9 @@ pub(in crate::routes) async fn connect_device(
                 viewer_ip_hash: hash_viewer_ip(&ip),
                 last_seen: now_epoch(),
             });
+            if let Some(step) = totp_step {
+                e.totp_last_steps.insert(device.id.clone(), step);
+            }
             drop(e);
             Admission::Queued {
                 viewer_id,
@@ -428,6 +453,9 @@ pub(in crate::routes) async fn connect_device(
             ) {
                 drop(e);
                 return super::session_refused(refusal);
+            }
+            if let Some(step) = totp_step {
+                e.totp_last_steps.insert(device.id.clone(), step);
             }
             Admission::Opened
         }
@@ -457,35 +485,20 @@ pub(in crate::routes) async fn connect_device(
         )
             .into_response();
     }
-    // Optional per-session password rotation (?rotate_password=true): mint a
-    // fresh random password, invalidate the old hash immediately, and surface
-    // the new plaintext once. Runs after every auth gate (owner token,
+    // Optional per-session password rotation (?rotate_password=true): hash a
+    // fresh random password, persist the session first, then atomically replace
+    // the stored hash so a storage failure never strands the owner without the
+    // old password or the new plaintext. Runs after every auth gate (owner token,
     // password, 2FA, SSO) so only the device owner can rotate it. Only a
     // caller that was actually admitted to a session reaches this point — a
     // queued viewer never rotates (and never loses) the password.
-    let rotated_password = if rotate {
+    let rotation = if rotate {
         let fresh = generate_password();
-        let rotated = match hash_password_off_thread(fresh.clone()).await {
-            Ok(fresh_hash) => {
-                let owner = device.id.clone();
-                state
-                    .db(move |s| s.store.set_device_password_hash(&owner, &fresh_hash))
-                    .await
-                    .map_err(IntoResponse::into_response)
-            }
-            Err(error) => Err(error.into_response()),
-        };
-        match rotated {
-            Ok(true) => {
-                tracing::info!("rotated password for device {}", device.id);
-                Some(fresh)
-            }
-            Ok(false) => None,
-            Err(response) => {
-                // Roll the just-opened ephemeral session back so the failed
-                // request leaves no phantom session behind.
+        match hash_password_off_thread(fresh.clone()).await {
+            Ok(fresh_hash) => Some((fresh, fresh_hash)),
+            Err(error) => {
                 forget_session(&mut state.ephemeral.write(), &session_id);
-                return response;
+                return error.into_response();
             }
         }
     } else {
@@ -494,6 +507,46 @@ pub(in crate::routes) async fn connect_device(
     try_or_respond!(
         persist_session(&state, &session_id, &device.id, &credentials, &agreed, &ip).await
     );
+    let rotated_password = if let Some((fresh, fresh_hash)) = rotation {
+        let owner = device.id.clone();
+        let rotated = state
+            .db(move |s| s.store.set_device_password_hash(&owner, &fresh_hash))
+            .await
+            .map_err(IntoResponse::into_response);
+        match rotated {
+            Ok(true) => {
+                tracing::info!("rotated password for device {}", device.id);
+                Some(fresh)
+            }
+            Ok(false) => {
+                let cleanup_id = session_id.clone();
+                let ended_at = now_epoch();
+                let _ = state
+                    .db(move |s| s.store.end_session(&cleanup_id, ended_at))
+                    .await;
+                forget_session(&mut state.ephemeral.write(), &session_id);
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "error": "device password rotation failed", "code": "internal" })),
+                )
+                    .into_response();
+            }
+            Err(response) => {
+                // The durable session exists, but the old device password was
+                // not touched. Close both representations before surfacing the
+                // storage failure.
+                let cleanup_id = session_id.clone();
+                let ended_at = now_epoch();
+                let _ = state
+                    .db(move |s| s.store.end_session(&cleanup_id, ended_at))
+                    .await;
+                forget_session(&mut state.ephemeral.write(), &session_id);
+                return response;
+            }
+        }
+    } else {
+        None
+    };
     let relay_endpoint = relay_endpoint(&headers, peer.0, &state.public_scheme);
     let ice = ice_servers_for_user(&session_id);
     let turn_expiry = ice.iter().find_map(|entry| {

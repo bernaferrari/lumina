@@ -6,6 +6,13 @@
  * Prefer WebCrypto when available — this path is the fallback only.
  */
 
+
+/** @param {Uint8Array} key @param {Uint8Array} nonce */
+function assertKeyAndNonce(key, nonce) {
+  if (!(key instanceof Uint8Array) || key.length !== 32) throw new RangeError("chacha20-poly1305: key must be 32 bytes");
+  if (!(nonce instanceof Uint8Array) || nonce.length !== 12) throw new RangeError("chacha20-poly1305: nonce must be 12 bytes");
+}
+
 /** @param {number} v @param {number} n */
 const ROTATE = (v, n) => (v << n) | (v >>> (32 - n));
 
@@ -43,6 +50,7 @@ function quarterRound(s, a, b, c, d) {
  * @returns {Uint8Array} 64-byte keystream block
  */
 export function chacha20Block(key, counter, nonce) {
+  assertKeyAndNonce(key, nonce);
   const state = new Uint32Array(16);
   // "expand 32-byte k"
   state[0] = 0x61707865;
@@ -208,6 +216,7 @@ function constantTimeEqual(a, b) {
  * @param {Uint8Array} [aad]
  */
 export function chacha20Poly1305Encrypt(key, nonce, plaintext, aad = new Uint8Array(0)) {
+  assertKeyAndNonce(key, nonce);
   const ciphertext = chacha20Xor(key, nonce, plaintext, 1);
   const tag = poly1305Tag(key, nonce, aad, ciphertext);
   const out = new Uint8Array(ciphertext.length + 16);
@@ -224,6 +233,7 @@ export function chacha20Poly1305Encrypt(key, nonce, plaintext, aad = new Uint8Ar
  * @param {Uint8Array} [aad]
  */
 export function chacha20Poly1305Decrypt(key, nonce, ciphertextAndTag, aad = new Uint8Array(0)) {
+  assertKeyAndNonce(key, nonce);
   if (ciphertextAndTag.length < 16) {
     throw new Error("chacha20-poly1305: ciphertext too short");
   }

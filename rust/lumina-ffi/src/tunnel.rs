@@ -23,6 +23,10 @@ use crate::{
 
 /// SOCKS5 protocol version.
 const SOCKS_VERSION: u8 = 0x05;
+const MAX_SOCKS5_CONNECTIONS: usize = 128;
+const SOCKS5_HANDSHAKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+const METHOD_NO_ACCEPTABLE: [u8; 2] = [SOCKS_VERSION, 0xFF];
+const REPLY_GENERAL_FAILURE: [u8; 10] = [SOCKS_VERSION, 0x01, 0x00, 0x01, 0, 0, 0, 0, 0, 0];
 /// SOCKS5 CONNECT command.
 const CMD_CONNECT: u8 = 0x01;
 /// SOCKS5 address types.
@@ -186,6 +190,7 @@ async fn accept_socks5_loop(
     shutdown: Arc<AtomicBool>,
 ) {
     let mut children = tokio::task::JoinSet::new();
+    let permits = Arc::new(tokio::sync::Semaphore::new(MAX_SOCKS5_CONNECTIONS));
     loop {
         if shutdown.load(Ordering::SeqCst) {
             break;
@@ -201,8 +206,13 @@ async fn accept_socks5_loop(
                 continue;
             }
         };
+        let Ok(permit) = permits.clone().try_acquire_owned() else {
+            tracing::debug!("dropping socks5 connection beyond concurrency cap");
+            continue;
+        };
         let conn = connection.clone();
         children.spawn(async move {
+            let _permit = permit;
             if let Err(error) = handle_socks5(tcp, conn).await {
                 tracing::debug!("socks5 connection ended: {error}");
             }
@@ -210,16 +220,12 @@ async fn accept_socks5_loop(
     }
 }
 
-/// Perform the SOCKS5 handshake on `tcp`, then bridge to a fresh QUIC tunnel
-/// stream opened on `connection`.
-async fn handle_socks5(
-    mut tcp: TcpStream,
-    connection: lumina_transport::quic::QuicConnection,
-) -> std::io::Result<()> {
+/// Negotiate the SOCKS5 greeting and CONNECT request, returning `(host, port)`.
+async fn negotiate_socks5_connect(tcp: &mut TcpStream) -> std::io::Result<(String, u16)> {
     // 1. Greeting: VER NMETHODS METHODS...
     let mut greeting = [0u8; 2];
     tcp.read_exact(&mut greeting).await?;
-    if greeting[0] != SOCKS_VERSION {
+    if greeting[0] != SOCKS_VERSION || greeting[1] == 0 {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
             "not a SOCKS5 greeting",
@@ -227,7 +233,13 @@ async fn handle_socks5(
     }
     let mut methods = vec![0u8; greeting[1] as usize];
     tcp.read_exact(&mut methods).await?;
-    // No authentication offered.
+    if !methods.contains(&0x00) {
+        let _ = tcp.write_all(&METHOD_NO_ACCEPTABLE).await;
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "SOCKS5 NO_AUTH method was not offered",
+        ));
+    }
     tcp.write_all(&METHOD_NO_AUTH).await?;
 
     // 2. Request: VER CMD RSV ATYP DST.ADDR DST.PORT
@@ -247,20 +259,49 @@ async fn handle_socks5(
             "only SOCKS5 CONNECT is supported",
         ));
     }
-    let host = read_socks5_address(&mut tcp, req[3]).await?;
+    let host = read_socks5_address(tcp, req[3]).await?;
     let mut port_buf = [0u8; 2];
     tcp.read_exact(&mut port_buf).await?;
     let port = u16::from_be_bytes(port_buf);
+    if port == 0 {
+        let _ = tcp.write_all(&REPLY_GENERAL_FAILURE).await;
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "SOCKS5 port cannot be zero",
+        ));
+    }
+    Ok((host, port))
+}
 
-    // 3. Open a QUIC bi-stream and send the tunnel header.
-    let (mut send, recv) = connection
-        .open_bi_stream()
-        .await
-        .map_err(|error| std::io::Error::other(error.to_string()))?;
-    send.write_all(&encode_tunnel_header(&host, port)).await?;
+/// Perform the SOCKS5 handshake on `tcp`, then bridge to a fresh QUIC tunnel
+/// stream opened on `connection`.
+async fn handle_socks5(
+    mut tcp: TcpStream,
+    connection: lumina_transport::quic::QuicConnection,
+) -> std::io::Result<()> {
+    let handshake = async {
+        let (host, port) = negotiate_socks5_connect(&mut tcp).await?;
 
-    // 4. Success reply, then bridge until either side closes.
-    tcp.write_all(&REPLY_SUCCESS).await?;
+        // 3. Open a QUIC bi-stream and send the tunnel header.
+        let (mut send, recv) = connection
+            .open_bi_stream()
+            .await
+            .map_err(|error| std::io::Error::other(error.to_string()))?;
+        send.write_all(&encode_tunnel_header(&host, port)).await?;
+
+        // 4. Success reply, then bridge until either side closes.
+        tcp.write_all(&REPLY_SUCCESS).await?;
+        Ok::<_, std::io::Error>((send, recv))
+    };
+    let (send, recv) = match tokio::time::timeout(SOCKS5_HANDSHAKE_TIMEOUT, handshake).await {
+        Err(_) => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "SOCKS5 handshake timed out",
+            ));
+        }
+        Ok(result) => result?,
+    };
     bridge(tcp, send, recv).await;
     Ok(())
 }
@@ -276,6 +317,12 @@ async fn read_socks5_address(tcp: &mut TcpStream, atyp: u8) -> std::io::Result<S
         ATYP_DOMAIN => {
             let mut len = [0u8; 1];
             tcp.read_exact(&mut len).await?;
+            if len[0] == 0 {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "empty SOCKS5 domain",
+                ));
+            }
             let mut buf = vec![0u8; len[0] as usize];
             tcp.read_exact(&mut buf).await?;
             String::from_utf8(buf)
@@ -301,11 +348,96 @@ where
     R: AsyncRead + Unpin,
 {
     let (mut tcp_read, mut tcp_write) = tcp.into_split();
-    let client_to_tunnel = tokio::io::copy(&mut tcp_read, &mut send);
-    let tunnel_to_client = tokio::io::copy(&mut recv, &mut tcp_write);
-    tokio::pin!(client_to_tunnel, tunnel_to_client);
-    tokio::select! {
-        _ = &mut client_to_tunnel => {}
-        _ = &mut tunnel_to_client => {}
+    let client_to_tunnel = async {
+        tokio::io::copy(&mut tcp_read, &mut send).await?;
+        send.shutdown().await
+    };
+    let tunnel_to_client = async {
+        tokio::io::copy(&mut recv, &mut tcp_write).await?;
+        tcp_write.shutdown().await
+    };
+    let _ = tokio::try_join!(client_to_tunnel, tunnel_to_client);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{METHOD_NO_ACCEPTABLE, REPLY_GENERAL_FAILURE, bridge, negotiate_socks5_connect};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt, duplex};
+    use tokio::net::{TcpListener, TcpStream};
+
+    #[tokio::test]
+    async fn socks5_rejects_missing_no_auth_empty_domain_and_zero_port() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        // Greeting without NO_AUTH replies with 0x05 0xFF.
+        let accept = tokio::spawn(async move {
+            let mut server = listener.accept().await.unwrap().0;
+            let first = negotiate_socks5_connect(&mut server).await;
+            let mut server = listener.accept().await.unwrap().0;
+            let second = negotiate_socks5_connect(&mut server).await;
+            let mut server = listener.accept().await.unwrap().0;
+            let third = negotiate_socks5_connect(&mut server).await;
+            (first, second, third)
+        });
+
+        let mut client1 = TcpStream::connect(addr).await.unwrap();
+        client1.write_all(&[0x05, 0x01, 0x02]).await.unwrap();
+        let mut reply1 = [0u8; 2];
+        client1.read_exact(&mut reply1).await.unwrap();
+        assert_eq!(reply1, METHOD_NO_ACCEPTABLE);
+
+        // Empty domain name fails.
+        let mut client2 = TcpStream::connect(addr).await.unwrap();
+        client2
+            .write_all(&[0x05, 0x01, 0x00, 0x05, 0x01, 0x00, 0x03, 0x00, 0x00, 0x50])
+            .await
+            .unwrap();
+        let mut method2 = [0u8; 2];
+        client2.read_exact(&mut method2).await.unwrap();
+        assert_eq!(method2, [0x05, 0x00]);
+
+        // Zero port returns general failure reply.
+        let mut client3 = TcpStream::connect(addr).await.unwrap();
+        client3
+            .write_all(&[
+                0x05, 0x01, 0x00, 0x05, 0x01, 0x00, 0x01, 127, 0, 0, 1, 0x00, 0x00,
+            ])
+            .await
+            .unwrap();
+        let mut method3 = [0u8; 2];
+        client3.read_exact(&mut method3).await.unwrap();
+        let mut reply3 = [0u8; 10];
+        client3.read_exact(&mut reply3).await.unwrap();
+        assert_eq!(reply3, REPLY_GENERAL_FAILURE);
+
+        let (first, second, third) = accept.await.unwrap();
+        assert!(first.is_err());
+        assert!(second.is_err());
+        assert!(third.is_err());
+    }
+
+    #[tokio::test]
+    async fn bridge_preserves_reverse_response_after_client_half_close() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let accept = tokio::spawn(async move { listener.accept().await.unwrap().0 });
+        let mut client = TcpStream::connect(addr).await.unwrap();
+        let server = accept.await.unwrap();
+        let (mut tunnel_client, tunnel_server) = duplex(4096);
+        let (tunnel_read, tunnel_write) = tokio::io::split(tunnel_server);
+        let bridge_task =
+            tokio::spawn(async move { bridge(server, tunnel_write, tunnel_read).await });
+        client.write_all(b"ping").await.unwrap();
+        client.shutdown().await.unwrap();
+        let mut request = [0u8; 4];
+        tunnel_client.read_exact(&mut request).await.unwrap();
+        assert_eq!(&request, b"ping");
+        tunnel_client.write_all(b"pong").await.unwrap();
+        tunnel_client.shutdown().await.unwrap();
+        let mut response = Vec::new();
+        client.read_to_end(&mut response).await.unwrap();
+        assert_eq!(response, b"pong");
+        bridge_task.await.unwrap();
     }
 }

@@ -109,11 +109,21 @@ impl Geometry {
             return Err(FrameError::InvalidFragment);
         }
         let value = Self {
-            sequence: u64::from_le_bytes(datagram[4..12].try_into().unwrap()),
+            sequence: u64::from_le_bytes([
+                datagram[4],
+                datagram[5],
+                datagram[6],
+                datagram[7],
+                datagram[8],
+                datagram[9],
+                datagram[10],
+                datagram[11],
+            ]),
             keyframe: datagram[23] == 1,
-            frame_len: u32::from_le_bytes(datagram[12..16].try_into().unwrap()) as usize,
-            block: u16::from_le_bytes(datagram[16..18].try_into().unwrap()),
-            shard_bytes: u16::from_le_bytes(datagram[18..20].try_into().unwrap()) as usize,
+            frame_len: u32::from_le_bytes([datagram[12], datagram[13], datagram[14], datagram[15]])
+                as usize,
+            block: u16::from_le_bytes([datagram[16], datagram[17]]),
+            shard_bytes: u16::from_le_bytes([datagram[18], datagram[19]]) as usize,
             originals: usize::from(datagram[20]),
             repair: usize::from(datagram[21]),
             index: usize::from(datagram[22]),
@@ -314,8 +324,9 @@ impl Reassembler {
             self.expected += 1;
             return Some(FrameEvent::Missing);
         }
-        if self.frames.get(&self.expected).is_some_and(Frame::complete) {
-            let frame = self.frames.remove(&self.expected).unwrap();
+        if self.frames.get(&self.expected).is_some_and(Frame::complete)
+            && let Some(frame) = self.frames.remove(&self.expected)
+        {
             self.buffered -= frame.bytes();
             self.expected += 1;
             return Some(FrameEvent::Frame(frame.finish()));

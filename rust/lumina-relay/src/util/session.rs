@@ -225,11 +225,19 @@ pub fn promote_queued_viewer(state: &AppState, device_id: &str) -> StoreResult<(
         {
             return Ok(());
         }
-        let viewer = e
-            .viewer_queues
-            .get_mut(device_id)
-            .expect("reserved queue owns its head")
-            .remove(0);
+        let Some(queue) = e.viewer_queues.get_mut(device_id) else {
+            forget_session(&mut e, &session_id);
+            return Ok(());
+        };
+        if queue.is_empty() {
+            e.viewer_queues.remove(device_id);
+            forget_session(&mut e, &session_id);
+            return Ok(());
+        }
+        let viewer = queue.remove(0);
+        if queue.is_empty() {
+            e.viewer_queues.remove(device_id);
+        }
         (viewer, transport)
     };
     let entry = SessionLogEntry {

@@ -36,10 +36,11 @@ class AndroidHostAudioCapture {
                 .setSampleRate(sampleRate)
                 .setChannelMask(channelMask)
                 .build()
-        val minBuffer =
-            AudioRecord
-                .getMinBufferSize(sampleRate, channelMask, AudioFormat.ENCODING_PCM_16BIT)
-                .coerceAtLeast(sampleRate)
+        val rawMin = AudioRecord.getMinBufferSize(sampleRate, channelMask, AudioFormat.ENCODING_PCM_16BIT)
+        check(rawMin > 0) { "Unsupported playback capture format" }
+        val frameBytes = 4
+        val baseSize = rawMin.coerceAtLeast(sampleRate)
+        val minBuffer = ((baseSize + frameBytes - 1) / frameBytes) * frameBytes
         val capture =
             AudioRecord
                 .Builder()
@@ -80,6 +81,6 @@ class AndroidHostAudioCapture {
         runCatching { retired.recorder.stop() }
         retired.thread.interrupt()
         runCatching { retired.thread.join(1_000) }
-        retired.recorder.release()
+        runCatching { retired.recorder.release() }
     }
 }

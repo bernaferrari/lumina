@@ -5,9 +5,6 @@ use lumina_transport::tls;
 use moq_native_ietf::tls::{Args as TlsArgs, Config as MoqTlsConfig};
 use rustls::pki_types::CertificateDer;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
-
-static NEXT_ROOT_PEM_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Trust a single Lumina host cert (DER file) for MoQT client connections.
 pub fn client_tls_trust_host_cert(cert_path: &Path) -> anyhow::Result<MoqTlsConfig> {
@@ -16,25 +13,21 @@ pub fn client_tls_trust_host_cert(cert_path: &Path) -> anyhow::Result<MoqTlsConf
 }
 
 pub fn client_tls_trust_der(der: &CertificateDer<'static>) -> anyhow::Result<MoqTlsConfig> {
-    let mut pem = Vec::new();
-    pem.extend_from_slice(b"-----BEGIN CERTIFICATE-----\n");
-    base64_pem_block(der.as_ref(), &mut pem);
-    pem.extend_from_slice(b"-----END CERTIFICATE-----\n");
-
-    let seq = NEXT_ROOT_PEM_SEQ.fetch_add(1, Ordering::Relaxed);
-    let temp =
-        std::env::temp_dir().join(format!("lumina-moq-root-{}-{seq}.pem", std::process::id()));
-    std::fs::write(&temp, &pem).context("write temp root pem")?;
-
-    let args = TlsArgs {
-        cert: vec![],
-        key: vec![],
-        root: vec![temp.clone()],
-        disable_verify: false,
-    };
-    let result = args.load();
-    let _ = std::fs::remove_file(&temp);
-    result
+    let mut roots = rustls::RootCertStore::empty();
+    roots
+        .add(der.clone())
+        .context("invalid MoQ root certificate")?;
+    let client = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_protocol_versions(&[&rustls::version::TLS13])?
+    .with_root_certificates(roots)
+    .with_no_client_auth();
+    Ok(MoqTlsConfig {
+        client,
+        server: None,
+        fingerprints: Vec::new(),
+    })
 }
 
 pub fn client_tls_insecure_dev() -> anyhow::Result<MoqTlsConfig> {
@@ -43,15 +36,6 @@ pub fn client_tls_insecure_dev() -> anyhow::Result<MoqTlsConfig> {
         ..Default::default()
     }
     .load()
-}
-
-fn base64_pem_block(data: &[u8], out: &mut Vec<u8>) {
-    use base64::Engine;
-    let b64 = base64::engine::general_purpose::STANDARD.encode(data);
-    for chunk in b64.as_bytes().chunks(64) {
-        out.extend_from_slice(chunk);
-        out.push(b'\n');
-    }
 }
 
 #[cfg(test)]
@@ -67,25 +51,6 @@ mod tests {
             "lumina-moq-tls-test-{label}-{}-{seq}.der",
             std::process::id()
         ))
-    }
-
-    #[test]
-    fn base64_pem_block_wraps_lines_at_64_chars_and_round_trips() {
-        let raw: Vec<u8> = (0u8..=200).collect();
-        let mut pem = Vec::new();
-        base64_pem_block(&raw, &mut pem);
-        let text = std::str::from_utf8(&pem).expect("ascii pem");
-        let lines: Vec<&str> = text.lines().collect();
-        assert!(lines.len() >= 4);
-        for line in &lines[..lines.len() - 1] {
-            assert_eq!(line.len(), 64);
-        }
-        assert!(lines.last().unwrap().len() <= 64);
-
-        let joined: String = lines.concat();
-        let decoded = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, joined)
-            .expect("base64 decode");
-        assert_eq!(decoded, raw);
     }
 
     #[test]

@@ -105,12 +105,12 @@ pub(crate) async fn run_trust_supervisor<F>(
 pub(crate) async fn authenticate_direct_control(
     control: &mut dyn lumina_transport::handshake::HandshakeIo,
     host: Option<lumina_transport::handshake::HostProof<'_>>,
-    live_trust: &trust_store::LiveTrustState,
+    live_trust: &Arc<trust_store::LiveTrustState>,
 ) -> lumina_core::error::Result<(
     lumina_transport::handshake::AuthenticatedSession,
     TrustedCredential,
 )> {
-    live_trust.refresh().map_err(|_| {
+    live_trust.refresh_async().await.map_err(|_| {
         lumina_core::error::LuminaError::Transport(
             "Device pairing is unavailable; restore the host trust store before connecting.".into(),
         )
@@ -130,7 +130,7 @@ pub(crate) async fn authenticate_direct_control(
         })?;
     // A key or scope may change while the peer is proving it. Admission has
     // no freshness grace and must revalidate before session intent or media.
-    live_trust.refresh().map_err(|_| {
+    live_trust.refresh_async().await.map_err(|_| {
         lumina_core::error::LuminaError::Transport(
             "Device pairing is unavailable; restore the host trust store before connecting.".into(),
         )
@@ -546,7 +546,7 @@ async fn admit_viewer(
             connection.access_channel_binding()?,
         )
         .await?;
-        let _ = live_trust.refresh();
+        let _ = live_trust.refresh_async().await;
         return Ok(None);
     }
     let mut peeked = access_request::Peeked {

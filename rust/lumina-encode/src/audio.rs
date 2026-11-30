@@ -1,8 +1,6 @@
 use lumina_core::error::{LuminaError, Result};
 use opus::{Application, Bitrate, Channels, Decoder as OpusDecoder, Encoder as OpusEncoder};
 
-const FRAME_SAMPLES: usize = 960; // 20 ms @ 48 kHz
-
 #[derive(Debug, Clone)]
 pub struct EncodedAudioFrame {
     pub data: Vec<u8>,
@@ -11,24 +9,38 @@ pub struct EncodedAudioFrame {
     pub channels: u8,
 }
 
+fn opus_format(sample_rate: u32, channels: u8) -> Result<(u32, Channels)> {
+    let opus_rate = match sample_rate {
+        8_000 | 12_000 | 16_000 | 24_000 | 48_000 => sample_rate,
+        _ => {
+            return Err(LuminaError::Codec(format!(
+                "unsupported opus sample rate: {sample_rate}"
+            )));
+        }
+    };
+    let opus_channels = match channels {
+        1 => Channels::Mono,
+        2 => Channels::Stereo,
+        _ => {
+            return Err(LuminaError::Codec(format!(
+                "unsupported opus channel count: {channels}"
+            )));
+        }
+    };
+    Ok((opus_rate, opus_channels))
+}
+
 pub struct AudioEncoder {
     encoder: OpusEncoder,
     pending: Vec<i16>,
+    pending_timestamp_us: Option<u64>,
     sample_rate: u32,
     channels: u8,
 }
 
 impl AudioEncoder {
     pub fn new(sample_rate: u32, channels: u8) -> Result<Self> {
-        let opus_rate = match sample_rate {
-            8_000 | 12_000 | 16_000 | 24_000 | 48_000 => sample_rate,
-            _ => 48_000,
-        };
-        let opus_channels = if channels >= 2 {
-            Channels::Stereo
-        } else {
-            Channels::Mono
-        };
+        let (opus_rate, opus_channels) = opus_format(sample_rate, channels)?;
         let mut encoder = OpusEncoder::new(opus_rate, opus_channels, Application::LowDelay)
             .map_err(|error| LuminaError::Codec(format!("opus encoder init failed: {error}")))?;
         encoder
@@ -38,7 +50,8 @@ impl AudioEncoder {
         Ok(Self {
             encoder,
             pending: Vec::new(),
-            sample_rate,
+            pending_timestamp_us: None,
+            sample_rate: opus_rate,
             channels,
         })
     }
@@ -77,8 +90,10 @@ impl AudioEncoder {
             return Ok(Vec::new());
         }
 
-        let channels = usize::from(self.channels.max(1));
-        let frame_samples = FRAME_SAMPLES * channels;
+        let samples_per_channel = self.sample_rate as usize / 50;
+        let channels = usize::from(self.channels);
+        let frame_samples = samples_per_channel * channels;
+        let start = self.pending_timestamp_us.take().unwrap_or(timestamp_us);
         self.pending.extend_from_slice(pcm);
         let complete = self.pending.len() / frame_samples * frame_samples;
         let pcm: Vec<i16> = self.pending.drain(..complete).collect();
@@ -90,12 +105,17 @@ impl AudioEncoder {
             let end = (offset + frame_samples).min(pcm.len());
             let chunk = &pcm[offset..end];
             if chunk.len() >= channels {
-                let frame_ts = timestamp_us.saturating_add(frame_index * 20_000);
+                let frame_ts = start.saturating_add(frame_index * 20_000);
                 frames.push(self.encode(chunk, frame_ts)?);
                 frame_index += 1;
             }
             offset = end;
         }
+        self.pending_timestamp_us = if self.pending.is_empty() {
+            None
+        } else {
+            Some(start.saturating_add(frame_index * 20_000))
+        };
 
         Ok(frames)
     }
@@ -109,15 +129,7 @@ pub struct AudioDecoder {
 
 impl AudioDecoder {
     pub fn new(sample_rate: u32, channels: u8) -> Result<Self> {
-        let opus_rate = match sample_rate {
-            8_000 | 12_000 | 16_000 | 24_000 | 48_000 => sample_rate,
-            _ => 48_000,
-        };
-        let opus_channels = if channels >= 2 {
-            Channels::Stereo
-        } else {
-            Channels::Mono
-        };
+        let (opus_rate, opus_channels) = opus_format(sample_rate, channels)?;
         let decoder = OpusDecoder::new(opus_rate, opus_channels)
             .map_err(|error| LuminaError::Codec(format!("opus decoder init failed: {error}")))?;
         Ok(Self {
@@ -131,13 +143,14 @@ impl AudioDecoder {
         if encoded.is_empty() {
             return Ok(Vec::new());
         }
-        let mut pcm = vec![0i16; FRAME_SAMPLES * usize::from(self.channels.max(1)) * 4];
+        let max_samples = (self.sample_rate as usize / 1000) * 120 * usize::from(self.channels);
+        let mut pcm = vec![0i16; max_samples];
         let decoded = self
             .decoder
             .decode(encoded, &mut pcm, false)
             .map_err(|error| LuminaError::Codec(format!("opus decode failed: {error}")))?;
         // libopus reports samples per channel; the buffer is interleaved.
-        pcm.truncate(decoded * usize::from(self.channels.max(1)));
+        pcm.truncate(decoded * usize::from(self.channels));
         Ok(pcm)
     }
 
@@ -189,5 +202,66 @@ mod tests {
         let decoded = decoder.decode(&encoded.data).unwrap();
         assert_eq!(decoded.len(), pcm.len(), "Opus returns samples per channel");
         assert!(decoded[960..].iter().any(|sample| sample.abs() > 100));
+    }
+
+    #[test]
+    fn low_rate_encoder_uses_exact_twenty_millisecond_chunks() {
+        let mut encoder = AudioEncoder::new(8_000, 1).unwrap();
+        let frames = encoder.encode_chunked(&vec![0i16; 160], 7).unwrap();
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].sample_rate, 8_000);
+        assert_eq!(frames[0].channels, 1);
+        assert_eq!(frames[0].timestamp_us, 7);
+        assert!(!frames[0].data.is_empty());
+    }
+
+    #[test]
+    fn unsupported_rate_and_channels_are_rejected() {
+        for rate in [0, 44_100, 96_000] {
+            assert!(AudioEncoder::new(rate, 2).is_err());
+            assert!(AudioDecoder::new(rate, 2).is_err());
+        }
+        for channels in [0, 3, 255] {
+            assert!(AudioEncoder::new(48_000, channels).is_err());
+            assert!(AudioDecoder::new(48_000, channels).is_err());
+        }
+    }
+
+    #[test]
+    fn valid_stereo_rate_is_accepted_without_normalization() {
+        let encoder = AudioEncoder::new(48_000, 2).unwrap();
+        assert_eq!(encoder.sample_rate, 48_000);
+        assert_eq!(encoder.channels, 2);
+        let decoder = AudioDecoder::new(48_000, 2).unwrap();
+        assert_eq!(decoder.sample_rate(), 48_000);
+        assert_eq!(decoder.channels(), 2);
+    }
+
+    #[test]
+    fn chunked_timestamps_retain_tail_start_and_resume_new_chunks() {
+        let mut encoder = AudioEncoder::new(48_000, 2).unwrap();
+        let ten_ms = vec![0i16; 480 * 2];
+        assert!(encoder.encode_chunked(&ten_ms, 1_000).unwrap().is_empty());
+        let frames = encoder.encode_chunked(&ten_ms, 11_000).unwrap();
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].timestamp_us, 1_000);
+
+        let full = vec![0i16; 960 * 2];
+        let frames = encoder.encode_chunked(&full, 50_000).unwrap();
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].timestamp_us, 50_000);
+    }
+
+    #[test]
+    fn packets_spanning_a_tail_are_twenty_milliseconds_apart() {
+        let mut encoder = AudioEncoder::new(48_000, 2).unwrap();
+        let thirty_ms = vec![0i16; 1_440 * 2];
+        let frames = encoder.encode_chunked(&thirty_ms, 10_000).unwrap();
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].timestamp_us, 10_000);
+        let ten_ms = vec![0i16; 480 * 2];
+        let frames = encoder.encode_chunked(&ten_ms, 99_000).unwrap();
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].timestamp_us, 30_000);
     }
 }

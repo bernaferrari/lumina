@@ -1,6 +1,6 @@
 //! Background MoQT publisher for the host agent.
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
 
 use lumina_core::protocol::VideoPacket;
@@ -22,26 +22,38 @@ pub fn spawn_moq_publisher(
     video_rx: broadcast::Receiver<VideoPacket>,
     request_keyframe: Option<KeyframeRequester>,
 ) {
-    let bind: SocketAddr = "0.0.0.0:0".parse().expect("valid");
-    std::thread::spawn(move || {
-        let Ok(runtime) = tokio::runtime::Runtime::new() else {
-            return;
-        };
-        let tls = match client_tls_trust_host_cert(&trust_cert) {
-            Ok(t) => t,
-            Err(e) => {
-                warn!("MOQ publisher TLS: {e}");
-                return;
+    let bind: SocketAddr = match relay_url.host() {
+        Some(url::Host::Ipv6(_)) => SocketAddr::new(IpAddr::V6(Ipv6Addr::UNSPECIFIED), 0),
+        _ => SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0),
+    };
+    if let Err(error) = std::thread::Builder::new()
+        .name("lumina-moq-publisher".into())
+        .spawn(move || {
+            let runtime = match tokio::runtime::Runtime::new() {
+                Ok(runtime) => runtime,
+                Err(error) => {
+                    warn!("MOQ publisher runtime failed to start: {error}");
+                    return;
+                }
+            };
+            let tls = match client_tls_trust_host_cert(&trust_cert) {
+                Ok(t) => t,
+                Err(e) => {
+                    warn!("MOQ publisher TLS: {e}");
+                    return;
+                }
+            };
+            let options = PublisherOptions {
+                request_keyframe,
+                ..PublisherOptions::default()
+            };
+            if let Err(e) = runtime.block_on(run_moq_publisher_with(
+                relay_url, bind, tls, namespace, video_rx, options,
+            )) {
+                warn!("MOQ publisher exited: {e}");
             }
-        };
-        let options = PublisherOptions {
-            request_keyframe,
-            ..PublisherOptions::default()
-        };
-        if let Err(e) = runtime.block_on(run_moq_publisher_with(
-            relay_url, bind, tls, namespace, video_rx, options,
-        )) {
-            warn!("MOQ publisher exited: {e}");
-        }
-    });
+        })
+    {
+        warn!("MOQ publisher thread failed to start: {error}");
+    }
 }

@@ -12,6 +12,7 @@ use url::Url;
 
 use crate::catalog::{DEFAULT_NAMESPACE, TRACK_VIDEO};
 use crate::packet::decode_packet;
+use crate::publisher::DEFAULT_CONNECT_TIMEOUT;
 use crate::tls_config::client_tls_trust_host_cert;
 use lumina_core::protocol::VideoPacket;
 
@@ -23,14 +24,38 @@ pub async fn run_moq_subscriber(
     namespace: &str,
     packet_tx: mpsc::Sender<VideoPacket>,
 ) -> anyhow::Result<()> {
+    run_moq_subscriber_with_timeout(
+        relay_url,
+        bind,
+        tls,
+        namespace,
+        packet_tx,
+        DEFAULT_CONNECT_TIMEOUT,
+    )
+    .await
+}
+
+pub async fn run_moq_subscriber_with_timeout(
+    relay_url: Url,
+    bind: SocketAddr,
+    tls: moq_native_ietf::tls::Config,
+    namespace: &str,
+    packet_tx: mpsc::Sender<VideoPacket>,
+    connect_timeout: std::time::Duration,
+) -> anyhow::Result<()> {
     let quic = quic::Endpoint::new(quic::Config::new(bind, None, tls)?)?;
 
     info!(%relay_url, "MOQ subscriber connecting");
-    let (session, _cid, transport) = quic.client.connect(&relay_url, None).await?;
+    let (session, _cid, transport) =
+        tokio::time::timeout(connect_timeout, quic.client.connect(&relay_url, None))
+            .await
+            .map_err(|_| anyhow::anyhow!("MoQT subscriber connect timed out"))??;
 
-    let (moq_session, mut subscriber) = Subscriber::connect(session, transport)
-        .await
-        .context("MoQT subscriber session")?;
+    let (moq_session, mut subscriber) =
+        tokio::time::timeout(connect_timeout, Subscriber::connect(session, transport))
+            .await
+            .map_err(|_| anyhow::anyhow!("MoQT subscriber connect timed out"))?
+            .context("MoQT subscriber session")?;
 
     let track_namespace = TrackNamespace::from_utf8_path(namespace);
     let (track_writer, track_reader) =
@@ -86,7 +111,7 @@ async fn recv_video_track(
 
 /// Build relay URL for a Lumina host MoQT sidecar on `host:port`.
 pub fn relay_url_for_host(host: std::net::IpAddr, port: u16) -> anyhow::Result<Url> {
-    Url::parse(&format!("https://{host}:{port}/")).context("parse relay url")
+    Url::parse(&format!("https://{}/", SocketAddr::new(host, port))).context("parse relay url")
 }
 
 /// Subscriber TLS trusting Lumina `host-cert.der`.
@@ -125,8 +150,8 @@ mod tests {
             relay_url_for_host(IpAddr::V4(Ipv4Addr::LOCALHOST), 65535).expect("loopback url");
         assert_eq!(loopback.as_str(), "https://127.0.0.1:65535/");
 
-        // Unbracketed IPv6 literal fails URL parsing rather than silently constructing a bad host.
-        assert!(relay_url_for_host(IpAddr::V6(Ipv6Addr::LOCALHOST), 4443).is_err());
+        let ipv6 = relay_url_for_host(IpAddr::V6(Ipv6Addr::LOCALHOST), 4443).expect("ipv6 url");
+        assert_eq!(ipv6.as_str(), "https://[::1]:4443/");
     }
 
     #[tokio::test]
@@ -242,5 +267,26 @@ mod tests {
             .await
             .unwrap()
             .expect("dropped receiver should stop cleanly");
+    }
+
+    #[tokio::test]
+    async fn subscriber_connect_timeout_is_bounded() {
+        let udp = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let port = udp.local_addr().unwrap().port();
+        let url = Url::parse(&format!("https://127.0.0.1:{port}/")).unwrap();
+        let (tx, _rx) = mpsc::channel(1);
+        let started = std::time::Instant::now();
+        let err = run_moq_subscriber_with_timeout(
+            url,
+            "127.0.0.1:0".parse().unwrap(),
+            crate::tls_config::client_tls_insecure_dev().unwrap(),
+            DEFAULT_NAMESPACE,
+            tx,
+            std::time::Duration::from_millis(50),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.to_string().contains("timed out"));
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
     }
 }

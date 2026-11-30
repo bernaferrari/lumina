@@ -111,6 +111,10 @@ impl FrameReassembler {
         let chunk_index = u16::from_le_bytes([header[8], header[9]]);
         let final_chunk = header[10] & FLAG_FINAL_CHUNK != 0;
         let payload = &message[CHUNK_HEADER_LEN..];
+        if header[10] & !FLAG_FINAL_CHUNK != 0 || (payload.is_empty() && !final_chunk) {
+            self.reset();
+            return ReassemblyOutcome::Discontinuity { complete: None };
+        }
         let mut discarded = false;
 
         if chunk_index == 0 {
@@ -132,7 +136,11 @@ impl FrameReassembler {
         } else if self.buffer.is_empty()
             || total_len != self.expected_len
             || chunk_index != self.next_index
-            || self.buffer.len() + payload.len() > self.expected_len
+            || self
+                .buffer
+                .len()
+                .checked_add(payload.len())
+                .is_none_or(|n| n > self.expected_len)
         {
             self.reset();
             return ReassemblyOutcome::Discontinuity { complete: None };
@@ -446,5 +454,34 @@ mod tests {
                 ReassemblyOutcome::Complete(fresh)
             );
         }
+    }
+
+    #[test]
+    fn reserved_fragment_flags_reset_as_discontinuity() {
+        let mut message = Vec::new();
+        message.extend_from_slice(&FRAGMENT_MAGIC);
+        message.extend_from_slice(&10u32.to_le_bytes());
+        message.extend_from_slice(&0u16.to_le_bytes());
+        message.push(FLAG_FINAL_CHUNK | 0x80);
+        message.extend_from_slice(b"0123456789");
+        let mut reassembler = FrameReassembler::default();
+        assert_eq!(
+            reassembler.push(message),
+            ReassemblyOutcome::Discontinuity { complete: None }
+        );
+    }
+
+    #[test]
+    fn empty_non_final_fragment_is_rejected() {
+        let mut message = Vec::new();
+        message.extend_from_slice(&FRAGMENT_MAGIC);
+        message.extend_from_slice(&10u32.to_le_bytes());
+        message.extend_from_slice(&0u16.to_le_bytes());
+        message.push(0);
+        let mut reassembler = FrameReassembler::default();
+        assert_eq!(
+            reassembler.push(message),
+            ReassemblyOutcome::Discontinuity { complete: None }
+        );
     }
 }

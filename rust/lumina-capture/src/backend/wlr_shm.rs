@@ -196,7 +196,10 @@ impl CpuScreencopy {
         if self.storage.as_ref().is_none_or(|s| s.layout != layout) {
             self.storage = Some(Storage::new(layout)?);
         }
-        let storage = self.storage.as_ref().expect("storage created");
+        let storage = self
+            .storage
+            .as_ref()
+            .ok_or_else(|| error("shared-memory storage unavailable"))?;
         let shm = self
             .state
             .shm
@@ -221,7 +224,10 @@ impl CpuScreencopy {
         if self.state.frame.failed {
             return Err(error("compositor failed CPU frame copy"));
         }
-        let storage = self.storage.as_ref().expect("storage alive during copy");
+        let storage = self
+            .storage
+            .as_ref()
+            .ok_or_else(|| error("shared-memory storage unavailable"))?;
         let rgba = unpack_rgba(layout, &storage.memory, self.state.frame.inverted)?;
         let image = RgbaImage::from_raw(layout.width, layout.height, rgba)
             .ok_or_else(|| error("invalid RGBA dimensions"))?;

@@ -99,7 +99,7 @@ class RelayDemoTests(unittest.TestCase):
         self.state = self.root / "private-state"
         scripts = self.root / "scripts"
         scripts.mkdir()
-        for name in ("demo-relay.sh", "demo-relay-state.py", "native-build-env.sh", "native-build-jobs.sh"):
+        for name in ("demo-relay.sh", "demo-relay-state.py", "native-build-env.sh", "native-build-jobs.sh", "native-source-identity.py"):
             shutil.copy2(SCRIPTS / name, scripts / name)
         (self.root / "gradle.properties").write_text("lumina.version=0.1.0\nlumina.nativeAbi=fixture\n")
         binaries = self.root / "rust/target/release"

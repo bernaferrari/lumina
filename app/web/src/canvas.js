@@ -77,7 +77,11 @@ export class StreamCanvas {
     this.pendingFrame = null;
 
     if (this.bitmap) {
-      this.bitmap.close();
+      try {
+        this.bitmap.close?.();
+      } catch {
+        // already closed
+      }
     }
     this.bitmap = videoFrame;
     this.frameWidth = videoFrame.displayWidth;

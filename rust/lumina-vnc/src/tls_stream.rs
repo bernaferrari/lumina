@@ -1,5 +1,5 @@
 use std::io::{Read, Write};
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use lumina_core::error::{LuminaError, Result};
 use ring::digest::{SHA256, digest};
@@ -22,19 +22,35 @@ impl TlsVncStream {
         mut stream: S,
         pinned: Option<&str>,
     ) -> Result<Self> {
-        let verifier = Arc::new(TofuCertVerifier::new(None));
-        let config = ClientConfig::builder()
+        let pinned = pinned
+            .map(str::trim)
+            .filter(|pin| !pin.is_empty())
+            .map(str::to_string);
+        let rejection = Arc::new(Mutex::new(None));
+        let verifier = Arc::new(TofuCertVerifier::new(
+            pinned.clone(),
+            Arc::clone(&rejection),
+        ));
+        let mut config = ClientConfig::builder()
             .dangerous()
             .with_custom_certificate_verifier(verifier)
             .with_no_client_auth();
+        config.resumption = rustls::client::Resumption::disabled();
         let server_name = ServerName::try_from(host.to_string())
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
         let mut connection = ClientConnection::new(Arc::new(config), server_name)
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
         while connection.is_handshaking() {
-            connection
-                .complete_io(&mut stream)
-                .map_err(|error| LuminaError::Transport(error.to_string()))?;
+            if let Err(error) = connection.complete_io(&mut stream) {
+                if let Some(message) = rejection
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .take()
+                {
+                    return Err(LuminaError::Config(message));
+                }
+                return Err(LuminaError::Transport(error.to_string()));
+            }
         }
         let cert = connection
             .peer_certificates()
@@ -114,9 +130,9 @@ pub fn tofu_verify(
     pinned: Option<&str>,
 ) -> std::result::Result<String, TofuMismatch> {
     let actual = cert_fingerprint_hex(cert_der);
-    match pinned {
+    match pinned.map(str::trim) {
         None => Ok(actual),
-        Some(expected) if expected == actual => Ok(actual),
+        Some(expected) if expected.eq_ignore_ascii_case(&actual) => Ok(actual),
         Some(expected) => Err(TofuMismatch {
             expected: expected.to_string(),
             actual,
@@ -129,11 +145,12 @@ pub fn tofu_verify(
 #[derive(Debug, Clone)]
 struct TofuCertVerifier {
     pinned: Option<String>,
+    rejection: Arc<Mutex<Option<String>>>,
 }
 
 impl TofuCertVerifier {
-    fn new(pinned: Option<String>) -> Self {
-        Self { pinned }
+    fn new(pinned: Option<String>, rejection: Arc<Mutex<Option<String>>>) -> Self {
+        Self { pinned, rejection }
     }
 }
 
@@ -151,13 +168,24 @@ impl ServerCertVerifier for TofuCertVerifier {
         _ocsp_response: &[u8],
         _now: UnixTime,
     ) -> std::result::Result<ServerCertVerified, rustls::Error> {
-        match tofu_verify(end_entity.as_ref(), self.pinned.as_deref()) {
-            Ok(_) => Ok(ServerCertVerified::assertion()),
-            Err(mismatch) => Err(rustls::Error::General(format!(
-                "VNC host certificate fingerprint mismatch (expected {}, got {})",
-                mismatch.expected, mismatch.actual
-            ))),
-        }
+        let actual = cert_fingerprint_hex(end_entity.as_ref());
+        let message = if let Some(expected) = &self.pinned {
+            if tofu_verify(end_entity.as_ref(), Some(expected)).is_ok() {
+                return Ok(ServerCertVerified::assertion());
+            }
+            format!(
+                "The VNC TLS certificate changed. Verify the new SHA-256 fingerprint before editing this computer: {actual}"
+            )
+        } else {
+            format!(
+                "Verify this VNC TLS certificate SHA-256 fingerprint and save it in the computer settings: {actual}"
+            )
+        };
+        *self
+            .rejection
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = Some(message.clone());
+        Err(rustls::Error::General(message))
     }
 
     fn verify_tls12_signature(
@@ -219,5 +247,48 @@ mod tests {
         assert_eq!(mismatch.expected, "deadbeef");
         assert_ne!(mismatch.actual, "deadbeef");
         assert_eq!(mismatch.actual, cert_fingerprint_hex(cert));
+    }
+
+    #[test]
+    fn tofu_verify_accepts_uppercase_and_whitespace_pin() {
+        let cert = b"fake-vnc-server-cert-der";
+        let fingerprint = cert_fingerprint_hex(cert).to_uppercase();
+        let pinned = format!("  {fingerprint}\t");
+        assert!(tofu_verify(cert, Some(&pinned)).is_ok());
+    }
+
+    #[test]
+    fn verifier_rejects_unpinned_and_mismatched_certificates_with_guidance() {
+        let cert = CertificateDer::from(b"fake-vnc-server-cert-der".as_slice());
+        let actual = cert_fingerprint_hex(cert.as_ref());
+        let name = ServerName::try_from("vnc.example.test").unwrap();
+        let verify = |pinned: Option<String>| {
+            let rejection = Arc::new(Mutex::new(None));
+            let verifier = TofuCertVerifier::new(pinned, Arc::clone(&rejection));
+            let result = verifier.verify_server_cert(&cert, &[], &name, &[], UnixTime::now());
+            let recorded = rejection
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .take();
+            (result, recorded)
+        };
+
+        let (result, recorded) = verify(None);
+        assert!(result.is_err());
+        assert_eq!(
+            recorded,
+            Some(format!(
+                "Verify this VNC TLS certificate SHA-256 fingerprint and save it in the computer settings: {actual}"
+            ))
+        );
+
+        let (result, recorded) = verify(Some("00".repeat(32)));
+        assert!(result.is_err());
+        assert_eq!(
+            recorded,
+            Some(format!(
+                "The VNC TLS certificate changed. Verify the new SHA-256 fingerprint before editing this computer: {actual}"
+            ))
+        );
     }
 }

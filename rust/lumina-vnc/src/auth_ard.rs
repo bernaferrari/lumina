@@ -52,12 +52,13 @@ pub fn authenticate_ard(
     // the same way regardless of what the server sends.
     let mut fill = [0u8; CREDENTIAL_BLOCK_BYTES];
     random_fill(&mut fill)?;
-    let credentials = credential_block(username, password, fill)?;
+    let mut credentials = credential_block(username, password, fill)?;
 
     let challenge = ArdChallenge::read(stream)?;
     let mut private_key = vec![0u8; challenge.key_bytes];
     random_fill(&mut private_key)?;
     let response = challenge.respond(&private_key, &credentials);
+    wipe_bytes(&mut credentials);
     private_key.fill(0);
     let response = response?;
     stream
@@ -163,9 +164,10 @@ impl ArdChallenge {
         }
 
         let mut shared_bytes = fixed_width_be(&shared, self.key_bytes);
-        let key = md5::compute(&shared_bytes).0;
+        let mut key = md5::compute(&shared_bytes).0;
         shared_bytes.fill(0);
         let ciphertext = aes128_ecb_encrypt(&key, credentials);
+        wipe_bytes(&mut key);
 
         let mut response = Vec::with_capacity(CREDENTIAL_BLOCK_BYTES + self.key_bytes);
         response.extend_from_slice(&ciphertext);
@@ -234,6 +236,15 @@ fn write_credential_field(field: &mut [u8], value: &str, label: &str) -> Result<
     field[..bytes.len()].copy_from_slice(bytes);
     field[bytes.len()] = 0;
     Ok(())
+}
+
+fn wipe_bytes(bytes: &mut [u8]) {
+    for byte in bytes.iter_mut() {
+        unsafe {
+            std::ptr::write_volatile(byte, 0);
+        }
+    }
+    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
 }
 
 fn aes128_ecb_encrypt(

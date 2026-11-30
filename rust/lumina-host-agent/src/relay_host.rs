@@ -282,8 +282,10 @@ fn handle_pending_session(
 
 /// Independent endpoint secrets are enrolled on the host, never supplied by
 /// signaling. Relay-observed legacy passwords and anonymous mode are excluded.
-fn relay_credentials(live_trust: &LiveTrustState) -> anyhow::Result<Vec<TrustedCredential>> {
-    live_trust.refresh()?;
+async fn relay_credentials(
+    live_trust: &Arc<LiveTrustState>,
+) -> anyhow::Result<Vec<TrustedCredential>> {
+    live_trust.refresh_async().await?;
     let active = live_trust.active_credentials();
     Ok(active
         .iter()
@@ -834,7 +836,7 @@ async fn admit_relay_viewer(
     pending: PendingSession,
     host_identity: &lumina_transport::HostIdentity,
     video_factory: &ViewerVideoFactory,
-    live_trust: &LiveTrustState,
+    live_trust: &Arc<LiveTrustState>,
     viewer_slots: Arc<tokio::sync::Semaphore>,
     permissions: HostPermissions,
     limits: SessionLimitPolicy,
@@ -875,7 +877,7 @@ async fn admit_relay_viewer(
 
     // Relay routing fields, certificates and minted secrets cannot confer
     // endpoint authority. Only a separately imported device pairing can.
-    let candidates = match relay_credentials(live_trust) {
+    let candidates = match relay_credentials(live_trust).await {
         Ok(candidates) if !candidates.is_empty() => candidates,
         _ => {
             warn!("relay session {session_id}: a locally paired viewer is required");
@@ -912,7 +914,7 @@ async fn admit_relay_viewer(
         return Err(ViewerOutcome::ConnectFailed);
     };
     // Re-read after authentication: a concurrent rotation/revoke must win.
-    if live_trust.refresh().is_err() || !relay_grant_current(live_trust, &grant) {
+    if live_trust.refresh_async().await.is_err() || !relay_grant_current(live_trust, &grant) {
         connection.close().await;
         return Err(ViewerOutcome::ConnectFailed);
     }
@@ -952,7 +954,7 @@ async fn admit_relay_viewer(
                 return Err(ViewerOutcome::ConnectFailed);
             }
         };
-    if live_trust.refresh().is_err() || !relay_grant_current(live_trust, &grant) {
+    if live_trust.refresh_async().await.is_err() || !relay_grant_current(live_trust, &grant) {
         connection.close().await;
         return Err(ViewerOutcome::ConnectFailed);
     }
@@ -1000,7 +1002,12 @@ async fn forward_relay_video(
                 if changed.is_err() { break; }
                 continue;
             }
-            received = async { video_rx.as_mut().unwrap().recv().await }, if video_rx.is_some() => received,
+            received = async {
+                match video_rx.as_mut() {
+                    Some(rx) => rx.recv().await,
+                    None => std::future::pending().await,
+                }
+            }, if video_rx.is_some() => received,
         };
         match received {
             Ok(encoded) => {

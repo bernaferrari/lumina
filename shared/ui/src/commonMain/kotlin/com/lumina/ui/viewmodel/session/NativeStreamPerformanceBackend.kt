@@ -13,17 +13,22 @@ import com.lumina.ui.res.msg_the_connection_changed_start_a_new
 import com.lumina.ui.res.msg_this_computer_does_not_support_encoding
 import com.lumina.ui.text.uiText
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Keeps one comparison bound to one authenticated engine, including its final restore. */
-internal class NativeStreamPerformanceBackend(private val engine: () -> ProtocolEngine?, private val inputAllowed: () -> Boolean) :
-    StreamPerformanceBackend {
+internal class NativeStreamPerformanceBackend(
+    private val engine: () -> ProtocolEngine?,
+    private val inputAllowed: () -> Boolean,
+    private val configureTimeoutMs: Long = 15_000L,
+) : StreamPerformanceBackend {
     private var selectedEngine: ProtocolEngine? = null
     private var selectedGeneration = 0L
 
     override suspend fun capabilities(): StreamPerformanceCapabilities {
         check(inputAllowed()) { uiText(Res.string.msg_performance_comparison_requires_control_of_this) }
-        selectedEngine = engine() ?: error("Connect to a computer first.")
-        selectedGeneration = selectedEngine!!.sessionGeneration
+        val active = engine() ?: error("Connect to a computer first.")
+        selectedEngine = active
+        selectedGeneration = active.sessionGeneration
         val performance = performance()
         return StreamPerformanceCapabilities(
             performance.config(),
@@ -40,16 +45,21 @@ internal class NativeStreamPerformanceBackend(private val engine: () -> Protocol
         check(before.config().copy(mode = config.mode) == config) { uiText(Res.string.msg_stream_settings_changed_start_a_new) }
         val requested = active.invokeDesktopAction(DesktopCompanionAction("encoder_mode", config.mode)).getOrThrow()
             .streamPerformance ?: error("The computer did not report encoder status.")
-        var current = requested
-        while (true) {
-            currentEngine()
-            current.error?.let { error(it) }
-            if (current.mode == config.mode && current.generation > before.generation) {
-                return current.generation
+        suspend fun waitForGeneration(): Long {
+            var current = requested
+            while (true) {
+                currentEngine()
+                current.error?.let { error(it) }
+                if (current.mode == config.mode && current.generation > before.generation) {
+                    return current.generation
+                }
+                delay(100)
+                current = performance()
             }
-            delay(100)
-            current = performance()
         }
+        val appliedGeneration = withTimeoutOrNull(configureTimeoutMs) { waitForGeneration() }
+        return appliedGeneration
+            ?: error("Timed out waiting for the computer to apply the ${config.mode.uppercase()} encoder.")
     }
 
     override suspend fun sample(): StreamPerformanceSample {

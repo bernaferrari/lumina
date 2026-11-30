@@ -2,23 +2,32 @@
 //! per-network rate-limit helpers.
 
 use std::net::{IpAddr, SocketAddr};
+use std::str::FromStr;
 use std::sync::LazyLock;
 use std::time::Duration;
 
 use axum::http::HeaderMap;
+use axum::http::uri::Authority;
 use base64::Engine;
 
 use crate::rate_limit::{SourceKey, canonical_ip};
 use crate::state::{AppState, RATE_WINDOW};
 
 pub fn relay_endpoint(headers: &HeaderMap, addr: Option<SocketAddr>, scheme: &str) -> String {
+    let valid_host = |value: &str| {
+        !value.is_empty()
+            && !value.chars().any(|ch| {
+                ch.is_control() || ch.is_whitespace() || matches!(ch, '@' | '/' | '?' | '#')
+            })
+            && Authority::from_str(value).is_ok()
+    };
     let host = headers
         .get("host")
         .and_then(|value| value.to_str().ok())
-        .filter(|value| !value.is_empty())
+        .filter(|value| valid_host(value))
         .map(str::to_string)
         .unwrap_or_else(|| {
-            addr.map(|socket| format!("{}:{}", socket.ip(), socket.port()))
+            addr.map(|socket| socket.to_string())
                 .unwrap_or_else(|| "localhost:8080".into())
         });
     format!("{scheme}://{host}")
@@ -111,18 +120,34 @@ fn parse_trusted_entry(spec: &str) -> Option<TrustedProxy> {
         let prefix: u8 = prefix_str.parse().ok()?;
         match addr_str.parse::<IpAddr>().ok()? {
             IpAddr::V4(a) => {
+                if prefix > 32 {
+                    return None;
+                }
                 let mut net = a.octets();
                 mask_v4(&mut net, prefix);
                 Some(TrustedProxy::V4 { net, prefix })
             }
             IpAddr::V6(a) => {
+                if prefix > 128 {
+                    return None;
+                }
+                if let Some(v4) = a.to_ipv4_mapped()
+                    && prefix >= 96
+                {
+                    let prefix = prefix - 96;
+                    let mut net = v4.octets();
+                    mask_v4(&mut net, prefix);
+                    return Some(TrustedProxy::V4 { net, prefix });
+                }
                 let mut net = a.octets();
                 mask_v6(&mut net, prefix);
                 Some(TrustedProxy::V6 { net, prefix })
             }
         }
     } else {
-        Some(TrustedProxy::Exact(spec.parse::<IpAddr>().ok()?))
+        Some(TrustedProxy::Exact(canonical_ip(
+            spec.parse::<IpAddr>().ok()?,
+        )))
     }
 }
 

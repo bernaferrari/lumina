@@ -112,9 +112,10 @@ internal class SessionEngineObserver(
                     } else {
                         null
                     }
+                val cachedPresets = lastPresets
                 val presets =
-                    if (streamPreset == lastStreamPreset && lastPresets != null) {
-                        lastPresets!!
+                    if (streamPreset == lastStreamPreset && cachedPresets != null) {
+                        cachedPresets
                     } else {
                         buildAvailablePresets(streamPreset).also {
                             lastStreamPreset = streamPreset

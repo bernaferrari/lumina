@@ -181,6 +181,7 @@ export async function refreshHostPresence(host, generation) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ deviceId, token }),
       signal: request.controller.signal,
+      redirect: "error",
     });
     if (!owned()) return;
     if (response.status === 401 || response.status === 403) {
@@ -266,7 +267,7 @@ export async function waitForHostViewer(host) {
     try {
       const response = await fetch(
         `${owner.relayBaseUrl}/v1/devices/pending?deviceId=${encodeURIComponent(owner.deviceId)}&all=true`,
-        { headers: { Authorization: `Bearer ${owner.token}` }, signal: request.controller.signal },
+        { headers: { Authorization: `Bearer ${owner.token}` }, signal: request.controller.signal, redirect: "error" },
       );
       if (!current()) return;
       if (response.status === 401 || response.status === 403) {

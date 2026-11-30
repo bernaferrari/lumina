@@ -192,6 +192,8 @@ export class WebHost {
       stream.getTracks().forEach((track) => track.stop());
       throw new Error("Screen sharing stopped or registration replaced");
     }
+    const previous = this.displayStream;
+    if (previous && previous !== stream) previous.getTracks().forEach((track) => track.stop());
     this.displayStream = stream;
 
     // Stop if the user clicks the browser's "Stop sharing" button.
@@ -381,6 +383,7 @@ export class WebHost {
 
   /** @param {number} bps */
   setBitrate(bps) {
+    if (!Number.isFinite(bps) || bps <= 0) return;
     this.bitrate = bps;
     if (this.encoder?.state === "configured") {
       this.encoder.configure(this.encoderConfiguration());

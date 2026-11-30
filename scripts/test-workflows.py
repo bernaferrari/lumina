@@ -33,6 +33,8 @@ CHECKS = {
     "test-quality-evidence.mjs": (), "test-native-session-soak.py": (),
     "check-docs.sh": ("git",),
     "test-release-metadata.sh": (),
+    "test-release-candidate.py": ("git", "openssl"),
+    "test-native-source-identity.py": ("git",),
     "test-artifact-identity.sh": ("git", "cargo"),
     # Compiles the production invitation channel with kotlinc; no UI or network.
     "test-desktop-invitation-process.py": ("kotlinc", "java"),

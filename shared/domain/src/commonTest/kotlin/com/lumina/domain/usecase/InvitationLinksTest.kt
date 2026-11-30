@@ -114,4 +114,31 @@ class InvitationLinksTest {
             parsed,
         )
     }
+
+    @Test
+    fun parseRejectsAppLinkWithSuffixAuthority() {
+        assertNull(InvitationLinks.parse("lumina://connect.evil.com?deviceId=123456789"))
+    }
+
+    @Test
+    fun parseRejectsNonHttpRelayParameter() {
+        assertNull(
+            InvitationLinks.parse("lumina://connect?deviceId=123456789&relay=javascript:alert(1)"),
+        )
+        assertNull(
+            InvitationLinks.parse("lumina://connect?deviceId=123456789&relay=file:///etc/passwd"),
+        )
+    }
+
+    @Test
+    fun parseAppLinkIgnoresTrailingFragment() {
+        val parsed = InvitationLinks.parse("lumina://connect?deviceId=123456789&code=654321#trailing")
+        assertEquals("654321", parsed?.supportCode)
+    }
+
+    @Test
+    fun parsePreservesLiteralUtf8QueryCharacters() {
+        val parsed = InvitationLinks.parse("lumina://connect?deviceId=123456789&password=hé😀")
+        assertEquals("hé😀", parsed?.password)
+    }
 }

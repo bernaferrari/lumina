@@ -35,12 +35,18 @@ import VideoToolbox
         super.init()
     }
 
+    deinit { stop() }
+
     @objc(openHost:identityJson:codec:width:height:fps:bitrateKbps:error:)
     public func open(host: String, identityJson: String, codec: String, width: UInt32, height: UInt32, fps: UInt32, bitrateKbps: UInt32) throws {
         guard codec == "h264" || codec == "hevc" else { throw NSError(domain: "LuminaSunshine", code: 1, userInfo: [NSLocalizedDescriptionKey: "iOS Sunshine supports H.264 and HEVC"]) }
         presenter.setCodec(codec)
         let opened = try SunshineConnection.open(host: host, identityJson: identityJson, codec: codec, width: width, height: height, fps: fps, bitrateKbps: bitrateKbps)
-        lock.lock(); connection = opened; lock.unlock()
+        lock.lock()
+        let previous = connection
+        connection = opened
+        lock.unlock()
+        previous?.stop()
     }
 
     @objc public func pollAndPresent() throws -> NSNumber {

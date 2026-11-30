@@ -43,21 +43,53 @@ impl SecretCipher {
                     use std::os::unix::fs::OpenOptionsExt;
                     options.mode(0o600);
                 }
-                match options.open(&key_path) {
-                    Ok(mut file) => {
-                        file.write_all(encoded.as_bytes()).with_context(|| {
-                            format!("writing relay state key at {}", key_path.display())
+                let mut temp_name = key_path
+                    .file_name()
+                    .map(std::ffi::OsStr::to_os_string)
+                    .unwrap_or_else(|| "relay-state.key".into());
+                temp_name.push(format!(".tmp.{}", uuid::Uuid::new_v4()));
+                let temp_path = key_path.with_file_name(temp_name);
+                let outcome = (|| -> Result<Self> {
+                    let mut file = options.open(&temp_path).with_context(|| {
+                        format!(
+                            "creating relay state key temp file at {}",
+                            temp_path.display()
+                        )
+                    })?;
+                    file.write_all(encoded.as_bytes()).with_context(|| {
+                        format!(
+                            "writing relay state key temp file at {}",
+                            temp_path.display()
+                        )
+                    })?;
+                    file.sync_all()?;
+                    drop(file);
+                    match std::fs::hard_link(&temp_path, &key_path) {
+                        Ok(()) => Self::from_encoded(&encoded),
+                        Err(race) if race.kind() == std::io::ErrorKind::AlreadyExists => {
+                            let existing = std::fs::read_to_string(&key_path)?;
+                            Self::from_encoded(existing.trim())
+                        }
+                        Err(error) => Err(error).with_context(|| {
+                            format!("publishing relay state key at {}", key_path.display())
+                        }),
+                    }
+                })();
+                let cleanup = std::fs::remove_file(&temp_path);
+                match outcome {
+                    Err(error) => {
+                        let _ = cleanup;
+                        Err(error)
+                    }
+                    Ok(cipher) => {
+                        cleanup.with_context(|| {
+                            format!(
+                                "removing relay state key temp file at {}",
+                                temp_path.display()
+                            )
                         })?;
-                        file.sync_all()?;
-                        Self::from_encoded(&encoded)
+                        Ok(cipher)
                     }
-                    Err(race) if race.kind() == std::io::ErrorKind::AlreadyExists => {
-                        let encoded = std::fs::read_to_string(&key_path)?;
-                        Self::from_encoded(encoded.trim())
-                    }
-                    Err(error) => Err(error).with_context(|| {
-                        format!("creating relay state key at {}", key_path.display())
-                    }),
                 }
             }
             Err(error) => Err(error)
@@ -102,7 +134,7 @@ impl SecretCipher {
         };
         let record = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(encoded)?;
         anyhow::ensure!(
-            record.len() > SECRET_NONCE_LEN,
+            record.len() >= SECRET_NONCE_LEN + 16,
             "sealed relay secret is truncated"
         );
         let plaintext = self

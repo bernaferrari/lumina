@@ -148,7 +148,7 @@ impl VncClient {
     pub(super) fn read_server_cut_text(&mut self) -> Result<Option<ExtendedClipboardData>> {
         let mut header = [0u8; 7];
         self.read_fully(&mut header)?;
-        let length = i32::from_be_bytes(header[3..7].try_into().expect("length"));
+        let length = i32::from_be_bytes([header[3], header[4], header[5], header[6]]);
         if length == 0 {
             return Ok(None);
         }
@@ -178,7 +178,7 @@ impl VncClient {
             if !self.extended_clipboard_enabled {
                 self.extended_clipboard_enabled = true;
                 self.stream
-                    .write_all(&extended_clipboard::client_capabilities_message())
+                    .write_all(&extended_clipboard::client_capabilities_message()?)
                     .map_err(|error| LuminaError::Transport(error.to_string()))?;
             }
             return Ok(None);

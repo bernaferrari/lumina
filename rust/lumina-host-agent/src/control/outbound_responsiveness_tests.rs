@@ -453,6 +453,47 @@ async fn lease_release_is_processed_while_catalog_reply_is_backpressured() {
     );
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn priority_control_preempts_waiting_bulk_catalog_reply() {
+    let _serial = LIVE_TEST_LOCK.lock().await;
+    let (_server, _endpoint, connection, mut peer, _host_connection, mut host_control) =
+        connected_peer().await;
+    let outbound = companion_outbound::CompanionOutbound::new(
+        host_control.split_sender(),
+        None,
+        Arc::new(AtomicU64::new(0)),
+    );
+    let active = full_catalog_reply();
+    outbound.enqueue(active.clone()).unwrap();
+    assert!(peer.observe_encrypted_prefix().await > 8 * CREDIT_BYTES as usize);
+
+    let mut waiting = full_catalog_reply();
+    waiting.request_id = "waiting-catalog".into();
+    outbound.enqueue(waiting.clone()).unwrap();
+    let priority = ControlMessage::chat("priority lease acknowledgement", true);
+    outbound.enqueue_message(priority.clone()).unwrap();
+
+    assert_eq!(
+        peer.recv_message()
+            .await
+            .unwrap()
+            .parse_companion_response()
+            .unwrap(),
+        active
+    );
+    assert_eq!(peer.recv_message().await.unwrap(), priority);
+    assert_eq!(
+        peer.recv_message()
+            .await
+            .unwrap()
+            .parse_companion_response()
+            .unwrap(),
+        waiting
+    );
+    drop(outbound);
+    connection.close(0u32.into(), b"priority lane fixture complete");
+}
+
 fn cursor_update(x: f32) -> lumina_core::remote_cursor::RemoteCursorUpdate {
     lumina_core::remote_cursor::RemoteCursorUpdate {
         display_index: 0,
@@ -674,11 +715,6 @@ async fn queued_private_content_is_stripped_after_authenticated_consent_revocati
             .unwrap(),
         catalog
     );
-    let message = peer.recv_message().await.unwrap();
-    assert!(!String::from_utf8_lossy(&message.payload).contains("private title"));
-    assert!(!String::from_utf8_lossy(&message.payload).contains("private body"));
-    crate::companion::strip_notification_content(private.snapshot.as_mut().unwrap());
-    assert_eq!(message.parse_companion_response().unwrap(), private);
     assert_eq!(
         peer.recv_message()
             .await
@@ -687,6 +723,11 @@ async fn queued_private_content_is_stripped_after_authenticated_consent_revocati
             .unwrap(),
         CompanionResponse::applied("unsubscribe")
     );
+    let message = peer.recv_message().await.unwrap();
+    assert!(!String::from_utf8_lossy(&message.payload).contains("private title"));
+    assert!(!String::from_utf8_lossy(&message.payload).contains("private body"));
+    crate::companion::strip_notification_content(private.snapshot.as_mut().unwrap());
+    assert_eq!(message.parse_companion_response().unwrap(), private);
     // Session-owned cancellation destroys the worker and queued sender handles.
     drop(outbound);
     connection.close(0u32.into(), b"consent fixture complete");

@@ -168,6 +168,8 @@ struct SsoSessions {
 
 /// OIDC's transport seam keeps the relay on the current reqwest release.
 /// The provider's client always disables redirects and bounds request time.
+const MAX_OIDC_HTTP_BODY_BYTES: usize = 2 * 1024 * 1024;
+
 #[derive(Clone)]
 struct OidcHttpClient(reqwest::Client);
 
@@ -194,8 +196,26 @@ impl<'a> openidconnect::AsyncHttpClient<'a> for OidcHttpClient {
             for (name, value) in response.headers() {
                 builder = builder.header(name, value);
             }
+            if response
+                .content_length()
+                .is_some_and(|len| len > MAX_OIDC_HTTP_BODY_BYTES as u64)
+            {
+                return Err(openidconnect::HttpClientError::Other(
+                    "OIDC HTTP response exceeded size limit".into(),
+                ));
+            }
+            let mut response = response;
+            let mut body = Vec::new();
+            while let Some(chunk) = response.chunk().await.map_err(Box::new)? {
+                if body.len().saturating_add(chunk.len()) > MAX_OIDC_HTTP_BODY_BYTES {
+                    return Err(openidconnect::HttpClientError::Other(
+                        "OIDC HTTP response exceeded size limit".into(),
+                    ));
+                }
+                body.extend_from_slice(&chunk);
+            }
             builder
-                .body(response.bytes().await.map_err(Box::new)?.to_vec())
+                .body(body)
                 .map_err(openidconnect::HttpClientError::Http)
         })
     }
@@ -215,7 +235,7 @@ pub struct OidcProvider {
 }
 
 impl OidcProvider {
-    pub fn new(config: OidcConfig) -> Self {
+    pub fn new(config: OidcConfig) -> Result<Self, reqwest::Error> {
         // Redirects are disabled: every URL we hit (discovery doc, token
         // endpoint) comes from trusted operator configuration, so following
         // redirects would only widen the SSRF surface if an IdP URL is ever
@@ -223,14 +243,13 @@ impl OidcProvider {
         let http = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(15))
-            .build()
-            .expect("OIDC HTTP client must build");
-        Self {
+            .build()?;
+        Ok(Self {
             config,
             http: OidcHttpClient(http),
             cache: Arc::new(RwLock::new(None)),
             sessions: Arc::new(RwLock::new(SsoSessions::default())),
-        }
+        })
     }
 
     pub fn config(&self) -> &OidcConfig {
@@ -462,6 +481,13 @@ impl OidcProvider {
         if token.is_empty() {
             return None;
         }
+        {
+            let sessions = self.sessions.read();
+            let entry = sessions.tokens.get(token)?;
+            if entry.created.elapsed() <= RELAY_TOKEN_TTL {
+                return Some(entry.claims.clone());
+            }
+        }
         let mut sessions = self.sessions.write();
         let entry = sessions.tokens.get(token)?;
         if entry.created.elapsed() > RELAY_TOKEN_TTL {
@@ -662,7 +688,8 @@ mod tests {
             client_id: "client".into(),
             client_secret: "test-secret".into(),
             redirect_url: "https://relay.example.com/callback".into(),
-        });
+        })
+        .unwrap();
         let request = openidconnect::http::Request::builder()
             .uri(format!("http://{address}/token"))
             .method("POST")
@@ -686,7 +713,8 @@ mod tests {
             client_id: "client".into(),
             client_secret: "test-secret".into(),
             redirect_url: "https://relay.example.com/v1/auth/sso/callback".into(),
-        });
+        })
+        .unwrap();
         *provider.cache.write() = Some(CachedDiscovery {
             metadata: serde_json::from_value(json!({
                 "issuer": "https://idp.example.com",
@@ -765,7 +793,8 @@ mod tests {
             client_id: "c".into(),
             client_secret: "s".into(),
             redirect_url: "https://relay.example.com/v1/auth/sso/callback".into(),
-        });
+        })
+        .unwrap();
         let nonce = provider.issue_nonce();
         assert!(nonce.len() >= 22, "nonces carry at least 128 random bits");
         assert_ne!(provider.issue_nonce(), nonce);
@@ -813,7 +842,8 @@ mod tests {
             client_id: "c".into(),
             client_secret: "s".into(),
             redirect_url: "https://relay.example.com/v1/auth/sso/callback".into(),
-        });
+        })
+        .unwrap();
         let claims = OidcClaims {
             subject: "sub1".into(),
             email: Some("u@x.com".into()),
@@ -831,5 +861,63 @@ mod tests {
             return;
         }
         assert!(OidcConfig::from_env().is_none());
+    }
+
+    #[test]
+    fn relay_tokens_resolve_and_expire_cleanly() {
+        let provider = OidcProvider::new(OidcConfig {
+            issuer_url: "https://idp.example.com".into(),
+            client_id: "client".into(),
+            client_secret: "test-secret".into(),
+            redirect_url: "https://relay.example.com/callback".into(),
+        })
+        .unwrap();
+        let claims = OidcClaims {
+            subject: "subject".into(),
+            email: Some("viewer@example.com".into()),
+            groups: vec![],
+        };
+        let token = provider.mint(&claims);
+        assert_eq!(provider.resolve_relay_token(&token), Some(claims));
+        assert!(provider.resolve_relay_token("unknown").is_none());
+        if let Some(old) = Instant::now().checked_sub(RELAY_TOKEN_TTL + Duration::from_secs(1)) {
+            provider
+                .sessions
+                .write()
+                .tokens
+                .get_mut(&token)
+                .unwrap()
+                .created = old;
+        }
+        assert!(provider.resolve_relay_token(&token).is_none());
+        assert!(!provider.sessions.read().tokens.contains_key(&token));
+    }
+
+    #[tokio::test]
+    async fn oidc_transport_rejects_oversized_response_body() {
+        use openidconnect::AsyncHttpClient;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let app = axum::Router::new().route(
+            "/big",
+            axum::routing::get(|| async move { vec![b'x'; MAX_OIDC_HTTP_BODY_BYTES + 1] }),
+        );
+        let server = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        let provider = OidcProvider::new(OidcConfig {
+            issuer_url: "https://idp.example.com".into(),
+            client_id: "client".into(),
+            client_secret: "test-secret".into(),
+            redirect_url: "https://relay.example.com/callback".into(),
+        })
+        .unwrap();
+        let request = openidconnect::http::Request::builder()
+            .uri(format!("http://{address}/big"))
+            .method("GET")
+            .body(Vec::new())
+            .unwrap();
+        assert!(provider.http.call(request).await.is_err());
+        server.abort();
     }
 }

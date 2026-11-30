@@ -9,7 +9,7 @@ use lumina_core::control::{
 };
 use lumina_core::error::{LuminaError, Result};
 
-const MIN_COMPRESS_BYTES: usize = 32 * 1024;
+pub(crate) const MIN_COMPRESS_BYTES: usize = 32 * 1024;
 
 pub(crate) fn encode(message: &ControlMessage, negotiated: bool) -> Result<Vec<u8>> {
     if message.payload.len() > MAX_CONTROL_PAYLOAD_BYTES
@@ -60,7 +60,7 @@ pub(crate) fn decode(encoded: &[u8], negotiated: bool) -> Result<ControlMessage>
         .payload
         .split_at_checked(4)
         .ok_or_else(|| LuminaError::Transport("invalid compressed desktop reply".into()))?;
-    let length = u32::from_le_bytes(length.try_into().unwrap()) as usize;
+    let length = u32::from_le_bytes([length[0], length[1], length[2], length[3]]) as usize;
     if length > MAX_CONTROL_PAYLOAD_BYTES {
         return Err(LuminaError::Transport(
             "compressed desktop reply expansion exceeds its limit".into(),

@@ -37,11 +37,16 @@ pub(in crate::routes) async fn create_support_code(
     peer: PeerAddr,
     Json(body): Json<SupportCodeCreateRequest>,
 ) -> impl IntoResponse {
-    if rate_limited(&state, &client_ip(&headers, peer.0), RATE_MAX_DEFAULT) {
+    let ip = client_ip(&headers, peer.0);
+    if rate_limited(&state, &ip, RATE_MAX_DEFAULT) {
         return super::too_many_requests();
+    }
+    if let Err(refusal) = super::refuse_exhausted_auth(&state, &ip) {
+        return refusal;
     }
     let device_id = body.device_id.clone();
     let Some(device) = db!(state, |s| s.store.get_device(&device_id)) else {
+        super::record_auth_failure(&state, &ip);
         return (
             StatusCode::UNAUTHORIZED,
             Json(json!({ "error": "invalid device" })),
@@ -49,6 +54,7 @@ pub(in crate::routes) async fn create_support_code(
             .into_response();
     };
     if !device_token_matches(&device.token, &body.token) {
+        super::record_auth_failure(&state, &ip);
         return (
             StatusCode::UNAUTHORIZED,
             Json(json!({ "error": "invalid device" })),
@@ -243,8 +249,12 @@ pub(in crate::routes) async fn enable_2fa(
     Path(id): Path<String>,
     Json(body): Json<TwoFaActionRequest>,
 ) -> impl IntoResponse {
-    if rate_limited(&state, &client_ip(&headers, peer.0), RATE_MAX_DEFAULT) {
+    let ip = client_ip(&headers, peer.0);
+    if rate_limited(&state, &ip, RATE_MAX_DEFAULT) {
         return super::too_many_requests();
+    }
+    if let Err(refusal) = super::refuse_exhausted_auth(&state, &ip) {
+        return refusal;
     }
     let lookup = id.clone();
     let Some(device) = db!(state, |s| s.store.get_device(&lookup)) else {
@@ -255,6 +265,7 @@ pub(in crate::routes) async fn enable_2fa(
             .into_response();
     };
     if !device_token_matches(&device.token, &body.token) {
+        super::record_auth_failure(&state, &ip);
         return (
             StatusCode::UNAUTHORIZED,
             Json(json!({ "error": "invalid token" })),
@@ -290,8 +301,12 @@ pub(in crate::routes) async fn disable_2fa(
     Path(id): Path<String>,
     Json(body): Json<TwoFaActionRequest>,
 ) -> impl IntoResponse {
-    if rate_limited(&state, &client_ip(&headers, peer.0), RATE_MAX_DEFAULT) {
+    let ip = client_ip(&headers, peer.0);
+    if rate_limited(&state, &ip, RATE_MAX_DEFAULT) {
         return super::too_many_requests();
+    }
+    if let Err(refusal) = super::refuse_exhausted_auth(&state, &ip) {
+        return refusal;
     }
     let lookup = id.clone();
     let Some(device) = db!(state, |s| s.store.get_device(&lookup)) else {
@@ -302,6 +317,7 @@ pub(in crate::routes) async fn disable_2fa(
             .into_response();
     };
     if !device_token_matches(&device.token, &body.token) {
+        super::record_auth_failure(&state, &ip);
         return (
             StatusCode::UNAUTHORIZED,
             Json(json!({ "error": "invalid token" })),

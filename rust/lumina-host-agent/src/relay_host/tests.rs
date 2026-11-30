@@ -31,8 +31,8 @@ fn test_live_trust() -> (std::path::PathBuf, Arc<LiveTrustState>) {
     (path, Arc::new(LiveTrustState::new(store, None)))
 }
 
-#[test]
-fn relay_credentials_exclude_relay_known_legacy_and_enforce_rotation_revocation() {
+#[tokio::test]
+async fn relay_credentials_exclude_relay_known_legacy_and_enforce_rotation_revocation() {
     let (path, _) = test_live_trust();
     let mut store = crate::trust_store::DeviceTrustStore::load_or_migrate(
         &path,
@@ -48,8 +48,8 @@ fn relay_credentials_exclude_relay_known_legacy_and_enforce_rotation_revocation(
             &["view".to_owned()],
         )
         .unwrap();
-    let live = LiveTrustState::new(store, None);
-    let credentials = relay_credentials(&live).unwrap();
+    let live = Arc::new(LiveTrustState::new(store, None));
+    let credentials = relay_credentials(&live).await.unwrap();
     assert_eq!(
         credentials.len(),
         1,
@@ -87,12 +87,12 @@ fn relay_credentials_exclude_relay_known_legacy_and_enforce_rotation_revocation(
         !relay_grant_current(&live, grant),
         "a live session using the old secret must terminate after rotation"
     );
-    let rotated = relay_credentials(&live).unwrap().pop().unwrap();
+    let rotated = relay_credentials(&live).await.unwrap().pop().unwrap();
     assert!(relay_grant_current(&live, &rotated));
     editor.revoke("paired-viewer").unwrap();
     live.refresh().unwrap();
     assert!(!relay_grant_current(&live, &rotated));
-    assert!(relay_credentials(&live).unwrap().is_empty());
+    assert!(relay_credentials(&live).await.unwrap().is_empty());
     std::fs::remove_file(&path).unwrap();
     std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
 }

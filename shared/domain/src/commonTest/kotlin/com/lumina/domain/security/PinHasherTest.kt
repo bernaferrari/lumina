@@ -28,4 +28,30 @@ class PinHasherTest {
     fun rejectsLegacyHashFormat() {
         assertFalse(PinHasher.verify("1234", "legacy-base64-hash"))
     }
+
+    @Test
+    fun verifyRejectsEmptyExpectedHash() {
+        val stored = listOf("pbkdf2-sha256", "210000", "AAAAAAAAAAAAAAAAAAAAAA==", "").joinToString("$")
+        assertFalse(PinHasher.verify("1234", stored))
+    }
+
+    @Test
+    fun verifyRejectsUnsupportedIterationCountsPromptly() {
+        val salt = "AAAAAAAAAAAAAAAAAAAAAA=="
+        val expected = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+        for (iterations in listOf(0, 1, 2_000_000_000)) {
+            assertFalse(PinHasher.verify("1234", listOf("pbkdf2-sha256", iterations.toString(), salt, expected).joinToString("$")))
+        }
+    }
+
+    @Test
+    fun verifyRejectsShortSalt() {
+        val stored = listOf(
+            "pbkdf2-sha256",
+            "210000",
+            "AAAAAAAAAAA=",
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        ).joinToString("$")
+        assertFalse(PinHasher.verify("1234", stored))
+    }
 }

@@ -28,6 +28,22 @@ def idle_install(home=None):
         raise ValueError('End your Lumina sessions before reinstalling. Nothing was replaced.') from error
 
 
+def atomic_write_text(path, content, mode=0o644):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(prefix='.' + path.name + '.', dir=path.parent)
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(temporary, mode)
+        os.replace(temporary, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(temporary)
+        raise
+
+
 def install_binary(binary, home=None, source=None):
     with idle_install(home) as updater, updater.activation(manages_timer=source is not None):
         updater.binary.parent.mkdir(parents=True, exist_ok=True)
@@ -68,8 +84,11 @@ def activate(source, home=None, start_timer=True):
     bin_dir = home / '.local/bin'
     bin_dir.mkdir(parents=True, exist_ok=True)
     cli = bin_dir / 'lumina-update'
-    cli.write_text('#!/usr/bin/env bash\nset -euo pipefail\nexec python3 "$HOME/.local/share/lumina-updater/current/update.py" "$@"\n')
-    cli.chmod(0o755)
+    atomic_write_text(
+        cli,
+        '#!/usr/bin/env bash\nset -euo pipefail\nexec python3 "$HOME/.local/share/lumina-updater/current/update.py" "$@"\n',
+        mode=0o755,
+    )
     manager = bin_dir / 'lumina-omarchy'
     manager_next = bin_dir / '.lumina-omarchy-next'
     manager_next.unlink(missing_ok=True)
@@ -96,8 +115,14 @@ def activate(source, home=None, start_timer=True):
         executable = str(cli).replace('\\', '\\\\').replace('"', '\\"').replace('%', '%%').replace('$', '$$')
         if '\n' in executable or '\r' in executable:
             raise ValueError('Invalid installation path.')
-        (units / 'lumina-update.service').write_text('[Unit]\nDescription=Check Lumina release updates\n\n[Service]\nType=oneshot\nExecStart="' + executable + '" tick\nTimeoutStartSec=5min\n')
-        (units / 'lumina-update.timer').write_text('[Unit]\nDescription=Keep Lumina updates available\n\n[Timer]\nOnBootSec=5min\nOnUnitActiveSec=2min\nRandomizedDelaySec=30s\n\n[Install]\nWantedBy=timers.target\n')
+        atomic_write_text(
+            units / 'lumina-update.service',
+            '[Unit]\nDescription=Check Lumina release updates\n\n[Service]\nType=oneshot\nExecStart="' + executable + '" tick\nTimeoutStartSec=5min\n',
+        )
+        atomic_write_text(
+            units / 'lumina-update.timer',
+            '[Unit]\nDescription=Keep Lumina updates available\n\n[Timer]\nOnBootSec=5min\nOnUnitActiveSec=2min\nRandomizedDelaySec=30s\n\n[Install]\nWantedBy=timers.target\n',
+        )
         subprocess.run(['systemctl', '--user', 'daemon-reload'], check=True, capture_output=True)
         subprocess.run(['systemctl', '--user', 'enable', '--now', 'lumina-update.timer'], check=True, capture_output=True)
     return release

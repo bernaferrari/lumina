@@ -30,9 +30,44 @@ import kotlinx.serialization.json.longOrNull
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import java.io.File
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.FileTime
 import java.nio.file.attribute.PosixFilePermissions
+
+internal fun writePrivateTextAtomic(file: File, value: String) {
+    val parent = file.absoluteFile.parentFile.toPath()
+    Files.createDirectories(parent)
+    check(!Files.isSymbolicLink(file.toPath())) { "Sharing credentials cannot be symbolic links." }
+    val posix = file.toPath().fileSystem.supportedFileAttributeViews().contains("posix")
+    val temporary = if (posix) {
+        Files.createTempFile(
+            parent,
+            ".${file.name}.",
+            ".tmp",
+            PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")),
+        )
+    } else {
+        Files.createTempFile(parent, ".${file.name}.", ".tmp")
+    }
+    try {
+        Files.writeString(temporary, value)
+        try {
+            Files.move(
+                temporary,
+                file.toPath(),
+                StandardCopyOption.REPLACE_EXISTING,
+                StandardCopyOption.ATOMIC_MOVE,
+            )
+        } catch (_: AtomicMoveNotSupportedException) {
+            Files.move(temporary, file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }
+    } catch (error: Throwable) {
+        runCatching { Files.deleteIfExists(temporary) }
+        throw error
+    }
+}
 
 /**
  * The desktop app's [DesktopHostLauncher]: spawns and supervises the Rust host
@@ -63,19 +98,7 @@ object DesktopHostAgentLauncher : DesktopHostLauncher, KoinComponent {
         File(System.getProperty("user.home"), ".lumina/sharing")
     }
     private fun privateWrite(file: File, value: String) {
-        file.parentFile.mkdirs()
-        if (!file.exists()) {
-            if (File.separatorChar ==
-                '/'
-            ) {
-                Files.createFile(file.toPath(), PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
-            } else {
-                Files.createFile(file.toPath())
-            }
-        }
-        check(!Files.isSymbolicLink(file.toPath())) { "Sharing credentials cannot be symbolic links." }
-        if (File.separatorChar == '/') Files.setPosixFilePermissions(file.toPath(), PosixFilePermissions.fromString("rw-------"))
-        file.writeText(value)
+        writePrivateTextAtomic(file, value)
     }
     private val _isRunning = MutableStateFlow(false)
     override val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
@@ -136,6 +159,8 @@ object DesktopHostAgentLauncher : DesktopHostLauncher, KoinComponent {
         }
         if (!process.waitFor(12, java.util.concurrent.TimeUnit.SECONDS)) {
             process.destroyForcibly()
+            process.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)
+            reader.join(500)
             error("Sharing command timed out. Try again.")
         }
         reader.join(1000)

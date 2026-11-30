@@ -120,7 +120,9 @@ impl ChainRecovery {
         else {
             return;
         };
-        let candidate = state.candidates.remove(index).unwrap();
+        let Some(candidate) = state.candidates.remove(index) else {
+            return;
+        };
         state.healthy_epoch = Some(
             state
                 .healthy_epoch

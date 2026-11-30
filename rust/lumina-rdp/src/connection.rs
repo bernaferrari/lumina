@@ -393,9 +393,16 @@ impl CredSspNetwork<'_> {
                             let client = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build()?;
                             let mut response = client.post(request.url.clone()).timeout(self.remaining()?)
                                 .body(request.data.clone()).send().await?.error_for_status()?;
+                            anyhow::ensure!(
+                                !response.content_length().is_some_and(|length| length > Self::MAX_REPLY as u64),
+                                "KDC proxy response too large"
+                            );
                             let mut bytes = Vec::new();
                             while let Some(chunk) = response.chunk().await? {
-                                anyhow::ensure!(bytes.len() + chunk.len() <= Self::MAX_REPLY, "KDC proxy response too large");
+                                anyhow::ensure!(
+                                    bytes.len().checked_add(chunk.len()).is_some_and(|length| length <= Self::MAX_REPLY),
+                                    "KDC proxy response too large"
+                                );
                                 bytes.extend_from_slice(&chunk);
                             }
                             Ok(bytes)

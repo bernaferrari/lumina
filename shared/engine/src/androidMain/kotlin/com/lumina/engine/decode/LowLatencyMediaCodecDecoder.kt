@@ -254,30 +254,66 @@ internal class LowLatencyMediaCodecDecoder(
 
     private fun Image.toRgbaFrame(width: Int, height: Int, timestampUs: Long): RustVideoFrame? {
         if (format != ImageFormat.YUV_420_888) return null
-        val needed = width * height * 4
+        if (width <= 0 || height <= 0) return null
+        val imagePlanes = planes
+        if (imagePlanes.size < 3) return null
+
+        val cropLeft = cropRect.left.coerceIn(0, this.width)
+        val cropTop = cropRect.top.coerceIn(0, this.height)
+        val outWidth = cropRect.width().coerceIn(0, this.width - cropLeft)
+        val outHeight = cropRect.height().coerceIn(0, this.height - cropTop)
+        if (outWidth <= 0 || outHeight <= 0) return null
+        val neededLong = outWidth.toLong() * outHeight.toLong() * 4L
+        if (neededLong <= 0L || neededLong > Int.MAX_VALUE) return null
+        val needed = neededLong.toInt()
+
+        val yPlane = imagePlanes[0]
+        val uPlane = imagePlanes[1]
+        val vPlane = imagePlanes[2]
+        val yBuffer = yPlane.buffer
+        val uBuffer = uPlane.buffer
+        val vBuffer = vPlane.buffer
+        val yRowStride = yPlane.rowStride
+        val yPixelStride = yPlane.pixelStride
+        val uRowStride = uPlane.rowStride
+        val uPixelStride = uPlane.pixelStride
+        val vRowStride = vPlane.rowStride
+        val vPixelStride = vPlane.pixelStride
+        if (yRowStride <= 0 || yPixelStride <= 0 || uRowStride <= 0 || uPixelStride <= 0 || vRowStride <= 0 || vPixelStride <= 0) {
+            return null
+        }
+
+        val lastSourceX = cropLeft + outWidth - 1
+        val lastSourceY = cropTop + outHeight - 1
+        fun lastIndex(position: Int, rowStride: Int, pixelStride: Int, sourceX: Int, sourceY: Int): Long =
+            position.toLong() + sourceY.toLong() * rowStride + sourceX.toLong() * pixelStride
+        val yLast = lastIndex(yBuffer.position(), yRowStride, yPixelStride, lastSourceX, lastSourceY)
+        val uLast = lastIndex(uBuffer.position(), uRowStride, uPixelStride, lastSourceX / 2, lastSourceY / 2)
+        val vLast = lastIndex(vBuffer.position(), vRowStride, vPixelStride, lastSourceX / 2, lastSourceY / 2)
+        if (yLast >= yBuffer.limit() || uLast >= uBuffer.limit() || vLast >= vBuffer.limit()) return null
+
         // Grow-only scratch: a resolution drop must not force a realloc when
         // the stream flips back up again.
         val rgba = rgbaScratch?.takeIf { it.size >= needed } ?: ByteArray(needed).also { rgbaScratch = it }
-        val planes = planes
-        val yBuffer = planes[0].buffer
-        val uBuffer = planes[1].buffer
-        val vBuffer = planes[2].buffer
-        val yRowStride = planes[0].rowStride
-        val uvRowStride = planes[1].rowStride
-        val uvPixelStride = planes[1].pixelStride
-
-        // Row-wise conversion: hoisted row bases and a per-pair chroma
-        // advance instead of per-pixel division/multiplication.
+        val yPosition = yBuffer.position()
+        val uPosition = uBuffer.position()
+        val vPosition = vBuffer.position()
         var rgbaOffset = 0
-        var yRowBase = 0
-        var uvRowBase = 0
-        for (row in 0 until height) {
-            var chroma = uvRowBase
-            var half = 0
-            for (col in 0 until width) {
-                val y = (yBuffer.get(yRowBase + col).toInt() and 0xFF) - 16
-                val u = (uBuffer.get(chroma).toInt() and 0xFF) - 128
-                val v = (vBuffer.get(chroma).toInt() and 0xFF) - 128
+        for (row in 0 until outHeight) {
+            val sourceY = cropTop + row
+            val yRowBase = yPosition.toLong() + sourceY.toLong() * yRowStride
+            val chromaRow = sourceY / 2
+            val uRowBase = uPosition.toLong() + chromaRow.toLong() * uRowStride
+            val vRowBase = vPosition.toLong() + chromaRow.toLong() * vRowStride
+            for (col in 0 until outWidth) {
+                val sourceX = cropLeft + col
+                val chromaCol = sourceX / 2
+                val yIndex = yRowBase + sourceX.toLong() * yPixelStride
+                val uIndex = uRowBase + chromaCol.toLong() * uPixelStride
+                val vIndex = vRowBase + chromaCol.toLong() * vPixelStride
+                val y = (yBuffer.get(yIndex.toInt()).toInt() and 0xFF) - 16
+                val u = (uBuffer.get(uIndex.toInt()).toInt() and 0xFF) - 128
+                val v = (vBuffer.get(vIndex.toInt()).toInt() and 0xFF) - 128
                 val r = clamp((298 * y + 409 * v + 128) shr 8)
                 val g = clamp((298 * y - 100 * u - 208 * v + 128) shr 8)
                 val b = clamp((298 * y + 516 * u + 128) shr 8)
@@ -285,23 +321,17 @@ internal class LowLatencyMediaCodecDecoder(
                 rgba[rgbaOffset++] = g.toByte()
                 rgba[rgbaOffset++] = b.toByte()
                 rgba[rgbaOffset++] = 0xFF.toByte()
-                if (++half == 2) {
-                    half = 0
-                    chroma += uvPixelStride
-                }
             }
-            yRowBase += yRowStride
-            if (row and 1 == 1) uvRowBase += uvRowStride
         }
         // Downstream holds frames past the next decode (SharedFlow emission
         // plus async compose rendering), so the handed-off buffer must be
         // owned: exactly one copy here, never an alias of the scratch.
         return RustVideoFrame(
-            width = width,
-            height = height,
+            width = outWidth,
+            height = outHeight,
             timestampUs = timestampUs,
             data = rgba.copyOf(needed),
-            stride = width * 4,
+            stride = outWidth * 4,
         )
     }
 

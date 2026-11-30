@@ -180,7 +180,7 @@ fn audio_packet_parser_strips_rtp_headers_extensions_and_padding() {
         0x10, 0x00, 0x00, 0x01, // extension profile + one 32-bit word
         0xaa, 0xbb, 0xcc, 0xdd, // extension data
         0xde, 0xad, // Opus payload
-        0x02, 0x02, // two bytes of RTP padding
+        0x00, 0x02, // two bytes of RTP padding; only the last byte is the count
     ];
     let parsed = AudioPacket::parse(&packet).unwrap();
     assert_eq!(parsed.kind, AudioPacketKind::Opus);
@@ -240,6 +240,48 @@ fn audio_packet_parser_rejects_unsupported_or_malformed_datagrams() {
         Err(AudioPacketError::InvalidPadding)
     );
 
+    let zero_count_padding = [
+        0xa0,
+        AUDIO_OPUS_PAYLOAD_TYPE,
+        0,
+        1,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        1,
+        0xaa,
+        0,
+    ];
+    assert_eq!(
+        AudioPacket::parse(&zero_count_padding),
+        Err(AudioPacketError::InvalidPadding)
+    );
+
+    let all_padding = [
+        0xa0,
+        AUDIO_OPUS_PAYLOAD_TYPE,
+        0,
+        1,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0x02,
+    ];
+    assert_eq!(
+        AudioPacket::parse(&all_padding),
+        Err(AudioPacketError::EmptyPayload)
+    );
+
     let mut nonuniform_padding = vec![
         0xa0,
         AUDIO_OPUS_PAYLOAD_TYPE,
@@ -259,8 +301,8 @@ fn audio_packet_parser_rejects_unsupported_or_malformed_datagrams() {
         0x02,
     ];
     assert_eq!(
-        AudioPacket::parse(&nonuniform_padding),
-        Err(AudioPacketError::InvalidPadding)
+        AudioPacket::parse(&nonuniform_padding).unwrap().payload,
+        vec![0xaa, 0xde]
     );
     nonuniform_padding.resize(MAX_DATAGRAM + 1, 0);
     assert_eq!(
@@ -452,6 +494,42 @@ fn audio_queue_evicts_packets_older_than_the_latency_bound() {
 }
 
 #[test]
+fn audio_queue_pop_expires_without_new_arrivals_exactly_once() {
+    fn packet(sequence: u16) -> TimedAudioPacket {
+        TimedAudioPacket {
+            packet: AudioPacket {
+                kind: AudioPacketKind::Opus,
+                sequence,
+                timestamp: u32::from(sequence),
+                ssrc: 7,
+                marker: false,
+                payload: vec![0xf8],
+            },
+            local_timestamp_us: 0,
+            media_timestamp_us: 0,
+            presentation_timestamp_us: timing::AUDIO_STARTUP_LATENCY_US as i64,
+            sync_decision: AvSyncDecision::await_other_stream(),
+        }
+    }
+
+    let mut queue = AudioQueue::default();
+    queue.push(packet(1));
+    queue.push(packet(2));
+    let boundary = timing::MAX_AUDIO_QUEUE_AGE_US;
+    assert_eq!(queue.pop_ready(boundary).unwrap().packet.sequence, 1);
+    assert_eq!(queue.stats.expired_packets, 0);
+
+    let expired_now = timing::MAX_AUDIO_QUEUE_AGE_US + 1;
+    assert!(queue.pop_ready(expired_now).is_none());
+    assert_eq!(queue.stats.expired_packets, 1);
+    assert_eq!(queue.stats.dropped_packets, 1);
+    assert_eq!(queue.stats.queue_depth, 0);
+    assert!(queue.pop_ready(expired_now).is_none());
+    assert_eq!(queue.stats.expired_packets, 1);
+    assert_eq!(queue.stats.dropped_packets, 1);
+}
+
+#[test]
 fn video_queue_is_count_and_age_bounded() {
     let mut queue = VideoQueue::default();
     for frame_index in 0..timing::MAX_VIDEO_QUEUE_FRAMES as u32 {
@@ -542,9 +620,37 @@ fn video_queue_drops_dependent_frames_after_overflow_or_expiry() {
     overflowed.push(frame(3, false, 0));
     assert!(overflowed.awaiting_keyframe);
     assert!(overflowed.pop(0).is_none());
-    assert!(overflowed.keyframe_request_pending());
+    assert!(overflowed.pending_keyframe_request);
+    assert!(!overflowed.recovery_due(false, Duration::from_millis(249)));
+    assert!(overflowed.recovery_due(false, Duration::from_millis(250)));
     overflowed.clear_keyframe_request();
-    assert!(!overflowed.keyframe_request_pending());
+    assert!(!overflowed.pending_keyframe_request);
+    assert!(!overflowed.recovery_due(false, Duration::from_millis(499)));
+    assert!(overflowed.recovery_due(false, Duration::from_millis(500)));
+
+    overflowed.push(frame(4, true, 0));
+    assert!(!overflowed.awaiting_keyframe);
+    assert!(!overflowed.pending_keyframe_request);
+    assert!(!overflowed.recovery_due(false, Duration::from_millis(500)));
+    assert!(overflowed.recovery_due(true, Duration::from_millis(500)));
+
+    let mut unsent = VideoQueue::default();
+    unsent.push(frame(0, true, 0));
+    unsent.push(frame(1, false, 0));
+    unsent.push(frame(2, false, 0));
+    unsent.push(frame(3, false, 0));
+    assert!(unsent.pending_keyframe_request);
+    unsent.push(frame(4, true, 0));
+    assert!(!unsent.pending_keyframe_request);
+
+    let mut replaced = VideoQueue::default();
+    replaced.push(frame(0, true, 0));
+    replaced.push(frame(1, false, 0));
+    replaced.push(frame(2, false, 0));
+    let dropped_before = replaced.stats.dropped_frames;
+    replaced.push(frame(3, true, 0));
+    assert_eq!(replaced.stats.dropped_frames, dropped_before + 3);
+    assert_eq!(replaced.frames.len(), 1);
 
     let mut expired = VideoQueue::default();
     expired.push(frame(0, true, 0));

@@ -368,7 +368,8 @@ impl FileTransferSession {
         }
     }
     /// Returns false for non-file control. All task state belongs to this one connection.
-    pub async fn handle(&mut self, message: &ControlMessage, permitted: bool) -> Result<bool> {
+    // Only the serial actor may drive this future: once polled it must run to completion.
+    async fn handle(&mut self, message: &ControlMessage, permitted: bool) -> Result<bool> {
         if message.kind == lumina_core::control::MSG_LIST_DIR {
             if !(self.admission)() {
                 return Err(LuminaError::Auth(

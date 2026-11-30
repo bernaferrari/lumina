@@ -8,13 +8,18 @@
 //! - Palette mode: 256-color LUT for text/code (few unique colors)
 //! - 20-40% bitrate reduction on desktop content vs general video presets
 
+use lumina_core::capabilities::VideoCodec;
 use lumina_core::error::{LuminaError, Result};
 
+use crate::video::EncodedVideoFrame;
 use crate::yuv::Yuv420Frame;
 
 /// SVT-AV1 encoder wrapping the shiguredo binding with screen-content coding.
 pub struct SvtAv1Encoder {
     encoder: shiguredo_svt_av1::Encoder,
+    width: u32,
+    height: u32,
+    needs_eos: bool,
 }
 
 impl SvtAv1Encoder {
@@ -22,18 +27,31 @@ impl SvtAv1Encoder {
     pub fn new(width: u32, height: u32, bitrate_kbps: u32, fps: u32) -> Result<Self> {
         use shiguredo_svt_av1::*;
 
+        if width < 64
+            || height < 64
+            || !width.is_multiple_of(2)
+            || !height.is_multiple_of(2)
+            || fps < 1
+            || bitrate_kbps < 1
+        {
+            return Err(LuminaError::Codec(
+                "invalid SVT-AV1 encoder parameters".into(),
+            ));
+        }
+
         let mut config = EncoderConfig::new(width as usize, height as usize, ColorFormat::I420);
 
         // Bitrate + FPS
-        config.target_bit_rate = (bitrate_kbps as usize) * 1000;
+        config.target_bit_rate = (bitrate_kbps as usize).saturating_mul(1000);
         config.fps_numerator = fps as usize;
         config.fps_denominator = 1;
 
         // Speed preset 9 = fast, real-time on modern CPUs (0=best quality, 13=fastest).
         config.enc_mode = 9;
 
-        // VBR for quality; SVT-AV1 supports low-delay in VBR.
-        config.rate_control_mode = RcMode::Vbr;
+        // CBR enables synchronous low-delay output and forced recovery frames.
+        config.rate_control_mode = RcMode::Cbr;
+        config.intra_refresh_type = Some(IntraRefreshType::KfRefresh);
 
         // === Screen-Content Coding (SCC) — the key win for desktop sharing ===
         // Mode 2 = screen content detection enabled (IntraBC + palette auto-selected).
@@ -41,9 +59,9 @@ impl SvtAv1Encoder {
 
         // === Low-latency tuning ===
         // 2-second GOP (no long-term reference frames for low delay).
-        config.intra_period_length = std::num::NonZeroUsize::new((fps * 2) as usize);
+        config.intra_period_length = std::num::NonZeroUsize::new(fps.saturating_mul(2) as usize);
         config.scene_change_detection = false; // we do our own motion detection
-        config.look_ahead_distance = Some(1); // minimal lookahead
+        config.look_ahead_distance = Some(0);
 
         // Disable heavy filters for speed (text stays sharp without them).
         config.enable_restoration_filtering = Some(0); // no restoration
@@ -66,45 +84,84 @@ impl SvtAv1Encoder {
             bitrate_kbps
         );
 
-        Ok(Self { encoder })
+        Ok(Self {
+            encoder,
+            width,
+            height,
+            needs_eos: false,
+        })
+    }
+
+    pub(crate) fn encode_packet(
+        &mut self,
+        frame: &Yuv420Frame,
+        timestamp_us: u64,
+        force_keyframe: bool,
+    ) -> Result<EncodedVideoFrame> {
+        self.validate_yuv_frame(frame)?;
+        let frame_data = shiguredo_svt_av1::FrameData::I420 {
+            y: &frame.y_plane,
+            u: &frame.u_plane,
+            v: &frame.v_plane,
+        };
+        let options = shiguredo_svt_av1::EncodeOptions { force_keyframe };
+        self.encoder
+            .encode(&frame_data, &options)
+            .map_err(|e| LuminaError::Codec(format!("SVT-AV1 encode failed: {e}")))?;
+        self.needs_eos = true;
+        let encoded = self
+            .encoder
+            .next_frame()
+            .map_err(|e| LuminaError::Codec(format!("SVT-AV1 packet read failed: {e}")))?
+            .ok_or_else(|| {
+                LuminaError::Codec("SVT-AV1 low-delay encode produced no synchronous output".into())
+            })?;
+        Ok(EncodedVideoFrame {
+            data: encoded.data().to_vec(),
+            is_keyframe: encoded.is_keyframe(),
+            timestamp_us,
+            width: self.width,
+            height: self.height,
+            codec: VideoCodec::Av1,
+        })
     }
 
     /// Encode one YUV420 frame → AV1 packets.
     pub fn encode(&mut self, frame: &Yuv420Frame) -> Result<Vec<Vec<u8>>> {
-        let frame_data = shiguredo_svt_av1::FrameData::I420 {
-            y: &frame.y_plane,
-            u: &frame.u_plane,
-            v: &frame.v_plane,
-        };
-
-        let options = shiguredo_svt_av1::EncodeOptions {
-            force_keyframe: false,
-        };
-
-        self.encoder
-            .encode(&frame_data, &options)
-            .map_err(|e| LuminaError::Codec(format!("SVT-AV1 encode failed: {e}")))?;
-
-        self.drain_packets()
+        self.encode_packet(frame, 0, false)
+            .map(|packet| vec![packet.data])
     }
 
     /// Force a keyframe on the next encode call.
     pub fn force_keyframe(&mut self, frame: &Yuv420Frame) -> Result<Vec<Vec<u8>>> {
-        let frame_data = shiguredo_svt_av1::FrameData::I420 {
-            y: &frame.y_plane,
-            u: &frame.u_plane,
-            v: &frame.v_plane,
-        };
+        self.encode_packet(frame, 0, true)
+            .map(|packet| vec![packet.data])
+    }
 
-        let options = shiguredo_svt_av1::EncodeOptions {
-            force_keyframe: true,
-        };
-
-        self.encoder
-            .encode(&frame_data, &options)
-            .map_err(|e| LuminaError::Codec(format!("SVT-AV1 keyframe encode failed: {e}")))?;
-
-        self.drain_packets()
+    fn validate_yuv_frame(&self, frame: &Yuv420Frame) -> Result<()> {
+        let invalid = || LuminaError::Codec("invalid SVT-AV1 YUV frame".into());
+        if frame.width != self.width
+            || frame.height != self.height
+            || frame.y_stride != self.width as usize
+            || frame.uv_stride != (self.width / 2) as usize
+        {
+            return Err(invalid());
+        }
+        let y_required = frame
+            .y_stride
+            .checked_mul(frame.height as usize)
+            .ok_or_else(invalid)?;
+        let uv_required = frame
+            .uv_stride
+            .checked_mul((frame.height / 2) as usize)
+            .ok_or_else(invalid)?;
+        if frame.y_plane.len() < y_required
+            || frame.u_plane.len() < uv_required
+            || frame.v_plane.len() < uv_required
+        {
+            return Err(invalid());
+        }
+        Ok(())
     }
 
     /// Flush remaining packets after the last frame.
@@ -112,6 +169,7 @@ impl SvtAv1Encoder {
         self.encoder
             .finish()
             .map_err(|e| LuminaError::Codec(format!("SVT-AV1 finish failed: {e}")))?;
+        self.needs_eos = false;
 
         self.drain_packets()
     }
@@ -129,6 +187,14 @@ impl SvtAv1Encoder {
             packets.push(encoded.data().to_vec());
         }
         Ok(packets)
+    }
+}
+
+impl Drop for SvtAv1Encoder {
+    fn drop(&mut self) {
+        if self.needs_eos {
+            let _ = self.encoder.finish();
+        }
     }
 }
 
@@ -165,5 +231,42 @@ mod tests {
             packets.len()
         );
         assert!(packets.iter().all(|packet| !packet.is_empty()));
+    }
+
+    #[test]
+    fn rejects_invalid_encoder_parameters() {
+        for (width, height, bitrate, fps) in [
+            (0, 64, 500, 30),
+            (64, 0, 500, 30),
+            (63, 64, 500, 30),
+            (64, 63, 500, 30),
+            (64, 64, 0, 30),
+            (64, 64, 500, 0),
+        ] {
+            assert!(SvtAv1Encoder::new(width, height, bitrate, fps).is_err());
+        }
+    }
+
+    #[test]
+    fn validates_frame_geometry_strides_and_plane_lengths() {
+        let encoder = SvtAv1Encoder::new(64, 64, 500, 30).expect("SVT-AV1 encoder");
+        let valid = gray_frame(64, 64);
+        encoder.validate_yuv_frame(&valid).unwrap();
+
+        let mut wrong_size = valid.clone();
+        wrong_size.width = 62;
+        assert!(encoder.validate_yuv_frame(&wrong_size).is_err());
+
+        let mut wrong_stride = valid.clone();
+        wrong_stride.y_stride += 1;
+        assert!(encoder.validate_yuv_frame(&wrong_stride).is_err());
+
+        let mut truncated = valid.clone();
+        truncated.y_plane.pop();
+        assert!(encoder.validate_yuv_frame(&truncated).is_err());
+
+        let mut truncated_chroma = valid.clone();
+        truncated_chroma.u_plane.pop();
+        assert!(encoder.validate_yuv_frame(&truncated_chroma).is_err());
     }
 }

@@ -1058,7 +1058,7 @@ select {
   background: var(--surface-high);
   color: var(--text);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.9rem;
+  font-size: 1rem;
 }
 
 #share-status[data-tone="error"] {

@@ -3,7 +3,7 @@ use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream, ToSocketAddrs};
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -288,6 +288,9 @@ impl Write for SshTunnel {
     }
 }
 
+const MAX_FORWARD_CONNECTIONS: usize = 64;
+const OPEN_CHANNEL_TIMEOUT: Duration = Duration::from_secs(15);
+
 /// A background local TCP forward over SSH — equivalent to `ssh -L`.
 ///
 /// Binds `127.0.0.1:local_port` and, for every accepted connection, opens a
@@ -369,7 +372,7 @@ impl SshPortForward {
     }
 
     fn shutdown(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
+        self.stop.store(true, Ordering::Release);
         if let Some(handle) = self.join.take() {
             let _ = handle.join();
         }
@@ -382,6 +385,29 @@ impl Drop for SshPortForward {
     }
 }
 
+struct ActiveGuard {
+    active: Arc<AtomicUsize>,
+}
+
+impl ActiveGuard {
+    fn try_new(active: &Arc<AtomicUsize>) -> Option<Self> {
+        active
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+                (count < MAX_FORWARD_CONNECTIONS).then_some(count + 1)
+            })
+            .ok()
+            .map(|_| Self {
+                active: Arc::clone(active),
+            })
+    }
+}
+
+impl Drop for ActiveGuard {
+    fn drop(&mut self) {
+        self.active.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 /// Accept loop: runs on a dedicated thread, one connection thread per peer.
 fn accept_loop(
     listener: TcpListener,
@@ -390,16 +416,28 @@ fn accept_loop(
     port: u16,
     stop: Arc<AtomicBool>,
 ) {
-    while !stop.load(Ordering::Relaxed) {
+    let active = Arc::new(AtomicUsize::new(0));
+    while !stop.load(Ordering::Acquire) {
         match listener.accept() {
             Ok((tcp, peer)) => {
                 tracing::debug!("SSH forward: accepted connection from {peer}");
+                let Some(active_guard) = ActiveGuard::try_new(&active) else {
+                    tracing::warn!(
+                        "SSH forward: connection limit {MAX_FORWARD_CONNECTIONS} reached; dropping {peer}"
+                    );
+                    drop(tcp);
+                    continue;
+                };
                 let session = Arc::clone(&session);
                 let host = host.clone();
+                let stop_connection = Arc::clone(&stop);
                 if thread::Builder::new()
                     .name("lumina-ssh-conn".into())
                     .spawn(move || {
-                        if let Err(error) = forward_connection(session, &host, port, tcp) {
+                        let _active_guard = active_guard;
+                        if let Err(error) =
+                            forward_connection(session, &host, port, tcp, stop_connection)
+                        {
                             tracing::debug!("SSH forward connection ended: {error}");
                         }
                     })
@@ -412,7 +450,7 @@ fn accept_loop(
                 thread::sleep(Duration::from_millis(50));
             }
             Err(error) => {
-                if !stop.load(Ordering::Relaxed) {
+                if !stop.load(Ordering::Acquire) {
                     tracing::warn!("SSH forward accept error: {error}");
                     thread::sleep(Duration::from_millis(100));
                 }
@@ -428,9 +466,10 @@ fn forward_connection(
     host: &str,
     port: u16,
     tcp: TcpStream,
+    stop: Arc<AtomicBool>,
 ) -> std::io::Result<()> {
     tcp.set_nonblocking(true)?;
-    let channel = open_channel(&session, host, port)?;
+    let channel = open_channel(&session, host, port, &stop)?;
 
     let done = Arc::new(AtomicBool::new(false));
 
@@ -438,13 +477,26 @@ fn forward_connection(
     let tcp_write = tcp.try_clone()?;
     let chan_read = channel.clone();
     let done_remote = Arc::clone(&done);
+    let stop_remote = Arc::clone(&stop);
     let remote_to_local = thread::Builder::new()
         .name("lumina-ssh-r2l".into())
-        .spawn(move || pipe(Box::new(chan_read), Box::new(tcp_write), done_remote))
+        .spawn(move || {
+            pipe(
+                Box::new(chan_read),
+                Box::new(tcp_write),
+                done_remote,
+                stop_remote,
+            )
+        })
         .ok();
 
     // local -> remote: tcp reads, channel writes
-    pipe(Box::new(tcp), Box::new(channel), Arc::clone(&done));
+    pipe(
+        Box::new(tcp),
+        Box::new(channel),
+        Arc::clone(&done),
+        Arc::clone(&stop),
+    );
 
     if let Some(handle) = remote_to_local {
         let _ = handle.join();
@@ -454,8 +506,26 @@ fn forward_connection(
 
 /// Open a direct-tcpip channel, retrying while the non-blocking session reports
 /// `WouldBlock` (channel setup itself can need a few transport round-trips).
-fn open_channel(session: &ssh2::Session, host: &str, port: u16) -> std::io::Result<ssh2::Channel> {
+fn open_channel(
+    session: &ssh2::Session,
+    host: &str,
+    port: u16,
+    stop: &AtomicBool,
+) -> std::io::Result<ssh2::Channel> {
+    let deadline = Instant::now() + OPEN_CHANNEL_TIMEOUT;
     loop {
+        if stop.load(Ordering::Acquire) {
+            return Err(std::io::Error::new(
+                ErrorKind::Interrupted,
+                "SSH forward stopped",
+            ));
+        }
+        if Instant::now() >= deadline {
+            return Err(std::io::Error::new(
+                ErrorKind::TimedOut,
+                "SSH channel open timed out",
+            ));
+        }
         match session.channel_direct_tcpip(host, port, None) {
             Ok(channel) => return Ok(channel),
             Err(error) => {
@@ -480,50 +550,46 @@ fn pipe(
     mut reader: Box<dyn Read + Send>,
     mut writer: Box<dyn Write + Send>,
     done: Arc<AtomicBool>,
+    stop: Arc<AtomicBool>,
 ) {
     let mut buf = [0u8; 16 * 1024];
     let mut pending: Vec<u8> = Vec::new();
 
-    while !done.load(Ordering::Relaxed) {
+    'pump: while !done.load(Ordering::Acquire) && !stop.load(Ordering::Acquire) {
+        let mut made_progress = false;
+
         // Drain previously buffered bytes before pulling more.
         while !pending.is_empty() {
             match writer.write(&pending) {
-                Ok(0) => {
-                    done.store(true, Ordering::Relaxed);
-                    return;
-                }
+                Ok(0) => break 'pump,
                 Ok(n) => {
+                    made_progress = true;
                     pending.drain(..n);
                 }
                 Err(error) if error.kind() == ErrorKind::WouldBlock => break,
-                Err(_) => {
-                    done.store(true, Ordering::Relaxed);
-                    return;
-                }
+                Err(_) => break 'pump,
             }
         }
 
         if pending.len() < buf.len() {
             match reader.read(&mut buf) {
-                Ok(0) => {
-                    done.store(true, Ordering::Relaxed);
-                    return;
+                Ok(0) => break 'pump,
+                Ok(n) => {
+                    made_progress = true;
+                    pending.extend_from_slice(&buf[..n]);
                 }
-                Ok(n) => pending.extend_from_slice(&buf[..n]),
                 Err(error) if error.kind() == ErrorKind::WouldBlock => {}
-                Err(_) => {
-                    done.store(true, Ordering::Relaxed);
-                    return;
-                }
+                Err(_) => break 'pump,
             }
         }
 
-        if pending.is_empty() {
-            // Nothing buffered and nothing to read right now — back off briefly.
+        if !made_progress {
+            // A stalled writer with buffered bytes must still yield the CPU.
             thread::sleep(Duration::from_millis(2));
         }
     }
 
+    done.store(true, Ordering::Release);
     let _ = writer.flush();
 }
 
@@ -590,5 +656,64 @@ mod tests {
                     .contains("revoked")
             );
         }
+    }
+
+    struct OneShotWouldBlockReader {
+        data: Option<&'static [u8]>,
+    }
+
+    impl Read for OneShotWouldBlockReader {
+        fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
+            if let Some(data) = self.data.take() {
+                bytes[..data.len()].copy_from_slice(data);
+                Ok(data.len())
+            } else {
+                Err(std::io::Error::new(ErrorKind::WouldBlock, "stalled reader"))
+            }
+        }
+    }
+
+    struct StalledWriter {
+        attempts: Arc<AtomicUsize>,
+    }
+
+    impl Write for StalledWriter {
+        fn write(&mut self, _bytes: &[u8]) -> std::io::Result<usize> {
+            self.attempts.fetch_add(1, Ordering::Relaxed);
+            Err(std::io::Error::new(ErrorKind::WouldBlock, "stalled writer"))
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn pipe_stops_promptly_when_stop_is_set_even_with_stalled_writer() {
+        let done = Arc::new(AtomicBool::new(false));
+        let stop = Arc::new(AtomicBool::new(false));
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let pipe_done = Arc::clone(&done);
+        let pipe_stop = Arc::clone(&stop);
+        let pipe_attempts = Arc::clone(&attempts);
+        let handle = thread::spawn(move || {
+            pipe(
+                Box::new(OneShotWouldBlockReader {
+                    data: Some(b"test"),
+                }),
+                Box::new(StalledWriter {
+                    attempts: pipe_attempts,
+                }),
+                pipe_done,
+                pipe_stop,
+            )
+        });
+        thread::sleep(Duration::from_millis(20));
+        stop.store(true, Ordering::Release);
+        let started = Instant::now();
+        handle.join().expect("pipe exits instead of deadlocking");
+        assert!(started.elapsed() < Duration::from_secs(1));
+        assert!(done.load(Ordering::Acquire));
+        assert!(attempts.load(Ordering::Relaxed) < 200);
     }
 }

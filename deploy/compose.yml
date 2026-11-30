@@ -53,5 +53,5 @@ services:
       context: ..
       dockerfile: deploy/moq-relay/Dockerfile
     ports:
-      - "4443:4443"
+      - "127.0.0.1:4443:4443/udp"
     restart: unless-stopped

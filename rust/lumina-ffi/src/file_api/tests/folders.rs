@@ -226,7 +226,7 @@ impl FolderPeer {
             assert!(connection.file_transfer_status_enabled());
             (connection, control)
         });
-        let (send, receive) = control.into_split();
+        let (send, receive) = control.into_split().unwrap();
         // Mark expected ownership before installation: an interrupted/failed
         // installation cannot make an absent join handle look like clean setup.
         peer.connection_installed = true;

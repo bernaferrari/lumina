@@ -71,6 +71,22 @@ function makeCanvas() {
   assert.equal(sc.presentedFrameUs, null);
 }
 
+
+// --- a throwing close on the replaced bitmap cannot lose the new frame ---
+{
+  const sc = new StreamCanvas(makeCanvas());
+  const first = makeFrame();
+  first.close = () => { throw new Error("already closed"); };
+  const second = makeFrame();
+  sc.present(first);
+  sc.drawPendingFrame();
+  sc.present(second);
+  sc.drawPendingFrame();
+  assert.equal(sc.bitmap, second, "new bitmap replaces one whose close() throws");
+  assert.equal(sc.frameWidth, second.displayWidth);
+  sc.dispose();
+}
+
 // --- dispose() closes the currently-displayed bitmap and resets state ---
 {
   const sc = new StreamCanvas(makeCanvas());
@@ -101,15 +117,16 @@ function makeCanvas() {
     constructor(init) {
       this.init = init;
       this.decodeQueueSize = 0;
+      this.state = "unconfigured";
     }
     static async isConfigSupported() {
       return { supported: true };
     }
-    configure() {}
+    configure() { this.state = "configured"; }
     decode(chunk) {
       queueMicrotask(() => this.init.output(chunk.frame));
     }
-    close() {}
+    close() { this.state = "closed"; }
   }
   globalThis.VideoDecoder = MockVideoDecoder;
   globalThis.EncodedVideoChunk = class {

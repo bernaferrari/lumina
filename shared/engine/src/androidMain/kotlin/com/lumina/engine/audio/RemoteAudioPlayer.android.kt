@@ -16,7 +16,13 @@ actual class RemoteAudioPlayer actual constructor() {
             .setAudioFormat(
                 AudioFormat.Builder().setSampleRate(rate).setChannelMask(mask).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build(),
             )
-            .setBufferSizeInBytes(minimum.coerceAtLeast(rate / 10))
+            .setBufferSizeInBytes(
+                run {
+                    val frameBytes = 2 * channels
+                    val targetBytes = minimum.coerceAtLeast(rate * frameBytes / 20)
+                    ((targetBytes + frameBytes - 1) / frameBytes) * frameBytes
+                },
+            )
             .build()
         try {
             check(track.state == AudioTrack.STATE_INITIALIZED) { "Audio device initialization failed" }

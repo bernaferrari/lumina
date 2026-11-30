@@ -151,8 +151,28 @@ pub(crate) async fn handle_companion_guarded(
     // Project only the outgoing copy, after canonical replay recording. A retry
     // may acknowledge a different catalog, so cached mutations must stay complete.
     // Runtime-only replies have no catalog stamp and retain their own wire shape.
-    project_catalog_for_reply(&mut response, known_catalog_revision.as_deref());
-    response.project_menu_asset_references();
+    if response.snapshot.is_some() || response.asset_batch.is_some() {
+        let request_id = response.request_id.clone();
+        response = match tokio::task::spawn_blocking(move || {
+            project_catalog_for_reply(&mut response, known_catalog_revision.as_deref());
+            response.project_menu_asset_references();
+            response
+        })
+        .await
+        {
+            Ok(response) => response,
+            Err(error) => {
+                tracing::warn!(%error, "catalog projection worker failed");
+                return Some(CompanionResponse::rejected(
+                    request_id,
+                    "desktop catalog projection failed",
+                ));
+            }
+        };
+    } else {
+        project_catalog_for_reply(&mut response, known_catalog_revision.as_deref());
+        response.project_menu_asset_references();
+    }
     response.operation_id = operation_id;
     Some(response)
 }

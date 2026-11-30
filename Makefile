@@ -1,4 +1,4 @@
-.PHONY: rust rust-release rust-prune rust-prune-light desktop android relay moq-relay moq-smoke docs-check smoke test ship demo-relay latency-bakeoff reconnect-soak codec-readiness support-bundle quality-9 wan-soak package-desktop relay-health-smoke native-session-soak
+.PHONY: rust rust-release check-quick web-check rust-prune rust-prune-light desktop android relay moq-relay moq-smoke docs-check smoke test ship demo-relay latency-bakeoff reconnect-soak codec-readiness support-bundle quality-9 wan-soak package-desktop relay-health-smoke native-session-soak
 
 rust:
 	./scripts/build-rust.sh
@@ -53,12 +53,31 @@ desktop-test:
 	  :shared:plugins:desktopTest \
 	  --no-daemon
 
-# Mirrors CI: hermetic script gate (includes check-docs.sh), web tests, Rust and Kotlin suites.
-# check-android-jni.sh needs current JNI libraries from MOBILE_SCOPE=android ./scripts/build-rust-mobile.sh.
-test:
+web-check:
+	@if [ ! -x website/node_modules/.bin/tsc ]; then \
+		echo "website TypeScript dependencies are missing; run: cd website && pnpm install --frozen-lockfile" >&2; \
+		exit 1; \
+	fi
+	./website/node_modules/.bin/tsc -p app/web/tsconfig.json --noEmit
+	node --test app/web/test/*.test.mjs
+
+# Fast developer gate: source-artifact and workflow checks, web unit tests, Rust,
+# ktlint, and desktop tests. Unlike `test`, it does not require an Android NDK
+# native JNI rebuild or current mobile JNI artifacts.
+check-quick: web-check
 	bash scripts/check-source-artifacts.sh
 	python3 scripts/test-workflows.py
-	for test_file in app/web/test/*.test.mjs; do node "$$test_file" || exit $$?; done
+	cargo fmt --all --manifest-path rust/Cargo.toml -- --check
+	cargo clippy --workspace --manifest-path rust/Cargo.toml -- -D warnings
+	cargo test --workspace --manifest-path rust/Cargo.toml
+	./gradlew ktlintCheck --no-daemon
+	$(MAKE) desktop-test
+
+# Mirrors CI: hermetic script gate (includes check-docs.sh), web tests, Rust and Kotlin suites.
+# check-android-jni.sh needs current JNI libraries from MOBILE_SCOPE=android ./scripts/build-rust-mobile.sh.
+test: web-check
+	bash scripts/check-source-artifacts.sh
+	python3 scripts/test-workflows.py
 	./scripts/check-android-jni.sh
 	cargo fmt --all --manifest-path rust/Cargo.toml -- --check
 	cargo clippy --workspace --manifest-path rust/Cargo.toml -- -D warnings

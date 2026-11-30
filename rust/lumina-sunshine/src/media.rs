@@ -141,14 +141,7 @@ impl AudioPacket {
             if padding == 0 || padding > payload_end - payload_start {
                 return Err(AudioPacketError::InvalidPadding);
             }
-            let padding_start = payload_end - padding;
-            if datagram[padding_start..payload_end]
-                .iter()
-                .any(|byte| usize::from(*byte) != padding)
-            {
-                return Err(AudioPacketError::InvalidPadding);
-            }
-            payload_end = padding_start;
+            payload_end -= padding;
         }
         if payload_end <= payload_start {
             return Err(AudioPacketError::EmptyPayload);
@@ -271,6 +264,7 @@ impl AudioQueue {
     }
 
     pub(crate) fn pop_ready(&mut self, now_us: u64) -> Option<TimedAudioPacket> {
+        self.evict_expired(now_us);
         if !self.startup_started_us.is_some_and(|started| {
             now_us >= started.saturating_add(timing::AUDIO_STARTUP_LATENCY_US)
         }) {
@@ -363,10 +357,12 @@ impl VideoQueue {
                 self.frames.clear();
             }
             self.awaiting_keyframe = false;
+            self.pending_keyframe_request = false;
         }
 
         if self.frames.len() >= timing::MAX_VIDEO_QUEUE_FRAMES {
             if frame.keyframe {
+                self.stats.dropped_frames += self.frames.len() as u64;
                 self.frames.clear();
             } else {
                 self.stats.dropped_frames += 1;
@@ -401,7 +397,9 @@ impl VideoQueue {
         while let Some(index) = self.frames.iter().position(|queued| {
             now_us.saturating_sub(queued.frame.local_timestamp_us) > timing::MAX_VIDEO_QUEUE_AGE_US
         }) {
-            self.frames.remove(index).expect("position found");
+            if self.frames.remove(index).is_none() {
+                break;
+            }
             self.stats.expired_frames += 1;
             self.stats.dropped_frames += 1;
             evicted = true;
@@ -427,8 +425,13 @@ impl VideoQueue {
         self.stats.queue_depth = 0;
     }
 
-    pub(crate) fn keyframe_request_pending(&self) -> bool {
-        self.pending_keyframe_request
+    pub(crate) fn recovery_due(&self, reassembly_needs_keyframe: bool, elapsed: Duration) -> bool {
+        if self.pending_keyframe_request {
+            elapsed >= Duration::from_millis(250)
+        } else {
+            (self.awaiting_keyframe || reassembly_needs_keyframe)
+                && elapsed >= Duration::from_millis(500)
+        }
     }
 
     pub(crate) fn clear_keyframe_request(&mut self) {

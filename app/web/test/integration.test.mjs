@@ -26,15 +26,18 @@ class MockVideoDecoder {
     this.configured = null;
     this.decoded = [];
     this.closed = false;
+    this.state = "unconfigured";
   }
   configure(config) {
     this.configured = config;
+    this.state = "configured";
   }
   decode(chunk) {
     this.decoded.push(chunk);
   }
   close() {
     this.closed = true;
+    this.state = "closed";
   }
 }
 MockVideoDecoder.isConfigSupported = async (config) => ({

@@ -1,7 +1,5 @@
 package com.lumina.engine.platform
 
-import com.lumina.engine.protocol.NativeDownloadReceipt
-import com.lumina.engine.protocol.VideoFrame
 import com.lumina.engine.rust.UniffiBridgeCore
 
 actual object PlatformRust {
@@ -17,15 +15,20 @@ actual object PlatformRust {
         UniffiBridgeCore.mdnsStopAdvertising()
     }
 
-    actual fun vncConnect(endpoint: String, password: String?) {
-        UniffiBridgeCore.vncConnect(endpoint, password)
-    }
-
-    actual fun vncConnectConfig(options: VncConnectOptions) {
-        UniffiBridgeCore.vncConnectConfig(vncConfig(options))
-    }
-
     internal actual fun openVncSession(options: VncConnectOptions): OwnedVncSession = UniffiBridgeCore.openVncSession(vncConfig(options))
+
+    internal actual suspend fun openRdpSession(options: RdpConnectOptions): OwnedRdpSession = UniffiBridgeCore.openRdpSession(
+        uniffi.lumina_ffi.LuminaRdpConnectConfig(
+            host = options.host,
+            port = options.port.toUShort(),
+            username = options.username,
+            password = options.password,
+            domain = options.domain,
+            width = options.width.toUShort(),
+            height = options.height.toUShort(),
+            pinnedFingerprint = options.pinnedFingerprint,
+        ),
+    )
 
     private fun vncConfig(options: VncConnectOptions) = uniffi.lumina_ffi.LuminaVncConnectConfig(
         endpoint = options.endpoint,
@@ -47,170 +50,4 @@ actual object PlatformRust {
         useTls = options.useTls,
         pinnedFingerprint = options.pinnedFingerprint,
     )
-
-    actual fun vncSessionToken(): ULong = UniffiBridgeCore.vncSessionToken()
-
-    actual fun vncDisconnectForSession(generation: ULong) = UniffiBridgeCore.vncDisconnectForSession(generation)
-
-    actual fun vncDisconnect() {
-        UniffiBridgeCore.vncDisconnect()
-    }
-
-    actual fun vncWidth(): Int = UniffiBridgeCore.vncWidth()
-
-    actual fun vncHeight(): Int = UniffiBridgeCore.vncHeight()
-
-    actual fun vncDesktopName(): String = UniffiBridgeCore.vncDesktopName()
-
-    actual fun vncListDisplays(): List<RustVncDisplay> = UniffiBridgeCore.vncListDisplays()
-
-    actual fun vncSelectDisplay(index: Int) {
-        UniffiBridgeCore.vncSelectDisplay(index)
-    }
-
-    actual fun vncRequestFrame() {
-        UniffiBridgeCore.vncRequestFrame()
-    }
-
-    actual fun vncPoll(onClipboard: (String) -> Unit, onClipboardImage: (ByteArray) -> Unit): VideoFrame? =
-        UniffiBridgeCore.vncPoll(onClipboard, onClipboardImage)
-
-    actual fun vncCursorRgba(): RustVncCursor? = UniffiBridgeCore.vncCursorRgba()
-
-    actual fun vncSendPointer(x: Int, y: Int, buttonMask: Int) {
-        UniffiBridgeCore.vncSendPointer(x, y, buttonMask)
-    }
-
-    actual fun vncSendKey(keySym: Int, pressed: Boolean) {
-        UniffiBridgeCore.vncSendKey(keySym, pressed)
-    }
-
-    actual fun vncSendClipboard(text: String) {
-        UniffiBridgeCore.vncSendClipboard(text)
-    }
-
-    actual fun vncSendClipboardImage(data: ByteArray, mimeType: String?) {
-        UniffiBridgeCore.vncSendClipboardImage(data, mimeType)
-    }
-
-    actual fun vncSftpOpen(config: VncSshConfig) {
-        UniffiBridgeCore.vncSftpOpen(config)
-    }
-
-    actual fun vncSftpClose() {
-        UniffiBridgeCore.vncSftpClose()
-    }
-
-    actual fun vncSftpIsOpen(): Boolean = UniffiBridgeCore.vncSftpIsOpen()
-
-    actual fun vncSftpList(path: String): RustSftpListing = UniffiBridgeCore.vncSftpList(path)
-
-    actual fun vncSftpDownload(remotePath: String, localPath: String): Long = UniffiBridgeCore.vncSftpDownload(remotePath, localPath)
-
-    actual fun vncSftpUpload(localPath: String, remotePath: String): Long = UniffiBridgeCore.vncSftpUpload(localPath, remotePath)
-
-    actual fun vncSftpUploadBytes(data: ByteArray, remotePath: String): Long = UniffiBridgeCore.vncSftpUploadBytes(data, remotePath)
-
-    actual fun vncSftpReadBytes(remotePath: String, maxBytes: Long): ByteArray? = UniffiBridgeCore.vncSftpReadBytes(remotePath, maxBytes)
-
-    actual fun vncSshExec(command: String): RustSshExecResult = UniffiBridgeCore.vncSshExec(command)
-
-    actual suspend fun rdpConnectConfig(options: RdpConnectOptions): ULong = UniffiBridgeCore.rdpConnectConfig(
-        uniffi.lumina_ffi.LuminaRdpConnectConfig(
-            host = options.host,
-            port = options.port.toUShort(),
-            username = options.username,
-            password = options.password,
-            domain = options.domain,
-            width = options.width.toUShort(),
-            height = options.height.toUShort(),
-            pinnedFingerprint = options.pinnedFingerprint,
-        ),
-    )
-
-    actual fun rdpSessionToken(): ULong = UniffiBridgeCore.rdpSessionToken()
-
-    actual fun rdpDisconnectForSession(generation: ULong) = UniffiBridgeCore.rdpDisconnectForSession(generation)
-
-    actual fun rdpWidth(): Int = UniffiBridgeCore.rdpWidth()
-
-    actual fun rdpHeight(): Int = UniffiBridgeCore.rdpHeight()
-
-    actual fun rdpDesktopName(): String = UniffiBridgeCore.rdpDesktopName()
-
-    actual fun rdpRequestFrame() {
-        UniffiBridgeCore.rdpRequestFrame()
-    }
-
-    actual fun rdpPoll(): VideoFrame? = UniffiBridgeCore.rdpPoll()
-
-    actual fun rdpSendPointer(x: Int, y: Int, buttonMask: Int) {
-        UniffiBridgeCore.rdpSendPointer(x, y, buttonMask)
-    }
-
-    actual fun rdpSendWheel(x: Int, y: Int, deltaX: Int, deltaY: Int) {
-        UniffiBridgeCore.rdpSendWheel(x, y, deltaX, deltaY)
-    }
-
-    actual fun rdpSendKey(keyCode: Int, pressed: Boolean) {
-        UniffiBridgeCore.rdpSendKey(keyCode, pressed)
-    }
-
-    actual fun rdpSendText(text: String) = UniffiBridgeCore.rdpSendText(text)
-
-    actual fun rdpListDisplays(): List<RustRdpDisplay> = UniffiBridgeCore.rdpListDisplays()
-
-    actual fun rdpSelectDisplay(index: Int) {
-        UniffiBridgeCore.rdpSelectDisplay(index)
-    }
-
-    actual fun rdpSendClipboardText(text: String) {
-        UniffiBridgeCore.rdpSendClipboardText(text)
-    }
-
-    actual fun rdpSendClipboardImage(data: ByteArray, mimeType: String?) {
-        UniffiBridgeCore.rdpSendClipboardImage(data, mimeType)
-    }
-
-    actual fun rdpRequestRemoteClipboard() {
-        UniffiBridgeCore.rdpRequestRemoteClipboard()
-    }
-
-    actual fun rdpPollClipboardText(): String? = UniffiBridgeCore.rdpPollClipboardText()
-
-    actual fun rdpPollClipboardImage(): ByteArray? = UniffiBridgeCore.rdpPollClipboardImage()
-
-    actual fun rdpPollAudioPcm(): List<ByteArray> = UniffiBridgeCore.rdpPollAudioPcm()
-
-    actual fun rdpShareListDirectory(path: String): RustSftpListing = UniffiBridgeCore.rdpShareListDirectory(path)
-
-    actual fun rdpShareReadBytes(remotePath: String, maxBytes: Long): ByteArray = UniffiBridgeCore.rdpShareReadBytes(remotePath, maxBytes)
-
-    actual fun rdpShareWriteBytes(data: ByteArray, remotePath: String): Long = UniffiBridgeCore.rdpShareWriteBytes(data, remotePath)
-
-    actual fun rdpShareUploadLocal(localPath: String, remotePath: String): Long =
-        UniffiBridgeCore.rdpShareUploadLocal(localPath, remotePath)
-
-    internal actual fun rdpReceiveFile(generation: ULong, path: String, fileName: String, localPath: String): NativeDownloadReceipt =
-        UniffiBridgeCore.rdpReceiveFile(generation, path, fileName, localPath)
-
-    actual fun rdpShareDownload(remotePath: String, localPath: String): Long = UniffiBridgeCore.rdpShareDownload(remotePath, localPath)
-
-    actual fun rdpSftpOpenOwned(generation: ULong, config: VncSshConfig) {
-        UniffiBridgeCore.rdpSftpOpenOwned(generation, config)
-    }
-
-    actual fun rdpSftpClose() {
-        UniffiBridgeCore.rdpSftpClose()
-    }
-
-    actual fun rdpSftpIsOpenOwned(generation: ULong): Boolean = UniffiBridgeCore.rdpSftpIsOpenOwned(generation)
-
-    actual fun rdpSftpListOwned(generation: ULong, path: String): RustSftpListing = UniffiBridgeCore.rdpSftpListOwned(generation, path)
-
-    actual fun rdpSftpDownloadOwned(generation: ULong, remotePath: String, localPath: String): Long =
-        UniffiBridgeCore.rdpSftpDownloadOwned(generation, remotePath, localPath)
-
-    actual fun rdpSftpUploadOwned(generation: ULong, localPath: String, remotePath: String): Long =
-        UniffiBridgeCore.rdpSftpUploadOwned(generation, localPath, remotePath)
 }

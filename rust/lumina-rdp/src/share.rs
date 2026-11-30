@@ -38,6 +38,7 @@ pub struct RdpLocalShare {
 
 impl RdpLocalShare {
     pub(crate) fn new(root: PathBuf) -> Self {
+        let root = root.canonicalize().unwrap_or(root);
         Self {
             root,
             active: Arc::new(Mutex::new(true)),
@@ -45,9 +46,10 @@ impl RdpLocalShare {
     }
 
     pub fn retire(&self) {
-        if let Ok(mut active) = self.active.lock() {
-            *active = false;
-        }
+        *self
+            .active
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = false;
     }
 
     fn check_active(&self) -> io::Result<MutexGuard<'_, bool>> {
@@ -239,6 +241,7 @@ fn list_directory_at(requested_path: &str, root: &Path) -> Result<ShareListing> 
 }
 
 fn resolve_share_path(requested_path: &str, root: &Path) -> Result<PathBuf> {
+    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let requested = if requested_path.is_empty() {
         root.to_path_buf()
     } else {
@@ -286,7 +289,7 @@ fn resolve_share_path(requested_path: &str, root: &Path) -> Result<PathBuf> {
         canonical.push(component);
     }
 
-    if !canonical.starts_with(root) {
+    if !canonical.starts_with(&root) {
         return Err(LuminaError::Transport("path outside share root".into()));
     }
     Ok(canonical)
@@ -508,6 +511,29 @@ mod download_tests {
         assert!(share.list_directory("").is_err());
         assert!(share.write_file_bytes("a.txt", b"hi").is_err());
         assert!(share.publish_if_active(|| 42).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn share_created_through_symlinked_root_uses_the_canonical_root() {
+        let scratch = Scratch::new();
+        let actual = scratch.directory.join("actual-root");
+        let link = scratch.directory.join("linked-root");
+        fs::create_dir(&actual).unwrap();
+        std::os::unix::fs::symlink(&actual, &link).unwrap();
+
+        let share = RdpLocalShare::new(link);
+        share.write_file_bytes("hello.txt", b"hello").unwrap();
+        assert_eq!(fs::read(actual.join("hello.txt")).unwrap(), b"hello");
+        assert_eq!(share.read_file_bytes("hello.txt", 16).unwrap(), b"hello");
+        assert!(
+            share
+                .list_directory("")
+                .unwrap()
+                .entries
+                .iter()
+                .any(|entry| entry.name == "hello.txt")
+        );
     }
 
     #[test]

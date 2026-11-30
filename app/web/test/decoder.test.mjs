@@ -12,13 +12,19 @@ class MockVideoDecoder {
     this.init = init;
     this.configured = null;
     this.closed = false;
+    this.state = "unconfigured";
+    this.throwOnDecode = false;
   }
   configure(config) {
     this.configured = config;
+    this.state = "configured";
   }
-  decode() {}
+  decode() {
+    if (this.throwOnDecode) throw new DOMException("synchronous decode failure");
+  }
   close() {
     this.closed = true;
+    this.state = "closed";
   }
 }
 MockVideoDecoder.isConfigSupported = async (config) => ({
@@ -137,8 +143,12 @@ console.log("decoder.test.mjs ok (codec string mapping)");
     payload: new Uint8Array(4),
   });
 
-  // Healthy queue: delta frames decode normally.
+  // A freshly configured decoder must not receive a mid-GOP delta frame.
   dec.decoder.decodeQueueSize = 0;
+  assert.equal(await dec.decode(packet(false)), false, "initial delta waits for a keyframe");
+  assert.equal(await dec.decode(packet(true)), true, "initial keyframe decodes");
+
+  // Healthy queue: delta frames decode normally after that keyframe.
   assert.equal(await dec.decode(packet(false)), true, "delta decodes when queue is shallow");
   assert.equal(dec.needsKeyframe, false);
 
@@ -165,4 +175,25 @@ console.log("decoder.test.mjs ok (codec string mapping)");
   dec.close();
   assert.equal(dec.needsKeyframe, false, "close resets needsKeyframe");
   console.log("decoder.test.mjs ok (decode-queue gating)");
+}
+
+// --- synchronous WebCodecs decode exceptions retire the decoder and require a keyframe ---
+{
+  SUPPORTED = new Set(["avc1.42E01E"]);
+  resetDecoderProbeCache();
+  const dec = new StreamDecoder(() => {}, "H264");
+  assert.equal(await dec.ensure(640, 480), true);
+  const packet = {
+    keyframe: true,
+    timestampUs: 1,
+    width: 640,
+    height: 480,
+    payload: new Uint8Array(4),
+  };
+  dec.decoder.throwOnDecode = true;
+  assert.equal(await dec.decode(packet), false);
+  assert.equal(dec.needsKeyframe, true);
+  assert.equal(dec.decoder, null);
+  reset(dec);
+  console.log("decoder.test.mjs ok (synchronous decode exception recovery)");
 }

@@ -12,7 +12,7 @@ use ironrdp_pdu::PduResult;
 use ironrdp_svc::SvcMessage;
 
 use super::path::resolve_path;
-use super::{LuminaRdpdrBackend, OpenHandle};
+use super::{LuminaRdpdrBackend, MAX_OPEN_HANDLES, OpenHandle};
 
 impl LuminaRdpdrBackend {
     pub(super) fn handle_create(&mut self, req: DeviceCreateRequest) -> PduResult<Vec<SvcMessage>> {
@@ -43,6 +43,19 @@ impl LuminaRdpdrBackend {
             }
         };
 
+        if self.handles.len() >= MAX_OPEN_HANDLES {
+            return Ok(Self::respond(RdpdrPdu::DeviceCreateResponse(
+                DeviceCreateResponse {
+                    device_io_reply: DeviceIoResponse::new(
+                        req.device_io_request,
+                        NtStatus::UNSUCCESSFUL,
+                    ),
+                    file_id: 0,
+                    information: Information::empty(),
+                },
+            )));
+        }
+
         let wants_directory = req
             .create_options
             .contains(CreateOptions::FILE_DIRECTORY_FILE);
@@ -58,7 +71,7 @@ impl LuminaRdpdrBackend {
             return self.handle_create_directory(req, local_path, exists);
         }
 
-        self.handle_create_file(req, local_path, exists)
+        self.handle_create_file(req, local_path, exists, &root)
     }
 
     fn handle_create_directory(
@@ -168,7 +181,18 @@ impl LuminaRdpdrBackend {
             )));
         }
 
-        let file_id = self.alloc_file_id();
+        let Some(file_id) = self.alloc_file_id() else {
+            return Ok(Self::respond(RdpdrPdu::DeviceCreateResponse(
+                DeviceCreateResponse {
+                    device_io_reply: DeviceIoResponse::new(
+                        req.device_io_request,
+                        NtStatus::UNSUCCESSFUL,
+                    ),
+                    file_id: 0,
+                    information: Information::empty(),
+                },
+            )));
+        };
         self.handles.insert(
             file_id,
             OpenHandle::Directory {
@@ -191,6 +215,7 @@ impl LuminaRdpdrBackend {
         req: DeviceCreateRequest,
         local_path: PathBuf,
         exists: bool,
+        root: &Path,
     ) -> PduResult<Vec<SvcMessage>> {
         let mut options = OpenOptions::new();
         let read = req
@@ -212,13 +237,13 @@ impl LuminaRdpdrBackend {
             options.read(true);
         }
 
-        let (create_new, truncate) = match req.create_disposition {
-            CreateDisposition::FILE_SUPERSEDE => (true, true),
-            CreateDisposition::FILE_OPEN => (false, false),
-            CreateDisposition::FILE_CREATE => (true, false),
-            CreateDisposition::FILE_OPEN_IF => (!exists, false),
-            CreateDisposition::FILE_OVERWRITE => (false, true),
-            CreateDisposition::FILE_OVERWRITE_IF => (false, true),
+        let (create, create_new, truncate) = match req.create_disposition {
+            CreateDisposition::FILE_SUPERSEDE => (true, false, true),
+            CreateDisposition::FILE_OPEN => (false, false, false),
+            CreateDisposition::FILE_CREATE => (false, true, false),
+            CreateDisposition::FILE_OPEN_IF => (!exists, false, false),
+            CreateDisposition::FILE_OVERWRITE => (false, false, true),
+            CreateDisposition::FILE_OVERWRITE_IF => (true, false, true),
             _ => {
                 return Ok(Self::respond(RdpdrPdu::DeviceCreateResponse(
                     DeviceCreateResponse {
@@ -233,8 +258,11 @@ impl LuminaRdpdrBackend {
             }
         };
 
-        if create_new {
+        if create {
             options.create(true);
+        }
+        if create_new {
+            options.create_new(true);
         }
         if truncate {
             options.truncate(true);
@@ -267,10 +295,34 @@ impl LuminaRdpdrBackend {
         }
 
         if write
+            && (create || create_new)
             && !exists
             && let Some(parent) = local_path.parent()
         {
-            let _ = fs::create_dir_all(parent);
+            if !parent.starts_with(root) {
+                return Ok(Self::respond(RdpdrPdu::DeviceCreateResponse(
+                    DeviceCreateResponse {
+                        device_io_reply: DeviceIoResponse::new(
+                            req.device_io_request,
+                            NtStatus::ACCESS_DENIED,
+                        ),
+                        file_id: 0,
+                        information: Information::empty(),
+                    },
+                )));
+            }
+            if let Err(error) = fs::create_dir_all(parent) {
+                return Ok(Self::respond(RdpdrPdu::DeviceCreateResponse(
+                    DeviceCreateResponse {
+                        device_io_reply: DeviceIoResponse::new(
+                            req.device_io_request,
+                            Self::io_error_status(error),
+                        ),
+                        file_id: 0,
+                        information: Information::empty(),
+                    },
+                )));
+            }
         }
 
         let file = match options.open(&local_path) {
@@ -289,25 +341,30 @@ impl LuminaRdpdrBackend {
             }
         };
 
-        let information = match req.create_disposition {
-            CreateDisposition::FILE_SUPERSEDE
-            | CreateDisposition::FILE_CREATE
-            | CreateDisposition::FILE_OVERWRITE
-            | CreateDisposition::FILE_OVERWRITE_IF
-                if !exists
-                    || matches!(
-                        req.create_disposition,
-                        CreateDisposition::FILE_SUPERSEDE
-                            | CreateDisposition::FILE_OVERWRITE
-                            | CreateDisposition::FILE_OVERWRITE_IF
-                    ) =>
-            {
-                Information::FILE_SUPERSEDED
-            }
-            _ => Information::FILE_OPENED,
+        let information = if req.create_disposition == CreateDisposition::FILE_SUPERSEDE || !exists
+        {
+            Information::FILE_SUPERSEDED
+        } else if matches!(
+            req.create_disposition,
+            CreateDisposition::FILE_OVERWRITE | CreateDisposition::FILE_OVERWRITE_IF
+        ) {
+            Information::FILE_OVERWRITTEN
+        } else {
+            Information::FILE_OPENED
         };
 
-        let file_id = self.alloc_file_id();
+        let Some(file_id) = self.alloc_file_id() else {
+            return Ok(Self::respond(RdpdrPdu::DeviceCreateResponse(
+                DeviceCreateResponse {
+                    device_io_reply: DeviceIoResponse::new(
+                        req.device_io_request,
+                        NtStatus::UNSUCCESSFUL,
+                    ),
+                    file_id: 0,
+                    information: Information::empty(),
+                },
+            )));
+        };
         self.handles.insert(
             file_id,
             OpenHandle::File {

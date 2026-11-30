@@ -15,7 +15,10 @@ pub fn compute_gpu_motion_diff(
 ) -> Option<GpuMotionDiff> {
     #[cfg(all(feature = "sck", target_os = "macos"))]
     {
-        if previous.width != current.width || previous.height != current.height {
+        if previous.width != current.width
+            || previous.height != current.height
+            || previous.format != current.format
+        {
             return Some(GpuMotionDiff {
                 change_percentage: 100.0,
                 luma_change_percentage: 100.0,

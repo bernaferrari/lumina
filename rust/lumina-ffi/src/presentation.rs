@@ -51,19 +51,15 @@ impl PresentationRegistry {
             return Some(binding.lease.clone());
         }
 
-        // A session owns one active surface. Opening another one is a
-        // replacement boundary for that session only.
-        let replaced: Vec<_> = self
-            .surfaces
-            .iter()
-            .filter(|(_, binding)| binding.lease.session.same_identity(&session))
-            .map(|(generation, _)| *generation)
-            .collect();
-        for generation in replaced {
-            if let Some(binding) = self.surfaces.remove(&generation) {
+        // A view has one owner, and a session owns one active surface. Either
+        // conflict is a replacement boundary for the stale lease only.
+        self.surfaces.retain(|_, binding| {
+            let replaced = binding.view == view || binding.lease.session.same_identity(&session);
+            if replaced {
                 binding.lease.active.store(false, Ordering::Release);
             }
-        }
+            !replaced
+        });
         if self.surfaces.len() >= MAX_SURFACES {
             return None;
         }
@@ -178,7 +174,8 @@ pub(crate) fn attach_current(view: u64) -> bool {
     let Some(session) = ENGINE.lock().current_session() else {
         return false;
     };
-    PRESENTATION.lock().open(session, view).is_some()
+    let mut registry = PRESENTATION.lock();
+    crate::present_views::resolve(view).is_some() && registry.open(session, view).is_some()
 }
 
 pub(crate) fn detach_current() {
@@ -279,6 +276,30 @@ mod tests {
         assert!(!registry.accepts_callback(&old_first));
         assert_eq!(registry.view_for(&new_first), Some(303));
         assert_eq!(registry.view_for(&second_surface), Some(202));
+    }
+
+    #[test]
+    fn rebinding_a_view_retires_prior_view_and_session_leases_only() {
+        let mut registry = PresentationRegistry::default();
+        let a = session(1);
+        let b = session(2);
+        let c = session(3);
+        let stale_a = registry.open(a, 101).unwrap();
+        let stale_b = registry.open(b.clone(), 202).unwrap();
+        let unaffected_c = registry.open(c, 303).unwrap();
+
+        let replacement_b = registry.open(b, 101).unwrap();
+        assert!(!registry.accepts_frame(&stale_a));
+        assert!(!registry.accepts_callback(&stale_a));
+        assert!(!registry.accepts_frame(&stale_b));
+        assert!(!registry.accepts_callback(&stale_b));
+        assert!(!registry.close(&stale_b));
+        assert!(registry.accepts_frame(&replacement_b));
+        assert!(registry.accepts_callback(&replacement_b));
+        assert_eq!(registry.view_for(&replacement_b), Some(101));
+        assert_eq!(registry.view_for(&unaffected_c), Some(303));
+        assert!(registry.accepts_frame(&unaffected_c));
+        assert!(registry.accepts_callback(&unaffected_c));
     }
 
     #[test]

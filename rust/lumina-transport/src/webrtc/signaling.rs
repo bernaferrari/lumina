@@ -1,5 +1,6 @@
 //! Relay HTTP signaling client, room lifecycle, and remote ICE polling.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -177,18 +178,22 @@ pub(super) async fn post_signal(
     Ok(())
 }
 
+fn signal_url(base: &str, session_id: &str, role: &str) -> Result<reqwest::Url> {
+    let mut url = reqwest::Url::parse(&format!("{}/v1/webrtc/signal", base.trim_end_matches('/')))
+        .map_err(|error| LuminaError::Transport(error.to_string()))?;
+    url.query_pairs_mut()
+        .append_pair("sessionId", session_id)
+        .append_pair("role", role);
+    Ok(url)
+}
+
 pub(super) async fn poll_signal(
     client: &Client,
     config: &WebRtcConfig,
     role: &str,
 ) -> Result<Option<serde_json::Value>> {
-    let endpoint = format!(
-        "{}/v1/webrtc/signal?sessionId={}&role={}",
-        config.signaling_url.trim_end_matches('/'),
-        config.session_id,
-        role
-    );
-    let mut request = client.get(&endpoint).timeout(Duration::from_secs(5));
+    let endpoint = signal_url(&config.signaling_url, &config.session_id, role)?;
+    let mut request = client.get(endpoint).timeout(Duration::from_secs(5));
     // Send the session token in an Authorization header, never the query string,
     // so it does not leak into proxy/relay access logs.
     if let Some(token) = signal_token(config) {
@@ -198,6 +203,9 @@ pub(super) async fn poll_signal(
         .send()
         .await
         .map_err(|error| LuminaError::Transport(error.to_string()))?;
+    if response.status() == reqwest::StatusCode::NO_CONTENT {
+        return Ok(None);
+    }
     if !response.status().is_success() {
         return Ok(None);
     }
@@ -235,6 +243,7 @@ pub(super) async fn collect_remote_ice(
     peer: &Arc<dyn PeerConnection>,
     state_rx: &watch::Receiver<RTCPeerConnectionState>,
 ) -> Result<()> {
+    let mut seen = HashSet::new();
     for _ in 0..50 {
         if let Some(body) = poll_signal(client, config, "ice").await?
             && let Some(candidates) = body.get("candidates").and_then(|v| v.as_array())
@@ -245,10 +254,14 @@ pub(super) async fn collect_remote_ice(
                     entry.get("sdpMid").and_then(|v| v.as_str()),
                     entry.get("sdpMLineIndex").and_then(|v| v.as_u64()),
                 ) {
+                    let index = index.and_then(|value| u16::try_from(value).ok());
+                    if !seen.insert((candidate.to_string(), mid.map(str::to_string), index)) {
+                        continue;
+                    }
                     let init = RTCIceCandidateInit {
                         candidate: candidate.to_string(),
                         sdp_mid: mid.map(str::to_string),
-                        sdp_mline_index: index.map(|v| v as u16),
+                        sdp_mline_index: index,
                         ..Default::default()
                     };
                     let _ = peer.add_ice_candidate(init).await;
@@ -261,4 +274,55 @@ pub(super) async fn collect_remote_ice(
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[test]
+    fn signal_url_escapes_session_and_role_query_parameters() {
+        let url = signal_url(
+            "http://localhost:8080/",
+            "session&injected=evil#fragment with space",
+            "ice&role=viewer",
+        )
+        .unwrap();
+        let pairs: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+        assert_eq!(
+            pairs.get("sessionId").map(String::as_str),
+            Some("session&injected=evil#fragment with space")
+        );
+        assert_eq!(
+            pairs.get("role").map(String::as_str),
+            Some("ice&role=viewer")
+        );
+        assert!(!pairs.contains_key("injected"));
+        assert!(url.fragment().is_none());
+    }
+
+    #[tokio::test]
+    async fn poll_signal_treats_no_content_as_empty() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buffer = [0u8; 4096];
+            let _ = socket.read(&mut buffer).await.unwrap();
+            socket
+                .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+                .await
+                .unwrap();
+        });
+        let config = WebRtcConfig {
+            signaling_url: format!("http://{addr}"),
+            session_id: "session".into(),
+            session_token: None,
+            stun_url: None,
+        };
+        let result = poll_signal(&Client::new(), &config, "ice").await;
+        server.await.unwrap();
+        assert_eq!(result.unwrap(), None);
+    }
 }

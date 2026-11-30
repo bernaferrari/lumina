@@ -247,7 +247,8 @@ async fn run_cycle(
         let secret = server_handshake(&mut control, CREDENTIAL)
             .await
             .map_err(|error| error.to_string())?;
-        let (mut control_tx, mut control_rx) = control.into_split();
+        let (mut control_tx, mut control_rx) =
+            control.into_split().map_err(|error| error.to_string())?;
         let mut video = connection
             .open_video_stream()
             .await
@@ -327,7 +328,8 @@ async fn run_cycle(
     let secret = client_handshake(&mut control, CREDENTIAL)
         .await
         .map_err(|error| error.to_string())?;
-    let (mut control_tx, mut control_rx) = control.into_split();
+    let (mut control_tx, mut control_rx) =
+        control.into_split().map_err(|error| error.to_string())?;
     let mut video = connection
         .accept_video_stream()
         .await

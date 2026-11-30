@@ -8,6 +8,7 @@ import Security
     var viewer: NativeViewerSession?
     var viewerCompanionMode = false
     var ownedVnc: NativeVncSession?
+    var ownedRdp: NativeRdpSession?
     let decoder = LuminaVideoDecoder()
     let pcmPlayer = LuminaPcmAudioPlayer()
     let micCapture = LuminaMicCapture()
@@ -15,12 +16,14 @@ import Security
 
     @objc public static func newViewerBridge() -> LuminaFfiBridge { LuminaFfiBridge() }
 
-    func withVnc<T>(
-        _ operation: (NativeVncSession) throws -> T,
-        legacy: () throws -> T
-    ) rethrows -> T {
-        if let ownedVnc { return try operation(ownedVnc) }
-        return try legacy()
+    func requireVnc() throws -> NativeVncSession {
+        guard let ownedVnc else { throw LuminaFfiError.NotInitialized }
+        return ownedVnc
+    }
+
+    func requireRdp() throws -> NativeRdpSession {
+        guard let ownedRdp else { throw LuminaFfiError.NotInitialized }
+        return ownedRdp
     }
 
     func requireViewer() throws -> NativeViewerSession {

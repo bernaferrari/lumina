@@ -346,7 +346,7 @@ impl VideoDecoder {
         CapturedFrame::from_cpu_pixels(
             decoded.width,
             decoded.height,
-            decoded.width * 4,
+            decoded.width.saturating_mul(4),
             decoded.timestamp_us,
             decoded.rgba.clone(),
             PixelFormat::Rgba,
@@ -427,10 +427,12 @@ impl VideoDecoder {
 
         #[cfg(target_os = "android")]
         {
-            return Self::try_mediacodec_backend(VideoCodec::H264);
+            Self::try_mediacodec_backend(VideoCodec::H264)
         }
-
-        Self::no_software_decoder(VideoCodec::H264)
+        #[cfg(not(target_os = "android"))]
+        {
+            Self::no_software_decoder(VideoCodec::H264)
+        }
     }
 
     /// H.265/HEVC decode: same routing as H.264 — VideoToolbox on macOS, MediaCodec stub on
@@ -446,10 +448,12 @@ impl VideoDecoder {
 
         #[cfg(target_os = "android")]
         {
-            return Self::try_mediacodec_backend(VideoCodec::H265);
+            Self::try_mediacodec_backend(VideoCodec::H265)
         }
-
-        Self::no_software_decoder(VideoCodec::H265)
+        #[cfg(not(target_os = "android"))]
+        {
+            Self::no_software_decoder(VideoCodec::H265)
+        }
     }
 
     /// No pure-software H.264/H.265 path exists in this crate (no ffmpeg; a pure-Rust decoder

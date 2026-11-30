@@ -86,6 +86,14 @@ for abi in arm64-v8a x86_64; do
   export VPX_INCLUDE_DIR="$ROOT/rust/vendor/libvpx/$VPX_VERSION/$abi/include"
   export VPX_STATIC=1
   export PKG_CONFIG_ALLOW_CROSS=1
+  # Android 15+ can execute native code only when ELF LOAD segments are aligned
+  # to 16 KB pages. Append without discarding any caller-supplied target flags.
+  rustflags_var="CARGO_TARGET_$(printf %s "$rust_triple" | tr '[:lower:]-' '[:upper:]_')_RUSTFLAGS"
+  page_flag="-C link-arg=-Wl,-z,max-page-size=16384"
+  existing_rustflags="${!rustflags_var:-}"
+  if [[ " $existing_rustflags " != *" $page_flag "* ]]; then
+    export "$rustflags_var=${existing_rustflags:+$existing_rustflags }$page_flag"
+  fi
   # Newer NDK clang rejects an unversioned Android target during bindgen.
   # Use the app's minimum API for both compilation and generated C bindings.
   android_api="${CARGO_NDK_PLATFORM:-$(sed -n 's/^android\.minSdk=//p' "$ROOT/gradle.properties" | head -1)}"

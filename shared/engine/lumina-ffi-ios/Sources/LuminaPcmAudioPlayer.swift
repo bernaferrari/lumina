@@ -27,6 +27,10 @@ import Foundation
         return result as NSDictionary
     }
 
+    private static func isValidSampleRate(_ sampleRate: UInt32) -> Bool {
+        (8_000...192_000).contains(sampleRate)
+    }
+
     private func fail() {
         failed = true
         failures &+= 1
@@ -36,6 +40,7 @@ import Foundation
     @objc public func start(sampleRate: UInt32, channels: UInt8) {
         stateLock.lock(); defer { stateLock.unlock() }
         stop()
+        guard Self.isValidSampleRate(sampleRate) else { fail(); return }
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playback, mode: .default)
@@ -56,6 +61,7 @@ import Foundation
         stateLock.lock(); defer { stateLock.unlock() }
         if failed { return }
         let channelCount = max(1, min(2, Int(channels)))
+        guard Self.isValidSampleRate(sampleRate) else { drops &+= 1; return }
         guard !samples.isEmpty, samples.count % (2 * channelCount) == 0 else { drops &+= 1; return }
         if !started || format?.sampleRate != Double(sampleRate) || format?.channelCount != UInt32(channelCount) {
             start(sampleRate: sampleRate, channels: channels)
@@ -63,6 +69,7 @@ import Foundation
         guard !failed, let audioFormat = format else { return }
         guard pendingBuffers < maxPendingBuffers else { drops &+= 1; return }
         let frameCount = samples.count / 2 / channelCount
+        guard frameCount > 0 && frameCount <= Int(sampleRate) else { drops &+= 1; return }
         guard let buffer = AVAudioPCMBuffer(pcmFormat: audioFormat, frameCapacity: AVAudioFrameCount(frameCount)),
               let destination = buffer.int16ChannelData?.pointee else { fail(); return }
         buffer.frameLength = AVAudioFrameCount(frameCount)

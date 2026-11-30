@@ -258,7 +258,7 @@ impl VncClient {
 
     pub fn send_client_cut_text(&mut self, text: &str) -> Result<()> {
         if self.extended_clipboard_enabled {
-            let message = encode_text_provide(text);
+            let message = encode_text_provide(text)?;
             self.stream
                 .write_all(&message)
                 .map_err(|error| LuminaError::Transport(error.to_string()))

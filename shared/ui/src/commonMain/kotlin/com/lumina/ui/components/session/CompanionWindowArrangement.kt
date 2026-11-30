@@ -360,12 +360,12 @@ internal fun companionWindowResizeDimensions(
     val tiles = companionWindowLayout(windows)
     val transform = companionWindowMapTransform(tiles, mapWidth, mapHeight, inset) ?: return null
     if (transform.scale <= 0f) return null
-    val valid = windows.filter { it.x != null && it.y != null && (it.width ?: 0) > 0 && (it.height ?: 0) > 0 }
+    val valid = positionedCompanionWindows(windows)
     if (valid.isEmpty()) return null
-    val left = valid.minOf { it.x!!.toDouble() }
-    val top = valid.minOf { it.y!!.toDouble() }
-    val desktopWidth = valid.maxOf { it.x!!.toDouble() + it.width!! } - left
-    val desktopHeight = valid.maxOf { it.y!!.toDouble() + it.height!! } - top
+    val left = valid.minOf { it.x }
+    val top = valid.minOf { it.y }
+    val desktopWidth = valid.maxOf { it.x + it.width } - left
+    val desktopHeight = valid.maxOf { it.y + it.height } - top
     val extent = maxOf(desktopWidth, desktopHeight).toFloat()
     val width = (originalWidth + delta.x * extent / transform.scale).roundToInt().coerceAtLeast(1)
     val height = (originalHeight + delta.y * extent / transform.scale).roundToInt().coerceAtLeast(1)

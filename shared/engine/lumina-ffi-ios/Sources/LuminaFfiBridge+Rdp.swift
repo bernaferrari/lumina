@@ -1,68 +1,14 @@
 import Foundation
 
 extension LuminaFfiBridge {
-    @objc public func rdpSessionTokenAndReturnError(_ error: NSErrorPointer) -> NSNumber? {
-        do {
-            return NSNumber(value: try LuminaFfi.rdpSessionToken().generation)
-        } catch let failure {
-            error?.pointee = failure as NSError
-            return nil
-        }
-    }
-
-    @objc public func rdpDisconnectForSessionWithGeneration(_ generation: UInt64, error: NSErrorPointer) -> Bool {
-        do {
-            try LuminaFfi.rdpDisconnectForSession(token: LuminaRdpSessionToken(generation: generation))
-            return true
-        } catch let failure {
-            error?.pointee = failure as NSError
-            return false
-        }
-    }
-
-    @objc public func rdpConnectWithConfig(
-        host: String,
-        port: UInt16,
-        username: String,
-        password: String,
-        domain: String?,
-        width: UInt16,
-        height: UInt16,
-        pinnedFingerprint: String?,
-        error: NSErrorPointer
-    ) -> Bool {
-        do {
-            let config = LuminaRdpConnectConfig(
-                host: host,
-                port: port,
-                username: username,
-                password: password,
-                domain: domain,
-                width: width,
-                height: height,
-                pinnedFingerprint: pinnedFingerprint
-            )
-            try LuminaFfi.rdpConnectConfig(config: config)
-            return true
-        } catch let failure as LuminaFfiError {
-            error?.pointee = protocolConfigurationError(failure)
-            return false
-        } catch let failure {
-            error?.pointee = failure as NSError
-            return false
-        }
-    }
-
     @objc public func rdpDisconnect() {
-        LuminaFfi.rdpDisconnect()
+        ownedRdp?.disconnect()
+        ownedRdp = nil
     }
 
     @objc public func rdpWidthAndReturnError(_ error: NSErrorPointer) -> NSNumber? {
         do {
-            return NSNumber(value: try LuminaFfi.rdpWidth())
-        } catch let failure as LuminaFfiError {
-            error?.pointee = failure as NSError
-            return nil
+            return NSNumber(value: try requireRdp().desktop().width)
         } catch let failure {
             error?.pointee = failure as NSError
             return nil
@@ -71,10 +17,7 @@ extension LuminaFfiBridge {
 
     @objc public func rdpHeightAndReturnError(_ error: NSErrorPointer) -> NSNumber? {
         do {
-            return NSNumber(value: try LuminaFfi.rdpHeight())
-        } catch let failure as LuminaFfiError {
-            error?.pointee = failure as NSError
-            return nil
+            return NSNumber(value: try requireRdp().desktop().height)
         } catch let failure {
             error?.pointee = failure as NSError
             return nil
@@ -83,10 +26,7 @@ extension LuminaFfiBridge {
 
     @objc public func rdpDesktopNameAndReturnError(_ error: NSErrorPointer) -> String? {
         do {
-            return try LuminaFfi.rdpDesktopName()
-        } catch let failure as LuminaFfiError {
-            error?.pointee = failure as NSError
-            return nil
+            return try requireRdp().desktop().name
         } catch let failure {
             error?.pointee = failure as NSError
             return nil
@@ -95,11 +35,8 @@ extension LuminaFfiBridge {
 
     @objc public func rdpRequestFrameAndReturnError(_ error: NSErrorPointer) -> Bool {
         do {
-            try LuminaFfi.rdpRequestFrame()
+            try requireRdp().requestFrame()
             return true
-        } catch let failure as LuminaFfiError {
-            error?.pointee = failure as NSError
-            return false
         } catch let failure {
             error?.pointee = failure as NSError
             return false
@@ -108,9 +45,7 @@ extension LuminaFfiBridge {
 
     @objc public func rdpPollAndReturnError(_ error: NSErrorPointer) -> NSDictionary? {
         do {
-            guard let frame = try LuminaFfi.rdpPoll() else {
-                return nil
-            }
+            guard let frame = try requireRdp().poll() else { return nil }
             return [
                 "width": frame.width,
                 "height": frame.height,
@@ -118,9 +53,6 @@ extension LuminaFfiBridge {
                 "data": frame.data,
                 "stride": frame.stride,
             ] as NSDictionary
-        } catch let failure as LuminaFfiError {
-            error?.pointee = failure as NSError
-            return nil
         } catch let failure {
             error?.pointee = failure as NSError
             return nil
@@ -134,11 +66,24 @@ extension LuminaFfiBridge {
         error: NSErrorPointer
     ) -> Bool {
         do {
-            try LuminaFfi.rdpSendPointer(x: x, y: y, buttonMask: buttonMask)
+            try requireRdp().sendPointer(x: x, y: y, buttonMask: buttonMask)
             return true
-        } catch let failure as LuminaFfiError {
+        } catch let failure {
             error?.pointee = failure as NSError
             return false
+        }
+    }
+
+    @objc public func rdpSendWheelWithX(
+        _ x: UInt16,
+        y: UInt16,
+        deltaX: Int32,
+        deltaY: Int32,
+        error: NSErrorPointer
+    ) -> Bool {
+        do {
+            try requireRdp().sendWheel(x: x, y: y, deltaX: deltaX, deltaY: deltaY)
+            return true
         } catch let failure {
             error?.pointee = failure as NSError
             return false
@@ -147,7 +92,7 @@ extension LuminaFfiBridge {
 
     @objc public func rdpSendTextWithText(_ text: String, error: NSErrorPointer) -> Bool {
         do {
-            try LuminaFfi.rdpSendText(text: text)
+            try requireRdp().sendText(text: text)
             return true
         } catch let failure {
             error?.pointee = failure as NSError
@@ -161,11 +106,8 @@ extension LuminaFfiBridge {
         error: NSErrorPointer
     ) -> Bool {
         do {
-            try LuminaFfi.rdpSendKey(keyCode: keyCode, pressed: pressed)
+            try requireRdp().sendKey(keyCode: keyCode, pressed: pressed)
             return true
-        } catch let failure as LuminaFfiError {
-            error?.pointee = failure as NSError
-            return false
         } catch let failure {
             error?.pointee = failure as NSError
             return false
@@ -174,7 +116,7 @@ extension LuminaFfiBridge {
 
     @objc public func rdpListDisplaysAndReturnError(_ error: NSErrorPointer) -> [NSDictionary]? {
         do {
-            return try LuminaFfi.rdpListDisplays().map { display in
+            return try requireRdp().desktop().displays.map { display in
                 [
                     "index": display.index,
                     "width": display.width,
@@ -183,35 +125,16 @@ extension LuminaFfiBridge {
                     "primary": display.primary,
                 ] as NSDictionary
             }
-        } catch let failure as LuminaFfiError {
-            error?.pointee = failure as NSError
-            return nil
         } catch let failure {
             error?.pointee = failure as NSError
             return nil
-        }
-    }
-
-    @objc public func rdpSelectDisplayWithIndex(_ index: UInt32, error: NSErrorPointer) -> Bool {
-        do {
-            try LuminaFfi.rdpSelectDisplay(index: index)
-            return true
-        } catch let failure as LuminaFfiError {
-            error?.pointee = failure as NSError
-            return false
-        } catch let failure {
-            error?.pointee = failure as NSError
-            return false
         }
     }
 
     @objc public func rdpSendClipboardTextWithText(_ text: String, error: NSErrorPointer) -> Bool {
         do {
-            try LuminaFfi.rdpSendClipboardText(text: text)
+            try requireRdp().sendClipboardText(text: text)
             return true
-        } catch let failure as LuminaFfiError {
-            error?.pointee = failure as NSError
-            return false
         } catch let failure {
             error?.pointee = failure as NSError
             return false
@@ -224,11 +147,8 @@ extension LuminaFfiBridge {
         error: NSErrorPointer
     ) -> Bool {
         do {
-            try LuminaFfi.rdpSendClipboardImage(data: data, mimeType: mimeType)
+            try requireRdp().sendClipboardImage(data: data, mimeType: mimeType)
             return true
-        } catch let failure as LuminaFfiError {
-            error?.pointee = failure as NSError
-            return false
         } catch let failure {
             error?.pointee = failure as NSError
             return false
@@ -237,11 +157,8 @@ extension LuminaFfiBridge {
 
     @objc public func rdpRequestRemoteClipboardAndReturnError(_ error: NSErrorPointer) -> Bool {
         do {
-            try LuminaFfi.rdpRequestRemoteClipboard()
+            try requireRdp().requestRemoteClipboard()
             return true
-        } catch let failure as LuminaFfiError {
-            error?.pointee = failure as NSError
-            return false
         } catch let failure {
             error?.pointee = failure as NSError
             return false
@@ -250,10 +167,7 @@ extension LuminaFfiBridge {
 
     @objc public func rdpPollClipboardTextAndReturnError(_ error: NSErrorPointer) -> String? {
         do {
-            return try LuminaFfi.rdpPollClipboardText()
-        } catch let failure as LuminaFfiError {
-            error?.pointee = failure as NSError
-            return nil
+            return try requireRdp().pollClipboardText()
         } catch let failure {
             error?.pointee = failure as NSError
             return nil
@@ -262,45 +176,11 @@ extension LuminaFfiBridge {
 
     @objc public func rdpPollClipboardImageAndReturnError(_ error: NSErrorPointer) -> Data? {
         do {
-            guard let bytes = try LuminaFfi.rdpPollClipboardImage() else { return nil }
+            guard let bytes = try requireRdp().pollClipboardImage() else { return nil }
             return Data(bytes)
-        } catch let failure as LuminaFfiError {
-            error?.pointee = failure as NSError
-            return nil
         } catch let failure {
             error?.pointee = failure as NSError
             return nil
-        }
-    }
-
-    @objc public func rdpPollAudioPcmAndReturnError(_ error: NSErrorPointer) -> NSArray? {
-        do {
-            return try LuminaFfi.rdpPollAudioPcm() as NSArray
-        } catch let failure as LuminaFfiError {
-            error?.pointee = failure as NSError
-            return nil
-        } catch let failure {
-            error?.pointee = failure as NSError
-            return nil
-        }
-    }
-
-    @objc public func rdpSendWheelWithX(
-        _ x: UInt16,
-        y: UInt16,
-        deltaX: Int32,
-        deltaY: Int32,
-        error: NSErrorPointer
-    ) -> Bool {
-        do {
-            try LuminaFfi.rdpSendWheel(x: x, y: y, deltaX: deltaX, deltaY: deltaY)
-            return true
-        } catch let failure as LuminaFfiError {
-            error?.pointee = failure as NSError
-            return false
-        } catch let failure {
-            error?.pointee = failure as NSError
-            return false
         }
     }
 }
@@ -313,10 +193,17 @@ extension LuminaFfiBridge {
     }
 
     @objc public func connect(
-        host: String, port: UInt16, username: String, password: String,
-        domain: String?, width: UInt16, height: UInt16, pinnedFingerprint: String?,
+        host: String,
+        port: UInt16,
+        username: String,
+        password: String,
+        domain: String?,
+        width: UInt16,
+        height: UInt16,
+        pinnedFingerprint: String?,
+        into bridge: LuminaFfiBridge,
         error: NSErrorPointer
-    ) -> NSNumber? {
+    ) -> Bool {
         let config = LuminaRdpConnectConfig(
             host: host,
             port: port,
@@ -328,13 +215,14 @@ extension LuminaFfiBridge {
             pinnedFingerprint: pinnedFingerprint
         )
         do {
-            return NSNumber(value: try attempt.connect(config: config))
+            bridge.ownedRdp = try attempt.connect(config: config)
+            return true
         } catch let failure as LuminaFfiError {
             error?.pointee = protocolConfigurationError(failure)
-            return nil
+            return false
         } catch let failure {
             error?.pointee = failure as NSError
-            return nil
+            return false
         }
     }
 }

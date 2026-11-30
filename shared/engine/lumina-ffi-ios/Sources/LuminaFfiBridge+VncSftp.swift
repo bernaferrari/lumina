@@ -13,17 +13,18 @@ extension LuminaFfiBridge {
         error: NSErrorPointer
     ) -> Bool {
         do {
-            let config = LuminaVncSshConfig(
-                host: host,
-                port: port,
-                username: username,
-                password: password,
-                privateKeyPath: privateKeyPath,
-                hostKeyFingerprint: hostKeyFingerprint,
-                remoteHost: remoteHost,
-                remotePort: remotePort > 0 ? UInt16(remotePort) : nil
+            try requireVnc().sftpOpen(
+                config: LuminaVncSshConfig(
+                    host: host,
+                    port: port,
+                    username: username,
+                    password: password,
+                    privateKeyPath: privateKeyPath,
+                    hostKeyFingerprint: hostKeyFingerprint,
+                    remoteHost: remoteHost,
+                    remotePort: remotePort > 0 ? UInt16(remotePort) : nil
+                )
             )
-            try withVnc({ try $0.sftpOpen(config: config) }, legacy: { try LuminaFfi.vncSftpOpen(config: config) })
             return true
         } catch let failure as LuminaFfiError {
             error?.pointee = protocolConfigurationError(failure)
@@ -35,31 +36,16 @@ extension LuminaFfiBridge {
     }
 
     @objc public func vncSftpClose() {
-        LuminaFfi.vncSftpClose()
+        ownedVnc?.sftpClose()
     }
 
     @objc public func vncSftpIsOpen() -> Bool {
-        withVnc({ $0.sftpIsOpen() }, legacy: { LuminaFfi.vncSftpIsOpen() })
+        ownedVnc?.sftpIsOpen() ?? false
     }
 
     @objc public func vncSftpListWithPath(_ path: String, error: NSErrorPointer) -> NSDictionary? {
         do {
-            let listing = try withVnc({ try $0.sftpList(path: path) }, legacy: { try LuminaFfi.vncSftpList(path: path) })
-            return [
-                "currentPath": listing.currentPath,
-                "parentPath": listing.parentPath as Any,
-                "entries": listing.entries.map { entry in
-                    [
-                        "name": entry.name,
-                        "path": entry.path,
-                        "isDirectory": entry.isDir,
-                        "sizeBytes": entry.sizeBytes,
-                    ] as NSDictionary
-                },
-            ] as NSDictionary
-        } catch let failure as LuminaFfiError {
-            error?.pointee = failure as NSError
-            return nil
+            return sftpListing(try requireVnc().sftpList(path: path))
         } catch let failure {
             error?.pointee = failure as NSError
             return nil
@@ -73,8 +59,7 @@ extension LuminaFfiBridge {
         error: NSErrorPointer
     ) -> NSDictionary? {
         do {
-            guard let ownedVnc else { throw LuminaFfiError.NotInitialized }
-            return downloadReceipt(try ownedVnc.sftpReceive(remotePath: remotePath, fileName: fileName, localPath: localPath))
+            return downloadReceipt(try requireVnc().sftpReceive(remotePath: remotePath, fileName: fileName, localPath: localPath))
         } catch let failure {
             error?.pointee = failure as NSError
             return nil
@@ -87,13 +72,7 @@ extension LuminaFfiBridge {
         error: NSErrorPointer
     ) -> NSNumber? {
         do {
-            return NSNumber(value: try withVnc(
-                { try $0.sftpDownload(remotePath: remotePath, localPath: localPath) },
-                legacy: { try LuminaFfi.vncSftpDownload(remotePath: remotePath, localPath: localPath) }
-            ))
-        } catch let failure as LuminaFfiError {
-            error?.pointee = failure as NSError
-            return nil
+            return NSNumber(value: try requireVnc().sftpDownload(remotePath: remotePath, localPath: localPath))
         } catch let failure {
             error?.pointee = failure as NSError
             return nil
@@ -106,13 +85,7 @@ extension LuminaFfiBridge {
         error: NSErrorPointer
     ) -> NSNumber? {
         do {
-            return NSNumber(value: try withVnc(
-                { try $0.sftpUpload(localPath: localPath, remotePath: remotePath) },
-                legacy: { try LuminaFfi.vncSftpUpload(localPath: localPath, remotePath: remotePath) }
-            ))
-        } catch let failure as LuminaFfiError {
-            error?.pointee = failure as NSError
-            return nil
+            return NSNumber(value: try requireVnc().sftpUpload(localPath: localPath, remotePath: remotePath))
         } catch let failure {
             error?.pointee = failure as NSError
             return nil
@@ -125,13 +98,7 @@ extension LuminaFfiBridge {
         error: NSErrorPointer
     ) -> NSNumber? {
         do {
-            return NSNumber(value: try withVnc(
-                { try $0.sftpUploadBytes(data: data, remotePath: remotePath) },
-                legacy: { try LuminaFfi.vncSftpUploadBytes(data: data, remotePath: remotePath) }
-            ))
-        } catch let failure as LuminaFfiError {
-            error?.pointee = failure as NSError
-            return nil
+            return NSNumber(value: try requireVnc().sftpUploadBytes(data: data, remotePath: remotePath))
         } catch let failure {
             error?.pointee = failure as NSError
             return nil
@@ -144,13 +111,7 @@ extension LuminaFfiBridge {
         error: NSErrorPointer
     ) -> Data? {
         do {
-            return try withVnc(
-                { try $0.sftpReadBytes(remotePath: remotePath, maxBytes: maxBytes) },
-                legacy: { try LuminaFfi.vncSftpReadBytes(remotePath: remotePath, maxBytes: maxBytes) }
-            )
-        } catch let failure as LuminaFfiError {
-            error?.pointee = failure as NSError
-            return nil
+            return try requireVnc().sftpReadBytes(remotePath: remotePath, maxBytes: maxBytes)
         } catch let failure {
             error?.pointee = failure as NSError
             return nil
@@ -162,17 +123,26 @@ extension LuminaFfiBridge {
         error: NSErrorPointer
     ) -> NSDictionary? {
         do {
-            let result = try withVnc({ try $0.sshExec(command: command) }, legacy: { try LuminaFfi.vncSshExec(command: command) })
-            return [
-                "exitCode": result.exitCode,
-                "output": result.output,
-            ] as NSDictionary
-        } catch let failure as LuminaFfiError {
-            error?.pointee = failure as NSError
-            return nil
+            let result = try requireVnc().sshExec(command: command)
+            return ["exitCode": result.exitCode, "output": result.output] as NSDictionary
         } catch let failure {
             error?.pointee = failure as NSError
             return nil
         }
+    }
+
+    func sftpListing(_ listing: LuminaSftpListing) -> NSDictionary {
+        [
+            "currentPath": listing.currentPath,
+            "parentPath": listing.parentPath as Any,
+            "entries": listing.entries.map { entry in
+                [
+                    "name": entry.name,
+                    "path": entry.path,
+                    "isDirectory": entry.isDir,
+                    "sizeBytes": entry.sizeBytes,
+                ] as NSDictionary
+            },
+        ] as NSDictionary
     }
 }

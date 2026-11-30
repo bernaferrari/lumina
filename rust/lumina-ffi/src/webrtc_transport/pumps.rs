@@ -706,7 +706,10 @@ impl ControlReceiver<'_> {
             }
             lumina_core::control::MSG_DIR_LIST_REQUEST_PART => {
                 if let Some((header, payload)) = message.payload.split_at_checked(8) {
-                    let id = u64::from_le_bytes(header.try_into().unwrap());
+                    let id = u64::from_le_bytes([
+                        header[0], header[1], header[2], header[3], header[4], header[5],
+                        header[6], header[7],
+                    ]);
                     self.accept_directory_part(Some(id), payload);
                 }
             }

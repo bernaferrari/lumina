@@ -206,6 +206,7 @@ export interface ViewerGatewayDeps {
   setupDragDropFn?: typeof setupDragDrop;
   readSessionCredentialFn?: typeof readSessionCredential;
   storage?: Pick<Storage, "setItem"> | null;
+  connectTimeoutMs?: number;
 }
 
 export interface ViewerTransportDeps extends ViewerGatewayDeps {

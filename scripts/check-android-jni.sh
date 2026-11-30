@@ -62,6 +62,9 @@ critical = {
     "uniffi_lumina_ffi_fn_method_nativemobilevideodecoder_release",
     "uniffi_lumina_ffi_fn_method_nativeviewersession_webrtc_connect_viewer",
     "uniffi_lumina_ffi_fn_method_nativeviewersession_request_video_recovery",
+    "uniffi_lumina_ffi_fn_constructor_nativevncsession_open",
+    "uniffi_lumina_ffi_fn_method_nativerdpsession_disconnect",
+    "uniffi_lumina_ffi_fn_method_rdpconnectattempt_connect",
 }
 if not critical.issubset(required):
     reject("generated Kotlin bindings omit current owned host/viewer APIs")
@@ -76,6 +79,16 @@ for abi in ("arm64-v8a", "x86_64"):
     environment = dict(os.environ, LC_ALL="C")
     listing = subprocess.check_output([readelf, "--dyn-syms", "--wide", str(library)],
                                       text=True, env=environment)
+    headers = subprocess.check_output([readelf, "--program-headers", "--wide", str(library)],
+                                      text=True, env=environment)
+    alignments = []
+    for line in headers.splitlines():
+        fields = line.split()
+        if fields and fields[0] == "LOAD":
+            alignments.append(int(fields[-1], 16))
+    if not alignments or min(alignments) < 0x4000:
+        reject(f"{abi} has ELF LOAD alignment below 16 KB: {alignments}")
+    print(f"verified Android JNI 16 KB ELF LOAD alignment ({', '.join(hex(value) for value in alignments)}): {abi}")
     exported = set()
     for line in listing.splitlines():
         fields = line.split()
@@ -87,6 +100,12 @@ for abi in ("arm64-v8a", "x86_64"):
                 reject(f"{abi} contains unresolved codec symbol: {name}")
         elif fields[4] in ("GLOBAL", "WEAK"):
             exported.add(name)
+    for legacy in (
+        "uniffi_lumina_ffi_fn_func_vnc_connect",
+        "uniffi_lumina_ffi_fn_func_rdp_connect_config",
+    ):
+        if legacy in exported:
+            reject(f"{abi} still exports removed legacy session API: {legacy}")
     missing = sorted(required - exported)
     if missing:
         reject(f"{abi} is missing exported Kotlin API: {missing[0]}")

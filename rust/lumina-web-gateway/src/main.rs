@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use clap::Parser;
-use futures_util::{SinkExt, StreamExt};
+use futures_util::{Sink, SinkExt, StreamExt};
 use lumina_core::control::{
     ClipboardPayload, ControlMessage, MAX_CONTROL_PAYLOAD_BYTES, MSG_AUDIO_FRAME, MSG_CLIPBOARD,
     MSG_COLLAB_CURSOR, MSG_COLLAB_PARTICIPANT, MSG_DISPLAY_LIST, MSG_DISPLAY_SELECTION,
@@ -29,12 +29,15 @@ use serde::{Deserialize, Serialize};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Mutex, mpsc};
 use tokio_tungstenite::accept_hdr_async_with_config;
+use tokio_tungstenite::tungstenite::Error as WsError;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::protocol::{CloseFrame, WebSocketConfig};
 use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
+
+const BROWSER_WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Parser)]
 #[command(
@@ -151,10 +154,7 @@ async fn main() -> anyhow::Result<()> {
     let host_cert_b64 = STANDARD.encode(&paired.certificate);
     let host_cert = rustls::pki_types::CertificateDer::from(paired.certificate);
     let client = Arc::new(QuicClient::with_trusted_cert(
-        QuicConfig {
-            bind_addr: "0.0.0.0:0".parse()?,
-            ..Default::default()
-        },
+        QuicConfig::client_for(host),
         &host_cert,
     )?);
 
@@ -201,6 +201,7 @@ async fn main() -> anyhow::Result<()> {
 /// How long a connection may take to finish the WebSocket upgrade. Each connection holds one of
 /// the gateway's few slots from the moment it is accepted, so a silent one must not keep it.
 const UPGRADE_TIMEOUT: Duration = Duration::from_secs(10);
+const HOST_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// The largest browser message: one control message (header plus payload), which is also what
 /// a file chunk or clipboard image travels in. Anything bigger is refused before it is buffered.
@@ -256,14 +257,15 @@ async fn handle_client(
     if !authenticated {
         let delay = context.auth_backoff.record_failure();
         tokio::time::sleep(delay).await;
-        let _ = sink
-            .lock()
-            .await
-            .send(Message::Close(Some(CloseFrame {
+        let _ = send_browser_message(
+            &sink,
+            Message::Close(Some(CloseFrame {
                 code: CloseCode::Policy,
                 reason: "gateway authentication failed".into(),
-            })))
-            .await;
+            })),
+            BROWSER_WRITE_TIMEOUT,
+        )
+        .await;
         anyhow::bail!("gateway authentication failed");
     }
     context.auth_backoff.record_success();
@@ -288,44 +290,59 @@ async fn handle_client(
         "browser connected from {peer}, opening QUIC session to {}",
         context.host
     );
-    let connection = context.client.connect(context.host).await?;
-    let rtt_ms = connection.rtt_ms();
+    let (_connection, control_stream, secret, video_codec, video_profile, mut video, rtt_ms) =
+        tokio::time::timeout(HOST_CONNECT_TIMEOUT, async {
+            let connection = context.client.connect(context.host).await?;
+            let rtt_ms = connection.rtt_ms();
 
-    // The gateway is the viewer: open control so ClientHello reaches the host,
-    // then accept the host-opened video stream after authentication.
-    let mut control_stream = connection.open_control_stream().await?;
+            // The gateway is the viewer: open control so ClientHello reaches the host,
+            // then accept the host-opened video stream after authentication.
+            let mut control_stream = connection.open_control_stream().await?;
 
-    // This bridge proves an independently enrolled endpoint credential; the
-    // relay or WebSocket routing token is never an endpoint authority.
-    // The bound handshake also checks the host's signature against the
-    // pairing file's certificate, as the native viewer does.
-    info!("running native client_handshake with host (forward-secret video path)");
-    let host_pin = lumina_transport::HostPin::new(STANDARD.decode(&context.host_cert_b64)?)?;
-    let secret = lumina_transport::client_handshake_pinned(
-        &mut control_stream,
-        &connection,
-        context.credential.as_bytes(),
-        &host_pin,
-    )
-    .await?;
-    let (video_codec, _, video_profile) =
-        lumina_transport::session_intent::client_with_cursor_codec_and_profile(
-            &mut control_stream,
-            lumina_core::control::StreamConfigPayload {
-                max_width: 1920,
-                max_height: 1080,
-                max_fps: 30,
-                bitrate_kbps: 4_000,
-                color_space: "SRGB".into(),
-            },
-        )
-        .await?;
-    let mut video = connection.accept_video_stream().await?;
+            // This bridge proves an independently enrolled endpoint credential; the
+            // relay or WebSocket routing token is never an endpoint authority.
+            // The bound handshake also checks the host's signature against the
+            // pairing file's certificate, as the native viewer does.
+            info!("running native client_handshake with host (forward-secret video path)");
+            let host_pin =
+                lumina_transport::HostPin::new(STANDARD.decode(&context.host_cert_b64)?)?;
+            let secret = lumina_transport::client_handshake_pinned(
+                &mut control_stream,
+                &connection,
+                context.credential.as_bytes(),
+                &host_pin,
+            )
+            .await?;
+            let (video_codec, _, video_profile) =
+                lumina_transport::session_intent::client_with_cursor_codec_and_profile(
+                    &mut control_stream,
+                    lumina_core::control::StreamConfigPayload {
+                        max_width: 1920,
+                        max_height: 1080,
+                        max_fps: 30,
+                        bitrate_kbps: 4_000,
+                        color_space: "SRGB".into(),
+                    },
+                )
+                .await?;
+            let video = connection.accept_video_stream().await?;
+            Ok::<_, anyhow::Error>((
+                connection,
+                control_stream,
+                secret,
+                video_codec,
+                video_profile,
+                video,
+                rtt_ms,
+            ))
+        })
+        .await
+        .map_err(|_| anyhow::anyhow!("timed out connecting to QUIC host"))??;
     let mut video_decryptor = Some(ParkingMutex::new(Decryptor::new(
         &secret.key(LABEL_VIDEO_S2C),
     )));
 
-    let (mut control_send, mut control_recv) = control_stream.into_split();
+    let (mut control_send, mut control_recv) = control_stream.into_split()?;
     let mut tasks = tokio::task::JoinSet::new();
 
     send_json(
@@ -394,8 +411,14 @@ async fn handle_client(
     let video_sink = Arc::clone(&sink);
     tasks.spawn(async move {
         while let Some(encoded) = video_rx.recv().await {
-            let mut guard = video_sink.lock().await;
-            if guard.send(Message::Binary(encoded.into())).await.is_err() {
+            if send_browser_message(
+                &video_sink,
+                Message::Binary(encoded.into()),
+                BROWSER_WRITE_TIMEOUT,
+            )
+            .await
+            .is_err()
+            {
                 break;
             }
         }
@@ -503,8 +526,10 @@ async fn handle_client(
                 }),
                 _ => None,
             };
-            if let Some((event_type, data)) = event {
-                let _ = send_json(&control_sink, GatewayEvent { event_type, data }).await;
+            if let Some((event_type, data)) = event
+                && !forward_control_event(&control_sink, event_type, data).await
+            {
+                break;
             }
         }
     });
@@ -571,10 +596,7 @@ async fn handle_client(
         _ = tasks.join_next() => Ok(()),
     };
     tasks.shutdown().await;
-    let _ = tokio::time::timeout(Duration::from_secs(1), async {
-        sink.lock().await.send(Message::Close(None)).await
-    })
-    .await;
+    let _ = send_browser_message(&sink, Message::Close(None), Duration::from_secs(1)).await;
     result
 }
 
@@ -624,21 +646,44 @@ fn file_ack_payload(message: &ControlMessage) -> Option<serde_json::Value> {
     }
 }
 
+async fn forward_control_event(
+    sink: &Mutex<impl Sink<Message, Error = WsError> + Unpin>,
+    event_type: &str,
+    data: serde_json::Value,
+) -> bool {
+    send_json(sink, GatewayEvent { event_type, data })
+        .await
+        .is_ok()
+}
+
+async fn send_browser_message<S>(
+    sink: &Mutex<S>,
+    message: Message,
+    limit: Duration,
+) -> anyhow::Result<()>
+where
+    S: Sink<Message, Error = WsError> + Unpin,
+{
+    tokio::time::timeout(limit, async { sink.lock().await.send(message).await })
+        .await
+        .map_err(|_| anyhow::anyhow!("browser write timed out"))??;
+    Ok(())
+}
+
 async fn send_json<T: Serialize>(
-    sink: &Arc<Mutex<impl SinkExt<Message, Error = tokio_tungstenite::tungstenite::Error> + Unpin>>,
+    sink: &Mutex<impl Sink<Message, Error = WsError> + Unpin>,
     event: T,
 ) -> anyhow::Result<()> {
     let payload = serde_json::to_string(&event)?;
-    let mut guard = sink.lock().await;
-    guard.send(Message::Text(payload.into())).await?;
-    Ok(())
+    send_browser_message(sink, Message::Text(payload.into()), BROWSER_WRITE_TIMEOUT).await
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        Args, HandshakePolicy, MAX_BROWSER_MESSAGE_BYTES, Request, Response,
-        browser_websocket_config, file_ack_payload, handshake_decision, upgrade_browser,
+        Args, HandshakePolicy, MAX_BROWSER_MESSAGE_BYTES, Message, Request, Response, WsError,
+        browser_websocket_config, file_ack_payload, forward_control_event, handshake_decision,
+        send_browser_message, upgrade_browser,
     };
     use clap::Parser;
     use lumina_core::control::{
@@ -677,6 +722,28 @@ mod tests {
         assert!(file_ack_payload(&message).is_none());
     }
 
+    #[tokio::test]
+    async fn browser_write_returns_bounded_error_when_sink_lock_is_held() {
+        use futures_util::{SinkExt, sink};
+
+        let sink = tokio::sync::Mutex::new(
+            sink::drain().sink_map_err(|never| -> WsError { match never {} }),
+        );
+        let _held = sink.lock().await;
+        let error = tokio::time::timeout(
+            Duration::from_secs(2),
+            send_browser_message(
+                &sink,
+                Message::Text("held".into()),
+                Duration::from_millis(20),
+            ),
+        )
+        .await
+        .expect("write must not wait forever")
+        .unwrap_err();
+        assert_eq!(error.to_string(), "browser write timed out");
+    }
+
     #[test]
     fn browser_messages_are_capped_at_one_control_message() {
         let config = browser_websocket_config();
@@ -706,6 +773,32 @@ mod tests {
             "The upgrade gives up instead of waiting forever"
         );
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[tokio::test]
+    async fn closed_control_sink_reports_failure_so_the_forwarding_loop_exits() {
+        use futures_util::{SinkExt, StreamExt};
+        use std::sync::Arc;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let client = tokio::spawn(async move {
+            tokio_tungstenite::connect_async(format!("ws://{address}/"))
+                .await
+                .unwrap()
+                .0
+        });
+        let (stream, _) = listener.accept().await.unwrap();
+        let server = tokio_tungstenite::accept_async(stream).await.unwrap();
+        let (mut server_sink, _server_source) = server.split();
+        server_sink.close().await.unwrap();
+        let sink = Arc::new(tokio::sync::Mutex::new(server_sink));
+
+        assert!(
+            !forward_control_event(&sink, "clipboard", serde_json::json!({"text": "x"})).await,
+            "a closed browser sink must report failure so the control loop breaks"
+        );
+        drop(client.await.unwrap());
     }
 
     #[test]

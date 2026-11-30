@@ -1,31 +1,27 @@
 //! MoQT viewer (cloudflare/moq-rs) — subscribe to `lumina`/`video`, feed encoded frame pump.
 //! Opens a parallel QUIC connection for control (input, clipboard, audio).
 
-use std::net::{IpAddr, SocketAddr};
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 use lumina_core::capabilities::TransportKind;
-use lumina_core::control::{ControlMessage, MSG_DISPLAY_LIST, StreamConfigPayload};
+use lumina_core::control::{ControlMessage, StreamConfigPayload};
 use lumina_core::protocol::VideoPacket;
 use lumina_core::session::SessionState;
 use lumina_crypto::{Decryptor, salted_password_video_key, split_moq_salt_prefix};
 use lumina_moq::{
-    DEFAULT_NAMESPACE, DEFAULT_RELAY_PORT, client_tls_trust_host_cert, relay_url_for_host,
+    DEFAULT_NAMESPACE, DEFAULT_RELAY_PORT, client_tls_trust_der, relay_url_for_host,
     run_moq_subscriber,
 };
-use lumina_transport::quic::{QuicClient, QuicConfig};
+use lumina_transport::quic::{ControlStream, QuicClient, QuicConfig, QuicConnection};
 use lumina_transport::tls;
 use parking_lot::Mutex;
 use tokio::sync::mpsc;
 
-use crate::engine::SessionLease;
 use crate::transport_registry::{NativeTransportKind, TransportLease};
 #[cfg(feature = "software-decode")]
 use crate::viewer_pump;
-use crate::{
-    ENGINE, EncodedPacketCallback, LuminaDisplay, LuminaEncodedPacket, LuminaFfiError,
-    MetricsCallback, to_lumina_display,
-};
+use crate::{ENGINE, EncodedPacketCallback, LuminaEncodedPacket, LuminaFfiError, MetricsCallback};
 
 #[cfg(test)]
 pub(crate) fn clear_moq_flag() {
@@ -67,13 +63,14 @@ async fn recv_current_packet(
     }
 }
 
-/// MoQT video + QUIC control (viewer opens video+control streams; host accepts control only when `--moq-relay` is set).
+/// MoQT video + QUIC control (viewer opens control only; media arrives through MoQ).
 /// Connect an explicitly owned MoQ session without selecting a different
 /// registry entry as the legacy active session.
-pub(crate) fn connect_moq_viewer_for(session: SessionLease) -> Result<(), LuminaFfiError> {
-    // Shared in-flight gate (same flag `connect()` arms before delegating here)
-    // so concurrent connects cannot race past the `connected` check.
-    let guard = crate::session_api::begin_connect_for(session)?;
+pub(crate) fn connect_moq_viewer_for(
+    guard: crate::session_api::ConnectGuard,
+    runtime: Arc<tokio::runtime::Runtime>,
+    deadline: tokio::time::Instant,
+) -> Result<(), LuminaFfiError> {
     let (session_id, host_addr, cert_path, negotiated_caps, moq_credential) = {
         let state = ENGINE.lock();
         state
@@ -99,72 +96,9 @@ pub(crate) fn connect_moq_viewer_for(session: SessionLease) -> Result<(), Lumina
 
     let relay_url = relay_url_for_host(host_addr.ip(), DEFAULT_RELAY_PORT)
         .map_err(|_| LuminaFfiError::ConnectionFailed)?;
-    let tls =
-        client_tls_trust_host_cert(&cert_path).map_err(|_| LuminaFfiError::ConnectionFailed)?;
-    let bind: SocketAddr = SocketAddr::new(IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED), 0);
-
-    let runtime =
-        Arc::new(tokio::runtime::Runtime::new().map_err(|_| LuminaFfiError::ConnectionFailed)?);
-
-    let (subscriber_tx, subscriber_rx) = mpsc::channel::<VideoPacket>(32);
-    // E2EE MoQ streams seal payloads under a per-publish-session key whose
-    // salt rides on every encrypted packet, so the Decryptor cannot exist
-    // before the first packet arrives. Insert a keying stage that owns the
-    // decryptor and forwards plaintext to the pumps.
-    let handshake_credential = moq_credential.clone();
-    let (packet_tx, packet_rx) = if moq_credential.is_empty() {
-        (subscriber_tx, subscriber_rx)
-    } else {
-        let (keyed_tx, keyed_rx) = mpsc::channel::<VideoPacket>(32);
-        runtime.spawn(run_moq_keying_stage(
-            subscriber_rx,
-            keyed_tx.clone(),
-            moq_credential,
-        ));
-        (keyed_tx, keyed_rx)
-    };
-    let packet_rx: MoqPacketReceiver = Arc::new(tokio::sync::Mutex::new(packet_rx));
-
-    let relay_url_spawn = relay_url.clone();
-    let tls_spawn = tls;
-    runtime.spawn(async move {
-        if let Err(e) = run_moq_subscriber(
-            relay_url_spawn,
-            bind,
-            tls_spawn,
-            DEFAULT_NAMESPACE,
-            packet_tx,
-        )
-        .await
-        {
-            tracing::warn!("MOQ subscriber ended: {e}");
-        }
-    });
-
     let cert = tls::load_certificate(&cert_path).map_err(|_| LuminaFfiError::ConnectionFailed)?;
-    let client = QuicClient::with_trusted_cert(QuicConfig::default(), &cert)
-        .map_err(|_| LuminaFfiError::ConnectionFailed)?;
-    let quic_connection = runtime
-        .block_on(client.connect(host_addr))
-        .map_err(|_| LuminaFfiError::ConnectionFailed)?;
-    let latency_ms = quic_connection.rtt_ms();
-
-    let _video_stream = runtime
-        .block_on(quic_connection.open_video_stream())
-        .map_err(|_| LuminaFfiError::ConnectionFailed)?;
-    let mut control_stream = runtime
-        .block_on(quic_connection.open_control_stream())
-        .map_err(|_| LuminaFfiError::ConnectionFailed)?;
-    // The control stream authenticates exactly like a direct session before
-    // any control traffic: the host requires it.
-    let host_pin = lumina_transport::HostPin::new(cert.as_ref().to_vec())?;
-    runtime.block_on(lumina_transport::client_handshake_pinned(
-        &mut control_stream,
-        &quic_connection,
-        &handshake_credential,
-        &host_pin,
-    ))?;
-
+    let tls = client_tls_trust_der(&cert).map_err(|_| LuminaFfiError::ConnectionFailed)?;
+    let bind = QuicConfig::client_for(host_addr).bind_addr;
     let stream_config = StreamConfigPayload {
         max_width: negotiated_caps.max_width,
         max_height: negotiated_caps.max_height,
@@ -172,24 +106,35 @@ pub(crate) fn connect_moq_viewer_for(session: SessionLease) -> Result<(), Lumina
         max_fps: negotiated_caps.max_fps,
         color_space: negotiated_caps.color_space,
     };
-    runtime
-        .block_on(control_stream.send_message(&ControlMessage::stream_config(&stream_config)))
-        .map_err(|_| LuminaFfiError::Transport)?;
+    let (quic_connection, control_stream) =
+        runtime.block_on(crate::session_api::connection_step(
+            deadline,
+            || {
+                !ENGINE
+                    .lock()
+                    .session_is_current(&guard.session, guard.disconnect_epoch)
+            },
+            async {
+                open_moq_control(host_addr, cert.as_ref(), &moq_credential, &stream_config).await
+            },
+        ))?;
+    let latency_ms = quic_connection.rtt_ms();
 
-    let displays = runtime
-        .block_on(async {
-            let message = control_stream.recv_message().await.ok()?;
-            if message.kind == MSG_DISPLAY_LIST {
-                message.parse_display_list().ok()
-            } else {
-                None
-            }
-        })
-        .unwrap_or_default()
-        .iter()
-        .map(to_lumina_display)
-        .collect::<Vec<_>>();
-    let (control_sender, control_receiver) = control_stream.into_split();
+    // Only after the host authenticated do we start the keying/subscriber side
+    // of the media path.
+    let (packet_tx, packet_rx) = moq_packet_channel(runtime.handle(), moq_credential);
+    let packet_rx: MoqPacketReceiver = Arc::new(tokio::sync::Mutex::new(packet_rx));
+
+    let relay_url_spawn = relay_url.clone();
+    runtime.spawn(async move {
+        if let Err(e) =
+            run_moq_subscriber(relay_url_spawn, bind, tls, DEFAULT_NAMESPACE, packet_tx).await
+        {
+            tracing::warn!("MOQ subscriber ended: {e}");
+        }
+    });
+
+    let (control_sender, control_receiver) = control_stream.into_split()?;
     // Async-mutex seam (see engine::send_control_message).
     let control = Arc::new(tokio::sync::Mutex::new(control_sender));
 
@@ -212,17 +157,7 @@ pub(crate) fn connect_moq_viewer_for(session: SessionLease) -> Result<(), Lumina
             session.control_generation = session.control_generation.wrapping_add(1);
             session.quic_connection = Some(quic_connection);
             session.moq_packet_rx = Some(packet_rx);
-            session.displays = if displays.is_empty() {
-                vec![LuminaDisplay {
-                    index: 0,
-                    width: 1920,
-                    height: 1080,
-                    name: "Primary".to_string(),
-                    primary: true,
-                }]
-            } else {
-                displays
-            };
+            session.displays.clear();
             session.latency_ms = latency_ms;
             // No eager decryptor for MoQ: the AEAD key depends on the
             // per-publish-session salt announced inside the packet stream,
@@ -244,6 +179,46 @@ pub(crate) fn connect_moq_viewer_for(session: SessionLease) -> Result<(), Lumina
         host_addr
     );
     Ok(())
+}
+
+async fn open_moq_control(
+    host_addr: SocketAddr,
+    cert_der: &[u8],
+    credential: &[u8],
+    stream_config: &StreamConfigPayload,
+) -> Result<(QuicConnection, ControlStream), LuminaFfiError> {
+    let client = QuicClient::with_trusted_cert(
+        QuicConfig::client_for(host_addr),
+        &cert_der.to_vec().into(),
+    )?;
+    let quic_connection = client.connect(host_addr).await?;
+    let mut control_stream = quic_connection.open_control_stream().await?;
+    let host_pin = lumina_transport::HostPin::new(cert_der.to_vec())?;
+    lumina_transport::client_handshake_pinned(
+        &mut control_stream,
+        &quic_connection,
+        credential,
+        &host_pin,
+    )
+    .await?;
+    control_stream
+        .send_message(&ControlMessage::stream_config(stream_config))
+        .await
+        .map_err(|_| LuminaFfiError::Transport)?;
+    Ok((quic_connection, control_stream))
+}
+
+fn moq_packet_channel(
+    runtime: &tokio::runtime::Handle,
+    credential: Vec<u8>,
+) -> (mpsc::Sender<VideoPacket>, mpsc::Receiver<VideoPacket>) {
+    let (source, incoming) = mpsc::channel(32);
+    if credential.is_empty() {
+        return (source, incoming);
+    }
+    let (output, verified) = mpsc::channel(32);
+    runtime.spawn(run_moq_keying_stage(incoming, output, credential));
+    (source, verified)
 }
 
 /// Lazily-keyed MoQ AEAD state.
@@ -476,6 +451,7 @@ pub(crate) fn spawn_moq_frame_pump(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::SessionLease;
     use lumina_crypto::{
         Encryptor, encrypt_video_packet, moq_salt_prefix, random_session_salt,
         salted_password_video_key,
@@ -570,6 +546,82 @@ mod tests {
             .unwrap_or_default();
         encrypt_video_packet(&mut encryptor, &mut packet, &prefix).unwrap();
         packet
+    }
+
+    #[tokio::test]
+    async fn credentialed_packet_channel_drops_plaintext_and_verifies_sealed_keyframe() {
+        let runtime = tokio::runtime::Handle::current();
+        let credential = b"device-password".to_vec();
+        let salt = random_session_salt().unwrap();
+        let (source, mut verified) = moq_packet_channel(&runtime, credential.clone());
+        source
+            .send(VideoPacket {
+                timestamp_us: 0,
+                width: 64,
+                height: 64,
+                keyframe: true,
+                encrypted: false,
+                payload: b"plaintext-sentinel".to_vec(),
+            })
+            .await
+            .unwrap();
+        source
+            .send(seal(&credential, Some(&salt), b"authentic-keyframe"))
+            .await
+            .unwrap();
+        drop(source);
+
+        let packet = tokio::time::timeout(std::time::Duration::from_secs(2), verified.recv())
+            .await
+            .expect("keying stage must answer")
+            .expect("sealed keyframe must be authenticated");
+        assert_eq!(packet.payload, b"authentic-keyframe");
+        assert!(!packet.encrypted);
+        assert!(verified.recv().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn open_moq_control_authenticates_first_control_and_sends_stream_config() {
+        let server = lumina_transport::quic::QuicServer::new(QuicConfig {
+            bind_addr: "127.0.0.1:0".parse().unwrap(),
+            ..QuicConfig::default()
+        })
+        .unwrap();
+        let host_addr = server.local_addr().unwrap();
+        let cert = server.identity().cert();
+        let identity = lumina_transport::HostIdentity::new(server.identity()).unwrap();
+        let credential = b"moq-control-fixture-credential".to_vec();
+        let stream_config = StreamConfigPayload {
+            max_width: 1280,
+            max_height: 720,
+            bitrate_kbps: 2_500,
+            max_fps: 30,
+            color_space: "SRGB".into(),
+        };
+
+        let server_task = async {
+            let connection = server.accept().await.unwrap();
+            let mut control = connection.accept_control_stream().await.unwrap();
+            lumina_transport::server_handshake_quic(
+                &mut control,
+                &connection,
+                &[("moq-viewer".into(), credential.clone())],
+                &identity,
+            )
+            .await
+            .unwrap();
+            let message = control.recv_message().await.unwrap();
+            message.parse_stream_config().unwrap()
+        };
+        let client_task = open_moq_control(host_addr, cert.as_ref(), &credential, &stream_config);
+        let (received, established) =
+            tokio::time::timeout(std::time::Duration::from_secs(3), async move {
+                tokio::join!(server_task, client_task)
+            })
+            .await
+            .expect("loopback control setup must complete within three seconds");
+        let (_connection, _control) = established.unwrap();
+        assert_eq!(received, stream_config);
     }
 
     #[test]

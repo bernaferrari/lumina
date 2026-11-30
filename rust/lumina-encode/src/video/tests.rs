@@ -285,6 +285,115 @@ fn bucket_change_just_under_hysteresis_does_not_commit() {
     assert!(!committed);
 }
 
+#[cfg(feature = "svt-av1-encode")]
+#[test]
+fn svt_av1_cpu_outputs_one_timestamped_packet_per_input() {
+    let mut encoder = VideoEncoderBackend::open_with_preference(
+        VideoEncoderConfig {
+            codec: VideoCodec::Av1,
+            encode_width: 64,
+            encode_height: 64,
+            max_fps: 30,
+            ..Default::default()
+        },
+        EncoderPreference::Cpu,
+    )
+    .expect("SVT-AV1 CPU encoder");
+    let mut outputs = Vec::new();
+    for index in 0..5u64 {
+        let mut frame = solid_rgba(64, 64, 20, 20, 20);
+        frame.timestamp_us = 40_000 + index * 33_333;
+        let packets = encoder
+            .encode(&frame, index == 3, &MotionMetrics::default())
+            .expect("synchronous SVT encode");
+        assert_eq!(packets.len(), 1, "input {index} must emit one output");
+        outputs.extend(packets);
+    }
+    assert!(outputs.iter().all(|packet| !packet.data.is_empty()));
+    assert_eq!(
+        outputs
+            .iter()
+            .map(|packet| packet.timestamp_us)
+            .collect::<Vec<_>>(),
+        (0..5u64)
+            .map(|index| 40_000 + index * 33_333)
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        outputs
+            .iter()
+            .all(|packet| packet.width == 64 && packet.height == 64)
+    );
+    assert_eq!(
+        outputs
+            .iter()
+            .map(|packet| packet.is_keyframe)
+            .collect::<Vec<_>>(),
+        vec![true, false, false, true, false]
+    );
+}
+
+#[cfg(feature = "vpx")]
+#[test]
+fn vpx_cpu_output_retains_nonzero_capture_timestamp() {
+    let mut encoder = VideoEncoderBackend::open_with_preference(
+        VideoEncoderConfig {
+            codec: VideoCodec::Vp8,
+            encode_width: 64,
+            encode_height: 64,
+            ..Default::default()
+        },
+        EncoderPreference::Cpu,
+    )
+    .expect("VP8 CPU encoder");
+    let mut frame = solid_rgba(64, 64, 100, 100, 100);
+    frame.timestamp_us = 123_456;
+    let packets = encoder
+        .encode(&frame, true, &MotionMetrics::default())
+        .expect("VP8 encode");
+    assert!(!packets.is_empty());
+    assert!(packets.iter().all(|packet| packet.timestamp_us == 123_456));
+}
+
+#[test]
+fn rav1e_output_carries_input_capture_timestamps_in_order() {
+    let mut encoder = VideoEncoder::new(VideoEncoderConfig {
+        codec: VideoCodec::Av1,
+        encode_width: 64,
+        encode_height: 64,
+        speed_preset: 10,
+        ..Default::default()
+    });
+    let timestamps = [
+        0, 17_500, 33_333, 61_000, 99_999, 140_000, 181_000, 240_000, 301_000, 366_000, 433_000,
+        500_000,
+    ];
+    let mut outputs = Vec::new();
+    for (index, timestamp_us) in timestamps.iter().enumerate() {
+        let mut frame = solid_rgba(64, 64, 20, 20, 20);
+        frame.timestamp_us = *timestamp_us;
+        outputs.extend(
+            encoder
+                .encode(&frame, index == 0, &MotionMetrics::default())
+                .expect("rav1e encode"),
+        );
+    }
+    assert!(outputs.len() > 1, "expected multiple rav1e outputs");
+    assert!(outputs.iter().all(|packet| !packet.data.is_empty()));
+    assert_eq!(
+        outputs
+            .iter()
+            .map(|packet| packet.timestamp_us)
+            .collect::<Vec<_>>(),
+        timestamps[..outputs.len()].to_vec()
+    );
+    assert!(
+        outputs
+            .iter()
+            .all(|packet| packet.width == 64 && packet.height == 64)
+    );
+}
+
 // --- End-to-end rav1e path (Issues 2 & 3 at runtime) --------------------
 
 /// Encode several frames across a static→motion→static transition. This

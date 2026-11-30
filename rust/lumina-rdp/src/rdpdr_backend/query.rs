@@ -29,6 +29,9 @@ impl LuminaRdpdrBackend {
         req: ServerDriveQueryDirectoryRequest,
     ) -> PduResult<Vec<SvcMessage>> {
         let file_id = req.device_io_request.file_id;
+        let root = self
+            .drive_root(req.device_io_request.device_id)
+            .map(std::path::Path::to_path_buf);
         let Some(OpenHandle::Directory { path, enumerator }) = self.handles.get_mut(&file_id)
         else {
             return Ok(Self::respond(RdpdrPdu::ClientDriveQueryDirectoryResponse(
@@ -44,7 +47,18 @@ impl LuminaRdpdrBackend {
 
         if req.initial_query != 0 {
             let dir_path = path.clone();
-            let entries = match build_dir_entries(&dir_path, &req.path) {
+            let Some(root) = root else {
+                return Ok(Self::respond(RdpdrPdu::ClientDriveQueryDirectoryResponse(
+                    ClientDriveQueryDirectoryResponse {
+                        device_io_reply: DeviceIoResponse::new(
+                            req.device_io_request,
+                            NtStatus::UNSUCCESSFUL,
+                        ),
+                        buffer: None,
+                    },
+                )));
+            };
+            let entries = match build_dir_entries(&dir_path, &req.path, &root) {
                 Ok(entries) => entries,
                 Err(status) => {
                     return Ok(Self::respond(RdpdrPdu::ClientDriveQueryDirectoryResponse(

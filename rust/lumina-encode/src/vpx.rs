@@ -58,6 +58,7 @@ pub struct VpxEncoder {
     ctx: vpx_codec_ctx_t,
     width: u32,
     height: u32,
+    initialized: bool,
     thread_count: usize,
     motion_bucket: Option<u8>,
     frame_count: u64,
@@ -81,6 +82,7 @@ impl VpxEncoder {
             ctx: unsafe { MaybeUninit::zeroed().assume_init() },
             width: 0,
             height: 0,
+            initialized: false,
             thread_count,
             motion_bucket: None,
             frame_count: 0,
@@ -95,6 +97,11 @@ impl VpxEncoder {
         force_keyframe: bool,
         motion: &MotionMetrics,
     ) -> Result<Vec<EncodedVideoFrame>> {
+        if frame.width < 2 || frame.height < 2 {
+            return Err(LuminaError::Codec(
+                "vpx requires frames at least 2x2".into(),
+            ));
+        }
         let encode_width = even_dimension(frame.width);
         let encode_height = even_dimension(frame.height);
         let tuning = tune_from_metrics(
@@ -115,7 +122,7 @@ impl VpxEncoder {
         }
 
         let yuv = rgba_to_yuv420_with_matrix(frame, self.color_matrix())?;
-        let i420 = pack_i420(&yuv);
+        let i420 = pack_i420(&yuv)?;
         let flags = if force_keyframe {
             VPX_EFLAG_FORCE_KF as c_long
         } else {
@@ -171,8 +178,10 @@ impl VpxEncoder {
         bitrate_kbps: u32,
         cpuused: c_int,
     ) -> Result<()> {
-        if !width.is_multiple_of(2) || !height.is_multiple_of(2) {
-            return Err(LuminaError::Codec("vpx requires even dimensions".into()));
+        if width < 2 || height < 2 || !width.is_multiple_of(2) || !height.is_multiple_of(2) {
+            return Err(LuminaError::Codec(
+                "vpx requires even dimensions of at least 2x2".into(),
+            ));
         }
 
         let iface = match self.codec {
@@ -181,6 +190,7 @@ impl VpxEncoder {
             _ => return Err(LuminaError::Codec("unsupported vpx codec".into())),
         };
 
+        self.ctx = unsafe { MaybeUninit::zeroed().assume_init() };
         call_vpx!(lumina_vpx_codec_enc_init(
             &mut self.ctx,
             iface as *mut vpx_codec_iface_t,
@@ -190,33 +200,42 @@ impl VpxEncoder {
             bitrate_kbps,
             u32::try_from(self.thread_count.min(8)).unwrap_or(4),
         ))?;
+        self.initialized = true;
 
-        call_vpx!(vpx_codec_control_(
-            &mut self.ctx,
-            VP8E_SET_CPUUSED as _,
-            cpuused,
-        ))?;
+        let controls = (|| -> Result<()> {
+            call_vpx!(vpx_codec_control_(
+                &mut self.ctx,
+                VP8E_SET_CPUUSED as _,
+                cpuused,
+            ))?;
 
-        if self.codec == VideoCodec::Vp9 {
-            call_vpx!(vpx_codec_control_(
-                &mut self.ctx,
-                VP9E_SET_COLOR_SPACE as _,
-                if self.color_matrix() == ColorMatrix::Bt709 {
-                    vpx_color_space::VPX_CS_BT_709 as c_int
-                } else {
-                    vpx_color_space::VPX_CS_BT_601 as c_int
-                },
-            ))?;
-            call_vpx!(vpx_codec_control_(
-                &mut self.ctx,
-                VP9E_SET_COLOR_RANGE as _,
-                vpx_color_range::VPX_CR_STUDIO_RANGE as c_int,
-            ))?;
-            call_vpx!(vpx_codec_control_(
-                &mut self.ctx,
-                VP9E_SET_ROW_MT as _,
-                1 as c_int,
-            ))?;
+            if self.codec == VideoCodec::Vp9 {
+                call_vpx!(vpx_codec_control_(
+                    &mut self.ctx,
+                    VP9E_SET_COLOR_SPACE as _,
+                    if self.color_matrix() == ColorMatrix::Bt709 {
+                        vpx_color_space::VPX_CS_BT_709 as c_int
+                    } else {
+                        vpx_color_space::VPX_CS_BT_601 as c_int
+                    },
+                ))?;
+                call_vpx!(vpx_codec_control_(
+                    &mut self.ctx,
+                    VP9E_SET_COLOR_RANGE as _,
+                    vpx_color_range::VPX_CR_STUDIO_RANGE as c_int,
+                ))?;
+                call_vpx!(vpx_codec_control_(
+                    &mut self.ctx,
+                    VP9E_SET_ROW_MT as _,
+                    1 as c_int,
+                ))?;
+            }
+
+            Ok(())
+        })();
+        if let Err(error) = controls {
+            self.destroy_context();
+            return Err(error);
         }
 
         self.width = width;
@@ -225,9 +244,16 @@ impl VpxEncoder {
     }
 
     fn destroy_context(&mut self) {
+        if !self.initialized {
+            return;
+        }
         unsafe {
             let _ = vpx_codec_destroy(&mut self.ctx);
+            self.ctx = MaybeUninit::zeroed().assume_init();
         }
+        self.initialized = false;
+        self.width = 0;
+        self.height = 0;
     }
 }
 
@@ -266,11 +292,31 @@ fn even_dimension(value: u32) -> u32 {
     }
 }
 
-fn pack_i420(yuv: &Yuv420Frame) -> Vec<u8> {
+fn pack_i420(yuv: &Yuv420Frame) -> Result<Vec<u8>> {
     let w = usize::try_from(yuv.width).unwrap_or(0);
     let h = usize::try_from(yuv.height).unwrap_or(0);
     let uv_w = w.div_ceil(2);
     let uv_h = h.div_ceil(2);
+    if yuv.y_stride < w
+        || yuv.uv_stride < uv_w
+        || yuv.y_plane.len()
+            < yuv
+                .y_stride
+                .saturating_mul(h.saturating_sub(1))
+                .saturating_add(w)
+        || yuv.u_plane.len()
+            < yuv
+                .uv_stride
+                .saturating_mul(uv_h.saturating_sub(1))
+                .saturating_add(uv_w)
+        || yuv.v_plane.len()
+            < yuv
+                .uv_stride
+                .saturating_mul(uv_h.saturating_sub(1))
+                .saturating_add(uv_w)
+    {
+        return Err(LuminaError::Codec("malformed I420 planes".into()));
+    }
     let mut buf = vec![0u8; w * h + 2 * uv_w * uv_h];
     let (y_out, rest) = buf.split_at_mut(w * h);
     let (u_out, v_out) = rest.split_at_mut(uv_w * uv_h);
@@ -286,7 +332,7 @@ fn pack_i420(yuv: &Yuv420Frame) -> Vec<u8> {
         u_out[dst..dst + uv_w].copy_from_slice(&yuv.u_plane[src..src + uv_w]);
         v_out[dst..dst + uv_w].copy_from_slice(&yuv.v_plane[src..src + uv_w]);
     }
-    buf
+    Ok(buf)
 }
 
 fn collect_packets(
@@ -365,5 +411,63 @@ mod tests {
                 "{codec:?} did not produce a nonempty keyframe"
             );
         }
+    }
+
+    #[test]
+    fn invalid_small_encode_does_not_destroy_healthy_context() {
+        let config = VideoEncoderConfig {
+            codec: VideoCodec::Vp8,
+            encode_width: 64,
+            encode_height: 64,
+            speed_preset: 8,
+            target_bitrate_kbps: 1_000,
+            max_fps: 30,
+            color_matrix: ColorMatrix::Bt709,
+        };
+        let mut encoder = VpxEncoder::new(config).unwrap();
+        let valid = CapturedFrame {
+            width: 64,
+            height: 64,
+            stride: 256,
+            timestamp_us: 0,
+            data: vec![128; 64 * 64 * 4],
+            format: PixelFormat::Rgba,
+            #[cfg(all(feature = "sck", target_os = "macos"))]
+            pixel_buffer: None,
+        };
+        assert!(
+            encoder
+                .encode(&valid, true, &MotionMetrics::default())
+                .is_ok()
+        );
+        let mut invalid = valid.clone();
+        invalid.width = 1;
+        invalid.height = 1;
+        assert!(
+            encoder
+                .encode(&invalid, false, &MotionMetrics::default())
+                .is_err()
+        );
+        assert!(
+            encoder
+                .encode(&valid, false, &MotionMetrics::default())
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn destroy_context_twice_is_safe() {
+        let config = VideoEncoderConfig {
+            codec: VideoCodec::Vp8,
+            encode_width: 64,
+            encode_height: 64,
+            speed_preset: 8,
+            target_bitrate_kbps: 1_000,
+            max_fps: 30,
+            color_matrix: ColorMatrix::Bt709,
+        };
+        let mut encoder = VpxEncoder::new(config).unwrap();
+        encoder.destroy_context();
+        encoder.destroy_context();
     }
 }

@@ -153,6 +153,40 @@ async fn direct_peer_scope_reduction_retires_only_the_affected_parked_session() 
 }
 
 #[test]
+fn moq_relay_cli_accepts_only_loopback_https_or_moqt_urls() {
+    for value in [
+        "https://127.0.0.1:4443/",
+        "moqt://127.0.0.1:4443/",
+        "moqt://[::1]:4443/",
+        "localhost:4443",
+    ] {
+        let parsed = Args::try_parse_from(["lumina-host-agent", "--moq-relay", value])
+            .unwrap_or_else(|error| panic!("{value} should parse: {error}"));
+        assert!(parsed.moq_relay.unwrap().host().is_some());
+    }
+    let localhost = Args::try_parse_from(["lumina-host-agent", "--moq-relay", "localhost:4443"])
+        .unwrap()
+        .moq_relay
+        .unwrap();
+    assert_eq!(localhost.as_str(), "https://127.0.0.1:4443/");
+
+    for value in [
+        "https://moq.example.test/",
+        "https://192.0.2.10:4443/",
+        "moqt://192.0.2.10:4443/",
+        "http://127.0.0.1:4443/",
+        "https://user@127.0.0.1:4443/",
+        "https://127.0.0.1:0/",
+        "not a url",
+    ] {
+        assert!(
+            Args::try_parse_from(["lumina-host-agent", "--moq-relay", value]).is_err(),
+            "{value} must be rejected"
+        );
+    }
+}
+
+#[test]
 fn application_cli_can_require_pairing_without_an_endpoint_password() {
     let parsed = Args::try_parse_from([
         "lumina-host-agent",
@@ -312,7 +346,7 @@ async fn unpaired_application_listener_rejects_empty_credentials() {
     .unwrap();
     let mut args = Args::try_parse_from(["lumina-host-agent", "--require-pairing"]).unwrap();
     assert!(!anonymous_development_allowed(&args, &store).unwrap());
-    args.moq_relay = Some("https://moq.example.test/".into());
+    args.moq_relay = Some("https://127.0.0.1:4443/".parse().unwrap());
     assert!(anonymous_development_allowed(&args, &store).is_err());
     args.moq_relay = None;
     args.require_pairing = false;

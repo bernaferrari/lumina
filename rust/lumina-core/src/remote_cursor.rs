@@ -87,9 +87,8 @@ impl RemoteCursorUpdate {
         {
             return Err(invalid());
         }
-        let number = |offset| {
-            u32::from_be_bytes(b[offset..offset + 4].try_into().expect("validated header"))
-        };
+        let number =
+            |offset| u32::from_be_bytes([b[offset], b[offset + 1], b[offset + 2], b[offset + 3]]);
         let shape = if b[1] & 2 != 0 {
             if b.len() < HEADER + SHAPE_HEADER
                 || b.len()

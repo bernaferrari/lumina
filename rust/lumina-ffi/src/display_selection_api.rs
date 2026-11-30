@@ -51,8 +51,9 @@ impl DisplaySelectionReplies {
     fn complete(&mut self, transport: u64, response: DisplaySelectionPayload) {
         if self.pending.as_ref().is_some_and(|p| {
             p.transport == transport && p.id == response.request_id && p.index == response.index
-        }) {
-            let _ = self.pending.take().unwrap().reply.send(response);
+        }) && let Some(pending) = self.pending.take()
+        {
+            let _ = pending.reply.send(response);
         }
     }
 

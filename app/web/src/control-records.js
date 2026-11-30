@@ -50,6 +50,7 @@ export class ControlRecords {
   open(buffer) {
     const record = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
     if (record.length < 28 || record.length > 64 * 1024) throw new Error("Invalid control record");
+    if ((record[0] | record[1] | record[2] | record[3]) !== 0) throw new Error("Invalid control nonce");
     const sequence = new DataView(record.buffer, record.byteOffset, record.byteLength).getBigUint64(4, true);
     if (this.highest !== null && sequence <= this.highest) throw new Error("Control replay rejected");
     const plaintext = decryptVideoRecordJs(this.receiveKey, record);

@@ -65,7 +65,7 @@ struct MenuRefresh(Arc<Mutex<MenuCache>>);
 
 impl Drop for MenuRefresh {
     fn drop(&mut self) {
-        let mut cache = self.0.lock().unwrap();
+        let mut cache = self.0.lock().unwrap_or_else(|error| error.into_inner());
         cache.refreshing = false;
         // Back off even after a failed refresh or panic.
         cache.refreshed = Some(Instant::now());
@@ -77,7 +77,7 @@ fn cached_menu(
     load: impl FnOnce() -> Vec<CompanionMenuItem> + Send + 'static,
 ) -> MenuSnapshot {
     let (rows, loading, refresh) = {
-        let mut state = cache.lock().unwrap();
+        let mut state = cache.lock().unwrap_or_else(|error| error.into_inner());
         let refresh = !state.refreshing
             && state
                 .refreshed
@@ -93,7 +93,11 @@ fn cached_menu(
             .name("companion-menu".into())
             .spawn(move || {
                 let rows = load();
-                guard.0.lock().unwrap().rows = rows;
+                guard
+                    .0
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .rows = rows;
                 // guard also clears the in-flight flag on unwind or spawn failure.
             });
     }
@@ -795,7 +799,11 @@ mod tests {
         }
         release_tx.send(()).unwrap();
         let deadline = Instant::now() + Duration::from_secs(1);
-        while cache.lock().unwrap().refreshing {
+        while cache
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .refreshing
+        {
             assert!(Instant::now() < deadline);
             std::thread::yield_now();
         }
@@ -821,7 +829,11 @@ mod tests {
         assert!(cached_menu(&cache, || panic!("no duplicate worker")).loading);
         release_tx.send(()).unwrap();
         let deadline = Instant::now() + Duration::from_secs(1);
-        while cache.lock().unwrap().refreshing {
+        while cache
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .refreshing
+        {
             assert!(Instant::now() < deadline);
             std::thread::yield_now();
         }
@@ -835,11 +847,21 @@ mod tests {
         let cache = Arc::new(Mutex::new(MenuCache::default()));
         let _ = cached_menu(&cache, || panic!("simulated provider panic"));
         let deadline = Instant::now() + Duration::from_secs(1);
-        while cache.lock().unwrap().refreshing {
+        while cache
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .refreshing
+        {
             assert!(Instant::now() < deadline);
             std::thread::yield_now();
         }
-        assert!(cache.lock().unwrap().refreshed.is_some());
+        assert!(
+            cache
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .refreshed
+                .is_some()
+        );
         assert!(
             cached_menu(&cache, || panic!("failed provider must back off"))
                 .rows

@@ -1,23 +1,6 @@
 import Foundation
 
 extension LuminaFfiBridge {
-    @objc public func vncConnectWithEndpoint(
-        _ endpoint: String,
-        password: String?,
-        error: NSErrorPointer
-    ) -> Bool {
-        do {
-            try LuminaFfi.vncConnect(endpoint: endpoint, password: password)
-            return true
-        } catch let failure as LuminaFfiError {
-            error?.pointee = failure as NSError
-            return false
-        } catch let failure {
-            error?.pointee = failure as NSError
-            return false
-        }
-    }
-
     @objc public func vncConnectWithConfig(
         endpoint: String,
         password: String?,
@@ -33,7 +16,6 @@ extension LuminaFfiBridge {
         sshRemotePort: UInt32,
         useTls: Bool,
         pinnedFingerprint: String?,
-        owned: Bool,
         error: NSErrorPointer
     ) -> Bool {
         do {
@@ -50,20 +32,17 @@ extension LuminaFfiBridge {
                     remotePort: sshRemotePort > 0 ? UInt16(sshRemotePort) : nil
                 )
             }()
-            let config = LuminaVncConnectConfig(
-                endpoint: endpoint,
-                password: password,
-                username: username,
-                authMode: authMode,
-                ssh: ssh,
-                useTls: useTls,
-                pinnedFingerprint: pinnedFingerprint
+            ownedVnc = try NativeVncSession.open(
+                config: LuminaVncConnectConfig(
+                    endpoint: endpoint,
+                    password: password,
+                    username: username,
+                    authMode: authMode,
+                    ssh: ssh,
+                    useTls: useTls,
+                    pinnedFingerprint: pinnedFingerprint
+                )
             )
-            if owned {
-                ownedVnc = try NativeVncSession.open(config: config)
-            } else {
-                try LuminaFfi.vncConnectConfig(config: config)
-            }
             return true
         } catch let failure as LuminaFfiError {
             error?.pointee = protocolConfigurationError(failure)
@@ -76,7 +55,7 @@ extension LuminaFfiBridge {
 
     @objc public func vncListDisplaysAndReturnError(_ error: NSErrorPointer) -> [NSDictionary]? {
         do {
-            return try withVnc({ try $0.desktop().displays }, legacy: { try LuminaFfi.vncListDisplays() }).map { display in
+            return try requireVnc().desktop().displays.map { display in
                 [
                     "index": display.index,
                     "width": display.width,
@@ -85,9 +64,6 @@ extension LuminaFfiBridge {
                     "primary": display.primary,
                 ] as NSDictionary
             }
-        } catch let failure as LuminaFfiError {
-            error?.pointee = failure as NSError
-            return nil
         } catch let failure {
             error?.pointee = failure as NSError
             return nil
@@ -96,29 +72,7 @@ extension LuminaFfiBridge {
 
     @objc public func vncSelectDisplayWithIndex(_ index: UInt32, error: NSErrorPointer) -> Bool {
         do {
-            try withVnc({ try $0.selectDisplay(index: index) }, legacy: { try LuminaFfi.vncSelectDisplay(index: index) })
-            return true
-        } catch let failure as LuminaFfiError {
-            error?.pointee = failure as NSError
-            return false
-        } catch let failure {
-            error?.pointee = failure as NSError
-            return false
-        }
-    }
-
-    @objc public func vncSessionTokenAndReturnError(_ error: NSErrorPointer) -> NSNumber? {
-        do {
-            return NSNumber(value: try LuminaFfi.vncSessionToken().generation)
-        } catch let failure {
-            error?.pointee = failure as NSError
-            return nil
-        }
-    }
-
-    @objc public func vncDisconnectForSessionWithGeneration(_ generation: UInt64, error: NSErrorPointer) -> Bool {
-        do {
-            try LuminaFfi.vncDisconnectForSession(token: LuminaVncSessionToken(generation: generation))
+            try requireVnc().selectDisplay(index: index)
             return true
         } catch let failure {
             error?.pointee = failure as NSError
@@ -127,19 +81,13 @@ extension LuminaFfiBridge {
     }
 
     @objc public func vncDisconnect() {
-        if let ownedVnc {
-            ownedVnc.disconnect()
-        } else {
-            LuminaFfi.vncDisconnect()
-        }
+        ownedVnc?.disconnect()
+        ownedVnc = nil
     }
 
     @objc public func vncWidthAndReturnError(_ error: NSErrorPointer) -> NSNumber? {
         do {
-            return NSNumber(value: try withVnc({ try $0.desktop().width }, legacy: { try LuminaFfi.vncWidth() }))
-        } catch let failure as LuminaFfiError {
-            error?.pointee = failure as NSError
-            return nil
+            return NSNumber(value: try requireVnc().desktop().width)
         } catch let failure {
             error?.pointee = failure as NSError
             return nil
@@ -148,10 +96,7 @@ extension LuminaFfiBridge {
 
     @objc public func vncHeightAndReturnError(_ error: NSErrorPointer) -> NSNumber? {
         do {
-            return NSNumber(value: try withVnc({ try $0.desktop().height }, legacy: { try LuminaFfi.vncHeight() }))
-        } catch let failure as LuminaFfiError {
-            error?.pointee = failure as NSError
-            return nil
+            return NSNumber(value: try requireVnc().desktop().height)
         } catch let failure {
             error?.pointee = failure as NSError
             return nil
@@ -160,26 +105,10 @@ extension LuminaFfiBridge {
 
     @objc public func vncDesktopNameAndReturnError(_ error: NSErrorPointer) -> String? {
         do {
-            return try withVnc({ try $0.desktop().name }, legacy: { try LuminaFfi.vncDesktopName() })
-        } catch let failure as LuminaFfiError {
-            error?.pointee = failure as NSError
-            return nil
+            return try requireVnc().desktop().name
         } catch let failure {
             error?.pointee = failure as NSError
             return nil
-        }
-    }
-
-    @objc public func vncRequestFrameAndReturnError(_ error: NSErrorPointer) -> Bool {
-        do {
-            try LuminaFfi.vncRequestFrame()
-            return true
-        } catch let failure as LuminaFfiError {
-            error?.pointee = failure as NSError
-            return false
-        } catch let failure {
-            error?.pointee = failure as NSError
-            return false
         }
     }
 
@@ -191,14 +120,8 @@ extension LuminaFfiBridge {
         error: NSErrorPointer
     ) -> Bool {
         do {
-            try withVnc(
-                { try $0.sendPointer(x: x, y: y, buttons: buttonMask, viewportRevision: viewportRevision) },
-                legacy: { try LuminaFfi.vncSendPointer(x: x, y: y, buttonMask: buttonMask) }
-            )
+            try requireVnc().sendPointer(x: x, y: y, buttons: buttonMask, viewportRevision: viewportRevision)
             return true
-        } catch let failure as LuminaFfiError {
-            error?.pointee = failure as NSError
-            return false
         } catch let failure {
             error?.pointee = failure as NSError
             return false
@@ -212,14 +135,8 @@ extension LuminaFfiBridge {
         error: NSErrorPointer
     ) -> Bool {
         do {
-            try withVnc(
-                { try $0.sendKey(symbol: keySym, pressed: pressed, viewportRevision: viewportRevision) },
-                legacy: { try LuminaFfi.vncSendKey(keySym: keySym, pressed: pressed) }
-            )
+            try requireVnc().sendKey(symbol: keySym, pressed: pressed, viewportRevision: viewportRevision)
             return true
-        } catch let failure as LuminaFfiError {
-            error?.pointee = failure as NSError
-            return false
         } catch let failure {
             error?.pointee = failure as NSError
             return false
@@ -228,11 +145,8 @@ extension LuminaFfiBridge {
 
     @objc public func vncSendClipboardWithText(_ text: String, error: NSErrorPointer) -> Bool {
         do {
-            try withVnc({ try $0.sendClipboard(text: text) }, legacy: { try LuminaFfi.vncSendClipboard(text: text) })
+            try requireVnc().sendClipboard(text: text)
             return true
-        } catch let failure as LuminaFfiError {
-            error?.pointee = failure as NSError
-            return false
         } catch let failure {
             error?.pointee = failure as NSError
             return false
@@ -245,10 +159,7 @@ extension LuminaFfiBridge {
         error: NSErrorPointer
     ) -> Bool {
         do {
-            try withVnc(
-                { try $0.sendClipboardImage(data: data, mime: mimeType) },
-                legacy: { try LuminaFfi.vncSendClipboardImage(data: data, mimeType: mimeType) }
-            )
+            try requireVnc().sendClipboardImage(data: data, mime: mimeType)
             return true
         } catch let failure {
             error?.pointee = failure as NSError
@@ -261,29 +172,18 @@ extension LuminaFfiBridge {
         error: NSErrorPointer
     ) -> NSDictionary? {
         do {
-            let callback = BridgeVncClipboardCallback(delegate: clipboardDelegate)
-            let picture: LuminaVideoFrame
-            let viewportRevision: UInt64
-            if let ownedVnc {
-                guard let frame = try ownedVnc.poll(clipboardCallback: callback) else { return nil }
-                picture = frame.picture
-                viewportRevision = frame.viewportRevision
-            } else {
-                guard let frame = try LuminaFfi.vncPoll(clipboardCallback: callback) else { return nil }
-                picture = frame
-                viewportRevision = 0
+            guard let frame = try requireVnc().poll(clipboardCallback: BridgeVncClipboardCallback(delegate: clipboardDelegate)) else {
+                return nil
             }
+            let picture = frame.picture
             return [
                 "width": picture.width,
                 "height": picture.height,
                 "timestampUs": picture.timestampUs,
                 "data": picture.data,
                 "stride": picture.stride,
-                "viewportRevision": viewportRevision,
+                "viewportRevision": frame.viewportRevision,
             ] as NSDictionary
-        } catch let failure as LuminaFfiError {
-            error?.pointee = failure as NSError
-            return nil
         } catch let failure {
             error?.pointee = failure as NSError
             return nil
@@ -292,9 +192,7 @@ extension LuminaFfiBridge {
 
     @objc public func vncCursorRgbaAndReturnError(_ error: NSErrorPointer) -> NSDictionary? {
         do {
-            guard let cursor = try withVnc({ try $0.cursorChange() }, legacy: { try LuminaFfi.vncTakeCursorChange() }) else {
-                return nil
-            }
+            guard let cursor = try requireVnc().cursorChange() else { return nil }
             return [
                 "width": cursor.width,
                 "height": cursor.height,
@@ -302,9 +200,6 @@ extension LuminaFfiBridge {
                 "hotspotY": cursor.hotspotY,
                 "rgba": cursor.rgba,
             ] as NSDictionary
-        } catch let failure as LuminaFfiError {
-            error?.pointee = failure as NSError
-            return nil
         } catch let failure {
             error?.pointee = failure as NSError
             return nil

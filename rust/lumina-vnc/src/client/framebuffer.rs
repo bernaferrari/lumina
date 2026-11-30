@@ -297,10 +297,20 @@ impl VncClient {
             return Ok(());
         }
         let bpp = self.framebuffer.bpp();
-        let pixel_bytes = w as usize * h as usize * bpp;
-        let mask_stride = (w as usize).div_ceil(8);
-        let mask_bytes = mask_stride * h as usize;
-        if pixel_bytes + mask_bytes > MAX_CURSOR_BYTES {
+        let pixels = usize::from(w)
+            .checked_mul(usize::from(h))
+            .ok_or_else(|| LuminaError::Other("cursor size overflow".into()))?;
+        let pixel_bytes = pixels
+            .checked_mul(bpp)
+            .ok_or_else(|| LuminaError::Other("cursor size overflow".into()))?;
+        let mask_stride = usize::from(w).div_ceil(8);
+        let mask_bytes = mask_stride
+            .checked_mul(usize::from(h))
+            .ok_or_else(|| LuminaError::Other("cursor size overflow".into()))?;
+        let total_bytes = pixel_bytes
+            .checked_add(mask_bytes)
+            .ok_or_else(|| LuminaError::Other("cursor size overflow".into()))?;
+        if total_bytes > MAX_CURSOR_BYTES {
             return Err(LuminaError::Other(format!("cursor {w}x{h} exceeds limit")));
         }
         let mut pixels = vec![0u8; pixel_bytes];
@@ -325,8 +335,8 @@ impl VncClient {
         self.cursor = Some(CursorState {
             width: w,
             height: h,
-            hotspot_x,
-            hotspot_y,
+            hotspot_x: hotspot_x.min(w - 1),
+            hotspot_y: hotspot_y.min(h - 1),
             rgba,
         });
         Ok(())

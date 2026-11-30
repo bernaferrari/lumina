@@ -39,9 +39,9 @@ impl AudioFec {
             }
             (
                 base,
-                u32::from_be_bytes(p[8..12].try_into().unwrap()),
+                u32::from_be_bytes([p[8], p[9], p[10], p[11]]),
                 4 + p[0] as usize,
-                u32::from_be_bytes(p[4..8].try_into().unwrap()),
+                u32::from_be_bytes([p[4], p[5], p[6], p[7]]),
                 p[12..].to_vec(),
             )
         } else {
@@ -148,7 +148,10 @@ fn recover(shards: &[Option<Vec<u8>>; 6]) -> Vec<(usize, Vec<u8>)> {
     if missing.is_empty() || missing.len() > 2 || missing.len() > parity.len() {
         return Vec::new();
     }
-    let length = shards[4 + parity[0]].as_ref().unwrap().len();
+    let Some(first_parity) = shards[4 + parity[0]].as_ref() else {
+        return Vec::new();
+    };
+    let length = first_parity.len();
     // Sunshine negotiates CBR packets; refuse unequal shards instead of
     // guessing a missing payload length and passing corrupt bytes to Opus.
     if shards.iter().flatten().any(|s| s.len() != length) {
@@ -157,7 +160,10 @@ fn recover(shards: &[Option<Vec<u8>>; 6]) -> Vec<(usize, Vec<u8>)> {
     let residuals: Vec<Vec<u8>> = parity
         .iter()
         .map(|&row| {
-            let mut bytes = shards[4 + row].as_ref().unwrap().clone();
+            let Some(shard) = shards[4 + row].as_ref() else {
+                return Vec::new();
+            };
+            let mut bytes = shard.clone();
             for (slot, data) in shards[..4].iter().enumerate() {
                 if let Some(data) = data {
                     for (byte, known) in bytes.iter_mut().zip(data) {

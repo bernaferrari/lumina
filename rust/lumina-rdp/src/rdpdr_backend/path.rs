@@ -9,73 +9,60 @@ use super::{DirEntry, LuminaRdpdrBackend};
 
 pub(super) fn resolve_path(root: &Path, rdp_path: &str) -> Result<PathBuf, NtStatus> {
     let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
-    let trimmed = rdp_path.trim_start_matches('\\');
-    let mut local = root.clone();
-
-    if !trimmed.is_empty() {
-        for part in trimmed.split('\\') {
-            if part.is_empty() || part == "." {
-                continue;
-            }
-            if part == ".." {
-                return Err(NtStatus::ACCESS_DENIED);
-            }
-            local.push(part);
-        }
-    }
-
-    if local.exists() {
-        let canonical = local.canonicalize().map_err(|_| NtStatus::UNSUCCESSFUL)?;
-        if !canonical.starts_with(&root) {
-            return Err(NtStatus::ACCESS_DENIED);
-        }
-        return Ok(canonical);
-    }
-
-    // The final component(s) may not exist yet (create path). Canonicalize the
-    // deepest EXISTING ancestor so a symlinked parent cannot smuggle the new
-    // path outside the share: `~/LuminaShare/link -> /etc` + create
-    // `link/x` must resolve against /etc, fail the root check, and be denied.
-    let mut ancestor = local.as_path();
-    let mut suffix = PathBuf::new();
-    while !ancestor.exists() {
-        let parent = match ancestor.parent() {
-            Some(parent) => parent,
-            None => return Err(NtStatus::ACCESS_DENIED),
-        };
-        suffix = ancestor
-            .file_name()
-            .map(PathBuf::from)
-            .unwrap_or_default()
-            .join(&suffix);
-        ancestor = parent;
-        if ancestor == root {
-            break;
-        }
-    }
-    let canonical_ancestor = ancestor
-        .canonicalize()
-        .map_err(|_| NtStatus::UNSUCCESSFUL)?;
-    if !canonical_ancestor.starts_with(&root) {
+    if rdp_path.contains('\0') || rdp_path.starts_with('/') {
         return Err(NtStatus::ACCESS_DENIED);
     }
 
-    Ok(local)
+    let mut current = root.clone();
+    let mut missing_tail = Vec::new();
+    for part in rdp_path.trim_start_matches(['\\', '/']).split(['\\', '/']) {
+        if part.is_empty() || part == "." {
+            continue;
+        }
+        if part == ".." || part.contains(':') {
+            return Err(NtStatus::ACCESS_DENIED);
+        }
+        if !missing_tail.is_empty() {
+            missing_tail.push(part);
+            continue;
+        }
+
+        let next = current.join(part);
+        match fs::symlink_metadata(&next) {
+            Ok(_) => {
+                let canonical = fs::canonicalize(&next).map_err(|_| NtStatus::ACCESS_DENIED)?;
+                if !canonical.starts_with(&root) {
+                    return Err(NtStatus::ACCESS_DENIED);
+                }
+                current = canonical;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                missing_tail.push(part);
+            }
+            Err(_) => return Err(NtStatus::ACCESS_DENIED),
+        }
+    }
+
+    for part in missing_tail {
+        current.push(part);
+    }
+    Ok(current)
 }
 
-/// True when [path] resolves inside the current share root.
-fn share_root_contains(path: &Path) -> bool {
+/// True when [path] resolves inside [root].
+fn share_root_contains(path: &Path, root: &Path) -> bool {
+    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     match path.canonicalize() {
-        Ok(canonical) => {
-            let root = crate::share::share_root();
-            canonical.starts_with(root.canonicalize().unwrap_or(root))
-        }
-        // Not-yet-existing path: lexical check only; resolve_path re-checks on use.
-        Err(_) => path.starts_with(crate::share::share_root()),
+        Ok(canonical) => canonical.starts_with(&root),
+        Err(_) => path.starts_with(&root),
     }
 }
 
-pub(super) fn build_dir_entries(dir_path: &Path, pattern: &str) -> Result<Vec<DirEntry>, NtStatus> {
+pub(super) fn build_dir_entries(
+    dir_path: &Path,
+    pattern: &str,
+    root: &Path,
+) -> Result<Vec<DirEntry>, NtStatus> {
     let mut entries = Vec::new();
 
     entries.push(DirEntry {
@@ -87,7 +74,7 @@ pub(super) fn build_dir_entries(dir_path: &Path, pattern: &str) -> Result<Vec<Di
     // would point outside the share and advertise an out-of-root path.
     if let Some(parent) = dir_path.parent()
         && parent != dir_path
-        && share_root_contains(parent)
+        && share_root_contains(parent, root)
     {
         entries.push(DirEntry {
             name: "..".to_owned(),

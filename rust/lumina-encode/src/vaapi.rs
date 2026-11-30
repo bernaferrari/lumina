@@ -5,7 +5,7 @@
 //! One Rust owner uses the codec context on the capture thread; no GPU or
 //! libavcodec state is shared between sessions.
 
-use std::ffi::{CStr, CString, c_char, c_int, c_void};
+use std::ffi::{CString, c_char, c_int, c_void};
 use std::ptr::NonNull;
 
 use lumina_core::capabilities::VideoCodec;
@@ -103,6 +103,17 @@ impl VaapiEncoder {
         fps: u32,
         color_matrix: ColorMatrix,
     ) -> Result<Self> {
+        if width < 2
+            || height < 2
+            || !width.is_multiple_of(2)
+            || !height.is_multiple_of(2)
+            || fps < 1
+            || bitrate_kbps < 1
+        {
+            return Err(LuminaError::Codec(
+                "invalid VAAPI encoder parameters".into(),
+            ));
+        }
         let codec_id = match codec {
             VideoCodec::H264 => 264,
             VideoCodec::H265 => 265,
@@ -125,7 +136,9 @@ impl VaapiEncoder {
             if std::fs::File::open(node).is_err() {
                 continue;
             }
-            let device = CString::new(*node).expect("static render-node path");
+            let Ok(device) = CString::new(*node) else {
+                continue;
+            };
             let mut error = [0 as c_char; ERROR_CAPACITY];
             let handle = unsafe {
                 lumina_vaapi_open(
@@ -220,7 +233,7 @@ impl VaapiEncoder {
         let dimensions_changed = width != self.width || height != self.height;
         if dimensions_changed {
             // Size changes require a new encoder and an independent first packet.
-            *self = Self::new(
+            let mut next = Self::new(
                 width,
                 height,
                 self.codec,
@@ -228,6 +241,9 @@ impl VaapiEncoder {
                 self.fps,
                 self.color_matrix,
             )?;
+            std::mem::swap(&mut next.yuv_scratch, &mut self.yuv_scratch);
+            std::mem::swap(&mut next.nv12_scratch, &mut self.nv12_scratch);
+            *self = next;
         }
         let y_stride = i32::try_from(y_stride)
             .map_err(|_| LuminaError::Codec("VAAPI Y stride exceeds i32".into()))?;
@@ -304,25 +320,31 @@ extern "C" fn collect_packet(
     keyframe: c_int,
     pts_us: i64,
 ) -> c_int {
-    if opaque.is_null() || (data.is_null() && size != 0) {
-        return -1;
-    }
-    let packets = unsafe { &mut *opaque.cast::<Vec<VaapiPacket>>() };
-    let bytes = if size == 0 {
-        Vec::new()
-    } else {
-        unsafe { std::slice::from_raw_parts(data, size) }.to_vec()
-    };
-    packets.push(VaapiPacket {
-        data: bytes,
-        is_keyframe: keyframe != 0,
-        timestamp_us: u64::try_from(pts_us).unwrap_or(0),
-    });
-    0
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if opaque.is_null() || (data.is_null() && size != 0) {
+            return -1;
+        }
+        let packets = unsafe { &mut *opaque.cast::<Vec<VaapiPacket>>() };
+        let bytes = if size == 0 {
+            Vec::new()
+        } else {
+            unsafe { std::slice::from_raw_parts(data, size) }.to_vec()
+        };
+        packets.push(VaapiPacket {
+            data: bytes,
+            is_keyframe: keyframe != 0,
+            timestamp_us: u64::try_from(pts_us).unwrap_or(0),
+        });
+        0
+    }))
+    .unwrap_or(-1)
 }
 
 fn error_message(error: &[c_char; ERROR_CAPACITY]) -> String {
-    unsafe { CStr::from_ptr(error.as_ptr()) }
-        .to_string_lossy()
-        .into_owned()
+    let bytes: Vec<u8> = error
+        .iter()
+        .take_while(|&&c| c != 0)
+        .map(|&c| c as u8)
+        .collect();
+    String::from_utf8_lossy(&bytes).into_owned()
 }

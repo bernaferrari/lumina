@@ -41,7 +41,11 @@ pub fn upgrade_with_fingerprint(
     let client = ClientConnection::new(config, name)?;
     let mut tls_stream = StreamOwned::new(client, stream);
     if let Err(error) = tls_stream.flush() {
-        if let Some(message) = rejection.lock().unwrap().take() {
+        if let Some(message) = rejection
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .take()
+        {
             return Err(CertificateTrustError(message).into());
         }
         return Err(error.into());
@@ -146,7 +150,10 @@ impl ServerCertVerifier for RdpCertVerifier {
                 "RDP server identity could not be verified. Verify and save SHA-256 fingerprint {actual} in the computer settings."
             )
         };
-        *self.rejection.lock().unwrap() = Some(message.clone());
+        *self
+            .rejection
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = Some(message.clone());
         Err(Error::General(message))
     }
 
@@ -201,7 +208,10 @@ mod tests {
             };
             let result =
                 verifier.verify_server_cert(&certificate, &[], &name, &[], UnixTime::now());
-            let reason = rejection.lock().unwrap().take();
+            let reason = rejection
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .take();
             (result.is_ok(), reason)
         };
         let (accepted, reason) = verify(None);
@@ -282,7 +292,11 @@ mod tests {
             .verify_server_cert(&certificate, &[], &name, &[], UnixTime::now())
             .unwrap_err();
         assert!(err.to_string().contains("changed"));
-        let recorded = rejection.lock().unwrap().take().expect("rejection message");
+        let recorded = rejection
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .take()
+            .expect("rejection message");
         assert!(recorded.contains(&observed));
         assert!(recorded.contains("changed"));
     }
@@ -305,7 +319,12 @@ mod tests {
                 .verify_server_cert(&certificate, &[], &name, &[], UnixTime::now())
                 .is_ok()
         );
-        assert!(ok_rejection.lock().unwrap().is_none());
+        assert!(
+            ok_rejection
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .is_none()
+        );
 
         // Platform rejects -> fails with guidance containing observed SHA-256.
         let fail_rejection = Arc::new(Mutex::new(None));
@@ -319,7 +338,11 @@ mod tests {
                 .verify_server_cert(&certificate, &[], &name, &[], UnixTime::now())
                 .is_err()
         );
-        let msg = fail_rejection.lock().unwrap().take().unwrap();
+        let msg = fail_rejection
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .take()
+            .unwrap();
         assert!(msg.contains("could not be verified"));
         assert!(msg.contains(&observed));
     }

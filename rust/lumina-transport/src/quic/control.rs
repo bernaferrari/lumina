@@ -100,11 +100,12 @@ impl ControlStream {
                 "video datagrams require an authenticated unsplit QUIC stream".into(),
             ));
         }
-        self.features
-            .as_ref()
-            .unwrap()
-            .video_datagrams
-            .store(true, Ordering::Release);
+        let Some(features) = self.features.as_ref() else {
+            return Err(LuminaError::Auth(
+                "video datagrams require negotiated session features".into(),
+            ));
+        };
+        features.video_datagrams.store(true, Ordering::Release);
         Ok(())
     }
 
@@ -206,12 +207,14 @@ impl ControlStream {
         self.split_sender().demoted()
     }
 
-    pub fn into_split(mut self) -> (ControlSendHalf, ControlRecvHalf) {
-        (
+    /// Consume the stream into exclusive send and receive halves. Exclusive
+    /// halves cannot be obtained once a shared writer owns the send half.
+    pub fn into_split(mut self) -> Result<(ControlSendHalf, ControlRecvHalf)> {
+        Ok((
             ControlSendHalf {
-                send: self
-                    .send
-                    .unwrap_or_else(|| panic!("into_split on a stream with no owned sender")),
+                send: self.send.ok_or_else(|| {
+                    LuminaError::Transport("control sender is already shared".into())
+                })?,
                 seal: self.seal.take(),
                 companion_deflate: self.companion_deflate,
             },
@@ -221,7 +224,7 @@ impl ControlStream {
                 recv_buf: self.recv_buf,
                 companion_deflate: self.companion_deflate,
             },
-        )
+        ))
     }
 }
 
@@ -582,8 +585,13 @@ pub(super) async fn recv_control_message(
             if recv_buf.len() < 4 {
                 (4, None)
             } else {
-                let len = usize::try_from(u32::from_le_bytes(recv_buf[..4].try_into().unwrap()))
-                    .map_err(|_| LuminaError::Transport("control record length overflow".into()))?;
+                let len = usize::try_from(u32::from_le_bytes([
+                    recv_buf[0],
+                    recv_buf[1],
+                    recv_buf[2],
+                    recv_buf[3],
+                ]))
+                .map_err(|_| LuminaError::Transport("control record length overflow".into()))?;
                 let max = lumina_core::control::MAX_CONTROL_PAYLOAD_BYTES + MIN_RECORD_LEN;
                 if len > max {
                     return Err(LuminaError::Transport(format!(
@@ -595,8 +603,13 @@ pub(super) async fn recv_control_message(
         } else if recv_buf.len() < 9 {
             (9, None)
         } else {
-            let len = usize::try_from(u32::from_le_bytes(recv_buf[5..9].try_into().unwrap()))
-                .map_err(|_| LuminaError::Transport("control payload overflow".into()))?;
+            let len = usize::try_from(u32::from_le_bytes([
+                recv_buf[5],
+                recv_buf[6],
+                recv_buf[7],
+                recv_buf[8],
+            ]))
+            .map_err(|_| LuminaError::Transport("control payload overflow".into()))?;
             // Before authentication only small handshake and ask-to-connect
             // frames exist; refuse anything else from its header alone.
             ControlPhase::PreAuthentication.check(recv_buf[4], len)?;
@@ -666,7 +679,19 @@ pub(super) async fn write_control_record(
         ControlPhase::PreAuthentication
     };
     phase.check(message.kind, message.payload.len())?;
-    let encoded = crate::control_compression::encode(message, companion_deflate)?;
+    let encoded = if companion_deflate
+        && message.kind == lumina_core::control::MSG_COMPANION_RESPONSE
+        && message.payload.len() >= crate::control_compression::MIN_COMPRESS_BYTES
+    {
+        let message = message.clone();
+        tokio::task::spawn_blocking(move || {
+            crate::control_compression::encode(&message, companion_deflate)
+        })
+        .await
+        .map_err(|error| LuminaError::Transport(format!("control compression failed: {error}")))??
+    } else {
+        crate::control_compression::encode(message, companion_deflate)?
+    };
     if encoded.len() > lumina_core::control::MAX_CONTROL_PAYLOAD_BYTES {
         return Err(LuminaError::Transport(
             "control record exceeds its byte limit".into(),

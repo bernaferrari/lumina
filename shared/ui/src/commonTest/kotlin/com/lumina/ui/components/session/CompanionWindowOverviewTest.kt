@@ -31,6 +31,8 @@ class CompanionWindowOverviewTest {
         assertEquals("right", companionWindowAt(tiles, 400f, 400f, androidx.compose.ui.geometry.Offset(300f, 200f), 8f))
         assertNull(companionWindowAt(tiles, 400f, 400f, androidx.compose.ui.geometry.Offset(100f, 20f), 8f))
         assertNull(companionWindowAt(tiles, 10f, 10f, androidx.compose.ui.geometry.Offset.Zero, 8f))
+        val zeroExtent = listOf(CompanionWindowTile("zero", 0f, 0f, 0f, 0f))
+        assertNull(companionWindowAt(zeroExtent, 400f, 400f, androidx.compose.ui.geometry.Offset(100f, 100f), 8f))
     }
 
     @Test fun swipeOrderStaysStableWhenHostReordersWindows() {

@@ -171,9 +171,10 @@ class AndroidHardwareVideoEncoder(
     }
 
     fun release() {
-        runCatching { codec?.stop() }
-        runCatching { codec?.release() }
+        val active = codec
         codec = null
+        runCatching { active?.stop() }
+        runCatching { active?.release() }
         packetDrain.reset()
     }
 

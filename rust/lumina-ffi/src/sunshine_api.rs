@@ -166,6 +166,18 @@ fn sync_confidence(confidence: SyncConfidence) -> SunshineSyncConfidence {
     }
 }
 
+impl From<lumina_sunshine::EncodedFrame> for LuminaEncodedPacket {
+    fn from(frame: lumina_sunshine::EncodedFrame) -> Self {
+        Self {
+            width: frame.width,
+            height: frame.height,
+            timestamp_us: frame.frame_timestamp_us.max(0) as u64,
+            keyframe: frame.keyframe,
+            payload: frame.payload,
+        }
+    }
+}
+
 fn sync_contract() -> SunshineSyncContract {
     SunshineSyncContract {
         audio_clock_rate_hz: lumina_sunshine::AUDIO_CLOCK_RATE_HZ,
@@ -253,7 +265,6 @@ pub fn sunshine_pair(
 #[derive(uniffi::Object)]
 pub struct SunshineConnection {
     session: Arc<Mutex<Option<Session>>>,
-    fps: u32,
     #[cfg(feature = "software-decode")]
     codec: String,
     #[cfg(feature = "software-decode")]
@@ -362,7 +373,6 @@ impl SunshineConnection {
             .map_err(|_| SunshineError::Session)?;
         Ok(Arc::new(Self {
             session,
-            fps,
             #[cfg(feature = "software-decode")]
             codec: codec_name(&codec).to_owned(),
             #[cfg(feature = "software-decode")]
@@ -384,16 +394,7 @@ impl SunshineConnection {
         let session = guard.as_mut().ok_or(SunshineError::Stopped)?;
         session
             .poll_frame_timed()
-            .map(|frame| {
-                frame.map(|frame| LuminaEncodedPacket {
-                    width: frame.width,
-                    height: frame.height,
-                    timestamp_us: frame.timestamp.saturating_mul(1_000_000)
-                        / u64::from(self.fps.max(1)),
-                    keyframe: frame.keyframe,
-                    payload: frame.payload,
-                })
-            })
+            .map(|frame| frame.map(Into::into))
             .map_err(map_stream_poll_error)
     }
 
@@ -936,6 +937,31 @@ mod tests {
             sync_confidence(SyncConfidence::LocalArrivalOnly),
             SunshineSyncConfidence::LocalArrivalOnly
         ));
+    }
+
+    #[test]
+    fn encoded_packet_conversion_uses_capture_timeline_not_raw_frame_index() {
+        let frame = lumina_sunshine::EncodedFrame {
+            payload: vec![1, 2, 3],
+            width: 64,
+            height: 64,
+            keyframe: false,
+            timestamp: 0,
+            frame_index: 0,
+            host_latency_tenths_ms: 0,
+            local_timestamp_us: 33_333,
+            frame_timestamp_us: 33_333,
+            capture_timestamp_us: 33_333,
+            sync_decision: AvSyncDecision {
+                action: SyncAction::AwaitOtherStream,
+                skew_us: 0,
+                confidence: SyncConfidence::LocalArrivalOnly,
+            },
+            codec: lumina_sunshine::Codec::H264,
+        };
+        let converted = LuminaEncodedPacket::from(frame);
+        assert_eq!(converted.timestamp_us, 33_333);
+        assert_eq!(converted.payload, vec![1, 2, 3]);
     }
 
     #[test]

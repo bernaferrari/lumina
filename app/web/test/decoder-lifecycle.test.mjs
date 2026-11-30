@@ -6,10 +6,10 @@ function deferred() { let resolve; const promise = new Promise(done => { resolve
 const probes = [], instances = [];
 globalThis.VideoDecoder = class {
   static isConfigSupported(config) { const result = deferred(); probes.push({ ...result, config }); return result.promise; }
-  constructor(callbacks) { this.callbacks = callbacks; this.decodeQueueSize = 0; instances.push(this); }
-  configure(config) { this.config = config; }
+  constructor(callbacks) { this.callbacks = callbacks; this.decodeQueueSize = 0; this.state = "unconfigured"; instances.push(this); }
+  configure(config) { this.config = config; this.state = "configured"; }
   decode() { this.decoded = (this.decoded ?? 0) + 1; }
-  close() { this.closed = true; }
+  close() { this.closed = true; this.state = "closed"; }
 };
 globalThis.EncodedVideoChunk = class { constructor(init) { Object.assign(this, init); } };
 test.after(() => { delete globalThis.VideoDecoder; delete globalThis.EncodedVideoChunk; });

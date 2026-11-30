@@ -118,8 +118,8 @@ impl DirectoryParts {
         let Some((header, bytes)) = part.split_at_checked(DIR_LIST_PART_HEADER_BYTES) else {
             return Err(invalid());
         };
-        let total = u32::from_le_bytes(header[..4].try_into().unwrap()) as usize;
-        let offset = u32::from_le_bytes(header[4..].try_into().unwrap()) as usize;
+        let total = u32::from_le_bytes([header[0], header[1], header[2], header[3]]) as usize;
+        let offset = u32::from_le_bytes([header[4], header[5], header[6], header[7]]) as usize;
         if offset == 0 {
             self.received.clear();
             self.expected = total;

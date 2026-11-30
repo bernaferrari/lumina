@@ -23,8 +23,6 @@ mod presentation;
 mod pump_guard;
 mod pumps;
 mod rdp;
-#[cfg(feature = "vnc-sftp")]
-mod rdp_sftp;
 mod received_catalog;
 mod received_download;
 mod received_file;

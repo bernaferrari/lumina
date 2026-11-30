@@ -31,7 +31,8 @@ export function createGatewayConnector({
   WebSocketClass = /** @type {typeof WebSocket} */ (globalThis.WebSocket),
   setupDragDropFn = setupDragDrop,
   readSessionCredentialFn = readSessionCredential,
-  storage = typeof localStorage !== "undefined" ? localStorage : null,
+  storage,
+  connectTimeoutMs = 15_000,
 }) {
   /**
    * Establish a direct gateway WebSocket session.
@@ -80,12 +81,47 @@ export function createGatewayConnector({
     view.setStatus(`Connecting to ${hostLabel || wsUrl}…`);
     view.setPathChip("Direct");
 
-    const socket = new WebSocketClass(wsUrl);
+    let socket;
+    try {
+      socket = new WebSocketClass(wsUrl);
+    } catch {
+      state.socket = null;
+      state.connected = false;
+      teardownTransports();
+      view.setStatus("Couldn’t open the gateway connection. Check the gateway address and browser security settings.", "error");
+      view.showOverlay("Couldn’t open the gateway connection. Check the gateway address.", true);
+      return;
+    }
     socket.binaryType = "arraybuffer";
     state.socket = socket;
+    let timedOut = false;
+    /** @type {ReturnType<typeof setTimeout> | null} */
+    let connectTimer = typeof setTimeout === "function" && connectTimeoutMs > 0
+      ? setTimeout(() => {
+        connectTimer = null;
+        if (socket !== state.socket || attempt !== runtime.connectionAttempt || state.connected) return;
+        timedOut = true;
+        try {
+          socket.close();
+        } catch {
+          // Already closed.
+        }
+      }, connectTimeoutMs)
+      : null;
+    const clearConnectTimer = () => {
+      if (connectTimer !== null && typeof clearTimeout === "function") {
+        clearTimeout(connectTimer);
+      }
+      connectTimer = null;
+    };
+    const current = () => socket === state.socket && attempt === runtime.connectionAttempt && !timedOut;
     socket.addEventListener("open", () => {
-      if (socket !== state.socket || attempt !== runtime.connectionAttempt) return;
-      storage?.setItem("lumina.wsUrl", wsUrl);
+      if (!current()) return;
+      try {
+        (storage === undefined ? globalThis.localStorage : storage)?.setItem("lumina.wsUrl", wsUrl);
+      } catch {
+        // URL history is nonessential; denied storage must not block authentication.
+      }
       if (els.wsUrl) els.wsUrl.value = wsUrl;
       // Tab-scoped (sessionStorage) and only for the gateway that issued it.
       const gatewayToken = gatewayTokenFor(
@@ -101,11 +137,11 @@ export function createGatewayConnector({
     });
 
     socket.addEventListener("message", async (event) => {
-      if (socket !== state.socket || attempt !== runtime.connectionAttempt) return;
-      const current = () => socket === state.socket && attempt === runtime.connectionAttempt;
+      if (!current()) return;
       if (typeof event.data === "string") {
         try {
           handleJsonMessage(JSON.parse(event.data), current, gatewayCodecs);
+          if (current() && state.connected) clearConnectTimer();
         } catch (error) {
           console.warn("bad json", error);
         }
@@ -118,7 +154,8 @@ export function createGatewayConnector({
       video.ingestVideoPacket(packet, current);
     });
 
-    socket.addEventListener("close", () => {
+    socket.addEventListener("close", (event) => {
+      clearConnectTimer();
       // Stale socket from a superseded connect — the current session owns the UI.
       if (socket !== state.socket || attempt !== runtime.connectionAttempt) return;
       // Intentional disconnect: fully ignore the close event (no error status,
@@ -128,7 +165,15 @@ export function createGatewayConnector({
       sessionAudio?.resetAudioState();
       sessionFiles.clearFileTransfers();
       video.closeDecoder();
-      if (runtime.suppressAutoReconnect) {
+      const authRejected = event?.code === 1008 || event?.reason === "gateway authentication failed";
+      if (authRejected) {
+        runtime.suppressAutoReconnect = true;
+        view.setStatus("Gateway authentication failed — open a fresh launch link from the gateway.", "error");
+        view.showOverlay("Gateway authentication failed — open a fresh launch link.", true, { showReconnect: false });
+      } else if (timedOut) {
+        view.setStatus("Connection timed out waiting for the gateway.", "error");
+        view.showOverlay("Connection timed out — tap Reconnect or go back", true, { showReconnect: true });
+      } else if (runtime.suppressAutoReconnect) {
         view.setStatus("Disconnected", "error");
         view.showOverlay("Disconnected — tap Reconnect or go back", true, { showReconnect: true });
       } else {

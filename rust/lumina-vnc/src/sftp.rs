@@ -5,6 +5,9 @@ use lumina_core::error::{LuminaError, Result};
 
 use crate::protocol::SshTunnelOptions;
 
+const MAX_SSH_EXEC_STDOUT_BYTES: usize = 1024 * 1024;
+const MAX_SFTP_READ_BYTES: usize = 100 * 1024 * 1024;
+
 pub struct SftpClient {
     session: ssh2::Session,
 }
@@ -79,21 +82,7 @@ impl SftpClient {
         let mut remote = sftp
             .open(remote_path)
             .map_err(|error| LuminaError::Transport(format!("SFTP open failed: {error}")))?;
-        let mut out = Vec::new();
-        let mut buffer = [0u8; 64 * 1024];
-        loop {
-            let read = remote
-                .read(&mut buffer)
-                .map_err(|error| LuminaError::Transport(error.to_string()))?;
-            if read == 0 {
-                break;
-            }
-            if out.len() + read > max_bytes as usize {
-                return Err(LuminaError::Other("SFTP file exceeds size limit".into()));
-            }
-            out.extend_from_slice(&buffer[..read]);
-        }
-        Ok(out)
+        read_bounded_bytes(&mut remote, max_bytes)
     }
 
     pub fn download(&self, remote_path: &str, local_path: &Path) -> Result<u64> {
@@ -127,12 +116,14 @@ impl SftpClient {
             .channel_session()
             .map_err(|error| LuminaError::Transport(format!("SSH channel failed: {error}")))?;
         channel
+            .handle_extended_data(ssh2::ExtendedData::Ignore)
+            .map_err(|error| {
+                LuminaError::Transport(format!("SSH channel stderr config failed: {error}"))
+            })?;
+        channel
             .exec(command)
             .map_err(|error| LuminaError::Transport(format!("SSH exec failed: {error}")))?;
-        let mut stdout = String::new();
-        channel
-            .read_to_string(&mut stdout)
-            .map_err(|error| LuminaError::Transport(error.to_string()))?;
+        let stdout = read_bounded_string(&mut channel, MAX_SSH_EXEC_STDOUT_BYTES)?;
         channel.wait_close().map_err(|error| {
             LuminaError::Transport(format!("SSH channel close failed: {error}"))
         })?;
@@ -161,7 +152,7 @@ impl SftpClient {
             .map_err(|error| LuminaError::Transport(format!("SFTP subsystem failed: {error}")))?;
         let mut local =
             std::io::BufReader::with_capacity(64 * 1024, std::fs::File::open(local_path)?);
-        let target = Path::new(remote_path);
+        let target = validate_remote_upload_target(remote_path)?;
         match sftp.lstat(target) {
             Ok(_) => return Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists).into()),
             Err(error) if error.code() == ssh2::ErrorCode::SFTP(2) => {}
@@ -199,6 +190,59 @@ impl SftpClient {
         }
         result
     }
+}
+
+fn read_bounded_string(reader: &mut impl Read, max_bytes: usize) -> Result<String> {
+    let mut bytes = Vec::new();
+    reader
+        .take((max_bytes as u64).saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|error| LuminaError::Transport(error.to_string()))?;
+    if bytes.len() > max_bytes {
+        return Err(LuminaError::Other(
+            "SSH command output exceeds size limit".into(),
+        ));
+    }
+    String::from_utf8(bytes).map_err(|error| LuminaError::Transport(error.to_string()))
+}
+
+fn read_bounded_bytes(reader: &mut impl Read, max_bytes: u64) -> Result<Vec<u8>> {
+    let cap = usize::try_from(max_bytes)
+        .unwrap_or(usize::MAX)
+        .min(MAX_SFTP_READ_BYTES);
+    let mut out = Vec::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let read = reader
+            .read(&mut buffer)
+            .map_err(|error| LuminaError::Transport(error.to_string()))?;
+        if read == 0 {
+            break;
+        }
+        if out
+            .len()
+            .checked_add(read)
+            .is_none_or(|length| length > cap)
+        {
+            return Err(LuminaError::Other("SFTP file exceeds size limit".into()));
+        }
+        out.extend_from_slice(&buffer[..read]);
+    }
+    Ok(out)
+}
+
+fn validate_remote_upload_target(remote_path: &str) -> Result<&Path> {
+    let target = Path::new(remote_path);
+    let valid_name = target
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| !name.is_empty() && name != "." && name != "..");
+    if remote_path.is_empty() || remote_path.ends_with('/') || !valid_name {
+        return Err(LuminaError::InvalidInput(
+            "SFTP upload target must include a file name".into(),
+        ));
+    }
+    Ok(target)
 }
 
 fn sftp_error(error: ssh2::Error) -> LuminaError {
@@ -463,4 +507,71 @@ mod download_tests {
     // The real method opens SSH and passes that reader into this exact writer.
     // These tests exercise real local files and controlled reader failures;
     // they do not claim a physical SSH/network reproduction.
+}
+
+#[cfg(test)]
+mod bounded_io_tests {
+    use std::io::Cursor;
+
+    use super::{
+        MAX_SFTP_READ_BYTES, read_bounded_bytes, read_bounded_string, validate_remote_upload_target,
+    };
+
+    #[test]
+    fn read_bounded_string_accepts_within_limit() {
+        assert_eq!(
+            read_bounded_string(&mut Cursor::new(b"hello".to_vec()), 5).unwrap(),
+            "hello"
+        );
+    }
+
+    #[test]
+    fn read_bounded_string_rejects_over_limit() {
+        let error = read_bounded_string(&mut Cursor::new(b"hello!".to_vec()), 5).unwrap_err();
+        assert!(error.to_string().contains("output exceeds size limit"));
+    }
+
+    #[test]
+    fn read_bounded_bytes_accepts_exact_limit() {
+        assert_eq!(
+            read_bounded_bytes(&mut Cursor::new(vec![7; 128]), 128).unwrap(),
+            vec![7; 128]
+        );
+    }
+
+    #[test]
+    fn read_bounded_bytes_rejects_over_limit() {
+        let error = read_bounded_bytes(&mut Cursor::new(vec![7; 129]), 128).unwrap_err();
+        assert!(error.to_string().contains("file exceeds size limit"));
+    }
+
+    #[test]
+    fn read_bounded_bytes_caps_u64_max_at_sftp_limit() {
+        let cap = usize::try_from(u64::MAX)
+            .unwrap_or(usize::MAX)
+            .min(MAX_SFTP_READ_BYTES);
+        assert_eq!(cap, MAX_SFTP_READ_BYTES);
+        let error =
+            read_bounded_bytes(&mut Cursor::new(vec![1; MAX_SFTP_READ_BYTES + 1]), u64::MAX)
+                .unwrap_err();
+        assert!(error.to_string().contains("file exceeds size limit"));
+    }
+
+    #[test]
+    fn validate_remote_upload_target_accepts_file_paths() {
+        assert_eq!(
+            validate_remote_upload_target("/tmp/report.txt").unwrap(),
+            std::path::Path::new("/tmp/report.txt")
+        );
+    }
+
+    #[test]
+    fn validate_remote_upload_target_rejects_empty_trailing_dot_and_parent() {
+        for path in ["", "/tmp/", "..", "."] {
+            assert!(
+                validate_remote_upload_target(path).is_err(),
+                "accepted {path:?}"
+            );
+        }
+    }
 }

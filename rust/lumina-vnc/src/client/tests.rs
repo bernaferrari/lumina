@@ -445,3 +445,14 @@ fn an_unanswered_incremental_request_is_not_repeated() {
     }
     assert_eq!(received.len(), 20, "Two requests of 10 bytes, not three");
 }
+
+#[test]
+fn cursor_hotspot_is_clamped_to_cursor_bounds() {
+    let (mut client, mut server_end) = loopback_client(4, 4);
+    // 2x2 RGBA cursor: 16 pixel bytes followed by one mask byte per row.
+    send(&mut server_end, &[0xffu8; 18]);
+    client.decode_rectangle(9, 8, 2, 2, PSEUDO_CURSOR).unwrap();
+    let cursor = client.cursor_state().unwrap();
+    assert_eq!(cursor.hotspot_x, 1);
+    assert_eq!(cursor.hotspot_y, 1);
+}

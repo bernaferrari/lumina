@@ -83,6 +83,13 @@ pub struct Decryptor {
     highest_seen: Option<u64>,
 }
 
+fn validate_nonce_prefix(nonce: &Nonce) -> Result<()> {
+    if nonce[..4] != [0; 4] {
+        return Err(LuminaError::Crypto("invalid record nonce prefix".into()));
+    }
+    Ok(())
+}
+
 impl Decryptor {
     pub fn new(key: &[u8; 32]) -> Self {
         Self {
@@ -102,6 +109,7 @@ impl Decryptor {
         ciphertext: &[u8],
         aad: &[u8],
     ) -> Result<Vec<u8>> {
+        validate_nonce_prefix(nonce)?;
         let seq = seq_from_nonce(nonce);
         if self.highest_seen.is_some_and(|highest| seq <= highest) {
             return Err(LuminaError::Crypto(
@@ -154,6 +162,7 @@ impl Decryptor {
         let (nonce_bytes, ciphertext) = blob.split_at(12);
         let mut nonce = [0u8; 12];
         nonce.copy_from_slice(nonce_bytes);
+        validate_nonce_prefix(&nonce)?;
         self.cipher
             .decrypt(
                 (&nonce).into(),
@@ -229,5 +238,17 @@ mod tests {
         assert_eq!(dec.decrypt_packet_unchecked(&b).unwrap(), b"frame-b");
         assert_eq!(dec.decrypt_packet_unchecked(&a).unwrap(), b"frame-a");
         assert_eq!(dec.decrypt_packet_unchecked(&b).unwrap(), b"frame-b");
+    }
+
+    #[test]
+    fn nonzero_nonce_prefix_is_rejected_by_checked_and_unchecked_decrypt() {
+        let key = [0x77u8; 32];
+        let mut enc = Encryptor::new(&key);
+        let mut record = enc.encrypt(b"secret").unwrap();
+        record[0] = 1;
+        let mut checked = Decryptor::new(&key);
+        let unchecked = Decryptor::new(&key);
+        assert!(checked.decrypt_packet(&record).is_err());
+        assert!(unchecked.decrypt_packet_unchecked(&record).is_err());
     }
 }

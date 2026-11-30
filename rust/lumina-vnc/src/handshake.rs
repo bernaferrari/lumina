@@ -14,6 +14,7 @@ use crate::transport::VncTransport;
 use crate::vencrypt::{CertificateAuth, SECURITY_VENCRYPT, negotiate_vencrypt};
 
 pub(crate) const MAX_TEXT_BYTES: usize = 64 * 1024 * 1024;
+const MAX_HANDSHAKE_TEXT_BYTES: usize = 64 * 1024;
 
 pub(crate) struct OpenedVnc {
     pub(crate) stream: VncTransport,
@@ -50,7 +51,7 @@ pub(crate) fn open_rfb(stream: VncTransport, options: &VncConnectOptions) -> Res
     let mut init = [0u8; 24];
     handshake.read_fully(&mut init)?;
     let name_length = crate::protocol::read_u32_be(&init, 20) as usize;
-    if name_length > MAX_TEXT_BYTES {
+    if name_length > MAX_HANDSHAKE_TEXT_BYTES {
         return Err(LuminaError::Other(format!(
             "server name length {name_length} exceeds limit"
         )));
@@ -227,7 +228,7 @@ impl RfbHandshake<'_> {
         if length == 0 {
             return Ok("unknown".to_string());
         }
-        if length > MAX_TEXT_BYTES {
+        if length > MAX_HANDSHAKE_TEXT_BYTES {
             return Err(LuminaError::Other(format!(
                 "security reason length {length} exceeds limit"
             )));

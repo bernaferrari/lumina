@@ -286,7 +286,9 @@ fn run(shared: Arc<Shared>) {
                 {
                     slot.attempted = Some(epoch);
                     slot.retryable = false;
-                    break Some((slot.id, slot.job.as_ref().unwrap().clone()));
+                    if let Some(job) = slot.job.as_ref() {
+                        break Some((slot.id, job.clone()));
+                    }
                 }
                 if work.closing {
                     break None;

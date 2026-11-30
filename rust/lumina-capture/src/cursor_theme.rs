@@ -7,6 +7,8 @@ use lumina_core::remote_cursor::{CursorShape, MAX_CURSOR_EDGE};
 #[cfg(any(target_os = "linux", test))]
 use std::{
     collections::HashMap,
+    fs::File,
+    io::Read,
     path::{Path, PathBuf},
 };
 
@@ -39,6 +41,11 @@ const SHAPES: &[&str] = &[
     "zoom-in",
 ];
 const IMAGE: u32 = 0xfffd_0002;
+
+#[cfg(any(target_os = "linux", test))]
+const MAX_XCURSOR_BYTES: usize = 2 * 1024 * 1024;
+#[cfg(any(target_os = "linux", test))]
+const MAX_INDEX_THEME_BYTES: usize = 64 * 1024;
 
 #[cfg(any(target_os = "linux", test))]
 #[derive(Default)]
@@ -100,7 +107,7 @@ fn load_theme_shapes() -> Vec<CursorShape> {
     let mut shapes = Vec::new();
     for name in SHAPES {
         if let Some(file) = find_cursor(&dirs, &theme, name, 0)
-            && let Ok(bytes) = std::fs::read(&file)
+            && let Ok(bytes) = read_bounded_bytes(&file, MAX_XCURSOR_BYTES)
         {
             for shape in parse_xcursor(&bytes, size) {
                 // Theme aliases often resolve to the same raster.
@@ -131,10 +138,37 @@ fn icon_dirs() -> Vec<PathBuf> {
     dirs
 }
 
+#[cfg(any(target_os = "linux", test))]
+fn invalid_cursor_component(value: &str) -> bool {
+    value.is_empty() || value == "." || value == ".." || value.contains(['/', '\\', '\0'])
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn read_bounded_bytes(path: impl AsRef<Path>, limit: usize) -> std::io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    File::open(path)?
+        .take(limit.saturating_add(1) as u64)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > limit {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "cursor file exceeds size limit",
+        ));
+    }
+    Ok(bytes)
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn read_bounded_string(path: impl AsRef<Path>, limit: usize) -> std::io::Result<String> {
+    let bytes = read_bounded_bytes(path, limit)?;
+    String::from_utf8(bytes)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))
+}
+
 /// Follows `Inherits=` like libXcursor, with a depth bound against cycles.
 #[cfg(any(target_os = "linux", test))]
 fn find_cursor(dirs: &[PathBuf], theme: &str, name: &str, depth: u8) -> Option<PathBuf> {
-    if depth > 4 || theme.contains('/') {
+    if depth > 4 || invalid_cursor_component(theme) || invalid_cursor_component(name) {
         return None;
     }
     for dir in dirs {
@@ -144,7 +178,9 @@ fn find_cursor(dirs: &[PathBuf], theme: &str, name: &str, depth: u8) -> Option<P
         }
     }
     for dir in dirs {
-        let Ok(index) = std::fs::read_to_string(dir.join(theme).join("index.theme")) else {
+        let Ok(index) =
+            read_bounded_string(dir.join(theme).join("index.theme"), MAX_INDEX_THEME_BYTES)
+        else {
             continue;
         };
         for parent in index
@@ -165,8 +201,9 @@ fn find_cursor(dirs: &[PathBuf], theme: &str, name: &str, depth: u8) -> Option<P
 /// First frame of every image at the nominal size; pixels are premultiplied ARGB.
 fn parse_xcursor(bytes: &[u8], size: u32) -> Vec<CursorShape> {
     let u32_at = |at: usize| {
+        let end = at.checked_add(4)?;
         bytes
-            .get(at..at + 4)
+            .get(at..end)
             .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
     };
     if bytes.get(0..4) != Some(b"Xcur") {
@@ -187,12 +224,10 @@ fn parse_xcursor(bytes: &[u8], size: u32) -> Vec<CursorShape> {
             continue;
         }
         let at = position as usize;
-        let (Some(width), Some(height), Some(hx), Some(hy)) = (
-            u32_at(at + 16),
-            u32_at(at + 20),
-            u32_at(at + 24),
-            u32_at(at + 28),
-        ) else {
+        let field = |offset: usize| at.checked_add(offset).and_then(u32_at);
+        let (Some(width), Some(height), Some(hx), Some(hy)) =
+            (field(16), field(20), field(24), field(28))
+        else {
             continue;
         };
         if width == 0
@@ -210,8 +245,19 @@ fn parse_xcursor(bytes: &[u8], size: u32) -> Vec<CursorShape> {
         }) {
             continue;
         }
-        let start = at + 36;
-        let Some(pixels) = bytes.get(start..start + (width * height * 4) as usize) else {
+        let Some(start) = at.checked_add(36) else {
+            continue;
+        };
+        let Some(pixel_bytes) = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|pixels| pixels.checked_mul(4))
+        else {
+            continue;
+        };
+        let Some(end) = start.checked_add(pixel_bytes) else {
+            continue;
+        };
+        let Some(pixels) = bytes.get(start..end) else {
             continue;
         };
         let rgba = pixels
@@ -303,5 +349,23 @@ mod tests {
         assert!(parse_xcursor(&xcursor(2, 2, 1, 0), 32).is_empty());
         assert!(parse_xcursor(b"nope", 24).is_empty());
         assert!(parse_xcursor(&xcursor(2, 2, 5, 0), 24).is_empty());
+    }
+
+    #[test]
+    fn extreme_image_positions_do_not_overflow_or_panic() {
+        for position in [u32::MAX, u32::MAX - 20] {
+            let mut bytes = xcursor(2, 2, 1, 0);
+            bytes[24..28].copy_from_slice(&position.to_le_bytes());
+            assert!(parse_xcursor(&bytes, 24).is_empty());
+        }
+    }
+
+    #[test]
+    fn cursor_components_reject_traversal_and_nul() {
+        let dirs = [PathBuf::from("/tmp")];
+        for invalid in ["..", ".", "foo\\bar", "foo/bar", "a\0b"] {
+            assert!(find_cursor(&dirs, invalid, "default", 0).is_none());
+            assert!(find_cursor(&dirs, "default", invalid, 0).is_none());
+        }
     }
 }

@@ -60,7 +60,7 @@ require the generated Kotlin/Swift binding path described in
 | Android JNI + iOS native inputs | `MOBILE_SCOPE=android ./scripts/build-rust-mobile.sh` or `MOBILE_SCOPE=ios ./scripts/build-rust-mobile.sh` | Native libraries/XCFramework and bindings for the selected toolchain; not an app or device result |
 | Desktop run | `./gradlew :app:desktop:run --no-daemon` | Local Compose Desktop process |
 | Android debug APK | `./gradlew :app:android:assembleDebug --no-daemon` | Local APK build; use `scripts/check-android-apk.sh` after assembly |
-| Web unit tests | `for f in app/web/test/*.test.mjs; do node "$f"; done` | Node contract tests without a browser or remote service |
+| Web unit tests | `make web-check` | TypeScript checking plus Node contract tests without a browser or remote service; requires locked website dependencies (`cd website && pnpm install --frozen-lockfile`) |
 | Documentation contract | `./scripts/check-docs.sh` or `make docs-check` | Local file/link/fence/module/extension contract checks |
 | Hermetic script gate | `python3 scripts/test-workflows.py` | Installer, packaging, release-metadata, docs and resource fixtures; no network, device or compiled Lumina artifact |
 | Broad local gate | `make test` or `./scripts/ship.sh` | Configured local Rust/Kotlin/web checks only |

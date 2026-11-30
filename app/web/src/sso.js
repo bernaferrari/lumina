@@ -90,7 +90,7 @@ export async function fetchSsoConfig(baseUrl = relayBaseUrl()) {
   const origin = relayOrigin(baseUrl);
   if (!origin || origin !== window.location.origin) return { enabled: false };
   try {
-    const res = await fetch(`${origin}/v1/auth/sso/config`, { redirect: "error" });
+    const res = await fetch(`${origin}/v1/auth/sso/config`, { redirect: "error", signal: AbortSignal.timeout(10_000) });
     if (!res.ok) return { enabled: false };
     return await res.json();
   } catch {

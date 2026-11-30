@@ -278,9 +278,9 @@ pub(crate) struct Args {
     #[arg(long, default_value_t = false, help_heading = "Picture and sound")]
     pub(crate) audio: bool,
 
-    /// MoQT relay URL for Media over QUIC (e.g. `https://127.0.0.1:4443/`). Requires `moq-relay-ietf` listening.
-    #[arg(long, help_heading = "Relay")]
-    pub(crate) moq_relay: Option<String>,
+    /// Loopback MoQT relay URL for anonymous development media (for example `https://127.0.0.1:4443/`).
+    #[arg(long, help_heading = "Relay", value_parser = crate::moq_publish::loopback_relay_url)]
+    pub(crate) moq_relay: Option<url::Url>,
     /// Maximum simultaneous viewers per transport (direct QUIC or relay). 0 disables new viewers.
     #[arg(long, default_value_t = relay_host::DEFAULT_MAX_VIEWERS, help_heading = "Network")]
     pub(crate) max_viewers: usize,

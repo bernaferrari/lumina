@@ -42,7 +42,9 @@ impl SCStreamOutputTrait for SckFrameHandler {
             return;
         }
 
-        let format = pixel_format_from_cv(pixel_buffer.pixel_format());
+        let Some(format) = pixel_format_from_cv(pixel_buffer.pixel_format()) else {
+            return;
+        };
         let stride = if format == PixelFormat::Nv12 {
             u32::try_from(pixel_buffer.bytes_per_row_of_plane(0)).unwrap_or(width)
         } else {
@@ -204,10 +206,11 @@ impl CaptureBackend for SckBackend {
     }
 
     fn capture_frame(&mut self) -> Result<CapturedFrame> {
-        if self.source.is_none() {
-            self.source = Some(self.open_source()?);
-        }
-        match self.source.as_mut().expect("active capture source") {
+        let source = match self.source.as_mut() {
+            Some(source) => source,
+            None => self.source.insert(self.open_source()?),
+        };
+        match source {
             CaptureSource::Screen(screen) => screen.capture_frame(),
             CaptureSource::Scrap(fallback) => fallback.capture_frame(),
         }
@@ -221,17 +224,49 @@ impl CaptureBackend for SckBackend {
 }
 
 fn cm_time_to_micros(value: i64, timescale: i32) -> u64 {
-    if timescale <= 0 {
+    if value < 0 || timescale <= 0 {
         return now_micros();
     }
     let micros = (value as f64 / f64::from(timescale)) * 1_000_000.0;
-    u64::try_from(micros as i64).unwrap_or_else(|_| now_micros())
+    if !micros.is_finite() || micros >= u64::MAX as f64 {
+        return now_micros();
+    }
+    micros as u64
 }
 
 fn now_micros() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .expect("clock after epoch")
+        .unwrap_or_default()
         .as_micros()
         .min(u64::MAX as u128) as u64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{cm_time_to_micros, now_micros};
+
+    #[test]
+    fn cm_time_to_micros_converts_valid_core_media_times() {
+        assert_eq!(cm_time_to_micros(1_500, 600), 2_500_000);
+        assert_eq!(cm_time_to_micros(0, 600), 0);
+    }
+
+    #[test]
+    fn cm_time_to_micros_falls_back_for_invalid_or_out_of_range_times() {
+        for (value, timescale) in [(-1, 600), (1, 0), (1, -600), (i64::MAX, 1)] {
+            let before = now_micros().saturating_sub(1_000);
+            let converted = cm_time_to_micros(value, timescale);
+            let after = now_micros().saturating_add(1_000);
+            assert!(
+                (before..=after).contains(&converted),
+                "{value}/{timescale} did not fall back near now: {converted} not in {before}..={after}"
+            );
+        }
+    }
+
+    #[test]
+    fn now_micros_returns_a_unix_timestamp_without_panicking() {
+        assert!(now_micros() > 0);
+    }
 }

@@ -92,8 +92,11 @@ export function buildVideoPacket(width, height, timestampUs, keyframe, payload, 
   packet[3] = 0x31; // 1
   // flags: bit 0 = keyframe, bit 1 = encrypted
   view.setUint8(4, (keyframe ? 0x01 : 0x00) | (encrypted ? 0x02 : 0));
-  // timestamp (u64 LE)
-  view.setBigInt64(5, BigInt(timestampUs), true);
+  // timestamp (u64 LE): tolerate floating-point performance/VideoFrame timestamps.
+  const normalizedTimestamp = typeof timestampUs === "bigint"
+    ? (timestampUs < 0n ? 0n : timestampUs)
+    : BigInt(Math.max(0, Math.trunc(Number.isFinite(timestampUs) ? timestampUs : 0)));
+  view.setBigUint64(5, normalizedTimestamp, true);
   // width, height (u32 LE)
   view.setUint32(13, width, true);
   view.setUint32(17, height, true);

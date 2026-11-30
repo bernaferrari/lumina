@@ -35,15 +35,14 @@ Subscriber path:
 
 **Connect URL examples:**
 - Local relay: `https://localhost:4443` (`make moq-relay` → `scripts/start-moq-relay.sh`)
-- Interop: `https://interop-relay.cloudflare.mediaoverquic.com:443`
-- Direct host (future): same `moq-native-ietf` client with `https://host:4443/...` + pinned cert
+- Supported host development mode: loopback relay only, for example `https://127.0.0.1:4443/`
 
 
 | | **[cloudflare/moq-rs](https://github.com/cloudflare/moq-rs)** | **moq-dev / `moq-net`** (crates.io) |
 |---|----------------------------------------------------------------|-------------------------------------|
 | **Crates** | `moq-transport`, `moq-native-ietf`, `moq-relay-ietf`, `moq-pub` | `moq-net` (was `moq-lite`) |
 | **Protocol** | IETF **MoQT** (main = draft-14; prod branch = draft-07) | **moq-lite** + optional full MoQT ALPNs |
-| **Interop** | Public relay: `https://interop-relay.cloudflare.mediaoverquic.com:443` | moq-dev ecosystem / `moq-native` examples |
+| **Interop** | Upstream experimentation only; not a supported Lumina publisher target | moq-dev ecosystem / `moq-native` examples |
 | **Lumina fit** | **Recommended** for “real MOQ”, relay fanout, Cloudflare alignment | Simpler pub/sub API; not the same as Cloudflare prod |
 
 **Yes — `cloudflare/moq-rs` should drive our implementation.** Use published crates (`moq-transport`, `moq-native-ietf`) and copy patterns from:
@@ -59,18 +58,18 @@ Lumina still carries **encoded video in our `VideoPacket` framing** on a MoQT tr
 | Path | Port | ALPN / wire |
 |------|------|-------------|
 | Lumina QUIC (legacy) | **4433** | `lumina/1` |
-| MOQ (target) | **4443** (LAN) or **443** via relay | MoQT / WebTransport per `moq-native-ietf` |
+| MOQ (development) | **4443** on loopback | MoQT / WebTransport per `moq-native-ietf` |
 
 ## Current repo state
 
 - **`lumina-moq`:** `moq-transport` + `moq-native-ietf` publisher/subscriber; namespace `lumina`, track `video`, `VideoPacket` payloads.
-- **Host:** `lumina-host-agent --moq-relay <https://host:4443/>` bridges capture → MoQT publisher.
+- **Host:** `lumina-host-agent --moq-relay https://127.0.0.1:4443/` bridges capture → MoQT publisher in anonymous loopback development; shared media is plaintext at the relay.
 - **Viewer:** `lumina-ffi` MoQT subscriber → encoded/frame pumps when `TransportType.MOQ`.
 - **Smoke:** `./scripts/moq-smoke.sh` (relay must be running separately).
 
 ## WAN / 9-digit ID
 
-Relay today only negotiates **metadata** (`agreedTransport`). MOQ **media** uses a **MoQT relay** (`make moq-relay`). **Control** uses Lumina **QUIC** on 4433 alongside MOQ video (`docs/MOQ_SMOKE.md`).
+Relay today only negotiates **metadata** (`agreedTransport`). MOQ **media** uses a loopback **MoQT relay** (`make moq-relay`) in development. **Control** uses Lumina **QUIC** on 4433 alongside MOQ video (`docs/MOQ_SMOKE.md`). LAN or remote MoQ publication is not currently supported.
 
 ## Related
 

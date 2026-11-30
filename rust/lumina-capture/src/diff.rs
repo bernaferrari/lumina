@@ -51,6 +51,7 @@ pub struct TileGrid {
     rows: u32,
     stride: usize,
     bytes_per_pixel: usize,
+    format: PixelFormat,
     /// Rows of interleaved chroma that follow the luma plane (NV12 only).
     chroma_rows: usize,
     /// Exact copy of the frame's comparable bytes.
@@ -72,6 +73,7 @@ impl TileGrid {
             rows: layout.rows,
             stride: layout.stride,
             bytes_per_pixel: layout.bytes_per_pixel,
+            format: frame.format,
             chroma_rows: layout.chroma_rows,
             data: frame.data.clone(),
         }
@@ -87,6 +89,7 @@ impl TileGrid {
         self.rows = layout.rows;
         self.stride = layout.stride;
         self.bytes_per_pixel = layout.bytes_per_pixel;
+        self.format = frame.format;
         self.chroma_rows = layout.chroma_rows;
         self.data.clone_from(&frame.data);
     }
@@ -103,6 +106,7 @@ impl TileGrid {
             || self.height != other.height
             || self.stride != other.stride
             || self.bytes_per_pixel != other.bytes_per_pixel
+            || self.format != other.format
             || self.chroma_rows != other.chroma_rows
         {
             return vec![DirtyRect {
@@ -122,6 +126,7 @@ impl TileGrid {
         let layout = FrameLayout::of(frame)?;
         if self.stride != layout.stride
             || self.bytes_per_pixel != layout.bytes_per_pixel
+            || self.format != frame.format
             || self.chroma_rows != layout.chroma_rows
             || self.cols != layout.cols
             || self.rows != layout.rows
@@ -253,9 +258,16 @@ struct FrameLayout {
 
 impl FrameLayout {
     fn of(frame: &CapturedFrame) -> Result<Self> {
+        if !frame.has_valid_dimensions() {
+            return Err(LuminaError::Capture("invalid frame dimensions".into()));
+        }
         let (bytes_per_pixel, plane_height) = frame_layout(frame);
         let stride = frame.stride as usize;
-        let width_bytes = frame.width as usize * bytes_per_pixel;
+        let width_bytes = if frame.format == PixelFormat::Nv12 {
+            2 * (frame.width as usize).div_ceil(2)
+        } else {
+            frame.width as usize * bytes_per_pixel
+        };
         // NV12 packs the interleaved chroma plane after `plane_height` luma
         // rows (same stride, half the rows); it must be present too.
         let chroma_rows = chroma_plane_rows(frame);
@@ -297,7 +309,7 @@ fn frame_layout(frame: &CapturedFrame) -> (usize, usize) {
 #[inline]
 fn chroma_plane_rows(frame: &CapturedFrame) -> usize {
     match frame.format {
-        PixelFormat::Nv12 => frame.height as usize / 2,
+        PixelFormat::Nv12 => (frame.height as usize).div_ceil(2),
         PixelFormat::Rgba | PixelFormat::Bgra => 0,
     }
 }
@@ -352,9 +364,9 @@ fn nv12_tile_chroma_bytes_equal(
     height: u32,
 ) -> bool {
     let uv_offset = stride.saturating_mul(height as usize);
-    let uv_rows = height as usize / 2;
+    let uv_rows = (height as usize).div_ceil(2);
     let start_x = (tile_x * TILE_SIZE) as usize;
-    let end_x = (((tile_x + 1) * TILE_SIZE).min(width) & !1) as usize;
+    let end_x = ((tile_x + 1) * TILE_SIZE).min(width).div_ceil(2) as usize * 2;
     let start_y = (tile_y * TILE_SIZE / 2) as usize;
     let end_y = (((tile_y + 1) * TILE_SIZE / 2).min(uv_rows as u32)) as usize;
 
@@ -779,5 +791,65 @@ mod tests {
         frame.data.truncate((64 * 64) as usize + 64);
         let error = TileGrid::from_frame(&frame).unwrap_err();
         assert!(error.to_string().contains("plane height"));
+    }
+    #[test]
+    fn nv12_odd_width_bottom_right_v_change_is_detected_with_padded_stride() {
+        fn odd_nv12() -> CapturedFrame {
+            let stride = 4u32;
+            let y_len = stride as usize * 3;
+            let mut data = vec![0u8; y_len + stride as usize * 2];
+            data[..y_len].fill(0x40);
+            data[y_len..].fill(0x80);
+            CapturedFrame {
+                width: 3,
+                height: 3,
+                stride,
+                timestamp_us: 0,
+                data,
+                format: PixelFormat::Nv12,
+                #[cfg(all(feature = "sck", target_os = "macos"))]
+                pixel_buffer: None,
+            }
+        }
+        let a = odd_nv12();
+        let mut b = odd_nv12();
+        // Final V sample of the bottom-right odd-width chroma pair.
+        b.data[4 * 3 + 4 + 3] = 0x90;
+        assert_eq!(
+            dirty_regions(&a, &b).expect("grid build"),
+            vec![DirtyRect {
+                x: 0,
+                y: 0,
+                width: 3,
+                height: 3
+            }]
+        );
+    }
+    #[test]
+    fn format_only_change_on_same_bytes_is_full_redraw() {
+        fn packed(format: PixelFormat) -> CapturedFrame {
+            CapturedFrame {
+                width: 2,
+                height: 1,
+                stride: 8,
+                timestamp_us: 0,
+                data: vec![255, 0, 0, 255, 0, 0, 255, 255],
+                format,
+                #[cfg(all(feature = "sck", target_os = "macos"))]
+                pixel_buffer: None,
+            }
+        }
+        let rgba = packed(PixelFormat::Rgba);
+        let bgra = packed(PixelFormat::Bgra);
+        let full = vec![DirtyRect {
+            x: 0,
+            y: 0,
+            width: 2,
+            height: 1,
+        }];
+        assert_eq!(dirty_regions(&rgba, &bgra).expect("grid build"), full);
+        let mut differ = FrameDiffer::new();
+        assert_eq!(differ.diff(&rgba).expect("baseline"), full);
+        assert_eq!(differ.diff(&bgra).expect("format diff"), full);
     }
 }

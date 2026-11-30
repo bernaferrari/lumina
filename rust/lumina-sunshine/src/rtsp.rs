@@ -5,8 +5,8 @@
 use crate::{Codec, Error};
 use starfire_core::rtsp::{AnnounceConfig, RtspSession, SdpInfo, StreamSetup};
 use std::io::{Read, Write};
-use std::net::{IpAddr, TcpStream};
-use std::time::Duration;
+use std::net::{IpAddr, TcpStream, ToSocketAddrs};
+use std::time::{Duration, Instant};
 
 const MAX_RTSP_URL_BYTES: usize = 512;
 const MAX_RTSP_HEADER_BYTES: usize = 16 * 1024;
@@ -108,12 +108,34 @@ impl BoundedRtspClient {
 
         let mut packet = request.into_bytes();
         packet.extend_from_slice(body);
-        let mut stream = TcpStream::connect((self.host.as_str(), self.port))?;
+        let mut stream = connect_bounded(&self.host, self.port, self.timeout)?;
         stream.set_read_timeout(Some(self.timeout))?;
         stream.set_write_timeout(Some(self.timeout))?;
         stream.write_all(&packet)?;
         read_response(&mut stream)
     }
+}
+
+fn connect_bounded(host: &str, port: u16, timeout: Duration) -> std::io::Result<TcpStream> {
+    let deadline = Instant::now()
+        .checked_add(timeout)
+        .unwrap_or_else(Instant::now);
+    let mut last_error = None;
+    for addr in (host, port).to_socket_addrs()? {
+        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+            break;
+        };
+        if remaining.is_zero() {
+            break;
+        }
+        match TcpStream::connect_timeout(&addr, remaining) {
+            Ok(stream) => return Ok(stream),
+            Err(error) => last_error = Some(error),
+        }
+    }
+    Err(last_error.unwrap_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::TimedOut, "RTSP connect timed out")
+    }))
 }
 
 fn contains_control(value: &str) -> bool {
@@ -444,7 +466,10 @@ fn announce(c: &AnnounceConfig, codec: Codec, host: &str) -> String {
         format!("a=x-nv-video[0].clientViewportWd:{}", c.width),
         format!("a=x-nv-video[0].clientViewportHt:{}", c.height),
         format!("a=x-nv-video[0].maxFPS:{}", c.fps),
-        format!("a=x-nv-video[0].clientRefreshRateX100:{}", c.fps * 100),
+        format!(
+            "a=x-nv-video[0].clientRefreshRateX100:{}",
+            c.fps.saturating_mul(100)
+        ),
         format!("a=x-nv-video[0].packetSize:{packet_size}"),
         "a=x-nv-video[0].rateControlMode:4".into(),
         "a=x-nv-video[0].timeoutLengthMs:7000".into(),
@@ -832,5 +857,23 @@ mod tests {
             }));
             assert!(result.is_ok(), "random RTSP response panicked at {length}");
         }
+    }
+
+    #[test]
+    fn announce_saturates_extreme_fps() {
+        let c = AnnounceConfig {
+            fps: u32::MAX,
+            ..AnnounceConfig::default()
+        };
+        let body = announce(&c, Codec::Hevc, "127.0.0.1");
+        assert!(body.contains("clientRefreshRateX100:4294967295"));
+    }
+
+    #[test]
+    fn connect_bounded_zero_timeout_fails_promptly() {
+        let started = Instant::now();
+        let result = connect_bounded("127.0.0.1", 9, Duration::ZERO);
+        assert!(result.is_err());
+        assert!(started.elapsed() < Duration::from_millis(250));
     }
 }

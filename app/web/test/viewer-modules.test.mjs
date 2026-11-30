@@ -4,7 +4,9 @@ import { readFile } from "node:fs/promises";
 import { rttTone, signalLevel, createHealthMonitor } from "../src/viewer-health.js";
 import { isTypingTarget } from "../src/viewer-dom.js";
 import { hostMouseButton } from "../src/viewer-input.js";
-import { computeEncoderSettings, buildEncoderConfiguration, bitstreamOptions } from "../src/host-video.js";
+import { computeEncoderSettings, buildEncoderConfiguration, bitstreamOptions, buildVideoPacket } from "../src/host-video.js";
+import { parseVideoPacket } from "../src/protocol.js";
+import { createGatewayConnector } from "../src/viewer-gateway.js";
 import { assertValidRelayBaseUrl } from "../src/host-relay.js";
 import { createHandshakeInbox } from "../src/host-signaling.js";
 import { LatestVideoSlot } from "../src/latest-slot.js";
@@ -203,6 +205,132 @@ test("viewer-events routes metrics, numeric-keyed displays, and validated displa
   events.handleSessionEvent({ type: "display_selection", request_id: "bad", index: 0, accepted: true });
   events.handleSessionEvent({ type: "display_selection", request_id: 2, index: 1, accepted: true });
   assert.deepEqual(selections, [{ request_id: 2, index: 1, accepted: true }]);
+});
+
+test("host-video buildVideoPacket handles fractional and negative timestamps cleanly", () => {
+  const fractional = parseVideoPacket(buildVideoPacket(1280, 720, 123456.78, true, new Uint8Array([1, 2, 3])));
+  assert.ok(fractional);
+  assert.equal(fractional.timestampUs, 123456);
+
+  const negative = parseVideoPacket(buildVideoPacket(640, 480, -42.5, false, new Uint8Array([9])));
+  assert.ok(negative);
+  assert.equal(negative.timestampUs, 0);
+
+  const nanTs = parseVideoPacket(buildVideoPacket(640, 480, Number.NaN, false, new Uint8Array([9])));
+  assert.ok(nanTs);
+  assert.equal(nanTs.timestampUs, 0);
+});
+
+function makeHarness(WebSocketClass, connectTimeoutMs = 15_000, options = {}) {
+  const statuses = [];
+  const overlays = [];
+  const reconnects = [];
+  let teardowns = 0;
+  const state = { socket: null, connected: false, transport: null };
+  const runtime = { connectionAttempt: 0, suppressAutoReconnect: false, userInitiatedDisconnect: false };
+  const connector = createGatewayConnector({
+    els: {},
+    state,
+    runtime,
+    view: {
+      showSession() {},
+      setPathChip() {},
+      setStatus: (text, tone) => statuses.push({ text, tone }),
+      showOverlay: (message, visible, opts) => overlays.push({ message, visible, opts }),
+    },
+    video: {
+      probeCodecs: async () => ["H264"],
+      ingestVideoPacket() {},
+      closeDecoder() {},
+    },
+    sessionAudio: { resetAudioState() {} },
+    sessionFiles: { clearFileTransfers() {} },
+    health: { start() {} },
+    reconnectScheduler: { clearTimers() {} },
+    teardownTransports() { teardowns += 1; },
+    resetSessionUi() {},
+    handleJsonMessage: options.handleJsonMessage ?? (() => {}),
+    scheduleAutoReconnect: (reason) => reconnects.push(reason),
+    WebSocketClass,
+    setupDragDropFn() {},
+    readSessionCredentialFn: options.readSessionCredentialFn ?? (() => null),
+    storage: options.storage ?? null,
+    connectTimeoutMs,
+  });
+  return { connector, statuses, overlays, reconnects, state, runtime, getTeardowns: () => teardowns };
+}
+
+test("viewer-gateway handles WebSocket constructor errors, auth refusal 1008, and connect timeouts", async (t) => {
+  // 1. Throwing WebSocket constructor cleans up without unhandled rejection.
+  class ThrowingSocket {
+    constructor() { throw new Error("SecurityError"); }
+  }
+  const h1 = makeHarness(ThrowingSocket);
+  await h1.connector.connect("ws://127.0.0.1:8090");
+  assert.equal(h1.state.socket, null);
+  assert.ok(h1.getTeardowns() >= 2);
+  assert.match(h1.statuses.at(-1).text, /gateway connection/i);
+
+  // 2. Policy/auth refusal (close code 1008) stops auto-reconnect.
+  class FakeSocket {
+    constructor() { this.listeners = new Map(); this.closed = false; }
+    addEventListener(type, fn) { this.listeners.set(type, fn); }
+    emit(type, ev) { this.listeners.get(type)?.(ev); }
+    send() {}
+    close() { this.closed = true; this.emit("close", { code: 1000, reason: "" }); }
+  }
+  const h2 = makeHarness(FakeSocket);
+  await h2.connector.connect("ws://127.0.0.1:8090");
+  h2.state.socket.emit("close", { code: 1008, reason: "gateway authentication failed" });
+  assert.equal(h2.reconnects.length, 0);
+  assert.equal(h2.runtime.suppressAutoReconnect, true);
+  assert.match(h2.statuses.at(-1).text, /authentication failed/i);
+
+  // 3. Stalled connect triggers timeout and closes socket cleanly.
+  const h3 = makeHarness(FakeSocket, 25);
+  await h3.connector.connect("ws://127.0.0.1:8090");
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.equal(h3.state.socket.closed, true);
+  assert.equal(h3.reconnects.length, 0);
+  assert.match(h3.statuses.at(-1).text, /timed out/i);
+
+  // 4. Opening the WebSocket alone is not application-level success; the timer remains armed.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const h4 = makeHarness(FakeSocket, 10);
+  await h4.connector.connect("ws://127.0.0.1:8090");
+  h4.state.socket.emit("open");
+  t.mock.timers.tick(10);
+  assert.equal(h4.state.socket.closed, true);
+  assert.match(h4.statuses.at(-1).text, /timed out/i);
+
+  // 5. A connected message before the deadline clears the timer and keeps the socket open.
+  let h5;
+  h5 = makeHarness(FakeSocket, 10, {
+    handleJsonMessage(data, isCurrent) {
+      if (data.type === "connected" && isCurrent()) h5.state.connected = true;
+    },
+  });
+  await h5.connector.connect("ws://127.0.0.1:8090");
+  h5.state.socket.emit("open");
+  h5.state.socket.emit("message", { data: JSON.stringify({ type: "connected" }) });
+  t.mock.timers.tick(10);
+  assert.equal(h5.state.socket.closed, false);
+
+  // 6. URL-history storage failure is nonessential and must not block scoped token authentication.
+  const sent = [];
+  class AuthSocket extends FakeSocket {
+    send(value) { sent.push(JSON.parse(value)); }
+  }
+  const throwingStorage = {
+    setItem() { throw new Error("denied"); },
+  };
+  const h6 = makeHarness(AuthSocket, 100, {
+    storage: throwingStorage,
+    readSessionCredentialFn: (key) => key === "lumina.gatewayAccessToken" ? "scoped-token" : "ws://127.0.0.1:8090",
+  });
+  await h6.connector.connect("ws://127.0.0.1:8090");
+  h6.state.socket.emit("open");
+  assert.deepEqual(sent, [{ type: "authenticate", token: "scoped-token" }]);
 });
 
 test("service worker PUBLIC_STATIC caches every split viewer session module", async () => {

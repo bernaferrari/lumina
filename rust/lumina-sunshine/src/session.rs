@@ -195,18 +195,14 @@ impl Session {
         if self.depacketizer.take_loss() {
             self.loss_count = self.loss_count.saturating_add(1);
         }
-        if self.video_queue.keyframe_request_pending()
-            && self.last_idr.elapsed() >= Duration::from_millis(250)
+        let reassembly_needs_keyframe = self.depacketizer.needs_keyframe();
+        if self
+            .video_queue
+            .recovery_due(reassembly_needs_keyframe, self.last_idr.elapsed())
         {
             if self.request_idr().is_ok() {
                 self.video_queue.clear_keyframe_request();
             }
-            self.last_idr = Instant::now();
-        }
-        if self.depacketizer.needs_keyframe()
-            && self.last_idr.elapsed() >= Duration::from_millis(500)
-        {
-            let _ = self.request_idr();
             self.last_idr = Instant::now();
         }
         Ok(())

@@ -112,6 +112,9 @@ private fun currentPresenter(): UIViewController? {
     val scene = UIApplication.sharedApplication.connectedScenes.filterIsInstance<UIWindowScene>()
         .firstOrNull { it.activationState == UISceneActivationStateForegroundActive } ?: return null
     var presenter = scene.windows.filterIsInstance<UIWindow>().firstOrNull { it.isKeyWindow() }?.rootViewController ?: return null
-    while (presenter.presentedViewController != null) presenter = presenter.presentedViewController!!
+    while (true) {
+        val next = presenter.presentedViewController ?: break
+        presenter = next
+    }
     return presenter.takeIf { it.view.window != null && !it.isBeingDismissed() }
 }

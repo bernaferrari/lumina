@@ -1,6 +1,7 @@
 use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer, images::Image};
 use image::{ImageBuffer, Rgba};
 use lumina_core::error::{LuminaError, Result};
+use lumina_core::frame_layout::FrameLayout;
 
 use crate::frame::{CapturedFrame, PixelFormat};
 
@@ -11,6 +12,9 @@ pub fn downscale_for_encode(
     max_width: u32,
     max_height: u32,
 ) -> Result<CapturedFrame> {
+    if !frame.has_valid_dimensions() || max_width == 0 || max_height == 0 {
+        return Err(LuminaError::Capture("invalid downscale dimensions".into()));
+    }
     if frame.width <= max_width && frame.height <= max_height {
         return Ok(frame);
     }
@@ -28,11 +32,17 @@ pub fn downscale_cpu_frame(
     max_width: u32,
     max_height: u32,
 ) -> Result<CapturedFrame> {
+    if !frame.has_valid_dimensions() || max_width == 0 || max_height == 0 {
+        return Err(LuminaError::Capture("invalid downscale dimensions".into()));
+    }
+    if matches!(frame.format, PixelFormat::Rgba | PixelFormat::Bgra) {
+        FrameLayout::rgba(frame.width, frame.height, frame.width * 4, usize::MAX)?;
+    }
     let scale_w = f64::from(max_width) / f64::from(frame.width);
     let scale_h = f64::from(max_height) / f64::from(frame.height);
-    let scale = scale_w.min(scale_h);
-    let target_w = even_dimension((f64::from(frame.width) * scale).floor() as u32);
-    let target_h = even_dimension((f64::from(frame.height) * scale).floor() as u32);
+    let scale = scale_w.min(scale_h).min(1.0);
+    let target_w = (f64::from(frame.width) * scale).floor() as u32 & !1;
+    let target_h = (f64::from(frame.height) * scale).floor() as u32 & !1;
 
     if target_w == 0 || target_h == 0 {
         return Err(LuminaError::Capture("downscale target size is zero".into()));
@@ -69,7 +79,9 @@ fn downscale_rgba_frame(
     Ok(CapturedFrame {
         width: target_w,
         height: target_h,
-        stride: target_w * 4,
+        stride: target_w
+            .checked_mul(4)
+            .ok_or_else(|| LuminaError::Capture("resize stride overflow".into()))?,
         timestamp_us,
         data: resized.into_vec(),
         format: PixelFormat::Rgba,
@@ -79,16 +91,35 @@ fn downscale_rgba_frame(
 }
 
 fn nv12_to_rgba_buffer(frame: &CapturedFrame) -> Result<ImageBuffer<Rgba<u8>, Vec<u8>>> {
-    let y_stride = usize::try_from(frame.stride).unwrap_or(frame.width as usize);
-    let y_rows = usize::try_from(frame.height).unwrap_or(0);
-    let y_size = y_stride.saturating_mul(y_rows);
+    if frame.width == 0 || frame.height == 0 {
+        return Err(LuminaError::Capture(
+            "NV12 frame has zero dimensions".into(),
+        ));
+    }
+    let y_stride = frame.stride as usize;
+    let uv_row_bytes = 2 * (frame.width as usize).div_ceil(2);
+    if y_stride < uv_row_bytes {
+        return Err(LuminaError::Capture(
+            "NV12 stride is shorter than rounded width".into(),
+        ));
+    }
+    let y_rows = frame.height as usize;
+    let y_size = y_stride
+        .checked_mul(y_rows)
+        .ok_or_else(|| LuminaError::Capture("NV12 luma size overflow".into()))?;
     if frame.data.len() < y_size {
         return Err(LuminaError::Capture("NV12 frame truncated".into()));
     }
-    let uv_rows = y_rows / 2;
+    let uv_rows = y_rows.div_ceil(2);
     let uv_stride = y_stride;
     let uv_offset = y_size;
-    if frame.data.len() < uv_offset + uv_stride.saturating_mul(uv_rows) {
+    let uv_size = uv_stride
+        .checked_mul(uv_rows)
+        .ok_or_else(|| LuminaError::Capture("NV12 chroma size overflow".into()))?;
+    let uv_end = uv_offset
+        .checked_add(uv_size)
+        .ok_or_else(|| LuminaError::Capture("NV12 plane size overflow".into()))?;
+    if frame.data.len() < uv_end {
         return Err(LuminaError::Capture("NV12 chroma plane truncated".into()));
     }
 
@@ -166,14 +197,6 @@ fn to_rgba_buffer(frame: &CapturedFrame) -> Result<ImageBuffer<Rgba<u8>, Vec<u8>
     Ok(buffer)
 }
 
-fn even_dimension(value: u32) -> u32 {
-    if value.is_multiple_of(2) {
-        value
-    } else {
-        value.saturating_sub(1).max(2)
-    }
-}
-
 fn pixel_offset(stride: u32, x: u32, y: u32) -> Option<usize> {
     let byte_offset = u64::from(y) * u64::from(stride) + u64::from(x) * 4;
     usize::try_from(byte_offset).ok()
@@ -229,5 +252,89 @@ mod tests {
         let mut invalid = frame(PixelFormat::Rgba, 32);
         invalid.stride = 31;
         assert!(downscale_for_encode(invalid, 4, 2).is_err());
+    }
+
+    #[test]
+    fn cpu_resize_rejects_zero_and_excessive_dimensions() {
+        let mut invalid = frame(PixelFormat::Rgba, 32);
+        invalid.width = 0;
+        assert!(downscale_cpu_frame(&invalid, 4, 2).is_err());
+        let mut invalid = frame(PixelFormat::Rgba, 32);
+        invalid.height = 0;
+        assert!(downscale_cpu_frame(&invalid, 4, 2).is_err());
+        assert!(downscale_cpu_frame(&frame(PixelFormat::Rgba, 32), 0, 2).is_err());
+        let mut invalid = frame(PixelFormat::Rgba, 32);
+        invalid.width = 16_385;
+        assert!(downscale_cpu_frame(&invalid, 4, 2).is_err());
+    }
+
+    #[test]
+    fn nv12_rejects_stride_shorter_than_width() {
+        let invalid = CapturedFrame {
+            width: 8,
+            height: 2,
+            stride: 7,
+            timestamp_us: 0,
+            data: vec![128; 32],
+            format: PixelFormat::Nv12,
+            #[cfg(all(feature = "sck", target_os = "macos"))]
+            pixel_buffer: None,
+        };
+        assert!(nv12_to_rgba_buffer(&invalid).is_err());
+    }
+
+    #[test]
+    fn nv12_odd_height_requires_the_final_chroma_row() {
+        let width = 4;
+        let height = 3;
+        let y_size = (width * height) as usize;
+        let mut truncated = CapturedFrame {
+            width,
+            height,
+            stride: width,
+            timestamp_us: 0,
+            data: vec![128; y_size + width as usize],
+            format: PixelFormat::Nv12,
+            #[cfg(all(feature = "sck", target_os = "macos"))]
+            pixel_buffer: None,
+        };
+        assert!(nv12_to_rgba_buffer(&truncated).is_err());
+        truncated.data.extend(vec![128; width as usize]);
+        assert!(nv12_to_rgba_buffer(&truncated).is_ok());
+    }
+    #[test]
+    fn downscale_does_not_upscale_and_rejects_one_pixel_resize_limit() {
+        let source = frame(PixelFormat::Rgba, 32);
+        let resized = downscale_cpu_frame(&source, 16, 16).unwrap();
+        assert_eq!((resized.width, resized.height), (8, 4));
+
+        let mut narrow_limit = frame(PixelFormat::Rgba, 32);
+        narrow_limit.width = 4;
+        narrow_limit.height = 4;
+        assert!(downscale_cpu_frame(&narrow_limit, 1, 1).is_err());
+    }
+
+    #[test]
+    fn nv12_odd_width_missing_final_v_is_rejected() {
+        // Width 3 requires four interleaved UV bytes per chroma row; stride 3
+        // would make the final V sample bleed into the next row.
+        let frame = CapturedFrame {
+            width: 3,
+            height: 2,
+            stride: 3,
+            timestamp_us: 0,
+            data: vec![0; 9],
+            format: PixelFormat::Nv12,
+            #[cfg(all(feature = "sck", target_os = "macos"))]
+            pixel_buffer: None,
+        };
+        assert!(nv12_to_rgba_buffer(&frame).is_err());
+    }
+
+    #[test]
+    fn downscale_for_encode_rejects_zero_width_before_pass_through() {
+        let mut invalid = frame(PixelFormat::Rgba, 32);
+        invalid.width = 0;
+        assert!(downscale_for_encode(invalid, 8, 4).is_err());
     }
 }

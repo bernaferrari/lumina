@@ -1,3 +1,6 @@
+use std::net::SocketAddr;
+
+use axum::http::HeaderMap;
 use base64::Engine;
 
 use super::*;
@@ -336,4 +339,51 @@ mod rate_admission_tests {
             "198.51.100.7"
         );
     }
+}
+
+#[test]
+fn relay_endpoint_rejects_malicious_host_headers_and_formats_ipv6_fallbacks() {
+    use axum::http::HeaderValue;
+
+    for host in [
+        "evil.com/path",
+        "user@evil.com",
+        "evil.com?x=1",
+        "evil.com#x",
+        "evil.com x",
+    ] {
+        let mut headers = HeaderMap::new();
+        headers.insert("host", HeaderValue::from_str(host).unwrap());
+        assert_eq!(
+            relay_endpoint(&headers, None, "http"),
+            "http://localhost:8080"
+        );
+    }
+
+    let peer: SocketAddr = "[::1]:8080".parse().unwrap();
+    assert_eq!(
+        relay_endpoint(&HeaderMap::new(), Some(peer), "http"),
+        "http://[::1]:8080"
+    );
+    let mut headers = HeaderMap::new();
+    headers.insert("host", HeaderValue::from_static("relay.example:8443"));
+    assert_eq!(
+        relay_endpoint(&headers, Some(peer), "https"),
+        "https://relay.example:8443"
+    );
+}
+
+#[test]
+fn trusted_proxy_cidrs_reject_out_of_range_prefixes_and_canonicalize_exact_ips() {
+    assert!(parse_trusted_proxies("10.0.0.0/33").is_empty());
+    assert!(parse_trusted_proxies("::1/129").is_empty());
+    assert_eq!(parse_trusted_proxies("10.0.0.0/32").len(), 1);
+    assert_eq!(parse_trusted_proxies("::1/128").len(), 1);
+
+    let exact = parse_trusted_proxies("::ffff:192.0.2.8");
+    assert!(ip_trusted_by("192.0.2.8".parse().unwrap(), &exact));
+
+    let mapped_cidr = parse_trusted_proxies("::ffff:192.0.2.0/120");
+    assert!(ip_trusted_by("192.0.2.8".parse().unwrap(), &mapped_cidr));
+    assert!(!ip_trusted_by("192.0.3.8".parse().unwrap(), &mapped_cidr));
 }

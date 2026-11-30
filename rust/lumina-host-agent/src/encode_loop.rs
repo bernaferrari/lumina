@@ -577,6 +577,9 @@ impl EncodeState {
         mut raw_frame: Arc<CapturedFrame>,
         timings: &mut FrameTimings,
     ) -> Option<Arc<CapturedFrame>> {
+        if !raw_frame.has_valid_dimensions() {
+            return None;
+        }
         let preparation_started = Instant::now();
         if let Some(recovered_display) = self
             .capture
@@ -845,7 +848,6 @@ impl EncodeState {
                 ..Default::default()
             },
         );
-        let frame_timestamp_us = frame.timestamp_us;
         self.previous = if self.encoder.uses_motion_tuning()
             || self.encoder.pending_output() != PendingOutput::None
         {
@@ -854,14 +856,6 @@ impl EncodeState {
             None
         };
 
-        for encoded in &mut packet_buf {
-            // Hardware encoders may release an earlier frame after a bounded
-            // lookahead. Keep its original capture timestamp for latency and
-            // presentation ordering; software backends may leave it unset.
-            if encoded.timestamp_us == 0 {
-                encoded.timestamp_us = frame_timestamp_us;
-            }
-        }
         let produced = packet_buf.len();
         let mut delivered = 0usize;
         if produced > 0 {

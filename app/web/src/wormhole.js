@@ -27,6 +27,19 @@ import {
 /** Matches a 6-digit support code. @type {RegExp} */
 export const SUPPORT_CODE_RE = /^\d{6}$/;
 
+const RELAY_REQUEST_TIMEOUT_MS = 10_000;
+
+/**
+ * Bound every relay request even when the caller does not provide cancellation.
+ * @param {AbortSignal | null | undefined} callerSignal
+ * @returns {AbortSignal}
+ */
+function requestSignal(callerSignal) {
+  return callerSignal
+    ? AbortSignal.any([callerSignal, AbortSignal.timeout(RELAY_REQUEST_TIMEOUT_MS)])
+    : AbortSignal.timeout(RELAY_REQUEST_TIMEOUT_MS);
+}
+
 /**
  * Test whether a string looks like a 6-digit support code.
  * Surrounding whitespace is tolerated.
@@ -146,17 +159,20 @@ export function parseShareCode(hash) {
  * @param {string} baseUrl  Relay origin.
  * @param {string} deviceId 9-digit relay device ID.
  * @param {string} token    Device registration token.
+ * @param {{ signal?: AbortSignal }} [opts]
  * @returns {Promise<{ code: string, expiresAt: number, expiresInSec: number }>} The minted code and its expiry.
  * @throws {AuthenticationError} If the relay rejects the device token (HTTP 401/403).
  * @throws {ConnectionError} If the request fails transport or returns another non-OK status.
  */
-export async function createSupportCode(baseUrl, deviceId, token) {
+export async function createSupportCode(baseUrl, deviceId, token, { signal } = {}) {
   const origin = (baseUrl || relayBaseUrl()).replace(/\/+$/, "");
   const url = `${origin}/v1/devices/support-code`;
   let response;
   try {
     response = await fetch(url, {
       method: "POST",
+      signal: requestSignal(signal),
+      redirect: "error",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ deviceId, token }),
     });
@@ -199,7 +215,7 @@ export async function connectSupportCode(baseUrl, code, { signal } = {}) {
   try {
     response = await fetch(url, {
       method: "POST",
-      signal,
+      signal: requestSignal(signal),
       redirect: "error",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ code: clean }),

@@ -39,7 +39,10 @@ impl VncInputQueue {
     }
 
     pub fn pointer_at(&self, revision: u64, x: u16, y: u16, buttons: u8) -> Result<()> {
-        let mut pending = self.pending.lock().unwrap();
+        let mut pending = self
+            .pending
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         pending.require_revision(revision)?;
         let motion = pending.buttons == buttons;
         if motion
@@ -71,7 +74,10 @@ impl VncInputQueue {
     }
 
     pub fn key_at(&self, revision: u64, symbol: u32, pressed: bool) -> Result<()> {
-        let mut pending = self.pending.lock().unwrap();
+        let mut pending = self
+            .pending
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         pending.require_revision(revision)?;
         pending.push(InputEvent::Key(symbol, pressed))?;
         self.work_pending.store(true, Ordering::Release);
@@ -80,7 +86,10 @@ impl VncInputQueue {
 
     /// Discards unsent events, and releases only input already written to the old viewport.
     pub(crate) fn change_viewport(&self, revision: u64) -> Vec<InputEvent> {
-        let mut pending = self.pending.lock().unwrap();
+        let mut pending = self
+            .pending
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         let (x, y, buttons) = std::mem::take(&mut pending.forwarded_pointer);
         let mut release: Vec<_> = std::mem::take(&mut pending.forwarded_keys)
             .into_iter()
@@ -102,7 +111,10 @@ impl VncInputQueue {
     }
 
     pub fn close(&self) {
-        let mut pending = self.pending.lock().unwrap();
+        let mut pending = self
+            .pending
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         pending.closed = true;
         pending.events.clear();
         self.work_pending.store(true, Ordering::Release);
@@ -113,7 +125,10 @@ impl VncInputQueue {
     }
 
     pub(crate) fn pop(&self) -> Result<Option<InputEvent>> {
-        let mut pending = self.pending.lock().unwrap();
+        let mut pending = self
+            .pending
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         if pending.closed {
             return Err(LuminaError::Transport("VNC session closed".into()));
         }

@@ -84,7 +84,10 @@ impl LatestCapture {
                     }
                     produce(&mut backend, &producer, fps);
                 }));
-                let mut state = producer.state.lock().unwrap();
+                let mut state = producer
+                    .state
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner());
                 state.closed = true;
                 if result.is_err() {
                     state.latest = Some(Sample {
@@ -116,9 +119,15 @@ fn produce(backend: &mut impl CaptureBackend, shared: &Shared, fps: u32) {
     let mut deadline = Instant::now();
     loop {
         let generation = {
-            let mut state = shared.state.lock().unwrap();
+            let mut state = shared
+                .state
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
             while !state.active && !shared.cancelled.load(Ordering::Acquire) {
-                state = shared.changed.wait(state).unwrap();
+                state = shared
+                    .changed
+                    .wait(state)
+                    .unwrap_or_else(|error| error.into_inner());
             }
             if shared.cancelled.load(Ordering::Acquire) {
                 return;
@@ -134,7 +143,10 @@ fn produce(backend: &mut impl CaptureBackend, shared: &Shared, fps: u32) {
         let source_us = started.elapsed().as_micros().min(u64::MAX as u128) as u64;
         let failed = frame.is_err();
         let output = OutputState::capture(backend);
-        let mut state = shared.state.lock().unwrap();
+        let mut state = shared
+            .state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         if shared.cancelled.load(Ordering::Acquire) {
             return;
         }
@@ -169,7 +181,11 @@ fn produce(backend: &mut impl CaptureBackend, shared: &Shared, fps: u32) {
             if remaining.is_zero() {
                 break;
             }
-            state = shared.changed.wait_timeout(state, remaining).unwrap().0;
+            state = shared
+                .changed
+                .wait_timeout(state, remaining)
+                .unwrap_or_else(|error| error.into_inner())
+                .0;
         }
     }
 }
@@ -177,7 +193,11 @@ fn produce(backend: &mut impl CaptureBackend, shared: &Shared, fps: u32) {
 impl CaptureBackend for LatestCapture {
     fn capture_frame(&mut self) -> Result<CapturedFrame> {
         let deadline = Instant::now() + Duration::from_secs(8);
-        let mut state = self.shared.state.lock().unwrap();
+        let mut state = self
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         if !state.active {
             state.active = true;
             state.generation = state.generation.wrapping_add(1);
@@ -210,7 +230,7 @@ impl CaptureBackend for LatestCapture {
                 .shared
                 .changed
                 .wait_timeout(state, remaining)
-                .unwrap()
+                .unwrap_or_else(|error| error.into_inner())
                 .0;
         }
     }
@@ -232,7 +252,11 @@ impl CaptureBackend for LatestCapture {
     }
 
     fn pause(&mut self) {
-        let mut state = self.shared.state.lock().unwrap();
+        let mut state = self
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         state.active = false;
         state.generation = state.generation.wrapping_add(1);
         state.latest = None;
@@ -245,7 +269,11 @@ impl Drop for LatestCapture {
             // Pair cancellation with the wait mutex: notifying between a
             // producer's predicate check and Condvar::wait would lose the
             // wakeup and leave an idle worker stuck during join.
-            let mut state = self.shared.state.lock().unwrap();
+            let mut state = self
+                .shared
+                .state
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
             self.shared.cancelled.store(true, Ordering::Release);
             state.active = false;
             state.latest = None;
@@ -329,7 +357,11 @@ mod tests {
     }
     fn wait_pending(capture: &LatestCapture, timestamp: u64) {
         let deadline = Instant::now() + Duration::from_secs(1);
-        let mut state = capture.shared.state.lock().unwrap();
+        let mut state = capture
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         while !state.latest.as_ref().is_some_and(|sample| {
             sample
                 .frame
@@ -345,7 +377,7 @@ mod tests {
                 .shared
                 .changed
                 .wait_timeout(state, remaining)
-                .unwrap()
+                .unwrap_or_else(|error| error.into_inner())
                 .0;
         }
     }

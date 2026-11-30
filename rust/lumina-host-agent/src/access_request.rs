@@ -334,8 +334,22 @@ pub async fn handle(
         "a device calling itself {name} at {} asks to connect",
         remote.ip()
     );
+    let question_id = match question_id() {
+        Ok(id) => id,
+        Err(error) => {
+            warn!("couldn't allocate an access-question id: {error}");
+            return reply(
+                control,
+                &refuse(
+                    settings.host_name.clone(),
+                    "This computer couldn't show the request. Try again.",
+                ),
+            )
+            .await;
+        }
+    };
     let question = PendingQuestion {
-        id: question_id(),
+        id: question_id,
         name: name.clone(),
         from: remote.ip().to_string(),
         code,
@@ -364,23 +378,42 @@ pub async fn handle(
         return Ok(());
     }
     let decision = match answer {
-        Some(grant) if grant != Grant::Decline => match enroll(settings, &name, grant) {
-            Ok((device_id, credential, scopes)) => AccessDecisionPayload {
-                granted: true,
-                credential: Some(credential),
-                device_id: Some(device_id),
-                scopes,
-                host_name: settings.host_name.clone(),
-                message: None,
-            },
-            Err(error) => {
-                warn!("couldn't pair {name}: {error}");
-                refuse(
-                    settings.host_name.clone(),
-                    "Allowed, but this computer couldn't save the pairing.",
-                )
+        Some(grant) if grant != Grant::Decline => {
+            let trust_store = settings.trust_store.clone();
+            let certificate = settings.certificate.clone();
+            let scopes = settings.scopes.clone();
+            let host_name = settings.host_name.clone();
+            let enroll_name = name.clone();
+            let enrolled = tokio::task::spawn_blocking(move || {
+                let owned = Settings {
+                    trust_store,
+                    certificate,
+                    host_name,
+                    scopes,
+                };
+                enroll(&owned, &enroll_name, grant)
+            })
+            .await
+            .map_err(anyhow::Error::from)
+            .and_then(|result| result);
+            match enrolled {
+                Ok((device_id, credential, scopes)) => AccessDecisionPayload {
+                    granted: true,
+                    credential: Some(credential),
+                    device_id: Some(device_id),
+                    scopes,
+                    host_name: settings.host_name.clone(),
+                    message: None,
+                },
+                Err(error) => {
+                    warn!("couldn't pair {name}: {error}");
+                    refuse(
+                        settings.host_name.clone(),
+                        "Allowed, but this computer couldn't save the pairing.",
+                    )
+                }
             }
-        },
+        }
         Some(_) => refuse(
             settings.host_name.clone(),
             &format!("Declined on {}.", settings.host_name),
@@ -498,18 +531,18 @@ fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 32 && id.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
-fn question_id() -> String {
-    loop {
-        let id: String = crate::pairing_cli::generate_device_credential()
-            .unwrap_or_default()
+fn question_id() -> anyhow::Result<String> {
+    for _ in 0..8 {
+        let id: String = crate::pairing_cli::generate_device_credential()?
             .chars()
             .filter(char::is_ascii_alphanumeric)
             .take(16)
             .collect();
         if id.len() == 16 {
-            return id;
+            return Ok(id);
         }
     }
+    anyhow::bail!("could not allocate an access-question id")
 }
 
 /// Next to the trust store's folder: `<sharing>/access-question-<id>.json`.

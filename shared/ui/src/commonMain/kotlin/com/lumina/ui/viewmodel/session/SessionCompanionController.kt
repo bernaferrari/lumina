@@ -499,9 +499,8 @@ internal class SessionCompanionController(
         requests.action {
             if (!isCurrent()) return@action
             try {
-                if (state.companion.companionSnapshot?.supported != true ||
-                    "focused_preview" !in state.companion.companionSnapshot!!.capabilities
-                ) {
+                val currentSnapshot = state.companion.companionSnapshot
+                if (currentSnapshot?.supported != true || "focused_preview" !in currentSnapshot.capabilities) {
                     reduce {
                         state.copy(
                             companion = state.companion.copy(
@@ -511,7 +510,6 @@ internal class SessionCompanionController(
                     }
                     return@action
                 }
-                val currentSnapshot = state.companion.companionSnapshot ?: return@action
                 val request = DesktopCompanionAction("focused_preview", address).scopedTo(currentSnapshot)
                 val result = activeEngine.invokeDesktopAction(request)
                 if (!isCurrent()) return@action

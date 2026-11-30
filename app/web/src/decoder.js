@@ -139,6 +139,7 @@ export class StreamDecoder {
           this.configured = true;
           this.configuredWidth = width;
           this.configuredHeight = height;
+          this.needsKeyframe = true;
           this.flushPendingChunks();
           return true;
         }
@@ -154,9 +155,24 @@ export class StreamDecoder {
     if (!this.decoder || this.pendingChunks.length === 0) return;
     const queued = this.pendingChunks;
     this.pendingChunks = [];
+    const selected = this.selectedCodec;
     for (const chunk of queued) {
-      this.decoder.decode(chunk);
+      if (this.decoder.state !== "configured") {
+        this.close();
+        this.selectedCodec = selected;
+        this.needsKeyframe = true;
+        return false;
+      }
+      try {
+        this.decoder.decode(chunk);
+      } catch {
+        this.close();
+        this.selectedCodec = selected;
+        this.needsKeyframe = true;
+        return false;
+      }
     }
+    return true;
   }
 
   /**
@@ -190,7 +206,21 @@ export class StreamDecoder {
     });
 
     if (this.configured) {
-      this.decoder.decode(chunk);
+      const selected = this.selectedCodec;
+      if (this.decoder.state !== "configured") {
+        this.close();
+        this.selectedCodec = selected;
+        this.needsKeyframe = true;
+        return false;
+      }
+      try {
+        this.decoder.decode(chunk);
+      } catch {
+        this.close();
+        this.selectedCodec = selected;
+        this.needsKeyframe = true;
+        return false;
+      }
       return true;
     }
 

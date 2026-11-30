@@ -340,3 +340,11 @@ fn questions_are_listed_oldest_first_and_answers_stay_in_the_sharing_folder() {
     assert!(write_answer(&sharing, "", Grant::Control).is_err());
     std::fs::remove_dir_all(&sharing).unwrap();
 }
+
+#[test]
+fn question_ids_are_bounded_alphanumeric_and_fallible_api() {
+    let id = question_id().unwrap();
+    assert_eq!(id.len(), 16);
+    assert!(id.bytes().all(|byte| byte.is_ascii_alphanumeric()));
+    assert!(valid_id(&id));
+}

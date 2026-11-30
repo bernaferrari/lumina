@@ -9,9 +9,10 @@
 //! too slow for interactive remote desktop, so a missing HW session is a hard
 //! error for those codecs rather than a silent quality cliff.
 
-use lumina_capture::CapturedFrame;
+use lumina_capture::{CapturedFrame, PixelFormat};
 use lumina_core::capabilities::VideoCodec;
 use lumina_core::error::{LuminaError, Result};
+use lumina_core::frame_layout::FrameLayout;
 
 use crate::fast_av1::tune_from_metrics;
 use crate::motion::MotionMetrics;
@@ -32,17 +33,17 @@ mod ffi {
         pub fn vt_encoder_destroy(encoder: *mut std::ffi::c_void);
         pub fn vt_encoder_encode(
             encoder: *mut std::ffi::c_void,
-            bgra: *const u8,
+            pixels: *const u8,
             width: i32,
             height: i32,
             stride: i32,
+            format: c_int,
             pts_us: i64,
             force_keyframe: c_int,
             out_data: *mut *mut u8,
             out_len: *mut usize,
             is_keyframe: *mut c_int,
         ) -> c_int;
-        #[cfg(feature = "sck")]
         pub fn vt_encoder_encode_pixel_buffer(
             encoder: *mut std::ffi::c_void,
             pixel_buffer: *mut std::ffi::c_void,
@@ -84,7 +85,6 @@ pub struct VideoToolboxEncoder {
     /// rav1e fallback, built only for AV1 (the sole software codec rav1e
     /// speaks). `None` for H.264/HEVC, which have no acceptable SW path.
     fallback: Option<VideoEncoder>,
-    frame_count: u64,
 }
 
 impl VideoToolboxEncoder {
@@ -112,7 +112,6 @@ impl VideoToolboxEncoder {
                     codec,
                     config,
                     fallback,
-                    frame_count: 0,
                 });
             }
             // HW available per the OS check but session creation failed.
@@ -138,7 +137,6 @@ impl VideoToolboxEncoder {
             codec,
             config,
             fallback,
-            frame_count: 0,
         })
     }
 
@@ -181,6 +179,11 @@ impl VideoToolboxEncoder {
         force_keyframe: bool,
         motion: &MotionMetrics,
     ) -> Result<Vec<EncodedVideoFrame>> {
+        if frame.width == 0 || frame.height == 0 {
+            return Err(LuminaError::Codec(
+                "VideoToolbox frame has zero dimensions".into(),
+            ));
+        }
         let tuning = tune_from_metrics(
             self.config.target_bitrate_kbps,
             self.config.speed_preset,
@@ -196,15 +199,19 @@ impl VideoToolboxEncoder {
             .map_err(|_| LuminaError::Codec("height overflow".into()))?;
         let stride = i32::try_from(frame.stride)
             .map_err(|_| LuminaError::Codec("stride overflow".into()))?;
-        let pts = i64::try_from(self.frame_count).unwrap_or(i64::MAX);
-        self.frame_count = self.frame_count.saturating_add(1);
+        let pts = i64::try_from(frame.timestamp_us).map_err(|_| {
+            LuminaError::Codec("capture timestamp exceeds VideoToolbox range".into())
+        })?;
 
         let mut out_ptr: *mut u8 = std::ptr::null_mut();
         let mut out_len: usize = 0;
         let mut is_keyframe: i32 = 0;
-        let ok = unsafe {
-            #[cfg(feature = "sck")]
-            if let Some(pixel_buffer) = frame.pixel_buffer_ptr() {
+        #[cfg(feature = "sck")]
+        let retained = frame.pixel_buffer_ptr();
+        #[cfg(not(feature = "sck"))]
+        let retained: Option<*mut std::ffi::c_void> = None;
+        let ok = if let Some(pixel_buffer) = retained {
+            unsafe {
                 ffi::vt_encoder_encode_pixel_buffer(
                     self.handle,
                     pixel_buffer,
@@ -216,28 +223,26 @@ impl VideoToolboxEncoder {
                     &mut out_len,
                     &mut is_keyframe,
                 )
-            } else {
-                ffi::vt_encoder_encode(
-                    self.handle,
-                    frame.data.as_ptr(),
-                    width,
-                    height,
-                    stride,
-                    pts,
-                    i32::from(force_keyframe),
-                    &mut out_ptr,
-                    &mut out_len,
-                    &mut is_keyframe,
-                )
             }
-            #[cfg(not(feature = "sck"))]
-            {
+        } else {
+            let format = match frame.format {
+                PixelFormat::Bgra => 0,
+                PixelFormat::Rgba => 1,
+                PixelFormat::Nv12 => {
+                    return Err(LuminaError::Codec(
+                        "CPU NV12 cannot be encoded as packed VideoToolbox input".into(),
+                    ));
+                }
+            };
+            FrameLayout::rgba(frame.width, frame.height, frame.stride, frame.data.len())?;
+            unsafe {
                 ffi::vt_encoder_encode(
                     self.handle,
                     frame.data.as_ptr(),
                     width,
                     height,
                     stride,
+                    format,
                     pts,
                     i32::from(force_keyframe),
                     &mut out_ptr,
@@ -247,6 +252,9 @@ impl VideoToolboxEncoder {
             }
         };
         if ok == 0 || out_ptr.is_null() || out_len == 0 {
+            if !out_ptr.is_null() {
+                unsafe { ffi::vt_encoder_free_buffer(out_ptr) };
+            }
             // HW encode produced nothing. AV1 can still use rav1e; H.264/HEVC
             // have no SW fallback and must surface the failure.
             return match &mut self.fallback {
@@ -264,9 +272,9 @@ impl VideoToolboxEncoder {
         Ok(vec![EncodedVideoFrame {
             data,
             is_keyframe: is_keyframe != 0,
-            timestamp_us: u64::try_from(pts).unwrap_or(0),
-            width: frame.width,
-            height: frame.height,
+            timestamp_us: frame.timestamp_us,
+            width: frame.width & !1,
+            height: frame.height & !1,
             codec: self.codec,
         }])
     }

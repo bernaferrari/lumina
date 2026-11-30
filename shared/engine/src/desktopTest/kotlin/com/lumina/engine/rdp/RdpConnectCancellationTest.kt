@@ -18,7 +18,7 @@ class RdpConnectCancellationTest {
         ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { listener ->
             listener.soTimeout = 3_000
             val connecting = launch(Dispatchers.IO) {
-                PlatformRust.rdpConnectConfig(
+                PlatformRust.openRdpSession(
                     RdpConnectOptions(
                         host = listener.inetAddress.hostAddress,
                         port = listener.localPort,

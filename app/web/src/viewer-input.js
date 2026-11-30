@@ -81,6 +81,8 @@ export function createViewerInput({
    * @param {number} y
    */
   const moveRemote = (x, y) => {
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(stream.frameWidth)
+      || !Number.isFinite(stream.frameHeight) || stream.frameWidth <= 0 || stream.frameHeight <= 0) return;
     remotePoint = {
       x: Math.max(0, Math.min(stream.frameWidth - 1, x)),
       y: Math.max(0, Math.min(stream.frameHeight - 1, y)),
@@ -96,8 +98,11 @@ export function createViewerInput({
       if (point) moveRemote(point.x, point.y);
     },
     moveBy(dx, dy) {
+      if (!Number.isFinite(stream.frameWidth) || !Number.isFinite(stream.frameHeight)
+        || stream.frameWidth <= 0 || stream.frameHeight <= 0) return;
       const rect = els.canvas.getBoundingClientRect();
       const scale = Math.min(rect.width / stream.frameWidth, rect.height / stream.frameHeight) * stream.zoom;
+      if (!Number.isFinite(scale) || scale <= 0) return;
       const point = remotePoint || { x: stream.frameWidth / 2, y: stream.frameHeight / 2 };
       moveRemote(point.x + dx / scale, point.y + dy / scale);
     },
@@ -170,7 +175,7 @@ export function createViewerInput({
       if (state.watchOnly || !state.connected) return;
       event.preventDefault();
       els.canvas.focus();
-      els.canvas.setPointerCapture(event.pointerId);
+      try { els.canvas.setPointerCapture?.(event.pointerId); } catch {}
       if (event.pointerType === "touch") {
         if (stream.mapEvent(event.clientX, event.clientY)) touch.down(event.pointerId, event.clientX, event.clientY);
         return;
@@ -213,7 +218,7 @@ export function createViewerInput({
     els.canvas.addEventListener(
       "wheel",
       (/** @type {WheelEvent} */ event) => {
-        if (state.watchOnly) return;
+        if (state.watchOnly || !state.connected) return;
         event.preventDefault();
         sessionControl.sendInput(mouseScroll(event.deltaX, event.deltaY));
       },

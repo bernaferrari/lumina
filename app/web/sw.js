@@ -77,6 +77,7 @@ const PUBLIC_STATIC = new Set([
   '/src/viewer-shortcuts.js',
   '/src/viewer-transport.js',
   '/src/viewer-video.js',
+  '/src/vnc-gateway.js',
   '/src/vnc.js',
   '/src/webrtc.js',
   '/src/wormhole.js',

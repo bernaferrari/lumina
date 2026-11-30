@@ -187,18 +187,10 @@ impl SessionLoop {
     ) -> Result<()> {
         loop {
             tokio::select! {
+                biased;
                 result = wait_files_finished(files.as_deref_mut()) => { result?; break; }
                 failure = self.companion_outbound.failed() => {
                     failure?;
-                }
-                response = snapshot_replies.next() => {
-                    if let Some(response) = response {
-                        self.companion_outbound.enqueue(response)?;
-                    }
-                }
-                _ = self.cursor_tick.tick(), if cursor_rx.is_some() => {
-                    let rx = cursor_rx.as_mut().expect("guarded cursor receiver");
-                    self.relay_cursor(rx, context.display_index);
                 }
                 message_result = transport.recv_message() => {
                     let message = match message_result {
@@ -220,7 +212,10 @@ impl SessionLoop {
                 }
                 _ = self.input_status_poll.tick() => self.poll_input_status(context)?,
                 result = self.companion_actions.work.join_next(), if !self.companion_actions.work.is_empty() => {
-                    let result = result.expect("active companion action")
+                    let Some(result) = result else {
+                        continue;
+                    };
+                    let result = result
                         .map_err(|error| lumina_core::error::LuminaError::Other(error.to_string()))?;
                     self.companion_replay = result.replay;
                     if let Some(mut response) = result.response {
@@ -232,6 +227,17 @@ impl SessionLoop {
                         }
                         self.companion_outbound.enqueue(response)?;
                     }
+                }
+                response = snapshot_replies.next() => {
+                    if let Some(response) = response {
+                        self.companion_outbound.enqueue(response)?;
+                    }
+                }
+                _ = self.cursor_tick.tick(), if cursor_rx.is_some() => {
+                    let Some(rx) = cursor_rx.as_mut() else {
+                        continue;
+                    };
+                    self.relay_cursor(rx, context.display_index);
                 }
                 change = next_clipboard_change(&mut self.clipboard) => {
                     self.forward_clipboard_change(change);

@@ -90,11 +90,12 @@ object InvitationLinks {
         val appPrefix = "$SCHEME://$AUTHORITY"
         return when {
             lower.startsWith(appPrefix) -> {
+                // The authority boundary is part of the security decision:
+                // connect.evil.example must not parse as the connect authority.
+                val afterPrefix = trimmed.substring(appPrefix.length)
+                if (!afterPrefix.startsWith("?") && !afterPrefix.startsWith("/?")) return null
                 // App links carry the relay host as a `relay=` query param.
-                val query =
-                    trimmed
-                        .substring(appPrefix.length)
-                        .substringAfter('?', missingDelimiterValue = "")
+                val query = afterPrefix.substringAfter('?').substringBefore('#')
                 if (query.isEmpty()) return null
                 parseQuery(query)
             }
@@ -102,7 +103,8 @@ object InvitationLinks {
             isHttpUrl(lower) && trimmed.contains('#') -> {
                 val fragment = trimmed.substringAfter('#', missingDelimiterValue = "")
                 if (fragment.isEmpty()) return null
-                val relayUrl = trimmed.substringBefore('#').trimEnd('/')
+                val relayUrl = trimmed.substringBefore('#').substringBefore('?').trimEnd('/')
+                if (!isValidRelayUrl(relayUrl)) return null
                 parseQuery(fragment)?.copy(relayUrl = relayUrl)
             }
 
@@ -121,14 +123,25 @@ object InvitationLinks {
                     if (eq < 0) null else percentDecode(pair.substring(0, eq)) to percentDecode(pair.substring(eq + 1))
                 }.toMap()
         val deviceId = pairs[DEVICE_ID]?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val relay = pairs[RELAY]?.trim()?.takeIf { it.isNotEmpty() }
+        if (relay != null && !isValidRelayUrl(relay)) return null
         return SessionInvitation(
             deviceId = deviceId,
             // Legacy links may still carry a password; keep parsing it so old
             // shared links keep working, but new links never emit one.
             password = pairs[PASSWORD]?.trim()?.takeIf { it.isNotEmpty() },
-            relayUrl = pairs[RELAY]?.trim()?.takeIf { it.isNotEmpty() },
+            relayUrl = relay,
             supportCode = pairs[CODE]?.trim()?.takeIf { it.isNotEmpty() },
         )
+    }
+
+    private fun isValidRelayUrl(value: String): Boolean {
+        val lower = value.lowercase()
+        if (!lower.startsWith("https://") && !lower.startsWith("http://")) return false
+        if (value.any { it.isWhitespace() || it.isISOControl() }) return false
+        val rest = value.substringAfter("://", missingDelimiterValue = "")
+        val host = rest.takeWhile { it != '/' && it != ':' }
+        return host.isNotEmpty()
     }
 
     private const val HEX = "0123456789ABCDEF"
@@ -175,8 +188,16 @@ object InvitationLinks {
                     i += 1
                 }
                 else -> {
-                    bytes.add(c.code.toByte())
-                    i += 1
+                    if (c.code < 0x80) {
+                        bytes.add(c.code.toByte())
+                        i += 1
+                    } else if (c.isHighSurrogate() && i + 1 < value.length && value[i + 1].isLowSurrogate()) {
+                        value.substring(i, i + 2).encodeToByteArray().forEach(bytes::add)
+                        i += 2
+                    } else {
+                        c.toString().encodeToByteArray().forEach(bytes::add)
+                        i += 1
+                    }
                 }
             }
         }

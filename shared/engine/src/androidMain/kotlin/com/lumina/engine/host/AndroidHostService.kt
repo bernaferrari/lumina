@@ -8,26 +8,17 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
-import android.graphics.PixelFormat
-import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
 import android.media.projection.MediaProjection
-import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
-import android.os.SystemClock
 import android.util.AtomicFile
-import android.util.DisplayMetrics
-import android.util.Log
-import android.view.Display
-import android.widget.Toast
 import com.lumina.domain.coroutines.suspendRunCatching
 import com.lumina.domain.model.VideoCodec
 import com.lumina.engine.encode.AndroidHardwareVideoEncoder
-import com.lumina.engine.platform.resolveHostCertPath
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -47,52 +38,50 @@ import java.util.UUID
 class AndroidHostService :
     Service(),
     KoinComponent {
-    private val hostManager: HostSessionManager by inject()
+    internal val hostManager: HostSessionManager by inject()
 
-    private var projection: MediaProjection? = null
+    internal var projection: MediaProjection? = null
 
-    @Volatile private var virtualDisplay: VirtualDisplay? = null
-    private var pendingCapturedExtent: Pair<Int, Int>? = null
-    private var imageReader: ImageReader? = null
-    private var encoder: AndroidHardwareVideoEncoder? = null
-    private val hostAudioCapture = AndroidHostAudioCapture()
-    private var captureThread: HandlerThread? = null
-    private var captureHandler: Handler? = null
+    @Volatile internal var virtualDisplay: VirtualDisplay? = null
+    internal var pendingCapturedExtent: Pair<Int, Int>? = null
+    internal var imageReader: ImageReader? = null
+    internal var encoder: AndroidHardwareVideoEncoder? = null
+    internal val hostAudioCapture = AndroidHostAudioCapture()
+    internal var captureThread: HandlerThread? = null
+    internal var captureHandler: Handler? = null
 
     private lateinit var notificationController: HostNotificationController
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    internal val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     /**
      * Serializes session start/teardown so a restart can never race a draining
      * stop, and lets onDestroy tear down without blocking the main thread.
      */
-    private val lifecycle = HostSessionLifecycle(serviceScope, processTeardownScope, sessionLock = captureLifecycleLock)
-    private val starts = HostServiceStarts()
-    private val desiredStartId get() = starts.owner
-    private var notificationJob: Job? = null
-    private var streamConfigJob: Job? = null
+    internal val lifecycle = HostSessionLifecycle(serviceScope, processTeardownScope, sessionLock = captureLifecycleLock)
+    internal val starts = HostServiceStarts()
+    internal val desiredStartId get() = starts.owner
+    internal var notificationJob: Job? = null
+    internal var streamConfigJob: Job? = null
     private var liveNotificationEnabled = true
 
-    private var lastFrames = 0L
-    private var lastFpsSampleMs = 0L
-    private var estimatedFps = 0
-    private var lockedFps = 60
-    private var frameIntervalNs = 16_666_666L
-    private var nextFrameDeadlineNs = 0L
-    private var appliedBitrateKbps = 12_000
-    private var captureWidth = 0
-    private var captureHeight = 0
-    private var sourceWidth = 0
-    private var sourceHeight = 0
-    private var densityDpi = 0
-    private var actualCodec = VideoCodec.H264
+    internal var lastFrames = 0L
+    internal var lastFpsSampleMs = 0L
+    internal var estimatedFps = 0
+    internal var lockedFps = 60
+    internal var frameIntervalNs = 16_666_666L
+    internal var nextFrameDeadlineNs = 0L
+    internal var appliedBitrateKbps = 12_000
+    internal var captureWidth = 0
+    internal var captureHeight = 0
+    internal var sourceWidth = 0
+    internal var sourceHeight = 0
+    internal var densityDpi = 0
+    internal var actualCodec = VideoCodec.H264
 
-    @Volatile private var requestedControl = false
+    @Volatile internal var requestedControl = false
 
-    @Volatile private var inputDisplay: DisplayExtent? = null
-    private var firstInputFrameAfterUs: Long? = null
-
-    private data class DisplayExtent(val width: Int, val height: Int, val densityDpi: Int, val rotation: Int)
+    @Volatile internal var inputDisplay: DisplayExtent? = null
+    internal var firstInputFrameAfterUs: Long? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -253,7 +242,7 @@ class AndroidHostService :
         super.onDestroy()
     }
 
-    private fun finishIfCurrent(startId: Int): Boolean {
+    internal fun finishIfCurrent(startId: Int): Boolean {
         if (!starts.finishIfCurrent(startId, ::stopSelfResult)) return false
         stopForeground(Service.STOP_FOREGROUND_REMOVE)
         return true
@@ -298,395 +287,7 @@ class AndroidHostService :
             }
     }
 
-    private fun shouldEmitFrame(): Boolean {
-        val now = SystemClock.elapsedRealtimeNanos()
-        if (nextFrameDeadlineNs == 0L) {
-            nextFrameDeadlineNs = now
-        }
-        if (now < nextFrameDeadlineNs) {
-            return false
-        }
-        nextFrameDeadlineNs = now + frameIntervalNs
-        return true
-    }
-
-    private fun updateEstimatedFps(state: HostSessionState) {
-        val now = SystemClock.elapsedRealtime()
-        if (lastFpsSampleMs == 0L) {
-            lastFpsSampleMs = now
-            lastFrames = state.framesSent
-            return
-        }
-        val elapsed = now - lastFpsSampleMs
-        if (elapsed < 900) return
-        val delta = state.framesSent - lastFrames
-        estimatedFps = ((delta * 1000) / elapsed).toInt().coerceAtLeast(0)
-        lastFrames = state.framesSent
-        lastFpsSampleMs = now
-    }
-
-    private fun startProjection(
-        startId: Int,
-        resultCode: Int,
-        resultData: Intent,
-        bindAddr: String,
-        fps: Int,
-        maxWidth: Int,
-        maxHeight: Int,
-        bitrateKbps: Int,
-        audioSharing: HostAudioSharing,
-        allowControl: Boolean,
-        mdnsAdvertise: Boolean,
-        advertiseHostName: String,
-    ) {
-        val manager = getSystemService(MediaProjectionManager::class.java)
-        projection = manager.getMediaProjection(resultCode, resultData)
-
-        val display = defaultDisplayExtent()
-        val fallback = resources.displayMetrics
-        sourceWidth = display?.width ?: fallback.widthPixels
-        sourceHeight = display?.height ?: fallback.heightPixels
-        densityDpi = display?.densityDpi ?: fallback.densityDpi
-        requestedControl = allowControl
-        inputDisplay = display.takeIf { allowControl && Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE }
-        invalidateInputGeometry()
-        val limits = HostStreamRuntimeConfig(maxWidth, maxHeight, bitrateKbps, fps)
-        val (width, height) = hostCaptureSize(sourceWidth, sourceHeight, maxWidth, maxHeight)
-        captureWidth = width
-        captureHeight = height
-
-        val certPath = resolveHostCertPath("host-cert.der")
-        val advertise =
-            if (mdnsAdvertise) {
-                HostAdvertiseInfo(
-                    hostId = localHostId(),
-                    name = advertiseHostName,
-                    port = 4433,
-                    platform = "android",
-                )
-            } else {
-                null
-            }
-
-        val thread = HandlerThread("LuminaHostCapture").apply { start() }
-        captureThread = thread
-        val handler = Handler(thread.looper)
-        captureHandler = handler
-        val capturedProjection = checkNotNull(projection)
-        capturedProjection.registerCallback(
-            object : MediaProjection.Callback() {
-                override fun onCapturedContentResize(width: Int, height: Int) {
-                    if (desiredStartId == startId && projection === capturedProjection && hostServiceOwner === this@AndroidHostService) {
-                        refreshCapturedGeometry(width, height, startId)
-                    }
-                }
-
-                override fun onStop() {
-                    serviceScope.launch {
-                        val stopped = withContext(Dispatchers.IO) {
-                            lifecycle.serialized {
-                                if (desiredStartId != startId || projection !== capturedProjection) {
-                                    false
-                                } else {
-                                    stopStreamingLocked()
-                                    true
-                                }
-                            }
-                        }
-                        if (stopped) {
-                            finishIfCurrent(startId)
-                        }
-                    }
-                }
-            },
-            handler,
-        )
-
-        encoder =
-            AndroidHardwareVideoEncoder
-                .create(
-                    width = width,
-                    height = height,
-                    fps = fps,
-                    bitrateBps = bitrateKbps * 1000,
-                    preferredCodec = VideoCodec.AV1,
-                ).apply {
-                    start()
-                    // MediaCodec is single-threaded: runtime bitrate updates
-                    // from the config-sync loop ride this handler too.
-                    attachControlHandler(handler)
-                }
-
-        val activeEncoder = checkNotNull(encoder)
-        actualCodec = activeEncoder.activeCodec
-        hostManager.start(
-            bindAddr,
-            certPath,
-            activeEncoder.activeCodec,
-            limits,
-            advertise,
-            audioSharing,
-        )
-
-        imageReader = createCaptureReader(width, height, handler, startId)
-
-        virtualDisplay =
-            projection?.createVirtualDisplay(
-                "LuminaHost",
-                width,
-                height,
-                densityDpi,
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                imageReader?.surface,
-                null,
-                captureHandler,
-            )
-
-        handler.post {
-            if (desiredStartId == startId && projection === capturedProjection && hostServiceOwner === this) {
-                pendingCapturedExtent?.let { (width, height) ->
-                    pendingCapturedExtent = null
-                    refreshCapturedGeometry(width, height, startId)
-                }
-            }
-        }
-
-        if (audioSharing == HostAudioSharing.Starting) {
-            runCatching {
-                hostAudioCapture.start(
-                    projection = capturedProjection,
-                    onPcm = { pcm ->
-                        if (desiredStartId == startId) hostManager.sendHostAudio(pcm)
-                    },
-                    onFailure = {
-                        serviceScope.launch {
-                            if (desiredStartId == startId) hostManager.updateAudioSharing(HostAudioSharing.Unavailable)
-                        }
-                    },
-                )
-                hostManager.updateAudioSharing(HostAudioSharing.Active)
-            }.onFailure { failure ->
-                Log.w(TAG, "Device audio capture unavailable", failure)
-                hostManager.updateAudioSharing(HostAudioSharing.Unavailable)
-            }
-        }
-    }
-
-    @Suppress("DEPRECATION") // Real display metrics exclude the hosting app's window bounds.
-    private fun defaultDisplayExtent(): DisplayExtent? {
-        val manager = getSystemService(DisplayManager::class.java)
-        val display = manager.getDisplay(Display.DEFAULT_DISPLAY) ?: return null
-        val metrics = DisplayMetrics()
-        display.getRealMetrics(metrics)
-        if (metrics.widthPixels <= 0 || metrics.heightPixels <= 0) return null
-        return DisplayExtent(metrics.widthPixels, metrics.heightPixels, metrics.densityDpi, display.rotation)
-    }
-
     /** MediaProjection callbacks and encoder replacement run on one capture handler. */
-    private fun refreshCapturedGeometry(width: Int, height: Int, startId: Int) {
-        if (width <= 0 || height <= 0) return
-        if (virtualDisplay == null) {
-            pendingCapturedExtent = width to height
-            return
-        }
-        val display = defaultDisplayExtent()
-        val controlDisplay = display?.takeIf { requestedControl && it.width == width && it.height == height }
-        val nextDensity = display?.densityDpi ?: densityDpi
-        if (width == sourceWidth && height == sourceHeight && nextDensity == densityDpi && inputDisplay == controlDisplay) return
-        inputDisplay = controlDisplay
-        invalidateInputGeometry()
-        sourceWidth = width
-        sourceHeight = height
-        densityDpi = nextDensity
-        try {
-            applyCaptureProfile(hostManager.streamConfig(), startId)
-            if (controlDisplay != null) encoder?.requestKeyframe()
-        } catch (failure: Exception) {
-            endCaptureAfterFailure(startId, failure)
-        }
-    }
-
-    private fun invalidateInputGeometry() {
-        AndroidRemoteInputInjector.updateCaptureGeometry(null)
-        firstInputFrameAfterUs = if (inputDisplay != null) SystemClock.elapsedRealtimeNanos() / 1_000 else null
-    }
-
-    private fun publishInputGeometry(width: Int, height: Int, timestampUs: Long, startId: Int) {
-        val earliest = firstInputFrameAfterUs ?: return
-        val display = inputDisplay ?: return
-        if (timestampUs < earliest || desiredStartId != startId || hostServiceOwner !== this) return
-        if (!hostManager.state.value.viewerConnected || width != captureWidth || height != captureHeight) return
-        AndroidRemoteInputInjector.updateCaptureGeometry(
-            HostCaptureInputGeometry(width, height, display.width, display.height, timestampUs),
-        )
-        firstInputFrameAfterUs = null
-    }
-
-    private fun createCaptureReader(width: Int, height: Int, handler: Handler, startId: Int): ImageReader =
-        ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3).also { reader ->
-            reader.setOnImageAvailableListener({ activeReader ->
-                if (desiredStartId != startId || hostServiceOwner !== this || imageReader !== activeReader) {
-                    activeReader.acquireLatestImage()?.close()
-                    return@setOnImageAvailableListener
-                }
-                try {
-                    // Apply an authenticated profile before admitting its next encoded picture.
-                    applyCaptureProfile(hostManager.streamConfig(), startId)
-                } catch (failure: Exception) {
-                    endCaptureAfterFailure(startId, failure)
-                    return@setOnImageAvailableListener
-                }
-                if (imageReader !== activeReader) return@setOnImageAvailableListener
-                if (!shouldEmitFrame()) {
-                    activeReader.acquireLatestImage()?.close()
-                    return@setOnImageAvailableListener
-                }
-                val image = activeReader.acquireLatestImage() ?: return@setOnImageAvailableListener
-                try {
-                    if (hostManager.takeKeyframeRequest()) {
-                        check(encoder?.requestKeyframe() == true) { "The screen encoder couldn't recover its picture." }
-                    }
-                    val packets = encoder?.encodeImage(image).orEmpty()
-                    packets.forEach { packet ->
-                        hostManager.sendEncodedFrame(
-                            width = packet.width.toInt(),
-                            height = packet.height.toInt(),
-                            timestampUs = packet.timestampUs.toLong(),
-                            keyframe = packet.keyframe,
-                            payload = packet.payload,
-                        )
-                        if (packet.keyframe) {
-                            publishInputGeometry(packet.width.toInt(), packet.height.toInt(), packet.timestampUs.toLong(), startId)
-                        }
-                    }
-                    hostManager.refresh()
-                } catch (failure: Exception) {
-                    endCaptureAfterFailure(startId, failure)
-                } finally {
-                    image.close()
-                }
-            }, handler)
-        }
-
-    private fun endCaptureAfterFailure(startId: Int, failure: Throwable) {
-        val failedProjection = projection
-        Log.e(TAG, "Screen capture ended", failure)
-        serviceScope.launch {
-            val stopped = withContext(Dispatchers.IO) {
-                lifecycle.serialized {
-                    if (desiredStartId != startId || projection !== failedProjection) {
-                        false
-                    } else {
-                        stopStreamingLocked()
-                        true
-                    }
-                }
-            }
-            if (stopped && finishIfCurrent(startId)) {
-                Toast.makeText(applicationContext, "Screen sharing ended. Start sharing again.", Toast.LENGTH_LONG).show()
-            }
-        }
-    }
-
-    /** Runs on the same handler as encoding; existing projection consent stays valid. */
-    private fun applyCaptureProfile(config: HostStreamRuntimeConfig, startId: Int) {
-        val (width, height) = hostCaptureSize(sourceWidth, sourceHeight, config.maxWidth, config.maxHeight)
-        lockedFps = config.maxFps.coerceIn(1, 120)
-        frameIntervalNs = 1_000_000_000L / lockedFps
-        if (width != captureWidth || height != captureHeight) {
-            invalidateInputGeometry()
-            val display = checkNotNull(virtualDisplay)
-            val handler = checkNotNull(captureHandler)
-            val replacement = AndroidHardwareVideoEncoder.create(width, height, lockedFps, config.bitrateKbps * 1000, actualCodec)
-            var replacementReader: ImageReader? = null
-            try {
-                replacement.start()
-                check(replacement.activeCodec == actualCodec) { "The selected screen encoder is no longer available" }
-                replacement.attachControlHandler(handler)
-                replacementReader = createCaptureReader(width, height, handler, startId)
-                display.setSurface(null)
-                imageReader?.setOnImageAvailableListener(null, null)
-                imageReader?.close()
-                encoder?.release()
-                encoder = replacement
-                imageReader = replacementReader
-                captureWidth = width
-                captureHeight = height
-                nextFrameDeadlineNs = 0L
-                display.resize(width, height, densityDpi)
-                display.setSurface(replacementReader.surface)
-            } catch (failure: Throwable) {
-                if (encoder !== replacement) replacement.release()
-                if (imageReader !== replacementReader) replacementReader?.close()
-                throw failure
-            }
-        } else if (config.bitrateKbps != appliedBitrateKbps) {
-            encoder?.updateBitrate(config.bitrateKbps * 1000)
-        }
-        appliedBitrateKbps = config.bitrateKbps
-    }
-
-    /**
-     * Start-path failure: tear down whatever partial state exists, then drop
-     * the foreground notification and the service itself so sharing dies
-     * cleanly instead of crashing the app or stranding a half session.
-     * [HostSessionState] carries no error surface, so the user-visible reason
-     * is a toast and the detail goes to the log. Runs under the [lifecycle] lock.
-     */
-    private fun abortStartup(startId: Int, failure: Throwable) {
-        Log.e(TAG, "Host start failed; stopping service", failure)
-        stopStreamingLocked()
-        serviceScope.launch {
-            if (finishIfCurrent(startId)) {
-                Toast.makeText(applicationContext, "Screen sharing could not start.", Toast.LENGTH_LONG).show()
-            }
-        }
-    }
-
-    private fun stopStreamingLocked() {
-        if (hostServiceOwner === this) AndroidRemoteInputInjector.updateCaptureGeometry(null)
-        requestedControl = false
-        inputDisplay = null
-        firstInputFrameAfterUs = null
-        notificationJob?.cancel()
-        notificationJob = null
-        hostAudioCapture.stop()
-        // Quiesce the capture pipeline before releasing it: detach the surface
-        // and listener first, then drain the capture HandlerThread so no
-        // in-flight encode can touch the encoder/reader we release below
-        // (MediaCodec is not thread-safe; a concurrent release during a
-        // blocking dequeue crashes the process).
-        virtualDisplay?.setSurface(null)
-        imageReader?.setOnImageAvailableListener(null, null)
-        val thread = captureThread
-        if (thread != null) {
-            thread.quitSafely()
-            runCatching { thread.join(2_000) }
-        }
-        virtualDisplay?.release()
-        virtualDisplay = null
-        imageReader?.close()
-        imageReader = null
-        encoder?.release()
-        encoder = null
-        projection?.stop()
-        projection = null
-        captureThread = null
-        captureHandler = null
-        pendingCapturedExtent = null
-        if (hostServiceOwner === this) {
-            hostManager.stop()
-            hostServiceOwner = null
-        }
-        streamConfigJob?.cancel()
-        streamConfigJob = null
-        lastFrames = 0L
-        lastFpsSampleMs = 0L
-        estimatedFps = 0
-        nextFrameDeadlineNs = 0L
-        captureWidth = 0
-        captureHeight = 0
-    }
 
     private fun openAppPendingIntent(): PendingIntent {
         val launchIntent =
@@ -706,7 +307,7 @@ class AndroidHostService :
         return PendingIntent.getService(this, startId, stopIntent, flags)
     }
 
-    private fun localHostId(): String {
+    internal fun localHostId(): String {
         val identity = AtomicFile(File(noBackupFilesDir, "nearby-host-id"))
         try {
             return UUID.fromString(identity.readFully().decodeToString()).toString()
@@ -742,18 +343,18 @@ class AndroidHostService :
         const val EXTRA_MDNS_ADVERTISE = "mdns_advertise"
         private const val EXTRA_STOP_OWNER = "stop_owner"
         const val EXTRA_ADVERTISE_HOST_NAME = "advertise_host_name"
-        private const val TAG = "LuminaHostService"
+        internal const val TAG = "LuminaHostService"
 
         /**
          * Outlives a destroyed service so its final teardown (capture thread
          * join, host socket shutdown, MediaProjection stop) always completes.
          */
-        private val processTeardownScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        private val captureLifecycleLock = Mutex()
+        internal val processTeardownScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        internal val captureLifecycleLock = Mutex()
 
         // Accessed only under captureLifecycleLock so an earlier Service's
         // asynchronous onDestroy cannot stop a replacement's native listener.
-        @Volatile private var hostServiceOwner: AndroidHostService? = null
+        @Volatile internal var hostServiceOwner: AndroidHostService? = null
         private const val NOTIFICATION_ID = 42
 
         fun startIntent(

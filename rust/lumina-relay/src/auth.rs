@@ -46,6 +46,9 @@ pub fn verify_password(plain: &str, stored: &str) -> bool {
     let Ok(expected) = base64::engine::general_purpose::STANDARD.decode(digest_b64) else {
         return false;
     };
+    if !(16..=64).contains(&salt.len()) || expected.len() != 32 {
+        return false;
+    }
     let Ok(params) = scrypt::Params::new(log_n, 8, 1) else {
         return false;
     };
@@ -242,9 +245,14 @@ pub fn base32_decode(input: &str) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(input.len() * 5 / 8 + 1);
     let mut buffer: u64 = 0;
     let mut bits: u32 = 0;
+    let mut seen_padding = false;
     for ch in input.chars() {
         if ch == '=' {
+            seen_padding = true;
             continue;
+        }
+        if seen_padding {
+            return None;
         }
         let value = match ch {
             'A'..='Z' => (ch as u32) - (b'A' as u32),
@@ -407,5 +415,38 @@ mod password_gate_tests {
         }
         assert!(peak.load(SeqCst) <= 2, "peak {}", peak.load(SeqCst));
         assert_eq!(gate.available(), 2);
+    }
+}
+
+#[cfg(test)]
+mod hardening_tests {
+    use super::*;
+    fn stored_with(salt: &[u8], digest: &[u8]) -> String {
+        format!(
+            "scrypt$14${}${}",
+            base64::engine::general_purpose::STANDARD.encode(salt),
+            base64::engine::general_purpose::STANDARD.encode(digest)
+        )
+    }
+
+    #[test]
+    fn verify_password_rejects_invalid_salt_and_digest_lengths_before_scrypt() {
+        for (salt, digest) in [
+            (&[][..], &[0u8; 32][..]),
+            (&[0u8; 15][..], &[0u8; 32][..]),
+            (&[0u8; 65][..], &[0u8; 32][..]),
+            (&[0u8; 16][..], &[][..]),
+            (&[0u8; 16][..], &[0u8; 31][..]),
+            (&[0u8; 16][..], &[0u8; 33][..]),
+        ] {
+            assert!(!verify_password("password", &stored_with(salt, digest)));
+        }
+    }
+
+    #[test]
+    fn base32_rejects_padding_before_the_end() {
+        assert!(base32_decode("AB=CDEF").is_none());
+        assert!(base32_decode("ABCD====").is_some());
+        assert!(base32_decode("AB====CD").is_none());
     }
 }
