@@ -5,7 +5,7 @@ import com.lumina.domain.model.RemoteDisplay
 import com.lumina.domain.model.VideoCodec
 import com.lumina.engine.decode.EncodedVideoPacket
 import com.lumina.engine.decode.PlatformVideoDecoder
-import com.lumina.engine.decode.createPlatformVideoDecoder
+import com.lumina.engine.decode.createOwnedSurfaceDecoder
 import com.lumina.engine.host.HostStreamRuntimeConfig
 import com.lumina.engine.protocol.FileTransferProgress
 import com.lumina.engine.protocol.InputEvent
@@ -50,17 +50,16 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
         callback: (RustVideoFrame) -> Unit,
     ): RustVideoFrame? = synchronized(decoderLock) {
         val owner = viewerSession?.takeIf { it.generation == ownerGeneration } ?: return@synchronized null
-        val selected = decoder ?: createPlatformVideoDecoder(
+        val selected = decoder ?: createOwnedSurfaceDecoder(
             videoCodec,
-            ownerGeneration,
             onRecoveryNeeded = {
                 if (viewerSession === owner) runCatching { owner.requestVideoRecovery() }
             },
             onDecodedFrame = { frame ->
-                if (viewerSession === owner) callback(frame.copy(nativeSessionGeneration = ownerGeneration))
+                if (viewerSession === owner) callback(frame)
             },
         ).also { decoder = it }
-        selected.decode(packet.toEncodedVideoPacket())?.copy(nativeSessionGeneration = ownerGeneration)
+        selected.decode(packet.toEncodedVideoPacket())
     }
 
     init {

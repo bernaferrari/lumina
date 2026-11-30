@@ -1,6 +1,7 @@
 //! Owned Gliff session with independent video and command processing.
 use crate::{Client, Event, bridge::Bridge, ssh};
 use gliff_proto::ClientMsg;
+use std::collections::HashMap;
 use std::sync::Mutex;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -30,6 +31,7 @@ pub enum SessionEvent {
 
 pub struct Session {
     commands: async_mpsc::Sender<Command>,
+    key_releases: Mutex<HashMap<u32, async_mpsc::OwnedPermit<Command>>>,
     events: Mutex<async_mpsc::Receiver<SessionEvent>>,
     stop: Option<oneshot::Sender<()>>,
     worker: Option<JoinHandle<()>>,
@@ -120,6 +122,7 @@ impl Session {
             })?;
         Ok(Self {
             commands,
+            key_releases: Mutex::default(),
             events: Mutex::new(events),
             stop: Some(stop),
             worker: Some(worker),
@@ -127,10 +130,33 @@ impl Session {
     }
 
     pub fn send(&self, message: ClientMsg) -> Result<(), Error> {
-        self.send_command(Command {
+        let command = Command {
             message,
             payload: None,
-        })
+        };
+        let ClientMsg::Key { keycode, pressed } = command.message else {
+            return self.send_command(command);
+        };
+        let mut releases = self.key_releases.lock().map_err(|_| Error::Closed)?;
+        if !pressed {
+            if let Some(slot) = releases.remove(&keycode) {
+                if self.commands.is_closed() {
+                    return Err(Error::Closed);
+                }
+                slot.send(command);
+                return Ok(());
+            }
+        } else if let std::collections::hash_map::Entry::Vacant(entry) = releases.entry(keycode) {
+            let release = self
+                .commands
+                .clone()
+                .try_reserve_owned()
+                .map_err(queue_error)?;
+            self.send_command(command)?;
+            entry.insert(release);
+            return Ok(());
+        }
+        self.send_command(command)
     }
 
     pub fn send_payload(&self, message: ClientMsg, payload: Vec<u8>) -> Result<(), Error> {
@@ -141,12 +167,7 @@ impl Session {
     }
 
     fn send_command(&self, command: Command) -> Result<(), Error> {
-        self.commands
-            .try_send(command)
-            .map_err(|error| match error {
-                async_mpsc::error::TrySendError::Full(_) => Error::Busy,
-                async_mpsc::error::TrySendError::Closed(_) => Error::Closed,
-            })
+        self.commands.try_send(command).map_err(queue_error)
     }
 
     pub fn poll(&self) -> Result<Option<SessionEvent>, Error> {
@@ -155,6 +176,13 @@ impl Session {
             Err(async_mpsc::error::TryRecvError::Empty) => Ok(None),
             Err(async_mpsc::error::TryRecvError::Disconnected) => Err(Error::Closed),
         }
+    }
+}
+
+fn queue_error<T>(error: async_mpsc::error::TrySendError<T>) -> Error {
+    match error {
+        async_mpsc::error::TrySendError::Full(_) => Error::Busy,
+        async_mpsc::error::TrySendError::Closed(_) => Error::Closed,
     }
 }
 
@@ -183,6 +211,7 @@ mod tests {
         let (_event_tx, events) = async_mpsc::channel::<SessionEvent>(1);
         let session = Session {
             commands,
+            key_releases: Mutex::default(),
             events: Mutex::new(events),
             stop: None,
             worker: None,
@@ -229,12 +258,80 @@ mod tests {
         ));
     }
 
+    fn test_session(capacity: usize) -> (Session, async_mpsc::Receiver<Command>) {
+        let (commands, command_rx) = async_mpsc::channel::<Command>(capacity);
+        let (_event_tx, events) = async_mpsc::channel::<SessionEvent>(1);
+        (
+            Session {
+                commands,
+                key_releases: Mutex::default(),
+                events: Mutex::new(events),
+                stop: None,
+                worker: None,
+            },
+            command_rx,
+        )
+    }
+
+    fn key(keycode: u32, pressed: bool) -> ClientMsg {
+        ClientMsg::Key { keycode, pressed }
+    }
+
+    #[test]
+    fn held_key_release_uses_reserved_slot_when_queue_is_full() {
+        let (session, mut command_rx) = test_session(3);
+        session.send(key(42, true)).unwrap();
+        assert!(matches!(session.send(key(30, true)), Err(Error::Busy)));
+        session.send(ClientMsg::RequestKeyframe).unwrap();
+        session.send(key(42, false)).unwrap();
+
+        assert_eq!(command_rx.try_recv().unwrap().message, key(42, true));
+        assert_eq!(
+            command_rx.try_recv().unwrap().message,
+            ClientMsg::RequestKeyframe
+        );
+        assert_eq!(command_rx.try_recv().unwrap().message, key(42, false));
+        assert!(matches!(
+            command_rx.try_recv(),
+            Err(async_mpsc::error::TryRecvError::Empty)
+        ));
+
+        session.send(ClientMsg::RequestKeyframe).unwrap();
+        session.send(ClientMsg::RequestKeyframe).unwrap();
+        session.send(ClientMsg::RequestKeyframe).unwrap();
+        assert!(matches!(
+            session.send(ClientMsg::RequestKeyframe),
+            Err(Error::Busy)
+        ));
+    }
+
+    #[test]
+    fn repeated_keydowns_share_one_release_reservation() {
+        let (session, mut command_rx) = test_session(3);
+        session.send(key(42, true)).unwrap();
+        session.send(key(42, true)).unwrap();
+        session.send(key(42, false)).unwrap();
+
+        assert_eq!(command_rx.try_recv().unwrap().message, key(42, true));
+        assert_eq!(command_rx.try_recv().unwrap().message, key(42, true));
+        assert_eq!(command_rx.try_recv().unwrap().message, key(42, false));
+    }
+
+    #[test]
+    fn held_key_release_reports_closed_receiver() {
+        let (session, command_rx) = test_session(3);
+        session.send(key(42, true)).unwrap();
+        drop(command_rx);
+        assert!(matches!(session.send(key(42, false)), Err(Error::Closed)));
+    }
+
     #[test]
     fn poll_handles_empty_queued_and_closed_channels() {
         let (commands, _command_rx) = async_mpsc::channel::<Command>(1);
         let (event_tx, events) = async_mpsc::channel::<SessionEvent>(2);
         let session = Session {
             commands,
+            key_releases: Mutex::default(),
             events: Mutex::new(events),
             stop: None,
             worker: None,
@@ -267,6 +364,7 @@ mod tests {
         });
         let session = Session {
             commands,
+            key_releases: Mutex::default(),
             events: Mutex::new(events),
             stop: Some(stop),
             worker: Some(worker),

@@ -57,13 +57,18 @@ import UIKit
     }
 
     func resetDecodedFrames(epoch: UInt64) {
+        _ = renewAttachment(epoch: epoch)
+    }
+
+    func renewAttachment(epoch: UInt64) -> UInt64? {
         pendingLock.lock()
-        guard attachmentEpoch == epoch else { pendingLock.unlock(); return }
+        guard attachmentEpoch == epoch else { pendingLock.unlock(); return nil }
         attachmentEpoch &+= 1
         pending = nil
-        let retired = attachmentEpoch
+        let renewed = attachmentEpoch
         pendingLock.unlock()
-        resetPresentation(retired)
+        resetPresentation(renewed)
+        return renewed
     }
 
     private func resetPresentation(_ epoch: UInt64) {
@@ -177,6 +182,13 @@ public class LuminaPresentTarget {
         defer { lock.unlock() }
         view?.resetDecodedFrames(epoch: epoch)
         view = nil
+    }
+
+    func resetFrames() {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let view, let renewed = view.renewAttachment(epoch: epoch) else { return }
+        epoch = renewed
     }
 
     func enqueue(pixelBuffer: CVPixelBuffer, timestampUs: Int64) -> Bool {

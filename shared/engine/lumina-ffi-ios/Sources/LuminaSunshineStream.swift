@@ -25,13 +25,13 @@ import VideoToolbox
 /// methods from its IO dispatcher.
 @objc public final class LuminaSunshineStream: NSObject {
     private var connection: SunshineConnection?
-    private let presenter: LuminaSunshineVideoPresenter
+    private let presenter: LuminaAnnexBVideoPresenter
     private let audioPlayer = LuminaPcmAudioPlayer()
     private let lock = NSLock()
     private var lastIdr = Date.distantPast
 
     @objc public init(view: LuminaGpuVideoView) {
-        presenter = LuminaSunshineVideoPresenter(view: view)
+        presenter = LuminaAnnexBVideoPresenter(view: view)
         super.init()
     }
 
@@ -127,9 +127,9 @@ import VideoToolbox
     @objc public static func pair(host: String, pin: String, identityJson: String) throws -> String { try sunshinePair(host: host, pin: pin, identityJson: identityJson) }
 }
 
-private final class LuminaSunshineVideoPresenter {
-    private weak var view: LuminaGpuVideoView?
-    private var viewEpoch: UInt64 = 0
+final class LuminaAnnexBVideoPresenter {
+    private let target = LuminaPresentTarget()
+    private let onDecoded: ((UInt32, UInt32, UInt64) -> Void)?
     private var configuredCodec = "h264"
     private var format: CMVideoFormatDescription?
     private var codec: String?
@@ -137,6 +137,7 @@ private final class LuminaSunshineVideoPresenter {
     private var decoder: VTDecompressionSession?
     private var latestPixelBuffer: CVPixelBuffer?
     private var latestTimestampUs: UInt64 = 0
+    private var hasDecodedOutput = false
     private var unreportedFrames: UInt64 = 0
     private let pixelBufferLock = NSLock()
 
@@ -145,23 +146,59 @@ private final class LuminaSunshineVideoPresenter {
     private let maxSnapshotWidth = 7_680
     private let maxSnapshotHeight = 4_320
 
-    init(view: LuminaGpuVideoView) { self.view = view; viewEpoch = view.beginAttachment() }
+    init(view: LuminaGpuVideoView? = nil, onDecoded: ((UInt32, UInt32, UInt64) -> Void)? = nil) {
+        self.onDecoded = onDecoded
+        if let view { target.attach(view) }
+    }
+    deinit { close() }
+
+    func attach(_ view: LuminaGpuVideoView) {
+        pixelBufferLock.lock()
+        target.attach(view)
+        if let latestPixelBuffer {
+            _ = target.enqueue(pixelBuffer: latestPixelBuffer, timestampUs: Int64(clamping: latestTimestampUs))
+        }
+        pixelBufferLock.unlock()
+    }
+
+    func detach() {
+        pixelBufferLock.lock()
+        target.detach()
+        pixelBufferLock.unlock()
+    }
+
+    private func invalidateDecoder() {
+        guard let decoder else { return }
+        VTDecompressionSessionWaitForAsynchronousFrames(decoder)
+        VTDecompressionSessionInvalidate(decoder)
+        self.decoder = nil
+    }
+
+    func close() {
+        invalidateDecoder()
+        format = nil; codec = nil; parameterSets = []
+        pixelBufferLock.lock()
+        decodeFailed = false
+        latestPixelBuffer = nil
+        latestTimestampUs = 0
+        hasDecodedOutput = false
+        unreportedFrames = 0
+        pixelBufferLock.unlock()
+        target.detach()
+    }
     func setCodec(_ codec: String) { reset(); configuredCodec = codec }
     func reset() {
-        if let decoder {
-            VTDecompressionSessionWaitForAsynchronousFrames(decoder)
-            VTDecompressionSessionInvalidate(decoder)
-        }
-        decoder = nil
+        invalidateDecoder()
         format = nil; codec = nil; parameterSets = []
         awaitingKeyframe = true
         pixelBufferLock.lock()
         decodeFailed = false
         latestPixelBuffer = nil
         latestTimestampUs = 0
+        hasDecodedOutput = false
         unreportedFrames = 0
         pixelBufferLock.unlock()
-        if let view { viewEpoch = view.beginAttachment() }
+        target.resetFrames()
     }
 
     func snapshot() throws -> LuminaSunshineScreenshot {
@@ -255,7 +292,7 @@ private final class LuminaSunshineVideoPresenter {
         }
         if awaitingKeyframe && !keyframe { return false }
         let nalus = annexB(payload)
-        guard !nalus.isEmpty, view != nil else { return false }
+        guard !nalus.isEmpty else { return false }
         let kind = configuredCodec
         let sets = nalus.filter { nal in
             let type = kind == "h264" ? (nal[0] & 31) : ((nal[0] >> 1) & 63)
@@ -269,10 +306,15 @@ private final class LuminaSunshineVideoPresenter {
         }
         guard let format else { return false }
         let avcc = lengthPrefix(nalus)
+        guard !avcc.isEmpty else { return false }
         var block: CMBlockBuffer?
         guard CMBlockBufferCreateWithMemoryBlock(allocator: kCFAllocatorDefault, memoryBlock: nil, blockLength: avcc.count, blockAllocator: kCFAllocatorDefault, customBlockSource: nil, offsetToData: 0, dataLength: avcc.count, flags: 0, blockBufferOut: &block) == noErr, let block else { return false }
-        avcc.withUnsafeBytes { _ = CMBlockBufferReplaceDataBytes(with: $0.baseAddress!, blockBuffer: block, offsetIntoDestination: 0, dataLength: avcc.count) }
-        var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: CMTime(value: Int64(timestampUs), timescale: 1_000_000), decodeTimeStamp: .invalid)
+        let copied = avcc.withUnsafeBytes { raw -> Bool in
+            guard let baseAddress = raw.baseAddress else { return false }
+            return CMBlockBufferReplaceDataBytes(with: baseAddress, blockBuffer: block, offsetIntoDestination: 0, dataLength: avcc.count) == noErr
+        }
+        guard copied else { return false }
+        var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: CMTime(value: Int64(clamping: timestampUs), timescale: 1_000_000), decodeTimeStamp: .invalid)
         var sample: CMSampleBuffer?
         guard CMSampleBufferCreateReady(allocator: kCFAllocatorDefault, dataBuffer: block, formatDescription: format, sampleCount: 1, sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleSizeEntryCount: 1, sampleSizeArray: [avcc.count], sampleBufferOut: &sample) == noErr, let sample else { return false }
         if let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true) {
@@ -299,7 +341,7 @@ private final class LuminaSunshineVideoPresenter {
         var callback = VTDecompressionOutputCallbackRecord(
             decompressionOutputCallback: { refCon, _, status, _, imageBuffer, presentationTimeStamp, _ in
                 guard let refCon else { return }
-                let presenter = Unmanaged<LuminaSunshineVideoPresenter>.fromOpaque(refCon).takeUnretainedValue()
+                let presenter = Unmanaged<LuminaAnnexBVideoPresenter>.fromOpaque(refCon).takeUnretainedValue()
                 guard status == noErr, let imageBuffer else {
                     presenter.pixelBufferLock.lock()
                     presenter.decodeFailed = true
@@ -345,11 +387,17 @@ private final class LuminaSunshineVideoPresenter {
     private func storeDecodedPixelBuffer(_ pixelBuffer: CVImageBuffer, timestampUs: UInt64) {
         guard CVPixelBufferGetPixelFormatType(pixelBuffer) == kCVPixelFormatType_32BGRA else { return }
         pixelBufferLock.lock()
+        var monotonicTimestampUs = timestampUs
+        if hasDecodedOutput && monotonicTimestampUs <= latestTimestampUs {
+            monotonicTimestampUs = latestTimestampUs &+ 1
+        }
+        hasDecodedOutput = true
         latestPixelBuffer = pixelBuffer
-        latestTimestampUs = timestampUs
+        latestTimestampUs = monotonicTimestampUs
         unreportedFrames &+= 1
+        _ = target.enqueue(pixelBuffer: pixelBuffer, timestampUs: Int64(clamping: monotonicTimestampUs))
         pixelBufferLock.unlock()
-        _ = view?.offerDecoded(pixelBuffer: pixelBuffer, timestampUs: Int64(clamping: timestampUs), epoch: viewEpoch)
+        onDecoded?(UInt32(CVPixelBufferGetWidth(pixelBuffer)), UInt32(CVPixelBufferGetHeight(pixelBuffer)), monotonicTimestampUs)
     }
 
     private func timestampUs(from time: CMTime) -> UInt64 {
@@ -380,9 +428,25 @@ private final class LuminaSunshineVideoPresenter {
             return end > start.payload ? Data(bytes[start.payload..<end]) : nil
         }
     }
-    private func lengthPrefix(_ n: [Data]) -> Data { var out = Data(); for x in n { var len = UInt32(x.count).bigEndian; out.append(Data(bytes: &len, count: 4)); out.append(x) }; return out }
+    private func lengthPrefix(_ nalus: [Data]) -> Data {
+        var out = Data()
+        for nalu in nalus {
+            guard nalu.count <= maxSnapshotBytes, let length = UInt32(exactly: nalu.count) else { return Data() }
+            var wireLength = length.bigEndian
+            out.append(Data(bytes: &wireLength, count: 4))
+            out.append(nalu)
+        }
+        return out
+    }
     private func makeFormat(nalus: [Data], codec: String, width: UInt32, height: UInt32) -> CMVideoFormatDescription? {
-        let parameter = nalus.filter { codec == "h264" ? (($0.first! & 0x1f) == 7 || ($0.first! & 0x1f) == 8) : ((($0.first! >> 1) & 63) == 32 || (($0.first! >> 1) & 63) == 33 || (($0.first! >> 1) & 63) == 34) }
+        let parameter = nalus.filter { nalu in
+            guard let first = nalu.first else { return false }
+            if codec == "h264" {
+                return (first & 0x1f) == 7 || (first & 0x1f) == 8
+            }
+            let type = (first >> 1) & 63
+            return type == 32 || type == 33 || type == 34
+        }
         guard parameter.count >= 2 else { return nil }
         var out: CMFormatDescription?
         let sizes = parameter.map(\.count)

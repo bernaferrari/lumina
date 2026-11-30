@@ -1,7 +1,7 @@
 //! Open a Gliff stdio channel only after verifying the SSH host key.
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -49,15 +49,21 @@ pub struct HostKey {
 
 fn open_socket(host: &str, port: u16) -> Result<TcpStream, Error> {
     let addresses: Vec<_> = (host, port).to_socket_addrs()?.collect();
+    let deadline = Instant::now() + Duration::from_secs(10);
     let mut last_error = None;
     for address in addresses {
-        match TcpStream::connect_timeout(&address, Duration::from_secs(5)) {
+        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+            break;
+        };
+        match TcpStream::connect_timeout(&address, remaining.min(Duration::from_secs(5))) {
             Ok(socket) => return Ok(socket),
             Err(error) => last_error = Some(error),
         }
     }
     Err(last_error
-        .unwrap_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "no SSH address"))
+        .unwrap_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::TimedOut, "SSH connect timed out")
+        })
         .into())
 }
 

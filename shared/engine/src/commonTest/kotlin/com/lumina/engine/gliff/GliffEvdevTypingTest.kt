@@ -4,6 +4,7 @@ import com.lumina.engine.platform.GliffNativeConnection
 import com.lumina.engine.platform.GliffNativeEvent
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -17,7 +18,10 @@ class GliffEvdevTypingTest {
         val clipboardTexts = mutableListOf<String>()
 
         override fun poll(): GliffNativeEvent? = null
+        var failOnKeyDown: Int? = null
+
         override fun key(code: Int, pressed: Boolean) {
+            if (pressed && code == failOnKeyDown) throw IllegalStateException("native connection lost")
             keys += KeyEvent(code, pressed)
         }
         override fun pointer(x: Double, y: Double) = Unit
@@ -263,6 +267,45 @@ class GliffEvdevTypingTest {
                 KeyEvent(GliffEvdevTyping.KEY_LEFTCTRL, true),
                 KeyEvent(GliffEvdevTyping.KEY_V, true),
                 KeyEvent(GliffEvdevTyping.KEY_V, false),
+                KeyEvent(GliffEvdevTyping.KEY_LEFTCTRL, false),
+            ),
+            connection.keys,
+        )
+    }
+
+    @Test
+    fun uppercaseInnerKeyFailureReleasesShiftWithoutRecordingHeldKeys() {
+        val connection = RecordingGliffConnection()
+        connection.failOnKeyDown = 30
+
+        val failure = assertFailsWith<IllegalStateException> {
+            GliffEvdevTyping.typeText(connection, "A")
+        }
+
+        assertEquals("native connection lost", failure.message)
+        assertEquals(
+            listOf(
+                KeyEvent(GliffEvdevTyping.KEY_LEFTSHIFT, true),
+                KeyEvent(GliffEvdevTyping.KEY_LEFTSHIFT, false),
+            ),
+            connection.keys,
+        )
+    }
+
+    @Test
+    fun pasteInnerKeyFailureReleasesCtrlWithoutRecordingHeldKeys() {
+        val connection = RecordingGliffConnection()
+        connection.failOnKeyDown = GliffEvdevTyping.KEY_V
+
+        val failure = assertFailsWith<IllegalStateException> {
+            GliffEvdevTyping.pasteText(connection, "abc")
+        }
+
+        assertEquals("native connection lost", failure.message)
+        assertEquals(listOf("abc"), connection.clipboardTexts)
+        assertEquals(
+            listOf(
+                KeyEvent(GliffEvdevTyping.KEY_LEFTCTRL, true),
                 KeyEvent(GliffEvdevTyping.KEY_LEFTCTRL, false),
             ),
             connection.keys,

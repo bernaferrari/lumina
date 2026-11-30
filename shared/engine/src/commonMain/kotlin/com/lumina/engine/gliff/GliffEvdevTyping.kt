@@ -80,10 +80,17 @@ internal object GliffEvdevTyping {
         }
         for (char in text) {
             val stroke = requireNotNull(keystrokeFor(char))
-            if (stroke.shift) connection.key(KEY_LEFTSHIFT, true)
-            connection.key(stroke.code, true)
-            connection.key(stroke.code, false)
-            if (stroke.shift) connection.key(KEY_LEFTSHIFT, false)
+            stroke(connection, stroke.code, if (stroke.shift) KEY_LEFTSHIFT else null)
+        }
+    }
+
+    private fun stroke(connection: GliffNativeConnection, code: Int, modifier: Int? = null) {
+        if (modifier != null) connection.key(modifier, true)
+        try {
+            connection.key(code, true)
+            connection.key(code, false)
+        } finally {
+            if (modifier != null) connection.key(modifier, false)
         }
     }
 
@@ -93,10 +100,7 @@ internal object GliffEvdevTyping {
      */
     fun pasteText(connection: GliffNativeConnection, text: String) {
         connection.clipboardText(text)
-        connection.key(KEY_LEFTCTRL, true)
-        connection.key(KEY_V, true)
-        connection.key(KEY_V, false)
-        connection.key(KEY_LEFTCTRL, false)
+        stroke(connection, KEY_V, KEY_LEFTCTRL)
     }
 }
 

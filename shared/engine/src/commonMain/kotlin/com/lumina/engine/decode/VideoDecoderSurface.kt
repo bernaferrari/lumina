@@ -7,7 +7,7 @@ object VideoDecoderSurface {
     private val registryLock = QualityLock()
     private val bindings = mutableMapOf<Long, Binding>()
 
-    class Registration internal constructor(private val generation: Long, private val binding: Binding) {
+    class Registration internal constructor(internal val generation: Long, private val binding: Binding) {
         fun close() {
             registryLock.withLock {
                 if (bindings[generation] === binding) bindings.remove(generation)

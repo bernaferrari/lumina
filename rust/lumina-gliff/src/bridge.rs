@@ -6,7 +6,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const BUFFER_LIMIT: usize = 256 * 1024;
 
@@ -95,23 +95,35 @@ fn write_some(writer: &mut impl Write, buffer: &mut Vec<u8>) -> io::Result<()> {
         Err(e) => Err(e),
     }
 }
-fn pump(
+fn pump(channel: &mut (impl Read + Write), socket: TcpStream, stop: &AtomicBool) -> io::Result<()> {
+    pump_with_drain_timeout(channel, socket, stop, Duration::from_secs(2))
+}
+
+fn pump_with_drain_timeout(
     channel: &mut (impl Read + Write),
     mut socket: TcpStream,
     stop: &AtomicBool,
+    drain_timeout: Duration,
 ) -> io::Result<()> {
     let mut to_remote = Vec::new();
     let mut to_client = Vec::new();
     let mut closing = false;
+    let mut closing_since: Option<Instant> = None;
     while !stop.load(Ordering::Acquire) {
         if !closing {
             let client_open = read_some(&mut socket, &mut to_remote)?;
             let remote_open = read_some(channel, &mut to_client)?;
             closing = !client_open || !remote_open;
+            if closing {
+                closing_since = Some(Instant::now());
+            }
         }
         write_some(channel, &mut to_remote)?;
         write_some(&mut socket, &mut to_client)?;
         if closing && to_remote.is_empty() && to_client.is_empty() {
+            break;
+        }
+        if closing_since.is_some_and(|at| at.elapsed() >= drain_timeout) {
             break;
         }
         thread::sleep(Duration::from_millis(1));
@@ -340,5 +352,33 @@ mod tests {
         };
         let err = pump(&mut broken, local2, &AtomicBool::new(false)).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::BrokenPipe);
+    }
+
+    #[test]
+    fn stalled_remote_write_drain_is_bounded() {
+        struct StalledIo;
+        impl Read for StalledIo {
+            fn read(&mut self, _buf: &mut [u8]) -> io::Result<usize> {
+                Ok(0)
+            }
+        }
+        impl Write for StalledIo {
+            fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
+                Err(io::Error::new(io::ErrorKind::WouldBlock, "stalled"))
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let (mut client, local) = pair();
+        local.set_nonblocking(true).unwrap();
+        client.write_all(b"pending").unwrap();
+        client.shutdown(std::net::Shutdown::Write).unwrap();
+        let stop = AtomicBool::new(false);
+        let started = Instant::now();
+        let mut stalled = StalledIo;
+        pump_with_drain_timeout(&mut stalled, local, &stop, Duration::from_millis(20)).unwrap();
+        assert!(started.elapsed() < Duration::from_millis(500));
     }
 }

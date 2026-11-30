@@ -17,6 +17,7 @@ import com.lumina.engine.protocol.VideoFrame
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
+import lumina_ffi.*
 import lumina_ffi.LuminaFfiBridge
 import lumina_ffi.LuminaVncClipboardDelegateProtocol
 import platform.Foundation.NSData

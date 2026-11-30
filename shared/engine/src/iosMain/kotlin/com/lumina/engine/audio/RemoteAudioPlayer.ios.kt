@@ -5,6 +5,7 @@ package com.lumina.engine.audio
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
+import lumina_ffi.*
 import lumina_ffi.LuminaFfiBridge
 import platform.Foundation.NSData
 import platform.Foundation.NSDictionary

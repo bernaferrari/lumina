@@ -4,6 +4,7 @@ package com.lumina.engine.rust
 
 import com.lumina.domain.model.Capability
 import com.lumina.domain.model.RemoteDisplay
+import com.lumina.engine.decode.SurfaceDecoderOwners
 import com.lumina.engine.decode.VideoDecoderSurface
 import com.lumina.engine.host.HostStreamRuntimeConfig
 import com.lumina.engine.protocol.FileTransferProgress
@@ -18,6 +19,7 @@ import com.lumina.engine.security.bindSecretCipherBackend
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
+import lumina_ffi.*
 import lumina_ffi.LuminaAudioDelegateProtocol
 import lumina_ffi.LuminaChatDelegateProtocol
 import lumina_ffi.LuminaClipboardDelegateProtocol
@@ -71,7 +73,7 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
                     bridge.initializeWithSessionId(sessionId, relayEndpoint, capabilitiesJson, errorPtr)
                 }
                 presentation = VideoDecoderSurface.register(
-                    bridge.nativeGeneration().toLong(),
+                    SurfaceDecoderOwners.next(),
                     attach = { surface, _, _ -> (surface as? lumina_ffi.LuminaGpuVideoView)?.let { bridge.attachGpuPresentView(it) } },
                     detach = { bridge.detachGpuPresentView() },
                 )
@@ -123,7 +125,7 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
     }
 
     actual override fun startFramePump(callback: (RustVideoFrame) -> Unit) {
-        val nativeGeneration = bridge.nativeGeneration().toLong()
+        val presentationId = lifecycleLock.withLock { checkNotNull(presentation).generation }
         IosFfiInterop.runBool("startFramePump") { errorPtr ->
             bridge.startDecodedFramePumpWithDelegate(
                 object : NSObject(), LuminaFrameDelegateProtocol {
@@ -135,7 +137,7 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
                                 timestampUs = timestampUs.toLong(),
                                 data = frameStaging.copyOf(rgba),
                                 stride = stride.toInt(),
-                                nativeSessionGeneration = nativeGeneration,
+                                nativeSessionGeneration = presentationId,
                             ),
                         )
                     }
@@ -570,7 +572,7 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
     }
 
     actual override fun startWebrtcFramePump(frameCallback: (RustVideoFrame) -> Unit, metricsCallback: (RustStreamMetrics) -> Unit) {
-        val nativeGeneration = bridge.nativeGeneration().toLong()
+        val presentationId = lifecycleLock.withLock { checkNotNull(presentation).generation }
         IosFfiInterop.runBool("startWebrtcFramePump") { errorPtr ->
             bridge.startWebrtcFramePumpWithFrameDelegate(
                 object : NSObject(), LuminaFrameDelegateProtocol {
@@ -582,7 +584,7 @@ actual class RustEngineBridge actual constructor(private val expectedRuntimeIden
                                 timestampUs = timestampUs.toLong(),
                                 data = webrtcFrameStaging.copyOf(rgba),
                                 stride = stride.toInt(),
-                                nativeSessionGeneration = nativeGeneration,
+                                nativeSessionGeneration = presentationId,
                             ),
                         )
                     }
@@ -746,7 +748,8 @@ private class ReusableFrameStaging {
     }
 }
 
-private fun NSData.toByteArray(): ByteArray {
+internal fun NSData.toByteArray(): ByteArray {
+    require(this.length <= Int.MAX_VALUE.toULong()) { "NSData is too large to copy" }
     val length = this.length.toInt()
     if (length == 0) return ByteArray(0)
     return ByteArray(length).also { bytes ->
@@ -756,7 +759,7 @@ private fun NSData.toByteArray(): ByteArray {
     }
 }
 
-private fun ByteArray.toNSData(): NSData = if (isEmpty()) {
+internal fun ByteArray.toNSData(): NSData = if (isEmpty()) {
     NSData.create(bytes = null, length = 0u)
 } else {
     usePinned { pinned ->

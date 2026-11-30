@@ -355,7 +355,9 @@ impl NativeGliffSession {
                     if !done {
                         continue;
                     }
-                    let (_, mime, bytes) = state.incoming.take().expect("incoming transfer exists");
+                    let Some((_, mime, bytes)) = state.incoming.take() else {
+                        continue;
+                    };
                     if clipboard::is_text_mime(&mime) {
                         let Ok(text) = String::from_utf8(bytes) else {
                             continue;
