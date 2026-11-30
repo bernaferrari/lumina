@@ -606,13 +606,15 @@ fun SessionScreen(
                             onBrowseRemoteFiles = { viewModel.openRemoteFinder() },
                             onShowFileTransfers = { transfersOpen = true },
                             fileTransferCount = transfers.fileTransfers.size,
-                            fileTransferEnabled = connection.connectionStatus == ConnectionStatus.CONNECTED &&
+                            fileTransferEnabled = !connection.isGliffSession &&
+                                connection.connectionStatus == ConnectionStatus.CONNECTED &&
                                 SessionPermissionPolicy.checkFileTransfer(
                                     input.permissions,
                                 ) is com.lumina.domain.security.PermissionDecision.Allow,
                             fileTransferUnavailableReason = sessionControlUnavailableReason(
                                 connection.connectionStatus == ConnectionStatus.CONNECTED,
                                 SessionPermissionPolicy.checkFileTransfer(input.permissions),
+                                supported = !connection.isGliffSession,
                             ),
                             actionStatus = companion.companionFeedback?.takeUnless { it.dismissMenu }?.message?.asString(),
                             actionFailed = companion.companionFeedback?.failed == true,

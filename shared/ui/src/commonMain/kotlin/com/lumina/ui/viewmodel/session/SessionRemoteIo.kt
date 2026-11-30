@@ -1,8 +1,10 @@
 package com.lumina.ui.viewmodel.session
 
+import com.lumina.domain.model.TransportType
 import com.lumina.domain.security.SessionPermissions
 import com.lumina.domain.security.allowsClipboard
 import com.lumina.domain.security.allowsFileTransfer
+import com.lumina.engine.protocol.ClipboardPayload
 import com.lumina.engine.protocol.FileTransferHandle
 import com.lumina.engine.protocol.FileTransferProgress
 import com.lumina.engine.protocol.FileTransferRequest
@@ -144,10 +146,11 @@ class SessionRemoteIo {
         engine: ProtocolEngine?,
         permissions: SessionPermissions,
         stillAllowed: () -> Boolean,
+        readContent: suspend () -> ClipboardContent? = ::readClipboardContentForTransfer,
     ): ClipboardSendOutcome {
         if (!permissions.allowsClipboard()) return ClipboardSendOutcome.Empty
         val content = try {
-            readClipboardContentForTransfer()
+            readContent()
         } catch (_: ClipboardImageTooLargeException) {
             return ClipboardSendOutcome.ImageTooLarge
         }
@@ -163,6 +166,10 @@ class SessionRemoteIo {
                 }
             }
             is ClipboardContent.Image -> {
+                if (engine?.transport == TransportType.GLIFF) {
+                    val payload = ClipboardPayload(imageBytes = content.bytes, imageMimeType = content.mimeType)
+                    return ClipboardSendOutcome.ImageClipboard(engine.sendClipboard(payload))
+                }
                 val staged = stageClipboardImageForTransfer(content)
                 staged.fold(
                     onSuccess = { path ->
@@ -185,6 +192,8 @@ class SessionRemoteIo {
         data class TextPaste(val result: Result<Unit>?) : ClipboardSendOutcome()
 
         data class ImageTransfer(val fileName: String, val result: Result<FileTransferHandle>?) : ClipboardSendOutcome()
+
+        data class ImageClipboard(val result: Result<Unit>) : ClipboardSendOutcome()
 
         data object ImageStageFailed : ClipboardSendOutcome()
         data object ImageTooLarge : ClipboardSendOutcome()

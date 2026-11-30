@@ -183,6 +183,7 @@ internal class SessionConnectFlow(
         val vncCandidate = isVncSession(resolvedProfile, hostId)
         val rdpCandidate = !vncCandidate && isRdpSession(resolvedProfile, hostId)
         val macVncTarget = vncCandidate && isMacOsVncTarget(resolvedProfile)
+        val gliffTransport = resolvedProfile.preferredTransport == TransportType.GLIFF
         val companionSession = runtime.companionSession
         reduce {
             state.copy(
@@ -191,6 +192,7 @@ internal class SessionConnectFlow(
                     hostDisplayName = displayName,
                     isVncSession = vncCandidate,
                     isRdpSession = rdpCandidate,
+                    isGliffSession = gliffTransport,
                     macVncTarget = macVncTarget,
                     connectionStatus = ConnectionStatus.CONNECTING,
                     errorMessage = automaticOwner?.let {
@@ -233,7 +235,9 @@ internal class SessionConnectFlow(
                 transfers = state.transfers.copy(
                     vncSftpAvailable = vncCandidate && resolvedProfile.sshTunnel != null,
                     rdpSftpAvailable = rdpCandidate && resolvedProfile.sshTunnel != null,
-                    finderVisible = if (browserScreenViewOnly) false else state.transfers.finderVisible,
+                    finderVisible = if (browserScreenViewOnly || gliffTransport) false else state.transfers.finderVisible,
+                    finderLoading = if (gliffTransport) false else state.transfers.finderLoading,
+                    finderListing = if (gliffTransport) null else state.transfers.finderListing,
                 ),
                 companion = state.companion.copy(
                     notificationContentEnabled = viewerConfig.notificationContentHosts.contains(hostId),

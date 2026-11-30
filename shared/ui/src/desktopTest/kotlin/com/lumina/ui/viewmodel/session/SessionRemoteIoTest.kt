@@ -1,12 +1,18 @@
 package com.lumina.ui.viewmodel.session
 
+import com.lumina.domain.model.TransportType
 import com.lumina.domain.security.SessionPermissions
+import com.lumina.engine.protocol.ClipboardPayload
+import com.lumina.engine.protocol.FileTransferHandle
+import com.lumina.engine.protocol.FileTransferRequest
 import com.lumina.engine.protocol.RemoteFileEntry
+import com.lumina.ui.platform.ClipboardContent
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 
 /**
  * GAP-09: file-transfer denial and missing-engine cases must surface as
@@ -108,4 +114,39 @@ class SessionRemoteIoTest {
             (io.downloadFolder(null, folder, SessionPermissions()).exceptionOrNull() as? TransferRefusedException)?.refusal,
         )
     }
+
+    @Test
+    fun gliffClipboardImageUsesRemoteClipboardWithoutFileTransfer() = runBlocking {
+        val sent = mutableListOf<ClipboardPayload>()
+        val engine = object : SessionFeatureTestEngine() {
+            override val transport = TransportType.GLIFF
+            override suspend fun sendClipboard(data: ClipboardPayload): Result<Unit> {
+                sent.add(data)
+                return Result.success(Unit)
+            }
+            override suspend fun requestFileTransfer(request: FileTransferRequest): Result<FileTransferHandle> =
+                error("Gliff must not stage a file")
+        }
+        val bytes = byteArrayOf(1, 2, 3, 4)
+        val image = ClipboardContent.Image(bytes, "clipboard.png", "image/png")
+
+        val outcome = SessionRemoteIo().sendClipboardToHost(engine, SessionPermissions(canFileTransfer = false), { true }) { image }
+
+        val clipboard = assertIs<SessionRemoteIo.ClipboardSendOutcome.ImageClipboard>(outcome)
+        assertTrue(clipboard.result.isSuccess)
+        assertEquals("image/png", sent.single().imageMimeType)
+        assertEquals(bytes.toList(), sent.single().imageBytes?.toList())
+
+        val interrupted = SessionRemoteIo().sendClipboardToHost(engine, SessionPermissions(canFileTransfer = false), { false }) { image }
+        assertIs<SessionRemoteIo.ClipboardSendOutcome.Interrupted>(interrupted)
+
+        val denied = SessionRemoteIo().sendClipboardToHost(
+            engine,
+            SessionPermissions(canFileTransfer = false, canClipboard = false),
+            { true },
+        ) { error("unauthorized clipboard read") }
+        assertIs<SessionRemoteIo.ClipboardSendOutcome.Empty>(denied)
+        assertEquals(1, sent.size)
+    }
+
 }

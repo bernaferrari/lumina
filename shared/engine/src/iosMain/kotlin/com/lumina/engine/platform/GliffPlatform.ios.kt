@@ -9,16 +9,6 @@ import com.lumina.engine.rust.toNSData
 import lumina_ffi.LuminaGliffConnection
 import lumina_ffi.LuminaGliffEvent
 
-private fun checkedPort(port: Int): UShort {
-    require(port in 1..65535) { "Gliff port must be in 1..65535" }
-    return port.toUShort()
-}
-
-private fun checkedDimension(value: Int): UInt {
-    require(value in 1..4096) { "Gliff dimensions must be in 1..4096" }
-    return value.toUInt()
-}
-
 private fun checkedInt(value: UInt): Int {
     require(value <= Int.MAX_VALUE.toUInt()) { "Gliff value exceeds Kotlin Int range" }
     return value.toInt()
@@ -51,7 +41,7 @@ private fun LuminaGliffEvent.toNativeEvent(): GliffNativeEvent = GliffNativeEven
 actual object GliffPlatform {
     actual fun probe(host: String, port: Int): GliffHostKey {
         val result = IosFfiInterop.runResult("Probe Gliff host") { error ->
-            LuminaGliffConnection.probeHost(host, checkedPort(port), error)
+            LuminaGliffConnection.probeHost(host, checkedGliffPort(port), error)
         }
         return GliffHostKey(
             algorithm = result["algorithm"] as? String ?: error("Gliff probe omitted the host-key algorithm"),
@@ -63,13 +53,13 @@ actual object GliffPlatform {
         val native = IosFfiInterop.runResult("Open Gliff") { error ->
             LuminaGliffConnection.openHost(
                 profile.host,
-                checkedPort(profile.port),
+                checkedGliffPort(profile.port),
                 profile.username,
                 password,
                 profile.hostKeyAlgorithm,
                 profile.hostKeyFingerprint,
-                checkedDimension(width),
-                checkedDimension(height),
+                checkedGliffDimension(width),
+                checkedGliffDimension(height),
                 error,
             )
         }

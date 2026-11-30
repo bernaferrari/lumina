@@ -234,7 +234,7 @@ internal fun SessionTopOverlay(
             onConnectionDetails = { detailsVisible = true },
             awaitingAuthentication =
             connection.pendingVncAuth != null || connection.pendingRdpAuth != null || connection.pendingCertTrust != null,
-            companionAvailable = !connection.isVncSession && !connection.isRdpSession && !connection.browserScreenViewOnly,
+            companionAvailable = connection.supportsCompanionDeck,
             onToggleToolbar = { viewModel.toggleToolbar() },
             toolbarVisible = display.toolbarVisible,
             companionMode = connection.companionMode,

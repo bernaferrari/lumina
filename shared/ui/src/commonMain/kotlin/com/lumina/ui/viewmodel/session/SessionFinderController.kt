@@ -150,6 +150,7 @@ class SessionFinderController(
     private val uiState: StateFlow<SessionUiState> = host.container.stateFlow
 
     fun openRemoteFinder() = host.intent {
+        if (state.connection.isGliffSession) return@intent
         interactionLogger.action("screen.session", "finder.open")
         reduce {
             state.copy(
@@ -301,6 +302,7 @@ class SessionFinderController(
     }
 
     private suspend fun Syntax<SessionUiState, SessionSideEffect>.loadRemoteFinderPath(path: String) {
+        if (state.connection.isGliffSession) return
         val generation = ++requestGeneration
         val engine = engineProvider()
         val hostId = state.connection.hostId

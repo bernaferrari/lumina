@@ -60,6 +60,7 @@ data class SessionConnectionState(
     val pendingRdpAuth: PendingRdpAuth? = null,
     val isVncSession: Boolean = false,
     val isRdpSession: Boolean = false,
+    val isGliffSession: Boolean = false,
     /** VNC session targeting macOS Screen Sharing — enables Touch Bar controls. */
     val macVncTarget: Boolean = false,
     /** When non-null, the viewer is waiting in the relay's connection queue at
@@ -73,7 +74,10 @@ data class SessionConnectionState(
     val browserScreenViewOnly: Boolean = false,
     /** Native QUIC uses the same deck without Sunshine pairing or stream state. */
     val nativeVideoSession: Boolean = false,
-)
+) {
+    val supportsCompanionDeck: Boolean
+        get() = !isVncSession && !isRdpSession && !isGliffSession && !browserScreenViewOnly
+}
 
 /** How this viewer may drive the remote computer, and the input surfaces it has open. */
 data class SessionInputState(

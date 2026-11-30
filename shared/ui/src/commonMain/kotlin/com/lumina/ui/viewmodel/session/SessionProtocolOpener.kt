@@ -115,6 +115,7 @@ internal class SessionProtocolOpener(
                     connection = state.connection.copy(
                         isVncSession = vncSession,
                         isRdpSession = rdpSession,
+                        isGliffSession = negotiated.agreed.transport == TransportType.GLIFF,
                         nativeVideoSession = !companionSession && negotiated.agreed.transport == TransportType.QUIC,
                     ),
                     transfers = state.transfers.copy(
@@ -231,7 +232,7 @@ internal class SessionProtocolOpener(
                             }
                         }
                     }
-                    val bridgeRecording = protocolBridgeSession && isSessionRecordingExportSupported()
+                    val bridgeRecording = (vncSession || rdpSession) && isSessionRecordingExportSupported()
                     if (runtime.engine !== protocolEngine || !protocolEngine.isConnected) return@onSuccess
                     attempts.autoReconnectAttempts = 0
                     attempts.clearAutomaticChain()
@@ -262,7 +263,7 @@ internal class SessionProtocolOpener(
                                 } else {
                                     negotiated.agreed.recording
                                 },
-                                partialRecording = protocolBridgeSession,
+                                partialRecording = bridgeRecording,
                                 recordingEnabled = false,
                             ),
                         )
@@ -288,7 +289,7 @@ internal class SessionProtocolOpener(
                     // control-only mode; fetch its snapshot whenever the session
                     // transport exposes the companion API.
                     if (!state.connection.browserScreenViewOnly) {
-                        companion().refreshDesktopCompanion()
+                        if (state.connection.supportsCompanionDeck) companion().refreshDesktopCompanion()
                         if (state.transfers.finderVisible) finder().refreshRemoteFinder()
                     }
                     pluginCoordinator.onSessionConnected(negotiated.sessionId)

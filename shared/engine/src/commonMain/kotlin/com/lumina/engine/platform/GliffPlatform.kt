@@ -23,6 +23,16 @@ data class GliffNativeEvent(
     val message: String,
 )
 
+internal fun checkedGliffPort(port: Int): UShort {
+    require(port in 1..65535) { "Gliff port must be in 1..65535" }
+    return port.toUShort()
+}
+
+internal fun checkedGliffDimension(value: Int): UInt {
+    require(value in 1..4096) { "Gliff dimensions must be in 1..4096" }
+    return value.toUInt()
+}
+
 interface GliffNativeConnection {
     fun poll(): GliffNativeEvent?
     fun key(code: Int, pressed: Boolean)

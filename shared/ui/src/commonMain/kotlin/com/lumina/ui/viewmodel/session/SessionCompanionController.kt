@@ -102,7 +102,7 @@ internal class SessionCompanionController(
     }
 
     fun toggleDeck() = host.intent {
-        if (state.connection.browserScreenViewOnly) return@intent
+        if (!state.connection.supportsCompanionDeck) return@intent
         val willOpen = !state.companion.companionDeckVisible
         reduce {
             state.copy(
@@ -115,7 +115,7 @@ internal class SessionCompanionController(
     }
 
     fun openDeck() = host.intent {
-        if (state.connection.browserScreenViewOnly) return@intent
+        if (!state.connection.supportsCompanionDeck) return@intent
         reduce {
             state.copy(
                 companion = state.companion.copy(
@@ -141,7 +141,7 @@ internal class SessionCompanionController(
     }
 
     fun refreshDesktopCompanion() = host.intent {
-        if (state.connection.browserScreenViewOnly) return@intent
+        if (!state.connection.supportsCompanionDeck) return@intent
         val activeEngine = runtime.engine ?: return@intent
         val hostId = state.connection.hostId
         val generation = activeEngine.sessionGeneration

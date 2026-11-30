@@ -1,6 +1,7 @@
 package com.lumina.ui.viewmodel.session
 
 import com.lumina.domain.model.ConnectionStatus
+import com.lumina.domain.model.TransportType
 import com.lumina.domain.security.allowsClipboard
 import com.lumina.domain.security.allowsFileTransfer
 import com.lumina.engine.protocol.ClipboardPayload
@@ -166,7 +167,7 @@ internal class SessionTransferController(
     }
 
     fun syncClipboardToHost(text: String) = host.intent {
-        if (state.connection.browserScreenViewOnly || runtime.foregroundLease() == null) return@intent
+        if (state.connection.browserScreenViewOnly || !state.input.permissions.allowsClipboard() || runtime.foregroundLease() == null) return@intent
         runtime.engine
             ?.sendClipboard(ClipboardPayload(text = text))
             ?.onSuccess {
@@ -202,6 +203,15 @@ internal class SessionTransferController(
                             SessionSideEffect.ShowToast(
                                 error.message?.let(::verbatim) ?: uiText(Res.string.msg_couldn_t_paste_on_the_other),
                             ),
+                        )
+                    }
+            }
+            is SessionRemoteIo.ClipboardSendOutcome.ImageClipboard -> {
+                outcome.result
+                    .onSuccess { postSideEffect(SessionSideEffect.ShowToast(uiText(Res.string.msg_pasted_to_remote_clipboard))) }
+                    .onFailure { error ->
+                        postSideEffect(
+                            SessionSideEffect.ShowToast(error.message?.let(::verbatim) ?: uiText(Res.string.msg_couldn_t_send_photo)),
                         )
                     }
             }
@@ -246,6 +256,7 @@ internal class SessionTransferController(
     fun currentUploadOwner(): UploadOwner? {
         val foreground = runtime.foregroundLease() ?: return null
         val engine = runtime.engine?.takeIf { it.isConnected } ?: return null
+        if (engine.transport == TransportType.GLIFF) return null
         if (!host.container.stateFlow.value.input.permissions.allowsFileTransfer()) return null
         return UploadOwner(engine, engine.sessionGeneration, foreground)
     }

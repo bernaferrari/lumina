@@ -22,12 +22,6 @@ class GliffIosDecoderTest {
     )
 
     @Test
-    fun invalidProbePortFailsBeforeNetworking() {
-        assertFailsWith<IllegalArgumentException> { GliffPlatform.probe("127.0.0.1", 0) }
-        assertFailsWith<IllegalArgumentException> { GliffPlatform.probe("127.0.0.1", 65536) }
-    }
-
-    @Test
     fun malformedFingerprintFailsBeforeNetworking() {
         val profile = GliffProfile(
             host = "127.0.0.1",

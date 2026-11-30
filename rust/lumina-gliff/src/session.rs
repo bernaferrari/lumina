@@ -29,9 +29,15 @@ pub enum SessionEvent {
     Failed(String),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum HeldInput {
+    Key(u32),
+    Button(u32),
+}
+
 pub struct Session {
     commands: async_mpsc::Sender<Command>,
-    key_releases: Mutex<HashMap<u32, async_mpsc::OwnedPermit<Command>>>,
+    input_releases: Mutex<HashMap<HeldInput, async_mpsc::OwnedPermit<Command>>>,
     events: Mutex<async_mpsc::Receiver<SessionEvent>>,
     stop: Option<oneshot::Sender<()>>,
     worker: Option<JoinHandle<()>>,
@@ -122,7 +128,7 @@ impl Session {
             })?;
         Ok(Self {
             commands,
-            key_releases: Mutex::default(),
+            input_releases: Mutex::default(),
             events: Mutex::new(events),
             stop: Some(stop),
             worker: Some(worker),
@@ -134,19 +140,21 @@ impl Session {
             message,
             payload: None,
         };
-        let ClientMsg::Key { keycode, pressed } = command.message else {
-            return self.send_command(command);
+        let (input, pressed) = match command.message {
+            ClientMsg::Key { keycode, pressed } => (HeldInput::Key(keycode), pressed),
+            ClientMsg::PointerButton { button, pressed } => (HeldInput::Button(button), pressed),
+            _ => return self.send_command(command),
         };
-        let mut releases = self.key_releases.lock().map_err(|_| Error::Closed)?;
+        let mut releases = self.input_releases.lock().map_err(|_| Error::Closed)?;
         if !pressed {
-            if let Some(slot) = releases.remove(&keycode) {
+            if let Some(slot) = releases.remove(&input) {
                 if self.commands.is_closed() {
                     return Err(Error::Closed);
                 }
                 slot.send(command);
                 return Ok(());
             }
-        } else if let std::collections::hash_map::Entry::Vacant(entry) = releases.entry(keycode) {
+        } else if let std::collections::hash_map::Entry::Vacant(entry) = releases.entry(input) {
             let release = self
                 .commands
                 .clone()
@@ -211,7 +219,7 @@ mod tests {
         let (_event_tx, events) = async_mpsc::channel::<SessionEvent>(1);
         let session = Session {
             commands,
-            key_releases: Mutex::default(),
+            input_releases: Mutex::default(),
             events: Mutex::new(events),
             stop: None,
             worker: None,
@@ -264,7 +272,7 @@ mod tests {
         (
             Session {
                 commands,
-                key_releases: Mutex::default(),
+                input_releases: Mutex::default(),
                 events: Mutex::new(events),
                 stop: None,
                 worker: None,
@@ -306,6 +314,33 @@ mod tests {
     }
 
     #[test]
+    fn held_button_release_uses_reserved_slot_independent_of_keycode() {
+        let (s, mut rx) = test_session(5);
+        let button = |pressed| ClientMsg::PointerButton {
+            button: 272,
+            pressed,
+        };
+        s.send(key(272, true)).unwrap();
+        s.send(button(true)).unwrap();
+        s.send(ClientMsg::RequestKeyframe).unwrap();
+        assert!(matches!(
+            s.send(ClientMsg::RequestKeyframe),
+            Err(Error::Busy)
+        ));
+        s.send(button(false)).unwrap();
+        s.send(key(272, false)).unwrap();
+        for expected in [
+            key(272, true),
+            button(true),
+            ClientMsg::RequestKeyframe,
+            button(false),
+            key(272, false),
+        ] {
+            assert_eq!(rx.try_recv().unwrap().message, expected);
+        }
+    }
+
+    #[test]
     fn repeated_keydowns_share_one_release_reservation() {
         let (session, mut command_rx) = test_session(3);
         session.send(key(42, true)).unwrap();
@@ -331,7 +366,7 @@ mod tests {
         let (event_tx, events) = async_mpsc::channel::<SessionEvent>(2);
         let session = Session {
             commands,
-            key_releases: Mutex::default(),
+            input_releases: Mutex::default(),
             events: Mutex::new(events),
             stop: None,
             worker: None,
@@ -364,7 +399,7 @@ mod tests {
         });
         let session = Session {
             commands,
-            key_releases: Mutex::default(),
+            input_releases: Mutex::default(),
             events: Mutex::new(events),
             stop: Some(stop),
             worker: Some(worker),

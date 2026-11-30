@@ -6,21 +6,25 @@ import uniffi.lumina_ffi.NativeGliffSession
 
 actual object GliffPlatform {
     actual fun probe(host: String, port: Int): GliffHostKey {
-        val key = ffiJvmCall { uniffi.lumina_ffi.gliffProbe(host, port.toUShort()) }
+        val checkedPort = checkedGliffPort(port)
+        val key = ffiJvmCall { uniffi.lumina_ffi.gliffProbe(host, checkedPort) }
         return GliffHostKey(key.algorithm, key.fingerprint)
     }
 
     actual fun open(profile: GliffProfile, password: String, width: Int, height: Int): GliffNativeConnection {
+        val checkedPort = checkedGliffPort(profile.port)
+        val checkedWidth = checkedGliffDimension(width)
+        val checkedHeight = checkedGliffDimension(height)
         val session = ffiJvmCall {
             NativeGliffSession.open(
                 profile.host,
-                profile.port.toUShort(),
+                checkedPort,
                 profile.username,
                 password,
                 profile.hostKeyAlgorithm,
                 profile.hostKeyFingerprint,
-                width.toUInt(),
-                height.toUInt(),
+                checkedWidth,
+                checkedHeight,
             )
         }
         return object : GliffNativeConnection {

@@ -71,8 +71,9 @@ import com.lumina.ui.viewmodel.formatFileTransferProgress
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
-internal fun sessionControlUnavailableReason(connected: Boolean, decision: PermissionDecision): String? {
+internal fun sessionControlUnavailableReason(connected: Boolean, decision: PermissionDecision, supported: Boolean = true): String? {
     if (!connected) return stringResource(Res.string.session_session_is_not_connected)
+    if (!supported) return stringResource(Res.string.session_file_transfer_is_disabled)
     return (decision as? PermissionDecision.Deny)?.reason
 }
 
@@ -298,6 +299,7 @@ internal fun SessionFloatingToolbar(
     val fileTransferReason = sessionControlUnavailableReason(
         connected,
         SessionPermissionPolicy.checkFileTransfer(input.permissions),
+        supported = !connection.isGliffSession,
     )
     val clipboardReason = sessionControlUnavailableReason(
         connected,
@@ -571,7 +573,8 @@ internal fun SessionFileTransfers(
                                 onRetryDownload
                             },
                             modifier = Modifier.heightIn(min = 48.dp),
-                            enabled = SessionPermissionPolicy.checkFileTransfer(input.permissions) is PermissionDecision.Allow,
+                            enabled = !connection.isGliffSession &&
+                                SessionPermissionPolicy.checkFileTransfer(input.permissions) is PermissionDecision.Allow,
                         ) {
                             Text(
                                 if (transfer.direction == TransferDirection.UPLOAD &&
