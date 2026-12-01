@@ -9,7 +9,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -119,7 +121,12 @@ internal fun OmarchySetupSheet(
     var page by rememberSaveable { mutableStateOf(startPage) }
     // A page opened straight from home still has the choices behind it, so Back never
     // jumps out of the dialog from a page the person didn't start on.
-    val history = remember {
+    val history = rememberSaveable(
+        saver = listSaver<SnapshotStateList<AddComputerPage>, String>(
+            save = { pages -> pages.map { it.name } },
+            restore = { names -> names.mapNotNull { name -> AddComputerPage.entries.find { it.name == name } }.toMutableStateList() },
+        ),
+    ) {
         mutableStateListOf<AddComputerPage>().apply {
             if (startPage !=
                 AddComputerPage.Choices
@@ -142,8 +149,8 @@ internal fun OmarchySetupSheet(
     var addressValidationAttempted by remember(initialAddress) { mutableStateOf(false) }
     // Codes are typed like AnyDesk: the ID goes in the same field as an address, and the
     // password field appears as soon as the field holds one.
-    var idPassword by remember { mutableStateOf("") }
     val typedId = luminaIdDigits(address)
+    var idPassword by remember(typedId) { mutableStateOf("") }
     val typedSupportCode = supportCodeDigits(address)
     val supportAvailable = relayEnabled && !saveOnly
     var supportPrefill by remember { mutableStateOf("") }
@@ -215,18 +222,18 @@ internal fun OmarchySetupSheet(
             preview != null -> (
                 {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OmarchyTextButton(onClick = onDismiss, enabled = !busy) { Text(stringResource(Res.string.cancel)) }
-                    OmarchyButton(onClick = onConfirm, enabled = !busy, modifier = Modifier.modalAction()) {
-                        Text(
-                            stringResource(
-                                when {
-                                    busy -> Res.string.ux_adding
-                                    saveOnly -> Res.string.common_save
-                                    else -> Res.string.ux_add_open
-                                },
-                            ),
-                        )
-                    }
+                        OmarchyTextButton(onClick = onDismiss, enabled = !busy) { Text(stringResource(Res.string.cancel)) }
+                        OmarchyButton(onClick = onConfirm, enabled = !busy, modifier = Modifier.modalAction()) {
+                            Text(
+                                stringResource(
+                                    when {
+                                        busy -> Res.string.ux_adding
+                                        saveOnly -> Res.string.common_save
+                                        else -> Res.string.ux_add_open
+                                    },
+                                ),
+                            )
+                        }
                     }
                 }
                 )
@@ -244,7 +251,7 @@ internal fun OmarchySetupSheet(
                             Text(
                                 stringResource(
                                     when {
-                                        busy -> Res.string.ux_adding
+                                        busy -> Res.string.gliff_checking
                                         isPairingInvitation(address) -> Res.string.ux_review_computer
                                         saveOnly -> Res.string.common_save
                                         else -> Res.string.connect

@@ -40,10 +40,9 @@ export function connectionRequest({ host, password = "", gateway = "", advanced 
       return { field: "host-input", error: "Paste the complete viewer link, including everything after #." };
     }
   }
-  if (/^\d{3}[ -]?\d{3}$/.test(entry)) {
-    return { supportCode: entry.replace(/[ -]/g, "") };
-  }
-  if (/^[\d -]+$/.test(entry) && entry.replace(/[ -]/g, "").length !== 9) {
+  const ungrouped = entry.replace(/[ -]/g, "");
+  if (/^\d{6}$/.test(ungrouped)) return { supportCode: ungrouped };
+  if (/^[\d -]+$/.test(entry) && ungrouped.length !== 9) {
     return { field: "host-input", error: "Enter all six digits of the support code." };
   }
   try {

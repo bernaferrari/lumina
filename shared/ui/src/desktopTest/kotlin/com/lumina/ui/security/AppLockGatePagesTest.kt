@@ -94,7 +94,12 @@ class AppLockGatePagesTest {
             LuminaTheme {
                 AppLockGate(config = config, session = session) {
                     if (paletteOpen.value) {
-                        LuminaPaletteFrame(onDismiss = { paletteOpen.value = false }, footer = "", onKeyEvent = { false }) {
+                        LuminaPaletteFrame(
+                            onDismiss = { paletteOpen.value = false },
+                            footer = "",
+                            onSearchKey = { false },
+                            searchField = {},
+                        ) {
                             Box(Modifier.testTag("computer-search"))
                         }
                     }

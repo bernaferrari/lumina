@@ -4,8 +4,9 @@ export class ViewerUrlError extends Error {}
 export function buildConnectUrl(viewerUrl, host) {
   const url = parseViewerUrl(viewerUrl);
   if (!host.trim()) throw new Error("Enter a support code, invitation link, or computer address.");
-  if (/^\d{3}[ -]?\d{3}[ -]?\d{3}$/.test(host.trim())) throw new Error("Paste the computer’s complete pairing invitation. A 9-digit ID alone cannot authenticate the viewer.");
-  if (/^[\d -]+$/.test(host.trim()) && !/^\d{3}[ -]?\d{3}$/.test(host.trim())) {
+  const digits = host.trim().replace(/[ -]/g, "");
+  if (/^\d{9}$/.test(digits)) throw new Error("Paste the computer’s complete pairing invitation. A 9-digit ID alone cannot authenticate the viewer.");
+  if (/^[\d -]+$/.test(host.trim()) && !/^\d{6}$/.test(digits)) {
     throw new Error("Enter all six digits of the support code.");
   }
   const invitation = invitationFragment(host);
@@ -40,8 +41,9 @@ export function rememberableViewerUrl(value) {
 
 function invitationFragment(input, wrapped = false) {
   const value = input.trim();
-  if (/^\d{3}[ -]?\d{3}$/.test(value)) {
-    return new URLSearchParams({ code: value.replace(/[ -]/g, "") }).toString();
+  const digits = value.replace(/[ -]/g, "");
+  if (/^\d{6}$/.test(digits)) {
+    return new URLSearchParams({ code: digits }).toString();
   }
   if (/^lumina:\/\//i.test(value)) {
     return new URLSearchParams({ pairing: value.replace(/^lumina:\/\//i, "lumina://") }).toString();

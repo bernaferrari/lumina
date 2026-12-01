@@ -1,5 +1,10 @@
-/* VNC viewer page layout (vnc.html). Kept out of the page so the viewer runs
-   under `style-src 'self'` without 'unsafe-inline'. */
+/* Layout for the connection, sign-in and live VNC screens. */
 .vnc-stage { display: grid; place-items: center; min-height: calc(100dvh - 72px); padding: 16px; }
-#vnc-screen { max-width: 100%; max-height: calc(100dvh - 120px); border-radius: 12px; background: #111; box-shadow: 0 8px 32px rgba(0,0,0,.35); }
-.vnc-hint { color: var(--muted); font-size: 0.9rem; margin-top: 8px; text-align: center; }
+.vnc-stage .connect-card { width: min(100%, 460px); }
+#vnc-container { width: 100%; height: calc(100dvh - 106px); min-height: 160px; }
+#vnc-screen { width: 100%; height: 100%; overflow: hidden; background: #111; }
+.browser-viewer.utility-page .app .brand-sub { display: block; }
+#credentials-host { overflow-wrap: anywhere; }
+@media (max-width: 540px) {
+  .vnc-stage { align-items: start; }
+}

@@ -18,7 +18,7 @@ async function loadSettings() {
     if (!viewerInput.value) viewerInput.value = viewerUrl;
     if (document.activeElement !== viewerInput) settings.open = !viewerInput.value;
     if (host !== stored.host || viewerUrl !== stored.viewerUrl) {
-      await chrome.storage.sync.set({ host, viewerUrl });
+      await chrome.storage.sync.set({ host, viewerUrl }).catch(() => {});
     }
   } catch {
     settings.open = true;

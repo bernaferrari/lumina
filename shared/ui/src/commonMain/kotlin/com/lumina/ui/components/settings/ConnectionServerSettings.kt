@@ -26,7 +26,7 @@ internal fun ConnectionServerSettings(
     val hasSavedRelay = savedAddress.isNotBlank()
     val normalizedRelay = HomeConnectValidation.normalizeRelayUrl(address)
     val showingSaved = hasSavedRelay && normalizedRelay == savedAddress.trim().trimEnd('/')
-    val relayChanged = normalizedRelay != null && normalizedRelay != savedAddress.trimEnd('/')
+    val relayChanged = normalizedRelay != null && !showingSaved
     SettingsInputRow(
         label = stringResource(Res.string.ui_connection_server_d15504),
         description = l10nLuminaIdsUseThis,

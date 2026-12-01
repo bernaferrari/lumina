@@ -39,7 +39,7 @@ fun LuminaSupportCodeConnectCard(
     val digits = supportCodeDigits(code)
     val invalid = code.any { it !in '0'..'9' } || code.length > 6
     var errorDismissed by remember(error) { mutableStateOf(false) }
-    val visibleError = if (invalid) stringResource(Res.string.msg_enter_the_6_digit_support_code) else error.takeUnless { errorDismissed || busy }
+    val visibleError = if (invalid) stringResource(Res.string.msg_enter_the_6_digit_support_code) else error.takeUnless { code.isBlank() || errorDismissed || busy }
     fun submit() {
         if (!busy && digits != null) {
             errorDismissed = false

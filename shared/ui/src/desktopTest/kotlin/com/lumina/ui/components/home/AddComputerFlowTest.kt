@@ -42,6 +42,7 @@ import com.lumina.ui.res.common_connecting
 import com.lumina.ui.res.ui_view_this_browser_s_shared_screen_keyboard_mouse_d941d3
 import com.lumina.ui.res.ux_add_computer
 import com.lumina.ui.res.ux_add_open
+import com.lumina.ui.res.gliff_checking
 import com.lumina.ui.res.ux_adding
 import com.lumina.ui.res.platform_lumina_id
 import com.lumina.ui.res.ux_copy_command
@@ -240,8 +241,8 @@ class AddComputerFlowTest {
         sheet.input("lumina://host?data=test")
         sheet.pointerClick(l10n(Res.string.ux_review_computer))
         assertEquals(1, sheet.calls.size)
-        assertTrue(sheet.button(l10n(Res.string.ux_adding)).config.contains(SemanticsProperties.Disabled))
-        sheet.pointerClick(l10n(Res.string.ux_adding))
+        assertTrue(sheet.button(l10n(Res.string.gliff_checking)).config.contains(SemanticsProperties.Disabled))
+        sheet.pointerClick(l10n(Res.string.gliff_checking))
         assertEquals(1, sheet.calls.size)
         sheet.preview = PairingPreview("Test computer", "192.0.2.1", "test-fingerprint", true)
         sheet.busy = false

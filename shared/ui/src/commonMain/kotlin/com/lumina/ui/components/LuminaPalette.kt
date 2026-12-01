@@ -74,6 +74,7 @@ internal fun LuminaPaletteFrame(
         var searchFocused by remember { mutableStateOf(false) }
         BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
             Box(Modifier.matchParentSize().pointerInput(onDismiss) { detectTapGestures { onDismiss() } })
+            val showHints = keyboardHints && maxHeight >= 500.dp
             val topInset = if (maxHeight < 500.dp || maxWidth < 600.dp) 12.dp else 72.dp
             Surface(
                 Modifier.padding(start = 16.dp, end = 16.dp, top = topInset, bottom = 12.dp)
@@ -100,7 +101,7 @@ internal fun LuminaPaletteFrame(
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     Column(Modifier.weight(1f, fill = false)) { content() }
-                    if (keyboardHints && maxHeight >= 500.dp) {
+                    if (showHints) {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         Text(
                             footer,

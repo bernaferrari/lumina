@@ -1,7 +1,7 @@
 import { parseGatewayFragment } from "../src/connect.js";
 import assert from "node:assert/strict";
 import { connectionRequest, showFieldError, clearFieldError } from "../src/connect-form.js";
-import { buildConnectUrl, rememberableHost, rememberableViewerUrl } from "../extension/connection.js";
+import { buildConnectUrl, rememberableHost, rememberableViewerUrl, ViewerUrlError } from "../extension/connection.js";
 
 globalThis.location = { protocol: "https:", origin: "https://viewer.example" };
 assert.equal(connectionRequest({ host: "" }).field, "host-input");
@@ -63,6 +63,17 @@ assert.equal(url.searchParams.get("connect"), "1");
 console.log("connect-form.test.mjs ok");
 
 assert.throws(() => buildConnectUrl("https://viewer.example", "123456789"), /complete pairing invitation/);
+assert.throws(() => buildConnectUrl("invalid", "123456"), ViewerUrlError);
+for (const id of ["123 456 789", "123-456-789"]) {
+  assert.throws(() => buildConnectUrl("https://viewer.example", id), /9-digit ID/);
+}
+for (const code of ["12-34-56", "01 23 45"]) {
+  const expected = code.replace(/[ -]/g, "");
+  assert.equal(connectionRequest({ host: code }).supportCode, expected);
+  assert.equal(new URL(buildConnectUrl("https://viewer.example", code)).hash, "#code=" + expected);
+  assert.equal(rememberableHost(code), "");
+}
+assert.throws(() => buildConnectUrl("https://viewer.example", "12345"), /six digits/);
 const invitationTarget = new URL(buildConnectUrl("https://viewer.example?host=old", "lumina://host?data=example"));
 assert.equal(invitationTarget.searchParams.has("host"), false);
 assert.equal(new URLSearchParams(invitationTarget.hash.slice(1)).get("pairing"), "lumina://host?data=example");

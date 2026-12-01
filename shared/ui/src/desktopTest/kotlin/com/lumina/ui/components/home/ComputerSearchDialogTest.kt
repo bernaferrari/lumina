@@ -198,6 +198,19 @@ class ComputerSearchDialogTest {
         }
     }
 
+    @Test fun enterOnCloseDismissesEvenWithAComputerHighlighted() {
+        Search().use { search ->
+            val close = search.nodes().single { node ->
+                node.config.getOrNull(SemanticsActions.RequestFocus) != null &&
+                    node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == l10n(Res.string.close) } == true
+            }
+            close.config[SemanticsActions.RequestFocus].action!!.invoke()
+            search.draw()
+            search.key(Key.Enter)
+            assertEquals(listOf("dismiss"), search.calls)
+        }
+    }
+
     @Test fun searchKeepsResultsVisibleAtPhoneLandscapeAndDesktopWidths() {
         for ((width, height) in listOf(390 to 800, 844 to 390, 1280 to 800)) {
             for (theme in listOf("tokyo-night", "gruvbox")) {

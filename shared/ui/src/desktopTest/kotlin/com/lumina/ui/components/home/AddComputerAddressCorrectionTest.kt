@@ -18,7 +18,7 @@ import androidx.compose.ui.unit.Density
 import com.lumina.ui.res.Res
 import com.lumina.ui.res.connect
 import com.lumina.ui.res.msg_invalid_pairing_link
-import com.lumina.ui.res.ux_adding
+import com.lumina.ui.res.gliff_checking
 import com.lumina.ui.res.ux_review_computer
 import com.lumina.ui.testing.l10n
 import com.lumina.ui.theme.LuminaTheme
@@ -219,9 +219,9 @@ class AddComputerAddressCorrectionTest {
         sheet.input(value)
         sheet.busy = true
         sheet.draw()
-        assertTrue(sheet.button(l10n(Res.string.ux_adding)).config.contains(SemanticsProperties.Disabled))
+        assertTrue(sheet.button(l10n(Res.string.gliff_checking)).config.contains(SemanticsProperties.Disabled))
         assertTrue(sheet.field().config.contains(SemanticsProperties.Disabled))
-        sheet.click(l10n(Res.string.ux_adding))
+        sheet.click(l10n(Res.string.gliff_checking))
         sheet.field().config.getOrNull(SemanticsActions.OnImeAction)?.action?.invoke()
         sheet.draw()
         assertTrue(sheet.visible)
